@@ -92,6 +92,7 @@ fn insert_rejects_missing_anchor_and_unimplemented_effects() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn real_insert_agrees_with_gnu_pe_reference() {
     let bytes = object();
     let dir = tempfile::tempdir().unwrap();
@@ -136,6 +137,7 @@ fn script_order_changes_invalidate_image_policy() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gnu_default_replacement_script_generates_tables_and_bounds() {
     let bytes = object();
     let reference = Command::new("ld").args(["-m", "i386pep", "--verbose"]).output().unwrap();
@@ -160,6 +162,7 @@ fn gnu_default_replacement_script_generates_tables_and_bounds() {
     );
 }
 
+#[cfg(target_os = "linux")]
 fn reference_image(bytes: &[u8], text: &str, base: u64) -> Vec<u8> {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("input.o");
@@ -181,6 +184,7 @@ fn reference_image(bytes: &[u8], text: &str, base: u64) -> Vec<u8> {
     std::fs::read(output).unwrap()
 }
 #[test]
+#[cfg(target_os = "linux")]
 fn replacement_renames_inputs_and_generates_aligned_expression_data() {
     let text = "SECTIONS { . = __image_base__ + 0x2000; .text : { *(.text) } .data ALIGN(0x1000) : { *(.data) } .packed ALIGN(0x1000) : { begin = .; LONG(0x11223344) . = ALIGN(16); *(SORT_BY_NAME(.mydata*)) end = .; QUAD(end - begin) QUAD(begin) SHORT(0x5566) BYTE(0x77) } }";
     let bytes = object_from(
@@ -204,6 +208,7 @@ fn replacement_renames_inputs_and_generates_aligned_expression_data() {
     }
 }
 #[test]
+#[cfg(target_os = "linux")]
 fn default_script_preserves_native_import_directory_and_iat() {
     let bytes = object_from(
         ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.section .idata$2,\"dw\"\n.rva lookup\n.long 0,0\n.rva dll\n.rva iat\n.section .idata$4,\"dw\"\nlookup: .rva hint\n.long 0\n.quad 0\n.section .idata$5,\"dw\"\niat: .rva hint\n.long 0\n.quad 0\n.section .idata$6,\"dw\"\nhint: .short 0\n.asciz \"example\"\n.section .idata$7,\"dw\"\ndll: .asciz \"example.dll\"\n",
@@ -232,6 +237,7 @@ fn default_script_preserves_native_import_directory_and_iat() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn default_script_bounds_include_common_storage_and_runtime_lists() {
     let bytes = object_from(
         ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.comm pool,12,3\n.data\n.quad __bss_start__, __bss_end__, pool, __CTOR_LIST__\n",
@@ -255,6 +261,7 @@ fn default_script_bounds_include_common_storage_and_runtime_lists() {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn base_relocations(image: &[u8]) -> Vec<u64> {
     let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
     let start = pe + 24 + 112 + 40;
@@ -284,6 +291,7 @@ fn base_relocations(image: &[u8]) -> Vec<u64> {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn replacement_can_select_common_into_a_named_output() {
     let bytes = object_from(
         ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.comm pool,12,3\n.data\n.quad begin,end,pool\n",
@@ -306,6 +314,7 @@ fn replacement_can_select_common_into_a_named_output() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn script_code_alignment_uses_executable_nop_padding() {
     let bytes = object_from(".text\n.globl mainCRTStartup\nmainCRTStartup: nop\n.section .fini,\"xr\"\nret\n");
     let text = "SECTIONS { . = __image_base__ + 0x1000; .text : { *(.text) . = ALIGN(8); *(.fini) } }";

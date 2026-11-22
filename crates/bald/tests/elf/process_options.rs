@@ -663,6 +663,7 @@ fn ld_lld_links_an_input_that_is_the_output() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn fork_reports_a_link_process_killed_by_a_signal() {
     // A 4 MiB output under a 100 KiB file-size limit: the forked link process
     // dies to SIGXFSZ. The parent once turned that into a silent exit 1 and

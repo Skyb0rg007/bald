@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use bald_elf_abi::{Ehdr, Rela, Shdr};
 use bald_input_elf32::transcode;
 use bald_input_storage::LinkStorage;

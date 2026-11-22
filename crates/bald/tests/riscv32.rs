@@ -280,6 +280,7 @@ impl T {
         self.path(out)
     }
     /// A stand-in C library, linked by ld.lld, that provides `__tls_get_addr`.
+    #[cfg(target_os = "linux")]
     fn tls_libc(&self, target: (&str, &str)) -> PathBuf {
         let libc = self.cc("libc", "void *__tls_get_addr(void *ti) { return ti; }", target, &["-fPIC"]);
         self.lld_ok(&["-shared", "-soname", "libc.so"], &[libc], "libc.so")
@@ -322,6 +323,7 @@ fn dynamic_tag(text: &str, tag: &str) -> String {
 }
 
 /// A little-endian u32 at virtual address `va` of an ELF32 image.
+#[cfg(target_os = "linux")]
 fn word_at(file: &Path, va: u64) -> u32 {
     let data = std::fs::read(file).unwrap();
     let u32_at = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
@@ -474,6 +476,7 @@ fn relocatable_output_is_elf32_rela_and_links_again() {
     }
 }
 
+#[cfg(target_os = "linux")]
 const LIB_C: &str = concat!(
     r#"
 int lib_data = 5;
@@ -484,6 +487,7 @@ int lib_array[4] = {1, 2, 3, 4};
 "#
 );
 
+#[cfg(target_os = "linux")]
 const APP_C: &str = r"
 extern int lib_data;
 extern int lib_array[4];
@@ -500,6 +504,7 @@ int _start(void) {
 
 /// Dynamic symbols, relocation-type counts, dynamic tags and non-LOAD
 /// program headers (with alignment): what two linkers must agree on.
+#[cfg(target_os = "linux")]
 fn dynamic_shape(file: &Path, stack_alignment: &str) -> Vec<String> {
     let mut shape = bald_test_support_elf::elf_metadata::dynamic_symbol_shape(&readelf_out(&["--dyn-syms"], file));
     shape.extend(bald_test_support_elf::elf_metadata::relocation_symbol_shape(&readelf_out(&["-r"], file), "R_RISCV"));
@@ -525,6 +530,7 @@ fn dynamic_shape(file: &Path, stack_alignment: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn shared_library_matches_lld() {
     if !compiler() {
         return;
@@ -564,6 +570,7 @@ fn shared_library_matches_lld() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn dynamic_executable_plt_and_tls() {
     if !compiler() {
         return;

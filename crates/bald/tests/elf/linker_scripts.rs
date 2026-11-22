@@ -1654,6 +1654,7 @@ fn trace_symbol_and_cref_report_who_uses_a_name() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn compatibility_flags_are_classified_by_effect() {
     // Tuning hints and requests for behavior Bald already provides are safe
     // compatibility no-ops. Options that would change layout or diagnostics

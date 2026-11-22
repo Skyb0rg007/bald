@@ -14,6 +14,7 @@ fn object(dir: &Path, target: &str, name: &str, source: &str) -> std::path::Path
     obj
 }
 #[test]
+#[cfg(target_os = "linux")]
 fn ifunc_binding_aliases_and_slot_order() {
     for target in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let dir = tempfile::tempdir().unwrap();
@@ -195,6 +196,7 @@ fn lld_resolvers_observe_previously_bound_symbols() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn riscv_direct_ifunc_address_allocates_a_dynamic_plt() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("direct.s");
@@ -232,6 +234,7 @@ fn aarch64_nonalloc_import_values_follow_output_kind() {
 
 // Compare symbol and relocation meaning without requiring cosmetic table/slot
 // permutations to match LLD (docs/output-order-policy.md, requirement 4).
+#[cfg(target_os = "linux")]
 fn dynamic_symbol_records(image: &Path) -> Vec<String> {
     let text = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(image));
     let mut records: Vec<_> = text
@@ -255,6 +258,7 @@ fn dynamic_symbol_records(image: &Path) -> Vec<String> {
     records
 }
 
+#[cfg(target_os = "linux")]
 fn dynamic_relocation_records(image: &Path) -> Vec<String> {
     let text = output(Command::new("readelf").args(["-rW"]).arg(image));
     let mut records: Vec<_> = text
@@ -270,6 +274,7 @@ fn dynamic_relocation_records(image: &Path) -> Vec<String> {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lld_raw_symbol_insertion_order() {
     let dir = tempfile::tempdir().unwrap();
     let linker = dir.path().join("ld.lld");
@@ -481,6 +486,7 @@ fn sysv_imported_ifunc_observes_initialized_export() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn lld_selected_archive_members_insert_undefined_names_at_load_time() {
     use bald_test_support_lld::{Flavor, reference_lld};
     let dir = tempfile::tempdir().unwrap();

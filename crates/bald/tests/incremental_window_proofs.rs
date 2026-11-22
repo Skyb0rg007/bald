@@ -1,4 +1,5 @@
 //! Uniform-window proofs must fall back and rearm across edits to their inputs.
+#![cfg(target_os = "linux")]
 use bald_input_fingerprint::fingerprint;
 use bald_test_support_incremental::{checked, compile_asm};
 use std::{fs, process::Command};

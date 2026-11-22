@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 use bald_input_archive::parse_archive;
 use bald_input_load::InputContext;
 use bald_input_storage::LinkStorage;

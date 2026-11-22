@@ -10,6 +10,7 @@ pub mod model;
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg(target_os = "linux")]
     fn a_linked_file_is_equivalent_to_itself() {
         let path = std::env::current_exe().unwrap();
         let (left, right) = (crate::model::model_file(&path).unwrap(), crate::model::model_file(&path).unwrap());

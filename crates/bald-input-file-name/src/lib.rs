@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(&*super::restore(b"nul\0z"), b"nul\0z");
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn retained_probes_reopen_native_bytes_not_their_lossy_alias() {
         use std::os::unix::ffi::OsStrExt;

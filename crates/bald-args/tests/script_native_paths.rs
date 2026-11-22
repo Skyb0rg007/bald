@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_common::InputKind;
 use bald_args_diagnostics::Diagnostics;

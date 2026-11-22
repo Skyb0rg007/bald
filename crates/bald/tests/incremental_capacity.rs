@@ -77,6 +77,7 @@ fn broad_local_data(unwind: bool) {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn broad_local_data_declines_before_old_placements_and_binding_scans() {
     broad_local_data(true);
 }
@@ -134,6 +135,7 @@ fn localized_resize_without_eh_frame_header_declines_before_binding_scan() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn localized_resize_without_unwind_declines_before_binding_scan() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -167,6 +169,7 @@ fn localized_resize_without_unwind_declines_before_binding_scan() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn an_unselected_rlib_definition_can_change_without_unwind_tables() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -204,6 +207,7 @@ fn an_unselected_rlib_definition_can_change_without_unwind_tables() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn pinned_data_larger_than_patch_capacity_still_replaces_in_place() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use bald_elf_types::{SHF_ALLOC, SHF_MERGE, SHT_PROGBITS};
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;

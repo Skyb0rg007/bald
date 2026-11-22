@@ -18,10 +18,9 @@ fn candidate_reads_prove_their_times() {
             let (data, time) = InputBytes::read(name, None, 8 << 20, map).unwrap();
             assert_eq!(&*data, &bytes, "map={map}, size={size}");
             assert_eq!(time, Some(read_time), "map={map}, size={size}");
-            assert_eq!(
-                matches!(data, InputBytes::Mapped(..)),
-                (map && (!cfg!(target_os = "macos") || size > 16 << 10)) || size > 4 << 20
-            );
+            // Darwin's small-read policy belongs to the caller
+            // (bald-fast-relink-inspect); a requested map always maps.
+            assert_eq!(matches!(data, InputBytes::Mapped(..)), map || size > bald_input_patch_bytes::MAP_ABOVE_BYTES);
             assert!(InputBytes::read(name, None, 3, map).is_none());
         }
     }

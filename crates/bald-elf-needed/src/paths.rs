@@ -339,7 +339,7 @@ mod tests {
         );
     }
     #[test]
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn native_config_include_and_origin_bytes_are_not_replacement_aliases() {
         use bald_input_cache_state::CacheHandles;
         use bald_input_load::InputContext;

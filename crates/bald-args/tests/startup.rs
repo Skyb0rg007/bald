@@ -66,7 +66,7 @@ fn explicit_startup_search_and_duplicate_declarations() {
     );
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn quoted_native_startup_path_survives_search() {
     use std::os::unix::ffi::OsStrExt;

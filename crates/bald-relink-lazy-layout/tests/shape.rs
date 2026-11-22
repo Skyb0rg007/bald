@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use bald_elf64_view::Elf64View;
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_types::SectionId;

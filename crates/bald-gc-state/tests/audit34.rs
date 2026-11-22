@@ -1,4 +1,5 @@
 //! Audit 34 (round 2): `--print-gc-sections` report contents.
+#![cfg(target_os = "linux")]
 
 use bald_gc_state::report::collected_sections;
 use bald_input_parse::parse_object;

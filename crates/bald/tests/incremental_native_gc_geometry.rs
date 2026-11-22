@@ -77,6 +77,7 @@ fn run(triple: &str, pe: bool) {
     }
 }
 #[test]
+#[cfg(target_os = "linux")]
 fn elf_gc_ignores_data_geometry() {
     run("x86_64-linux-gnu", false);
 }

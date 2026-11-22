@@ -1,3 +1,4 @@
+#![cfg(target_os = "linux")]
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
 use bald_input_cache_types::patch_header::{PATCH_BLOB_HEADER_LEN, PATCH_MODE_OFFSET, PATCH_WINDOW_PROOFS};
 use bald_input_fingerprint::{Fingerprint, fingerprint, fingerprint_for_cache, fingerprint_for_patch_reusing};

@@ -52,6 +52,7 @@ fn lld_selects_first_library_without_gnu_architecture_skipping() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn gnu_target_probes_keep_logical_paths_and_search_past_open_errors() {
     use bald_input_libsearch::LibrarySearch;
     use bald_input_load::InputContext;

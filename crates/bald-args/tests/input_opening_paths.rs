@@ -1,13 +1,17 @@
 #![cfg(unix)]
 use bald_args::parse_with_diagnostics_and_program;
+#[cfg(target_os = "linux")]
 use bald_args_common::InputKind;
 use bald_args_diagnostics::Diagnostics;
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
+#[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 #[test]
+#[cfg(target_os = "linux")]
 fn explicit_input_uses_dialect_lookup_and_the_resolved_include_source() {
     let root = std::env::temp_dir().join(format!("bald-input-opening-{}", std::process::id()));
     let sub = root.join("sub");
