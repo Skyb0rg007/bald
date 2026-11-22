@@ -18,20 +18,14 @@ impl NativeBackend for Backend {
             input_context, diagnostics, output_transaction, args, timer, execution, cache_commit, ..
         } = request;
         let undefined = string_roots(&args.elf.dynamic.undefined)?;
-        // ld64.lld looks for each search directory under every -syslibroot
-        // (or as given, with none), and warns about one it cannot find.
-        let roots: Vec<&std::path::Path> = if args.macho.syslibroot.is_empty() {
-            vec![std::path::Path::new("")]
-        } else {
-            args.macho.syslibroot.iter().map(std::path::PathBuf::as_path).collect()
-        };
+        // ld64 looks for each search directory under every -syslibroot and
+        // then as given, and warns about one it finds nowhere. It never warns
+        // about /usr/local/lib, which clang passes to every link.
         let lists = [("-L", &args.common.lib_dirs), ("-F", &args.macho.framework_dirs)];
         for (option, dir) in lists.into_iter().flat_map(|(option, dirs)| dirs.iter().map(move |dir| (option, dir))) {
             let relative = dir.strip_prefix("/").unwrap_or(dir);
-            if !roots
-                .iter()
-                .any(|root| if root.as_os_str().is_empty() { dir.is_dir() } else { root.join(relative).is_dir() })
-            {
+            let found = dir.is_dir() || args.macho.syslibroot.iter().any(|root| root.join(relative).is_dir());
+            if !found && !(option == "-L" && dir == std::path::Path::new("/usr/local/lib")) {
                 diagnostics.warn(format_args!("directory not found for option {option}{}", dir.display()));
             }
         }
