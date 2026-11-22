@@ -21,6 +21,9 @@ use bald_macho_dylib_directives as directives;
 
 /// Origin bytes, whether the dependency is required, and inherited hidden names.
 type ReexportSource<'a> = (PathBuf, &'a [u8], bool, FxHashSet<Vec<u8>>);
+/// One input's walk: the dylib, the libraries it links implicitly, the stubs it
+/// read, and how many of those libraries directives redirected.
+type Walked = (MachoDylib, Vec<(MachoDylib, bool)>, Vec<PathBuf>, usize);
 
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
@@ -187,7 +190,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
     };
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
-    let pending = inputs.par_iter().map(|(path, kind, _, data)| -> anyhow::Result<_> {
+    let walk = |(path, kind, _, data): &(PathBuf, DylibKind, bool, &[u8])| -> anyhow::Result<Walked> {
         let parse_bytes = |path: &Path, data: &[u8], implicit: bool| -> anyhow::Result<_> {
             if bald_macho_dylib::is_tbd(data) {
                 if implicit {
@@ -429,7 +432,47 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             queue.extend(reexported.into_iter().map(|name| (name, owner, nested_from)));
         }
         Ok((dylib, implicit, dependency_paths, redirected))
-    });
+    };
+    // A stub's walk sees only its bytes and its file's real location (its
+    // `@loader_path`), so inputs naming one file, as libSystem's `-lc` and
+    // `-lm` aliases do, walk alike. When no open, probe or miss is recorded,
+    // walk each such file once and copy the result to the others.
+    let first: Vec<usize> = if missing.is_none() && bald_input_load::only_opens(input_context) {
+        let mut seen: FxHashMap<PathBuf, usize> = FxHashMap::default();
+        let real: Vec<Option<PathBuf>> = (inputs.par_iter())
+            .map(|(path, kind, _, _)| {
+                matches!(kind, DylibKind::Tbd).then(|| std::fs::canonicalize(path).ok()).flatten()
+            })
+            .collect();
+        (real.into_iter().enumerate())
+            .map(|(index, real)| {
+                let Some(real) = real else { return index };
+                let first = *seen.entry(real).or_insert(index);
+                if inputs[first].3 == inputs[index].3 { first } else { index }
+            })
+            .collect()
+    } else {
+        (0..inputs.len()).collect()
+    };
+    let pending = (inputs.par_iter().enumerate())
+        .map(|(index, input)| if first[index] == index { walk(input).map(Some) } else { Ok(None) });
+    let mut walked = par_collect_ok(pending)?;
+    // A warning may name the input, so a walk that warned is not copied.
+    let warned =
+        |walk: &Walked| !walk.0.warnings.is_empty() || walk.1.iter().any(|(library, _)| !library.warnings.is_empty());
+    let copies: Vec<Walked> = (first.par_iter().enumerate())
+        .filter(|&(index, &first)| first != index)
+        .map(|(index, &first)| match walked[first].as_ref().filter(|walk| !warned(walk)) {
+            Some(walk) => Ok(walk.clone()),
+            None => walk(&inputs[index]),
+        })
+        .collect::<anyhow::Result<_>>()?;
+    let mut copies = copies.into_iter();
+    for slot in &mut walked {
+        if slot.is_none() {
+            *slot = copies.next();
+        }
+    }
     let mut result = ParsedDylibs {
         dylibs: Vec::with_capacity(inputs.len()),
         dependency_paths: Vec::new(),
@@ -438,7 +481,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         previous_dylibs: Vec::new(),
     };
     let mut implicit = Vec::new();
-    for (parent, (dylib, libraries, paths, redirected)) in par_collect_ok(pending)?.into_iter().enumerate() {
+    for (parent, (dylib, libraries, paths, redirected)) in walked.into_iter().flatten().enumerate() {
         result.dylibs.push(dylib);
         result.dependency_paths.extend(paths);
         implicit
@@ -560,8 +603,21 @@ fn keep_imported_exports(
     let mut table: hashbrown::HashTable<(u64, usize, usize)> = hashbrown::HashTable::new();
     let mut ids: Vec<Vec<u32>> = Vec::with_capacity(dylibs.len());
     let mut distinct = 0u32;
+    // A stub listing exactly an earlier stub's exports (an alias of the same
+    // file) narrows to exactly its list, so it is narrowed by copying.
+    let mut same: Vec<Option<usize>> = vec![None; dylibs.len()];
     for (index, dylib) in dylibs.iter().enumerate() {
         if !is_stub.get(index).copied().unwrap_or(false) {
+            ids.push(Vec::new());
+            continue;
+        }
+        same[index] = (0..index).find(|&earlier| {
+            same[earlier].is_none()
+                && !ids[earlier].is_empty()
+                && dylibs[earlier].own_exports == dylib.own_exports
+                && dylibs[earlier].exports == dylib.exports
+        });
+        if same[index].is_some() {
             ids.push(Vec::new());
             continue;
         }
@@ -642,6 +698,12 @@ fn keep_imported_exports(
             position += 1;
             keep[row[position - 1] as usize]
         });
+    }
+    for (index, earlier) in same.into_iter().enumerate() {
+        if let Some(earlier) = earlier {
+            let (narrowed, own) = (dylibs[earlier].exports.clone(), dylibs[earlier].own_exports);
+            (dylibs[index].exports, dylibs[index].own_exports) = (narrowed, own);
+        }
     }
 }
 

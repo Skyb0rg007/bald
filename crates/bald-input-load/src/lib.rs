@@ -704,12 +704,12 @@ pub fn mmap_input_at<'link>(context: &InputContext<'link>, path: &Path, position
 /// would only open it: no remap, cache or output tracking. `None` defers
 /// to `mmap_input`, which also reports any open error.
 pub fn open_input_early(context: &InputContext<'_>, path: &Path) -> Option<File> {
-    let plain = context.output.is_none()
-        && !context.cache_recorder().captures_inputs()
-        && context.cache_paths.is_none()
-        && context.opened.is_empty()
-        && context.remap.is_none();
-    plain.then(|| File::open(context.resolve(path)).ok()).flatten()
+    only_opens(context).then(|| File::open(context.resolve(path)).ok()).flatten()
+}
+/// No remap, cache or output tracking: `mmap_input` would only open a file.
+pub fn only_opens(context: &InputContext<'_>) -> bool {
+    let tracked = context.output.is_some() || context.cache_recorder().captures_inputs();
+    !tracked && context.cache_paths.is_none() && context.opened.is_empty() && context.remap.is_none()
 }
 /// `mmap_input`, of the file `open_input_early` opened if it did.
 pub fn mmap_input_opened<'link>(
