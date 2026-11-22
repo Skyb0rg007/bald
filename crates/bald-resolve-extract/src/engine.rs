@@ -369,7 +369,23 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         let replay = Link { demand_live: Some(&live), ..link };
         selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
-    while group_libraries.update(name_hash_keys, files, &lazy, &selected.live, &chosen) {
+    loop {
+        let shown = group_libraries.passes.clone();
+        if !group_libraries.update(name_hash_keys, files, &lazy, &selected.live, &chosen) {
+            break;
+        }
+        let kept: Vec<_> =
+            (0..shown.len()).filter(|&i| shown[i].is_none() && group_libraries.passes[i].is_some()).collect();
+        if lto.count == 0
+            && bald_resolve_group_libraries::selection_stands(
+                (name_hash_keys, files, &file_seeds, &lazy),
+                &kept,
+                (&selected.live, &selected.order, chosen.triggers.as_deref()),
+                |member| resolved.member(member),
+            )
+        {
+            continue;
+        }
         forget_attempt(&lazy, why.as_deref_mut(), recorded);
         chosen = ordered_gnu(&group_libraries);
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;

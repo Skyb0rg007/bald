@@ -167,3 +167,43 @@ impl Libraries {
         changed
     }
 }
+/// A selection's live inputs, extraction order and recorded triggers.
+type Selected<'s> = (&'s [bool], &'s [usize], Option<&'s [(usize, usize)]>);
+/// Whether showing the libraries `kept` newly keeps leaves the last
+/// selection: none brings references to unread members, and none defines a
+/// name that drew a selected member in (any of its names when no trigger is
+/// known) or that a selected member holds as COMMON. Then replaying the
+/// drain draws in the same members in the same order.
+pub fn selection_stands<'a, 'link: 'a, T: ExtractionInput<'link>>(
+    (keys, files, seeds, lazy): (&NameHashKeys, &[T], &[FileSeed<'link, '_>], &'a LazyTable),
+    kept: &[usize],
+    (live, order, triggers): Selected<'_>,
+    entries: impl Fn(usize) -> &'a [Option<bald_resolve_lazy_table::EntryRef<'a>>],
+) -> bool {
+    let mut defined = rustc_hash::FxHashSet::default();
+    for &library in kept {
+        let ExtractionView::Dso(dso) = files[library].extraction_view() else {
+            return false;
+        };
+        if seeds[library].queue.iter().any(|entry| !live[entry.target()]) {
+            return false;
+        }
+        defined.extend(dso.defs.keys().filter_map(|name| lazy.entry_by_name(keys, name)).map(|entry| entry.key()));
+    }
+    let mut trigger = vec![usize::MAX; if triggers.is_some() { files.len() } else { 0 }];
+    for &(member, key) in triggers.unwrap_or_default() {
+        trigger[member] = key;
+    }
+    !order.iter().any(|&member| {
+        let ExtractionView::Summary { syms, lazy: true, .. } = files[member].extraction_view() else {
+            return false;
+        };
+        let key = trigger.get(member).copied().unwrap_or(usize::MAX);
+        syms.iter().zip(entries(member)).any(|(symbol, entry)| {
+            entry.is_some_and(|entry| {
+                defined.contains(&entry.key())
+                    && (key == usize::MAX || entry.key() == key || matches!(symbol, LazySym::Common(_)))
+            })
+        })
+    })
+}
