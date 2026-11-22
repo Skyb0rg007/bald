@@ -134,7 +134,9 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             let inputs = [&*main, &*ir[order[0]], &*ir[order[1]], &*ir[order[2]]];
             let out = path(&format!("mixed-{n}"));
             link(&inputs, &out, true);
-            execute(&out, [21, 33, 126][n]);
+            // ld64 keeps the first weak definition. lld-link keeps the last
+            // regular-LTO one, and a ThinLTO one never prevails over it.
+            execute(&out, if macho { [21, 33, 126] } else { [126, 126, 33] }[n]);
         }
         let unused = compile("unused", "int missing(void); int unused(void){return missing();}", "-flto=thin");
         for thin in [false, true] {
@@ -147,7 +149,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             );
             let out = path(if thin { "thin-out" } else { "archive-out" });
             link(&[&main, &ir[0], &ir[2], &archive], &out, true);
-            execute(&out, 21);
+            execute(&out, if macho { 21 } else { 33 });
         }
         let strong = compile("strong", "int choose(void){return 9;}", "-fno-lto");
         let out = path("native-override");
@@ -288,11 +290,15 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             assert_eq!(calls(&disassemble(&modern)), calls(&new));
             let skipped = command(&inputs, &modern, true).arg("--verbose").output().unwrap();
             let stderr = String::from_utf8_lossy(&skipped.stderr);
-            // Executable-local discovery resolves symlinked temporary roots through current_exe().
+            // Executable-local discovery names the helper through current_exe(),
+            // which resolves a symlinked temporary root on Linux (/proc/self/exe)
+            // but not on macOS, where /var links to /private/var.
             let discovered_worker = std::fs::canonicalize(&installed_worker).unwrap();
             assert!(
                 skipped.status.success()
-                    && stderr.contains(&format!("skipping LTO helper {}: ", discovered_worker.display())),
+                    && [&discovered_worker, &installed_worker]
+                        .iter()
+                        .any(|worker| stderr.contains(&format!("skipping LTO helper {}: ", worker.display()))),
                 "{target}: {skipped:?}"
             );
             execute(&modern, 42);

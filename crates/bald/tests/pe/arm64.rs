@@ -851,7 +851,7 @@ int entry(void){
 "#);
     let image = t.path("arm-delay.exe");
     run(bald_msvc("entry", &image)
-        .args(["--section-alignment=16384", "/DELAYLOAD:delay-provider.dll", "/OPT:REF,ICF"])
+        .args(["/ALIGN:16384", "/DELAYLOAD:delay-provider.dll", "/OPT:REF,ICF"])
         .args([&object, &library]));
     let dump = readobj(&["--coff-imports", "--unwind", "--coff-basereloc"], &image);
     for expected in [
