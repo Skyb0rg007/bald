@@ -5,6 +5,7 @@ use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_elf_types::STT_NOTYPE;
 use bald_input_types::{DsoId, FileRef, GlobalId};
 use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use rustc_hash::FxHashSet;
 
 /// A command-line root can retain an archive DSO before a later regular
@@ -147,17 +148,24 @@ pub fn local_positions(
 ) -> Vec<(usize, GlobalId)> {
     let local: FxHashSet<_> =
         relevant.iter().copied().filter(|id| resolution.globals[id.index()].visibility() != 0).collect();
-    let mut events = Vec::new();
-    if !local.is_empty() {
-        for (file, globals) in resolution.file_globals.iter().enumerate() {
-            for (index, &global) in globals.iter().enumerate() {
-                if local.contains(&global) && files[file].symbols[files[file].first_global + index].st_other & 3 != 0 {
-                    events.push((positions.get(file).copied().unwrap_or(0), global));
-                }
-            }
-        }
+    if local.is_empty() {
+        return Vec::new();
     }
-    events
+    // Every file's globals: test visibility before the set, and in parallel
+    // (an indexed collect keeps file order).
+    resolution
+        .file_globals
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(file, globals)| {
+            let object = files[file];
+            let (local, at) = (&local, positions.get(file).copied().unwrap_or(0));
+            globals.iter().enumerate().filter_map(move |(index, &global)| {
+                (object.symbols[object.first_global + index].st_other & 3 != 0 && local.contains(&global))
+                    .then_some((at, global))
+            })
+        })
+        .collect()
 }
 
 pub fn collect_nonpositional_common<'link>(

@@ -104,7 +104,8 @@ pub(super) fn count<'link>(
         ranges.push((pc, size));
         Ok(())
     })?;
-    ranges.sort_unstable();
+    // GNU rejects overlapping FDEs: sort the ranges in parallel, as above.
+    rayon::slice::ParallelSliceMut::par_sort_unstable(&mut ranges[..]);
     let mut end = None;
     for &(pc, size) in &ranges {
         if end.is_some_and(|end| pc < end) {
