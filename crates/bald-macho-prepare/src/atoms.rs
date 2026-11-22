@@ -87,14 +87,19 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         bald_macho_atoms::split_atoms(objects);
     }
     bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
-    Split {
-        literal_folds: if opts.deduplicate_strings == Some(false) {
-            Folds::default()
-        } else {
-            bald_macho_literal_fold::fold_literals_routed(objects, opts.separate_cstring_literals, opts.routing)
+    // Both only read the split atoms.
+    let objects: &[MachoObject] = objects;
+    let (literal_folds, unwind_edges) = rayon::join(
+        || {
+            if opts.deduplicate_strings == Some(false) {
+                Folds::default()
+            } else {
+                bald_macho_literal_fold::fold_literals_routed(objects, opts.separate_cstring_literals, opts.routing)
+            }
         },
-        unwind_edges: opts.dead_strip.then(|| bald_macho_live::unwind_edges(objects)),
-    }
+        || opts.dead_strip.then(|| bald_macho_live::unwind_edges(objects)),
+    );
+    Split { literal_folds, unwind_edges }
 }
 pub fn plan(
     opts: AtomOptions<'_>,
