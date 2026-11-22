@@ -248,9 +248,6 @@ fn swift_version_name(version: u32) -> String {
 
 /// Losing weak atoms share the selected atom's placement, including local labels.
 pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &ObjectNames) -> Vec<(AtomId, AtomId)> {
-    if !objects.iter().any(|o| o.symbols.iter().any(|s| s.is_ext() && s.is_weak_def() && s.is_defined_sect())) {
-        return Vec::new();
-    }
     // Only local references can keep a losing body independently of its name.
     // Ordinary weak-only objects need no placement map or second winner table.
     // Each object's row only reads that object, so the rows build in parallel.
@@ -283,28 +280,33 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
                     }
                 }
             }
-            for section in &object.sections {
-                if section.segname == "__DWARF"
-                    || matches!(section.sectname.as_str(), "__eh_frame" | "__compact_unwind")
-                {
-                    continue;
-                }
-                for paired in paired_relocations(&section.relocs, object.cputype) {
-                    let relocation = &paired.reloc;
-                    let target = if relocation.is_extern() {
-                        let symbol = relocation.symbolnum() as usize;
-                        object
-                            .symbols
-                            .get(symbol)
-                            .filter(|s| !s.is_ext() && s.is_defined_sect())
-                            .map(|_| object.sym_sect[symbol].index())
-                    } else {
-                        InputSectionId::from_macho_ordinal(relocation.symbolnum()).map(|s| s.index())
-                    };
-                    if let Some(target) = target.filter(|&t| weak.get(t) == Some(&true)) {
-                        needed[target] = true;
-                    }
-                }
+            // What an extern relocation names to reach a weak atom locally.
+            let local_weak: Vec<bool> = (object.symbols.iter().zip(&object.sym_sect))
+                .map(|(s, section)| !s.is_ext() && s.is_defined_sect() && weak.get(section.index()) == Some(&true))
+                .collect();
+            // One object can hold most of a link's relocations: scan its
+            // sections in parallel, for the few weak atoms they reach.
+            let reached: Vec<usize> = (object.sections.par_iter())
+                .filter(|section| {
+                    section.segname != "__DWARF"
+                        && !matches!(section.sectname.as_str(), "__eh_frame" | "__compact_unwind")
+                })
+                .flat_map_iter(|section| {
+                    paired_relocations(&section.relocs, object.cputype).filter_map(|paired| {
+                        let relocation = &paired.reloc;
+                        if relocation.is_extern() {
+                            let symbol = relocation.symbolnum() as usize;
+                            (local_weak.get(symbol) == Some(&true)).then(|| object.sym_sect[symbol].index())
+                        } else {
+                            InputSectionId::from_macho_ordinal(relocation.symbolnum())
+                                .map(|s| s.index())
+                                .filter(|&t| weak.get(t) == Some(&true))
+                        }
+                    })
+                })
+                .collect();
+            for target in reached {
+                needed[target] = true;
             }
             needed
         })
