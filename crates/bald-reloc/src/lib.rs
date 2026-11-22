@@ -874,6 +874,7 @@ fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout
         }
     };
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
+    let glob_dat = GlobalSet::from_slice(layout.glob_dat, layout.global_flags.len());
     for &(entry, goff) in &layout.synthetic.got.entries {
         let GotEntry::Addr(target) = entry else {
             continue;
@@ -884,8 +885,8 @@ fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout
         let slot_at = layout.synthetic.got_addr + goff;
         match target {
             GotTarget::Global(gidx) => {
-                if !layout.glob_dat.contains(&gidx)
-                    && layout.global_flags[gidx.index()] & GF_BASE_REL != 0
+                if layout.global_flags[gidx.index()] & GF_BASE_REL != 0
+                    && !glob_dat.contains(&gidx)
                     && tags.global_size(files, resolution, gidx).is_none()
                 {
                     addrs.push(slot_at);
