@@ -5,7 +5,7 @@
 //! must leave exactly the bytes a full link writes when geometry is unchanged.
 //! Import declaration edits compare fresh binding policy across code-size changes.
 
-use bald_test_support_macho::image::{c_str, le32, load_commands};
+use bald_test_support_macho::image::{c_str, chained_imports, le32, load_commands};
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exports_text, have_tools, nm_with, objdump, run,
 };
@@ -2427,8 +2427,14 @@ fn incremental_first_reference_to_exported_weak_definition_coalesces() {
                 // location needs coalescing. Inspect the actual fixups rather
                 // than using that header bit as a reference counter.
                 assert_ne!(le32(&std::fs::read(&initial).unwrap(), 24) & 0x10000, 0);
+                // Apple's objdump prints no chained import names, so read them.
                 let fixups = |image: &Path| {
-                    objdump(&["--macho", if chained { "--chained-fixups" } else { "--weak-bind" }], image)
+                    if chained {
+                        let imports = chained_imports(&std::fs::read(image).unwrap());
+                        imports.into_iter().map(|(name, _)| name + "\n").collect()
+                    } else {
+                        objdump(&["--macho", "--weak-bind"], image)
+                    }
                 };
                 let initial_fixups = fixups(&initial);
                 assert!(

@@ -605,9 +605,10 @@ fn r_coalesces_identical_c_strings() {
     );
 }
 
-/// `-r` replaces the DWARF it drops with a debug map (N_OSO, N_SO, N_FUN
-/// stabs), which both ld64 and bald carry into the final link and dsymutil
-/// follows back to the objects.
+/// `-r` writes a debug map (N_OSO, N_SO, N_FUN stabs) beside the DWARF it
+/// keeps (see `r_preserves_dwarf_for_self_contained_relinking`), which both
+/// ld64 and bald carry into the final link and dsymutil follows back to the
+/// objects.
 #[test]
 fn r_emits_a_debug_map_so_the_result_stays_debuggable() {
     let Some(sdk) = native_sdk() else {
@@ -624,8 +625,6 @@ fn r_emits_a_debug_map_so_the_result_stays_debuggable() {
     assert!(in_secs.iter().any(|s| s.segment == "__DWARF"), "clang -g produced no __DWARF");
 
     let partial = t.link_to_ok("dm.o", &[&a, &b], &["-r"]);
-    let (_, secs) = macho_sections(&std::fs::read(&partial).unwrap());
-    assert!(secs.iter().all(|s| s.segment != "__DWARF"), "-r kept __DWARF sections");
 
     let entries = |exe: &Path| -> usize {
         let o = Command::new("dsymutil").arg("-dump-debug-map").arg(exe).output().unwrap();
@@ -638,7 +637,8 @@ fn r_emits_a_debug_map_so_the_result_stays_debuggable() {
     let link = Command::new("clang").arg(&partial).arg("-o").arg(&via_ld64).output().unwrap();
     assert_success(&link, "ld64 could not link the -r output");
     assert_eq!(exit_code(&via_ld64), Some(16));
-    assert_eq!(entries(&via_ld64), 2, "ld64 found no debug map in the -r output");
+    // The partial keeps its DWARF, so ld64 maps the partial itself.
+    assert!(entries(&via_ld64) >= 1, "ld64 found no debug map in the -r output");
 
     // Through bald, which has to forward the stabs.
     let via_bald = t.link_ok(&[&partial], &sdk.libs());

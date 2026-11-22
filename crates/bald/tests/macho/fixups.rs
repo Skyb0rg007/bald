@@ -370,7 +370,9 @@ fn pointers_dyld_cannot_fix_up_are_errors() {
 }
 
 /// A GOT slot for a LOCAL definition is filled: an "external" Mach-O
-/// relocation may still name a local symbol.
+/// relocation may still name a local symbol. A GOTPAGE load of a local is
+/// relaxed to `adrp`+`add` (as ld64 does), so the slot comes from a
+/// pointer-to-GOT delta, which cannot be relaxed.
 #[test]
 fn got_slot_for_a_local_symbol_is_filled() {
     if !have_tools() {
@@ -387,10 +389,17 @@ fn got_slot_for_a_local_symbol_is_filled() {
         ".section __TEXT,__text\n\
          .globl _main\n\
          _main:\n\
-         adrp x0, _lsym@GOTPAGE\n\
-         ldr  x0, [x0, _lsym@GOTPAGEOFF]\n\
+         adrp x1, _slot@PAGE\n\
+         add  x1, x1, _slot@PAGEOFF\n\
+         ldrsw x2, [x1]\n\
+         add  x1, x1, x2\n\
+         ldr  x0, [x1]\n\
          ldr  w0, [x0]\n\
          ret\n\
+         .section __TEXT,__const\n\
+         .p2align 2\n\
+         _slot:\n\
+         .long _lsym@GOT - .\n\
          .section __DATA,__data\n\
          .p2align 3\n\
          _lsym:\n\

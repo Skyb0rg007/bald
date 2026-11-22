@@ -205,7 +205,8 @@ fn init_flag_runs_the_named_function_at_load() {
     );
 }
 
-/// `-init` is a liveness root for `-dead_strip`.
+/// `-init` is a liveness root for `-dead_strip`, and pulls its definition
+/// out of an archive. (`-init` is only valid for a dylib, as in ld64.)
 #[test]
 fn dead_strip_keeps_the_init_function() {
     let Some(sdk) = native_sdk() else {
@@ -213,10 +214,22 @@ fn dead_strip_keeps_the_init_function() {
     };
     let t = Md::new();
     let init_object = t.cc("dead_init.c", "extern int ran;\nvoid dead_init(void){ ran = 40; }\n");
-    let main_object = t.cc("dead_main.c", "int ran = 0;\nint main(void){ return ran + 2; }\n");
+    let main_object = t.cc("dead_main.c", "int ran = 0;\nint get_ran(void){ return ran + 2; }\n");
     let archive = t.archive("libdeadinit.a", &[&init_object]);
-    let exe = t.link_ok(&[&main_object, &archive], &sdk.with(&["-dead_strip", "-init", "_dead_init"]));
-    assert_eq!(exit_code(&exe), Some(42), "-dead_strip removed or failed to run the -init function");
+    let dylib = t.link_to_ok(
+        "libdeadinit.dylib",
+        &[&main_object, &archive],
+        &sdk.with(&["-dylib", "-dead_strip", "-init", "_dead_init"]),
+    );
+    let host = t.host_exe(
+        "deadinithost.c",
+        "#include <dlfcn.h>\n\
+         int main(int c, char**v){ void *h = dlopen(v[1], RTLD_NOW); if(!h) return 1;\n\
+           int (*g)(void) = (int(*)(void))dlsym(h, \"get_ran\"); return g ? g() : 3; }\n",
+        &[],
+    );
+    let run = Command::new(&host).arg(&dylib).output().unwrap();
+    assert_eq!(run.status.code(), Some(42), "-dead_strip removed or failed to run the -init function");
 }
 
 /// `-why_load` names the symbol that pulled each archive member in,

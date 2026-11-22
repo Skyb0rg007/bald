@@ -270,7 +270,12 @@ fn dependency_info_preserves_native_bytes_for_inputs_and_output() {
     let original = t.cc("main.c", "int main(void) { return 0; }");
     let raw = t.path("base").with_file_name(OsString::from_vec(b"a\xff.o".to_vec()));
     let replacement = t.path("a\u{fffd}.o");
-    std::fs::copy(&original, &raw).unwrap();
+    // APFS refuses names that are not UTF-8 (EILSEQ).
+    if let Err(error) = std::fs::copy(&original, &raw) {
+        assert_eq!(error.raw_os_error(), Some(libc_eilseq()), "{error}");
+        eprintln!("skipping: the filesystem refuses non-UTF-8 names");
+        return;
+    }
     let helper = t.cc("helper.c", "int helper(void) { return 7; }");
     std::fs::copy(&helper, &replacement).unwrap();
     let out = t.path("out-é");
@@ -301,4 +306,10 @@ fn dependency_info_preserves_native_bytes_for_inputs_and_output() {
         expected.extend_from_slice(out.as_os_str().as_encoded_bytes());
         assert!(records.contains(&expected.as_slice()), "missing native output");
     }
+}
+
+/// `EILSEQ`, which a filesystem returns for a name it cannot encode.
+#[cfg(unix)]
+fn libc_eilseq() -> i32 {
+    if cfg!(target_os = "linux") { 84 } else { 92 }
 }

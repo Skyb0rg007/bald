@@ -455,11 +455,17 @@ fn alias_adds_a_second_name_for_the_same_symbol() {
     let run = Command::new(&host).arg(&dy).output().unwrap();
     assert_eq!(run.status.code(), Some(42), "dlsym could not find the alias, or it did not reach the definition");
 
-    // 3. An alias for something the link never defined is an error.
-    let (_, out) = t.link_to("al_bad.out", &[&main_o], &sdk.with(&["-alias", "_nope", "_x"]));
-    assert!(!out.status.success(), "-alias for an undefined symbol was accepted");
+    // 3. An alias for something the link never defined is a warning, as in
+    // ld64.lld (docs/compatibility.md), and the alias is not emitted.
+    let plain_o = t.cc("al_plain.c", "int main(void){ return 0; }\n");
+    let (bad, out) = t.link_to("al_bad.out", &[&plain_o], &sdk.with(&["-alias", "_nope", "_x"]));
+    assert_success(&out, "-alias with an undefined base");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("_nope"), "the error must name the symbol, got: {err}");
+    assert!(
+        err.contains("undefined base symbol '_nope' for alias '_x'"),
+        "the warning must name the symbol, got: {err}"
+    );
+    assert!(nm(&bad).lines().all(|line| line.split_whitespace().last() != Some("_x")), "the alias was emitted");
 }
 
 /// A universal binary builds through the driver, which runs the linker once
