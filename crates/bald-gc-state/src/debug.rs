@@ -1,6 +1,7 @@
 //! GNU retains debug sections reached from the debug information it keeps.
 use crate::{Live, definition_section};
 use bald_input_types::{FileRef, InputSectionId};
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 
 pub(super) fn sweep(
     pre: &bald_gc_pre::GcPre,
@@ -32,32 +33,40 @@ pub(super) fn sweep(
             }
         }
     }
-    while let Some(source) = work.pop() {
-        let object = &files[source.file().index()];
-        let Ok(relocations) = object.relas_for(source.section().index()) else {
-            continue;
-        };
-        for relocation in relocations {
-            let symbol = relocation.sym() as usize;
-            if symbol >= object.symbols.len() {
-                continue;
-            }
-            let target = if symbol < object.first_global {
-                object.sym_real_section(symbol).map(|section| InputSectionId::new(source.file(), section))
-            } else {
-                resolution.file_globals[source.file().index()]
-                    .get(symbol - object.first_global)
-                    .and_then(|id| definition_section(files, resolution.globals[id.index()].def))
-            };
-            if let Some(target) = target
-                && !files[target.file().index()].sec_class[target.section().index()].alloc()
-                && !discarded[target.file().index()].as_ref().is_some_and(|mask| mask[target.section().index()])
-                && reached.mark(target)
-            {
-                live.mark(target);
-                work.push(target);
-            }
-        }
+    // Reachability marks are atomic and order-independent: walk each level of
+    // the frontier in parallel. Firefox's debug libxul keeps hundreds of
+    // millions of debug relocations, which one thread took 330 ms to read.
+    let (reached, discarded_view): (&Live, &[Option<Vec<bool>>]) = (&reached, discarded);
+    while !work.is_empty() {
+        work = work
+            .par_iter()
+            .flat_map_iter(|&source| {
+                let object = &files[source.file().index()];
+                let relocations = object.relas_for(source.section().index()).ok();
+                relocations.into_iter().flatten().filter_map(move |relocation| {
+                    let symbol = relocation.sym() as usize;
+                    if symbol >= object.symbols.len() {
+                        return None;
+                    }
+                    let target = if symbol < object.first_global {
+                        object.sym_real_section(symbol).map(|section| InputSectionId::new(source.file(), section))
+                    } else {
+                        resolution.file_globals[source.file().index()]
+                            .get(symbol - object.first_global)
+                            .and_then(|id| definition_section(files, resolution.globals[id.index()].def))
+                    }?;
+                    (!files[target.file().index()].sec_class[target.section().index()].alloc()
+                        && !discarded_view[target.file().index()]
+                            .as_ref()
+                            .is_some_and(|mask| mask[target.section().index()])
+                        && reached.mark(target))
+                    .then(|| {
+                        live.mark(target);
+                        target
+                    })
+                })
+            })
+            .collect();
     }
     for section in candidates {
         if !reached.get(section) {
