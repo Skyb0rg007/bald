@@ -29,26 +29,6 @@ pub fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
         .collect()
 }
 
-/// A second drain is necessary only if newly bound definitions can remove
-/// a selected member. Unrelated selected archive closures stay untouched.
-pub fn shadowed_definitions<'link, T: ExtractionInput<'link>>(
-    files: &[T],
-    selected: &[usize],
-    resolved: &super::ResolvedMembers<'_, 'link, '_>,
-    lazy: &bald_resolve_lazy_table::LazyTable,
-    shadows: &bald_resolve_extract_shadows::DsoShadows,
-) -> bool {
-    selected.iter().any(|&member| {
-        let ExtractionView::Summary { syms, lazy: true, .. } = files[member].extraction_view() else {
-            return false;
-        };
-        syms.iter().zip(resolved.member(member)).any(|(symbol, entry)| {
-            matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_))
-                && entry.is_some_and(|entry| shadows.shared_before_member(entry, member, lazy))
-        })
-    })
-}
-
 /// Ambiguous compact providers retain the conservative replay path.
 pub fn conditional_definitions(selected: &[bool], shadows: &bald_resolve_extract_shadows::DsoShadows) -> bool {
     shadows.selected_conditional_provider(selected)

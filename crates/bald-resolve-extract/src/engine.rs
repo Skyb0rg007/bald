@@ -2,7 +2,7 @@ use crate::{Roots, Selection};
 use anyhow::Result;
 use bald_error::implementation::integer_context as int_context;
 use bald_input_materialize::PreParsed;
-use bald_input_types::{FileId, ObjectFile};
+use bald_input_types::{FileId, LazySym, ObjectFile};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::{Chosen, DrainOrder, forget_attempt};
 use bald_resolve_extract_demand::DemandScan;
@@ -385,6 +385,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if conditional || later_reference || pending_activation && lto.count != 0 && lto.library_rescan.is_some() {
         let mut active = active;
         let mut activated = shadows.clone();
+        // What the selection was last extracted with; only shadows added since can change it.
+        let mut replayed = activated.clone();
         let mut activation_scan = scan.clone();
         if later_reference && !chosen.in_order() {
             forget_attempt(&lazy, why.as_deref_mut(), recorded);
@@ -403,9 +405,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             (&mut active, &mut activated, &mut activation_scan),
             (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
         ) {
-            if !metadata::shadowed_definitions(files, &selected.order, &resolved, &lazy, &activated) {
+            if !newly_shadowed(files, &selected.order, &resolved, &lazy, (&replayed, &activated)) {
                 continue;
             }
+            replayed = activated.clone();
             forget_attempt(&lazy, why.as_deref_mut(), recorded);
             let rebound = resolve_lazy_members(
                 files,
@@ -845,4 +848,27 @@ fn early_undefined_roots<'link, T: ExtractionInput<'link>>(
     }
     let kept: Vec<_> = forced.iter().filter(|name| !defined.contains(name.as_bytes())).cloned().collect();
     (kept.len() < forced.len()).then_some(kept)
+}
+/// Whether a selected member's definition is shadowed now but was not when
+/// the selection was extracted. Activation only adds shadows, and a shadow
+/// matters to extraction only by hiding a definition a member was read for,
+/// so an activation that hides no selected definition leaves the selection.
+fn newly_shadowed<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    selected: &[usize],
+    resolved: &ResolvedMembers<'_, 'link, '_>,
+    lazy: &LazyTable,
+    (before, after): (&DsoShadows, &DsoShadows),
+) -> bool {
+    selected.iter().any(|&member| {
+        let ExtractionView::Summary { syms, lazy: true, .. } = files[member].extraction_view() else {
+            return false;
+        };
+        syms.iter().zip(resolved.member(member)).any(|(symbol, entry)| {
+            matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_))
+                && entry.is_some_and(|entry| {
+                    after.shared_before_member(entry, member, lazy) && !before.shared_before_member(entry, member, lazy)
+                })
+        })
+    })
 }
