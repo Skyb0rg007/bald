@@ -28,6 +28,21 @@ pub fn parse_dotted(v: &str) -> Option<u32> {
     Some((major << 16) | (minor << 8) | patch)
 }
 
+/// The install names that top-level `install-name:` lines after the first
+/// give, in order: a fast guess at the libraries a YAML stub inlines, for
+/// starting on them before the stub is parsed. Not a parse: a name may be
+/// in a document that does not apply, and a quoted multi-line one is missed.
+pub fn guess_inlined_install_names(text: &str) -> Vec<&str> {
+    (text.match_indices("\ninstall-name:"))
+        .skip(1)
+        .filter_map(|(at, key)| {
+            let value = &text[at + key.len()..];
+            let value = tbd_unquote(&value[..value.find(['\n', '\r']).unwrap_or(value.len())]);
+            (!value.is_empty()).then_some(value)
+        })
+        .collect()
+}
+
 #[inline]
 pub fn tbd_unquote(value: &str) -> &str {
     unquote(tbd_trim(value))

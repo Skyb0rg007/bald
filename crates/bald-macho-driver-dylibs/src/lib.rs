@@ -222,7 +222,53 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             }
             Ok(dylib)
         };
-        let mut dylib = parse_bytes(path, data, false)?;
+        // Locate, canonicalize, open and parse a direct re-export, once per link.
+        let located = |name: &str| {
+            reexports.located(&memo_context, name, || {
+                // `locate` starts with the external search, whose answer
+                // and misses are shared with the inline check.
+                let external = reexports.external(&memo_context, name, || external_search(name));
+                let (stub, misses) = match &external.found {
+                    Some(stub) => (Some(stub.clone()), external.misses.clone()),
+                    None => {
+                        let from = (path.as_path(), *data, target_cputype, target_subtype);
+                        let (stub, more) = bald_macho_reexport_memo::noting(|exists| {
+                            find_reexport_fallback(syslibroot, name, from, executable, runtime_paths, arch_name, exists)
+                        });
+                        (stub, [external.misses.as_slice(), &more].concat())
+                    }
+                };
+                let stub = stub?;
+                let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
+                let file = bald_input_load::open_input_early(input_context, &stub);
+                let bytes = match file.as_ref() {
+                    Some(mut handle) => {
+                        let mut bytes = Vec::new();
+                        std::io::Read::read_to_end(&mut handle, &mut bytes).ok().map(|_| bytes)
+                    }
+                    None => std::fs::read(&stub).ok(),
+                };
+                let parsed = (bytes.filter(|bytes| bald_macho_dylib::is_tbd(bytes)))
+                    .and_then(|bytes| Some((parse_bytes(&stub, &bytes, true).ok()?, bytes)));
+                Some(bald_macho_reexport_memo::Located { misses, stub, identity, parsed, file })
+            })
+        };
+        // An umbrella's parse takes about as long as finding and reading the
+        // stubs it inlines that are found outside it. Start on those its
+        // text names while it parses: the memo replays nothing until asked,
+        // so a name the walk never asks about costs only this work.
+        let guess = || {
+            let text = bald_macho_dylib::is_tbd(data).then(|| std::str::from_utf8(data).ok()).flatten();
+            let names = text.map(bald_macho_tbd_syntax::guess_inlined_install_names).unwrap_or_default();
+            (names.par_iter())
+                .filter(|name| !name.starts_with('@') && !overrides.iter().any(|(install, _)| install == *name))
+                .for_each(|name| {
+                    if reexports.external(&memo_context, name, || external_search(name)).found.is_some() {
+                        located(name);
+                    }
+                });
+        };
+        let mut dylib = rayon::join(|| parse_bytes(path, data, false), guess).0?;
         let directive_target = directives::Target { platform, min_os };
         let external_inline = |name: &str| {
             // Inline resolution now observes live search paths; such a row
@@ -265,42 +311,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         let prefetched: FxHashMap<_, _> = (dylib.reexported.par_iter())
             .filter(|name| !name.starts_with('@') && !overrides.iter().any(|(install, _)| install == *name))
             .filter_map(|name| {
-                let located = reexports.located(&memo_context, name, || {
-                    // `locate` starts with the external search, whose answer
-                    // and misses are shared with the inline check.
-                    let external = reexports.external(&memo_context, name, || external_search(name));
-                    let (stub, misses) = match &external.found {
-                        Some(stub) => (Some(stub.clone()), external.misses.clone()),
-                        None => {
-                            let from = (path.as_path(), *data, target_cputype, target_subtype);
-                            let (stub, more) = bald_macho_reexport_memo::noting(|exists| {
-                                find_reexport_fallback(
-                                    syslibroot,
-                                    name,
-                                    from,
-                                    executable,
-                                    runtime_paths,
-                                    arch_name,
-                                    exists,
-                                )
-                            });
-                            (stub, [external.misses.as_slice(), &more].concat())
-                        }
-                    };
-                    let stub = stub?;
-                    let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
-                    let file = bald_input_load::open_input_early(input_context, &stub);
-                    let bytes = match file.as_ref() {
-                        Some(mut handle) => {
-                            let mut bytes = Vec::new();
-                            std::io::Read::read_to_end(&mut handle, &mut bytes).ok().map(|_| bytes)
-                        }
-                        None => std::fs::read(&stub).ok(),
-                    };
-                    let parsed = (bytes.filter(|bytes| bald_macho_dylib::is_tbd(bytes)))
-                        .and_then(|bytes| Some((parse_bytes(&stub, &bytes, true).ok()?, bytes)));
-                    Some(bald_macho_reexport_memo::Located { misses, stub, identity, parsed, file })
-                })?;
+                let located = located(name)?;
                 Some((name.clone(), located))
             })
             .collect();
