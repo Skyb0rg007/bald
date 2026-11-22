@@ -24,8 +24,8 @@ pub fn keep_loaded(path: &Path) -> Result<()> {
     let path = path.canonicalize()?;
     let mut pinned = PINNED.lock().map_err(|_| anyhow::anyhow!("LLVM library registry poisoned"))?;
     if !pinned.contains(&path) {
-        let library = DynamicLibrary::open(&path)?;
-        std::mem::forget(library);
+        // A Unix handle is never closed; this pins the Windows module.
+        let _pinned = std::mem::ManuallyDrop::new(DynamicLibrary::open(&path)?);
         pinned.insert(path);
     }
     Ok(())

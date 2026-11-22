@@ -139,15 +139,18 @@ impl DynamicLibrary {
             .map_or(std::ptr::null_mut(), |f| f as *const () as *mut c_void)
     }
 }
+// A Unix image is never closed, as LLVM's own DynamicLibrary never closes
+// one. libLTO registers its command-line options with the shared libLLVM,
+// which can outlive it: dyld cannot unload an image with thread-locals, and
+// the LTO helper links libLLVM too. Unloading libLTO would leave its options
+// dangling there, and loading it again aborts with "Option 'O' registered
+// more than once". dyld ignores RTLD_NODELETE, so the handle is kept instead.
+// A Windows LTO.dll links LLVM statically and is released.
+#[cfg(windows)]
 impl Drop for DynamicLibrary {
     fn drop(&mut self) {
         // SAFETY: all libLTO objects borrow the owning session, so they have
         // already been disposed before the library can reach this destructor.
-        #[cfg(unix)]
-        unsafe {
-            libc::dlclose(self.0.as_ptr());
-        }
-        #[cfg(windows)]
         unsafe {
             windows_sys::Win32::Foundation::FreeLibrary(self.0.as_ptr());
         }

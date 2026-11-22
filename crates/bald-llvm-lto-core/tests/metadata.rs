@@ -68,4 +68,10 @@ fn plugin_metadata_does_not_require_embedded_codegen_support() {
         .iter()
         .any(|(name, _)| { name == b"metadata_probe_symbol" || name == b"_metadata_probe_symbol" }));
     assert!(!metadata.triple.is_empty());
+    // Releasing libLTO and loading it again must not register its LLVM
+    // options twice with a libLLVM that outlived it.
+    drop(module);
+    drop(runtime);
+    let reopened = Lib::open_for_metadata(&library).unwrap();
+    assert!(Module::parse_metadata(&reopened, &bytes).is_ok());
 }
