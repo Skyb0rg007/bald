@@ -48,6 +48,8 @@ pub struct Chosen<'link> {
     /// Allocated only for requested/retained extraction reports.
     pub reasons: Option<Box<reasons::Index>>,
     pub causal_only: bool,
+    /// GNU ordered drains: each extracted member and the name key that pulled it.
+    pub triggers: Option<Vec<(usize, usize)>>,
     pub read_at: usize,
     /// Backward member loads: the input being read when they are extracted.
     pub load_at: Vec<(usize, usize)>,

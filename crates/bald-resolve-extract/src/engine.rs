@@ -306,7 +306,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let seeded_groups = std::cell::OnceCell::new();
     let library_groups = std::cell::RefCell::new((Vec::new(), std::cell::OnceCell::new()));
     let ordered_gnu = |libraries: &bald_resolve_group_libraries::Libraries| {
-        if libraries.passes.is_empty() {
+        let mut chosen = if libraries.passes.is_empty() {
             Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds, &seeded_groups)
         } else {
             let views = libraries.inputs(files);
@@ -315,7 +315,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 *seeded = (libraries.passes.clone(), std::cell::OnceCell::new());
             }
             Chosen::in_scan_order_seeded(name_hash_keys, &views, &lazy, undefined, &rename, &file_seeds, &seeded.1)
-        }
+        };
+        chosen.triggers = Some(Vec::new());
+        chosen
     };
     let direct_gnu = !ld_lld
         && (!group_libraries.passes.is_empty()
@@ -405,7 +407,14 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             (&mut active, &mut activated, &mut activation_scan),
             (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
         ) {
-            if !newly_shadowed(files, &selected.order, &resolved, &lazy, (&replayed, &activated)) {
+            if !newly_shadowed(
+                files,
+                &selected.order,
+                chosen.triggers.as_deref(),
+                &resolved,
+                &lazy,
+                (&replayed, &activated),
+            ) {
                 continue;
             }
             replayed = activated.clone();
@@ -849,26 +858,34 @@ fn early_undefined_roots<'link, T: ExtractionInput<'link>>(
     let kept: Vec<_> = forced.iter().filter(|name| !defined.contains(name.as_bytes())).cloned().collect();
     (kept.len() < forced.len()).then_some(kept)
 }
-/// Whether a selected member's definition is shadowed now but was not when
-/// the selection was extracted. Activation only adds shadows, and a shadow
-/// matters to extraction only by hiding a definition a member was read for,
-/// so an activation that hides no selected definition leaves the selection.
+/// Whether a selected member may lose its extraction to shadows added since
+/// the selection was extracted. Activation only adds shadows, and a member
+/// drawn in by a name that is not newly shadowed is drawn in again at the
+/// same point; one with no recorded trigger counts any newly shadowed name.
 fn newly_shadowed<'link, T: ExtractionInput<'link>>(
     files: &[T],
     selected: &[usize],
+    triggers: Option<&[(usize, usize)]>,
     resolved: &ResolvedMembers<'_, 'link, '_>,
     lazy: &LazyTable,
     (before, after): (&DsoShadows, &DsoShadows),
 ) -> bool {
+    let mut trigger = vec![usize::MAX; if triggers.is_some() { files.len() } else { 0 }];
+    for &(member, key) in triggers.unwrap_or_default() {
+        trigger[member] = key;
+    }
     selected.iter().any(|&member| {
         let ExtractionView::Summary { syms, lazy: true, .. } = files[member].extraction_view() else {
             return false;
         };
-        syms.iter().zip(resolved.member(member)).any(|(symbol, entry)| {
-            matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_))
-                && entry.is_some_and(|entry| {
-                    after.shared_before_member(entry, member, lazy) && !before.shared_before_member(entry, member, lazy)
-                })
-        })
+        let mut hidden = syms.iter().zip(resolved.member(member)).filter_map(|(symbol, entry)| {
+            let entry =
+                entry.filter(|_| matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_)))?;
+            (after.shared_before_member(entry, member, lazy) && !before.shared_before_member(entry, member, lazy))
+                .then_some(entry.key())
+        });
+        let key = trigger.get(member).copied().unwrap_or(usize::MAX);
+        let drawn = key != usize::MAX && resolved.member(member).iter().flatten().any(|entry| entry.key() == key);
+        if drawn { hidden.any(|hidden| hidden == key) } else { hidden.next().is_some() }
     })
 }

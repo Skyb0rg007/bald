@@ -471,6 +471,9 @@ where
         return none;
     }
     live[member] = true;
+    if let Some(triggers) = &mut chosen.triggers {
+        triggers.push((member, entry.entry.key()));
+    }
     if !LLD {
         chosen.note_lld_pick(lazy, &entry, member);
     }
