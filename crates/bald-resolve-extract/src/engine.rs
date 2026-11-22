@@ -22,6 +22,7 @@ use bald_resolve_extract_worklist::{
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
 use bald_wrap_rename::build_wrap_rename;
+use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use std::{
     cell::Cell,
     sync::atomic::{AtomicBool, Ordering},
@@ -874,7 +875,7 @@ fn newly_shadowed<'link, T: ExtractionInput<'link>>(
     for &(member, key) in triggers.unwrap_or_default() {
         trigger[member] = key;
     }
-    selected.iter().any(|&member| {
+    selected.par_iter().any(|&member| {
         let ExtractionView::Summary { syms, lazy: true, .. } = files[member].extraction_view() else {
             return false;
         };
