@@ -53,6 +53,25 @@ pub fn load_commands(d: &[u8]) -> Vec<LoadCommand> {
         .collect()
 }
 
+/// Each `DYLD_CHAINED_IMPORT` record of the image: its name and the raw
+/// record (ordinal in the low byte, weak-import in bit 8). Read from the
+/// bytes because objdump versions disagree on whether they list imports.
+pub fn chained_imports(d: &[u8]) -> Vec<(String, u32)> {
+    let Some(command) = load_commands(d).into_iter().find(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS) else {
+        return Vec::new();
+    };
+    let blob = le32(d, command.offset + 8) as usize;
+    assert_eq!(le32(d, blob + 20), 1, "only DYLD_CHAINED_IMPORT is decoded");
+    let imports = blob + le32(d, blob + 8) as usize;
+    let symbols = blob + le32(d, blob + 12) as usize;
+    (0..le32(d, blob + 16) as usize)
+        .map(|index| {
+            let record = le32(d, imports + index * 4);
+            (c_str(d, symbols + (record >> 9) as usize), record)
+        })
+        .collect()
+}
+
 #[derive(Debug)]
 pub struct MachoSection {
     /// The segment name the section header itself records.

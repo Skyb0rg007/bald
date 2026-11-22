@@ -419,8 +419,11 @@ pub fn rebuild(
             continue;
         }
         // Weak lookup belongs to the chained fixup, not n_desc: the full
-        // symbol table keeps the actual provider's ordinal.
-        let ordinal = if ordinal == -3 {
+        // symbol table keeps the actual provider's ordinal, or flat lookup.
+        let flat = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default()) & 0x80 == 0;
+        let ordinal = if ordinal == -3 && flat {
+            i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
+        } else if ordinal == -3 {
             let text = std::str::from_utf8(&name).map_err(|_| "a weak import's name is invalid")?;
             providers
                 .get(text)

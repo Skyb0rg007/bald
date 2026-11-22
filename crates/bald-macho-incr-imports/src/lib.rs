@@ -486,7 +486,9 @@ pub fn resolve(
         search,
         names,
         optional,
-        (flags & 0x80 != 0 && image.dyld_info.is_none()).then_some(&mut weak_providers),
+        // Chained fixups look a weak definition up by coalescing (-3), in
+        // either namespace.
+        image.dyld_info.is_none().then_some(&mut weak_providers),
     )?;
     let root = names.iter().find(|name| name.starts_with("_objc_msgSend$")).and_then(|name| found.get(name)).copied();
     if let Some(ordinal) = root {
@@ -496,12 +498,15 @@ pub fn resolve(
         }
     }
     if flags & 0x80 == 0 {
+        let flat = i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP);
         let mut imports: FxHashMap<_, _> = names
             .iter()
-            .map(|name| (name.clone(), i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)))
+            .map(|name| (name.clone(), if weak_providers.contains_key(name) { -3 } else { flat }))
             .collect();
+        // Policy checks want the weak definitions' providers, not -3.
+        found.extend(weak_providers);
         if root.is_some() {
-            imports.insert("_objc_msgSend".into(), i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP));
+            imports.insert("_objc_msgSend".into(), flat);
             for name in names.iter().filter(|name| name.starts_with("_objc_msgSend$")) {
                 imports.insert(name.clone(), 0);
             }

@@ -1,6 +1,6 @@
 //! New imports in cached Mach-O links must use full-link lookup rules.
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_macho::image::{c_str, le32, load_commands};
+use bald_test_support_macho::image::{c_str, chained_imports, le32, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,16 +25,9 @@ fn ordinal(path: &Path, name: &str) -> u8 {
 }
 
 fn chained_import(path: &Path, name: &str) -> Option<(u8, bool)> {
-    let bytes = std::fs::read(path).unwrap();
-    let command = load_commands(&bytes).into_iter().find(|c| c.cmd == 0x8000_0034)?;
-    let blob = le32(&bytes, command.offset + 8) as usize;
-    assert_eq!(le32(&bytes, blob + 20), 1);
-    let imports = blob + le32(&bytes, blob + 8) as usize;
-    let symbols = blob + le32(&bytes, blob + 12) as usize;
-    (0..le32(&bytes, blob + 16) as usize).find_map(|index| {
-        let record = le32(&bytes, imports + index * 4);
-        (c_str(&bytes, symbols + (record >> 9) as usize) == name).then_some((record as u8, record & 0x100 != 0))
-    })
+    chained_imports(&std::fs::read(path).unwrap())
+        .into_iter()
+        .find_map(|(import, record)| (import == name).then_some((record as u8, record & 0x100 != 0)))
 }
 
 fn weak_metadata(path: &Path) -> (u32, Vec<String>) {
@@ -461,8 +454,14 @@ fn imported_weak_definitions_keep_coalescing_metadata_across_patches() {
                 let actual = weak_metadata(&cached);
                 assert_eq!(actual, weak_metadata(&fresh), "{key}: {stats}");
                 assert_ne!(actual.0 & 0x10000, 0, "{key} must bind to weak definition");
-                assert_eq!(actual.1.len(), usize::from(!chained), "{key}: {actual:?}");
-                if !chained {
+                if chained {
+                    // The weak lookup (-3) lives in the import's ordinal, in
+                    // either namespace, as ld64 writes it. Apple's objdump also
+                    // lists the bind under --weak-bind; upstream's lists nothing.
+                    assert_eq!(chained_import(&cached, "_value").map(|import| import.0), Some(0xfd), "{key}");
+                    assert!(actual.1.len() <= 1 && actual.1.iter().all(|r| r.contains("_value")), "{key}: {actual:?}");
+                } else {
+                    assert_eq!(actual.1.len(), 1, "{key}: {actual:?}");
                     assert!(actual.1[0].contains("_value"), "{actual:?}");
                 }
             }
