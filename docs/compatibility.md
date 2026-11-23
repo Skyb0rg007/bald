@@ -5,7 +5,7 @@ Supported behavior and limitations per format and target. See
 performance.
 
 Formats: ELF (x86-64 and the targets below), Mach-O (arm64, x86-64), PE/COFF
-(x86-64, ARM64) and WebAssembly (experimental). Bald cross-links Mach-O and
+(x86-64, ARM64) and WebAssembly. Bald cross-links Mach-O and
 PE/COFF natively on Linux; supply target objects and SDK libraries. Running the
 output needs a compatible runtime.
 
@@ -3975,7 +3975,7 @@ available, and the twins.
 
 ## WebAssembly
 
-Experimental wasm32/wasm64 support via `bald --wasm`, `bald -m wasm32`,
+Bald links wasm32/wasm64 through `bald --wasm`, `bald -m wasm32`,
 `bald -m wasm64`, or the standalone `bald-wasm` binary: static C/C++ and Rust
 links, full LTO and ThinLTO, shared memory, per-thread TLS, relocatable
 output, shared libraries and PIE main executables, with WASI and Emscripten

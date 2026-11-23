@@ -3,7 +3,7 @@
 `bald-wasm` links LLVM wasm32 and wasm64 relocatable objects into core
 WebAssembly modules. It implements linking itself and does not invoke LLD. The
 same backend runs through `bald --wasm`, `bald -m wasm32` and `bald -m wasm64`
-on any host that builds bald. The backend is experimental.
+on any host that builds bald.
 
 Bald follows the current `wasm-ld` release, today wasm-ld 23 (checked against
 LLD 23.1.1). Where an older release behaved differently, Bald does what the
