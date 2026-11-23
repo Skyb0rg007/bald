@@ -12790,6 +12790,7 @@ dependencies = [
  "bald-pe-write-exports",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-rayon",
 ]
 
 [[package]]
@@ -14339,6 +14340,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-input-name",
+ "bald-rayon",
  "bald-script-sections",
  "libc",
  "rustc-hash",

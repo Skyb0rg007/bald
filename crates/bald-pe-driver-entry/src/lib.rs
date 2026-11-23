@@ -2,6 +2,7 @@
 pub mod import_only;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 /// lld-link's findMangle() of an undefined entry, among the symbols defined
 /// eagerly or by a library's index: on i386 the first stdcall, fastcall,
 /// vectorcall or C++ function of its name, elsewhere the C++ one.
@@ -110,22 +111,24 @@ pub fn main_definitions(
             found[index] = matches(symbol, index);
         }
     };
+    let or = |a: [bool; 4], b: [bool; 4]| std::array::from_fn(|i| a[i] | b[i]);
+    // Proving the absent entries absent reads every symbol: in parallel, as
+    // a serial scan cost Godot's 4.2M symbols ~40 ms.
     let eager = eager.get_or_insert_with(|| {
-        let mut found = [false; 4];
-        for &slot in &cache.object_slots {
-            let object = &cache.objects[&(slot, u64::MAX)];
-            for symbol in &object.symbols {
-                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0
-                    || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                {
-                    mark(object.symbol_name(symbol), &mut found);
+        (cache.object_slots.par_iter())
+            .map(|&slot| {
+                let object = &cache.objects[&(slot, u64::MAX)];
+                let mut found = [false; 4];
+                for symbol in &object.symbols {
+                    if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0
+                        || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    {
+                        mark(object.symbol_name(symbol), &mut found);
+                    }
                 }
-            }
-            if found == [true; 4] {
-                break;
-            }
-        }
-        found
+                found
+            })
+            .reduce(|| [false; 4], or)
     });
     let mut found = *eager;
     for (index, found) in found.iter_mut().enumerate() {
@@ -133,14 +136,18 @@ pub fn main_definitions(
             cache.names.lookup(names[index]).is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some));
     }
     if found != [true; 4] {
-        for (id, name) in cache.names.iter() {
-            if cache.definers.get(id).is_some_and(Option::is_some) {
-                mark(name, &mut found);
-                if found == [true; 4] {
-                    break;
-                }
-            }
-        }
+        let known = found;
+        let defined = (cache.names.par_iter())
+            .filter(|&(id, _)| cache.definers.get(id).is_some_and(Option::is_some))
+            .fold(
+                || known,
+                |mut found, (_, name)| {
+                    mark(name, &mut found);
+                    found
+                },
+            )
+            .reduce(|| known, or);
+        found = or(found, defined);
     }
     found
 }

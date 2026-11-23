@@ -64,6 +64,11 @@ impl<'a> ArchiveNames<'a> {
     pub fn iter(&self) -> impl Iterator<Item = (usize, &[u8])> {
         self.shards.iter().flat_map(|shard| shard.iter().map(|entry| (entry.id, &*entry.name)))
     }
+    /// [`Self::iter`], one shard at a time across threads.
+    pub fn par_iter(&self) -> impl rayon::iter::ParallelIterator<Item = (usize, &[u8])> {
+        use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+        self.shards.par_iter().flat_map_iter(|shard| shard.iter().map(|entry| (entry.id, &*entry.name)))
+    }
     /// Import slot spellings, recorded only when a new name is inserted.
     /// GNU's auto-import planner need not revisit every ordinary symbol.
     pub(crate) fn import_names(&self) -> impl ExactSizeIterator<Item = (usize, &Cow<'a, [u8]>)> {

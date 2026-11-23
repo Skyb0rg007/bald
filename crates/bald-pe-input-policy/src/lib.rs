@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use bald_coff::CoffObject;
 use bald_script_sections::Sections;
 use identity::file_identity;
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::path::PathBuf;
 
 /// Check exact PE target spellings; machine agreement is checked after loading.
@@ -33,13 +34,21 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Aliases {
     let mut next = None;
     let mut identities = rustc_hash::FxHashMap::default();
     let mut aliases = Aliases::default();
-    for (i, bytes) in data.iter().enumerate() {
-        let mut sample = [0; 16];
-        if bytes.len() >= 16 {
-            sample.copy_from_slice(&bytes[bytes.len() - 16..]);
-        } else {
-            sample[..bytes.len()].copy_from_slice(bytes);
-        }
+    // Reading each mapped input's tail faults its last page in: thousands of
+    // inputs cost Blender ~150 ms on one thread, so sample them in parallel.
+    let tails: Vec<[u8; 16]> = data
+        .par_iter()
+        .map(|bytes| {
+            let mut sample = [0; 16];
+            if bytes.len() >= 16 {
+                sample.copy_from_slice(&bytes[bytes.len() - 16..]);
+            } else {
+                sample[..bytes.len()].copy_from_slice(bytes);
+            }
+            sample
+        })
+        .collect();
+    for (i, (bytes, &sample)) in data.iter().zip(&tails).enumerate() {
         let bucket = samples.entry((bytes.len(), sample)).or_insert(buckets::Bucket::One(i));
         if let Some(candidate) = buckets::find(bucket, i, data, &mut next) {
             if bald_coff::is_coff(bytes) {
