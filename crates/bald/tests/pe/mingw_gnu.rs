@@ -3,7 +3,7 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::gcc_bald_command as gcc_bald;
-use bald_test_support_pe::pe::{P, assert_ok, bald_as_lld_link, has, pe_command, run, stderr};
+use bald_test_support_pe::pe::{P, assert_ok, bald_as_lld_link, has, mingw_tool, pe_command, run, stderr};
 use std::process::Command;
 
 /// Whether `tool` runs, and a PE runner is at hand.
@@ -75,7 +75,7 @@ fn gcc_and_clang_typeinfo_comdats_merge() {
 fn dlltool_delay_import_libraries_keep_their_tables_in_order() {
     for arch in ["x86_64", "i686"] {
         let gcc = format!("{arch}-w64-mingw32-gcc");
-        let dlltool = format!("{arch}-w64-mingw32-dlltool");
+        let dlltool = mingw_tool(arch, "dlltool");
         if !have(&gcc) || !have(&dlltool) {
             continue;
         }
@@ -104,14 +104,14 @@ fn dlltool_delay_import_libraries_keep_their_tables_in_order() {
 #[test]
 fn resource_objects_merge_into_one_directory() {
     let gcc = "x86_64-w64-mingw32-gcc";
-    let windres = "x86_64-w64-mingw32-windres";
-    if !have(gcc) || !have(windres) {
+    let windres = mingw_tool("x86_64", "windres");
+    if !have(gcc) || !have(&windres) {
         return;
     }
     let t = P::new();
     for (name, text) in [("a", "1 \"one\""), ("b", "33 \"thirty-three\"")] {
         std::fs::write(t.path(&format!("{name}.rc")), format!("STRINGTABLE {{ {text} }}\n")).unwrap();
-        run(Command::new(windres).current_dir(t.dir.path()).args([&format!("{name}.rc"), "-o", &format!("{name}.o")]));
+        run(Command::new(&windres).current_dir(t.dir.path()).args([&format!("{name}.rc"), "-o", &format!("{name}.o")]));
     }
     compile(
         &t,
@@ -136,7 +136,7 @@ fn resource_objects_merge_into_one_directory() {
     assert_ok(&duplicate);
     assert_eq!(output(&t, "reference.exe"), "1:one 33:-\r\n");
     std::fs::write(t.path("conflict.rc"), r#"STRINGTABLE { 1 "different" }"#).unwrap();
-    run(Command::new(windres).current_dir(t.dir.path()).args(["conflict.rc", "-o", "conflict.o"]));
+    run(Command::new(&windres).current_dir(t.dir.path()).args(["conflict.rc", "-o", "conflict.o"]));
     let conflict = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "conflict.o", "-o", "conflict.exe"]);
     for mut command in [Command::new(bald_executable()), Command::new(reference_lld_path(Flavor::LdLld)), {
         let mut command = Command::new(bald_executable());
@@ -173,7 +173,7 @@ fn resource_objects_merge_into_one_directory() {
 fn undefined_wrap_and_defsym_options_apply_to_pe() {
     for arch in ["x86_64", "i686"] {
         let gcc = format!("{arch}-w64-mingw32-gcc");
-        let ar = format!("{arch}-w64-mingw32-ar");
+        let ar = mingw_tool(arch, "ar");
         if !have(&gcc) || !have(&ar) {
             continue;
         }
@@ -282,13 +282,13 @@ fn gcc_lto_objects_are_reported() {
 /// lld-link lets the weak alias keep the member out.)
 #[test]
 fn weak_externals_do_not_keep_archive_members_out() {
-    let (gcc, ar) = ("x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar");
-    if !have(gcc) || !have(ar) {
+    let (gcc, ar) = ("x86_64-w64-mingw32-gcc", mingw_tool("x86_64", "ar"));
+    if !have(gcc) || !have(&ar) {
         return;
     }
     let t = P::new();
     compile(&t, gcc, "mem.c", "int chosen(void) { return 7; }\n", &[]);
-    run(Command::new(ar).current_dir(t.dir.path()).args(["rc", "libchosen.a", "mem.o"]));
+    run(Command::new(&ar).current_dir(t.dir.path()).args(["rc", "libchosen.a", "mem.o"]));
     compile(
         &t,
         gcc,
@@ -329,8 +329,8 @@ fn weak_externals_do_not_keep_archive_members_out() {
 /// `selectany` copy wins whatever order `main` references the names in.
 #[test]
 fn archive_members_load_in_index_order() {
-    let (gcc, ar) = ("x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar");
-    if !have(gcc) || !have(ar) {
+    let (gcc, ar) = ("x86_64-w64-mingw32-gcc", mingw_tool("x86_64", "ar"));
+    if !have(gcc) || !have(&ar) {
         return;
     }
     let t = P::new();
@@ -349,7 +349,7 @@ fn archive_members_load_in_index_order() {
          int main() { printf(\"%d %d %d\\n\", fb(), fa(), shared_val); return 0; }\n",
         &[],
     );
-    run(Command::new(ar).current_dir(t.dir.path()).args(["rc", "libsel.a", "ga.o", "gb.o"]));
+    run(Command::new(&ar).current_dir(t.dir.path()).args(["rc", "libsel.a", "ga.o", "gb.o"]));
     let args = ["main.o", "-L.", "-lsel", "-o", "gnu.exe"];
     run(Command::new(gcc).current_dir(t.dir.path()).args(args));
     let gnu = output(&t, "gnu.exe");
@@ -560,7 +560,7 @@ fn ld_lld_mingw_options_apply() {
 fn gnu_long_section_names_and_duplicate_export_warnings() {
     let gcc = "x86_64-w64-mingw32-gcc";
     let ld = "x86_64-w64-mingw32-ld";
-    if !has(gcc) || !has(ld) || !has("x86_64-w64-mingw32-objdump") {
+    if !has(gcc) || !has(ld) || !has(&mingw_tool("x86_64", "objdump")) {
         eprintln!("skipping: MinGW binutils unavailable");
         return;
     }
@@ -582,7 +582,7 @@ fn gnu_long_section_names_and_duplicate_export_warnings() {
             .current_dir(t.dir.path())
             .args(["-m", "i386pep", "-e", "mainCRTStartup", "-o", image, "s.o"])
             .args(option));
-        let headers = run(Command::new("x86_64-w64-mingw32-objdump").arg("-h").arg(t.path(image)));
+        let headers = run(Command::new(mingw_tool("x86_64", "objdump")).arg("-h").arg(t.path(image)));
         let mut names: Vec<String> = headers
             .lines()
             .filter_map(|line| line.split_whitespace().nth(1))
@@ -681,14 +681,14 @@ fn leading_underscore_options_match_the_default_or_are_refused() {
 fn exclude_modules_for_implib_ship_the_objects_in_the_import_library() {
     let gcc = "x86_64-w64-mingw32-gcc";
     let ld = "x86_64-w64-mingw32-ld";
-    if !have(gcc) || !has(ld) || !has("x86_64-w64-mingw32-ar") {
+    if !have(gcc) || !has(ld) || !has(&mingw_tool("x86_64", "ar")) {
         return;
     }
     let t = P::new();
     compile(&t, gcc, "d.c", "int foo(void){ return 1; }\n", &[]);
     compile(&t, gcc, "hm.c", "int helper(void){ return 7; }\n", &[]);
     compile(&t, gcc, "u.c", "int helper(void);\nint useh(void){ return helper(); }\n", &[]);
-    run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).args(["rcs", "libh.a", "hm.o"]));
+    run(Command::new(mingw_tool("x86_64", "ar")).current_dir(t.dir.path()).args(["rcs", "libh.a", "hm.o"]));
     compile(
         &t,
         gcc,
@@ -708,7 +708,7 @@ fn exclude_modules_for_implib_ship_the_objects_in_the_import_library() {
                 .args(inputs));
             let table = run(Command::new("llvm-readobj").arg("--coff-exports").arg(t.path("d.dll")));
             exports.push(table.lines().filter(|line| line.contains("Name:")).map(str::to_owned).collect::<Vec<_>>());
-            let members = run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).args(["t", "libd.a"]));
+            let members = run(Command::new(mingw_tool("x86_64", "ar")).current_dir(t.dir.path()).args(["t", "libd.a"]));
             assert!(members.lines().any(|member| member == "hm.o"), "{linker}: {members}");
             if inputs.len() == 2 {
                 run(Command::new(gcc).current_dir(t.dir.path()).args(["c.o", "libd.a", "-o", "c.exe"]));
@@ -756,15 +756,15 @@ fn definition_imports_import_as_gnu_ld_does() {
 /// the field's reach ("relocation truncated to fit"); lld-link truncates.
 #[test]
 fn gnu_refuses_truncated_absolute_relocations() {
-    let gas = "x86_64-w64-mingw32-as";
-    if !has(gas) {
+    let gas = mingw_tool("x86_64", "as");
+    if !has(&gas) {
         eprintln!("skipping: MinGW binutils unavailable");
         return;
     }
     let t = P::new();
     let assemble = |name: &str, source: &str| {
         std::fs::write(t.path(name), source).unwrap();
-        run(Command::new(gas).current_dir(t.dir.path()).args([name, "-o", &name.replace(".s", ".o")]));
+        run(Command::new(&gas).current_dir(t.dir.path()).args([name, "-o", &name.replace(".s", ".o")]));
     };
     assemble("rel.s", ".globl mainCRTStartup\n.text\nmainCRTStartup: call far\n ret\n");
     assemble("rva.s", ".globl mainCRTStartup\n.text\nmainCRTStartup: ret\n.data\n.rva far\n");
@@ -900,13 +900,13 @@ fn gnu_relocation_reach_follows_bfd() {
 /// GNU section placement/raw inputs, with `-r` and LLD-mode refusals.
 #[test]
 fn gnu_pe_option_semantics() {
-    let (gcc, gcc32, objdump) = ("x86_64-w64-mingw32-gcc", "i686-w64-mingw32-gcc", "x86_64-w64-mingw32-objdump");
-    if !has(gcc) || !has(gcc32) || !has(objdump) {
+    let (gcc, gcc32, objdump) = ("x86_64-w64-mingw32-gcc", "i686-w64-mingw32-gcc", mingw_tool("x86_64", "objdump"));
+    if !has(gcc) || !has(gcc32) || !has(&objdump) {
         eprintln!("skipping: MinGW toolchains unavailable");
         return;
     }
     let t = P::new();
-    let dump = |image: &str| run(Command::new(objdump).arg("-p").arg(t.path(image)));
+    let dump = |image: &str| run(Command::new(&objdump).arg("-p").arg(t.path(image)));
     let exports = |image: &str| {
         let text = dump(image);
         let table = text.split("[Ordinal/Name Pointer] Table").nth(1).unwrap_or("");
@@ -964,7 +964,7 @@ fn gnu_pe_option_semantics() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("relocatable output"), "{}", stderr(&out));
     let section_address = |image: &str, section: &str| {
-        let text = run(Command::new(objdump).arg("-h").arg(t.path(image)));
+        let text = run(Command::new(&objdump).arg("-h").arg(t.path(image)));
         text.lines()
             .find_map(|line| {
                 let words: Vec<_> = line.split_whitespace().collect();

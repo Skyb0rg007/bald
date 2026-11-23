@@ -64,6 +64,24 @@ pub fn has(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok()
 }
 
+/// The GNU binutils `tool` (`nm`, `objdump`, ...) of the `arch` mingw-w64
+/// toolchain. Cross toolchains install it prefixed; MSYS2 ships only the
+/// unprefixed binary, which the toolchain's gcc locates.
+pub fn mingw_tool(arch: &str, tool: &str) -> String {
+    let prefixed = format!("{arch}-w64-mingw32-{tool}");
+    if has(&prefixed) {
+        return prefixed;
+    }
+    Command::new(format!("{arch}-w64-mingw32-gcc"))
+        .arg(format!("-print-prog-name={tool}"))
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|path| Path::new(path).is_absolute() && Path::new(path).is_file())
+        .unwrap_or(prefixed)
+}
+
 /// Run a command that must succeed and return its stdout.
 pub fn run(command: &mut Command) -> String {
     let output = command.output().unwrap();

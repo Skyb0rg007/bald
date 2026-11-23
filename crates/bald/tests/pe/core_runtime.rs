@@ -3,7 +3,7 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::fuse_ld_lld;
 use bald_test_support_pe::pe::gcc_bald_command;
-use bald_test_support_pe::pe::{P, header_field, hex, pe_command, readobj, run, tools};
+use bald_test_support_pe::pe::{P, header_field, hex, mingw_tool, pe_command, readobj, run, tools};
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -347,7 +347,10 @@ int mainCRTStartup(void) {
 #[test]
 fn mingw_gcc_dll_links_like_gnu_ld() {
     let have = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have("x86_64-w64-mingw32-gcc") || !have("x86_64-w64-mingw32-objdump") || (cfg!(not(windows)) && !have("wine")) {
+    if !have("x86_64-w64-mingw32-gcc")
+        || !have(&mingw_tool("x86_64", "objdump"))
+        || (cfg!(not(windows)) && !have("wine"))
+    {
         eprintln!("skipping: mingw-w64 and/or a PE runner not installed");
         return;
     }
@@ -378,7 +381,7 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
         run(Command::new(bald_executable()).current_dir(t.dir.path()).args(&words[1..]));
     };
     let objdump = |file: &Path| {
-        let out = Command::new("x86_64-w64-mingw32-objdump").arg("-p").arg(file).output().unwrap();
+        let out = Command::new(mingw_tool("x86_64", "objdump")).arg("-p").arg(file).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let image_base = |dump: &str| {
@@ -454,7 +457,8 @@ fn mingw_i386_cxx_program_runs() {
 fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     let gcc = "i686-w64-mingw32-gcc";
     let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have(gcc) || !have("i686-w64-mingw32-objdump") || !have("llvm-nm") || (cfg!(not(windows)) && !have("wine")) {
+    if !have(gcc) || !have(&mingw_tool("i686", "objdump")) || !have("llvm-nm") || (cfg!(not(windows)) && !have("wine"))
+    {
         eprintln!("skipping: i686 mingw-w64, llvm-nm and/or a PE runner not installed");
         return;
     }
@@ -478,7 +482,7 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     .unwrap();
     run(Command::new(gcc).current_dir(t.dir.path()).args(["-O1", "-c", "nd.c", "un.c"]));
     let exports = |dll: &str| -> Vec<String> {
-        let out = Command::new("i686-w64-mingw32-objdump").arg("-p").arg(t.path(dll)).output().unwrap();
+        let out = Command::new(mingw_tool("i686", "objdump")).arg("-p").arg(t.path(dll)).output().unwrap();
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .skip_while(|l| !l.contains("[Ordinal/Name Pointer] Table"))
@@ -522,7 +526,7 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     // The alias library preserves the decorated calling-convention names.
     gcc_link_with_bald(gcc, t.dir.path(), &["un.o", "libalias.a", "-o", "alias-user.exe"]);
     check_runtime("alias-user.exe");
-    let out = Command::new("i686-w64-mingw32-objdump").arg("-p").arg(t.path("plain.dll")).output().unwrap();
+    let out = Command::new(mingw_tool("i686", "objdump")).arg("-p").arg(t.path("plain.dll")).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("ImageBase\t\t6"), "an auto image base");
     assert_eq!(dll(&["-Wl,--kill-at", "-Wl,--out-implib,libnd.dll.a"], "nd.dll"), ["add", "counter", "fm", "mul"]);
     // --kill-at also gives the import library plain C names. GNU's own
@@ -577,7 +581,7 @@ fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
     let shared = "template <class T> T twice(T v) { return v + v; }\n";
     for arch in ["x86_64", "i686"] {
         let gxx = format!("{arch}-w64-mingw32-g++");
-        let objdump = format!("{arch}-w64-mingw32-objdump");
+        let objdump = mingw_tool(arch, "objdump");
         if !have(&gxx) || !have(&objdump) {
             eprintln!("skipping {arch}: mingw-w64 not installed");
             continue;
@@ -613,7 +617,7 @@ fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
         let (theirs, _) = dwarf_and_symbols(&objdump, &t.path("ld.exe"));
         assert_eq!(ours, theirs, "{arch}");
         assert!(ours.contains(&".debug_info".to_string()), "{arch}: {ours:?}");
-        let names = run(Command::new(format!("{arch}-w64-mingw32-nm")).arg(&image));
+        let names = run(Command::new(mingw_tool(arch, "nm")).arg(&image));
         // i386 C names carry their leading underscore.
         assert!(names.lines().any(|l| l.ends_with(" T main") || l.ends_with(" T _main")), "{arch}");
         assert!(symbols > 100, "{arch}: {symbols}");
@@ -664,13 +668,13 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
     // The symbol table names the constructor list the program uses (the
     // linker's, in read-only `.rdata`), not libgcc's placeholder it replaced.
     let image = t.path("bald.exe");
-    let names = run(Command::new("x86_64-w64-mingw32-nm").arg(&image));
+    let names = run(Command::new(mingw_tool("x86_64", "nm")).arg(&image));
     let list = names
         .lines()
         .find_map(|line| line.strip_suffix(" __CTOR_LIST__"))
         .and_then(|line| u64::from_str_radix(line.split_whitespace().next()?, 16).ok())
         .unwrap();
-    let headers = run(Command::new("x86_64-w64-mingw32-objdump").arg("-h").arg(&image));
+    let headers = run(Command::new(mingw_tool("x86_64", "objdump")).arg("-h").arg(&image));
     let (start, size) = headers
         .lines()
         .find_map(|line| {
@@ -1026,7 +1030,7 @@ fn mingw_library_search_skips_other_machines() {
             let dir = t.path(&format!("{arch}-{dir}"));
             std::fs::create_dir_all(&dir).unwrap();
             run(Command::new(format!("{cc}-w64-mingw32-gcc")).current_dir(&dir).args(["-c", "../foo.c"]));
-            run(Command::new(format!("{cc}-w64-mingw32-ar")).current_dir(&dir).args(["rcs", "libfoo.a", "foo.o"]));
+            run(Command::new(mingw_tool(cc, "ar")).current_dir(&dir).args(["rcs", "libfoo.a", "foo.o"]));
         }
         let gcc = format!("{arch}-w64-mingw32-gcc");
         run(Command::new(&gcc).current_dir(t.dir.path()).args(["-c", "main.c"]));
@@ -1052,7 +1056,7 @@ fn mingw_library_search_skips_other_machines() {
     }
     // The entry of an i386 link of an archive alone is `_mainCRTStartup`.
     run(Command::new("i686-w64-mingw32-gcc").current_dir(t.dir.path()).args(["-c", "crt.c"]));
-    run(Command::new("i686-w64-mingw32-ar").current_dir(t.dir.path()).args(["rcs", "libcrt.a", "crt.o"]));
+    run(Command::new(mingw_tool("i686", "ar")).current_dir(t.dir.path()).args(["rcs", "libcrt.a", "crt.o"]));
     run(Command::new(bald_executable()).current_dir(t.dir.path()).args(["-o", "crt.exe", "libcrt.a"]));
     let code = pe_command(&t.path("crt.exe"))
         .expect("PE runner")
@@ -1069,9 +1073,9 @@ fn mingw_library_search_skips_other_machines() {
 #[test]
 fn mingw_dwarf_of_discarded_comdats_is_dropped() {
     let gxx = "x86_64-w64-mingw32-g++";
-    let objdump = "x86_64-w64-mingw32-objdump";
+    let objdump = mingw_tool("x86_64", "objdump");
     let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok();
-    if !have(gxx) || !have(objdump) {
+    if !have(gxx) || !have(&objdump) {
         eprintln!("skipping: x86_64 mingw-w64 not installed");
         return;
     }
@@ -1085,7 +1089,7 @@ fn mingw_dwarf_of_discarded_comdats_is_dropped() {
     .unwrap();
     run(Command::new(gxx).current_dir(t.dir.path()).args(["-g", "-O0", "-c", "a.cc", "b.cc"]));
     let frames = |image: &str| {
-        let out = run(Command::new(objdump).arg("--dwarf=frames").arg(t.path(image)));
+        let out = run(Command::new(&objdump).arg("--dwarf=frames").arg(t.path(image)));
         let fdes: Vec<String> = out
             .lines()
             .filter(|line| line.contains(" FDE "))
