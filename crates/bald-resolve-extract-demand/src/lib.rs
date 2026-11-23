@@ -103,7 +103,15 @@ impl Interest {
                 .collect()
         } else {
             dsos.iter()
-                .map(|dso| dso.defs.keys().map(|name| names.insert(name_confirm(keys, name), name.len())).collect())
+                .map(|dso| match dso.defs.confirms(keys) {
+                    Some(confirms) => dso
+                        .defs
+                        .keys()
+                        .zip(confirms)
+                        .map(|(name, &confirm)| names.insert(confirm, name.len()))
+                        .collect(),
+                    None => dso.defs.keys().map(|name| names.insert(name_confirm(keys, name), name.len())).collect(),
+                })
                 .collect()
         };
         (Self { names: Arc::new(names), renames: FxHashMap::default(), hits: Arc::default() }, by_library)

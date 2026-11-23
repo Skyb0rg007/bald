@@ -6,6 +6,7 @@ license.workspace = true
 description.workspace = true
 edition.workspace = true
 [dependencies]
+bald-input-name = { path = "../bald-input-name" }
 bald-lto-abi = { path = "../bald-lto-abi" }
 bald-version-script = { path = "../bald-version-script" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }

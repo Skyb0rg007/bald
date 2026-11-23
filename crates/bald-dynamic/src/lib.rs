@@ -189,6 +189,20 @@ pub fn export_candidate_names<'link>(dsos: &[SharedObject<'link>], needed: &[Sha
     }
     names
 }
+/// [`export_candidate_names`], each definition with its cached `name_confirm` under `keys`.
+pub fn export_candidates<'link>(
+    (dsos, needed): (&[SharedObject<'link>], &[SharedObject<'link>]),
+    keys: &bald_input_name::NameHashKeys,
+) -> Vec<(&'link [u8], Option<u64>)> {
+    let mut names = Vec::with_capacity((dsos.iter().chain(needed)).map(|dso| dso.defs.len() + dso.refs.len()).sum());
+    for dso in dsos.iter().chain(needed) {
+        let confirms = dso.defs.confirms(keys);
+        names.extend(dso.defs.keys().enumerate().map(|(at, &name)| (name, confirms.map(|hashes| hashes[at]))));
+        let refs = dso.refs.iter().filter(|reference| reference.kind != DsoRefKind::Needed);
+        names.extend(refs.map(|reference| (reference.name, None)));
+    }
+    names
+}
 impl<'link> SharedObject<'link> {
     /// Resolve @@ requests through the default definition, without extra DSO keys.
     #[inline]

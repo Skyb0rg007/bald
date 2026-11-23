@@ -223,7 +223,10 @@ fn apply(
         lookups::collect(
             dsos,
             needed,
-            |name| resolution.lookup_idx(name),
+            (resolution.name_hash_keys, |name: &[u8], confirm: Option<u64>| match confirm {
+                Some(c) => resolution.lookup_hashed(bald_resolve_types::name_hash(name), c, name.len()),
+                None => resolution.lookup_idx(name),
+            }),
             |id| {
                 matches!(
                     resolution.globals[id.index()].def,

@@ -11,6 +11,7 @@ bald-elf-hash = { path = "../bald-elf-hash" }
 bald-dso-gnu-hash = { path = "../bald-dso-gnu-hash" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
+bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }
 rayon.workspace = true
 rustc-hash.workspace = true

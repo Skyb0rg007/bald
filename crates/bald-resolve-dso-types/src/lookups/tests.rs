@@ -60,6 +60,7 @@ fn one_and_two_workers_keep_definition_reference_and_needed_slots() {
             reference(b"missing", DsoRefKind::Weak),
         ];
     }
+    let context = bald_input_name::NameHashContext::default();
     let (direct, needed) = dsos.split_at(2);
     let lookup = |name: &[u8]| match name {
         b"first" => Some(GlobalId::from_usize_unchecked(0)),
@@ -80,10 +81,11 @@ fn one_and_two_workers_keep_definition_reference_and_needed_slots() {
                     let (found, regular) = collect(
                         direct,
                         needed,
-                        |name| {
+                        (context.keys(), |name: &[u8], confirm: Option<u64>| {
+                            assert!(confirm.is_none_or(|c| c == bald_input_name::name_confirm(context.keys(), name)));
                             calls.lock().unwrap().push(name.to_vec());
                             lookup(name)
-                        },
+                        }),
                         native,
                         None,
                     );

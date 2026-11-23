@@ -291,6 +291,21 @@ pub struct Definitions<'link> {
     source: Option<Arc<Source<'link>>>,
     /// An edit changed the map: an exact library's walks filter through it.
     edited: bool,
+    /// Each key's link-keyed confirmation hash, in [`Definitions::keys`]
+    /// order; an edit drops it.
+    confirms: OnceLock<Confirms>,
+}
+
+/// Confirmation hashes and the link keys (address and first words) they use.
+#[derive(Clone)]
+struct Confirms {
+    keys: (usize, [u64; 2]),
+    hashes: Box<[u64]>,
+}
+
+fn keys_identity(keys: &bald_input_name::NameHashKeys) -> (usize, [u64; 2]) {
+    let words = keys.words();
+    (std::ptr::from_ref(keys) as usize, [words[0], words[1]])
 }
 
 impl Default for Definitions<'_> {
@@ -351,7 +366,7 @@ impl<'link> Definitions<'link> {
     pub fn eager(map: Map<'link>) -> Self {
         // SAFETY: only the lifetime changes; see `cell`.
         let map = unsafe { std::mem::transmute::<Map<'link>, Map<'static>>(map) };
-        Definitions { map: OnceLock::from(map), source: None, edited: false }
+        Definitions { map: OnceLock::from(map), source: None, edited: false, confirms: OnceLock::new() }
     }
 
     /// Definitions answered from `lookup`, with `records` (one per dynsym entry,
@@ -389,7 +404,7 @@ impl<'link> Definitions<'link> {
             filled: OnceLock::new(),
             list: OnceLock::from(list),
         };
-        Definitions { map: OnceLock::new(), source: Some(Arc::new(source)), edited: false }
+        Definitions { map: OnceLock::new(), source: Some(Arc::new(source)), edited: false, confirms: OnceLock::new() }
     }
 
     /// The map cell at this value's lifetime. Sound because 'link can only
@@ -404,6 +419,23 @@ impl<'link> Definitions<'link> {
     fn cell_mut(&mut self) -> &mut OnceLock<Map<'link>> {
         // SAFETY: as for `cell`; `&mut self` pins 'link.
         unsafe { &mut *std::ptr::from_mut(&mut self.map).cast::<OnceLock<Map<'link>>>() }
+    }
+
+    /// Each key's `bald_input_name::name_confirm` under `keys`, in
+    /// [`Definitions::keys`] order, computed once for the link's passes
+    /// that hash every definition. None while another link's keys hold it.
+    #[track_caller]
+    pub fn confirms(&self, keys: &bald_input_name::NameHashKeys) -> Option<&[u64]> {
+        let cached = self.confirms.get_or_init(|| {
+            let hash = |name: &&[u8]| bald_input_name::name_confirm(keys, name);
+            let hashes = match self.key_slice() {
+                Some(names) if names.len() >= 1024 => names.par_iter().with_min_len(256).map(hash).collect(),
+                Some(names) => names.iter().map(hash).collect(),
+                None => self.keys().map(hash).collect(),
+            };
+            Confirms { keys: keys_identity(keys), hashes }
+        });
+        (cached.keys == keys_identity(keys)).then_some(&cached.hashes[..])
     }
 
     /// Whether an edit (LTO) has changed these definitions since the parse.
@@ -436,6 +468,7 @@ impl<'link> Definitions<'link> {
     pub fn map_mut(&mut self) -> &mut Map<'link> {
         self.map();
         self.edited = true;
+        self.confirms = OnceLock::new();
         self.cell_mut().get_mut().expect("built above")
     }
 
