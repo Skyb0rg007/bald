@@ -261,7 +261,7 @@ impl T {
     fn bald_lld_ok(&self, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
         let program = self.path("ld.lld");
         if !program.exists() {
-            std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &program).unwrap();
+            bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), &program).unwrap();
         }
         let o = Command::new(program)
             .args(["--no-fork", "-m", "elf32lriscv"])

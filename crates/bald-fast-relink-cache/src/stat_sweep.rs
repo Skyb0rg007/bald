@@ -105,9 +105,7 @@ fn file_verdict(
     #[cfg(windows)]
     let (identity, verdict) = if matches!(verdict, FileVerdict::Candidate(_)) {
         use bald_input_cache_io::stat_file;
-        let Some(opened) = std::fs::File::open(check.disk_path.as_ref()).ok().and_then(|file| stat_file(&file)) else {
-            return None;
-        };
+        let opened = std::fs::File::open(check.disk_path.as_ref()).ok().and_then(|file| stat_file(&file))?;
         let kind = if opened.size != check.size { CandidateKind::SizeChanged } else { CandidateKind::SameSize };
         (opened, FileVerdict::Candidate(kind))
     } else {

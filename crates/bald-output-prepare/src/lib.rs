@@ -801,6 +801,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn reused_output_clears_what_a_sparse_gap_holds() {
         use std::os::unix::fs::FileExt as _;
         let file = tempfile::NamedTempFile::new().unwrap();

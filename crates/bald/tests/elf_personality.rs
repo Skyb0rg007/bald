@@ -40,7 +40,7 @@ fn link(t: &TestDir, program: &Path, env: Option<&str>, args: &[&str]) -> Output
 fn alias(t: &TestDir, name: &str) -> PathBuf {
     let path = t.path(name);
     if !path.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &path).expect("link alias");
+        bald_test_support_base::fs::make_file_link(bald_executable(), &path).expect("link alias");
     }
     path
 }

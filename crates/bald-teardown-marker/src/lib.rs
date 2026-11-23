@@ -10,12 +10,15 @@
 //! The mark is `<cache>.busy`, locked by the process that made it and
 //! removed when it is done. One left by a process that died is not locked,
 //! and is not waited for.
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// Smaller outputs tear down faster than a build system starts a link.
 pub const MIN_OUTPUT: u64 = 32 << 20;
 
+#[cfg(unix)]
 fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".busy")
 }
@@ -24,6 +27,7 @@ fn path(cache: &Path) -> PathBuf {
 /// took `linked` milliseconds to link: what copying it takes at the 1 GiB/s
 /// one file is written at, or the link itself if that was longer. A full
 /// link beats neither.
+#[cfg(unix)]
 fn patience(bytes: u64, linked: u64) -> Duration {
     Duration::from_millis((bytes >> 20).max(linked).clamp(50, 5000))
 }
@@ -32,6 +36,7 @@ fn patience(bytes: u64, linked: u64) -> Duration {
 pub struct Held {
     #[cfg(unix)]
     file: std::fs::File,
+    #[cfg(unix)]
     path: PathBuf,
 }
 

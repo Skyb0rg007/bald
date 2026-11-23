@@ -416,12 +416,13 @@ pub fn replace(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_sources, raw_metadata, retire_labels};
+    use super::{decode_sources, raw_metadata};
     use bald_elf_replace_elf::Section;
 
     #[cfg(unix)]
     #[test]
     fn generic_rebuild_proof_retirement_fails_closed_and_is_repeatable() {
+        use super::retire_labels;
         use std::os::unix::fs::PermissionsExt;
         let directory = std::env::temp_dir().join(format!("bald-ctf-retire-{}", std::process::id()));
         std::fs::create_dir(&directory).unwrap();

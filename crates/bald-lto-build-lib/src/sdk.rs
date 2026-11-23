@@ -92,16 +92,6 @@ pub fn prerequisites() -> String {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn an_empty_sdk_search_reports_the_missing_sdk() {
-        assert!(
-            super::find_from(Vec::new()).unwrap_err().to_string().contains("LLVM development files were not found.")
-        );
-    }
-}
-
 /// The C++ compiler of the LLVM installation whose `llvm-config` is
 /// `config`, if it can build the helper for LLVM `release`; otherwise why
 /// not, any failing query included, for the link's error to say.
@@ -157,6 +147,16 @@ pub fn runtime_toolchain(
         "no development SDK for the selected LLVM {release}: {}; install that runtime's development files (llvm-{major}-dev on Debian/Ubuntu)",
         reasons.join("; ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_empty_sdk_search_reports_the_missing_sdk() {
+        assert!(
+            super::find_from(Vec::new()).unwrap_err().to_string().contains("LLVM development files were not found.")
+        );
+    }
 }
 
 #[cfg(all(test, unix))]

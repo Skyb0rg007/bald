@@ -1,7 +1,9 @@
 //! ld64 options whose effect depends on the output kind or target, checked
 //! and turned into what the backend takes.
 
-use anyhow::{Context as _, Result, bail};
+#[cfg(unix)]
+use anyhow::Context as _;
+use anyhow::{Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_macho::{MachoArgs, UndefinedTreatment};
 use bald_macho_core::{Arch, DylibUse, OutputKind};

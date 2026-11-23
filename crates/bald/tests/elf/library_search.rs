@@ -294,7 +294,7 @@ fn ld_run_path_is_the_run_path_without_rpath() {
     let root = dir.path();
     let object = compile_pic(root, "f", "int f(void) { return 1; }");
     let lld = root.join("ld.lld");
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
     let tags = |linker: &Path, run_path: Option<&str>, flags: &[&str]| {
         let mut command = Command::new(linker);
         command.env_remove("LD_RUN_PATH").current_dir(root);

@@ -193,7 +193,7 @@ fn pac_plt_authenticates_entries() {
     // GNU ld changes only the PLT; ld.lld also marks the output PAC.
     assert_eq!(features(&exe), 0);
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).unwrap();
+    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &lld).unwrap();
     let lld_exe = t.path("pac_lld");
     let output = Command::new(&lld)
         .args(["--no-fork", "-z", "pac-plt", "-o"])

@@ -53,9 +53,9 @@ const LDPT_GET_SYMBOLS_V3: c_int = 28;
 const LDPT_GET_WRAP_SYMBOLS: c_int = 32;
 const LDPT_REGISTER_CLAIM_FILE_HOOK_V2: c_int = 35;
 
-use bald_lto_abi::plugin::{
-    ClaimFileHook, ClaimFileHookV2, LdPluginInputFile, LdPluginSymbol, LdPluginTv, invoke_claim, ldpv_to_stv,
-};
+use bald_lto_abi::plugin::{ClaimFileHook, ClaimFileHookV2, LdPluginInputFile, LdPluginSymbol, ldpv_to_stv};
+#[cfg(unix)]
+use bald_lto_abi::plugin::{LdPluginTv, invoke_claim};
 
 // --- linker-side state -------------------------------------------------------
 

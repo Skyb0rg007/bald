@@ -65,7 +65,7 @@ pub(crate) fn path(path: &Path) -> PathBuf {
             let root = match prefix.kind() {
                 Prefix::VerbatimDisk(drive) => Some(PathBuf::from(format!("{}:\\", char::from(drive)))),
                 Prefix::VerbatimUNC(server, share) => Some(Path::new(r"\\").join(server).join(share)),
-                _ => None,
+                Prefix::Verbatim(_) | Prefix::DeviceNS(_) | Prefix::UNC(..) | Prefix::Disk(_) => None,
             };
             if let Some(mut root) = root {
                 // A drive prefix is followed by RootDir; the root above

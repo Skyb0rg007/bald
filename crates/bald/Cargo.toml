@@ -25,6 +25,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-memory-advice = { path = "../bald-memory-advice" }
 
 [dev-dependencies]
+anyhow.workspace = true
 bald-output-stage = { path = "../bald-output-stage" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-performance-policy = { path = "../bald-performance-policy" }

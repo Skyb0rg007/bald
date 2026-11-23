@@ -41,11 +41,11 @@ fn output_hard_link_is_replaced_without_truncating_its_peer() {
     assert!(!reused);
     file.write_all(b"new output").unwrap();
     drop(file);
-    output_transaction.commit().unwrap();
+    let committed = output_transaction.commit().unwrap();
     assert_eq!(std::fs::read(&peer).unwrap(), b"peer must survive");
     assert_eq!(std::fs::read(&output).unwrap(), b"new output");
 
-    for aside in output_transaction.take_superseded() {
+    for aside in committed.take_superseded() {
         drop(std::fs::remove_file(aside));
     }
     drop(std::fs::remove_file(output));

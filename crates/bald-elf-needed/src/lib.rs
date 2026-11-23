@@ -48,6 +48,7 @@ struct Search<'s, 'link> {
     /// one is not probed again.
     dirs: FxHashMap<PathBuf, bool>,
     /// The (device, inode) of each library on the line, read on first use.
+    #[cfg(unix)]
     line_files: Option<Vec<Option<(u64, u64)>>>,
 }
 /// Load what the shared libraries `dsos` need, transitively, when GNU ld
@@ -140,6 +141,7 @@ fn search<'link>(
         ld_so_conf: None,
         probes: FxHashMap::default(),
         dirs: FxHashMap::default(),
+        #[cfg(unix)]
         line_files: None,
     };
     // Look up each needed entry once; --as-needed selection is known only later, so with one on the line each library needing an entry has it looked

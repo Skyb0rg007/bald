@@ -6,6 +6,8 @@
 //! a plugin bald found itself, what discovery looked at. This records the
 //! rest and marks the cache null-only; anything it cannot account for
 //! vetoes reuse as before.
+// Recording runs on Unix only; Windows links keep the vetoes.
+#![cfg_attr(windows, allow(dead_code))]
 mod dynamic;
 mod gcc;
 mod options;

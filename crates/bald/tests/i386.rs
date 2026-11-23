@@ -735,7 +735,7 @@ fn bald_ld_dir(t: &T) -> PathBuf {
     let dir = t.path("bin");
     std::fs::create_dir_all(&dir).unwrap();
     let _ = std::fs::remove_file(dir.join("ld"));
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), dir.join("ld")).unwrap();
+    bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), dir.join("ld")).unwrap();
     dir
 }
 
@@ -2057,6 +2057,7 @@ b: .space 2
     }
 }
 
+#[cfg(unix)]
 fn shared32(library: &Path, object: &Path) {
     let output = Command::new(env!("CARGO_BIN_EXE_bald"))
         .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
@@ -2086,7 +2087,7 @@ fn i386_reset_vector_reaches_back_to_its_16_bit_entry() {
         false,
     );
     let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
     for (name, middle) in [("orphan", ""), ("placed", "  .text : { *(.text) }\n")] {
         let script = t.path(&format!("{name}.ld"));
         std::fs::write(

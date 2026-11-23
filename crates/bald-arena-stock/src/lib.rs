@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, Once, PoisonError};
 
 /// Every stocked block has this size; arena blocks grow to the same size.
 pub const SIZE: usize = 32 << 20;
+#[cfg(unix)]
 const HUGE: usize = 2 << 20;
 
 static READY: Mutex<Vec<usize>> = Mutex::new(Vec::new());
