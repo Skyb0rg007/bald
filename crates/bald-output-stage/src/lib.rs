@@ -217,6 +217,23 @@ pub fn reusable_handle(file: &std::fs::File) -> bool {
     windows_single_link(file)
 }
 
+/// `reusable_handle`, also when the file's only other name is `peer`:
+/// bald's own kept hard link of the output (`bald_output_retain`), which a
+/// patch writes through by design. Unix keeps a copy there, not a link.
+#[cfg(unix)]
+pub fn reusable_handle_beside(file: &std::fs::File, _peer: &Path) -> bool {
+    reusable_handle(file)
+}
+
+#[cfg(windows)]
+pub fn reusable_handle_beside(file: &std::fs::File, peer: &Path) -> bool {
+    bald_input_name::windows_file_identity(file).is_some_and(|identity| {
+        identity.links == 1
+            || identity.links == 2
+                && entry_identity(peer).is_ok_and(|kept| kept == FileIdentity(identity.device, identity.inode))
+    })
+}
+
 #[cfg(unix)]
 pub fn file_identity(_file: &std::fs::File, metadata: &std::fs::Metadata) -> Option<FileIdentity> {
     use std::os::unix::fs::MetadataExt as _;

@@ -730,6 +730,29 @@ pub fn stage_for_patch(
     transaction: &OutputTransaction,
     mode: OutputMode,
 ) -> Result<()> {
+    stage(path, file, transaction, mode, None)
+}
+
+/// [`stage_for_patch`] for an output whose copy bald keeps at `kept`: on
+/// Windows that copy is a hard link of the output, which the patch writes
+/// through, so it does not count as another name.
+pub fn stage_retained_for_patch(
+    path: &Path,
+    file: &std::fs::File,
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+    kept: &Path,
+) -> Result<()> {
+    stage(path, file, transaction, mode, Some(kept))
+}
+
+fn stage(
+    path: &Path,
+    file: &std::fs::File,
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+    kept: Option<&Path>,
+) -> Result<()> {
     if cfg!(target_os = "linux")
         && let Err(reason) = transaction.staging.check_overwrite(file)
     {
@@ -737,7 +760,10 @@ pub fn stage_for_patch(
     }
     if !std::fs::symlink_metadata(path)
         .is_ok_and(|metadata| bald_output_stage::reusable_metadata(&metadata, mode == OutputMode::Executable))
-        || !bald_output_stage::reusable_handle(file)
+        || !kept.map_or_else(
+            || bald_output_stage::reusable_handle(file),
+            |kept| bald_output_stage::reusable_handle_beside(file, kept),
+        )
     {
         bail!("{} is not reused in place", path.display());
     }

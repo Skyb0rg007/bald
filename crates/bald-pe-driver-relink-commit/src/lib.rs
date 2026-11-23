@@ -118,20 +118,22 @@ pub fn commit(
         // until the final identity below, no proof can reuse this cache for
         // a partly written image, PDB or patch state.
         written(tx.disown())?;
-        // Staged, so a patch interrupted outright leaves neither torn.
-        bald_output_io::stage_for_patch(
+        // Staged, so a patch interrupted outright leaves neither torn. The
+        // copies `retain_outputs` kept are hard links of these on Windows.
+        let stage = |path: &Path, file: &std::fs::File, mode, kept: Option<PathBuf>| match kept {
+            Some(kept) => bald_output_io::stage_retained_for_patch(path, file, request.output_transaction, mode, &kept),
+            None => bald_output_io::stage_for_patch(path, file, request.output_transaction, mode),
+        };
+        let cache_path = c.cache.cache_path();
+        stage(
             request.output,
             &file,
-            request.output_transaction,
             bald_output_io::OutputMode::Executable,
+            cache_path.map(bald_output_retain::path_beside),
         )?;
         if let Some((path, pdb, _)) = &pdb_file {
-            bald_output_io::stage_for_patch(
-                path,
-                pdb,
-                request.output_transaction,
-                bald_output_io::OutputMode::Regular,
-            )?;
+            let kept = cache_path.map(|cache| bald_input_cache_io::side_file(cache, PDB_KEPT));
+            stage(path, pdb, bald_output_io::OutputMode::Regular, kept)?;
         }
         bald_output_patch_write::write_mapped(&file, &c.writes, c.len)?;
         if let Some((_, pdb, writes)) = &pdb_file {
