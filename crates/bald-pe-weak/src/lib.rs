@@ -104,6 +104,29 @@ impl<'a> Selection<'a> {
         }
         Ok(())
     }
+    /// [`Self::add_object`] for every object in order. The weak externals are
+    /// found in parallel (every symbol of every object, serially, cost Godot
+    /// 10 ms) and inserted in input order.
+    pub fn add_objects<const ORDERED: bool>(
+        &mut self,
+        objects: &'a [CoffObject<'a>],
+        prefer_nonzero: bool,
+        imports: Option<&[bald_coff_archive::ShortImport]>,
+    ) -> Result<()> {
+        use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+        let found: Vec<Vec<Alias<'a>>> = (objects.par_iter().enumerate())
+            .map(|(oi, object)| {
+                (0..object.symbols.len())
+                    .filter(|&index| object.symbols[index].storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                    .filter_map(|index| Alias::at(object, oi, index).transpose())
+                    .collect()
+            })
+            .collect::<Result<_>>()?;
+        for alias in found.into_iter().flatten() {
+            self.insert_imported::<ORDERED>(objects, alias, prefer_nonzero, imports);
+        }
+        Ok(())
+    }
     /// A loaded code import defines its thunk; a weak external is only an
     /// alias and cannot replace that definition, regardless of input order.
     /// Build this small index only when an alias occurs.

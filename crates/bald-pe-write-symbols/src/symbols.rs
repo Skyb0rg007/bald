@@ -87,9 +87,7 @@ pub fn plan<'a>(
     }
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
     let mut choices = bald_pe_weak::Selection::default().last_wins(!gnu_ld && !prefer_nonzero_weak).gnu_ld(gnu_ld);
-    for (oi, _) in objects.iter().enumerate() {
-        choices.add_object::<true>(objects, oi, prefer_nonzero_weak, Some(imports))?;
-    }
+    choices.add_objects::<true>(objects, prefer_nonzero_weak, Some(imports))?;
     // GNU/MinGW runtime lists need sentinels even when empty; i386 uses decorated 4-byte lists.
     let i386 = objects.iter().any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
     let (ctor, dtor): (&'static [u8], &'static [u8]) =
