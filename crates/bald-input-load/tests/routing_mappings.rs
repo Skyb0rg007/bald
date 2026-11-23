@@ -78,7 +78,9 @@ fn input_only_routing_mapping_freezes_racy_generations_before_consumption() {
     assert_eq!(notes[0].time, time);
     assert!(notes[0].stable || !notes[0].racy, "racy borrowed bytes cannot certify a null output");
     assert!(notes[0].content_hash.verified_raw().is_none());
-    if notes[0].racy {
+    // Windows refuses to rewrite a file another handle maps, so only Unix
+    // can race the borrowed bytes.
+    if cfg!(unix) && notes[0].racy {
         fs::write(&path, [4; 64]).unwrap();
         assert_eq!(consumed, [3; 64], "output must use the private generation");
     }

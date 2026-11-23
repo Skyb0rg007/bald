@@ -1,20 +1,14 @@
 use bald_coff::CoffObject;
 use bald_pe_write_plan::PeOptions;
 use bald_pe_write_types::StdcallExports;
-use std::process::Command;
 
 fn record(extra: &str, i386: bool) -> bool {
     let temp = tempfile::tempdir().unwrap();
     let input = temp.path().join("input.s");
     let output = temp.path().join("input.o");
     std::fs::write(&input, format!(".text\n.globl start\nstart: movl $10, %eax\nret\n{extra}")).unwrap();
-    let compiled = Command::new("llvm-mc")
-        .args([if i386 { "-triple=i686-windows-gnu" } else { "-triple=x86_64-windows-gnu" }, "-filetype=obj"])
-        .arg(&input)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .unwrap();
+    let triple = if i386 { "i686-windows-gnu" } else { "x86_64-windows-gnu" };
+    let compiled = bald_test_support_pe::pe::assembler(triple).arg("-o").arg(&output).arg(&input).output().unwrap();
     assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
     let bytes = std::fs::read(output).unwrap();
     let objects = [CoffObject::parse("input.o", &bytes).unwrap()];

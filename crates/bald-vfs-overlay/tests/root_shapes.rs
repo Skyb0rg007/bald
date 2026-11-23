@@ -23,6 +23,8 @@ fn path_base_settings_apply_only_before_roots() {
     }
 }
 
+// On Windows these roots are native, and resolving through them is right.
+#[cfg(not(windows))]
 #[test]
 fn foreign_absolute_roots_do_not_capture_native_lookalikes() {
     let cwd = std::env::current_dir().unwrap();

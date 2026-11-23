@@ -53,14 +53,7 @@ pub(super) fn sort(
 }
 
 fn group(value: &Contribution, order: &[usize]) -> usize {
-    if matches!(
-        value.2,
-        super::IDATA_2_KEY | super::IDATA_4_KEY | super::IDATA_5_KEY | super::IDATA_6_KEY | super::IDATA_7_KEY
-    ) {
-        order[value.0.object().index()]
-    } else {
-        0
-    }
+    if super::grouped_import_key(value.2) { order[value.0.object().index()] } else { 0 }
 }
 fn sort_names(values: &mut [Contribution], scratch: &mut [Contribution], order: &[usize]) {
     if values.len() < 2 {
@@ -153,14 +146,7 @@ mod tests {
                     })
                 })
                 .then_with(|| {
-                    if matches!(
-                        a.2,
-                        crate::IDATA_2_KEY
-                            | crate::IDATA_4_KEY
-                            | crate::IDATA_5_KEY
-                            | crate::IDATA_6_KEY
-                            | crate::IDATA_7_KEY
-                    ) {
+                    if crate::grouped_import_key(a.2) {
                         groups[a.0.object().index()]
                             .cmp(&groups[b.0.object().index()])
                             .then_with(|| roles[a.0.object().index()].cmp(&roles[b.0.object().index()]))

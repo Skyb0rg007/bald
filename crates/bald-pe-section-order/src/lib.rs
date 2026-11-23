@@ -15,6 +15,17 @@ const IDATA_4_KEY: u64 = u64::from_be_bytes(*b".idata$4");
 const IDATA_5_KEY: u64 = u64::from_be_bytes(*b".idata$5");
 const IDATA_6_KEY: u64 = u64::from_be_bytes(*b".idata$6");
 const IDATA_7_KEY: u64 = u64::from_be_bytes(*b".idata$7");
+
+/// Sections whose contributions follow GNU import groups (header, members,
+/// tail): the import tables, and binutils 2.46 `dlltool -y`'s delay-import
+/// tables in `.didat$N`, whose descriptor points at the header's markers.
+pub(crate) fn grouped_import_key(key: u64) -> bool {
+    matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY | IDATA_6_KEY | IDATA_7_KEY)
+        || matches!(
+            &key.to_be_bytes(),
+            b".didat$2" | b".didat$3" | b".didat$4" | b".didat$5" | b".didat$6" | b".didat$7"
+        )
+}
 /// A section name's sort key: its first eight bytes, big-endian.
 pub fn name_key(name: &[u8]) -> u64 {
     let mut bytes = [0u8; 8];
@@ -330,8 +341,7 @@ pub fn order(
                 objects[b_object].section_name_at(b_input.section().index()),
             )
         });
-        let grouped_import = name_order == std::cmp::Ordering::Equal
-            && matches!(a_key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY | IDATA_6_KEY | IDATA_7_KEY);
+        let grouped_import = name_order == std::cmp::Ordering::Equal && grouped_import_key(a_key);
         if name_order != std::cmp::Ordering::Equal || !grouped_import {
             return name_order;
         }
@@ -341,7 +351,7 @@ pub fn order(
     };
     let fixed_width_order = contributions.len() >= LARGE_SORT_MIN_CONTRIBUTIONS
         && contributions.iter().all(|&(input, _, key)| {
-            !matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY | IDATA_6_KEY | IDATA_7_KEY)
+            !grouped_import_key(key)
                 && objects[input.object().index()].section_name_at(input.section().index()).len() <= 8
         });
     if fixed_width_order {

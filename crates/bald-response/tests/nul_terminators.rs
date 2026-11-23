@@ -49,7 +49,8 @@ fn main() {
             std::fs::write(&inner, bytes).unwrap();
             for path in [&inner, &outer] {
                 let response = format!("@{}", path.display());
-                check(&[&response], &gnu);
+                // Like lld, the default quoting is the host's: Windows there.
+                check(&[&response], if cfg!(windows) { &windows } else { &gnu });
                 for (mode, expected) in [("posix", &posix), ("windows", &windows)] {
                     let flag = format!("--rsp-quoting={mode}");
                     let mut expected = expected.clone();

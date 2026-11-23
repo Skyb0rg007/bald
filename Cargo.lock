@@ -15008,6 +15008,7 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bald-script-parse",
+ "bald-test-support-pe",
  "bald-timing",
  "rustc-hash",
  "tempfile",

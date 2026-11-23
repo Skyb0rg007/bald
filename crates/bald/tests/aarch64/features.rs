@@ -274,7 +274,8 @@ fn lld_memtag_spellings_match_lld() {
             command
         };
         let out = command.args(["-e", "_start", "-o"]).arg(a.path(out)).args(flags).arg(&obj).output().unwrap();
-        let stderr = String::from_utf8_lossy(&out.stderr).replace("bald:", "ld.lld:");
+        // LLVM writes stderr in text mode: CRLF on Windows.
+        let stderr = String::from_utf8_lossy(&out.stderr).replace("bald:", "ld.lld:").replace("\r\n", "\n");
         (out.status.success(), stderr)
     };
     let notes = |out: &str| -> (Vec<String>, String, String) {

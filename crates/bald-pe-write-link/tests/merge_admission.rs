@@ -1,7 +1,6 @@
 use bald_coff::CoffObject;
 use bald_pe_write_plan::PeOptions;
 use bald_pe_write_types::StdcallExports;
-use std::process::Command;
 
 fn recorded(extra: &str, merge: Option<&str>, target: &str, machine: u16) -> bool {
     let t = tempfile::tempdir().unwrap();
@@ -11,13 +10,7 @@ fn recorded(extra: &str, merge: Option<&str>, target: &str, machine: u16) -> boo
     let code = if machine == 0xaa64 { ".long 0x52800540,0xd65f03c0" } else { ".byte 0xb8,42,0,0,0,0xc3" };
     let directive = merge.map_or(String::new(), |m| format!(".section .drectve,\"yn\"\n.ascii \" /merge:{m}\"\n"));
     std::fs::write(&input, format!(".text\n.p2align 2\n.globl {name}\n{name}: {code}\n{extra}\n{directive}")).unwrap();
-    let result = Command::new("llvm-mc")
-        .args(["-triple", target, "-filetype=obj"])
-        .arg(&input)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
+    let result = bald_test_support_pe::pe::assembler(target).arg("-o").arg(&object).arg(&input).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let data = std::fs::read(&object).unwrap();
     let objects = [CoffObject::parse("input.obj", &data).unwrap()];

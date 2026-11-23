@@ -57,6 +57,13 @@ fn updates_ranges_and_reopened_roots_match_an_ordered_map() {
     let original = Tree::new(&reopened, root).unwrap();
     assert_eq!(original.get(0).unwrap().unwrap().as_ref(), &0u128.to_le_bytes());
 }
+/// Replace `path` as another writer would. Windows cannot rewrite a file
+/// that live sessions map, but a rename may replace it, as on Unix.
+fn replace(path: &std::path::Path, bytes: &[u8]) {
+    let temporary = path.with_extension("replacement");
+    std::fs::write(&temporary, bytes).unwrap();
+    std::fs::rename(&temporary, path).unwrap();
+}
 #[test]
 fn absent_or_truncated_publication_cannot_reuse_a_previous_root() {
     let dir = tempfile::tempdir().unwrap();
@@ -70,11 +77,11 @@ fn absent_or_truncated_publication_cannot_reuse_a_previous_root() {
     tree.set(1, Some(&[3])).unwrap();
     let updated = tree.root();
     s.save();
-    std::fs::write(&path, &old).unwrap();
+    replace(&path, &old);
     let reopened = session(dir.path());
     assert!(Tree::new(&reopened, updated).is_none());
     assert_eq!(Tree::new(&reopened, root).unwrap().get(1).unwrap().unwrap().as_ref(), &[2]);
-    std::fs::write(&path, &old[..old.len() / 2]).unwrap();
+    replace(&path, &old[..old.len() / 2]);
     assert!(Tree::new(&session(dir.path()), root).is_none());
     assert!(Tree::new(&reopened, [0; 16]).is_none());
     assert!(Tree::new(&reopened, empty()).unwrap().get(1).unwrap().is_none());

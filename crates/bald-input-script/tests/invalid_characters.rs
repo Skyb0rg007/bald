@@ -51,6 +51,11 @@ fn skipped_invalid_filename_bytes_and_quoted_native_names_are_distinct() {
     assert!(!explicit.warnings.is_empty());
     assert!(parse_for(unquoted, None, false).unwrap().is_none());
     let quoted = b"INPUT(\"\xffignored.o\")";
+    // Windows cannot name a file with the non-UTF-8 byte; Unix keeps it.
+    if cfg!(windows) {
+        assert!(parse_for(quoted, None, false).is_err());
+        return;
+    }
     let implicit = parse_for(quoted, None, false).unwrap().unwrap();
     assert!(!implicit.has_invalid_characters);
     assert!(!implicit.invalid_filename_token);

@@ -8,14 +8,15 @@ fn startup_support_multiplicity_and_native_names() {
         }
     }
     assert!(parse_linking_bytes_for(b"STARTUP(one.o)", None, false, true).is_err());
-    let script = parse_linking_bytes_for(b"STARTUP(\"raw-\xff.o\")", None, false, false).unwrap();
+    let script = parse_linking_bytes_for(b"STARTUP(\"raw-\xff.o\")", None, false, false);
+    // Windows cannot name a file with the non-UTF-8 byte; Unix keeps it.
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        assert_eq!(script.startup.unwrap().as_os_str().as_bytes(), b"raw-\xff.o");
+        assert_eq!(script.unwrap().startup.unwrap().as_os_str().as_bytes(), b"raw-\xff.o");
     }
     #[cfg(not(unix))]
-    let _ = script;
+    assert!(script.is_err());
 }
 
 #[test]

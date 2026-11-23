@@ -58,5 +58,6 @@ bald-timing = { path = "../bald-timing" }
 workspace = true
 
 [dev-dependencies]
+bald-test-support-pe = { path = "../bald-test-support-pe" }
 bald-script-parse = { path = "../bald-script-parse" }
 tempfile.workspace = true

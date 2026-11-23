@@ -15,14 +15,15 @@ fn object_for(assembly: &str, triple: &str) -> Vec<u8> {
     let source = dir.path().join("input.s");
     let output = dir.path().join("input.o");
     std::fs::write(&source, assembly).unwrap();
-    let tool = std::env::var_os("LLVM_MC").unwrap_or_else(|| "llvm-mc".into());
-    let result = Command::new(tool)
-        .args(["-triple", triple, "-filetype=obj"])
-        .arg(&source)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .unwrap();
+    let mut assembler = match std::env::var_os("LLVM_MC") {
+        Some(tool) => {
+            let mut command = Command::new(tool);
+            command.args(["-triple", triple, "-filetype=obj"]);
+            command
+        }
+        None => bald_test_support_pe::pe::assembler(triple),
+    };
+    let result = assembler.arg("-o").arg(&output).arg(&source).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     std::fs::read(output).unwrap()
 }

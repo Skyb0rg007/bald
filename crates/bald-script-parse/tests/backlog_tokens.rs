@@ -26,6 +26,15 @@ fn gnu_expression_names_are_not_script_keywords() {
 }
 #[test]
 fn file_quotes_and_native_library_names_survive() {
+    // Windows cannot name a file with the non-UTF-8 byte; Unix keeps it.
+    if cfg!(windows) {
+        let script = b"INPUT(\"-lz\" -lz \"-lq\xff\")";
+        assert!(
+            parse_linking_bytes_with_context(script, None, false, false, (None, None), 4096, Default::default())
+                .is_err()
+        );
+        return;
+    }
     let script = parse(b"INPUT(\"-lz\" -lz \"-lq\xff\")", false);
     assert!(script.inputs[0].quoted);
     assert!(!script.inputs[1].quoted);
