@@ -860,13 +860,23 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     }
     // Symbol insertion order differs from object layout order: lazy offers
     // and bitcode metadata have already inserted names before their bodies.
+    // Scanning recorded most symbols' name IDs; reuse them rather than hashing
+    // every name again, and look up only the rest (locals, generated objects).
+    let mut recorded = Vec::new();
     for (oi, object) in objects.iter_mut().enumerate() {
         object.symbol_end_rank = order.object_end_ranks.get(oi).copied().filter(|&rank| rank != usize::MAX);
-        object.symbol_ranks = object
-            .symbols
-            .iter()
-            .map(|symbol| {
-                names.find(symbol.name).and_then(|id| order.symbol_ranks.get(id).copied()).unwrap_or(usize::MAX)
+        recorded.clear();
+        recorded.resize(object.symbols.len(), usize::MAX);
+        for symbol in symbols.get(oi) {
+            if let Some(slot) = recorded.get_mut(symbol.index as usize) {
+                *slot = symbol.id as usize;
+            }
+        }
+        object.symbol_ranks = (object.symbols.iter().zip(&recorded))
+            .map(|(symbol, &id)| {
+                let same = |name: &str| std::ptr::eq(name, symbol.name) || name == symbol.name;
+                let id = if id != usize::MAX && same(names.get(id)) { Some(id) } else { names.find(symbol.name) };
+                id.and_then(|id| order.symbol_ranks.get(id).copied()).unwrap_or(usize::MAX)
             })
             .collect();
     }
