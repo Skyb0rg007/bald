@@ -1,2 +1,8 @@
+# Check text out as stored, with LF, on every host: Git for Windows would
+# otherwise write CRLF, and include_str! data (help text, linker scripts,
+# fixtures) would then differ from what other hosts build.
+* text=auto eol=lf
+# Fuzz inputs are bytes, whatever they look like.
+fuzz/corpus/** -text
 # git apply needs the source tree's LF endings on every host.
 scripts/*.patch eol=lf
