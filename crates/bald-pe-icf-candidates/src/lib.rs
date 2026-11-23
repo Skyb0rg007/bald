@@ -4,7 +4,7 @@ use bald_icf_partition::partition;
 use bald_pe_comdat::Comdat;
 use bald_pe_icf_types::{Candidates, Node};
 use bald_pe_write_types::InputSectionRef;
-use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 mod retained;
@@ -34,22 +34,30 @@ pub fn build_reusing<'a>(
     let mut target_count = 0usize;
     let mut alignment_and = u32::MAX;
     let mut alignment_or = 0;
-    for (oi, object) in objects.iter().enumerate() {
-        for si in 0..object.sections.len() {
-            if kept[oi][si] && unique.is_none_or(|unique| !unique[oi][si]) && eligible(object, si, &roles[oi][si]) {
-                let alignment = object.sections[si].characteristics & (IMAGE_SCN_ALIGN_MASK | IMAGE_SCN_TYPE_NO_PAD);
-                alignment_and &= alignment;
-                alignment_or |= alignment;
-                ids[oi][si] = u32::try_from(nodes.len()).expect("too many PE ICF candidates");
-                let target_end =
-                    target_count.checked_add(object.relocs(si).len()).expect("too many PE ICF relocations");
-                nodes.push(Node {
-                    input: InputSectionRef::from_indices_unchecked(oi, si),
-                    targets: target_count..target_end,
-                    children: Vec::new(),
-                });
-                target_count = target_end;
-            }
+    // Each object's candidates in parallel (every section of every object,
+    // serially, cost Godot 17 ms); ids and target ranges follow input order.
+    let candidates: Vec<Vec<usize>> = (objects.par_iter().enumerate())
+        .map(|(oi, object)| {
+            (0..object.sections.len())
+                .filter(|&si| {
+                    kept[oi][si] && unique.is_none_or(|unique| !unique[oi][si]) && eligible(object, si, &roles[oi][si])
+                })
+                .collect()
+        })
+        .collect();
+    for (oi, (object, sections)) in objects.iter().zip(candidates).enumerate() {
+        for si in sections {
+            let alignment = object.sections[si].characteristics & (IMAGE_SCN_ALIGN_MASK | IMAGE_SCN_TYPE_NO_PAD);
+            alignment_and &= alignment;
+            alignment_or |= alignment;
+            ids[oi][si] = u32::try_from(nodes.len()).expect("too many PE ICF candidates");
+            let target_end = target_count.checked_add(object.relocs(si).len()).expect("too many PE ICF relocations");
+            nodes.push(Node {
+                input: InputSectionRef::from_indices_unchecked(oi, si),
+                targets: target_count..target_end,
+                children: Vec::new(),
+            });
+            target_count = target_end;
         }
     }
     if nodes.len() < 2 {
