@@ -143,18 +143,20 @@ fn include(
     visit: &mut impl FnMut(&Path),
 ) -> anyhow::Result<()> {
     let native = bald_script_text::native_path(pattern).map_err(anyhow::Error::msg)?;
-    let pattern = if native.has_root() { native } else { filename.parent().unwrap_or(Path::new("")).join(native) };
-    if !pattern.as_os_str().as_encoded_bytes().iter().any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\')) {
-        parse_conf(context, &pattern, dirs, depth, budget, visit)?;
+    // Only the pattern as written is a glob: the including file's directory
+    // (a native, possibly backslashed host path on Windows) is its base.
+    let base = if native.has_root() { Path::new("") } else { filename.parent().unwrap_or(Path::new("")) };
+    if !native.as_os_str().as_encoded_bytes().iter().any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\')) {
+        parse_conf(context, &base.join(native), dirs, depth, budget, visit)?;
         return Ok(());
     }
-    for file in expand(context, &pattern, budget)? {
+    for file in expand(context, base, &native, budget)? {
         parse_conf(context, &file, dirs, depth, budget, visit)?;
     }
     Ok(())
 }
-fn expand(context: &InputContext<'_>, pattern: &Path, budget: &mut usize) -> anyhow::Result<Vec<PathBuf>> {
-    let mut paths = vec![if pattern.has_root() { PathBuf::from("/") } else { PathBuf::new() }];
+fn expand(context: &InputContext<'_>, base: &Path, pattern: &Path, budget: &mut usize) -> anyhow::Result<Vec<PathBuf>> {
+    let mut paths = vec![if pattern.has_root() { PathBuf::from("/") } else { base.to_owned() }];
     let bytes = pattern.as_os_str().as_encoded_bytes();
     for part in bytes.split(|&b| b == b'/').filter(|part| !part.is_empty()) {
         // An escaped separator is still a separator in glob(3).

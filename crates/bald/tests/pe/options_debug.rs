@@ -236,11 +236,13 @@ fn msvc_type_server_pdb_survives_archive_relocation() {
     assert!(!text.contains("<unknown UDT>"), "{text}");
     let warm = link_log(&mut linker);
     assert!(warm.contains("null-link"), "{warm}");
-    // The compiler PDB is a link dependency: corrupting it forces a full link
-    // that must diagnose it.
+    // The compiler PDB is a link dependency: corrupting it forces a full link,
+    // which drops those objects' debug information with LNK4099 as lld-link
+    // does (see unusable_type_server_pdbs_drop_only_that_objects_debug_info).
     use std::io::Write;
     fs::OpenOptions::new().append(true).open(relocated.join("compiler.pdb")).unwrap().write_all(&[1]).unwrap();
-    assert!(!run_err(&mut linker).contains("null-link"));
+    let corrupted = link_log(&mut linker);
+    assert!(!corrupted.contains("null-link") && corrupted.contains("LNK4099"), "{corrupted}");
 }
 
 /// An object naming a compiler PDB (LF_TYPESERVER2) takes its types from it.

@@ -684,7 +684,8 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
         })
         .unwrap();
     assert!(start <= list && list < start + size, "constructor list must lie in .rdata");
-    assert_eq!(names.matches(" __CTOR_LIST__\n").count(), 1);
+    // Line by line: MSYS2's native nm ends lines with CRLF.
+    assert_eq!(names.lines().filter(|line| line.ends_with(" __CTOR_LIST__")).count(), 1);
 }
 
 #[test]

@@ -12,8 +12,7 @@ pub fn pdb_record_path(
         if !lld_link {
             return pdb.to_string_lossy().rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
         }
-        let absolute = std::path::absolute(pdb).unwrap_or_else(|_| pdb.to_owned());
-        return bald_input_file_name::of_path(&absolute).into_owned();
+        return bald_input_file_name::of_path(&lld_absolute(pdb)).into_owned();
     };
     // Both separators end a Windows-style file name.
     let file_name = |path: &std::path::Path| {
@@ -44,6 +43,24 @@ pub fn pdb_record_path(
     out
 }
 
+/// `pdb` made absolute as LLVM's `make_absolute` and `remove_dots` do: the
+/// working directory is joined verbatim, and only a path with a `.` or `..`
+/// component is rebuilt, with native separators. `std::path::absolute`
+/// always rebuilds on Windows, which turned lld-link's `sub/l.pdb` into
+/// `sub\l.pdb`.
+fn lld_absolute(pdb: &std::path::Path) -> std::path::PathBuf {
+    let dotted = pdb.to_string_lossy().split(['/', '\\']).any(|part| part == "." || part == "..");
+    if cfg!(windows) && !dotted {
+        if pdb.is_absolute() {
+            return pdb.to_owned();
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            return cwd.join(pdb);
+        }
+    }
+    std::path::absolute(pdb).unwrap_or_else(|_| pdb.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::pdb_record_path;
@@ -59,7 +76,7 @@ mod tests {
         // Component-wise: Windows spells it `C:\...\out\x.pdb`.
         assert!(Path::new(&absolute).ends_with("out/x.pdb") && Path::new(&absolute).is_absolute(), "{absolute}");
         let dotted = pdb_record_path(Path::new("./out/./x.pdb"), None, Path::new("a.exe"), true);
-        assert_eq!(dotted, absolute);
+        assert_eq!(Path::new(&dotted), Path::new(&absolute));
         let gnu = pdb_record_path(Path::new("./x.pdb"), None, Path::new("a.exe"), false);
         assert_eq!(gnu, "x.pdb");
     }

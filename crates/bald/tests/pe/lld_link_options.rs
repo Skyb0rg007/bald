@@ -1002,7 +1002,17 @@ fn pdb_contributions_carry_lld_links_data_crcs() {
     }
     assert!(contributions(&bald).iter().filter(|c| c.module == "* Linker *").all(|c| c.data_crc == 0));
     if let Some(lld) = lld {
-        assert_eq!(crcs, object_contributions(&lld));
+        // An LLVM built without zlib, as Windows rust-lld is, gives
+        // uninitialized data 0 rather than 0xFFFFFFFF (see `data_crc`).
+        let settled = |mut list: Vec<Contribution>| {
+            for c in &mut list {
+                if c.characteristics.contains("UNINITIALIZED") {
+                    c.data_crc = u32::MAX;
+                }
+            }
+            list
+        };
+        assert_eq!(crcs, settled(object_contributions(&lld)));
     }
 }
 
@@ -2023,7 +2033,9 @@ fn print_search_paths_lists_lld_links_order() {
         assert!(output.status.success());
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            .filter(|line| !line.contains("clang") && !line.contains("rustlib"))
+            // lld-link also lists its own toolchain's directories, such as
+            // the reference installation's `lib` (bald has none of its own).
+            .filter(|line| !line.contains("clang") && !line.contains("rustlib") && !line.contains("bald-reference-lld"))
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
@@ -2163,7 +2175,8 @@ fn duplicate_weak_definitions_follow_lld_allow_duplicate_weak() {
         for (linker, command) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))] {
             let output = link(command, options);
             assert_eq!(output.status.success(), ok, "{linker} {options:?}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            // LLVM writes stderr in text mode: CRLF on Windows.
+            let stderr = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
             assert_eq!(stderr.contains("duplicate symbol: f\n>>> defined at"), warns, "{linker} {options:?}: {stderr}");
         }
     }

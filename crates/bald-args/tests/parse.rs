@@ -1073,6 +1073,8 @@ fn lld_link_options_parse() {
         let message = format!("{message:#}");
         assert!(message.contains(error), "{option}: {message}");
     }
+    // Only off Windows does lld-link read an unknown `/name` as a path.
+    #[cfg(unix)]
     assert_eq!(paths(&ok(&["/tmp", "a.obj"])), ["F:/tmp", "F:a.obj"]);
 }
 
