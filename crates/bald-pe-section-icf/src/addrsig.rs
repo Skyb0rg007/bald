@@ -3,79 +3,114 @@ use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bstr::ByteSlice;
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::IcfOptions;
 
+struct Scan<'a> {
+    unique: Vec<bool>,
+    significant: Vec<&'a [u8]>,
+    definitions: Vec<(&'a [u8], (usize, usize))>,
+    section_names: Vec<Vec<&'a [u8]>>,
+    aliases: Vec<(&'a [u8], &'a [u8])>,
+}
+
+/// One object's share of [`keep_unique`].
+fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> Result<Scan<'a>> {
+    ensure!(
+        object.symbols.iter().all(|symbol| symbol.section_number as i64 <= object.sections.len() as i64),
+        "{}: COFF symbol names a missing section during safe ICF",
+        object.name
+    );
+    let mut out = Scan {
+        unique: vec![false; object.sections.len()],
+        significant: Vec::new(),
+        definitions: Vec::new(),
+        section_names: vec![Vec::new(); object.sections.len()],
+        aliases: Vec::new(),
+    };
+    let mark = |out: &mut Scan<'a>, index: usize| {
+        let symbol = &object.symbols[index];
+        if symbol.section_number > 0 {
+            out.unique[symbol.section_number as usize - 1] = true;
+        }
+        if matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL) {
+            out.significant.push(object.symbol_name(symbol));
+        }
+    };
+    let mut has_table = false;
+    for (si, section) in object.sections.iter().enumerate() {
+        if object.section_name_at(si) != b".llvm_addrsig" {
+            continue;
+        }
+        has_table = true;
+        let data = object.section_data(section);
+        let mut position = 0;
+        while position < data.len() {
+            let index = bald_binary_read::leb128::read_uleb128(data, &mut position)
+                .map_err(|error| anyhow::anyhow!("{}: invalid .llvm_addrsig: {error:?}", object.name))?;
+            ensure!(
+                index < object.symbols.len() as u64,
+                "{}: invalid symbol index {index} in .llvm_addrsig",
+                object.name
+            );
+            mark(&mut out, index as usize);
+        }
+    }
+    if !has_table {
+        // Without compiler evidence, references in this object can observe
+        // addresses of definitions in any other object as well as its own.
+        for index in 0..object.symbols.len() {
+            mark(&mut out, index);
+        }
+    }
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        let name = object.symbol_name(symbol);
+        if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
+            let si = symbol.section_number as usize - 1;
+            out.definitions.push((name, (oi, si)));
+            out.section_names[si].push(name);
+            if (options.export_all && options.filter.allows(&object.name, name)) || out.unique[si] {
+                out.significant.push(name);
+            }
+        }
+        if let Some(fallback) = object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index)) {
+            let fallback = object.symbols.get(fallback.index()).context("COFF weak alias names a missing symbol")?;
+            let target = object.symbol_name(fallback);
+            out.aliases.push((name, target));
+            if fallback.section_number > 0 && fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                out.definitions.push((target, (oi, fallback.section_number as usize - 1)));
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Result<Vec<Vec<bool>>> {
-    let mut unique: Vec<_> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
+    let mut unique = Vec::with_capacity(objects.len());
     let mut significant = FxHashSet::default();
     let mut definitions: FxHashMap<_, Vec<_>> = FxHashMap::default();
-    let mut section_names: Vec<Vec<Vec<&[u8]>>> = objects.iter().map(|o| vec![Vec::new(); o.sections.len()]).collect();
+    let mut section_names = Vec::with_capacity(objects.len());
     let mut aliases: FxHashMap<_, Vec<_>> = FxHashMap::default();
     for (from, to) in bald_coff::alternate_names(objects)? {
         aliases.entry(from).or_default().push(to);
     }
-    for (oi, object) in objects.iter().enumerate() {
-        ensure!(
-            object.symbols.iter().all(|symbol| symbol.section_number as i64 <= object.sections.len() as i64),
-            "{}: COFF symbol names a missing section during safe ICF",
-            object.name
-        );
-        let mut mark = |index: usize| {
-            let symbol = &object.symbols[index];
-            if symbol.section_number > 0 {
-                unique[oi][symbol.section_number as usize - 1] = true;
-            }
-            if matches!(symbol.storage_class, IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL) {
-                significant.insert(object.symbol_name(symbol));
-            }
-        };
-        let mut has_table = false;
-        for (si, section) in object.sections.iter().enumerate() {
-            if object.section_name_at(si) != b".llvm_addrsig" {
-                continue;
-            }
-            has_table = true;
-            let data = object.section_data(section);
-            let mut position = 0;
-            while position < data.len() {
-                let index = bald_binary_read::leb128::read_uleb128(data, &mut position)
-                    .map_err(|error| anyhow::anyhow!("{}: invalid .llvm_addrsig: {error:?}", object.name))?;
-                ensure!(
-                    index < object.symbols.len() as u64,
-                    "{}: invalid symbol index {index} in .llvm_addrsig",
-                    object.name
-                );
-                mark(index as usize);
-            }
+    // Each object's marks, significant names, definitions and aliases are
+    // its own: scan them in parallel (Godot: 4.2M symbols took 170 ms
+    // serially) and merge in object order. The fixed point below does not
+    // depend on the merge order.
+    let scans =
+        (objects.par_iter().enumerate()).map(|(oi, object)| scan(oi, object, options)).collect::<Result<Vec<_>>>()?;
+    for scan in scans {
+        unique.push(scan.unique);
+        significant.extend(scan.significant);
+        for (name, at) in scan.definitions {
+            definitions.entry(name).or_default().push(at);
         }
-        if !has_table {
-            // Without compiler evidence, references in this object can observe
-            // addresses of definitions in any other object as well as its own.
-            for index in 0..object.symbols.len() {
-                mark(index);
-            }
-        }
-        for (index, symbol) in object.symbols.iter().enumerate() {
-            let name = object.symbol_name(symbol);
-            if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
-                let si = symbol.section_number as usize - 1;
-                definitions.entry(name).or_default().push((oi, si));
-                section_names[oi][si].push(name);
-                if (options.export_all && options.filter.allows(&object.name, name)) || unique[oi][si] {
-                    significant.insert(name);
-                }
-            }
-            if let Some(fallback) = object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index)) {
-                let fallback =
-                    object.symbols.get(fallback.index()).context("COFF weak alias names a missing symbol")?;
-                let target = object.symbol_name(fallback);
-                aliases.entry(name).or_default().push(target);
-                if fallback.section_number > 0 && fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
-                    definitions.entry(target).or_default().push((oi, fallback.section_number as usize - 1));
-                }
-            }
+        section_names.push(scan.section_names);
+        for (from, to) in scan.aliases {
+            aliases.entry(from).or_default().push(to);
         }
     }
     for export in options.exports {

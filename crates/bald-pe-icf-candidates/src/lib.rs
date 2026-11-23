@@ -4,6 +4,7 @@ use bald_icf_partition::partition;
 use bald_pe_comdat::Comdat;
 use bald_pe_icf_types::{Candidates, Node};
 use bald_pe_write_types::InputSectionRef;
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 mod retained;
@@ -72,8 +73,10 @@ pub fn build_reusing<'a>(
         let input = nodes[i].input;
         objects[input.object().index()].relocs(input.section().index()).map(|r| (r.virtual_address, r.rtype))
     };
+    // Hashed in parallel, as partition hashed them before the retained seeds:
+    // serially, this was Godot's slowest ICF step (34 ms became 215 ms).
     let seeds: Vec<u64> = nodes
-        .iter()
+        .par_iter()
         .map(|node| {
             let input = node.input;
             let object = &objects[input.object().index()];

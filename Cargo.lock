@@ -12646,6 +12646,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-types",
  "bald-pe-write-plan",
+ "bald-rayon",
  "rustc-hash",
 ]
 
@@ -13245,6 +13246,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-icf-types",
  "bald-pe-write-types",
+ "bald-rayon",
  "bald-relink-reuse",
  "rustc-hash",
 ]
@@ -14733,6 +14735,7 @@ dependencies = [
  "bald-pe-section-gc",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-rayon",
  "bald-relink-reuse",
  "bstr",
  "rustc-hash",
@@ -14878,6 +14881,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 
