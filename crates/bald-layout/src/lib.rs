@@ -528,7 +528,10 @@ fn island_build<'link>(
 }
 fn assign_options<'a>(plan: &LayoutPlan<'a, '_>, strip: bool) -> bald_layout_assign::AssignOptions<'a> {
     bald_layout_assign::AssignOptions {
-        lazy_local_values: strip && plan.retry.arch.is_aarch64(),
+        // A stripped layout is a disposable plan: AArch64 thunk planning reads
+        // only branch targets' values, and RELR sizing (the only stripped pass
+        // without thunks) reads none.
+        lazy_local_values: strip && (plan.retry.arch.is_aarch64() || !plan.retry.arch.calls_need_thunks()),
         strip_all: plan.build_options.assign.strip_all || strip,
         ..plan.build_options.assign
     }
