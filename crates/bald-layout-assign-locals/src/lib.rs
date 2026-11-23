@@ -179,7 +179,7 @@ fn build_file_symbols_with_wide<'link, const WIDE: bool>(
         .with_min_len(files_per_task)
         .enumerate()
         .map(|(file_index, object)| {
-            if relaxing_machine(object.e_machine) && object.first_global >= 4096 && !context.deletions.is_empty() {
+            if relaxing_machine(object.e_machine) && !context.deletions.is_empty() {
                 build_object_symbols::<true, WIDE>(context, file_index, object)
             } else {
                 build_object_symbols::<false, WIDE>(context, file_index, object)
