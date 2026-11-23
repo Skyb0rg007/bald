@@ -85,7 +85,7 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
         let section = section.strip_suffix(')').unwrap();
         // Archive members are named as lld names them: by member name.
         assert!(!file.contains("member.lib"), "{line}");
-        let (path, _) = objects
+        let (path, name) = objects
             .iter()
             .find(|(path, _)| Path::new(file) == **path)
             .unwrap_or_else(|| panic!("unexpected input {file}"));
@@ -95,7 +95,7 @@ fn lldmap_lists_contributions_where_the_image_holds_them() {
         assert_eq!(size, raw_size as u64, "{line}");
         if relocations == 0 && raw != 0 && size != 0 {
             assert_eq!(read_at_rva(&exe, address, raw_size), object[raw..raw + raw_size], "{line}");
-            compared.push(format!("{}:({section})", file.rsplit('/').next().unwrap()));
+            compared.push(format!("{name}:({section})"));
         }
     }
     for wanted in ["b.obj:(.data)", "c.obj:(.rdata)", "a.obj:(.rdata)"] {
