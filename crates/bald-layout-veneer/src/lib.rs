@@ -884,11 +884,9 @@ fn group_routes(
     }
     let slots: FxHashMap<u64, u64> =
         (group.targets.iter().copied()).zip(offsets.iter().map(|offset| base + offset)).collect();
-    let redirects: Vec<(u64, u64)> = group
-        .parts
-        .par_iter()
-        .flat_map_iter(|part| part.iter().map(|&(site, target)| (site, slots[&target])))
-        .collect();
+    // One part can hold a million branches (Chrome arm64): split within parts.
+    let redirects: Vec<(u64, u64)> =
+        group.parts.par_iter().flat_map(|part| part.par_iter().map(|&(site, target)| (site, slots[&target]))).collect();
     if let Some(&(site, address)) = redirects.par_iter().find_first(|&&(site, address)| !in_range(site, address, range))
     {
         return Err(bald_error::internal(format!(

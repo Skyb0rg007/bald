@@ -117,7 +117,10 @@ pub fn inputs_ends<'view>(
 ) -> (Vec<u64>, Vec<Prebuilt<'view>>) {
     let slot = |output: OutputSectionId| outputs.iter().position(|&o| o == output);
     let fresh = || (vec![None::<u64>; outputs.len()], outputs.iter().map(|_| Part::new()).collect::<Vec<_>>());
+    // Each fold keeps its own 64-bucket part per output, and boundary queries
+    // walk every part: let a fold span many files (Chrome arm64: ~10k folds).
     let folds: Vec<(Vec<Option<u64>>, Vec<Part<'view>>)> = (layout.placements.par_iter().zip(files))
+        .with_min_len(64)
         .fold(fresh, |(mut ends, mut parts), (placements, file)| {
             for (part, &output) in parts.iter_mut().zip(outputs) {
                 part.add(placements, output);
