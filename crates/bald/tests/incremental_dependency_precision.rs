@@ -41,7 +41,26 @@ fn chroot_rename_checks_the_actual_input_kind() {
     compile(dir, "x86_64-linux-gnu", "start", ".text\n.globl _start\n_start: ret\n");
     let old = dir.join("old.so");
     let new = dir.join("new.so");
-    let rooted = |path: &Path| root.join(path.strip_prefix("/").unwrap());
+    // Where `--chroot` finds an absolute path: a Windows drive `C:` is `C`.
+    let rooted = |path: &Path| {
+        let mut inside = root.clone();
+        for component in path.components() {
+            match component {
+                std::path::Component::Prefix(prefix) => match prefix.kind() {
+                    std::path::Prefix::Disk(letter) | std::path::Prefix::VerbatimDisk(letter) => {
+                        inside.push(char::from(letter).to_string());
+                    }
+                    other @ (std::path::Prefix::Verbatim(_)
+                    | std::path::Prefix::VerbatimUNC(..)
+                    | std::path::Prefix::DeviceNS(_)
+                    | std::path::Prefix::UNC(..)) => panic!("unexpected prefix {other:?}"),
+                },
+                std::path::Component::Normal(name) => inside.push(name),
+                std::path::Component::RootDir | std::path::Component::CurDir | std::path::Component::ParentDir => {}
+            }
+        }
+        inside
+    };
     std::fs::create_dir_all(rooted(&old).parent().unwrap()).unwrap();
     checked(
         Command::new(env!("CARGO_BIN_EXE_bald"))

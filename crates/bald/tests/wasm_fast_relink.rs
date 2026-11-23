@@ -195,7 +195,8 @@ fn output_edits_that_restore_the_mtime_relink_in_full() {
     relink(&t, &[], "full");
     relink(&t, &[], "null");
     // One byte changed in place, the mtime put back (`touch -r`): only the
-    // ctime tells.
+    // ctime tells (Windows keeps none in the metadata bald reads; see the
+    // PE test of the same name).
     let output = t.path("out.wasm");
     let mtime = std::fs::metadata(&output).unwrap().modified().unwrap();
     let mut bytes = std::fs::read(&output).unwrap();
@@ -206,8 +207,10 @@ fn output_edits_that_restore_the_mtime_relink_in_full() {
     let file = std::fs::File::options().write(true).open(&output).unwrap();
     file.set_modified(mtime).unwrap();
     drop(file);
-    relink(&t, &[], "full");
-    relink(&t, &[], "null");
+    if cfg!(unix) {
+        relink(&t, &[], "full");
+        relink(&t, &[], "null");
+    }
 }
 
 #[test]

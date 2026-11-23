@@ -108,9 +108,14 @@ fn sampled_edits(input_count: usize, limit: usize) {
     }
     let inputs: Vec<_> = (0..input_count).map(|i| format!("input-{i}.o")).collect();
     fs::write(dir.join("inputs.rsp"), inputs.join("\n")).unwrap();
+    // Every staged input is rewritten now, as `fs::copy` leaves it on Unix:
+    // Windows keeps the source's mtime, which would tell bald exactly which
+    // inputs changed and leave nothing for the sample to find.
     let stage = |changed| {
         for (index, input) in inputs.iter().enumerate() {
             fs::copy(dir.join(if index < changed { "body.o" } else { "base.o" }), dir.join(input)).unwrap();
+            let file = fs::File::options().write(true).open(dir.join(input)).unwrap();
+            file.set_modified(std::time::SystemTime::now()).unwrap();
         }
     };
     let link = |cold| {

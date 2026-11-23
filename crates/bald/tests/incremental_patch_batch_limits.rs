@@ -64,10 +64,14 @@ fn an_oversized_candidate_rebuilds_without_bypassing_the_byte_limit() {
     assert_eq!(output, fs::read(dir.join("out")).unwrap());
     // Identical bytes with a new identity must still respect the independent
     // inspection ceiling instead of hashing an oversized candidate for a null link.
+    // Only Unix sees one: on Windows the copy keeps the file and its mtime,
+    // and there is no change time in the metadata bald reads.
     fs::copy(dir.join("body.o"), dir.join("input.o")).unwrap();
     let reinspected = link(false);
-    assert!(reinspected.contains("exceeds the 67108864-byte budget"), "{reinspected}");
-    assert!(!reinspected.contains("null-link:"), "{reinspected}");
+    if cfg!(unix) {
+        assert!(reinspected.contains("exceeds the 67108864-byte budget"), "{reinspected}");
+        assert!(!reinspected.contains("null-link:"), "{reinspected}");
+    }
     assert!(!reinspected.contains("patch-link:"), "{reinspected}");
     assert_eq!(output, fs::read(dir.join("out")).unwrap());
 }
