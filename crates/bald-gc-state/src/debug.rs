@@ -1,7 +1,7 @@
 //! GNU retains debug sections reached from the debug information it keeps.
 use crate::{Live, definition_section};
 use bald_input_types::{FileRef, InputSectionId};
-use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
 pub(super) fn sweep(
     pre: &bald_gc_pre::GcPre,
@@ -32,6 +32,34 @@ pub(super) fn sweep(
                 work.push(id);
             }
         }
+    }
+    // With no global defined in a non-allocated section, a debug relocation
+    // reaches only its own file. A file without candidates in which every
+    // non-allocated section a local symbol names is already reached or
+    // discarded can mark nothing: leave its sections out of the walk
+    // (Firefox debug libxul: 185 of 3169 files remain).
+    let local_only = !resolution.globals.par_iter().any(|global| {
+        definition_section(files, global.def)
+            .is_some_and(|t| !files[t.file().index()].sec_class[t.section().index()].alloc())
+    });
+    if local_only {
+        let mut open = vec![false; files.len()];
+        for section in &candidates {
+            open[section.file().index()] = true;
+        }
+        let open: Vec<bool> = (files.par_iter().enumerate().zip(open))
+            .map(|((file, object), open)| {
+                open || (0..object.first_global).any(|symbol| {
+                    object.sym_real_section(symbol).is_some_and(|section| {
+                        !object.sec_class[section.index()].alloc()
+                            && !reached
+                                .get(InputSectionId::new(bald_input_types::FileId::from_usize_unchecked(file), section))
+                            && !discarded[file].as_ref().is_some_and(|mask| mask[section.index()])
+                    })
+                })
+            })
+            .collect();
+        work.retain(|section| open[section.file().index()]);
     }
     // Reachability marks are atomic and order-independent: walk each level of
     // the frontier in parallel. Firefox's debug libxul keeps hundreds of
