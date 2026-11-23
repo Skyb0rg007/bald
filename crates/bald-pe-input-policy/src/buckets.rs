@@ -10,11 +10,17 @@ pub(super) enum Bucket {
     Word(Box<Word>),
     Hashed(Box<FxHashMap<u64, usize>>),
 }
+/// Equal inputs. A path repeated on the command line is mapped once, so its
+/// copies share bytes: comparing a large library with itself read all of it
+/// on one thread (Blender's repeated libraries, ~150 ms).
+fn same(a: &[u8], b: &[u8]) -> bool {
+    std::ptr::eq(a, b) || a == b
+}
 #[inline]
 pub(super) fn find(bucket: &mut Bucket, input: usize, data: &[&[u8]], next: &mut Option<Vec<usize>>) -> Option<usize> {
     match bucket {
         Bucket::One(first) if *first == input => None,
-        Bucket::One(first) if data[*first] == data[input] => Some(*first),
+        Bucket::One(first) if same(data[*first], data[input]) => Some(*first),
         Bucket::One(first) => {
             let first = *first;
             upgrade_word(bucket, first, input, data)
@@ -59,7 +65,7 @@ fn find_word<const REFINE: bool>(
     };
     match leaf {
         Bucket::One(first) if *first == input => None,
-        Bucket::One(first) if data[*first] == data[input] => Some(*first),
+        Bucket::One(first) if same(data[*first], data[input]) => Some(*first),
         Bucket::One(first) => {
             let first = *first;
             if REFINE { upgrade_word(leaf, first, input, data) } else { upgrade(leaf, first, input, data, next) }
@@ -106,7 +112,7 @@ fn hashed(
     };
     let mut candidate = *entry.get();
     loop {
-        if data[candidate] == data[input] {
+        if same(data[candidate], data[input]) {
             return Some(candidate);
         }
         let next = next.get_or_insert_with(|| vec![usize::MAX; data.len()]);
