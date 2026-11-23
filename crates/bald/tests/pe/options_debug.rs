@@ -1074,7 +1074,13 @@ fn unnamed_pdbs_follow_each_linker() {
         .args(["/entry:start", "/subsystem:console", "/debug"])
         .args(["/out:sub/l.exe", "/pdb:./sub/./l.pdb"])
         .arg(&object));
-    assert_eq!(record(&t.path("sub/l.exe")), expected);
+    // Removing `.` rebuilds the path with native separators, as lld-link does.
+    let dotted = if cfg!(unix) {
+        expected
+    } else {
+        format!("PDBFileName: {}", t.dir.path().join("sub").join("l.pdb").display())
+    };
+    assert_eq!(record(&t.path("sub/l.exe")), dotted);
 }
 
 /// GNU ld reads `SOURCE_DATE_EPOCH` for `--insert-timestamp` with strtoll:

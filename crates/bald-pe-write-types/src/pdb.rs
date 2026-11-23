@@ -45,18 +45,18 @@ pub fn pdb_record_path(
 
 /// `pdb` made absolute as LLVM's `make_absolute` and `remove_dots` do: the
 /// working directory is joined verbatim, and only a path with a `.` or `..`
-/// component is rebuilt, with native separators. `std::path::absolute`
-/// always rebuilds on Windows, which turned lld-link's `sub/l.pdb` into
-/// `sub\l.pdb`.
+/// component is rebuilt, with native separators, dropping `.` but keeping
+/// `..`. `std::path::absolute` always rebuilds on Windows, which turned
+/// lld-link's `sub/l.pdb` into `sub\l.pdb`.
 fn lld_absolute(pdb: &std::path::Path) -> std::path::PathBuf {
     let dotted = pdb.to_string_lossy().split(['/', '\\']).any(|part| part == "." || part == "..");
-    if cfg!(windows) && !dotted {
-        if pdb.is_absolute() {
-            return pdb.to_owned();
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            return cwd.join(pdb);
-        }
+    if cfg!(windows)
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        let joined = cwd.join(pdb);
+        // lld-link keeps `..` (remove_dots without remove_dot_dot), which
+        // Windows' std::path::absolute would resolve; components() drops `.`.
+        return if dotted { joined.components().collect() } else { joined };
     }
     std::path::absolute(pdb).unwrap_or_else(|_| pdb.to_owned())
 }

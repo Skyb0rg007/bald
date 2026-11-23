@@ -329,7 +329,8 @@ mod tests {
         );
         let notes = handles.recorder().read().recorded_inputs();
         for dir in ["/sys/etc", "/sys/etc/conf.a", "/sys/etc/conf.b"] {
-            assert!(notes.iter().any(|note| note.path == dir), "{dir}");
+            // Path-wise: a Windows host joins listed names with `\\`.
+            assert!(notes.iter().any(|note| Path::new(&note.path) == Path::new(dir)), "{dir}");
         }
         std::fs::write(root.path().join("sys/etc/conf.a/a.conf"), b"/alpha\n").unwrap();
         assert_eq!(super::ld_so_conf(&context, "/sys").unwrap(), [Path::new("/sys/alpha"), Path::new("/sys/beta")]);
