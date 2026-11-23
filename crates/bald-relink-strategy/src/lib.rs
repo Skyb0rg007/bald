@@ -7,7 +7,7 @@ use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_cache_state::{CacheCommit, CacheHandles};
 use bald_input_format::InputFormat;
 use bald_relink_cost::{Cost, ENCODED_LEN, History, work};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::PathBuf;
 use std::time::Instant;
 pub mod continuation;
@@ -413,11 +413,7 @@ fn write_history(path: &std::path::Path, history: &History) {
     let _ = write_advice(path, &history.encode());
 }
 fn write_advice(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(bytes)?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    bald_atomic_write::replace(path, bytes)
 }
 fn cached_work(cache: CacheCommit<'_>) -> Option<u64> {
     loaded_work(cache.read().loaded()?)

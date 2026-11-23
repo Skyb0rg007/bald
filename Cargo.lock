@@ -15367,6 +15367,7 @@ dependencies = [
 name = "bald-relink-lazy-layout"
 version = "1.0.0"
 dependencies = [
+ "bald-atomic-write",
  "bald-binary-read",
  "bald-elf-types",
  "bald-elf64-view",
@@ -15403,6 +15404,7 @@ name = "bald-relink-null"
 version = "1.0.0"
 dependencies = [
  "bald-args-types",
+ "bald-atomic-write",
  "bald-cache-metadata-types",
  "bald-cache-path-policy",
  "bald-cache-session-config",
@@ -15470,6 +15472,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-elf",
  "bald-args-types",
+ "bald-atomic-write",
  "bald-cache-metadata-types",
  "bald-cache-path-policy",
  "bald-input-cache-format",

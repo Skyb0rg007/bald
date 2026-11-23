@@ -4,7 +4,7 @@ use bald_input_cache_types::SectionCopyRecord;
 use bald_input_fingerprint::probe_hash;
 use bald_input_types::SectionId;
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub struct Record {
@@ -71,12 +71,7 @@ pub fn prepare(
     Some(bytes)
 }
 pub fn publish(compact: &Path, bytes: &[u8]) -> Option<()> {
-    let target = path(compact);
-    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
-    file.write_all(bytes).ok()?;
-    file.persist(target).ok()?;
-    Some(())
+    bald_atomic_write::replace(&path(compact), bytes).ok()
 }
 
 pub fn load(compact: &Path, generation: [u8; 16], arguments: u64) -> Option<Blueprint> {

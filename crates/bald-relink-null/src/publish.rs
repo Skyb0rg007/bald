@@ -5,7 +5,7 @@ use bald_input_cache_notes::{CacheNoteRecord, cache_notes_encoded_len, encode_ca
 use bald_input_cache_state::{FinalizedCache, args_identity, null_allowed};
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::NoteTime;
-use std::io::{Error, Result, Write};
+use std::io::{Error, Result};
 
 /// A normal cache wire image with a complete input manifest and no derived
 /// records. Publication follows successful output commit and uses the identity
@@ -100,10 +100,7 @@ pub fn publish(finalized: FinalizedCache<'_>) -> Result<()> {
     encode_cache_notes(notes.into_iter(), pending.misses.iter(), pending.direct_inputs.iter(), &mut data[offset..])
         .ok_or_else(reject)?;
     seal_notes(&mut data).ok_or_else(reject)?;
-    let parent = side.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(&data)?;
-    file.persist(&side).map_err(|e| e.error)?;
+    bald_atomic_write::replace(&side, &data)?;
     if let Some(bytes) = blueprint {
         let _ = bald_relink_lazy_layout::codec::publish(&side, &bytes);
     }
