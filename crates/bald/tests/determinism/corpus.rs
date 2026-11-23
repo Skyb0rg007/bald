@@ -157,7 +157,11 @@ pub fn driver_link_line(driver: &str, args: &[&str], dir: &Path) -> Vec<String> 
         .lines()
         .filter(|line| line.starts_with(' '))
         .find(|line| {
-            split(line).first().is_some_and(|program| program.ends_with("collect2") || program.ends_with("ld"))
+            split(line).first().is_some_and(|program| {
+                // `collect2.exe` and `ld.exe` on Windows.
+                let program = program.strip_suffix(".exe").unwrap_or(program);
+                program.ends_with("collect2") || program.ends_with("ld")
+            })
         })
         .unwrap_or_else(|| panic!("{driver} -### printed no link line:\n{text}"));
     let mut words = split(line).into_iter().skip(1);

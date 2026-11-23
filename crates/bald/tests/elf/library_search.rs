@@ -160,7 +160,8 @@ fn search_skips_incompatible_libraries() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{library}: {stderr}");
         for skipped in skipped {
-            let path = root.join(skipped);
+            // The search joins directory and name the host's way, as lld does.
+            let path = root.join(skipped.replace('/', std::path::MAIN_SEPARATOR_STR));
             assert!(
                 stderr.contains(&format!("skipping incompatible {} when searching for {library}", path.display())),
                 "{stderr}"
