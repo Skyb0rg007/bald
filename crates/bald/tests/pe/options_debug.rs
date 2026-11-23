@@ -310,6 +310,20 @@ fn unusable_type_server_pdbs_drop_only_that_objects_debug_info() {
     assert!(!link().contains("LNK4099"));
     let text = symbols();
     assert!(text.contains("`ServerAlias`") && text.contains("number"), "{text}");
+    // `/reproduce` ships the compiler PDB it read, as lld-link does, also
+    // without a relink cache (which records it otherwise).
+    let tar = t.path("repro.tar");
+    run(Command::new(env!("CARGO_BIN_EXE_bald"))
+        .env("BALD_CACHE", "0")
+        .args(["--no-fork", "/entry:entry", "/subsystem:console", "/nodefaultlib", "/debug"])
+        .arg(format!("/out:{}", t.path("repro.exe").display()))
+        .arg(format!("/pdb:{}", t.path("repro.pdb").display()))
+        .arg(format!("/reproduce:{}", tar.display()))
+        .arg(&user));
+    if has("tar") {
+        let members = run(Command::new("tar").arg("-tf").arg(&tar));
+        assert!(members.lines().any(|member| member.ends_with("server.pdb")), "{members}");
+    }
     // Of another build: another GUID.
     let guid = pdb_stream(&server, 1)[12..28].to_vec();
     let at = server.windows(16).position(|w| w == guid).unwrap();

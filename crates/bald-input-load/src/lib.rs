@@ -515,6 +515,10 @@ impl<'a> InputContext<'a> {
         }
     }
     /// Every opened path once, in input order followed by other discovered paths.
+    /// Whether reports (`--reproduce`, dependency files) need every file read.
+    pub fn records_dependencies(&self) -> bool {
+        self.record_dependencies
+    }
     pub fn dependencies(&self) -> Vec<PathBuf> {
         self.dependencies.snapshot()
     }
