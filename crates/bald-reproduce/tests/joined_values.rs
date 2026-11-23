@@ -56,6 +56,13 @@ fn joined_values_name_the_copies_in_the_tar() {
         std::fs::write(dir.join(file), b"").unwrap();
     }
     let root = std::fs::canonicalize(&dir).unwrap();
+    // As lld stores it: from the root, with a Windows drive `C:` as `C`.
+    #[cfg(windows)]
+    let root = {
+        let absolute = std::path::absolute(&dir).unwrap().display().to_string().replace('\\', "/");
+        let (drive, rest) = absolute.split_once(':').unwrap();
+        std::path::PathBuf::from(format!("{drive}{rest}"))
+    };
     let stored = |name: &str| format!("{}/{name}", root.display().to_string().trim_start_matches('/'));
 
     let gnu = response(&dir, &["link.ld"], &["-o", "out", "-Tlink.ld"]);

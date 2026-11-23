@@ -68,10 +68,28 @@ fn under(root: &Path, path: &Path) -> PathBuf {
             Component::ParentDir => {
                 inside.pop();
             }
-            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+            Component::Prefix(prefix) => {
+                for name in prefix_names(prefix) {
+                    inside.push(name);
+                }
+            }
+            Component::CurDir | Component::RootDir => {}
         }
     }
     root.join(inside)
+}
+
+/// The directories a Windows path prefix becomes inside a root, as lld's
+/// `relativeToRoot` spells them for `--reproduce`: `C:` is `C`, and
+/// `\\server\share` is `server/share`. A `:` cannot name an NTFS directory.
+pub fn prefix_names(prefix: std::path::PrefixComponent<'_>) -> Vec<std::ffi::OsString> {
+    use std::path::Prefix;
+    let drive = |letter: u8| vec![std::ffi::OsString::from(char::from(letter).to_string())];
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => drive(letter),
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => vec![server.to_owned(), share.to_owned()],
+        Prefix::Verbatim(name) | Prefix::DeviceNS(name) => vec![name.to_owned()],
+    }
 }
 
 #[cfg(test)]

@@ -179,7 +179,11 @@ impl<'link> Strategy<'link> {
         if history.skipped && recorded != RecordedCommand::Unrecorded {
             history = fresh_history(cache);
         }
-        if history.skip_pays(work, history.probe_cost(work), 0)
+        // Deferring preparation pays only through the cold null proof, which
+        // only Unix publishes (bald_relink_null::publish): elsewhere the next
+        // unchanged link would lose its null link.
+        if cfg!(unix)
+            && history.skip_pays(work, history.probe_cost(work), 0)
             && (loaded.args_hash == history.arguments || (history.skipped && recorded.strict().is_none()))
         {
             let probe = Snapshot::now();

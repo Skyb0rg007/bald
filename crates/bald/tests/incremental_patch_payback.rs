@@ -1,4 +1,7 @@
 //! Broad successful patches must remain observations in the payback model.
+// Cold routing defers cache preparation only where the cold null proof is
+// published (Unix; see bald_relink_strategy and bald_relink_null::publish).
+#![cfg(unix)]
 use bald_relink_cost::{Cost, History};
 use bald_test_support_incremental::{checked, compile_asm};
 use std::path::Path;

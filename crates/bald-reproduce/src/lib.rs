@@ -38,7 +38,17 @@ fn stored(path: &Path, base: &Base<'_>, _directory: bool) -> String {
                 // Filesystem lookup clamps `..` at the root; do the same.
                 normalized.pop();
             }
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => normalized.push(component.as_os_str()),
+            // A drive or UNC prefix becomes directories, as lld spells it:
+            // `C:` cannot name a tar member extracted on Windows.
+            Component::Prefix(prefix) => {
+                for name in bald_chroot::prefix_names(prefix) {
+                    normalized.push(name);
+                }
+            }
+            // After a prefix's directories, the root separator adds nothing
+            // (pushing it would replace them).
+            Component::RootDir if !normalized.as_os_str().is_empty() => {}
+            Component::RootDir | Component::Normal(_) => normalized.push(component.as_os_str()),
         }
     }
     let bytes = normalized.as_os_str().as_encoded_bytes();
@@ -642,6 +652,15 @@ mod tests {
         let stored = stored_path(Path::new("../lib/./object.o"), &cwd);
         assert!(stored.ends_with("build/lib/object.o"), "{stored}");
         assert!(!stored.split('/').any(|component| component == ".."));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_drives_become_directories_as_lld_spells_them() {
+        let base = Base { cwd: PathBuf::from(r"C:\work"), _chroot: None };
+        assert_eq!(stored_path(Path::new(r"D:\libs\a.lib"), &base), "D/libs/a.lib");
+        assert_eq!(stored_path(Path::new("b.obj"), &base), "C/work/b.obj");
+        assert_eq!(stored_path(Path::new(r"\\server\share\c.obj"), &base), "server/share/c.obj");
     }
 
     #[test]
