@@ -11,6 +11,7 @@ use bald_pe_resources::resources;
 use bald_pe_write_link::{link_with_outputs_timed, link_with_pdb_output_timed, link_with_pdb_timed};
 use bald_pe_write_plan::{PeOptions, SUBSYSTEM_CONSOLE};
 use bstr::BString;
+use rayon::iter::{IntoParallelRefMutIterator as _, ParallelIterator as _};
 mod lld_options;
 use bald_pe_definition_types::override_sizes;
 const MAX_DETAILED_LOOSE_OBJECTS: usize = 4096;
@@ -95,13 +96,14 @@ pub fn finish<'link>(
             .extend(definition.excluded_symbols.iter().map(|name| bald_input_file_name::encode(name).into_owned()));
     }
     if pe_args.lld_link || ld_lld {
-        for object in &mut objects {
+        // Every section of every object: in parallel.
+        objects.par_iter_mut().for_each(|object| {
             for section in 0..object.sections.len() {
                 if object.sections[section].characteristics & bald_coff_types::IMAGE_SCN_LNK_INFO != 0 {
                     object.discard_section(section);
                 }
             }
-        }
+        });
     }
     let output_name =
         name.file_name().map_or_else(|| BString::from("a.dll"), |name| BString::from(name.as_encoded_bytes()));

@@ -155,14 +155,21 @@ pub fn order(
     // field (offset 4) is the tail's symbol. GNU ld groups them by member
     // name, which keeps the same header, members, tail order.
     let mut delay_heads: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
-    for (oi, object) in objects.iter().enumerate() {
-        let Some(descriptor) = object.symbols.iter().find(|symbol| {
-            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                && symbol.section_number > 0
-                && object.symbol_name(symbol).starts_with(b"__DELAY_IMPORT_DESCRIPTOR_")
-        }) else {
-            continue;
-        };
+    // Few objects are import headers: find them in parallel, as reading every
+    // symbol and section name serially cost Godot 15 ms.
+    let delay_descriptors: Vec<(usize, &bald_coff_types::Symbol)> = (objects.par_iter().enumerate())
+        .filter_map(|(oi, object)| {
+            (object.symbols.iter())
+                .find(|symbol| {
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && symbol.section_number > 0
+                        && object.symbol_name(symbol).starts_with(b"__DELAY_IMPORT_DESCRIPTOR_")
+                })
+                .map(|descriptor| (oi, descriptor))
+        })
+        .collect();
+    for (oi, descriptor) in delay_descriptors {
+        let object = &objects[oi];
         let group = object.symbol_name(descriptor).to_vec();
         for symbol in &object.symbols {
             if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
@@ -184,7 +191,15 @@ pub fn order(
         import_group[oi] = Some(group);
         import_role[oi] = 0;
     }
-    for (oi, object) in objects.iter().enumerate() {
+    let headers: Vec<usize> = (objects.par_iter().enumerate())
+        .filter(|(_, object)| {
+            (object.sections.iter().enumerate())
+                .any(|(si, section)| section.size_of_raw_data != 0 && object.section_name_at(si) == b".idata$2")
+        })
+        .map(|(oi, _)| oi)
+        .collect();
+    for oi in headers {
+        let object = &objects[oi];
         for (si, section) in object.sections.iter().enumerate() {
             if object.section_name_at(si) != b".idata$2" || section.size_of_raw_data == 0 {
                 continue;
