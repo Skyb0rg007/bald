@@ -16,23 +16,27 @@ pub(super) fn sweep(
         pending.mark(section);
     }
     let reached = Live::new(files);
-    let mut work = Vec::new();
-    for (file, object) in files.iter().enumerate() {
-        for (section, header) in object.sections.iter().enumerate() {
-            let id = InputSectionId::from_usize_unchecked(file, section);
-            if header.sh_flags & bald_elf_types::SHF_ALLOC == 0
-                && object.sec_class[section].named()
-                && bald_layout_bin_names::gnu_debugging_section(object.section_name(header))
-                && !pending.get(id)
-                && (live.get(id)
-                    || pre.collectable[file].get(section / 64).is_none_or(|word| word & (1u64 << (section % 64)) == 0))
-                && !discarded[file].as_ref().is_some_and(|mask| mask[section])
-            {
-                reached.mark(id);
-                work.push(id);
-            }
-        }
-    }
+    // Every file's kept debug sections start the walk; finding them reads
+    // every section name (Firefox debug: millions), so do it per file in parallel.
+    let mut work: Vec<InputSectionId> = (files.par_iter().enumerate())
+        .flat_map_iter(|(file, object)| {
+            let (pending, reached, discarded) = (&pending, &reached, &*discarded);
+            object.sections.iter().enumerate().filter_map(move |(section, header)| {
+                let id = InputSectionId::from_usize_unchecked(file, section);
+                (header.sh_flags & bald_elf_types::SHF_ALLOC == 0
+                    && object.sec_class[section].named()
+                    && bald_layout_bin_names::gnu_debugging_section(object.section_name(header))
+                    && !pending.get(id)
+                    && (live.get(id)
+                        || pre.collectable[file]
+                            .get(section / 64)
+                            .is_none_or(|word| word & (1u64 << (section % 64)) == 0))
+                    && !discarded[file].as_ref().is_some_and(|mask| mask[section])
+                    && reached.mark(id))
+                .then_some(id)
+            })
+        })
+        .collect();
     // With no global defined in a non-allocated section, a debug relocation
     // reaches only its own file. A file without candidates in which every
     // non-allocated section a local symbol names is already reached or
