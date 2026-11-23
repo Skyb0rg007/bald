@@ -602,7 +602,7 @@ fn resume_output_preparation<'link>(
         }
         if refuse_split_stack && object.section_features.has_split_stack() {
             return Err(bald_error::unsupported(format!(
-                "{}: split-stack objects are not supported; recompile without -fsplit-stack",
+                "{}: ld.lld mode does not support split-stack objects; use --personality=gnu (or run as ld.bfd)",
                 object.name
             )));
         }

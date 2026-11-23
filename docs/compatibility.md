@@ -169,7 +169,7 @@ too.
   only a weak discarded copy defined binds to zero, as in GNU ld and lld.
 - GNU mode accepts split-stack objects without call/prologue rewriting,
   as GNU ld does; programs must supply the split-stack runtime. Partial
-  links retain their notes. Final ld.lld-mode links reject these objects.
+  links retain their notes. Final ld.lld-mode links reject these objects and name `--personality=gnu`.
 - Weak, common, duplicate and undefined symbol semantics with batched
   diagnostics. A second strong definition of an absolute symbol with the
   same value is not a duplicate and the first is kept: GNU ld allows any
