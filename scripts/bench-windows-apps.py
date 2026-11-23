@@ -195,6 +195,9 @@ def main():
             binaries = {'bald': bald, 'rad': args.rad, 'rad-large-pages': args.rad,
                         'lld': args.llvm / 'bin/lld-link.exe'}
             lldb = args.llvm / 'bin/lldb.exe'
+            # LLDB 22.1.8 loads Python 3.11; a fresh host has none until the
+            # debug probe would install it, after this lookup.
+            subprocess.run(['uv', 'python', 'install', '3.11.16'], check=True)
             python_home = Path(subprocess.check_output(['uv', 'python', 'find', '--managed-python', '3.11'], text=True).strip()).parent
             tools = [common.record(p) for p in sorted(set([*binaries.values(), lldb]))]
             script_paths = [Path(__file__).resolve(), Path(common.__file__).resolve(),
