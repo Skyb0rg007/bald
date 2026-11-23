@@ -3,15 +3,30 @@ use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bstr::ByteSlice;
-use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+use rayon::iter::{
+    IndexedParallelIterator as _, IntoParallelIterator as _, IntoParallelRefIterator as _,
+    IntoParallelRefMutIterator as _, ParallelIterator as _,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::IcfOptions;
 
+/// Definitions are merged in this many shards, by name hash, in parallel.
+const SHARDS: usize = 64;
+/// A definition's (object, section).
+type At = (usize, usize);
+
+fn shard(name: &[u8]) -> usize {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = rustc_hash::FxHasher::default();
+    name.hash(&mut hasher);
+    (hasher.finish() >> 58) as usize
+}
+
 struct Scan<'a> {
     unique: Vec<bool>,
     significant: Vec<&'a [u8]>,
-    definitions: Vec<(&'a [u8], (usize, usize))>,
+    definitions: [Vec<(&'a [u8], At)>; SHARDS],
     section_names: Vec<Vec<&'a [u8]>>,
     aliases: Vec<(&'a [u8], &'a [u8])>,
 }
@@ -26,7 +41,7 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
     let mut out = Scan {
         unique: vec![false; object.sections.len()],
         significant: Vec::new(),
-        definitions: Vec::new(),
+        definitions: std::array::from_fn(|_| Vec::new()),
         section_names: vec![Vec::new(); object.sections.len()],
         aliases: Vec::new(),
     };
@@ -69,7 +84,7 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
         let name = object.symbol_name(symbol);
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
             let si = symbol.section_number as usize - 1;
-            out.definitions.push((name, (oi, si)));
+            out.definitions[shard(name)].push((name, (oi, si)));
             out.section_names[si].push(name);
             if (options.export_all && options.filter.allows(&object.name, name)) || out.unique[si] {
                 out.significant.push(name);
@@ -80,7 +95,7 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
             let target = object.symbol_name(fallback);
             out.aliases.push((name, target));
             if fallback.section_number > 0 && fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
-                out.definitions.push((target, (oi, fallback.section_number as usize - 1)));
+                out.definitions[shard(target)].push((target, (oi, fallback.section_number as usize - 1)));
             }
         }
     }
@@ -90,7 +105,6 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
 pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Result<Vec<Vec<bool>>> {
     let mut unique = Vec::with_capacity(objects.len());
     let mut significant = FxHashSet::default();
-    let mut definitions: FxHashMap<_, Vec<_>> = FxHashMap::default();
     let mut section_names = Vec::with_capacity(objects.len());
     let mut aliases: FxHashMap<_, Vec<_>> = FxHashMap::default();
     for (from, to) in bald_coff::alternate_names(objects)? {
@@ -102,12 +116,22 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
     // depend on the merge order.
     let scans =
         (objects.par_iter().enumerate()).map(|(oi, object)| scan(oi, object, options)).collect::<Result<Vec<_>>>()?;
+    // Merging 450k definitions into one map serially cost Godot 67 ms.
+    let definitions: Vec<FxHashMap<&[u8], Vec<At>>> = (0..SHARDS)
+        .into_par_iter()
+        .map(|index| {
+            let mut map: FxHashMap<_, Vec<_>> = FxHashMap::default();
+            for scan in &scans {
+                for &(name, at) in &scan.definitions[index] {
+                    map.entry(name).or_default().push(at);
+                }
+            }
+            map
+        })
+        .collect();
     for scan in scans {
         unique.push(scan.unique);
         significant.extend(scan.significant);
-        for (name, at) in scan.definitions {
-            definitions.entry(name).or_default().push(at);
-        }
         section_names.push(scan.section_names);
         for (from, to) in scan.aliases {
             aliases.entry(from).or_default().push(to);
@@ -132,7 +156,7 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
                 add(target);
             }
         }
-        if let Some(sections) = definitions.get(name) {
+        if let Some(sections) = definitions[shard(name)].get(name) {
             for &(oi, si) in sections {
                 if !unique[oi][si] {
                     unique[oi][si] = true;
@@ -169,13 +193,13 @@ pub fn constraints(
     }
     let mut unique = keep_unique(objects, options)?;
     if !safe {
-        for (oi, object) in objects.iter().enumerate() {
-            for (si, role) in roles[oi].iter().enumerate() {
+        unique.par_iter_mut().zip(objects).zip(roles).for_each(|((unique, object), roles)| {
+            for (si, role) in roles.iter().enumerate() {
                 if bald_pe_icf_candidates::ignores_significance(object, si, role) {
-                    unique[oi][si] = false;
+                    unique[si] = false;
                 }
             }
-        }
+        });
     }
     Ok(Some(unique))
 }
