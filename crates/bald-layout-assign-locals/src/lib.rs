@@ -244,7 +244,6 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
         || placed.is_some_and(|(_, placement)| {
             placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC && eh_label.is_none()
         });
-    let removed = symbol_type != STT_SECTION && placed.is_some_and(|(_, p)| context.in_removed_output(p));
     if let Some(address) = eh_label {
         *value_slot = SymbolValue::resolved(address);
     }
@@ -321,13 +320,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
                 == bald_layout_local_value::value(context.local_layout(), file_index, object, index)
     );
     merge_slot.write(flags | (u8::from(WIDE && value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS));
-    if !context.prep.emit_symtab
-        || context.discard_locals
-        || symbol_type == STT_SECTION
-        || undefined
-        || dropped
-        || removed
-    {
+    if !context.prep.emit_symtab || context.discard_locals || symbol_type == STT_SECTION || undefined || dropped {
         return None;
     }
     let name_tail = object.sym_name_tail(symbol);
@@ -344,6 +337,10 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     if let (Some(folded), Some((section, _))) = (context.folded, placed)
         && folded.contains(&InputSectionId::new(FileId::from_usize_unchecked(file_index), section))
     {
+        return None;
+    }
+    // Checked last: few locals reach it, and most of the rest are dropped labels.
+    if placed.is_some_and(|(_, placement)| context.in_removed_output(placement)) {
         return None;
     }
     let (shndx, extended) = if canonical_ifunc {
