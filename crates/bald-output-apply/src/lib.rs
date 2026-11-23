@@ -11,6 +11,15 @@ use bald_output_apply_util::{pc32_value, write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::calls::{Backend, Visitor};
+/// A contiguous share of one section's relocations: table indices
+/// `first..end`, writing the section's bytes from `base` on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Part {
+    base: usize,
+    first: usize,
+    end: usize,
+}
+const WHOLE: Part = Part { base: 0, first: 0, end: usize::MAX };
 pub fn apply_relocations<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -115,7 +124,7 @@ fn apply_section<'link>(
                 { matches!(Arch::$target, Arch::S390x) },
                 { matches!(Arch::$target, Arch::M68k) },
                 { matches!(Arch::$target, Arch::ArmBe | Arch::Sh4Be) },
-            >(job, dst, obj, resolution, layout, src, ())
+            >(job, dst, obj, resolution, layout, src, (), WHOLE)
         };
     }
     if layout.arch == Arch::Aarch64 {
@@ -142,6 +151,8 @@ fn apply_section<'link>(
         } else {
             apply_arch!(X86)
         }
+    } else if let Some(parts) = split_parts(job, dst.len(), obj, layout) {
+        apply_x86_64_parts(job, dst, obj, resolution, layout, src, &parts)
     } else if layout.many_merge_frags
         && obj.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
     {
@@ -149,6 +160,113 @@ fn apply_section<'link>(
     } else {
         apply_arch!(X86_64)
     }
+}
+/// A debug section of one huge object (a Rust fat-LTO crate's `.debug_info`:
+/// 12 MB, 950k relocations) is one job, written by one worker. Its words
+/// write only their own bytes, so it can be shared by offset: each share
+/// starts at a relocation at least a word past the previous one, which is a
+/// plain data word that consumes no neighbour. Relocations must be sorted.
+fn split_parts(job: &Job, len: usize, obj: &ObjectFile<'_>, layout: &RelocationLayout<'_, '_>) -> Option<Vec<Part>> {
+    // Split only tables big enough to be a link's tail: a debug link's many
+    // ordinary objects already keep every worker busy one job each.
+    const MIN: usize = 1 << 17;
+    let shndx = job.section.section().index();
+    if layout.report_errors.is_some()
+        || obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0
+        || !layout.deletions.is_empty()
+        || layout.x86_jump_flips.contains_key(&job.section)
+        || obj.lazy_relas.binary_search_by_key(&(shndx as u32), |table| table.target).is_ok()
+        || rayon::current_num_threads() < 2
+    {
+        return None;
+    }
+    let relas = obj.relas.get(shndx);
+    let n = relas.len();
+    if n < MIN || !(1..n).all(|i| relas.at(i - 1).r_offset <= relas.at(i).r_offset) {
+        return None;
+    }
+    let word = |rtype: u32| {
+        matches!(
+            rtype,
+            R_X86_64_NONE
+                | R_X86_64_64
+                | R_X86_64_32
+                | bald_elf_types::R_X86_64_32S
+                | bald_elf_types::R_X86_64_DTPOFF32
+                | bald_elf_types::R_X86_64_DTPOFF64
+        )
+    };
+    let shares = (rayon::current_num_threads() * 2).min(n >> 16);
+    let mut parts = vec![WHOLE];
+    parts[0].end = n;
+    for share in 1..shares {
+        let mut at = share * n / shares;
+        while at < n && !(relas.at(at).r_offset >= relas.at(at - 1).r_offset + 8 && word(relas.at(at - 1).rtype())) {
+            at += 1;
+        }
+        let base = usize::try_from(relas.at(at.min(n - 1)).r_offset).ok()?;
+        if at >= n || at <= parts.last()?.first || base > len {
+            continue;
+        }
+        parts.last_mut()?.end = at;
+        parts.push(Part { base, first: at, end: n });
+    }
+    (parts.len() > 1).then_some(parts)
+}
+fn apply_x86_64_parts<'link>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    src: &'link [u8],
+    parts: &[Part],
+) -> Result<()> {
+    use rayon::prelude::*;
+    let mut shares = Vec::with_capacity(parts.len());
+    let mut rest = &mut *dst;
+    for (index, &part) in parts.iter().enumerate() {
+        let next = parts.get(index + 1).map_or(part.base + rest.len(), |next| next.base);
+        let (bytes, tail) = rest.split_at_mut(next - part.base);
+        shares.push((part, bytes));
+        rest = tail;
+    }
+    let found: Vec<Result<bool>> = shares
+        .into_par_iter()
+        .map(|(part, bytes)| {
+            if layout.many_merge_frags {
+                apply_relocations_dispatch::<false, true, false, false, false, false, false, false>(
+                    job,
+                    bytes,
+                    obj,
+                    resolution,
+                    layout,
+                    src,
+                    (),
+                    part,
+                )
+            } else {
+                apply_relocations_dispatch::<false, false, false, false, false, false, false, false>(
+                    job,
+                    bytes,
+                    obj,
+                    resolution,
+                    layout,
+                    src,
+                    (),
+                    part,
+                )
+            }
+        })
+        .collect();
+    let mut discarded_location = false;
+    for result in found {
+        discarded_location |= result?;
+    }
+    if discarded_location {
+        preserve_debug_locations(job, dst, obj, layout, src)?;
+    }
+    Ok(())
 }
 struct Aarch64Section<'a, 'data, 'link, const BE: bool> {
     job: &'a Job,
@@ -180,9 +298,11 @@ impl<const BE: bool> Aarch64Section<'_, '_, '_, BE> {
             self.layout,
             self.src,
             backend,
+            WHOLE,
         )
     }
 }
+#[expect(clippy::too_many_arguments, reason = "one section's fixed applier inputs plus its share")]
 fn apply_relocations_arch<
     'link,
     const A64: bool,
@@ -201,28 +321,83 @@ fn apply_relocations_arch<
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
     backend: impl Backend,
+    part: Part,
 ) -> Result<()> {
+    let discarded_location = apply_relocations_dispatch::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE>(
+        job, dst, obj, resolution, layout, src, backend, part,
+    )?;
+    if part == WHOLE && discarded_location {
+        preserve_debug_locations(job, dst, obj, layout, src)?;
+    }
+    Ok(())
+}
+/// The discarded `.debug_loc` entries GNU ld keeps need the whole section.
+fn preserve_debug_locations(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    src: &[u8],
+) -> Result<()> {
+    let shndx = job.section.section().index();
+    if obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0
+        && !layout.lld
+        && matches!(obj.section_name(&obj.sections[shndx]), b".debug_loc" | b".zdebug_loc")
+    {
+        let relas = obj.relas_scratch(shndx)?;
+        let relas = &relas.view();
+        bald_output_debug_relocs::preserve_locations(
+            layout,
+            src,
+            dst,
+            relas.iter().filter(|r| r.rtype() != R_X86_64_NONE).map(|r| r.r_offset),
+        );
+    }
+    Ok(())
+}
+#[expect(clippy::too_many_arguments, reason = "one section's fixed applier inputs plus its share")]
+fn apply_relocations_dispatch<
+    'link,
+    const A64: bool,
+    const MERGE_FIRST: bool,
+    const X86: bool,
+    const ARM: bool,
+    const SH4: bool,
+    const S390: bool,
+    const M68K: bool,
+    const BE: bool,
+>(
+    job: &Job,
+    dst: &mut [u8],
+    obj: &ObjectFile<'link>,
+    resolution: &Resolution<'link>,
+    layout: &RelocationLayout<'_, 'link>,
+    src: &'link [u8],
+    backend: impl Backend,
+    part: Part,
+) -> Result<bool> {
     if !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && layout.arch == Arch::X86_64 && layout.report_errors.is_some() {
         return if layout.lld {
             apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, true, true>(
-                job, dst, obj, resolution, layout, src, backend,
+                job, dst, obj, resolution, layout, src, backend, part,
             )
         } else {
             apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false, true>(
-                job, dst, obj, resolution, layout, src, backend,
+                job, dst, obj, resolution, layout, src, backend, part,
             )
         };
     }
     if !A64 && !X86 && !ARM && !SH4 && !S390 && !M68K && !layout.lld {
         apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, false, false>(
-            job, dst, obj, resolution, layout, src, backend,
+            job, dst, obj, resolution, layout, src, backend, part,
         )
     } else {
         apply_relocations_loop::<A64, MERGE_FIRST, X86, ARM, SH4, S390, M68K, BE, true, false>(
-            job, dst, obj, resolution, layout, src, backend,
+            job, dst, obj, resolution, layout, src, backend, part,
         )
     }
 }
+#[expect(clippy::too_many_arguments, reason = "one section's fixed applier inputs plus its share")]
 fn apply_relocations_loop<
     'link,
     const A64: bool,
@@ -243,7 +418,8 @@ fn apply_relocations_loop<
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
     backend: impl Backend,
-) -> Result<()> {
+    part: Part,
+) -> Result<bool> {
     let routes = backend
         .prepare(layout.veneer_route)
         .ok_or_else(|| anyhow::anyhow!("internal error: call-route backend changed during writing"))?;
@@ -251,7 +427,7 @@ fn apply_relocations_loop<
     let relas = obj.relas_scratch(shndx)?;
     let relas = &relas.view();
     if relas.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let values = &layout.values[job.section.file().index()];
     let symbol_flags = &layout.symbol_flags[job.section.file().index()][..values.len()];
@@ -285,7 +461,7 @@ fn apply_relocations_loop<
     let dtp_relocs = tls::DtpRelocations::new(layout.arch);
     let mut twins = bald_output_apply_routing::KeptTwinCache::new(obj, layout, job);
     let mut discarded_location = false;
-    let mut i = 0;
+    let (mut i, end) = (part.first, relas.len().min(part.end));
     let mut aarch64_plt = (usize::MAX, None);
     let mut decoded = std::mem::MaybeUninit::uninit();
     // Most relocations of an x86-64 debug link are absolute 64-bit words in
@@ -308,11 +484,11 @@ fn apply_relocations_loop<
         | bald_input_types::symbol_flags::DEFERRED
         | bald_input_types::symbol_flags::UNBOUND_IMPORT
         | bald_input_types::symbol_flags::RECOVER_DISCARDED;
-    while i < relas.len() {
+    while i < end {
         let mut rela = relas.at_with_scratch(i, &mut decoded);
         i += 1;
         if direct_debug_words && rela.rtype() == R_X86_64_64 {
-            let (off, sym_idx) = (rela.r_offset as usize, rela.sym() as usize);
+            let (off, sym_idx) = ((rela.r_offset as usize).wrapping_sub(part.base), rela.sym() as usize);
             if off.checked_add(8).is_some_and(|end| end <= dst.len())
                 && let Some(&flags) = symbol_flags.get(sym_idx)
                 && flags & SPECIAL == 0
@@ -344,7 +520,8 @@ fn apply_relocations_loop<
                 .ok_or_else(|| anyhow::anyhow!("invalid branch flip offset"))?;
             *dst.get_mut(opcode).ok_or_else(|| anyhow::anyhow!("branch flip outside section"))? ^= 1;
         }
-        let off = rela.r_offset as usize;
+        // A share indexes its own bytes; places and lookups stay section offsets.
+        let off = (rela.r_offset as usize).wrapping_sub(part.base);
         let rtype = rela.rtype();
         if off > dst.len() {
             anyhow::bail!(
@@ -521,7 +698,7 @@ fn apply_relocations_loop<
             )?;
             continue;
         }
-        let p = (job.addr + off as u64) as i64;
+        let p = (job.addr + (off + part.base) as u64) as i64;
         if scalar_pc32
             && (rtype == bald_elf_types::R_X86_64_PC32
                 || rtype == bald_elf_types::R_X86_64_PLT32 && s != 0 && branch_routes.is_none())
@@ -760,19 +937,7 @@ fn apply_relocations_loop<
             i += 1;
         }
     }
-    if discarded_location
-        && unallocated
-        && !layout.lld
-        && matches!(obj.section_name(&obj.sections[shndx]), b".debug_loc" | b".zdebug_loc")
-    {
-        bald_output_debug_relocs::preserve_locations(
-            layout,
-            src,
-            dst,
-            relas.iter().filter(|r| r.rtype() != R_X86_64_NONE).map(|r| r.r_offset),
-        );
-    }
-    Ok(())
+    Ok(discarded_location)
 }
 /// writes the value truncated to the field, which a range check would
 /// otherwise refuse.

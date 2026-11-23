@@ -53,7 +53,7 @@ pub const PRODUCTION: OutputPolicy = OutputPolicy {
     heavy_copy_min_files: 64,
     heavy_copy_min_file_bytes: 2 << 20,
     fine_copy_grain_min_file_bytes: 1 << 20,
-    large_section_copy_min_bytes: 64 << 20,
+    large_section_copy_min_bytes: 4 << 20,
     large_section_copy_chunks_per_worker: 8,
     large_section_copy_min_chunk_bytes: 1 << 20,
 };
@@ -205,8 +205,8 @@ mod tests {
         assert!(PRODUCTION.consider_heavy_copy_file(64));
         assert!(!PRODUCTION.heavy_copy_file((2 << 20) - 1));
         assert!(PRODUCTION.heavy_copy_file(2 << 20));
-        assert_eq!(PRODUCTION.large_section_copy_chunk((64 << 20) - 1, || panic!("small copy queried workers")), None);
-        assert_eq!(PRODUCTION.large_section_copy_chunk(64 << 20, || 1), None);
+        assert_eq!(PRODUCTION.large_section_copy_chunk((4 << 20) - 1, || panic!("small copy queried workers")), None);
+        assert_eq!(PRODUCTION.large_section_copy_chunk(4 << 20, || 1), None);
         assert_eq!(PRODUCTION.large_section_copy_chunk(64 << 20, || 8), Some(1 << 20));
         assert_eq!(PRODUCTION.large_section_copy_chunk(256 << 20, || 8), Some(4 << 20));
     }
