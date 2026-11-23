@@ -132,7 +132,7 @@ fn resource_objects_merge_into_one_directory() {
     assert_eq!(output(&t, "d.exe"), "1:one 33:-\r\n");
     let reference = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "reference.exe"]);
     let duplicate =
-        Command::new("x86_64-w64-mingw32-ld").current_dir(t.dir.path()).args(reference.get_args()).output().unwrap();
+        Command::new(mingw_tool("x86_64", "ld")).current_dir(t.dir.path()).args(reference.get_args()).output().unwrap();
     assert_ok(&duplicate);
     assert_eq!(output(&t, "reference.exe"), "1:one 33:-\r\n");
     std::fs::write(t.path("conflict.rc"), r#"STRINGTABLE { 1 "different" }"#).unwrap();
@@ -499,15 +499,25 @@ fn ld_lld_mingw_options_apply() {
         assert_eq!(output(&t, image), "22\r\n", "{options:?}");
     }
     // Without a load configuration, lld-link warns for each as it applies.
+    // Newer mingw-w64 runtimes (MSYS2's) define one in libmingwex.
     let guard = "Control Flow Guard is enabled but '_load_config_used' is missing";
-    assert!(link("g1.exe", &["--guard-cf"]).contains(guard));
-    assert!(link("g2.exe", &["--no-guard-longjmp", "--guard-cf"]).contains(guard));
+    let mingwex = run(Command::new(gcc).arg("-print-file-name=libmingwex.a"));
+    let has_load_config = has("llvm-nm")
+        && run(Command::new("llvm-nm").arg("--defined-only").arg(mingwex.trim()))
+            .lines()
+            .any(|line| line.ends_with(" _load_config_used"));
+    assert_eq!(link("g1.exe", &["--guard-cf"]).contains(guard), !has_load_config);
+    assert_eq!(link("g2.exe", &["--no-guard-longjmp", "--guard-cf"]).contains(guard), !has_load_config);
     assert!(!link("g3.exe", &["--guard-cf", "--no-guard-cf"]).contains(guard));
     assert!(
         link("g4.exe", &["--guard-longjmp"])
             .contains("parameter --guard-longjmp only takes effect when used with --guard-cf")
     );
-    assert!(link("l.exe", &["--dependent-load-flag=0x800"]).contains("/dependentloadflag will have no effect"));
+    // Also a warning only without a load configuration to carry it.
+    assert_eq!(
+        link("l.exe", &["--dependent-load-flag=0x800"]).contains("/dependentloadflag will have no effect"),
+        !has_load_config
+    );
     // GCC functions remain in place, but LLD 23 pads the import thunk.
     // Compare that movement with the reference, and check each actual call.
     let layout = |image: &str| {
