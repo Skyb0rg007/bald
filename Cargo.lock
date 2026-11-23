@@ -3957,21 +3957,33 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-cache-gc-codec",
- "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
  "bald-gc-edges",
+ "bald-gc-section-scan",
  "bald-input-cache-state",
  "bald-input-cache-store",
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
- "bald-reloc-records",
  "bald-script-sections",
- "bald-section-class",
  "bald-x86-features",
+]
+
+[[package]]
+name = "bald-gc-section-scan"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-eh-frame-read",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-gc-edges",
+ "bald-input-types",
+ "bald-reloc-records",
+ "bald-section-class",
 ]
 
 [[package]]
