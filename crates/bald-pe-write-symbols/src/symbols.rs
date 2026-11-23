@@ -508,10 +508,7 @@ fn collect_commons<'a>(
     max_align: u64,
     keep_history: bool,
 ) -> Vec<(&'a [u8], u64, u64, bool)> {
-    // Ordinary inputs need no preceding-strong index or COMMON history.
-    if !objects.iter().any(|o| o.symbols.iter().any(|s| s.common_size().is_some())) {
-        return Vec::new();
-    }
+    // LLD's history of COMMON chunks; it finds the COMMON names in parallel.
     if keep_history {
         return bald_pe_common_chunks::collect(objects, placements, max_align);
     }

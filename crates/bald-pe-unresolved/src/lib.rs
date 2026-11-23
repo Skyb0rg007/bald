@@ -113,7 +113,7 @@ fn unresolved<'a>(
     // A collected COMDAT's import references selected no import entry, but
     // resolve as the live ones would: through every import an import library
     // offers (at an address of no consequence, as the section is dropped).
-    let collected_imports = std::cell::OnceCell::new();
+    let collected_imports = std::sync::OnceLock::new();
     let collected_imports = || {
         collected_imports.get_or_init(|| {
             let mut slots = imports.slots.clone();
@@ -127,9 +127,9 @@ fn unresolved<'a>(
             ImportAddresses { idata_rva: imports.idata_rva, slots, thunks }
         })
     };
-    let collected_names: FxHashSet<&[u8]> = (objects.iter().enumerate())
+    let collected_names: FxHashSet<&[u8]> = (objects.par_iter().enumerate())
         .filter(|_| collected)
-        .flat_map(|(object_index, object)| {
+        .flat_map_iter(|(object_index, object)| {
             let placements = &prepared.placements[object_index];
             (object.symbols.iter())
                 .filter(|symbol| {
@@ -141,47 +141,61 @@ fn unresolved<'a>(
                 .map(|symbol| object.symbol_name(symbol))
         })
         .collect();
-    for (object_index, object) in objects.iter().enumerate() {
-        for (section, placement) in prepared.placements[object_index].iter().enumerate() {
-            let scanned = if placement.dropped { collected && placement.collected } else { live && !placement.folded };
-            if !scanned {
-                continue;
-            }
-            let imports = if placement.dropped { collected_imports() } else { imports };
-            let context = RelocTargetContext {
-                objects,
-                absolutes: &symbols.absolutes,
-                unresolved: &symbols.unresolved,
-                definitions: &symbols.definitions,
-                alternate_names: &prepared.alternate_by_source,
-                coff_weak: &prepared.coff_weak_by_source,
-                local_rvas: &symbols.local_rvas[object_index],
-                placements: &prepared.placements[object_index],
-                import_slot_rvas: &imports.slots,
-                thunk_rvas: &imports.thunks,
-            };
-            for reloc in object.relocs(section) {
-                let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
+    // Every scanned relocation's target is resolved: in parallel per object
+    // (Godot: 4.2M relocations serially), keeping the first-seen order.
+    let failed: Vec<Vec<&[u8]>> = (objects.par_iter().enumerate())
+        .map(|(object_index, object)| {
+            let mut failed = Vec::new();
+            for (section, placement) in prepared.placements[object_index].iter().enumerate() {
+                let scanned =
+                    if placement.dropped { collected && placement.collected } else { live && !placement.folded };
+                if !scanned {
                     continue;
+                }
+                let imports = if placement.dropped { collected_imports() } else { imports };
+                let context = RelocTargetContext {
+                    objects,
+                    absolutes: &symbols.absolutes,
+                    unresolved: &symbols.unresolved,
+                    definitions: &symbols.definitions,
+                    alternate_names: &prepared.alternate_by_source,
+                    coff_weak: &prepared.coff_weak_by_source,
+                    local_rvas: &symbols.local_rvas[object_index],
+                    placements: &prepared.placements[object_index],
+                    import_slot_rvas: &imports.slots,
+                    thunk_rvas: &imports.thunks,
                 };
-                if mingw && bald_pe_resolve_target::absent_symbol(object, symbol, &prepared.placements[object_index]) {
-                    continue;
-                }
-                // A collected COMDAT's own definitions have no address.
-                if placement.collected
-                    && (symbol.section_number != 0 || collected_names.contains(object.symbol_name(symbol)))
-                {
-                    continue;
-                }
-                if resolve_target(object, symbol, reloc.symbol, &context, DiscardedLocal::Winner).is_err() {
-                    let name = object.symbol_name(symbol);
-                    if placement.dropped && reaches_collected(name, prepared, &collected_names) {
+                for reloc in object.relocs(section) {
+                    let Some(symbol) = object.symbols.get(reloc.symbol.index()) else {
+                        continue;
+                    };
+                    if mingw
+                        && bald_pe_resolve_target::absent_symbol(object, symbol, &prepared.placements[object_index])
+                    {
                         continue;
                     }
-                    if seen.insert(name) {
-                        missing.push((name, object_index));
+                    // A collected COMDAT's own definitions have no address.
+                    if placement.collected
+                        && (symbol.section_number != 0 || collected_names.contains(object.symbol_name(symbol)))
+                    {
+                        continue;
+                    }
+                    if resolve_target(object, symbol, reloc.symbol, &context, DiscardedLocal::Winner).is_err() {
+                        let name = object.symbol_name(symbol);
+                        if placement.dropped && reaches_collected(name, prepared, &collected_names) {
+                            continue;
+                        }
+                        failed.push(name);
                     }
                 }
+            }
+            failed
+        })
+        .collect();
+    for (object_index, names) in failed.into_iter().enumerate() {
+        for name in names {
+            if seen.insert(name) {
+                missing.push((name, object_index));
             }
         }
     }

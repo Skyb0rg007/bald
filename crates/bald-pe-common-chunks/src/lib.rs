@@ -12,18 +12,18 @@ pub fn collect<'a>(
     placements: &[Vec<bald_pe_write_plan::Placement>],
     max_align: u64,
 ) -> Vec<Chunk<'a>> {
-    if !objects.iter().any(|o| o.symbols.iter().any(|s| s.common_size().is_some())) {
-        return Vec::new();
-    }
     // Only names some object makes COMMON matter: hashing every strong name
     // serially cost Godot 43 ms. Each object's relevant symbols, in order.
-    let common: FxHashSet<&[u8]> = (objects.iter())
-        .flat_map(|object| {
+    let common: FxHashSet<&[u8]> = (objects.par_iter())
+        .flat_map_iter(|object| {
             (object.symbols.iter())
                 .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.common_size().is_some())
                 .map(|s| object.symbol_name(s))
         })
         .collect();
+    if common.is_empty() {
+        return Vec::new();
+    }
     let relevant: Vec<Vec<&bald_coff_types::Symbol>> = (objects.par_iter())
         .map(|object| {
             (object.symbols.iter())
