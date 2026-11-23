@@ -291,10 +291,9 @@ fn apply_relocations_loop<
     let mut decoded = std::mem::MaybeUninit::uninit();
     // Most relocations of an x86-64 debug link are absolute 64-bit words in
     // debug sections against ordinary symbols (Chrome debug: 90M of 122M).
-    // Where none of the general path's special cases can apply to the job,
-    // such a word is just S + A: write it without walking that path. Any
-    // symbol whose flags or zero value could take another branch still
-    // falls through to it.
+    // Where no special case of the general path applies, such a word is just
+    // S + A, written directly; a symbol whose flags or zero value could take
+    // another branch still falls through to it.
     let direct_debug_words = MERGE_FIRST
         && !X86
         && layout.arch == Arch::X86_64
@@ -455,10 +454,11 @@ fn apply_relocations_loop<
             value = value.wrapping_sub(tls::tls_base(layout, true, symbol_flags[sym_idx]));
         }
         let mut s = value as i64;
-        // Zero-valued weak/imported calls use the PLT; address references retain zero.
+        // Zero-valued weak/imported calls (globals only) use the PLT; address references retain zero.
         if weak_calls
             && s == 0
             && !is_merge
+            && sym_idx >= obj.first_global
             && let Some(address) =
                 bald_output_apply_routing::weak_call_plt(obj, resolution, layout, job, sym_idx, rtype)
         {
