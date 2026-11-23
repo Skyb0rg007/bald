@@ -436,6 +436,11 @@ impl Deletions {
     /// Length of an input range after instruction deletion.
     #[inline]
     pub fn remap_size(&self, section: InputSectionId, start: u64, size: u64) -> u64 {
+        // Both ends remap to one offset: relaxation labels, tens of thousands
+        // in a static glibc link, skip the two lookups.
+        if size == 0 {
+            return 0;
+        }
         let Some(end) = start.checked_add(size) else {
             return size;
         };
