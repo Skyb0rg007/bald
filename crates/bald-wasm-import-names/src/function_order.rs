@@ -14,7 +14,15 @@ pub fn reorder<'a>(
     if imports.len() < 2 || !(opts.shared() || objects.iter().any(|object| !object.symbol_ranks.is_empty())) {
         return None;
     }
-    let mut ranks = HashMap::new();
+    // Only keys that name an import matter. Indexing their slots keeps the
+    // per-symbol probe in a table the size of the import list, not of every
+    // undefined reference in the link.
+    let mut slots = HashMap::with_capacity(imports.len());
+    for (import, _) in imports.iter() {
+        let next = slots.len();
+        slots.entry((import.module, import.name)).or_insert(next);
+    }
+    let mut ranks = vec![None; slots.len()];
     for (oi, object) in objects.iter().enumerate().filter(|(oi, _)| active[*oi]) {
         for (si, symbol) in object.symbols.iter().enumerate().filter(|(_, symbol)| symbol.kind == 0 && !symbol.local())
         {
@@ -27,13 +35,15 @@ pub fn reorder<'a>(
             } else {
                 continue;
             };
+            let Some(&slot) = slots.get(&key) else { continue };
             let rank = object.symbol_rank(oi, si);
-            ranks.entry(key).and_modify(|old| *old = std::cmp::min(*old, rank)).or_insert(rank);
+            let old: &mut Option<(usize, usize)> = &mut ranks[slot];
+            *old = Some(old.map_or(rank, |old| std::cmp::min(old, rank)));
         }
     }
     let rank = |index: usize| {
         let import = &imports[index].0;
-        ranks.get(&(import.module, import.name)).copied().unwrap_or((usize::MAX, index))
+        ranks[slots[&(import.module, import.name)]].unwrap_or((usize::MAX, index))
     };
     if (0..imports.len()).is_sorted_by_key(&rank) {
         return None;
