@@ -274,13 +274,20 @@ impl GotTable {
     /// Reserve for a known per-file demand set before the serial merge. Using
     /// the largest set bounds spare capacity when many files share their GOT.
     pub fn reserve(&mut self, sample: &[GotEntry], num_globals: usize) {
-        self.reserve_with_hint(sample, num_globals, sample.len());
+        self.reserve_with_hint(sample, num_globals, (sample.len(), sample.len()));
+    }
+    /// As [`Self::reserve`], sized for `total` slots across every file's table:
+    /// the merge otherwise regrows the map (Firefox debug libxul: 359k slots).
+    pub fn reserve_total(&mut self, sample: &[GotEntry], num_globals: usize, total: usize) {
+        let total = total.max(sample.len());
+        self.reserve_with_hint(sample, num_globals, (total, total));
     }
     /// Layout already proved the deferred stream has at least this many unique keys.
     pub fn reserve_deferred_global_addresses(&mut self, sample: &[GotEntry], num_globals: usize) {
-        self.reserve_with_hint(sample, num_globals, num_globals.div_ceil(4).max(64));
+        self.reserve_with_hint(sample, num_globals, (num_globals.div_ceil(4).max(64), sample.len()));
     }
-    fn reserve_with_hint(&mut self, sample: &[GotEntry], num_globals: usize, hint: usize) {
+    /// `hint` sizes the dense table's entries; `sparse` the hashed or local slots.
+    fn reserve_with_hint(&mut self, sample: &[GotEntry], num_globals: usize, (hint, sparse): (usize, usize)) {
         if self.entries.is_empty()
             && sample.len() >= 64
             && num_globals <= sample.len().saturating_mul(4)
@@ -295,7 +302,7 @@ impl GotTable {
             && let Some(slots) = local::Slots::new(sample)
         {
             self.global_addr = Some(Box::new(local::Addresses::Local(slots)));
-            self.entries.reserve(sample.len());
+            self.entries.reserve(sparse);
         } else if self.entries.is_empty()
             && sample.len() >= 64
             && num_globals <= sample.len().saturating_mul(4)
@@ -304,8 +311,8 @@ impl GotTable {
             self.global_addr = Some(Box::new(local::Addresses::ThreadOffsets(vec![NO_ADDRESS; num_globals])));
             self.entries.reserve(sample.len().min(num_globals));
         } else {
-            self.entries.reserve(sample.len());
-            self.offsets.reserve(sample.len());
+            self.entries.reserve(sparse);
+            self.offsets.reserve(sparse);
         }
     }
     /// Sparse and rare slot kinds retain hashing; dense ordinary globals use

@@ -156,7 +156,8 @@ pub fn collect(
         if largest_deferred {
             got.reserve_deferred_global_addresses(largest_got, resolution.globals.len());
         } else {
-            got.reserve(largest_got, resolution.globals.len());
+            let total = per_file_got.iter().map(|scan| scan.got.len()).sum();
+            got.reserve_total(largest_got, resolution.globals.len(), total);
         }
     }
     let (mut import_flags, mut import_order) =
