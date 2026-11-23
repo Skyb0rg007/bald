@@ -17,6 +17,7 @@ bald-byte-search = { path = "../bald-byte-search" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-section-class = { path = "../bald-section-class" }
 bald-input-relocations = { path = "../bald-input-relocations" }
+bald-input-section-classify = { path = "../bald-input-section-classify" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-decompress = { path = "../bald-input-decompress" }
 anyhow.workspace = true

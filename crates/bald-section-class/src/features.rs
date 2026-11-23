@@ -423,9 +423,13 @@ mod flag_independence {
 }
 
 /// Name-derived facts share the byte that formerly held only the GNU ABI flag.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct NameFlags(u8);
 impl NameFlags {
+    /// Both sets of facts: noting only ever sets bits.
+    pub fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
     pub fn new(gnu: bool) -> Self {
         Self(u8::from(gnu))
     }

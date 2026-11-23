@@ -5,8 +5,8 @@ use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{
     Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU, ET_REL, GRP_COMDAT,
     SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_AARCH64_ATTRIBUTES, SHT_CREL, SHT_GROUP,
-    SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_REL,
-    SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STT_SECTION,
+    SHT_LLVM_CALL_GRAPH_PROFILE, SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_REL, SHT_RELA, SHT_STRTAB,
+    SHT_SYMTAB, SHT_SYMTAB_SHNDX, STT_SECTION,
 };
 use bald_elf64_view::Elf64View;
 use bald_error::implementation::anyhow_context_message as context_error;
@@ -32,10 +32,6 @@ use std::num::NonZeroU32;
 #[inline]
 fn name_at(strtab: &[u8], offset: u32) -> &[u8] {
     strtab.get(offset as usize..).unwrap_or(&[])
-}
-#[inline]
-fn section_name_is_lazy(sh_type: u32) -> bool {
-    matches!(sh_type, SHT_NULL | SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_CREL | SHT_GROUP | SHT_LLVM_ADDRSIG)
 }
 #[derive(Clone, Copy)]
 struct ParseOptions<'link> {
@@ -580,13 +576,7 @@ fn section_name_lengths<'link>(
                 // larger Shdr in this already-valid section table.
                 unsafe { arena.slice_zeroed_trusted_len::<SectionNameLength>(headers.sections.len()) }
             });
-            for (i, shdr) in headers.sections.iter().enumerate() {
-                lengths[i] = if section_name_is_lazy(shdr.sh_type) {
-                    SectionNameLength::LAZY
-                } else {
-                    SectionNameLength::from_validated_length(c_str(headers.shstrtab, shdr.sh_name).len())
-                };
-            }
+            bald_input_section_classify::name_lengths(headers.sections, headers.shstrtab, lengths);
             lengths
         }
     }
@@ -664,58 +654,31 @@ fn object_parse_impl<'link>(
     let hinter = storage.section_hinter();
     let place_hints: &mut [u32] =
         if hinter.is_some() { storage.with_arena(|arena| arena.slice(headers.sections.len(), 0u32)) } else { &mut [] };
-    let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
     let sizes = storage.with_arena(|arena| arena.slice(headers.sections.len(), 0u16));
-    let gc_names = storage.gc_names_enabled();
-    let mut may_have_link_order = false;
-    let mut unknown_alloc_type = false;
-    let mut link_order_sections = Vec::new();
-    let mut name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
+    let classified = bald_input_section_classify::classify(
+        bald_input_section_classify::Inputs {
+            name,
+            sections: headers.sections,
+            shstrtab: headers.shstrtab,
+            lengths: sec_name_lens,
+            e_machine: headers.ehdr.e_machine,
+            lld: options.lld,
+            gc_names: storage.gc_names_enabled(),
+            hinter,
+            relas,
+            lazy_relas,
+        },
+        sec_class,
+        place_hints,
+    )?;
+    let (mut copied_bytes, merge_bytes) = (classified.copied_bytes, classified.merge_bytes);
+    let (may_have_link_order, unknown_alloc_type) = (classified.may_have_link_order, classified.unknown_alloc_type);
+    let link_order_sections = classified.link_order_sections;
+    let name_flags = bald_section_class::features::NameFlags::new(headers.ehdr.e_ident[EI_OSABI] == ELFOSABI_GNU)
         .with_crel(scan.has_crel)
         .with_gnu_warnings(scan.may_have_gnu_warning)
-        .with_gcc_ir(scan.has_lto);
-    for (index, ((class, shdr), length)) in sec_class.iter_mut().zip(headers.sections).zip(sec_name_lens).enumerate() {
-        if shdr.sh_flags & bald_elf_types::SHF_ALLOC == 0
-            && (!relas.get(index).is_empty()
-                || lazy_relas.binary_search_by_key(&(index as u32), |table| table.target).is_ok())
-        {
-            name_flags.note_gc_metadata(c_str(headers.shstrtab, shdr.sh_name), shdr.sh_type);
-        }
-        name_flags.note_ctf(length.get() == Some(4) && name_at(headers.shstrtab, shdr.sh_name).starts_with(b".ctf\0"));
-        *class = SectionClass::of(shdr);
-        if let Some((keep_text_prefix, hinter)) = hinter
-            && class.named()
-            && let Some(len) = length.get()
-            && let Some(section) = headers.shstrtab.get(shdr.sh_name as usize..).and_then(|rest| rest.get(..len))
-        {
-            place_hints[index] = hinter(shdr, section, headers.ehdr.e_machine, name, *keep_text_prefix);
-        }
-        if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0 {
-            may_have_link_order = true;
-            link_order_sections.push(index as u32);
-        }
-        unknown_alloc_type |= bald_section_class::unknown_input_type(shdr.sh_type, shdr.sh_flags, options.lld);
-        if options.lld
-            && shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
-            && shdr.sh_link as usize >= headers.sections.len()
-        {
-            return Err(msg(format!("{name}: SHF_LINK_ORDER section has invalid sh_link {}", { shdr.sh_link })));
-        }
-        if gc_names && class.gc_candidate(shdr) {
-            let start = shdr.sh_name as usize;
-            let name = length
-                .get()
-                .and_then(|len| headers.shstrtab.get(start..start.checked_add(len)?))
-                .unwrap_or_else(|| c_str(headers.shstrtab, shdr.sh_name));
-            *class = class.with_gc_name(name, shdr);
-        }
-        if class.copied() {
-            copied_bytes = copied_bytes.saturating_add(shdr.sh_size);
-            if shdr.sh_flags & bald_elf_types::SHF_MERGE != 0 {
-                merge_bytes = merge_bytes.saturating_add(shdr.sh_size);
-            }
-        }
-    }
+        .with_gcc_ir(scan.has_lto)
+        .union(classified.name_flags);
     if scan.has_rewrites && !options.lld {
         copied_bytes =
             copied_bytes.saturating_add(SectionClass::mark_stabstr(sec_class, headers.sections, headers.shstrtab));

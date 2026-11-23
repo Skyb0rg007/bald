@@ -15,7 +15,9 @@ const CALLS: usize = 25;
 
 /// Even functions call only even functions and odd only odd, so `_start`
 /// keeps the even half alive and collection drops the odd half. Each
-/// function has an unwind entry, and one section is retained by flag.
+/// function has an unwind entry, every 25th has link-order metadata,
+/// and one section is retained by flag. Its many sections are also
+/// classified in parallel chunks.
 fn source() -> String {
     let half = FUNCTIONS / 2;
     let mut asm = String::new();
@@ -26,8 +28,11 @@ fn source() -> String {
             writeln!(asm, "call f{target}").unwrap();
         }
         asm.push_str("ret\n.cfi_endproc\n");
+        if index % 25 == 0 {
+            writeln!(asm, ".section .meta.f{index},\"ao\",@progbits,.text.f{index}\n.quad f{index}").unwrap();
+        }
     }
-    asm.push_str(".section .text.kept,\"axR\",@progbits\nkept: call f1\nret\n");
+    asm.push_str(".section .text.kept,\"axR\",@progbits\nkept: ret\n");
     asm.push_str(".text\n.globl _start\n_start: call f0\nret\n");
     asm
 }

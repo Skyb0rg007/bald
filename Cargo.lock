@@ -4968,6 +4968,7 @@ dependencies = [
  "bald-input-policy",
  "bald-input-relocations",
  "bald-input-scan",
+ "bald-input-section-classify",
  "bald-input-storage",
  "bald-input-types",
  "bald-memory-advice",
@@ -5144,6 +5145,22 @@ dependencies = [
  "anyhow",
  "rustc-hash",
  "tempfile",
+]
+
+[[package]]
+name = "bald-input-section-classify"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-name",
+ "bald-input-policy",
+ "bald-input-relocations",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-section-class",
 ]
 
 [[package]]
