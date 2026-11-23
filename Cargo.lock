@@ -5090,6 +5090,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-storage",
+ "bald-rayon",
  "bald-reloc-records",
  "bald-section-class",
  "bytemuck",

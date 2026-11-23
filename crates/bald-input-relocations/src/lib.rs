@@ -9,6 +9,7 @@ use bald_error::implementation::message as msg;
 use bald_input_storage::LinkStorage;
 use bald_reloc_records::Relocations;
 use lazy::LazyRelocations;
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator};
 /// Parsed relocation tables: per-section slices, allocated/note GC capacity,
 /// and non-allocated CREL/profile REL tables left encoded
 /// (sorted by target; their `relas` slot is empty).
@@ -150,7 +151,12 @@ fn parse_impl<'link, const LLD: bool>(
     let mut allocated_ordered = data.get(18..20).is_some_and(|machine| {
         matches!(u16::from_le_bytes([machine[0], machine[1]]), bald_elf_types::EM_RISCV | bald_elf_types::EM_LOONGARCH)
     });
-    if relocation_tables != 0 {
+    // A huge object's allocated tables (a fat-LTO crate's) are checked in
+    // parallel once every header is read. A header error is reported only
+    // after the earlier tables' checks pass, as a serial pass would.
+    let defer = !allocated_ordered && relocation_tables >= 1024;
+    let mut deferred: Vec<(Relocations<'link>, bool, u64)> = Vec::new();
+    let mut header_pass = || -> Result<()> {
         for shdr in sections {
             if !is_relocation_table(shdr.sh_type) {
                 continue;
@@ -274,7 +280,9 @@ fn parse_impl<'link, const LLD: bool>(
                 // A branch-free pass of maxima vectorizes; only a failure
                 // searches for the culprit.
                 let size = target_header.sh_size;
-                let (max_symbol, max_offset) = if allocated_ordered {
+                if defer {
+                    deferred.push((secrelas, symbols_checked, size));
+                } else if allocated_ordered {
                     let (symbol, offset, _, ordered) =
                         secrelas.iter().fold((0, 0, 0, true), |(symbol, offset, previous, ordered), r| {
                             (
@@ -285,25 +293,9 @@ fn parse_impl<'link, const LLD: bool>(
                             )
                         });
                     allocated_ordered = ordered;
-                    (symbol, offset)
+                    check_allocated(name, nsyms, secrelas, symbols_checked, size, (symbol, offset))?;
                 } else {
-                    secrelas.iter().fold((0, 0), |(symbol, offset), r| (r.sym().max(symbol), offset.max(r.r_offset)))
-                };
-                if ((!symbols_checked && max_symbol >= nsyms) || max_offset > size)
-                    && let Some(bad) =
-                        secrelas.iter().find(|r| (!symbols_checked && r.sym() >= nsyms) || r.r_offset > size)
-                {
-                    let offset = bad.r_offset;
-                    if offset > size {
-                        return Err(msg(format!(
-                            "{name}: relocation offset {offset:#x} is outside its {size}-byte section"
-                        )));
-                    }
-                    return Err(msg(format!(
-                        "{name}: relocation references symbol {} but the table has {}",
-                        bad.sym(),
-                        nsyms
-                    )));
+                    check_allocated(name, nsyms, secrelas, symbols_checked, size, maxima(secrelas))?;
                 }
             }
             if graph_source {
@@ -311,7 +303,22 @@ fn parse_impl<'link, const LLD: bool>(
             }
             tables.install(slots, target, secrelas);
         }
+        Ok(())
+    };
+    let pass = if relocation_tables != 0 { header_pass() } else { Ok(()) };
+    let total: usize = deferred.iter().map(|(table, _, _)| table.len()).sum();
+    let check = |&(table, checked, size): &(Relocations<'link>, bool, u64)| {
+        check_allocated(name, nsyms, table, checked, size, maxima(table))
+    };
+    let first_bad = if total >= 1 << 16 && rayon::current_num_threads() > 1 {
+        deferred.par_iter().with_min_len(64).position_first(|table| check(table).is_err())
+    } else {
+        deferred.iter().position(|table| check(table).is_err())
+    };
+    if let Some(index) = first_bad {
+        check(&deferred[index])?;
     }
+    pass?;
     lazy.sort_unstable_by_key(|table| table.target);
     let lazy: &'link [LazyRelocations<'link>] = if lazy.is_empty() {
         &[]
@@ -321,4 +328,33 @@ fn parse_impl<'link, const LLD: bool>(
     };
     let tables = tables.finish();
     Ok(Parsed { relas: RelaTables { slots, tables }, alloc_rela_count, lazy, allocated_ordered })
+}
+
+/// The largest symbol index and offset in `table`: a branch-free pass that
+/// vectorizes.
+fn maxima(table: Relocations<'_>) -> (u32, u64) {
+    table.iter().fold((0, 0), |(symbol, offset), r| (r.sym().max(symbol), offset.max(r.r_offset)))
+}
+
+/// Prove an allocated target's offsets (and, unless already checked, its
+/// symbol indices) in range, so the scans and appliers can index unchecked.
+/// Only a failure searches for the culprit.
+fn check_allocated(
+    name: &str,
+    nsyms: u32,
+    table: Relocations<'_>,
+    symbols_checked: bool,
+    size: u64,
+    (max_symbol, max_offset): (u32, u64),
+) -> Result<()> {
+    if ((!symbols_checked && max_symbol >= nsyms) || max_offset > size)
+        && let Some(bad) = table.iter().find(|r| (!symbols_checked && r.sym() >= nsyms) || r.r_offset > size)
+    {
+        let offset = bad.r_offset;
+        if offset > size {
+            return Err(msg(format!("{name}: relocation offset {offset:#x} is outside its {size}-byte section")));
+        }
+        return Err(msg(format!("{name}: relocation references symbol {} but the table has {}", bad.sym(), nsyms)));
+    }
+    Ok(())
 }

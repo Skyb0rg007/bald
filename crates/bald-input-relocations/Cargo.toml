@@ -11,6 +11,7 @@ bald-error = { path = "../bald-error" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 anyhow.workspace = true
 bytemuck.workspace = true
+rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-crel = { path = "../bald-elf-crel" }
