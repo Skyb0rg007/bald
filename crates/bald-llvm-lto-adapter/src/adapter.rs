@@ -437,7 +437,14 @@ mod tests {
         std::fs::create_dir_all(library.parent().unwrap()).unwrap();
         std::fs::write(&library, b"").unwrap();
         let message = helper_message("LLVM version 18.1.3", &library, &[]);
-        let config = library.canonicalize().unwrap().parent().unwrap().parent().unwrap().join("bin/llvm-config");
+        let config = library
+            .canonicalize()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(format!("bin/llvm-config{}", std::env::consts::EXE_SUFFIX));
         let exe = std::env::current_exe().unwrap();
         let install = exe.parent().unwrap_or(Path::new("."));
         let command =

@@ -14,6 +14,8 @@ pub(crate) fn option_lists(values: &[String], sysroot: &str) -> anyhow::Result<V
     }
     Ok(out)
 }
+/// Target (ELF loader) paths: `/x` is absolute on every host, so these
+/// check `has_root`, which Windows also reports for a drive-less `/x`.
 pub(crate) fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     if value.is_empty() {
         return Ok(Vec::new());
@@ -22,7 +24,7 @@ pub(crate) fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<Pat
         .split(|&byte| byte == b':')
         .map(|entry| {
             let path = bald_script_text::native_path(entry).map_err(anyhow::Error::msg)?;
-            Ok(if !sysroot.is_empty() && path.is_absolute() {
+            Ok(if !sysroot.is_empty() && path.has_root() {
                 Path::new(sysroot).join(path.strip_prefix("/").unwrap_or(&path))
             } else {
                 path
@@ -78,7 +80,7 @@ fn configuration(
     Ok(dirs
         .into_iter()
         .map(|dir| {
-            if !sysroot.is_empty() && dir.is_absolute() {
+            if !sysroot.is_empty() && dir.has_root() {
                 Path::new(sysroot).join(dir.strip_prefix("/").unwrap_or(&dir))
             } else {
                 dir
@@ -141,7 +143,7 @@ fn include(
     visit: &mut impl FnMut(&Path),
 ) -> anyhow::Result<()> {
     let native = bald_script_text::native_path(pattern).map_err(anyhow::Error::msg)?;
-    let pattern = if native.is_absolute() { native } else { filename.parent().unwrap_or(Path::new("")).join(native) };
+    let pattern = if native.has_root() { native } else { filename.parent().unwrap_or(Path::new("")).join(native) };
     if !pattern.as_os_str().as_encoded_bytes().iter().any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\')) {
         parse_conf(context, &pattern, dirs, depth, budget, visit)?;
         return Ok(());
@@ -152,7 +154,7 @@ fn include(
     Ok(())
 }
 fn expand(context: &InputContext<'_>, pattern: &Path, budget: &mut usize) -> anyhow::Result<Vec<PathBuf>> {
-    let mut paths = vec![if pattern.is_absolute() { PathBuf::from("/") } else { PathBuf::new() }];
+    let mut paths = vec![if pattern.has_root() { PathBuf::from("/") } else { PathBuf::new() }];
     let bytes = pattern.as_os_str().as_encoded_bytes();
     for part in bytes.split(|&b| b == b'/').filter(|part| !part.is_empty()) {
         // An escaped separator is still a separator in glob(3).

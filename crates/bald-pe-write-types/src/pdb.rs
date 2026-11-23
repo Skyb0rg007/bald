@@ -56,7 +56,8 @@ mod tests {
         assert_eq!(path(Some("s/%_Pdb%.%_ext%")), "s/x.pdb.dll");
         assert_eq!(path(Some("%X%%_pdb%%")), "%X%x.pdb%");
         let absolute = path(None);
-        assert!(absolute.ends_with("/out/x.pdb") && Path::new(&absolute).is_absolute());
+        // Component-wise: Windows spells it `C:\...\out\x.pdb`.
+        assert!(Path::new(&absolute).ends_with("out/x.pdb") && Path::new(&absolute).is_absolute(), "{absolute}");
         let dotted = pdb_record_path(Path::new("./out/./x.pdb"), None, Path::new("a.exe"), true);
         assert_eq!(dotted, absolute);
         let gnu = pdb_record_path(Path::new("./x.pdb"), None, Path::new("a.exe"), false);

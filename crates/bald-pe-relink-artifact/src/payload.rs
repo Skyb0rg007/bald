@@ -195,6 +195,8 @@ mod tests {
         for end in 0..payload.len() {
             assert!(decode(&payload[..end], &[&pdb, &map], 42, &base, |_| true).is_none());
         }
+        // Windows cannot truncate a file that is still mapped.
+        drop((lazy, recovered));
         std::fs::write(path(&base, 1), b"corrupted").unwrap();
         assert!(decode(&payload, &[&pdb, &map], 42, &base, |_| true).is_none());
     }

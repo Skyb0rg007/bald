@@ -186,8 +186,10 @@ mod tests {
             &Member::Thin(std::path::Path::new("../src/provider).o")),
             "provider.cgu.123.rcgu.o",
         );
-        assert_eq!(name, "/build/lib(.a(/build/../src/provider).o)");
-        assert_eq!(external, Some(PathBuf::from("/build/../src/provider).o")));
+        // Joined as the host joins paths: `/build\\../src` on Windows.
+        let joined = std::path::Path::new("/build").join("../src/provider).o");
+        assert_eq!(name, format!("/build/lib(.a({})", bald_coff_archive::path_identity(&joined)));
+        assert_eq!(external, Some(joined));
         let (regular, external) = location("/build/lib(.a", &Member::Coff(&[]), "provider.cgu.123.rcgu.o");
         assert_eq!(regular, "/build/lib(.a(provider.cgu.123.rcgu.o)");
         assert!(external.is_none());

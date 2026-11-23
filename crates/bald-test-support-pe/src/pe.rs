@@ -82,6 +82,28 @@ pub fn mingw_tool(arch: &str, tool: &str) -> String {
         .unwrap_or(prefixed)
 }
 
+/// An assembler for `triple`, ready for `-o OUT IN`: llvm-mc where it is
+/// installed, else clang's integrated assembler (the same MC layer), as the
+/// Windows LLVM installer ships no llvm-mc.
+pub fn assembler(triple: &str) -> Command {
+    static LLVM_MC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *LLVM_MC.get_or_init(|| has("llvm-mc")) {
+        let mut command = Command::new("llvm-mc");
+        command.args(["-triple", triple, "-filetype=obj"]);
+        command
+    } else {
+        let mut command = Command::new("clang");
+        command.arg(format!("--target={triple}")).args([
+            "-fintegrated-as",
+            "-mno-incremental-linker-compatible",
+            "-c",
+            "-x",
+            "assembler",
+        ]);
+        command
+    }
+}
+
 /// Run a command that must succeed and return its stdout.
 pub fn run(command: &mut Command) -> String {
     let output = command.output().unwrap();
@@ -218,7 +240,7 @@ impl P {
         let path = self.path(&format!("{name}.s"));
         std::fs::write(&path, source).unwrap();
         let object = self.path(&format!("{name}.obj"));
-        run(Command::new("llvm-mc").args(["-triple", triple, "-filetype=obj", "-o"]).arg(&object).arg(&path));
+        run(assembler(triple).arg("-o").arg(&object).arg(&path));
         object
     }
     pub fn cc(&self, name: &str, src: &str) -> PathBuf {

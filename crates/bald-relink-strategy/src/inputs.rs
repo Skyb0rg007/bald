@@ -130,7 +130,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let output = dir.path().join("out");
         std::fs::write(&output, b"output").unwrap();
-        let file = std::fs::File::open(&output).unwrap();
+        // Windows sets times only through a handle opened for writing.
+        let file = std::fs::OpenOptions::new().write(true).open(&output).unwrap();
         file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_001, 123_456_789)).unwrap();
         let records: Vec<_> = (0..129)
             .map(|i| {

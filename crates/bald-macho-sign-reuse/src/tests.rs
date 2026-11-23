@@ -1,4 +1,6 @@
-use super::{PAGE, Reuse, current, decode};
+use super::{PAGE, decode};
+#[cfg(unix)]
+use super::{Reuse, current};
 use bald_macho_types::{CPU_TYPE_ARM64, LC_CODE_SIGNATURE, MH_EXECUTE, MH_MAGIC_64};
 use std::io::Write;
 
@@ -30,6 +32,8 @@ fn predecessor() -> (tempfile::NamedTempFile, Vec<u8>) {
     file.write_all(&image).unwrap();
     (file, image)
 }
+// Elsewhere a predecessor's mtime may move at writeback, so it is never reused.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn unchanged_pages_and_partial_extents_match_full_signing() {
     let (file, image) = predecessor();
