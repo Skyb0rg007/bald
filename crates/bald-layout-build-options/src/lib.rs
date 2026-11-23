@@ -147,8 +147,15 @@ pub fn bin_finish_options<'opts>(opts: &'opts Options<'opts>) -> bald_layout_bin
 }
 
 fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
+    let debug = bald_layout_bin_names::DebugOutput::new(opts.sections.strip_debug, false, opts.dynamic.lld_exports)
+        .with_gdb_only(opts.sections.strip_debug_gdb);
     bald_layout_assign::AssignOptions {
         lazy_local_values: false,
+        stripped_debug: if debug == bald_layout_bin_names::DebugOutput::StripLld {
+            bald_layout_assign_locals::StrippedDebug::Pending
+        } else {
+            bald_layout_assign_locals::StrippedDebug::Off
+        },
         noinhibit_exec: opts.image.noinhibit_exec,
         no_cross_refs: opts.script.no_cross_refs,
         localize_hidden: opts.dynamic.export_dynamic,

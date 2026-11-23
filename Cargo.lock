@@ -6163,6 +6163,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-assign",
  "bald-layout-assign-finish",
+ "bald-layout-assign-locals",
  "bald-layout-assign-sections",
  "bald-layout-bin",
  "bald-layout-bin-core",

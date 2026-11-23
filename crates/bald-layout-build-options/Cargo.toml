@@ -7,36 +7,37 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-sections = { path = "../bald-script-sections" }
-rustc-hash.workspace = true
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
-bald-dynamic = { path = "../bald-dynamic" }
 anyhow.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
-bald-layout-errata = { path = "../bald-layout-errata" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-layout-default-names = { path = "../bald-layout-default-names" }
-bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
-bald-sframe = { path = "../bald-sframe" }
 bald-args-elf = { path = "../bald-args-elf" }
+bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
 bald-layout-assign = { path = "../bald-layout-assign" }
 bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
+bald-layout-assign-locals = { path = "../bald-layout-assign-locals" }
 bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-bin-core = { path = "../bald-layout-bin-core" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
+bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-layout-dyn-info = { path = "../bald-layout-dyn-info" }
+bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
 bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
+bald-layout-errata = { path = "../bald-layout-errata" }
 bald-layout-options = { path = "../bald-layout-options" }
+bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-sections = { path = "../bald-script-sections" }
+bald-sframe = { path = "../bald-sframe" }
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

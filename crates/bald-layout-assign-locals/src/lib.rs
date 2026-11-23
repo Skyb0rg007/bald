@@ -53,6 +53,24 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub lazy_locals: bool,
     /// GNU: the outputs left out of the image, filled on first use.
     pub removed: std::sync::OnceLock<Vec<bool>>,
+    pub stripped_debug: StrippedDebug<'a>,
+}
+
+/// LLD's `--strip-debug` leaves debug sections out of the layout without
+/// discarding them, so their locals stay listed (see [`stripped_value`]).
+/// Options mark it `Pending`; layout supplies the COMDAT discard masks,
+/// whose sections LLD does discard.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum StrippedDebug<'a> {
+    #[default]
+    Off,
+    Pending,
+    Masks(&'a [Option<Vec<bool>>]),
+}
+impl<'a> StrippedDebug<'a> {
+    pub fn with_masks(self, masks: &'a [Option<Vec<bool>>]) -> Self {
+        if matches!(self, Self::Off) { self } else { Self::Masks(masks) }
+    }
 }
 
 impl<'a, 'link> FileSymbolContext<'a, 'link, '_> {
@@ -191,6 +209,52 @@ fn build_file_symbols_with_wide<'link, const WIDE: bool>(
 /// The cursor relaxing links keep over the current section's deletions.
 type SectionCursor<'a> = Option<(bald_input_types::SectionId, Option<bald_layout_placement::SectionRemapper<'a>>)>;
 
+/// The value LLD lists for a local of a section `--strip-debug` removed:
+/// at SHN_ABS, its offset in the input section, or within its piece of a
+/// mergeable one. None when LLD drops it: another section, a COMDAT loser,
+/// or a `.L` label in a mergeable section under the default policy.
+#[cold]
+#[inline(never)]
+fn stripped_value(
+    context: &FileSymbolContext<'_, '_, '_>,
+    (file_index, object): (usize, FileRef<'_>),
+    section: bald_input_types::SectionId,
+    symbol: &Sym,
+) -> Option<u64> {
+    let StrippedDebug::Masks(masks) = context.stripped_debug else { return None };
+    let at = section.index();
+    let shdr = object.sections.get(at)?;
+    if shdr.sh_flags & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_EXCLUDE) != 0 {
+        return None;
+    }
+    let name = object.section_name(shdr);
+    if !(name.starts_with(b".debug") || name.starts_with(b".zdebug_"))
+        || masks.get(file_index).and_then(Option::as_deref).is_some_and(|mask| mask.get(at) == Some(&true))
+    {
+        return None;
+    }
+    if shdr.sh_flags & bald_elf_types::SHF_MERGE == 0 {
+        return Some(symbol.st_value);
+    }
+    let label = assembler_local(object.sym_name(symbol), true);
+    if label && context.temporaries == bald_args_common::Temporaries::OutsideMerge
+        || shdr.sh_flags & bald_elf_types::SHF_COMPRESSED != 0
+    {
+        return None;
+    }
+    let (value, size) = (usize::try_from(symbol.st_value).ok()?, usize::try_from(shdr.sh_entsize).ok()?.max(1));
+    if shdr.sh_flags & bald_elf_types::SHF_STRINGS == 0 {
+        return Some((value % size) as u64);
+    }
+    // A piece starts after the last terminator before the value.
+    let bytes = object.section_bytes(at).ok()?;
+    let start = (0..value / size)
+        .rev()
+        .find(|&entry| bytes.get(entry * size..(entry + 1) * size).is_some_and(|e| e.iter().all(|&b| b == 0)))
+        .map_or(0, |entry| (entry + 1) * size);
+    Some((value - start) as u64)
+}
+
 /// Local symbol `index` of file `file_index`: write its value and merge
 /// flag, and return its `.symtab` record when it has one. Inlined into both
 /// walks: as a call it reloaded the layout's tables for every symbol, 1% of
@@ -320,9 +384,23 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
                 == bald_layout_local_value::value(context.local_layout(), file_index, object, index)
     );
     merge_slot.write(flags | (u8::from(WIDE && value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS));
-    if !context.prep.emit_symtab || context.discard_locals || symbol_type == STT_SECTION || undefined || dropped {
+    // A dropped local stays only in a non-alloc section LLD's --strip-debug removed.
+    let stripped_debug = |(section, placement): (bald_input_types::SectionId, &Placement)| {
+        placement.out_sec == DROPPED
+            && object.sections.get(section.index()).is_some_and(|shdr| shdr.sh_flags & bald_elf_types::SHF_ALLOC == 0)
+    };
+    if !context.prep.emit_symtab
+        || context.discard_locals
+        || symbol_type == STT_SECTION
+        || undefined
+        || dropped && (matches!(context.stripped_debug, StrippedDebug::Off) || !placed.is_some_and(stripped_debug))
+    {
         return None;
     }
+    let stripped = match placed {
+        Some((section, _)) if dropped => Some(stripped_value(context, (file_index, object), section, symbol)?),
+        _ => None,
+    };
     let name_tail = object.sym_name_tail(symbol);
     if name_tail.first().copied().unwrap_or(0) == 0
         || assembler_local(name_tail, context.prep.lld)
@@ -345,7 +423,7 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     }
     let (shndx, extended) = if canonical_ifunc {
         context.prep.ifunc_section(context.layout.synthetic.ifunc_sections).ok()?
-    } else if symbol.is_abs() {
+    } else if symbol.is_abs() || stripped.is_some() {
         (SHN_ABS, 0)
     } else {
         let (_, placement) = placed?;
@@ -363,7 +441,9 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
         st_info: plain_binding(symbol.st_info, context.gnu_unique),
         st_other: symbol.st_other & context.prep.other_mask,
         st_shndx: shndx,
-        st_value: if symbol_type == STT_TLS {
+        st_value: if let Some(value) = stripped {
+            value
+        } else if symbol_type == STT_TLS {
             (context.prep).local_tls_offset(symbol, value_slot.resolved_value(), file_index)
         } else {
             record_value.unwrap_or_else(|| value_slot.resolved_value())

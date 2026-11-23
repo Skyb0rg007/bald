@@ -42,6 +42,7 @@ pub struct AssignOptions<'a> {
     pub temporaries: bald_args_common::Temporaries,
     pub unique_locals: bool,
     pub retain_symbols: Option<&'a [Vec<u8>]>,
+    pub stripped_debug: bald_layout_assign_locals::StrippedDebug<'a>,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     /// A thunk-planning layout: value eligible locals on demand.
     pub lazy_local_values: bool,
@@ -653,6 +654,7 @@ pub fn assign_addresses<'link>(
         folded,
         lazy_locals: options.lazy_local_values,
         removed: std::sync::OnceLock::new(),
+        stripped_debug: options.stripped_debug,
     };
     let localize_hidden = options.sections.shared || options.localize_hidden && layout.synthetic.dyn_info.is_some();
     // GNU exports synthesized bounds even with hidden/internal visibility.
