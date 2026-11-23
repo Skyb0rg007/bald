@@ -170,3 +170,31 @@ pub fn select_dynamic_inputs<'link>(
         effective_dynamic,
     })
 }
+/// Whether settling dropped --as-needed providers would leave every weak or
+/// waived candidate as it is, so no selection is needed: a library linked
+/// without --as-needed is never dropped, and outside LLD a shared output
+/// records an unresolved import as exactly the import already there.
+pub fn settled_without_selection(
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    candidates: &[GlobalId],
+    (options, dynamic_weak): (SelectionOptions<'_>, Option<bool>),
+) -> bool {
+    options.unresolved.undef_action == bald_args_elf::UndefAction::Fail
+        && candidates.iter().all(|id| {
+            let global = &resolution.globals[id.index()];
+            let bald_resolve_types::Definition::Dynamic { source, sym_type, size, weak } = global.def else {
+                return false;
+            };
+            match source.dso() {
+                Some(dso) => !dsos[dso.index()].as_needed,
+                None => {
+                    !options.lld
+                        && options.unresolved.shared
+                        && !(weak && dynamic_weak == Some(false))
+                        && size == 0
+                        && sym_type == global.unresolved_type()
+                }
+            }
+        })
+}

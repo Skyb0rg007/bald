@@ -89,7 +89,7 @@ pub fn settle_dropped<'link>(
             )
         })
         .collect();
-    if candidates.is_empty() {
+    if bald_layout_dyn_select::settled_without_selection(dsos, resolution, &candidates, (options, dynamic_weak)) {
         return Ok(());
     }
     // Report warned references before demotion hides their discarded provider.
