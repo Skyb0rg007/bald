@@ -14,6 +14,7 @@ use bald_pe_write_plan::{Def, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_prepare::reserve_rdata;
 use bald_pe_write_types::OutputSectionId;
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::FxHashSet;
 
 /// The pointers reserved: each `__imp_X` with its offset in `out`.
@@ -26,27 +27,35 @@ pub struct LocalImports<'a> {
 /// that no import, alias or definition supplies while the link defines X
 /// (or X is an alias). lld-link makes such a pointer for every one, before
 /// it collects unreferenced sections.
+/// Symbol names an object yields.
+type Names<'a> = Vec<&'a [u8]>;
+
 fn local_imports<'a>(objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>, imports: &[ShortImport]) -> Vec<&'a [u8]> {
     let slots = import_addresses(prepared).slots;
     let imported: FxHashSet<&[u8]> =
         (imports.iter().map(|import| import.name.as_slice())).chain(slots.keys().map(|s| s.as_slice())).collect();
-    let undefined = (objects.iter()).flat_map(|object| {
-        (object.symbols.iter())
-            .filter(|symbol| {
-                symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0 && symbol.value == 0
-            })
-            .map(|symbol| object.symbol_name(symbol))
-    });
     let aliased = |name: &[u8]| {
         prepared.coff_weak_by_source.contains_key(name) || prepared.alternate_by_source.contains_key(name)
     };
-    let mut seen = FxHashSet::default();
-    let mut candidates: Vec<&[u8]> = (prepared.forced_symbols.iter().copied())
-        .chain(undefined)
-        .filter(|&name| {
-            name.strip_prefix(b"__imp_").is_some_and(|target| !aliased(name) && !imported.contains(target))
-                && seen.insert(name)
+    let local =
+        |name: &[u8]| name.strip_prefix(b"__imp_").is_some_and(|target| !aliased(name) && !imported.contains(target));
+    // Every undefined reference is read: per object in parallel, then merged
+    // in input order (Godot: 4.2M symbols serially).
+    let undefined: Vec<Vec<&[u8]>> = (objects.par_iter())
+        .map(|object| {
+            (object.symbols.iter())
+                .filter(|symbol| {
+                    symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number == 0 && symbol.value == 0
+                })
+                .map(|symbol| object.symbol_name(symbol))
+                .filter(|&name| local(name))
+                .collect()
         })
+        .collect();
+    let mut seen = FxHashSet::default();
+    let mut candidates: Vec<&[u8]> = (prepared.forced_symbols.iter().copied().filter(|&name| local(name)))
+        .chain(undefined.into_iter().flatten())
+        .filter(|&name| seen.insert(name))
         .collect();
     if candidates.is_empty() {
         return candidates;
@@ -63,29 +72,41 @@ fn local_imports<'a>(objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>, imp
                 .map(|request| request.target.as_slice()),
         )
         .collect();
-    for (oi, object) in objects.iter().enumerate() {
-        for symbol in &object.symbols {
-            let name = object.symbol_name(symbol);
-            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || !wanted.contains(name) {
-                continue;
-            }
-            let live = match symbol.section_number {
-                0 if symbol.value == 0 => {
-                    referenced.insert(name);
-                    false
+    // (referenced, defined) names of each object, in parallel.
+    let found: Vec<(Names<'a>, Names<'a>)> = (objects.par_iter().enumerate())
+        .map(|(oi, object)| {
+            let (mut referenced, mut defined) = (Vec::new(), Vec::new());
+            for symbol in &object.symbols {
+                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                    continue;
                 }
-                IMAGE_SYM_ABSOLUTE => true,
-                // A common symbol (its value is its size).
-                0 => true,
-                number if number > 0 => {
-                    (prepared.placements[oi]).get(number as usize - 1).is_some_and(|placement| !placement.dropped)
+                let name = object.symbol_name(symbol);
+                if !wanted.contains(name) {
+                    continue;
                 }
-                _ => false,
-            };
-            if live {
-                defined.insert(name);
+                let live = match symbol.section_number {
+                    0 if symbol.value == 0 => {
+                        referenced.push(name);
+                        false
+                    }
+                    IMAGE_SYM_ABSOLUTE => true,
+                    // A common symbol (its value is its size).
+                    0 => true,
+                    number if number > 0 => {
+                        (prepared.placements[oi]).get(number as usize - 1).is_some_and(|placement| !placement.dropped)
+                    }
+                    _ => false,
+                };
+                if live {
+                    defined.push(name);
+                }
             }
-        }
+            (referenced, defined)
+        })
+        .collect();
+    for (more_referenced, more_defined) in found {
+        referenced.extend(more_referenced);
+        defined.extend(more_defined);
     }
     candidates.retain(|&name| {
         let target = &name[b"__imp_".len()..];

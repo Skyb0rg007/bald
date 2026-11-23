@@ -7,6 +7,7 @@ use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::{MergedSection, Prepared};
 use bald_pe_write_types::OutputSectionId;
+use rayon::iter::{IntoParallelRefMutIterator as _, ParallelIterator as _};
 
 fn align(value: u64, alignment: u64) -> Result<u64> {
     checked_align_up(value, alignment).context("PE directory merge alignment overflows")
@@ -128,7 +129,8 @@ fn apply_impl<const BATCH: bool>(
                 target.chars = (target.chars | IMAGE_SCN_CNT_INITIALIZED_DATA) & !IMAGE_SCN_CNT_UNINITIALIZED_DATA;
             }
             if !BATCH {
-                for placements in &mut prepared.placements {
+                // Every object's contributions, in parallel (Godot: 14 ms serially).
+                prepared.placements.par_iter_mut().try_for_each(|placements| -> Result<()> {
                     for placement in
                         placements.iter_mut().filter(|placement| !placement.dropped && placement.out == source)
                     {
@@ -136,7 +138,8 @@ fn apply_impl<const BATCH: bool>(
                         placement.off =
                             placement.off.checked_add(offset).context("merged PE contribution overflows")?;
                     }
-                }
+                    Ok(())
+                })?;
             }
             prepared.merged[source.index()] = Some(MergedSection { target: destination, offset });
         }
@@ -145,15 +148,17 @@ fn apply_impl<const BATCH: bool>(
     // placement for every source section makes multiple /MERGE rules cost
     // O(sources * contributions), even for contributions that never move.
     if BATCH && prepared.merged.iter().any(Option::is_some) {
-        for placement in prepared.placements.iter_mut().flatten() {
-            if placement.dropped {
-                continue;
+        let merged = &prepared.merged;
+        prepared.placements.par_iter_mut().try_for_each(|placements| -> Result<()> {
+            for placement in placements.iter_mut().filter(|placement| !placement.dropped) {
+                while let Some(merged) = merged[placement.out.index()] {
+                    placement.off =
+                        placement.off.checked_add(merged.offset).context("merged PE contribution overflows")?;
+                    placement.out = merged.target;
+                }
             }
-            while let Some(merged) = prepared.merged[placement.out.index()] {
-                placement.off = placement.off.checked_add(merged.offset).context("merged PE contribution overflows")?;
-                placement.out = merged.target;
-            }
-        }
+            Ok(())
+        })?;
     }
     prepared.order = bald_pe_write_prepare::synthetics::output_order_with_text(
         &prepared.outsecs,

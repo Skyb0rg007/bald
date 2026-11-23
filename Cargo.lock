@@ -12719,6 +12719,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 
@@ -14374,6 +14375,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 
