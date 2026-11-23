@@ -1,0 +1,26 @@
+[package]
+name = "bald-output-apply-arm-site"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-elf = { path = "../bald-args-elf" }
+bald-arm-symbol-state = { path = "../bald-arm-symbol-state" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-arm = { path = "../bald-elf-arm" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-got-types = { path = "../bald-got-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-output-apply-arm = { path = "../bald-output-apply-arm" }
+bald-output-apply-errors = { path = "../bald-output-apply-errors" }
+bald-output-apply-routing = { path = "../bald-output-apply-routing" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

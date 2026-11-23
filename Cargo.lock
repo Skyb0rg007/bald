@@ -10611,19 +10611,16 @@ name = "bald-output-apply"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-args-elf",
- "bald-arm-symbol-state",
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-error-policy",
  "bald-elf-reloc-names",
  "bald-elf-types",
- "bald-got-types",
  "bald-i386-tls",
  "bald-input-types",
  "bald-output-apply-aarch64",
  "bald-output-apply-aarch64-site",
- "bald-output-apply-arm",
+ "bald-output-apply-arm-site",
  "bald-output-apply-errors",
  "bald-output-apply-i386",
  "bald-output-apply-loongarch64",
@@ -10641,7 +10638,6 @@ dependencies = [
  "bald-output-apply-x86-64",
  "bald-output-apply-x86-64-errors",
  "bald-output-debug-relocs",
- "bald-reloc",
  "bald-reloc-recovery",
  "bald-resolve-types",
  "bald-veneer-routes",
@@ -10721,6 +10717,26 @@ dependencies = [
  "bald-elf-arm-pc",
  "bald-elf-types",
  "bald-error",
+]
+
+[[package]]
+name = "bald-output-apply-arm-site"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-arm-symbol-state",
+ "bald-elf-abi",
+ "bald-elf-arm",
+ "bald-elf-types",
+ "bald-got-types",
+ "bald-input-types",
+ "bald-output-apply-arm",
+ "bald-output-apply-errors",
+ "bald-output-apply-routing",
+ "bald-output-apply-types",
+ "bald-reloc",
+ "bald-resolve-types",
 ]
 
 [[package]]

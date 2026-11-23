@@ -1,3 +1,5 @@
+//! ARM relocation fields that need GOT, TLS or branch analysis, split from
+//! `bald-output-apply` with its shared per-site input.
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_got_types::{GotEntry, GotTarget};
@@ -6,7 +8,7 @@ use bald_output_apply_errors::reloc_err;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_resolve_types::{Definition, Resolution};
 
-pub(super) struct ApplyInput<'a, 'link> {
+pub struct ApplyInput<'a, 'link> {
     pub job: &'a Job,
     pub obj: &'a ObjectFile<'link>,
     pub resolution: &'a Resolution<'link>,
@@ -23,7 +25,7 @@ pub(super) struct ApplyInput<'a, 'link> {
 }
 
 #[inline(always)]
-pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+pub fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     use bald_elf_arm::{
         R_ARM_CALL, R_ARM_GOT_BREL, R_ARM_GOT_PREL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP24,
         R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
@@ -193,7 +195,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
 }
 
 #[inline(never)]
-pub(super) fn apply_arm_static_base<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+pub fn apply_arm_static_base<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput { job, obj, resolution, layout, rtype, sym_idx, symbol, addend, off, .. } = input;
     let base = layout.arm_static_base(rtype, symbol);
     let thumb = symbol & 1 != 0

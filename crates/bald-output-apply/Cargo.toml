@@ -7,16 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-arm-symbol-state = { path = "../bald-arm-symbol-state" }
+bald-output-apply-arm-site = { path = "../bald-output-apply-arm-site" }
 bald-output-apply-x86-64-errors = { path = "../bald-output-apply-x86-64-errors" }
 bald-output-apply-errors = { path = "../bald-output-apply-errors" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-reloc-recovery = { path = "../bald-reloc-recovery" }
-bald-reloc = { path = "../bald-reloc" }
 bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
-bald-got-types = { path = "../bald-got-types" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
-bald-args-elf = { path = "../bald-args-elf" }
 bald-output-apply-ppc32 = { path = "../bald-output-apply-ppc32" }
 bald-output-apply-m68k = { path = "../bald-output-apply-m68k" }
 bald-output-apply-s390x = { path = "../bald-output-apply-s390x" }
@@ -26,7 +23,6 @@ bald-output-apply-sparc64 = { path = "../bald-output-apply-sparc64" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-i386-tls = { path = "../bald-i386-tls" }
 bald-elf-arm = { path = "../bald-elf-arm" }
-bald-output-apply-arm = { path = "../bald-output-apply-arm" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }

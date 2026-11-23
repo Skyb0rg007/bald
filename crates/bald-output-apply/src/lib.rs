@@ -1,4 +1,3 @@
-mod arch;
 use anyhow::{Result, bail};
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
 use bald_input_types::ObjectFile;
@@ -601,7 +600,7 @@ fn apply_relocations_loop<
             dst[off..end].copy_from_slice(&value.to_le_bytes());
             continue;
         }
-        let input = arch::ApplyInput {
+        let input = bald_output_apply_arm_site::ApplyInput {
             job,
             obj,
             resolution,
@@ -700,9 +699,9 @@ fn apply_relocations_loop<
                 continue;
             }
             if bald_elf_arm::static_base_relative(rtype) {
-                arch::apply_arm_static_base::<BE>(dst, input)?;
+                bald_output_apply_arm_site::apply_arm_static_base::<BE>(dst, input)?;
             } else {
-                arch::apply_arm::<BE>(dst, input)?;
+                bald_output_apply_arm_site::apply_arm::<BE>(dst, input)?;
             }
             continue;
         }
