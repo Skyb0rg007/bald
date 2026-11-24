@@ -1037,36 +1037,6 @@ fn huge_section_alignment_leaves_the_padding_sparse() {
     }
 }
 
-/// A first `--incremental` link leaves room after each debug section for
-/// patches to grow into; the room is a hole in the file, as nothing is
-/// stored there (128 MiB of `.debug_info` leaves 64 MiB; an output this
-/// large is otherwise allocated whole before it is written).
-#[test]
-fn a_first_incremental_link_leaves_its_debug_room_unallocated() {
-    if !x86_64_host() {
-        return;
-    }
-    let mut t = TestDir::new();
-    t.compile(
-        "debug.s",
-        ".globl _start\n_start: mov $60, %eax\n syscall\n\
-         .section .debug_info,\"\",@progbits\n.fill 134217728,1,7\n",
-        &[],
-    );
-    let exe = t.link_ok(&["--incremental"]);
-    assert_eq!(run(&exe).status.code(), Some(0));
-    let metadata = std::fs::metadata(&exe).unwrap();
-    use std::os::unix::fs::MetadataExt as _;
-    let allocated = metadata.blocks() * 512;
-    assert!(metadata.len() > 190 << 20, "{} bytes", metadata.len());
-    let probe = t.path("probe");
-    let file = std::fs::File::create(&probe).unwrap();
-    file.set_len(1 << 30).unwrap();
-    if std::fs::metadata(&probe).unwrap().blocks() * 512 < 1 << 20 {
-        assert!(allocated < metadata.len() - (48 << 20), "{allocated} of {} bytes allocated", metadata.len());
-    }
-}
-
 /// R_X86_64_16 and R_X86_64_8 accept a signed or an unsigned value, as in
 /// GNU ld (complain_overflow_bitfield) and lld (checkIntUInt): `-2` fits a
 /// byte, `0xffff` a half-word; one past either range is refused.

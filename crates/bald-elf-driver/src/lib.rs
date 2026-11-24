@@ -68,14 +68,6 @@ pub fn link<'arg: 'link, 'link>(
     // Executables started through ld.so or an emulator are mmap'ed without
     // execve's ETXTBSY protection, just like shared libraries.
     output_transaction.reuse_in_place_only_when_unused();
-    // A first `--incremental` image leaves the room after its debug sections
-    // as holes (`bald_layout_unloaded`): no estimate reserves or prepares
-    // the file before the layout says where the room is. Later links write
-    // over it and keep the holes. Allocated, mold's riscv64 debug build's
-    // took 570 MiB of disk. rustc's outputs come back from the copy kept.
-    if args.elf.linking.incremental && !args.common.output.exists() && !driven_by_rustc(&args.common.inputs) {
-        output_transaction.staging().prefer_fresh_sparse();
-    }
     if input_context.cache_recorder().captures_inputs() {
         diagnostics.retain_warnings();
     }
@@ -638,12 +630,4 @@ fn append_implied_inputs<'link>(
         bald_ppc64_save_restore::append_member(input_context.storage(), raw)?;
     }
     Ok(())
-}
-
-/// Whether rustc runs this link (see `bald_output_retain::driven_by_rustc`).
-fn driven_by_rustc(inputs: &[bald_args_common::Input<'_>]) -> bool {
-    bald_output_retain::driven_by_rustc(inputs.iter().filter_map(|input| match (&input.kind, input.direct) {
-        (bald_args_common::InputKind::File(std::borrow::Cow::Borrowed(path)), true) => Some(*path),
-        _ => None,
-    }))
 }
