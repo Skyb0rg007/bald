@@ -783,10 +783,12 @@ fn link_inner(
     }
     bald_macho_driver_load::report_copy_hashes(input_context, stats);
     if let Some(reuse) = &options.replan {
-        reuse.save();
         if stats {
             reuse.report();
         }
+        // Saving hashes and writes every retained plan: a forked link does it after returning.
+        let reuse = reuse.clone();
+        input_context.defer_before_cache(move |_| reuse.save());
     }
     for warning in &linked.alias_warnings {
         diagnostics.warn(format_args!("{warning}"));
