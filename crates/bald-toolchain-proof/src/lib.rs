@@ -71,25 +71,15 @@ pub fn environment(context: &InputContext<'_>, names: &[&str]) {
 }
 
 /// Mark the cache null-only. Call last, once every dependency is recorded.
+/// The reserved records are ASCII and a UTF-8 name, so every host's paths
+/// spell them, and record them, byte for byte alike.
 pub fn null_only(context: &InputContext<'_>) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let marker = std::ffi::OsStr::from_bytes(bald_input_cache_notes::null_only::RAW);
-        note_miss(context.cache_recorder(), Path::new(marker));
-    }
-    #[cfg(not(unix))]
-    veto_null(context.cache_recorder());
+    let marker = std::str::from_utf8(bald_input_cache_notes::null_only::RAW).expect("an ASCII marker");
+    note_miss(context.cache_recorder(), Path::new(marker));
 }
 
 /// Leave a checked toolchain path out of a null relink's dependency file.
 fn exclude(context: &InputContext<'_>, name: &str) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let raw = [bald_input_cache_notes::null_only::TOOL_RAW, name.as_bytes()].concat();
-        note_miss(context.cache_recorder(), Path::new(std::ffi::OsStr::from_bytes(&raw)));
-    }
-    #[cfg(not(unix))]
-    let _ = (context, name);
+    let prefix = std::str::from_utf8(bald_input_cache_notes::null_only::TOOL_RAW).expect("an ASCII prefix");
+    note_miss(context.cache_recorder(), Path::new(&format!("{prefix}{name}")));
 }

@@ -116,13 +116,15 @@ fn an_unchanged_wasm_lto_relink_reuses_the_output_and_an_edit_links_in_full() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        (String::from_utf8_lossy(&output.stderr).contains("null-link"), std::fs::read(path("out.wasm")).unwrap())
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (stderr.contains("null-link"), std::fs::read(path("out.wasm")).unwrap(), stderr)
     };
-    let (reused, first) = link(&[]);
+    let (reused, first, _) = link(&[]);
     assert!(!reused);
-    assert!(link(&[]).0, "an unchanged Wasm LTO relink reuses the output");
+    let (reused, _, stderr) = link(&[]);
+    assert!(reused, "an unchanged Wasm LTO relink reuses the output: {stderr}");
     compile("a", "int a(int x) { return x * 5 + 1; }\n");
-    let (reused, edited) = link(&[]);
+    let (reused, edited, _) = link(&[]);
     assert!(!reused && edited != first, "an edit links in full");
     assert!(link(&[]).0);
     // LLVM options can write files of their own.
