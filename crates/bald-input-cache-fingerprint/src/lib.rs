@@ -91,7 +91,7 @@ impl<'a> PatchBlobPlan<'a> {
         // 32-bit ARM depends on that: its erratum stubs (the Cortex-A8 fix
         // is on by default for ARMv7-A) and CMSE veneers follow the code,
         // which a patch would rewrite without them.
-        if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64)
+        if !matches!(fp.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64 | Arch::S390x)
             || u32::try_from(deletions.len()).is_err()
             || jobs.iter().any(|job| u32::try_from(job.size).is_err())
             || fp.symtab_idx.is_some_and(|section| section.get() >= u32::from(u16::MAX))

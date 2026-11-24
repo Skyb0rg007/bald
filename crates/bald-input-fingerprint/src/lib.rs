@@ -467,7 +467,7 @@ fn fingerprint_keeping(
     // paths are checked for same-size edits by the patch planner. PPC64 code
     // protects relocated instructions; descriptor sections remain opaque.
     if view.object_type() != ET_REL
-        || !matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64)
+        || !matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64 | Arch::X86 | Arch::Ppc64 | Arch::S390x)
     {
         return None;
     }

@@ -58,6 +58,7 @@ impl PatchBlobHeader {
             3 => Arch::Riscv64,
             4 => Arch::X86,
             5 => Arch::Ppc64,
+            6 => Arch::S390x,
             _ => return None,
         };
         let symtab_idx = match cursor.read_u16_le()? {
@@ -130,6 +131,7 @@ impl PatchBlobHeader {
             Arch::Riscv64 => 3,
             Arch::X86 => 4,
             Arch::Ppc64 => 5,
+            Arch::S390x => 6,
             _ => unreachable!("only supported ELF fingerprints are written"),
         };
         bytes[offset] = self.has_dynsym as u8 | arch_tag << 1;

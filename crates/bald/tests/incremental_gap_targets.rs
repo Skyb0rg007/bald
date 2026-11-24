@@ -1,5 +1,5 @@
 //! The additional target paths must patch ordinary edits and agree with a
-//! scratch link, including ordinary PPC64LE code edits.
+//! scratch link, including ordinary PPC64LE and s390x code edits.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -50,6 +50,7 @@ fn additional_targets_patch_code_or_data_with_scratch_equivalence() {
         ("i386-linux-gnu", false),
         ("aarch64_be-linux-gnu", false),
         ("powerpc64le-linux-gnu", false),
+        ("s390x-linux-gnu", false),
         ("i686-pc-windows-msvc", true),
     ] {
         let dir = tempfile::tempdir().unwrap();

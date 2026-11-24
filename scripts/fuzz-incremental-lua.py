@@ -18,7 +18,7 @@ tweaked in place keep the shape, which exercises the in-place patch.
 
 Usage: uv run --script scripts/fuzz-incremental-lua.py [--seed N] [--steps N]
            [--cflags "-O2 -fPIE"] [--ldflags "-pie -Wl,--incremental"]
-           [--personality ld|ld.lld] [--cross aarch64|riscv64] [--lua-src DIR] [--bald PATH]
+           [--personality ld|ld.lld] [--cross aarch64|riscv64|s390x] [--lua-src DIR] [--bald PATH]
 
 --lua-src is a Lua 5.4 source directory (lapi.c, ...). By default the
 `lua-src` crate in the Cargo registry is used: `cargo fetch` a scratch crate
@@ -193,7 +193,7 @@ def main():
     parser.add_argument("--cflags", default="-O2 -fPIE")
     parser.add_argument("--ldflags", default="-pie -Wl,--incremental")
     parser.add_argument("--personality", choices=["ld", "ld.lld"], default="ld")
-    parser.add_argument("--cross", choices=["aarch64", "riscv64"])
+    parser.add_argument("--cross", choices=["aarch64", "riscv64", "s390x"])
     parser.add_argument("--lua-src", type=Path)
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("TMPDIR", "/tmp")) / "bald-fuzz-incremental-lua")
     args = resolve_seed(parser.parse_args())
