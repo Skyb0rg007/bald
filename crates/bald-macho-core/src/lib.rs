@@ -549,7 +549,8 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
     let name = |a: u8, b: u8| &NAMES[a as usize..b as usize];
     let common = COMMON.into_iter().map(|(a, b, c, d, f, l)| (name(a, b), name(c, d), f, l));
     for (segname, sectname, flags, align_pow2) in common.chain(thread_data).chain(objc_info) {
-        if !(sections.iter()).any(|section| section.segname == segname && section.sectname == sectname) {
+        let routed = |seg: &str| seg == segname || segname == "__DATA" && seg == "__DATA_CONST";
+        if !(sections.iter()).any(|section| routed(&section.segname) && section.sectname == sectname) {
             sections.push(OutSec {
                 segname: segname.into(),
                 sectname: sectname.into(),

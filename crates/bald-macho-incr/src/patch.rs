@@ -33,6 +33,9 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub entry: Option<&'a str>,
     pub static_executable: bool,
     pub init: Option<&'a str>,
+    /// Whether the full link moves constant `__DATA` sections to
+    /// `__DATA_CONST` for an image of this architecture, renaming nothing else.
+    pub data_const: &'a dyn Fn(bald_macho_core::Arch) -> bool,
 }
 
 /// `phase` names each finished stage, for `--stats`.
@@ -180,6 +183,7 @@ pub fn patch(
     let split = bald_macho_incr_place::place::Split {
         weak_exports: header_flags & 0x8000 != 0,
         binds_to_weak: header_flags & 0x1_0000 != 0,
+        data_const: (request.data_const)(image.arch),
         ..request.split
     };
     let parse = |changed: &[Changed]| {

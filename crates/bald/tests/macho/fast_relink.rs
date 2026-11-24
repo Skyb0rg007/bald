@@ -601,6 +601,17 @@ fn incremental_edits_patch(chained: bool) {
     );
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
     check(&stats, &out, "108\n", true);
+    // Constant pointers: `__DATA,__const` input that the full link puts in
+    // `__DATA_CONST,__const`, where the patch must find it too.
+    p.settle();
+    let scale_o = p.object(
+        "scale.c",
+        "static int a = 1, b = 2;\n\
+         static int *const table[2] = {&a, &b};\n\
+         int scale(int x) { int *const *volatile t = table; return x + *t[x % 2]; }\n",
+    );
+    let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], chained);
+    check(&stats, &out, "43\n", true);
 }
 
 /// Thread-local variables a patch adds, zero-initialised and not, beside one

@@ -31,6 +31,9 @@ pub struct Split {
     /// The image's own references to weak names go through dyld
     /// (MH_BINDS_TO_WEAK), which a patch does not redo.
     pub binds_to_weak: bool,
+    /// The full link moved constant `__DATA` sections to `__DATA_CONST`
+    /// and renamed nothing else: changed atoms go where the full link put them.
+    pub data_const: bool,
 }
 /// The changed objects, ready to relocate.
 pub struct Mini {
@@ -125,6 +128,15 @@ pub fn prepare(
     let mut objects = parsed;
     if objects.iter().any(|object| object.cputype != arch.cputype() || object.has_indirect_symbols) {
         return fail("a changed object has a different architecture or indirect aliases");
+    }
+    if split.data_const {
+        for section in objects.iter_mut().flat_map(|object| object.sections.iter_mut()) {
+            if section.segname == "__DATA"
+                && bald_macho_section_renames::const_data(Some(true), true, &section.segname, &section.sectname)
+            {
+                section.segname = "__DATA_CONST".into();
+            }
+        }
     }
     if split.all {
         bald_macho_atoms::split_atoms(&mut objects);

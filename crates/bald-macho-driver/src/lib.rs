@@ -279,6 +279,7 @@ fn link_inner(
                                 keep_all_globals: shared || macho_args.bundle || macho_args.export_dynamic,
                                 weak_exports: false,
                                 binds_to_weak: false,
+                                data_const: false,
                             },
                             symbols: bald_macho_incr_linkedit::linkedit::SymbolOptions {
                                 header_symbol: OutputKind::from_flags(shared, macho_args.bundle).header_symbol(),
@@ -305,6 +306,19 @@ fn link_inner(
                             required: &required,
                             entry,
                             init,
+                            // As the full link's header options; renames route by name instead.
+                            data_const: &|arch| {
+                                macho_args.section_renames.is_empty()
+                                    && macho_args.segment_renames.is_empty()
+                                    && macho_args.data_const.unwrap_or_else(|| {
+                                        let no_pie =
+                                            macho_args.no_pie && !shared && !macho_args.bundle && arch != Arch::Arm64;
+                                        bald_macho_driver_ld64::data_const_by_default(
+                                            macho_args.platform_version,
+                                            no_pie,
+                                        )
+                                    })
+                            },
                         },
                         &changes,
                         &mut |name| timer.phase(name),

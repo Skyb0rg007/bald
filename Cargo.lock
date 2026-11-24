@@ -9487,6 +9487,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-macho-reloc-target",
+ "bald-macho-section-renames",
  "bald-macho-types",
  "bald-rayon",
  "bald-relink-reason",
