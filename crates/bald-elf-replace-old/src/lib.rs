@@ -432,13 +432,16 @@ fn removed(
     loaded: &Loaded<'_>,
     image: &Image<'_>,
     state: Option<&State>,
-    archive: &str,
-    members: &[(&str, &[u8])],
+    (archive, members): (&str, &[(&str, &[u8])]),
     keys: &AllRecordedKeys<'_, '_>,
+    already: usize,
 ) -> Result<Vec<Input<'static>>, String> {
     let now: FxHashSet<String> = (members.iter()).map(|(name, _)| stable(&format!("{archive}({name})"))).collect();
     let stable_prefix = format!("{}(", stable(archive));
-    let mut gone = Vec::new();
+    // Which went, then whether so many leave the patch to a full link,
+    // before where each was is read: rustc renaming a dependency's 163
+    // codegen units took 20 ms to find that out.
+    let mut placed = Vec::new();
     let mut seen = FxHashSet::default();
     if let Some(state) = state {
         for record in &state.objects {
@@ -448,16 +451,25 @@ fn removed(
                 if record.ranges.is_empty() && record.names.is_empty() && record.debug.is_empty() {
                     continue;
                 }
-                let old = from_state(state, &record.key).ok_or("no state record")?;
-                gone.push((record.key.clone(), old));
+                placed.push(record.key.clone());
             }
         }
     }
+    let mut recorded = Vec::new();
     for key in keys.in_archive(archive) {
         let unit = stable(key);
         if now.contains(&unit) || !seen.insert(unit.clone()) {
             continue;
         }
+        recorded.push((unit, key));
+    }
+    fewer(already + placed.len() + recorded.len(), image.elf.data.len(), loaded)?;
+    let mut gone = Vec::with_capacity(placed.len() + recorded.len());
+    for key in placed {
+        let old = from_state(state.ok_or("no state")?, &key).ok_or("no state record")?;
+        gone.push((key, old));
+    }
+    for (unit, key) in recorded {
         gone.push((unit, from_cache(loaded, image, state, key, None, bald_elf_replace_object::empty())?));
     }
     let input = |(key, old): (String, Old)| {
@@ -702,7 +714,9 @@ pub fn changed_objects<'a>(
         // rlib's members may come and go. A member that went defines
         // nothing now; one that came is selected when something needs it.
         if members.iter().any(|&(name, _)| name == "lib.rmeta") {
-            found.extend(removed(loaded, image, state, &input.cache_path, &members, keys)?);
+            let already =
+                found.len() + pending.iter().map(|(_, changes): &(usize, Vec<_>)| changes.len()).sum::<usize>();
+            found.extend(removed(loaded, image, state, (&input.cache_path, &members), keys, already)?);
             // A member the link did not select is selected for a name the
             // image takes from a shared library, if it now defines one.
             let unselected =
