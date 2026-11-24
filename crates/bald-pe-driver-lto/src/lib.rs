@@ -25,6 +25,13 @@ pub fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
 /// sections, no code, and GCC's `__gnu_lto_slim` marker (`___gnu_lto_slim`
 /// on i386, which prefixes C names with `_`). Only objects with such
 /// sections have their symbols searched.
+/// The first input, in order, that [`is_gcc_lto_slim`]; every object is
+/// checked in parallel, as each extraction round rescans them all.
+pub fn first_gcc_lto_slim<'a, T: std::ops::Deref<Target = coff::CoffObject<'a>> + Sync>(objects: &[T]) -> Option<&T> {
+    use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+    objects.par_iter().find_first(|object| is_gcc_lto_slim(object))
+}
+
 pub fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
     (0..object.sections.len()).any(|index| object.section_name_at(index).starts_with(b".gnu.lto_"))
         && object.symbols.iter().any(|symbol| {

@@ -635,7 +635,7 @@ pub fn load<'link>(
             &mut lto,
             &mut |name| timer.phase(name),
         )?;
-        if let Some(object) = objects.iter().find(|object| bald_pe_driver_lto::is_gcc_lto_slim(object)) {
+        if let Some(object) = bald_pe_driver_lto::first_gcc_lto_slim(&objects) {
             bail!(
                 "{}: GCC LTO (-flto) input, but no linker plugin is available for PE: \
                  recompile without -flto or with -ffat-lto-objects",
