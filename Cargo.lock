@@ -10133,7 +10133,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-patch-snapshot",
  "bald-macho-types",
- "bald-output-retain",
+ "bald-output-side",
  "bald-performance-policy",
  "memmap2",
 ]
@@ -10257,7 +10257,7 @@ dependencies = [
  "bald-input-load",
  "bald-macho-dylib",
  "bald-macho-types",
- "bald-output-retain",
+ "bald-output-side",
  "bald-sha256",
 ]
 
@@ -12156,6 +12156,17 @@ name = "bald-output-section-bits"
 version = "1.0.0"
 
 [[package]]
+name = "bald-output-side"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-input-cache-io",
+ "bald-input-name",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-output-spare"
 version = "1.0.0"
 dependencies = [
@@ -12983,6 +12994,7 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-output-retain",
+ "bald-output-side",
  "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",
  "bald-pe-incr",
@@ -13022,6 +13034,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-patch-write",
  "bald-output-retain",
+ "bald-output-side",
  "bald-pdb-uses",
  "bald-pe-driver-types",
  "bald-pe-incr-source-state",
@@ -13617,7 +13630,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-load",
- "bald-output-retain",
+ "bald-output-side",
  "bald-pe-incr-container",
  "bald-pe-relink-artifact",
  "bald-pe-relink-warnings",
@@ -14552,7 +14565,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-output-io",
- "bald-output-retain",
+ "bald-output-side",
  "bald-pe-driver-types",
  "bald-relink-artifact",
  "memmap2",
@@ -15471,7 +15484,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-cache-io",
  "bald-input-name",
- "bald-output-retain",
+ "bald-output-side",
  "memmap2",
  "tempfile",
  "twox-hash",

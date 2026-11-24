@@ -1,0 +1,19 @@
+[package]
+name = "bald-output-side"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-atomic-write = { path = "../bald-atomic-write" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-name = { path = "../bald-input-name" }
+memmap2.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

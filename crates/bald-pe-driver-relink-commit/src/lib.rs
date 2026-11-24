@@ -3,7 +3,7 @@ use bald_fast_relink_commit::patched_identity;
 use bald_fast_relink_commit::transaction::Transaction;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
-use bald_output_retain::side::save_bytes;
+use bald_output_side::save_bytes;
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_relink_artifact::{Proof, Update};
 use std::path::{Path, PathBuf};

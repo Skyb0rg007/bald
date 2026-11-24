@@ -11,7 +11,7 @@ bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-pe-incr-container = { path = "../bald-pe-incr-container" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
-bald-output-retain = { path = "../bald-output-retain" }
+bald-output-side = { path = "../bald-output-side" }
 bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
 bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
 rustc-hash.workspace = true

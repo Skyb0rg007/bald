@@ -13,7 +13,6 @@ pub mod digest;
 mod linux;
 #[cfg(target_os = "linux")]
 mod seal;
-pub mod side;
 
 use bald_input_cache_format::CacheOutputIdentity;
 use bald_input_cache_state::{CacheRead, mark_output_restored, output_restored};
@@ -46,15 +45,21 @@ fn clone(from: &Path, to: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 fn clone(from: &Path, to: &Path) -> bool {
-    clone_sealed(from, to, None, &[])
+    clone_sealed(from, to, None, &[], false)
 }
 
 /// An independent copy keeping the source's modification time: the kept
 /// copy's own stamp then guards it like any other. `seal` is the content
 /// seal the link that released `from` published for it.
 #[cfg(target_os = "linux")]
-fn clone_sealed(from: &Path, to: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)]) -> bool {
-    let copied = linux::copy(from, to, seal, unwritten);
+fn clone_sealed(
+    from: &Path,
+    to: &Path,
+    seal: Option<CacheOutputIdentity>,
+    unwritten: &[(u64, u64)],
+    links: bool,
+) -> bool {
+    let copied = linux::copy(from, to, seal, unwritten, links);
     if copied.is_err() {
         let _ = std::fs::remove_file(to);
     }
@@ -63,7 +68,13 @@ fn clone_sealed(from: &Path, to: &Path, seal: Option<CacheOutputIdentity>, unwri
 
 /// Only Linux captures a published seal; elsewhere the copy needs none.
 #[cfg(not(target_os = "linux"))]
-fn clone_sealed(from: &Path, to: &Path, _seal: Option<CacheOutputIdentity>, _unwritten: &[(u64, u64)]) -> bool {
+fn clone_sealed(
+    from: &Path,
+    to: &Path,
+    _seal: Option<CacheOutputIdentity>,
+    _unwritten: &[(u64, u64)],
+    _links: bool,
+) -> bool {
     clone(from, to)
 }
 
@@ -104,7 +115,8 @@ fn stamp_path(kept: &Path) -> PathBuf {
 }
 
 /// Copy `output` to `kept` and record the copy's stamp beside it.
-fn keep(output: &Path, kept: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)]) {
+/// `links`: the source may gain hard links (and so a new ctime) meanwhile.
+fn keep(output: &Path, kept: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)], links: bool) {
     // A null link leaves the output, or the copy restored from `kept`, as
     // it was; only Windows' hard link is free to remake.
     let identity = |path: &Path| bald_input_cache_io::stat_path(path).map(|(_, id)| (id.size, id.mtime_ns));
@@ -114,7 +126,7 @@ fn keep(output: &Path, kept: &Path, seal: Option<CacheOutputIdentity>, unwritten
     let stamp_at = stamp_path(kept);
     let _ = std::fs::remove_file(&stamp_at);
     let _ = std::fs::remove_file(kept);
-    if clone_sealed(output, kept, seal, unwritten)
+    if clone_sealed(output, kept, seal, unwritten, links)
         && !cfg!(windows)
         && stamp(kept).is_none_or(|bytes| std::fs::write(&stamp_at, bytes).is_err())
     {
@@ -135,14 +147,21 @@ fn intact(kept: &Path) -> bool {
 /// Keep a copy of `output` beside `cache`, replacing any older one. Where
 /// a copy would cost a full write, there is none.
 pub fn retain(output: &Path, cache: &Path) {
-    keep(output, &path_beside(cache), None, &[]);
+    keep(output, &path_beside(cache), None, &[], false);
+}
+
+/// [`retain`] for an output a build tool hard-links as soon as the link is
+/// done (cargo's uplift): the copy accepts a source whose ctime alone moved.
+/// Size, mtime, inode and device must stay; there is no seal to check bytes.
+pub fn retain_through_links(output: &Path, cache: &Path) {
+    keep(output, &path_beside(cache), None, &[], true);
 }
 
 /// [`digest::retain_recorded`] as a forked link's teardown does it, with the
 /// seal already read: the copy can then run beside the cache's writing.
 /// `unwritten` are ranges the link left unwritten in the output, ascending.
 pub fn retain_sealed(output: &Path, cache: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)]) {
-    keep(output, &path_beside(cache), seal, unwritten);
+    keep(output, &path_beside(cache), seal, unwritten, false);
 }
 
 /// Capture a content-hash build ID before releasing rustc/Cargo. A later hard
@@ -245,7 +264,7 @@ pub fn forget(cache: &Path) {
 
 /// Keep a copy of a side output, such as a PDB, beside `cache` under `suffix`.
 pub fn retain_side(output: &Path, cache: &Path, suffix: &str) {
-    keep(output, &bald_input_cache_io::side_file(cache, suffix), None, &[]);
+    keep(output, &bald_input_cache_io::side_file(cache, suffix), None, &[], false);
 }
 
 /// Put a side output's kept copy back at `output` if it is gone. The caller

@@ -28,6 +28,7 @@ bald-pe-incr = { path = "../bald-pe-incr" }
 bald-pe-incr-pdb = { path = "../bald-pe-incr-pdb" }
 bald-input-name = { path = "../bald-input-name" }
 bald-output-retain = { path = "../bald-output-retain" }
+bald-output-side = { path = "../bald-output-side" }
 rustc-hash.workspace = true
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }

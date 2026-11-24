@@ -43,7 +43,7 @@ impl Artifact {
         let data = bytes.as_deref().unwrap_or_default();
         let hash = digest(data);
         let target = path(base, index);
-        bald_output_retain::side::save_bytes(&target, data)?;
+        bald_output_side::save_bytes(&target, data)?;
         Self::load(base, index, data.len() as u64, hash, true)
     }
     fn load(base: &Path, index: u32, size: u64, hash: [u8; 16], verify: bool) -> Option<Self> {

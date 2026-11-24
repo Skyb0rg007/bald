@@ -19,15 +19,21 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::hard_link(&source, dir.path().join(format!("cargo-{len}"))).unwrap();
         let cache = dir.path().join(format!("cache-{len}"));
-        crate::keep(&source, &crate::path_beside(&cache), Some(seal), &[]);
+        crate::keep(&source, &crate::path_beside(&cache), Some(seal), &[], false);
         assert_eq!(std::fs::read(crate::path_beside(&cache)).unwrap(), bytes);
         let id_only = dir.path().join(format!("bad-id-{len}"));
         let mut changed_id = bytes.clone();
         changed_id[at] ^= 1;
         std::fs::write(&id_only, changed_id).unwrap();
-        assert!(!verifies(&before, &std::fs::metadata(&source).unwrap(), &File::open(id_only).unwrap(), Some(seal)));
+        assert!(!verifies(
+            &before,
+            &std::fs::metadata(&source).unwrap(),
+            &File::open(id_only).unwrap(),
+            Some(seal),
+            false
+        ));
         let kept = File::open(crate::path_beside(&cache)).unwrap();
-        assert!(verifies(&before, &std::fs::metadata(&source).unwrap(), &kept, Some(seal)));
+        assert!(verifies(&before, &std::fs::metadata(&source).unwrap(), &kept, Some(seal), false));
 
         // The descriptor stays intact and the mtime is restored: checking
         // only these facts would incorrectly certify changed executable code.
@@ -36,10 +42,31 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         writer.set_modified(mtime).unwrap();
         let corrupt = dir.path().join(format!("corrupt-{len}"));
         std::fs::copy(&source, &corrupt).unwrap();
-        assert!(!verifies(&before, &writer.metadata().unwrap(), &File::open(&corrupt).unwrap(), Some(seal)));
+        assert!(!verifies(&before, &writer.metadata().unwrap(), &File::open(&corrupt).unwrap(), Some(seal), false));
         let rejected = dir.path().join(format!("rejected-{len}"));
-        crate::keep(&source, &crate::path_beside(&rejected), Some(seal), &[]);
+        crate::keep(&source, &crate::path_beside(&rejected), Some(seal), &[], false);
         assert!(!crate::path_beside(&rejected).exists());
         assert_eq!(std::fs::read(crate::path_beside(&cache)).unwrap(), bytes);
     }
+}
+
+#[test]
+fn unsealed_copies_through_links_accept_a_new_hard_link_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("out");
+    std::fs::write(&source, vec![0x53; 64 << 10]).unwrap();
+    let before = std::fs::metadata(&source).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::hard_link(&source, dir.path().join("cargo")).unwrap();
+    let after = std::fs::metadata(&source).unwrap();
+    let copy = File::open(&source).unwrap();
+    assert!(!verifies(&before, &after, &copy, None, false));
+    assert!(verifies(&before, &after, &copy, None, true));
+    let cache = dir.path().join("cache");
+    crate::retain_through_links(&source, &cache);
+    assert_eq!(std::fs::read(crate::path_beside(&cache)).unwrap(), std::fs::read(&source).unwrap());
+    // A size change is still refused; an in-place write that puts the mtime
+    // back is not seen, which is what these copies accept.
+    std::fs::OpenOptions::new().append(true).open(&source).unwrap().write_all_at(b"x", 64 << 10).unwrap();
+    assert!(!verifies(&before, &std::fs::metadata(&source).unwrap(), &copy, None, true));
 }

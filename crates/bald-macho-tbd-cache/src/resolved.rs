@@ -30,7 +30,7 @@ impl Ticket {
     }
 
     pub fn load(&self, inputs: usize) -> Option<Rows> {
-        let bytes = bald_output_retain::side::read_bounded(&self.path, super::MAX)?;
+        let bytes = bald_output_side::read_bounded(&self.path, super::MAX)?;
         decode(&bytes, self.identity, &self.key, inputs)
     }
 

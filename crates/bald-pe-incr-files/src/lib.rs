@@ -1,6 +1,6 @@
 //! PE incremental metadata paths, publication and bounded reads.
 use bald_input_load::InputContext;
-use bald_output_retain::side::{read_bounded, save_bytes};
+use bald_output_side::{read_bounded, save_bytes};
 use std::path::{Path, PathBuf};
 fn named_path(cache: bald_input_cache_state::CacheRead<'_>, suffix: &str) -> Option<PathBuf> {
     Some(bald_input_cache_io::side_file(cache.cache_path()?, suffix))

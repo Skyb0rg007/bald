@@ -58,7 +58,7 @@ pub fn parse(
     let stable = data.to_vec();
     let key = key(&stable, arch, metadata);
     let cache = path(cache, &key);
-    if let Some(bytes) = bald_output_retain::side::read_bounded(&cache, MAX)
+    if let Some(bytes) = bald_output_side::read_bounded(&cache, MAX)
         && let Some(dylib) = wire::decode(&bytes, identity, &key)
     {
         return Ok(dylib);

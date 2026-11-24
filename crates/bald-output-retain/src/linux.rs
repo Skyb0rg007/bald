@@ -34,13 +34,14 @@ pub(super) fn copy(
     to: &Path,
     expected: Option<CacheOutputIdentity>,
     unwritten: &[(u64, u64)],
+    links: bool,
 ) -> io::Result<()> {
     let source = File::open(from)?;
     let before = source.metadata()?;
     let modified = before.modified()?;
     if expected.is_none() && (before.len() < SPARSE_ABOVE || !before.is_file()) {
         std::fs::copy(from, to)?;
-        verify(&source, &File::open(to)?, &before, expected)?;
+        verify(&source, &File::open(to)?, &before, expected, links)?;
         File::options().write(true).open(to)?.set_modified(modified)?;
         return Ok(());
     }
@@ -48,7 +49,7 @@ pub(super) fn copy(
     let extents = written(data_extents(&source, len), unwritten);
     if expected.is_none() && extents.as_slice() == [(0, len)] {
         std::fs::copy(from, to)?;
-        verify(&source, &File::open(to)?, &before, expected)?;
+        verify(&source, &File::open(to)?, &before, expected, links)?;
         File::options().write(true).open(to)?.set_modified(modified)?;
         return Ok(());
     }
@@ -66,7 +67,7 @@ pub(super) fn copy(
         let piece = bald_build_id_ledger::PIECE;
         let mended = same.is_some_and(|same| bald_output_spare::mend(&source, &file, len, piece, &same).is_ok());
         let filled = (if mended { Ok(()) } else { bald_output_spare::fill(&source, &file, &extents, len) })
-            .and_then(|()| verify(&source, &file, &before, expected))
+            .and_then(|()| verify(&source, &file, &before, expected, links))
             .and_then(|()| file.set_permissions(before.permissions()))
             .and_then(|()| file.set_modified(modified));
         drop(file);
@@ -90,7 +91,7 @@ pub(super) fn copy(
         }
         // A consumer may strip the released output. Kernel reads return errors
         // on truncation; never map that mutable source or certify a torn copy.
-        verify(&source, destination, &before, expected)?;
+        verify(&source, destination, &before, expected, links)?;
         destination.set_permissions(before.permissions())?;
         destination.set_modified(modified)
     });
@@ -108,7 +109,7 @@ pub(super) fn copy(
             let mut reader = &source;
             reader.rewind()?;
             io::copy(&mut reader, destination)?;
-            verify(&source, destination, &before, expected)?;
+            verify(&source, destination, &before, expected, links)?;
             destination.set_permissions(before.permissions())?;
             destination.set_modified(modified)
         })
@@ -122,8 +123,9 @@ fn verify(
     destination: &File,
     before: &Metadata,
     expected: Option<CacheOutputIdentity>,
+    links: bool,
 ) -> io::Result<()> {
-    if crate::seal::verifies(before, &source.metadata()?, destination, expected) {
+    if crate::seal::verifies(before, &source.metadata()?, destination, expected, links) {
         Ok(())
     } else {
         Err(io::Error::other("output changed while retaining it"))
@@ -212,7 +214,7 @@ mod tests {
         file.set_modified(modified).unwrap();
         let peer = directory.path().join("cargo-peer");
         std::fs::hard_link(&source, &peer).unwrap();
-        copy(&source, &destination, None, &[]).unwrap();
+        copy(&source, &destination, None, &[], false).unwrap();
         let kept = std::fs::metadata(&destination).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
         assert_eq!(kept.len(), len);
@@ -244,7 +246,7 @@ mod tests {
         let room = (3u64 << 20) + 17..(29u64 << 20) + 5;
         bytes[room.start as usize..room.end as usize].fill(0);
         std::fs::write(&source, &bytes).unwrap();
-        copy(&source, &destination, None, &[(room.start, room.end)]).unwrap();
+        copy(&source, &destination, None, &[(room.start, room.end)], false).unwrap();
         assert!(std::fs::read(&destination).unwrap() == bytes);
         assert!(std::fs::metadata(&destination).unwrap().blocks() * 512 < len / 2);
     }
@@ -255,7 +257,7 @@ mod tests {
         let source = directory.path().join("holes");
         let destination = directory.path().join("kept");
         File::create(&source).unwrap().set_len(20 << 20).unwrap();
-        copy(&source, &destination, None, &[]).unwrap();
+        copy(&source, &destination, None, &[], false).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
     }
 
@@ -309,7 +311,7 @@ mod tests {
         if extents.iter().map(|&(start, end)| end - start).sum::<u64>() > 64 << 20 {
             return;
         }
-        copy(&source, &destination, None, &[]).unwrap();
+        copy(&source, &destination, None, &[], false).unwrap();
         let kept = File::open(destination).unwrap();
         assert_eq!(kept.metadata().unwrap().len(), offset + 8192);
         let mut bytes = [0; 11];

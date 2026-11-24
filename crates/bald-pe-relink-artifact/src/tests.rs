@@ -9,7 +9,7 @@ use bald_input_cache_state::{CacheHandles, args_identity, note_input, open_for_o
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
 use bald_output_io::OutputTransaction;
-use bald_output_retain::side::{output_proof, save_bytes};
+use bald_output_side::{output_proof, save_bytes};
 use bald_pe_driver_types::LinkRequest;
 use std::path::Path;
 

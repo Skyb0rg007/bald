@@ -15,7 +15,7 @@ bald-error = { path = "../bald-error" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-load = { path = "../bald-input-load" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-output-retain = { path = "../bald-output-retain" }
+bald-output-side = { path = "../bald-output-side" }
 bald-sha256 = { path = "../bald-sha256" }
 
 [lints]

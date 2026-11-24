@@ -11,6 +11,7 @@ bald-input-load = { path = "../bald-input-load" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-output-retain = { path = "../bald-output-retain" }
+bald-output-side = { path = "../bald-output-side" }
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
 bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }

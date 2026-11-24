@@ -3,7 +3,7 @@ use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
-use bald_output_retain::side::read_bounded;
+use bald_output_side::read_bounded;
 use bald_pe_driver_types::{GnuBuildId, LinkRequest};
 use bald_pe_incr_files::{STATE_LIMIT, grow_reserve, mark_hot, patch_path, state_path, uses_paths};
 use bald_pe_relink_artifact::{Proof, Update};

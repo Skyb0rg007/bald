@@ -20,7 +20,7 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
 
-bald-output-retain = { path = "../bald-output-retain" }
+bald-output-side = { path = "../bald-output-side" }
 
 [lints]
 workspace = true

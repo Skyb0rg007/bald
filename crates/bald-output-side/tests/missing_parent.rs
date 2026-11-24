@@ -1,4 +1,4 @@
-use bald_output_retain::side::save_bytes;
+use bald_output_side::save_bytes;
 
 #[test]
 fn a_side_cache_does_not_create_the_missing_output_parent() {

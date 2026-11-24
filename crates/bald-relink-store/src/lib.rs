@@ -263,7 +263,7 @@ impl Store {
             write(file).ok()
         } else {
             let mut retained = 0;
-            bald_output_retain::side::save_with(path, |file| {
+            bald_output_side::save_with(path, |file| {
                 retained = write(file)?;
                 Ok(())
             })?;

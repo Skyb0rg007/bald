@@ -50,11 +50,13 @@ pub(super) fn verifies(
     after: &Metadata,
     destination: &File,
     expected: Option<CacheOutputIdentity>,
+    links: bool,
 ) -> bool {
     let identity = |md: &Metadata| CacheOutputIdentity::of(md, metadata_identity(md));
-    if identity(before) == identity(after)
-        && expected.is_none_or(|seal| identity(before).with_digest(seal.digest()) == seal)
-    {
+    // A new hard link moves only the ctime.
+    let same =
+        if links { metadata_identity(before) == metadata_identity(after) } else { identity(before) == identity(after) };
+    if same && expected.is_none_or(|seal| identity(before).with_digest(seal.digest()) == seal) {
         return true;
     }
     expected.is_some_and(|seal| {
