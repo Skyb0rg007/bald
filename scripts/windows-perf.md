@@ -170,7 +170,12 @@ Outside the timers, each output is validated by the native probes, matched to
 its DLL/PDB hashes, then copied into a content-addressed archive and rehashed
 before the working filenames are reused. Only hash-identical outputs within an
 arm share a copy. `--artifact-root PATH` puts the archive on another volume
-(default: the experiment's `artifacts` directory). Each copy needs a 20 GiB
+(default: the experiment's `artifacts` directory). On Windows the copies and
+their rehashes use unbuffered I/O: through the file cache, about 29 GB of
+archive a round filled the standby list, and Bald's rounds 5-6 then ran
+15.6-19.1 s against 12.5 s because large pages and fresh memory had to be
+taken back from that cache. Use a volume with room for the archive (each
+Chromium run keeps about 110 GB). Each copy needs a 20 GiB
 reserve, and after warmups the harness requires room for every remaining
 artifact to differ. It never compresses or evicts. Reports include medians,
 means, ranges, sample standard deviations and paired intervals.

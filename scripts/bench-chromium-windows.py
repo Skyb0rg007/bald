@@ -150,6 +150,80 @@ def retained_path(report: dict, arm: str, output: dict) -> Path:
     raise RuntimeError("Comparison requires retained artifacts for every sample")
 
 
+# Archive files bypass the file cache. Over a run the copies and their
+# re-hashes otherwise fill the standby list (~29 GB a round), and later rounds
+# then measure memory taken back from that cache instead of the linkers.
+UNCACHED_CHUNK = 8 << 20
+
+
+def _uncached_handle(path: Path, write: bool) -> int:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    access, disposition = (0x40000000, 2) if write else (0x80000000, 3)
+    # FILE_FLAG_NO_BUFFERING, plus FILE_FLAG_WRITE_THROUGH for writes.
+    flags = 0x20000000 | (0x80000000 if write else 0)
+    handle = kernel32.CreateFileW(str(path), access, 1, None, disposition, flags, None)
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return handle
+
+
+def _aligned_buffer():
+    import mmap
+    buffer = mmap.mmap(-1, UNCACHED_CHUNK)  # page-aligned, so sector-aligned
+    return buffer, ctypes.addressof(ctypes.c_char.from_buffer(buffer))
+
+
+def uncached_sha256(path: Path) -> str:
+    """SHA-256 of a file read without caching it (Windows; cached elsewhere)."""
+    if os.name != "nt":
+        return sha256(path)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    digest = hashlib.sha256()
+    buffer, address = _aligned_buffer()
+    handle = _uncached_handle(path, write=False)
+    try:
+        read = ctypes.c_uint32()
+        while True:
+            if not kernel32.ReadFile(ctypes.c_void_p(handle), ctypes.c_void_p(address), UNCACHED_CHUNK,
+                                     ctypes.byref(read), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if not read.value:
+                break
+            digest.update(memoryview(buffer)[:read.value])
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        buffer.close()
+    return digest.hexdigest()
+
+
+def uncached_copy(source: Path, destination: Path) -> None:
+    """Copy `source` with writes that bypass the cache (Windows only)."""
+    if os.name != "nt":
+        shutil.copyfile(source, destination)
+        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    buffer, address = _aligned_buffer()
+    handle = _uncached_handle(destination, write=True)
+    size = 0
+    try:
+        written = ctypes.c_uint32()
+        with source.open("rb") as reader:
+            while count := reader.readinto(buffer):
+                # Unbuffered writes are whole sectors; the tail is cut below.
+                padded = -(-count // 4096) * 4096
+                buffer[count:padded] = bytes(padded - count)
+                if not kernel32.WriteFile(ctypes.c_void_p(handle), ctypes.c_void_p(address), padded,
+                                          ctypes.byref(written), None) or written.value != padded:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                size += count
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        buffer.close()
+    # An unbuffered handle cannot end a file mid-sector; a plain one can.
+    os.truncate(destination, size)
+
+
 def retain_sample_outputs(report: dict, sample: dict, directory: Path) -> None:
     """Keep independent, content-addressed copies before any working output is reused."""
     if "validation" not in sample or not matches_validation(sample, sample["validation"]):
@@ -166,11 +240,11 @@ def retain_sample_outputs(report: dict, sample: dict, directory: Path) -> None:
             if shutil.disk_usage(directory).free < output["bytes"] + 20 * 1024**3:
                 raise RuntimeError("Insufficient archive space; validated working output remains intact")
             temporary = destination.with_name(destination.name + ".partial")
-            shutil.copyfile(source, temporary)
-            if temporary.stat().st_size != output["bytes"] or sha256(temporary) != output["sha256"]:
+            uncached_copy(source, temporary)
+            if temporary.stat().st_size != output["bytes"] or uncached_sha256(temporary) != output["sha256"]:
                 raise RuntimeError("Sample output changed before retention")
             temporary.replace(destination)
-        elif destination.stat().st_size != output["bytes"] or sha256(destination) != output["sha256"]:
+        elif destination.stat().st_size != output["bytes"] or uncached_sha256(destination) != output["sha256"]:
             raise RuntimeError("Retained sample output has been replaced")
         entry = {"arm": sample["arm"], "source_path": output["path"],
                  "path": str(destination), "bytes": output["bytes"], "sha256": output["sha256"]}
@@ -185,7 +259,7 @@ def verify_sample_archive(report: dict) -> None:
         for output in sample["outputs"]:
             path = retained_path(report, sample["arm"], output)
             if path not in checked:
-                checked[path] = (path.stat().st_size, sha256(path))
+                checked[path] = (path.stat().st_size, uncached_sha256(path))
             if checked[path] != (output["bytes"], output["sha256"]):
                 raise RuntimeError("Retained sample artifact has been replaced")
 
