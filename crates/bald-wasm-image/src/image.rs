@@ -717,6 +717,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // first name them.
     let mut custom_output = Vec::<(&str, Cow<'_, [u8]>)>::new();
     let mut custom_index = hashbrown::HashMap::<&str, usize>::new();
+    let mut patches = Vec::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for custom in &object.custom {
             if !custom_offsets.contains_key(&(oi, custom.section)) {
@@ -727,24 +728,33 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 custom_output.len() - 1
             });
             if custom_strings.pool((oi, custom.section)).is_none() {
-                let bytes = patcher.patch(
-                    oi,
-                    &custom.chunk,
-                    None,
-                    Some(bald_wasm_patch::tombstone(&custom.name)),
-                    &code_offsets,
-                )?;
-                let contents = &mut custom_output[at].1;
-                if contents.is_empty() {
-                    *contents = Cow::Owned(bytes);
-                } else {
-                    if custom.name == "__llvm_covfun" {
-                        let offset = custom_offsets[&(oi, custom.section)] as usize;
-                        contents.to_mut().resize(offset, 0);
-                    }
-                    contents.to_mut().extend(bytes);
-                }
+                patches.push((at, oi, custom));
             }
+        }
+    }
+    // Relocate every contribution at once (debug info is most of a -g
+    // image), then concatenate them in input order.
+    let patch = |&(_, oi, custom): &(usize, usize, &bald_wasm_object::object::Custom<'_>)| {
+        patcher.patch(oi, &custom.chunk, None, Some(bald_wasm_patch::tombstone(&custom.name)), &code_offsets)
+    };
+    let patched: Vec<Result<Vec<u8>>> = match archive_pool.as_deref() {
+        Some(pool) => pool.install(|| {
+            use rayon::prelude::*;
+            patches.par_iter().map(patch).collect()
+        }),
+        None => patches.iter().map(patch).collect(),
+    };
+    for ((at, oi, custom), bytes) in patches.into_iter().zip(patched) {
+        let bytes = bytes?;
+        let contents = &mut custom_output[at].1;
+        if contents.is_empty() {
+            *contents = Cow::Owned(bytes);
+        } else {
+            if custom.name == "__llvm_covfun" {
+                let offset = custom_offsets[&(oi, custom.section)] as usize;
+                contents.to_mut().resize(offset, 0);
+            }
+            contents.to_mut().extend(bytes);
         }
     }
     for pool in &custom_strings.pools {
