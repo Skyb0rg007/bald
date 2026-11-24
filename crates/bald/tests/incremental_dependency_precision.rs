@@ -522,9 +522,10 @@ fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
         for (i, instruction) in [initial, got_instruction, initial].into_iter().enumerate() {
             compile(dir, triple, "edit", &format!(".text\n.globl edit\nedit: {instruction}; ret\n"));
             let log = link(dir, &args, false);
-            // x86-64 applies its relocations directly rather than proving them.
-            if i == 1 && !triple.starts_with("x86_64") {
-                assert!(relocated(&log) > 0, "{triple}: {log}");
+            // Cached links apply relocations directly on every target
+            // (`bald_elf_reuse`'s `cheap::direct`), retaining no results.
+            if i == 1 {
+                assert_eq!(relocated(&log), 0, "{triple}: {log}");
             }
             fresh_equal(dir, &args);
         }
