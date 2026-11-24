@@ -298,6 +298,14 @@ impl CacheHeader {
     }
 
     pub fn encode_into(self, name_hash_keys: &NameHashKeys, data: &mut [u8]) {
+        let len = data.len();
+        self.encode_prefix(name_hash_keys, data, len);
+    }
+
+    /// [`Self::encode_into`] for the first [`Self::DATA_START`] bytes of a
+    /// cache `len` bytes long: what a commit that rewrites only the header
+    /// and its notes writes.
+    pub fn encode_prefix(self, name_hash_keys: &NameHashKeys, data: &mut [u8], len: usize) {
         debug_assert!(data.len() >= ENTRIES_OFFSET);
         data[..8].copy_from_slice(MAGIC);
         data[HEADER_CODE_ROOT..HEADER_LEN].copy_from_slice(&self.code_root);
@@ -305,7 +313,7 @@ impl CacheHeader {
         put_u32(data, 8, ENTRY_LEN as u32);
         put_u32(data, 12, size_of::<GsymMeta>() as u32);
         put_u64(data, 16, self.entry_count as u64);
-        put_u64(data, 24, data.len() as u64);
+        put_u64(data, 24, len as u64);
         put_u64(data, HEADER_ARGS, self.args_hash);
         put_u64(data, HEADER_RENAME_ARGS, self.rename_args_hash);
         data[HEADER_OUT_SIZE..OUTPUT_END].copy_from_slice(&self.output.encode());
@@ -369,6 +377,9 @@ impl CacheHeader {
 
     /// The bytes before the entries: what [`Self::notes_span`] reads.
     pub const PREFIX_LEN: usize = HEADER_LEN;
+
+    /// The header and name-hash keys, which come before the entries.
+    pub const DATA_START: usize = ENTRIES_OFFSET;
 
     /// The notes blob's (offset, len), from a cache's first
     /// [`Self::PREFIX_LEN`] bytes.

@@ -1,6 +1,8 @@
 use super::*;
 use bald_input_cache_format::CacheOutputIdentity;
+use bald_input_cache_format::seal_notes;
 use bald_input_name::MetadataIdentity;
+use std::io::Read as _;
 fn note(path: &str) -> Note {
     Note { path: path.into(), size: 7, time: NoteTime { mtime_ns: 13, stamp: 2 }, content_hash: 19 }
 }
@@ -42,10 +44,12 @@ fn image(notes: &[Note], direct: &[&str]) -> Vec<u8> {
     bytes
 }
 fn apply(data: &mut Vec<u8>, plan: Plan) {
-    if data.len() < plan.bytes.len() {
-        data.resize(plan.bytes.len(), 0);
+    let end = plan.tail + plan.notes.len();
+    if data.len() < end {
+        data.resize(end, 0);
     }
-    data[..plan.bytes.len()].copy_from_slice(&plan.bytes);
+    data[plan.tail..end].copy_from_slice(&plan.notes);
+    data[..plan.head.len()].copy_from_slice(&plan.head);
 }
 fn decoded(data: &[u8]) -> (Vec<Note>, Vec<String>, Vec<String>) {
     let h = CacheHeader::decode(data).unwrap();
@@ -76,7 +80,7 @@ fn new_inputs_and_current_paths_replace_complete_manifest_and_keep_routes_invali
     let thin = "/lib/a-member.rcgu.o";
     let mut data = image(&[note(old), note("members.lib")], &[old, "members.lib"]);
     let prefix = data[216..CacheHeader::data_offset(0).unwrap()].to_vec();
-    let plan = rebuild(data.clone(), &[], &[new, added, "members.lib"], &[], &[note(added), note(thin)]).unwrap();
+    let plan = rebuild(&data, &[], &[new, added, "members.lib"], &[], &[note(added), note(thin)]).unwrap();
     apply(&mut data, plan);
     let (notes, misses, direct) = decoded(&data);
     assert_eq!(
@@ -90,7 +94,7 @@ fn new_inputs_and_current_paths_replace_complete_manifest_and_keep_routes_invali
     assert_eq!(h.code_root, [5; 16]);
     assert_eq!(&data[216..CacheHeader::data_offset(0).unwrap()], prefix);
     let removed = [stable_input_name(added).into_owned()];
-    let plan = rebuild(data.clone(), &[], &[new, "members.lib"], &removed, &[]).unwrap();
+    let plan = rebuild(&data, &[], &[new, "members.lib"], &removed, &[]).unwrap();
     apply(&mut data, plan);
     let (notes, _, _) = decoded(&data);
     assert!(notes.iter().any(|n| n.path == thin));
@@ -110,7 +114,7 @@ fn repeated_tail_growth_and_shrink_are_bounded_and_written_without_truncation() 
             .filter(|n| n.path != "base.o")
             .map(|n| stable_input_name(&n.path).into_owned())
             .collect();
-        let plan = rebuild(data.clone(), &[], &direct, &remove, &extra).unwrap();
+        let plan = rebuild(&data, &[], &direct, &remove, &extra).unwrap();
         let file = tempfile::tempfile().unwrap();
         use std::io::Write;
         (&file).write_all(&data).unwrap();
@@ -120,7 +124,7 @@ fn repeated_tail_growth_and_shrink_are_bounded_and_written_without_truncation() 
         let mut file = file;
         file.seek(SeekFrom::Start(0)).unwrap();
         file.read_to_end(&mut next).unwrap();
-        largest = largest.max(plan.bytes.len());
+        largest = largest.max(plan.tail + plan.notes.len());
         assert_eq!(next.len(), largest);
         assert_eq!(decoded(&next).2, direct);
         data = next;
@@ -134,16 +138,15 @@ fn note_repairs_are_preserved_and_corruption_or_aliases_fail_closed() {
     let mut cursor = d.cursor;
     let n = cursor.next_note().unwrap();
     let plan =
-        rebuild(data.clone(), &[(n.size_field_offset, 77u64.to_le_bytes().to_vec())], &["unit.rcgu.o"], &[], &[])
-            .unwrap();
+        rebuild(&data, &[(n.size_field_offset, 77u64.to_le_bytes().to_vec())], &["unit.rcgu.o"], &[], &[]).unwrap();
     apply(&mut data, plan);
     assert_eq!(decoded(&data).0[0].size, 77);
     let mut bad = data.clone();
     bad[h.notes_offset + 40] ^= 1;
-    assert!(rebuild(bad, &[], &["unit.rcgu.o"], &[], &[]).is_none());
-    assert!(rebuild(data.clone(), &[(0, vec![1])], &["unit.rcgu.o"], &[], &[]).is_none());
+    assert!(rebuild(&bad, &[], &["unit.rcgu.o"], &[], &[]).is_none());
+    assert!(rebuild(&data, &[(0, vec![1])], &["unit.rcgu.o"], &[], &[]).is_none());
     let aliases = ["/tmp/rustcAAAAAA/crate.cgu.1111111.rcgu.o", "/tmp/rustcBBBBBB/crate.cgu.2222222.rcgu.o"];
-    assert!(rebuild(data, &[], &aliases, &[], &[]).is_none());
+    assert!(rebuild(&data, &[], &aliases, &[], &[]).is_none());
 }
 #[test]
 fn new_source_bytes_and_note_describe_the_same_stable_read() {
@@ -174,13 +177,13 @@ fn thin_compiler_names_keep_their_literal_paths_and_survive_direct_retirement() 
     assert_eq!(stable_input_name(loose), stable_input_name(thin));
     let data = image(&[note(loose), note(thin)], &[loose]);
     let mut changed = data.clone();
-    apply(&mut changed, rebuild(data.clone(), &[], &[renamed], &[], &[]).unwrap());
+    apply(&mut changed, rebuild(&data, &[], &[renamed], &[], &[]).unwrap());
     assert_eq!(
         decoded(&changed).0.iter().map(|n| n.path.as_str()).collect::<BTreeSet<_>>(),
         BTreeSet::from([renamed, thin])
     );
     let mut retired = data.clone();
-    apply(&mut retired, rebuild(data, &[], &[], &[stable_input_name(loose).into_owned()], &[]).unwrap());
+    apply(&mut retired, rebuild(&data, &[], &[], &[stable_input_name(loose).into_owned()], &[]).unwrap());
     assert_eq!(decoded(&retired).0.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), [thin]);
 }
 
@@ -198,7 +201,7 @@ fn archive_records_and_payload_prefix_stay_at_their_original_offsets() {
     header.encode_into(NameHashContext::default().keys(), &mut data);
     seal_notes(&mut data).unwrap();
     let prefix = data[old_tail..tail].to_vec();
-    let plan = rebuild(data.clone(), &[], &["members.lib", "new.rcgu.o"], &[], &[note("new.rcgu.o")]).unwrap();
+    let plan = rebuild(&data, &[], &["members.lib", "new.rcgu.o"], &[], &[note("new.rcgu.o")]).unwrap();
     apply(&mut data, plan);
     assert_eq!(&data[old_tail..tail], prefix);
     let header = CacheHeader::decode(&data).unwrap();
@@ -214,7 +217,7 @@ fn duplicate_reads_crossing_the_racy_timestamp_window_keep_a_zero_stamp() {
         let data = image(&[old], &[]);
         let mut extra = note("member.o");
         extra.time.stamp = second;
-        let plan = rebuild(data.clone(), &[], &[], &[], &[extra]).unwrap();
+        let plan = rebuild(&data, &[], &[], &[], &[extra]).unwrap();
         let mut next = data;
         apply(&mut next, plan);
         assert_eq!(decoded(&next).0[0].time.stamp, if first == second { first } else { 0 });
@@ -222,7 +225,7 @@ fn duplicate_reads_crossing_the_racy_timestamp_window_keep_a_zero_stamp() {
     let data = image(&[note("member.o")], &[]);
     let mut extra = note("member.o");
     extra.time.stamp = 3;
-    assert!(rebuild(data.clone(), &[], &[], &[], &[extra]).is_none());
+    assert!(rebuild(&data, &[], &[], &[], &[extra]).is_none());
     for field in 0..3 {
         let mut extra = note("member.o");
         extra.time.stamp = 0;
@@ -231,11 +234,11 @@ fn duplicate_reads_crossing_the_racy_timestamp_window_keep_a_zero_stamp() {
             1 => extra.time.mtime_ns += 1,
             _ => extra.content_hash += 1,
         }
-        assert!(rebuild(data.clone(), &[], &[], &[], &[extra]).is_none());
+        assert!(rebuild(&data, &[], &[], &[], &[extra]).is_none());
     }
     let mut old = note("member.o");
     old.content_hash = bald_input_fingerprint::UNKNOWN_CONTENT_HASH;
     let data = image(&[old.clone()], &[]);
     old.time.stamp = 0;
-    assert!(rebuild(data, &[], &[], &[], &[old]).is_none());
+    assert!(rebuild(&data, &[], &[], &[], &[old]).is_none());
 }

@@ -1,11 +1,10 @@
 //! Complete foreign-input manifests after native membership/path changes.
-use bald_input_cache_format::{CacheHeader, seal_notes};
+use bald_input_cache_format::CacheHeader;
 use bald_input_cache_notes::{CacheNoteRecord, DecodedCacheNotes, cache_notes_encoded_len, encode_cache_notes};
 use bald_input_cache_state::CacheRead;
 use bald_input_name::{NameHashContext, NoteTime, stable_input_name};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::Read;
 #[derive(Clone)]
 pub struct Note {
     pub path: String,
@@ -52,21 +51,24 @@ pub fn read(path: &str) -> Option<Source> {
     }
     Some(source)
 }
+/// A rebuilt manifest: the cache's header and the notes that follow its
+/// tables at `tail`. The tables between them are left as they are.
 pub struct Plan {
-    bytes: Vec<u8>,
+    head: Vec<u8>,
+    notes: Vec<u8>,
     tail: usize,
 }
 impl Plan {
     pub fn notes(&self) -> (&[u8], usize) {
-        (&self.bytes[self.tail..], self.tail)
+        (&self.notes, self.tail)
     }
     /// The cache stays disowned, and both argument routes invalid, until the
     /// caller publishes its new revision, argument hashes and, last, the
     /// output identity.
     pub fn write(&self, file: &File) -> std::io::Result<()> {
         use bald_input_cache_io::write_all_at;
-        write_all_at(file, &self.bytes[self.tail..], self.tail as u64)?;
-        write_all_at(file, &self.bytes[..self.tail], 0)
+        write_all_at(file, &self.notes, self.tail as u64)?;
+        write_all_at(file, &self.head, 0)
     }
 }
 pub fn prepare(
@@ -78,20 +80,23 @@ pub fn prepare(
 ) -> Option<Plan> {
     let loaded = cache.loaded()?;
     let path = cache.cache_path()?;
-    let mut file = bald_input_cache_io::open_loaded_cache(path, loaded.file)?;
-    let mut data = Vec::new();
-    file.read_to_end(&mut data).ok()?;
+    let file = bald_input_cache_io::open_loaded_cache(path, loaded.file)?;
+    // SAFETY: a read-only view of the cache this link holds the lock of,
+    // dropped before the commit writes it. (Reading all of a 24 MB cache
+    // took a third of a ripgrep re-place's 16 ms commit, writing it back
+    // the rest.)
+    let data = unsafe { memmap2::Mmap::map(&file) }.ok()?;
     bald_input_cache_io::open_loaded_cache(path, loaded.file)?;
-    rebuild(data, repairs, direct, removed, extra)
+    rebuild(&data, repairs, direct, removed, extra)
 }
 fn rebuild(
-    mut data: Vec<u8>,
+    data: &[u8],
     repairs: &[(usize, Vec<u8>)],
     direct: &[&str],
     removed: &[String],
     extra: &[Note],
 ) -> Option<Plan> {
-    let mut header = CacheHeader::decode(&data)?;
+    let mut header = CacheHeader::decode(data)?;
     // Thin archives can retain parse/index records even in PE caches.
     // Keep every table and payload before the old trailing manifest fixed.
     let tail = header.notes_offset;
@@ -103,12 +108,13 @@ fn rebuild(
     if data.get(patch.offset()..patch.offset() + patch.bytes().len())? != patch.bytes() {
         return None;
     }
+    let mut old_notes = data.get(header.notes_offset..end)?.to_vec();
     for (at, bytes) in repairs {
         let end_at = at.checked_add(bytes.len())?;
         if *at < header.notes_offset || end_at > end {
             return None;
         }
-        data.get_mut(*at..end_at)?.copy_from_slice(bytes);
+        old_notes.get_mut(*at - header.notes_offset..end_at - header.notes_offset)?.copy_from_slice(bytes);
     }
     let mut current = BTreeMap::new();
     for &path in direct {
@@ -120,7 +126,7 @@ fn rebuild(
         }
     }
     let removed: BTreeSet<_> = removed.iter().map(String::as_str).collect();
-    let decoded = DecodedCacheNotes::decode(data.get(header.notes_offset..end)?, header.notes_offset)?;
+    let decoded = DecodedCacheNotes::decode(&old_notes, header.notes_offset)?;
     let mut cursor = decoded.cursor;
     let recorded = (0..decoded.counts.notes).map(|_| cursor.next_note()).collect::<Option<Vec<_>>>()?;
     let misses = (0..decoded.counts.misses).map(|_| cursor.next_path().map(|p| p.path)).collect::<Option<Vec<_>>>()?;
@@ -175,8 +181,7 @@ fn rebuild(
         notes.insert(note.path.clone(), note);
     }
     let length = cache_notes_encoded_len(notes.keys(), misses.iter(), direct.iter())?;
-    let mut bytes = data.get(..tail)?.to_vec();
-    bytes.resize(data.len().max(tail.checked_add(length)?), 0);
+    let mut encoded = vec![0; length];
     encode_cache_notes(
         notes.values().map(|n| CacheNoteRecord {
             path: &n.path,
@@ -186,21 +191,22 @@ fn rebuild(
         }),
         misses.iter(),
         direct.iter(),
-        bytes.get_mut(tail..tail.checked_add(length)?)?,
+        &mut encoded,
     )?;
     let keys = NameHashContext::default();
-    if !keys.install(&CacheHeader::decode_name_hash_keys(&data)?) {
+    if !keys.install(&CacheHeader::decode_name_hash_keys(data)?) {
         return None;
     }
+    let mut head = data.get(..CacheHeader::DATA_START)?.to_vec();
     header.notes_offset = tail;
     header.notes_len = length;
     header.args_hash = 0;
     header.rename_args_hash = 0;
     header.output = header.output.disowned();
-    header.encode_into(keys.keys(), &mut bytes);
-    seal_notes(&mut bytes)?;
-    bytes.truncate(tail.checked_add(length)?);
-    Some(Plan { bytes, tail })
+    header.encode_prefix(keys.keys(), &mut head, data.len().max(tail.checked_add(length)?));
+    let check = CacheHeader::notes_check_patch(&encoded);
+    head.get_mut(check.offset()..check.offset() + check.bytes().len())?.copy_from_slice(check.bytes());
+    Some(Plan { head, notes: encoded, tail })
 }
 #[cfg(test)]
 mod tests;
