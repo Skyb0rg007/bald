@@ -34,7 +34,10 @@ fn main() {
     // locations, vtables, string tables) at every start: ~300 copy-on-write
     // faults and ~0.6 ms, a sixth of a small link. The objects stay PIC; only
     // the final link fixes the addresses.
-    if probe(&source, &output, &driver, &["-no-pie"]) {
+    // A static C runtime links as a static PIE, which `-no-pie` would leave
+    // asking for a dynamic loader it has no use for.
+    let static_runtime = env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"));
+    if !static_runtime && probe(&source, &output, &driver, &["-no-pie"]) {
         println!("cargo:rustc-link-arg-bin=bald=-no-pie");
     }
     // scripts/link-ordered.sh reads this list when it links the binary.

@@ -43,6 +43,7 @@ mod bald_bumpalloc {
     #[allow(non_upper_case_globals)]
     pub const Bump: Bump = std::alloc::System;
 }
+mod bald_lib {}
 mod bald_native_dispatch { pub fn link() {} }
 mod bald_wasm_frontend { pub fn run_one_shot() {} }
 mod bald_native_process {
@@ -57,6 +58,8 @@ mod bald_native_process {
     }
 }
 ''' + entry)
+    # The real mimalloc policy needs its crates; the check is the runtime's linkage.
+    (source / "allocator.rs").write_text("pub fn configure() {}\n")
     driver = root / "missing-sdk-cc"
     driver.write_text('''#!/bin/sh
 case "$1" in
@@ -90,7 +93,11 @@ esac
         assert run([primary], current).strip() == "installed"
         print("Passed ordinary Cargo install:", name, flush=True)
     # Cross builds and other targets must not run native-host probes.
-    script = next((root / "target/release/build").glob("*/build-script-build"))
+    # Cargo before 1.100 keeps build/<pkg>-<hash>/build-script-build; later
+    # ones build/<pkg>/<hash>/out/build_script_build.
+    build = root / "target/release/build"
+    script = next(path for pattern in ("*/build-script-build", "*/*/out/build_script_build")
+                  for path in build.glob(pattern))
     for host, target in (("aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"),
                          ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")):
         output = run([script], environment | {"HOST": host, "TARGET": target, "PROFILE": "release"})
