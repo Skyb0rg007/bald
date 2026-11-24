@@ -1338,3 +1338,53 @@ fn re_places_pull_in_what_the_link_left_out() {
         }
     }
 }
+
+/// rustc reorders its rlibs as a crate's uses of them change. A re-place
+/// follows the reorder when the moved rlibs define no name alike, since
+/// each name then resolves as before; otherwise the link runs in full.
+#[test]
+fn reordered_rlibs_re_place_unless_they_define_a_name_alike() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental"]);
+    let flags = ["-O1"];
+    let mut rlib = |t: &Relink, name: &str, source: &str| -> Option<String> {
+        let object = t.compile(&format!("{name}.c"), source, &flags);
+        let archive = t.path(&format!("lib{name}.rlib"));
+        let ar = Command::new("llvm-ar").arg("rc").arg(&archive).arg(&object).status();
+        ar.is_ok_and(|s| s.success()).then(|| archive.to_string_lossy().into_owned())
+    };
+    let (Some(a), Some(b), Some(c)) = (
+        rlib(&t, "a", "int from_a(int x) { return x + 1; }\n"),
+        rlib(&t, "b", "int from_b(int x) { return x * 2; }\n"),
+        rlib(&t, "c", "int from_b(int x) { return x * 3; }\n"),
+    ) else {
+        eprintln!("skipping: llvm-ar unavailable");
+        return;
+    };
+    let run_c = "int value(int);\n__attribute__((export_name(\"run\"))) int run(void) { return value(5); }\n";
+    let value = |k: i32| {
+        format!("int from_a(int);\nint from_b(int);\nint value(int x) {{ return from_a(x) + from_b(x) + {k}; }}\n")
+    };
+    let mut units = |t: &mut Relink, name: &str, k: i32, archives: &[&String]| {
+        t.inputs = vec![t.compile("run.rcgu.c", run_c, &flags).to_string_lossy().into_owned()];
+        t.inputs.push(t.compile(name, &value(k), &flags).to_string_lossy().into_owned());
+        t.inputs.extend(archives.iter().map(|a| (*a).clone()));
+    };
+    units(&mut t, "value.rcgu.c", 1, &[&a, &b, &c]);
+    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    // a and b define nothing alike.
+    units(&mut t, "value.rcgu.c", 2, &[&b, &a, &c]);
+    let log = t.link("out.wasm", &[]);
+    assert_eq!(verdict(&log), "replace", "{}", String::from_utf8_lossy(&log.stderr));
+    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+    if let Some(ran) = run(&t.path("scratch/out.wasm")) {
+        assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()));
+    }
+    // b and c both define from_b: which one a link takes follows the order.
+    units(&mut t, "value.rcgu.c", 3, &[&c, &a, &b]);
+    let log = t.link("out.wasm", &[]);
+    assert_eq!(verdict(&log), "full", "{}", String::from_utf8_lossy(&log.stderr));
+    assert!(String::from_utf8_lossy(&log.stderr).contains("define a name alike"));
+}

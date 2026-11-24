@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-ar = { path = "../bald-ar" }
 bald-args-common = { path = "../bald-args-common" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
@@ -19,6 +20,7 @@ bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-input-name = { path = "../bald-input-name" }
+memmap2.workspace = true
 rustc-hash.workspace = true
 
 [lints]

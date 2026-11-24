@@ -133,6 +133,15 @@ fn empty_rustc_search_dir(path: &str) -> Option<String> {
     std::fs::read_dir(path).ok()?.next().is_none().then(|| stable.into_owned())
 }
 
+/// End a run of rlibs in the churn identity: their names' sum, as one item.
+fn fold_rlibs(churn: &mut u64, rlibs: &mut Option<u64>) {
+    if let Some(sum) = rlibs.take() {
+        hash_byte(churn, 0xfe);
+        hash_bytes(churn, &sum.to_le_bytes());
+        hash_byte(churn, 0);
+    }
+}
+
 /// Hash `argv` for the relink cache. `ignored_args` are original tokens the
 /// parser consumed as statistics/fork switches or GCC resolution-file options.
 /// `direct_inputs` are the direct input path arguments, in order, borrowed from
@@ -157,6 +166,7 @@ pub fn argument_hashes<'a>(
     let mut next_direct = direct_inputs.next();
     let mut ignored = ignored_args.peekable();
     let mut after_search_flag = false;
+    let mut rlibs: Option<u64> = None;
     for a in argv {
         // The parser identifies actual output-independent option tokens.
         // An equal spelling used as an operand or after `--` stays hashed.
@@ -190,7 +200,11 @@ pub fn argument_hashes<'a>(
         if stable_names {
             let named = if is_direct { bald_input_name::stable_input_name(a) } else { std::borrow::Cow::Borrowed(a) };
             let skip_churn = is_direct && named.ends_with(".rcgu.o");
-            if !distinct_names && !skip_churn && named.len() == a.len() && named.as_ptr() == a.as_ptr() {
+            // rustc reorders its rlibs as a crate's uses of them change: the
+            // churn identity takes a run of them as a set, and the churn
+            // verdict proves the order cannot change what the link resolves.
+            let unordered = is_direct && named.ends_with(".rlib");
+            if !distinct_names && !skip_churn && !unordered && named.len() == a.len() && named.as_ptr() == a.as_ptr() {
                 // Identical immutable slices and prefixes produce identical streams.
                 stable = strict;
                 churn = strict;
@@ -198,13 +212,20 @@ pub fn argument_hashes<'a>(
                 distinct_names = true;
                 hash_bytes(&mut stable, named.as_bytes());
                 hash_byte(&mut stable, 0);
-                if !skip_churn {
+                if unordered {
+                    let mut one = 0xCBF2_9CE4_8422_2325u64;
+                    hash_bytes(&mut one, named.as_bytes());
+                    rlibs =
+                        Some(rlibs.unwrap_or(0).wrapping_add(one.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29)));
+                } else if !skip_churn {
+                    fold_rlibs(&mut churn, &mut rlibs);
                     hash_bytes(&mut churn, named.as_bytes());
                     hash_byte(&mut churn, 0);
                 }
             }
         }
     }
+    fold_rlibs(&mut churn, &mut rlibs);
     // As with input files, identical size and mtime are indistinguishable
     // within the cache's stat-based trust boundary.
     for v in exe_identity.into_iter().flatten() {

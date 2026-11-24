@@ -161,6 +161,31 @@ pub fn decimal_field(bytes: &[u8]) -> Option<usize> {
     bytes[count..].iter().all(|&b| b == b' ').then_some(value)
 }
 
+/// The names a GNU archive's symbol map (`/` or `/SYM64/`, its first
+/// member) lists, with each defining member's header offset; `None` when
+/// the archive has no such map.
+pub fn gnu_symbols(archive: &[u8]) -> Option<impl Iterator<Item = (&[u8], usize)>> {
+    let header = Header::at(archive, ARCHIVE_MAGIC.len()).ok()?;
+    let width = match header.name_field() {
+        f if f.starts_with(b"/ ") => 4,
+        f if f.starts_with(b"/SYM64/") => 8,
+        _ => return None,
+    };
+    let table = member_body(archive, header.body_start(), decimal_field(header.size_field())?)?;
+    let word = move |at: usize| -> Option<usize> {
+        table.get(at..at + width)?.iter().try_fold(0usize, |value, &b| Some(value.checked_mul(256)? | b as usize))
+    };
+    let count = word(0)?;
+    let names = table.get(width.checked_mul(count.checked_add(1)?)?..)?;
+    let mut rest = names;
+    Some((0..count).map_while(move |slot| {
+        let end = memchr::memchr(0, rest)?;
+        let name = &rest[..end];
+        rest = &rest[end + 1..];
+        Some((name, word(width * (slot + 1))?))
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +223,32 @@ mod tests {
     fn nul_terminated_names_do_not_consume_later_gnu_entries() {
         assert_eq!(long_name_end(b"first.o\0second.o/\n", 0), Some(7));
         assert_eq!(long_name_end(b"dir/new\nline.o/\n", b'\n'), Some(14));
+    }
+}
+
+#[cfg(test)]
+mod symbol_map_tests {
+    extern crate std;
+    use super::{ARCHIVE_MAGIC, gnu_symbols};
+    use std::string::ToString;
+    use std::vec::Vec;
+
+    #[test]
+    fn gnu_symbol_maps_name_their_members() {
+        let mut table = 2u32.to_be_bytes().to_vec();
+        table.extend(100u32.to_be_bytes());
+        table.extend(200u32.to_be_bytes());
+        table.extend(b"foo\0bar\0");
+        let mut archive = ARCHIVE_MAGIC.to_vec();
+        let mut header = [b' '; 60];
+        header[0] = b'/';
+        let size = table.len().to_string();
+        header[48..48 + size.len()].copy_from_slice(size.as_bytes());
+        header[58..].copy_from_slice(b"`\n");
+        archive.extend(header);
+        archive.extend(&table);
+        let names: Vec<_> = gnu_symbols(&archive).unwrap().collect();
+        assert_eq!(names, [(&b"foo"[..], 100), (&b"bar"[..], 200)]);
+        assert!(gnu_symbols(ARCHIVE_MAGIC).is_none());
     }
 }

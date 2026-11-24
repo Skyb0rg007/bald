@@ -158,7 +158,7 @@ pub fn churned_paths(
     let retained_now: Vec<_> =
         current.iter().map(|p| stable_input_name(p)).filter(|p| was.contains_key(p.as_ref())).collect();
     if retained_old != retained_now {
-        return Err("retained direct inputs changed order".into());
+        reordered_rlibs(&retained_old, &retained_now, &now)?;
     }
     let unit = |path: &str| path.ends_with(".rcgu.o");
     let removed: Vec<String> = (old.iter())
@@ -230,6 +230,49 @@ pub fn churned_paths(
         files,
         churn: Some(Churn { direct: current.iter().map(|&path| path.to_owned()).collect(), removed, added }),
     })
+}
+
+/// Allow retained inputs that changed order only as rustc reorders its
+/// rlibs: the rest keep theirs, and no name is defined by two of the rlibs
+/// between the first and last that moved, so each resolves as before.
+fn reordered_rlibs(
+    old: &[Cow<'_, str>],
+    new: &[Cow<'_, str>],
+    paths: &FxHashMap<String, String>,
+) -> Result<(), String> {
+    let rlib = |name: &&Cow<'_, str>| name.ends_with(".rlib");
+    let (others_old, others_new): (Vec<_>, Vec<_>) =
+        (old.iter().filter(|n| !rlib(n)).collect(), new.iter().filter(|n| !rlib(n)).collect());
+    let (rlibs_old, rlibs_new): (Vec<_>, Vec<_>) =
+        (old.iter().filter(rlib).collect(), new.iter().filter(rlib).collect());
+    // Other inputs among the rlibs would see them in another order too.
+    let first = |names: &[Cow<'_, str>]| names.iter().position(|n| n.ends_with(".rlib"));
+    let last = |names: &[Cow<'_, str>]| names.iter().rposition(|n| n.ends_with(".rlib"));
+    let between = |names: &[Cow<'_, str>]| match (first(names), last(names)) {
+        (Some(a), Some(b)) => names[a..=b].iter().all(|n| n.ends_with(".rlib")),
+        _ => true,
+    };
+    if others_old != others_new || !between(old) || !between(new) {
+        return Err("retained direct inputs changed order".into());
+    }
+    let start = rlibs_old.iter().zip(&rlibs_new).position(|(a, b)| a != b).unwrap_or(0);
+    let end =
+        rlibs_old.len() - rlibs_old.iter().rev().zip(rlibs_new.iter().rev()).position(|(a, b)| a != b).unwrap_or(0);
+    let mut defined: FxHashSet<Vec<u8>> = FxHashSet::default();
+    for name in &rlibs_new[start..end.max(start)] {
+        let path = paths.get(name.as_ref()).ok_or("a reordered rlib is not an input")?;
+        let file = std::fs::File::open(path).map_err(|_| format!("{path} cannot be read"))?;
+        // SAFETY: a read-only view of an input, dropped before the patch.
+        let bytes = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| format!("{path} cannot be read"))?;
+        let symbols = bald_ar::gnu_symbols(&bytes).ok_or_else(|| format!("{path} has no symbol map"))?;
+        let mut own: FxHashSet<&[u8]> = FxHashSet::default();
+        for (symbol, _) in symbols {
+            if own.insert(symbol) && !defined.insert(symbol.to_vec()) {
+                return Err("rlibs that changed order define a name alike".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Commit `changes`, whose output the patch rewrote at `dirty`: the cache's
