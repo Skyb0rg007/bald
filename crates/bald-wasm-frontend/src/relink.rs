@@ -59,7 +59,7 @@ pub fn retain(opts: &Options, argv: &[&str], cache: CacheCommit<'_>) {
 
 /// A relink that stood in for a full link is done: release the build, then
 /// keep the copy the next relink restores.
-fn release_then_retain(opts: &Options, argv: &[&str], cache: CacheCommit<'_>, done: Option<i32>) {
+pub(crate) fn release_then_retain(opts: &Options, argv: &[&str], cache: CacheCommit<'_>, done: Option<i32>) {
     if let Some(fd) = done {
         let _ = bald_subprocess::notify_parent(fd);
     }
@@ -127,7 +127,6 @@ pub fn records_patches(opts: &Options) -> bool {
 pub fn try_fast(
     opts: &Options,
     argv: &[&str],
-    done: Option<i32>,
     context: &InputContext<'_>,
     cache: CacheCommit<'_>,
     timer: &mut bald_timing::Timer,
@@ -184,7 +183,6 @@ pub fn try_fast(
                 }
                 if replay_map(None) {
                     timer.phase("null-link");
-                    release_then_retain(opts, argv, cache, done);
                     return true;
                 }
             }
@@ -194,7 +192,6 @@ pub fn try_fast(
                 Ok(replacement) => {
                     if replay_map(replacement.as_deref()) {
                         timer.phase("patch-link");
-                        release_then_retain(opts, argv, cache, done);
                         return true;
                     }
                 }

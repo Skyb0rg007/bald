@@ -64,7 +64,17 @@ pub fn link(
         None,
         None,
     );
-    if crate::relink::try_fast(opts, argv, done, &context, cache.commit(), &mut timer) {
+    // The fast paths prove and patch on a few workers: a thread for each of
+    // 96 cores took a null relink 28-40 ms of its 30-40, where eight take 16.
+    let fast = |timer: &mut bald_timing::Timer| crate::relink::try_fast(opts, argv, &context, cache.commit(), timer);
+    let few = bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(8)).ok();
+    let relinked = match few {
+        Some(pool) => pool.install(|| fast(&mut timer)),
+        None => fast(&mut timer),
+    };
+    if relinked {
+        // Released and kept from this thread, as a full link's output is.
+        crate::relink::release_then_retain(opts, argv, cache.commit(), done);
         return Ok(());
     }
     let mut planned_opts = opts.clone();
