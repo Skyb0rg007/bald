@@ -9,7 +9,7 @@ use bald_macho_patch_snapshot::fingerprint::{
     can_omit_member_hash, content, raw_bytes, structure, supported, window_bytes, windows,
 };
 use bald_macho_patch_snapshot::record::{member_name, selection_symbols};
-use bald_macho_patch_snapshot::{FileRecord, MemberKind, MemberRecord, ObjectRecord, Snapshot, path_beside};
+use bald_macho_patch_snapshot::{DebugName, FileRecord, MemberKind, MemberRecord, ObjectRecord, Snapshot, path_beside};
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
@@ -83,7 +83,7 @@ pub fn prove<'link>(
         patch_file(context, record, changed, &mut pages, &mut member_renames, retain_member_hashes)?;
     }
     if !renamed.is_empty() || !member_renames.is_empty() {
-        rename_debug_map(&file, &image, &renamed, &member_renames, &mut pages)?;
+        rename_debug_map(&file, &image, &renamed, &member_renames, &mut snapshot.debug_map, &mut pages)?;
         for file in &mut snapshot.files {
             if let Some((_, new)) = renamed.iter().find(|(old, _)| *old == file.path) {
                 file.path.clone_from(new);
@@ -95,6 +95,10 @@ pub fn prove<'link>(
         .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
     if let Some(hashes) = unsigned_hashes {
         snapshot.unsigned_hashes = hashes;
+    }
+    // Byte patches and same-length renames keep every string where it was.
+    if snapshot.debug_map.image == image.uuid {
+        snapshot.debug_map.image = uuid;
     }
     Ok(Plan {
         source: file,
@@ -326,6 +330,7 @@ fn rename_debug_map(
     image: &OutputImage,
     renamed: &[(String, String)],
     member_renames: &[(String, String)],
+    index: &mut bald_macho_patch_snapshot::DebugMap,
     pages: &mut Pages<'_, '_>,
 ) -> Result<(), String> {
     const N_SO: u8 = 0x64;
@@ -361,24 +366,61 @@ fn rename_debug_map(
     let raw = Renames::new(&raw_paths, &raw_members);
     let longest = resolved.longest.max(raw.longest);
     let (symoff, nsyms, stroff, strsize) = image.symtab;
-    let mut symbols = vec![0u8; nsyms * 16];
-    file.read_exact_at(&mut symbols, symoff as u64)
-        .map_err(|_| String::from("the output's symbol table cannot be read"))?;
-    for symbol in symbols.as_chunks::<16>().0 {
-        let renames = match symbol[4] {
-            N_OSO => &resolved,
-            N_SO => &raw,
-            _ => continue,
-        };
-        let strx = u32::from_le_bytes(symbol[..4].try_into().unwrap_or_default()) as usize;
-        let len = (longest + 1).min(strsize.saturating_sub(strx));
-        let at = stroff + strx;
+    let end = stroff + strsize;
+    // Finding the names reads the whole symbol table and every name; later
+    // patches of this image's successors read only names a rename may change.
+    if index.image != image.uuid {
+        let mut symbols = vec![0u8; nsyms * 16];
+        file.read_exact_at(&mut symbols, symoff as u64)
+            .map_err(|_| String::from("the output's symbol table cannot be read"))?;
+        index.names = (symbols.as_chunks::<16>().0.iter())
+            .filter(|symbol| matches!(symbol[4], N_OSO | N_SO))
+            .map(|symbol| {
+                let at = stroff + u32::from_le_bytes(symbol[..4].try_into().unwrap_or_default()) as usize;
+                let (whole, path) = name_hashes(&name_at(pages, at, end)?);
+                Some(DebugName { at: (at as u64) << 1 | u64::from(symbol[4] == N_OSO), whole, path })
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(|| String::from("the output's string table cannot be read"))?;
+        index.image = image.uuid;
+    }
+    for entry in &mut index.names {
+        let renames = if entry.at & 1 != 0 { &resolved } else { &raw };
+        if !renames.may_apply(entry) {
+            continue;
+        }
+        let at = usize::try_from(entry.at >> 1).map_err(|_| String::from("a debug-map name is out of range"))?;
+        let len = (longest + 1).min(end.saturating_sub(at));
         let name = pages.peek(at, len).ok_or_else(|| String::from("the output's string table cannot be read"))?;
         for new in renames.apply(&name) {
             pages.write(at, new).ok_or_else(|| String::from("the output's string table cannot be written"))?;
+            let now =
+                name_at(pages, at, end).ok_or_else(|| String::from("the output's string table cannot be read"))?;
+            (entry.whole, entry.path) = name_hashes(&now);
         }
     }
     Ok(())
+}
+
+/// The NUL-terminated name at `at`, short of the string table's `end`.
+fn name_at(pages: &Pages<'_, '_>, at: usize, end: usize) -> Option<Vec<u8>> {
+    let mut len = 256;
+    loop {
+        let bytes = pages.peek(at, len.min(end.saturating_sub(at)))?;
+        if let Some(nul) = bytes.iter().position(|&byte| byte == 0) {
+            return Some(bytes[..nul].to_vec());
+        }
+        if at + len >= end {
+            return Some(bytes);
+        }
+        len *= 4;
+    }
+}
+
+/// A debug-map name's hashes, as `DebugName` records them.
+fn name_hashes(name: &[u8]) -> (u64, u64) {
+    let path = name.iter().position(|&byte| byte == b'(').unwrap_or(name.len());
+    (bald_input_fingerprint::probe_hash(name), bald_input_fingerprint::probe_hash(&name[..path]))
 }
 
 /// Old and new object names: whole archive-member names, spelled under the
@@ -387,6 +429,8 @@ struct Renames<'a> {
     members: rustc_hash::FxHashMap<&'a [u8], &'a [u8]>,
     paths: rustc_hash::FxHashMap<&'a [u8], &'a [u8]>,
     longest: usize,
+    /// `name_hashes` of the old names, which say what `apply` may change.
+    hashes: (rustc_hash::FxHashSet<u64>, rustc_hash::FxHashSet<u64>),
 }
 
 impl<'a> Renames<'a> {
@@ -398,7 +442,17 @@ impl<'a> Renames<'a> {
             members: map(members),
             paths: map(paths),
             longest: (paths.iter().chain(members)).map(|(old, _)| old.len()).max().unwrap_or(0),
+            hashes: (
+                members.iter().map(|(old, _)| bald_input_fingerprint::probe_hash(old)).collect(),
+                paths.iter().map(|(old, _)| bald_input_fingerprint::probe_hash(old)).collect(),
+            ),
         }
+    }
+
+    /// Whether `apply` may change the name `name` records: a whole member
+    /// name or a path one of the renames spells.
+    fn may_apply(&self, name: &DebugName) -> bool {
+        self.hashes.0.contains(&name.whole) || self.hashes.1.contains(&name.path)
     }
 
     /// What to write over the start of `name` (read up to its NUL), in

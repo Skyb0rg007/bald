@@ -275,6 +275,14 @@ fn renamed_inputs_patch_and_update_the_debug_map() {
     assert!(patched(&stats), "a renamed, edited object should patch:\n{stats}");
     let map = nm_with(&["-a"], &p.t.path("cached/app"));
     assert!(map.contains("scale_b.o") && !map.contains("scale_a.o"), "{map}");
+    // The next patch finds the names where the last one recorded them.
+    p.settle();
+    let scale_c = unit("scale_c.o", 7);
+    std::fs::remove_file(&scale_b).unwrap();
+    let stats = p.relink(&[&main, &scale_c, &offset_o], "128\n");
+    assert!(patched(&stats), "a second rename should patch:\n{stats}");
+    let map = nm_with(&["-a"], &p.t.path("cached/app"));
+    assert!(map.contains("scale_c.o") && !map.contains("scale_b.o"), "{map}");
 }
 
 #[test]
@@ -950,6 +958,13 @@ fn rustc_renamed_members_patch_and_other_units_do_not() {
     assert!(patched(&stats), "a renamed unit should patch:\n{stats}");
     let map = nm_with(&["-a"], &p.t.path("cached/app"));
     assert!(map.contains(".0nu6zro.rcgu.o") && !map.contains(".131wxgi.rcgu.o"), "{map}");
+    // A second rename finds the member's name where the first wrote it.
+    p.settle();
+    let again = lib(&format!("{unit}.2xq81ka.rcgu.o"), 8);
+    let stats = p.relink(&[&main, &scale_o, &again], "116\n");
+    assert!(patched(&stats), "a twice-renamed unit should patch:\n{stats}");
+    let map = nm_with(&["-a"], &p.t.path("cached/app"));
+    assert!(map.contains(".2xq81ka.rcgu.o") && !map.contains(".0nu6zro.rcgu.o"), "{map}");
     p.settle();
     let other = lib("a-1234abcd.57lz2kx52zylzgo1gfjr55wbh.0nu6zro.rcgu.o", 9);
     let stats = p.relink(&[&main, &scale_o, &other], "115\n");

@@ -28,6 +28,27 @@ pub struct Snapshot {
     /// without changing which input contribution each position represents.
     pub direct_files: Vec<Option<usize>>,
     pub files: Vec<FileRecord>,
+    pub debug_map: DebugMap,
+}
+
+/// Where the debug map names objects in the image whose UUID is `image`.
+/// Only a patch that keeps every string where it was carries the list to
+/// its image; any other leaves it stale.
+#[derive(Default)]
+pub struct DebugMap {
+    pub image: [u8; 16],
+    pub names: Vec<DebugName>,
+}
+
+/// An `N_OSO` or `N_SO` string: its file offset, shifted left once with the
+/// low bit set for `N_OSO`, and the `probe_hash` of the whole name and of
+/// its path (before an archive member's '('), so that a rename reads only
+/// the strings it may change.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DebugName {
+    pub at: u64,
+    pub whole: u64,
+    pub path: u64,
 }
 
 /// One input file, by the path the link opened.
@@ -87,14 +108,15 @@ pub struct AtomRecord {
     pub output: u64,
 }
 
-// Version 5 records unsigned output page hashes alongside the image identity.
-const MAGIC: &[u8; 8] = b"BMOPATC5";
+// Version 6 records where the debug map names objects.
+const MAGIC: &[u8; 8] = b"BMOPATC6";
 
 impl Snapshot {
     pub fn encode(&self) -> Vec<u8> {
         // Snapshots are saved on every patch. Reserve their final size once
         // rather than repeatedly growing and copying the metadata buffer.
-        let size = 64
+        let size = 88
+            + self.debug_map.names.len() * 24
             + self.unsigned_hashes.len() * 32
             + self.direct_files.len() * 8
             + self
@@ -123,6 +145,11 @@ impl Snapshot {
         out.extend_from_slice(&self.generation);
         write_usize(&mut out, self.unsigned_hashes.len());
         out.extend_from_slice(self.unsigned_hashes.as_flattened());
+        out.extend_from_slice(&self.debug_map.image);
+        write_usize(&mut out, self.debug_map.names.len());
+        out.extend(
+            self.debug_map.names.iter().flat_map(|name| [name.at, name.whole, name.path]).flat_map(u64::to_le_bytes),
+        );
         write_usize(&mut out, self.direct_files.len());
         for file in &self.direct_files {
             write_u64(&mut out, file.map_or(u64::MAX, |index| index as u64));
@@ -187,6 +214,12 @@ impl Snapshot {
         let uuid = input.array()?;
         let generation = input.array()?;
         let unsigned_hashes = (0..input.count(32)?).map(|_| input.array()).collect::<Option<Vec<_>>>()?;
+        let debug_map = DebugMap {
+            image: input.array()?,
+            names: (0..input.count(24)?)
+                .map(|_| Some(DebugName { at: input.word()?, whole: input.word()?, path: input.word()? }))
+                .collect::<Option<Vec<_>>>()?,
+        };
         let direct_files = (0..input.count(8)?)
             .map(|_| match input.word()? {
                 u64::MAX => Some(None),
@@ -224,9 +257,16 @@ impl Snapshot {
                             let content = input.word()?;
                             let windows = input.word()?;
                             let patchable = input.word()? != 0;
-                            let atoms = input.list(24, |input| {
-                                Some(AtomRecord { start: input.word()?, size: input.word()?, output: input.word()? })
-                            })?;
+                            // Atoms are most of a snapshot: decode each section's in one pass.
+                            let count = input.count(24)?;
+                            let word = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap_or_default());
+                            let atoms = (input.take(count * 24)?.as_chunks::<24>().0.iter())
+                                .map(|atom| AtomRecord {
+                                    start: word(&atom[..8]),
+                                    size: word(&atom[8..16]),
+                                    output: word(&atom[16..]),
+                                })
+                                .collect();
                             Some(SectionRecord { content, windows, patchable, atoms })
                         })?;
                         MemberKind::Linked(ObjectRecord { structure, sections })
@@ -243,6 +283,7 @@ impl Snapshot {
             unsigned_hashes,
             direct_files,
             files,
+            debug_map,
         })
     }
 
@@ -274,6 +315,7 @@ mod tests {
             generation: [11; 16],
             unsigned_hashes: Vec::new(),
             direct_files: vec![Some(0), None],
+            debug_map: DebugMap { image: [7; 16], names: vec![DebugName { at: 0x41, whole: 1, path: 2 }] },
             files: vec![FileRecord {
                 path: "lib.rlib".into(),
                 archive: true,

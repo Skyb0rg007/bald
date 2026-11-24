@@ -136,7 +136,8 @@ pub fn record(
             },
         })
         .collect();
-    Snapshot { uuid, generation, unsigned_hashes: std::mem::take(&mut linked.unsigned_hashes), direct_files, files }
+    let unsigned_hashes = std::mem::take(&mut linked.unsigned_hashes);
+    Snapshot { uuid, generation, unsigned_hashes, direct_files, files, debug_map: Default::default() }
 }
 
 /// A member's own name, inside the archive's `path(...)`.

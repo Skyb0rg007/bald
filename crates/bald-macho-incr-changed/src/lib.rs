@@ -464,6 +464,7 @@ mod tests {
             generation: [0; 16],
             unsigned_hashes: Vec::new(),
             direct_files: Vec::new(),
+            debug_map: Default::default(),
             files: vec![FileRecord {
                 path: "libx.a".into(),
                 archive: true,
