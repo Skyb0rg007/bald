@@ -497,10 +497,9 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   up, a new import or global) and the link runs in full. On ripgrep's 69 MB
   `-g` dev build edits that changed code size relinked in 29-48 ms, where a
   full link takes 150-180; forty alternating edits in a row fit the room.
-  Edits that add a
-  closure, a `format!` of a std type, a trait object or a new std API call
-  re-place in 26-40 ms too. The state it needs is kept
-  in `<cache>.wasm-replace` (`bald-wasm-replace-state`).
+  Edits that add a closure, a `format!` of a std type, a trait object or a
+  new std API call re-place in 26-40 ms too. The state it needs is kept in
+  `<cache>.wasm-replace` (`bald-wasm-replace-state`).
 - **Replay.** `--reproduce=FILE` writes the consumed inputs and a replay
   response file to a tar archive, even when the link fails.
   `--rsp-quoting=posix|windows` selects response-file quoting.
