@@ -15469,6 +15469,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-cache-state",
  "bald-input-name",
+ "bald-rayon",
  "bald-relink-store",
  "tempfile",
  "twox-hash",

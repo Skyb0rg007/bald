@@ -11,6 +11,7 @@ bald-relink-store = { path = "../bald-relink-store" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
 twox-hash.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

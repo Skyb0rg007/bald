@@ -85,6 +85,27 @@ fn length_delimited_dependencies_do_not_alias() {
 }
 
 #[test]
+fn chunked_byte_items_keep_order_lengths_and_every_item() {
+    let items: Vec<Vec<u8>> = (0..10_000u32).map(|i| vec![i as u8; (i % 300) as usize]).collect();
+    let digest = |items: &[Vec<u8>]| {
+        let mut key = Key::default();
+        key.bytes_chunked(items, Vec::as_slice);
+        key.finish()
+    };
+    let base = digest(&items);
+    assert_eq!(base, digest(&items.clone()));
+    // A late item, past the first chunk, still changes the key.
+    let mut changed = items.clone();
+    changed[9_001][0] ^= 1;
+    assert_ne!(base, digest(&changed));
+    let mut swapped = items.clone();
+    swapped.swap(1, 2);
+    assert_ne!(base, digest(&swapped));
+    assert_ne!(digest(&[b"ab".to_vec(), b"c".to_vec()]), digest(&[b"a".to_vec(), b"bc".to_vec()]));
+    assert_ne!(digest(&[]), digest(&[Vec::new()]));
+}
+
+#[test]
 fn side_writes_replay_together_and_a_bad_range_never_partially_writes() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("reuse");

@@ -156,12 +156,9 @@ pub fn extract_archive_members_cached<'link>(
         // directly rather than formatting them as JSON.
         let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives").map(|session| {
             let mut key = bald_relink_reuse::Key::default();
-            key.bytes(b"macho-archive-closure-v6");
+            key.bytes(b"macho-archive-closure-v7");
             key.bytes(&serde_json::to_vec(&read_order).unwrap());
-            key.word(names.len() as u64);
-            for name in &names {
-                key.bytes(name.bytes);
-            }
+            key.bytes_chunked(&names, |name| name.bytes);
             key.hashed(&definers);
             key.hashed(&object_ids);
             key.hashed(&roots);

@@ -62,6 +62,23 @@ impl Key {
         self.word(bytes.len() as u64);
         self.0.extend_from_slice(&hash(bytes));
     }
+    /// Encode a long list of byte strings through fixed-size chunks hashed in
+    /// parallel, without retaining a per-item encoding: lengths delimit items
+    /// as in `bytes`, and the item count and chunk boundaries are part of the key.
+    pub fn bytes_chunked<T: Sync>(&mut self, items: &[T], bytes: impl Fn(&T) -> &[u8] + Sync) {
+        use rayon::prelude::*;
+        let chunks: Vec<[u8; 16]> = (items.par_chunks(4096))
+            .map(|chunk| {
+                let mut key = Self::with_capacity(chunk.len() * 24);
+                for item in chunk {
+                    key.bytes(bytes(item));
+                }
+                key.finish()
+            })
+            .collect();
+        self.word(items.len() as u64);
+        self.bytes(chunks.as_flattened());
+    }
     /// Encode both fields exactly as two `bytes` calls. Aliased slices share
     /// their digest, including the length; distinct views keep separate hashes.
     pub fn byte_pair(&mut self, first: &[u8], second: &[u8]) {
