@@ -126,13 +126,26 @@ pub fn relink(
     match bald_input_cache_io::stat_path(&opts.output) {
         Some((_, identity)) => {
             state.output = (identity.size, identity.mtime_ns);
-            state.save(cache_path);
+            // Saved once the build is released (`settle`): the cache's lock,
+            // held to the end, keeps the next link waiting for it.
+            *PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((cache_path.to_owned(), state));
         }
         None => {
             let _ = std::fs::remove_file(State::path(cache_path));
         }
     }
     Ok(())
+}
+
+/// The state a re-placing patch left, to save after the build is released.
+static PENDING: std::sync::Mutex<Option<(std::path::PathBuf, State)>> = std::sync::Mutex::new(None);
+
+/// Save the state a re-placing patch in this process left, if any. A
+/// 5.5 MB state took a third of ripgrep's 16 ms patch.
+pub fn settle() {
+    if let Some((cache, state)) = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+        state.save(&cache);
+    }
 }
 
 /// Write the planned patch into the output through a staged transaction,

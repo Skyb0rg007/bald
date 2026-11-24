@@ -75,6 +75,7 @@ pub fn link(
     if relinked {
         // Released and kept from this thread, as a full link's output is.
         crate::relink::release_then_retain(opts, argv, cache.commit(), done);
+        bald_wasm_replace_relink::settle();
         return Ok(());
     }
     let mut planned_opts = opts.clone();
