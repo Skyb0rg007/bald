@@ -19,6 +19,8 @@ pub const GROWABLE_SPAN: usize = 64 << 30;
 
 pub struct Control {
     stop: AtomicBool,
+    /// Fault a fresh file's pages in by reading them: see [`Self::reading`].
+    reading: AtomicBool,
     deferred_start: AtomicBool,
     /// Wait for the layout to release another range without polling. The
     /// mutex pairs the predicate check with notification, preventing lost wakes.
@@ -45,6 +47,7 @@ impl Control {
     pub fn new(limit: usize) -> Self {
         Self {
             stop: AtomicBool::new(false),
+            reading: AtomicBool::new(false),
             deferred_start: AtomicBool::new(false),
             progress: (Mutex::new(()), Condvar::new()),
             limit: AtomicUsize::new(limit),
@@ -156,6 +159,14 @@ impl Control {
         self.fast_rate.store(bytes_per_second, Ordering::Relaxed);
         self.fast_hold.store(bytes, Ordering::Release);
         self.notify_progress();
+    }
+
+    /// Fault a fresh file's pages in by reading them: a page then written
+    /// is stored, and one never written (an `--incremental` image's room)
+    /// stays a hole, its page clean.
+    pub fn reading(self) -> Self {
+        self.reading.store(true, Ordering::Relaxed);
+        self
     }
 
     /// Defer worker creation until `resume`; reserve the file first as usual.
@@ -372,7 +383,11 @@ pub fn start(
                                 // the queue gives each worker disjoint pages and
                                 // the mapping is not exposed until they join.
                                 unsafe {
-                                    ((address + page) as *mut u8).write_volatile(0);
+                                    if control.reading.load(Ordering::Relaxed) {
+                                        ((address + page) as *const u8).read_volatile();
+                                    } else {
+                                        ((address + page) as *mut u8).write_volatile(0);
+                                    }
                                 }
                                 page += page_size;
                             }

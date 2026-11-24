@@ -97,9 +97,11 @@ impl LayoutPrepopulate {
         allow_tmpfs: bool,
         deferred: bool,
     ) -> Result<Option<Self>> {
-        if bald_execution::embedded() || staging.prefers_fresh_sparse() {
+        if bald_execution::embedded() {
             return Ok(None);
         }
+        // A sparse output is read in, never reserved (`Control::reading`).
+        let reserve = reserve && !staging.prefers_fresh_sparse();
         #[cfg(not(target_os = "linux"))]
         let _ = reserve;
         // Prepared at the working file, as `open_staged` opens it: an output
@@ -270,6 +272,7 @@ impl LayoutPrepopulate {
         // large, ineligible output.
         let old_size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
         let compare = bald_output_compare_policy::enabled(old_size, reused);
+        let control = if staging.prefers_fresh_sparse() && !reused { control.reading() } else { control };
         let control = std::sync::Arc::new(if deferred && (!reused || reused_window) {
             control.with_deferred_start()
         } else {
