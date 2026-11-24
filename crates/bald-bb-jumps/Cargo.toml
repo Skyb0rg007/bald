@@ -9,6 +9,7 @@ edition.workspace = true
 [dependencies]
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }

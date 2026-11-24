@@ -963,6 +963,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-apply-types",
+ "bald-rayon",
  "bald-resolve-types",
  "rustc-hash",
 ]
