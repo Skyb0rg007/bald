@@ -482,13 +482,21 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   size). The replaced units' compile units are blanked to filler units and
   the placed units' debug contributions appended, relocated against where
   their code went, so line tables describe the new code. All of it goes in
-  the room after each section. The module behaves as a full link of the same
-  objects but for function indices and placements a program cannot observe;
-  it is not the image a full link writes, so later edits to it re-place
-  too, until one declines (room used up, a new import, type, global or
-  table entry) and the link runs in full. On ripgrep's 69 MB `-g` dev build
-  edits that changed code size relinked in 29-48 ms, where a full link
-  takes 150-180; twenty in a row fit the room. The state it needs is kept
+  the room after each section. A function keeps its slot only if its type
+  is the slot's: a renumbered closure of another type is appended. What an
+  edit comes to use that the link left out is pulled in as the full link
+  would have: from the unchanged unit that defines it, or else from the
+  first archive whose symbol map names a member for it, placing only the
+  chunks the patch reaches and leaving the rest out (a member the link did
+  not load declines if it has constructors, exports or COMDATs). The module
+  behaves as a full link of the same objects but for function indices and
+  placements a program cannot observe; it is not the image a full link
+  writes, so later edits to it re-place too, until one declines (room used
+  up, a new import or global) and the link runs in full. On ripgrep's 69 MB
+  `-g` dev build edits that changed code size relinked in 29-48 ms, where a
+  full link takes 150-180; twenty in a row fit the room. Edits that add a
+  closure, a `format!` of a std type, a trait object or a new std API call
+  re-place in 26-40 ms too. The state it needs is kept
   in `<cache>.wasm-replace` (`bald-wasm-replace-state`).
 - **Replay.** `--reproduce=FILE` writes the consumed inputs and a replay
   response file to a tar archive, even when the link fails.

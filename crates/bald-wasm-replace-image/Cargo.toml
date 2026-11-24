@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-incr-fingerprint = { path = "../bald-wasm-incr-fingerprint" }
 bald-wasm-room = { path = "../bald-wasm-room" }
 bald-wasm-types = { path = "../bald-wasm-types" }
 hashbrown.workspace = true

@@ -12,6 +12,7 @@
 //! indices and placements a program cannot observe; see
 //! `crates/bald-wasm/README.md`, "Re-placing patches".
 mod dwarf;
+pub mod pull;
 
 use bald_wasm_object::object::{Object, Reloc};
 use bald_wasm_replace_image::Image;
@@ -36,17 +37,6 @@ fn decode(field: &[u8], kind: u8) -> Option<i64> {
         }
         _ => None,
     }
-}
-
-/// A slot's body: `bytes` with `nop`s before its closing `end` to `span`.
-fn padded(bytes: &[u8], span: usize) -> Option<Vec<u8>> {
-    let (head, end) = bytes.split_at(bytes.len().checked_sub(1)?);
-    (end == [0x0b] && bytes.len() <= span).then(|| {
-        let mut body = vec![0x01; span];
-        body[..head.len()].copy_from_slice(head);
-        body[span - 1] = 0x0b;
-        body
-    })
 }
 
 /// Where the inputs a patch replaces had their functions and data, and the
@@ -124,6 +114,11 @@ struct Placing<'a> {
     segments: Vec<Option<u64>>,
     /// Bodies whose bytes are what their slots hold.
     same: Vec<bool>,
+    /// For an unchanged input that defines something the patch comes to
+    /// use (`pull`), its record in the state; its live chunks stay put.
+    pulled: Option<pull::Pull>,
+    /// The code and data chunks to place: all of a replaced input's.
+    want: (Vec<bool>, Vec<bool>),
 }
 
 struct Resolver<'i, 'a> {

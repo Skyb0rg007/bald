@@ -1,5 +1,7 @@
 //! Where a WebAssembly link tries a re-placing patch (`bald_wasm_replace`),
 //! and how it records what one needs and commits one.
+mod inputs;
+
 use bald_wasm_replace_state::State;
 use hashbrown::HashSet;
 
@@ -19,7 +21,7 @@ pub fn after_churn<'a>(
         return false;
     }
     let replaced = bald_elf_replace_churn::churned_paths(cache.read(), previous, current())
-        .and_then(|changes| relink(cache, opts, &changes, false));
+        .and_then(|changes| relink(cache, opts, &changes, (false, current)));
     report(opts, replaced)
 }
 
@@ -27,15 +29,16 @@ pub fn after_churn<'a>(
 /// units, or any input of an image a re-placing patch wrote, which only
 /// another can follow. Other edits to an image a full link wrote take the
 /// byte-identical paths. Whether it did.
-pub fn after_decline(
+pub fn after_decline<'a>(
     cache: bald_input_cache_state::CacheCommit<'_>,
     opts: &bald_wasm_options::Options,
     changes: &bald_fast_relink_plan::ForeignChanges,
+    current: &dyn Fn() -> Vec<&'a str>,
 ) -> bool {
     // rustc's codegen units alone take a layout of their own, as when they
     // churn; anything else keeps an image a full link wrote byte-identical.
     let units = changes.files.iter().all(|f| f.path.ends_with(".rcgu.o"));
-    opts.incremental && report(opts, relink(cache, opts, changes, !units))
+    opts.incremental && report(opts, relink(cache, opts, changes, (!units, current)))
 }
 
 fn report(opts: &bald_wasm_options::Options, result: Result<(), String>) -> bool {
@@ -75,13 +78,14 @@ pub fn record(
     bald_wasm_replace_state::record(&opts.output, cache_path, replace.filter(|_| saved.is_some()), layout);
 }
 
-/// Re-place `changes` into the output, or say why the link runs in full.
-/// Nothing is written unless the whole patch is planned.
-pub fn relink(
+/// Re-place `changes` into the output, or say why the link runs in full;
+/// `current` gives the link's direct inputs, which a patch may pull unused
+/// definitions from. Nothing is written unless the whole patch is planned.
+pub fn relink<'a>(
     cache: bald_input_cache_state::CacheCommit<'_>,
     opts: &bald_wasm_options::Options,
     changes: &bald_fast_relink_plan::ForeignChanges,
-    after_replace: bool,
+    (after_replace, current): (bool, &dyn Fn() -> Vec<&'a str>),
 ) -> Result<(), String> {
     if !opts.reserves_room() {
         return Err("the image keeps no room".into());
@@ -112,7 +116,10 @@ pub fn relink(
     // SAFETY: a read-only view of the output this process alone writes,
     // dropped before the patch is written.
     let image = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| String::from("the output cannot be mapped"))?;
-    let planned = bald_wasm_replace::plan::plan(opts, &image, &state, &replaced, &inputs)?;
+    // Unchanged inputs, mapped once a patch needs one.
+    let link_inputs = inputs::LinkInputs::new(current);
+    let planned =
+        bald_wasm_replace::plan::plan(opts, &image, &state, &replaced, &inputs, &inputs::Pulls(&link_inputs))?;
     drop(image);
     write(&opts.output, file, &planned.writes, planned.size)?;
     let dirty: Vec<_> = (planned.writes.iter()).map(|(at, bytes)| *at as usize..*at as usize + bytes.len()).collect();

@@ -172,7 +172,7 @@ fn replace_symbols(
             Some(Function { name: s.name.to_owned(), local: s.local(), body })
         })
         .collect();
-    let data = defined(1)
+    let placed_data = defined(1)
         .filter_map(|s| {
             let Spot::Address(at) = data(s.index as usize) else {
                 return None;
@@ -187,7 +187,22 @@ fn replace_symbols(
             Some(Custom { section: c.name.clone(), offset, len: c.chunk.bytes.len() as u64 })
         })
         .collect();
-    bald_wasm_replace_state::Object { name: String::new(), functions, data, customs }
+    // An archive's members say what they define in its symbol table.
+    let member = object.name.ends_with(')');
+    let unplaced = |s: &&bald_wasm_object::object::Symbol<'_>| match s.kind {
+        0 => (s.index as usize).checked_sub(object.imports.len()).is_none_or(|ci| body(ci).is_none()),
+        _ => !matches!(data(s.index as usize), Spot::Address(_)),
+    };
+    let dead = (defined(0).chain(defined(1)))
+        .filter(|s| !member && !s.local())
+        .filter(unplaced)
+        .map(|s| s.name.to_owned())
+        .collect();
+    let unplaced = (
+        (0..object.code.len()).filter(|&ci| body(ci).is_none()).map(|ci| ci as u32).collect(),
+        (0..object.data.len()).filter(|&di| matches!(data(di), Spot::Dead)).map(|di| di as u32).collect(),
+    );
+    bald_wasm_replace_state::Object { name: String::new(), functions, data: placed_data, customs, dead, unplaced }
 }
 
 /// The snapshot of a link whose output is at `output`.

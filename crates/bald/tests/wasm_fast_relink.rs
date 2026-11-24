@@ -1225,8 +1225,10 @@ fn moved_codegen_units_re_place() {
     }
     let mut t = Relink::new(&["--incremental"]);
     let run_c = "int value(int);\n__attribute__((export_name(\"run\"))) int run(void) { return value(5); }\n";
-    let helper = |k: i32| format!("static const char tag[] = \"tag {k}\";\nint helper(int x) {{ return x * 2 + tag[4]; }}\n");
-    let value = |k: i32, extra: &str| format!("int helper(int);\n{extra}int value(int x) {{ return helper(x) + {k}; }}\n");
+    let helper =
+        |k: i32| format!("static const char tag[] = \"tag {k}\";\nint helper(int x) {{ return x * 2 + tag[4]; }}\n");
+    let value =
+        |k: i32, extra: &str| format!("int helper(int);\n{extra}int value(int x) {{ return helper(x) + {k}; }}\n");
     let flags = ["-O1", "-g"];
     let mut units = |t: &mut Relink, sources: &[(&str, String)]| {
         t.inputs = vec![t.compile("run.rcgu.c", run_c, &flags).to_string_lossy().into_owned()];
@@ -1265,4 +1267,74 @@ fn moved_codegen_units_re_place() {
         }
     }
     assert_eq!(verdict(&t.link("out.wasm", &[])), "null");
+}
+
+/// An edit that comes to use what an unchanged unit or an archive member
+/// defines but the link left out places it, with the data it uses, and
+/// leaves the rest out; a renumbered function of another type takes a new
+/// slot.
+#[test]
+fn re_places_pull_in_what_the_link_left_out() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental"]);
+    let run_c = "int value(int);\n__attribute__((export_name(\"run\"))) int run(void) { return value(5); }\n";
+    let lib = "int bump = 3;\nint helper(int x) { return x * 2; }\n\
+               int spare(int y) { bump += y; return bump * 5; }\nint other(int z) { return z - 1; }\n";
+    let flags = ["-O1", "-g"];
+    // An archive with a member the link loads and one it does not.
+    let loaded =
+        t.compile("loaded.c", "int loaded(int z) { return z + 7; }\nint tripled(int z) { return z * 3; }\n", &flags);
+    let fresh =
+        t.compile("fresh.c", "static int calls;\nint fresh(int z) { calls += 1; return z * 11 + calls; }\n", &flags);
+    let archive = t.path("libx.a");
+    let ar = Command::new("llvm-ar").arg("rc").arg(&archive).arg(&loaded).arg(&fresh).status();
+    if !ar.is_ok_and(|s| s.success()) {
+        eprintln!("skipping: llvm-ar unavailable");
+        return;
+    }
+    let archive = archive.to_string_lossy().into_owned();
+    let mut units = |t: &mut Relink, name: &str, source: &str| {
+        t.inputs = vec![t.compile("run.rcgu.c", run_c, &flags).to_string_lossy().into_owned()];
+        t.inputs.push(t.compile("lib.rcgu.c", lib, &flags).to_string_lossy().into_owned());
+        t.inputs.push(t.compile(name, source, &flags).to_string_lossy().into_owned());
+        t.inputs.push(archive.clone());
+    };
+    let value = "int helper(int);\nint loaded(int);\nint value(int x) { return helper(x) + loaded(x); }\n";
+    units(&mut t, "a1.rcgu.c", &format!("__attribute__((noinline)) int f(int x) {{ return x + 1; }}\n{value}"));
+    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    let edits = [
+        // `spare` and `bump` were left out; `other` stays out.
+        (
+            "a2.rcgu.c",
+            "__attribute__((noinline)) int f(int x) { return x + 1; }\nint helper(int);\nint spare(int);\n\
+          int value(int x) { return helper(x) + spare(x) + spare(f(1)); }\n"
+                .to_owned(),
+        ),
+        // `f` comes back with another type.
+        (
+            "a3.rcgu.c",
+            format!(
+                "__attribute__((noinline)) double f(double x) {{ return x / 4; }}\n\
+          int helper(int);\nint spare(int);\nint value(int x) {{ return helper(x) + spare(x) + (int)f(x); }}\n"
+            ),
+        ),
+        // What the loaded member left out, and the member the link did not load.
+        (
+            "a4.rcgu.c",
+            "int helper(int);\nint tripled(int);\nint fresh(int);\n\
+          int value(int x) { return helper(x) + tripled(x) + fresh(x) + fresh(2); }\n"
+                .to_owned(),
+        ),
+    ];
+    for (name, source) in edits {
+        units(&mut t, name, &source);
+        let log = t.link("out.wasm", &[]);
+        assert_eq!(verdict(&log), "replace", "{}", String::from_utf8_lossy(&log.stderr));
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        if let Some(ran) = run(&t.path("scratch/out.wasm")) {
+            assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()));
+        }
+    }
 }

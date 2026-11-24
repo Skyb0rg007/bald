@@ -42,6 +42,13 @@ pub struct Object {
     pub functions: Vec<Function>,
     pub data: Vec<Data>,
     pub customs: Vec<Custom>,
+    /// The global names it defines that the link left out as unused: a
+    /// patch that comes to use one places it from this object. Not kept
+    /// for an archive's members, whose archive says what each defines.
+    pub dead: Vec<String>,
+    /// Its code and data chunks the link left out, by their indices in the
+    /// object: what a patch may place anew (`dead` names some of them).
+    pub unplaced: (Vec<u32>, Vec<u32>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,7 +64,7 @@ pub struct State {
     pub objects: Vec<Object>,
 }
 
-const MAGIC: &[u8; 8] = b"BWAREPL3";
+const MAGIC: &[u8; 8] = b"BWAREPL4";
 
 fn word(out: &mut Vec<u8>, value: u64) {
     out.extend(value.to_le_bytes());
@@ -120,6 +127,14 @@ impl State {
                 word(&mut out, c.offset);
                 word(&mut out, c.len);
             }
+            word(&mut out, object.dead.len() as u64);
+            for name in &object.dead {
+                string(&mut out, name);
+            }
+            for chunks in [&object.unplaced.0, &object.unplaced.1] {
+                word(&mut out, chunks.len() as u64);
+                chunks.iter().for_each(|&c| word(&mut out, u64::from(c)));
+            }
         }
         out
     }
@@ -150,7 +165,17 @@ impl State {
             for _ in 0..customs.capacity() {
                 customs.push(Custom { section: input.string()?, offset: input.word()?, len: input.word()? });
             }
-            objects.push(Object { name, functions, data, customs });
+            let mut dead = Vec::with_capacity(input.count(8)?);
+            for _ in 0..dead.capacity() {
+                dead.push(input.string()?);
+            }
+            let mut unplaced = (Vec::new(), Vec::new());
+            for chunks in [&mut unplaced.0, &mut unplaced.1] {
+                for _ in 0..input.count(8)? {
+                    chunks.push(u32::try_from(input.word()?).ok()?);
+                }
+            }
+            objects.push(Object { name, functions, data, customs, dead, unplaced });
         }
         input.0.is_empty().then_some(Self { output, memory, replaced, objects })
     }
@@ -225,6 +250,8 @@ mod tests {
                     read_only: true,
                 }],
                 customs: vec![Custom { section: ".debug_info".into(), offset: 100, len: 40 }],
+                dead: vec!["_RNvCs1_2rg6unused".into()],
+                unplaced: (vec![3], vec![0, 2]),
             }],
         };
         let bytes = state.encode();

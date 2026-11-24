@@ -18918,6 +18918,7 @@ dependencies = [
 name = "bald-wasm-replace-image"
 version = "1.0.0"
 dependencies = [
+ "bald-wasm-incr-fingerprint",
  "bald-wasm-room",
  "bald-wasm-types",
  "hashbrown 0.15.5",
@@ -18927,6 +18928,7 @@ dependencies = [
 name = "bald-wasm-replace-relink"
 version = "1.0.0"
 dependencies = [
+ "bald-ar",
  "bald-elf-replace-churn",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
@@ -18941,6 +18943,7 @@ dependencies = [
  "bald-wasm-replace",
  "bald-wasm-replace-state",
  "hashbrown 0.15.5",
+ "memchr",
  "memmap2",
 ]
 

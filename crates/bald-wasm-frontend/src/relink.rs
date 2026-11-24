@@ -157,7 +157,8 @@ pub fn try_fast(
             .and_then(|()| Ok(transaction.commit().map(drop)?))
             .is_ok()
     };
-    let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &|| direct_inputs(opts, argv), None);
+    let current = || direct_inputs(opts, argv);
+    let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &current, None);
     if matches!(
         &verdict,
         ForeignVerdict::Full(
@@ -167,7 +168,7 @@ pub fn try_fast(
     ) {
         bald_input_cache_state::veto_replan(cache.read());
     }
-    if bald_wasm_replace_relink::after_churn(cache, opts, &verdict, &|| direct_inputs(opts, argv)) {
+    if bald_wasm_replace_relink::after_churn(cache, opts, &verdict, &current) {
         timer.phase("replace-link");
         return true;
     }
@@ -205,7 +206,7 @@ pub fn try_fast(
                     if opts.stats {
                         eprintln!("bald: fast relink declined: {reason}");
                     }
-                    if bald_wasm_replace_relink::after_decline(cache, opts, &changes) {
+                    if bald_wasm_replace_relink::after_decline(cache, opts, &changes, &current) {
                         timer.phase("replace-link");
                         return true;
                     }

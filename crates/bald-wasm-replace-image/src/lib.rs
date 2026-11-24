@@ -1,5 +1,6 @@
 //! The output a re-placing patch starts from: where its sections, bodies,
 //! table entries and data are.
+pub mod append;
 pub mod edit;
 
 use bald_wasm_room::Section;
