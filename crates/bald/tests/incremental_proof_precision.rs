@@ -191,31 +191,22 @@ fn elf_calls_ignore_callee_sizes_but_still_follow_moved_bodies() {
                 false,
             );
             let log = link(dir, &args, false);
-            // RISC-V applies its relocations directly (`bald_elf_reuse`).
-            if (i == 1 || i == 2) && !triple.starts_with("riscv") {
-                assert!(relocated(&log) > 0, "{triple}: {log}");
-            }
-            if i == 3 {
-                assert_eq!(relocated(&log), 0, "{triple}: {log}");
-            }
+            // Relocations are applied directly (`bald_elf_reuse`'s `cheap`).
+            assert_eq!(relocated(&log), 0, "{triple}: {log}");
             fresh_equal(dir, &args);
         }
     }
 }
 #[test]
-fn elf_build_id_only_edits_retain_relocations() {
-    // AArch64 retains relocation results; x86-64 applies them directly.
+fn elf_build_id_only_edits_match_fresh_links() {
     let temp = fixture();
     let dir = temp.path();
     compile(dir, "aarch64-linux-gnu", "entry", ".text\n.globl entry\nentry: bl target; ret\n", false);
     compile(dir, "aarch64-linux-gnu", "target", ".text\n.globl target\ntarget: ret\n", false);
-    for (i, id) in ["01020304", "05060708", "090a0b0c"].into_iter().enumerate() {
+    for id in ["01020304", "05060708", "090a0b0c"] {
         let id = format!("--build-id=0x{id}");
         let args = ["--no-fork", "--stats", "--incremental", "-t", "-e", "entry", &id, "entry.o", "target.o"];
-        let log = link(dir, &args, false);
-        if i > 0 {
-            assert!(relocated(&log) > 0, "{log}");
-        }
+        link(dir, &args, false);
         fresh_equal(dir, &args);
     }
 }

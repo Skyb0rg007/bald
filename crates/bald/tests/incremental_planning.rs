@@ -5,13 +5,9 @@ fn checked(output: Output) -> String {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stderr).unwrap()
 }
-/// x86-64 applies relocations directly instead of retaining their results:
-/// the proof costs more than the arithmetic (`bald-elf-reuse`'s `cheap`).
-/// Whether cached links retain relocated sections for replay: x86-64 and
-/// RISC-V apply them directly (`bald_elf_reuse`'s `cheap::direct`).
-fn retains_relocations(triple: &str) -> bool {
-    !triple.starts_with("x86_64") && !triple.starts_with("riscv")
-}
+// Cached links apply relocations directly rather than replaying retained
+// results, on every target but x86-64's instruction-deletion streams: the
+// proof costs more than the arithmetic (`bald_elf_reuse`'s `cheap::direct`).
 fn relocated_hits(log: &str) -> usize {
     log.split(" bytes; ")
         .nth(1)
@@ -108,9 +104,7 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
                     scratch,
                 )
             };
-            for (index, target) in
-                [None, Some("target_b"), Some("target_a"), None, Some("target_b")].into_iter().enumerate()
-            {
+            for target in [None, Some("target_b"), Some("target_a"), None, Some("target_b")] {
                 let body = match target {
                     Some(target) => format!("{jump} {target}"),
                     None if arm => "mov w0,#3\nret".into(),
@@ -123,11 +117,7 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
                     ),
                 );
                 let log = link(false);
-                if index > 0 && retains_relocations(triple) {
-                    assert!(relocated_hits(&log) >= 2, "{triple}: {log}");
-                } else {
-                    assert_eq!(relocated_hits(&log), 0, "{triple}: {log}");
-                }
+                assert_eq!(relocated_hits(&log), 0, "{triple}: {log}");
                 link(true);
                 assert!(
                     std::fs::read(dir.join("out")).unwrap() == std::fs::read(dir.join("scratch/out")).unwrap(),
@@ -253,8 +243,7 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
             asm("edit", &format!(".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"{text}\"\n"));
             let log = link(false);
             if index == 1 {
-                let expected = usize::from(retains_relocations(triple));
-                assert_eq!(relocated_hits(&log), expected, "{triple}: {log}");
+                assert_eq!(relocated_hits(&log), 0, "{triple}: {log}");
             }
             link(true);
             assert!(
@@ -281,7 +270,7 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
 }
 
 #[test]
-fn shared_got_and_tls_relocations_reuse_across_unrelated_body_edits() {
+fn shared_got_and_tls_relocations_match_scratch_across_unrelated_body_edits() {
     for triple in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
@@ -297,11 +286,7 @@ fn shared_got_and_tls_relocations_reuse_across_unrelated_body_edits() {
         for value in [2, 3, 1] {
             compile(dir, triple, "edit", &source(value));
             let log = link(dir, true, false);
-            if retains_relocations(triple) {
-                assert!(relocated_hits(&log) > 0, "{triple}: {log}");
-            } else {
-                assert!(!log.contains("incremental replan:"), "{triple}: {log}");
-            }
+            assert!(!log.contains("incremental replan:"), "{triple}: {log}");
             link(dir, true, true);
             assert_eq!(
                 std::fs::read(dir.join("out")).unwrap(),
@@ -894,8 +879,7 @@ fn large_wasm_graph_edits_reuse_dense_membership() {
 }
 
 #[test]
-fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
-    // AArch64 retains relocation results; x86-64 applies them directly.
+fn nonallocated_comdat_twins_match_scratch_across_unrelated_symbol_edits() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     for (name, n, reference) in [("first", 111, false), ("second", 222, true)] {
@@ -932,13 +916,9 @@ fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
             scratch,
         )
     };
-    for (i, n) in [7, 9, 7].into_iter().enumerate() {
+    for n in [7, 9, 7] {
         compile(dir, "aarch64-linux-gnu", "edit", &format!("int unrelated{n}; int edit(void){{return {n};}}"));
         let log = run(false);
-        if i > 0 {
-            let hits = first_reused(&log, "elf-debug-relocations");
-            assert!(hits > 0, "{log}");
-        }
         run(true);
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch")).unwrap(), "{log}");
     }
@@ -1003,12 +983,4 @@ fn cached_link(dir: &Path, arguments: &[&str], output: &str, fresh: bool) -> Str
             .output()
             .unwrap(),
     )
-}
-
-fn first_reused(log: &str, phase: &str) -> usize {
-    log.split(&format!("incremental {phase}: reused "))
-        .nth(1)
-        .and_then(|s| s.split_whitespace().next())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0)
 }
