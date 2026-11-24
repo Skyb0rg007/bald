@@ -27,7 +27,11 @@ REVISION = 'ca7933e47d3a3451d81e72ac174dcb5aa28b59d1'
 # generates those on demand, about 100 times slower to download.
 SOURCE = 'llvm-project-22.1.8.src'
 SOURCE_SHA256 = '922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888'
-TARGETS = 'X86;AArch64'
+# Wasm LTO tests on Windows load this LTO.dll too, as Bald's discovery does.
+TARGETS = 'X86;AArch64;WebAssembly'
+# LLVM tools tests run from llvm-config's bindir that the native LLVM
+# installer omits. They link against the DLL, so they cost little to build.
+TOOLS = ('opt', 'llvm-as', 'llvm-dis', 'llvm-dwarfdump', 'llvm-mc')
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -65,9 +69,13 @@ def main():
     if subprocess.check_output([str(llvm_config), '--shared-mode', 'lto', 'all-targets'], text=True).strip() != 'shared':
         raise RuntimeError('LLVM DLL does not contain the LTO and target components')
     # Tests take their toolchain from llvm-config's bindir, as with a full
-    # LLVM installation; this SDK builds no tools of its own.
-    for tool in ('clang', 'clang++', 'lld-link', 'llvm-ar', 'llvm-objdump', 'llvm-readobj'):
-        source, target = llvm_bin/f'{tool}.exe', install/'bin'/f'{tool}.exe'
+    # LLVM installation: the native installer's, beside the TOOLS built here.
+    # The installer omits llvm-readelf; llvm-readobj under that name acts as
+    # readelf. It is linked, not built: the DLL lacks its Option library.
+    for tool, name in (('clang', 'clang'), ('clang++', 'clang++'), ('lld-link', 'lld-link'), ('llvm-ar', 'llvm-ar'),
+                       ('llvm-objdump', 'llvm-objdump'), ('llvm-readobj', 'llvm-readobj'),
+                       ('llvm-readobj', 'llvm-readelf')):
+        source, target = llvm_bin/f'{tool}.exe', install/'bin'/f'{name}.exe'
         target.unlink(missing_ok=True)
         try:
             os.link(source, target)
@@ -114,8 +122,9 @@ def build_llvm(d, install, llvm_bin, jobs):
                     '-DLLVM_INCLUDE_TESTS=OFF', '-DLLVM_INCLUDE_DOCS=OFF', '-DLLVM_INCLUDE_EXAMPLES=OFF',
                     '-DLLVM_INCLUDE_BENCHMARKS=OFF'], check=True)
     llvm_windows_dll.list_closure(source/'llvm', build, jobs)
-    subprocess.run(['cmake', '--build', str(build), '--parallel', str(jobs), '--target', 'LLVM', 'LTO', 'llvm-config'], check=True)
-    for component in ('LLVM', 'LTO', 'llvm-config', 'llvm-headers'):
+    subprocess.run(['cmake', '--build', str(build), '--parallel', str(jobs), '--target', 'LLVM', 'LTO', 'llvm-config',
+                    *TOOLS], check=True)
+    for component in ('LLVM', 'LTO', 'llvm-config', 'llvm-headers', *TOOLS):
         subprocess.run(['cmake', '--install', str(build), '--component', component], check=True)
 
 
