@@ -3993,6 +3993,46 @@ fn an_edit_that_stops_asking_for_a_lazily_loaded_object_links_in_full() {
     assert_eq!(stdout(&t.path("out"), &[]), "main 7\n");
 }
 
+/// An object the command line names loads where it is named, whatever
+/// asks for what it defines: an edit that first asks for one of its names
+/// leaves its initializers where they were, and is re-placed.
+#[test]
+fn an_edit_that_first_asks_for_a_named_objects_definition_is_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = |uses: &str, add: i32| {
+        format!(
+            "#include <stdio.h>\nint named(void);\nint added{add}(int x) {{ return x + {add}; }}\n\
+             int main(void) {{ printf(\"main %d\\n\", {uses} + added{add}(1)); return 0; }}\n"
+        )
+    };
+    t.obj("main.c", &main("3", 1), FLAGS);
+    let named = t.obj(
+        "named.c",
+        "#include <stdio.h>\n__attribute__((constructor)) static void init(void) { puts(\"init named\"); }\n\
+         int named(void) { return 7; }\n",
+        FLAGS,
+    );
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-o").arg(t.path(image)).arg(t.path("main.o")).arg(&named);
+        let out =
+            command.env("BALD_CACHE", if image == "out" { t.path("cache") } else { "0".into() }).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "init named\nmain 5\n");
+    t.obj("main.c", &main("named()", 2), FLAGS);
+    let log = relink(&t, "out");
+    assert_eq!(route(&log), "replace", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "init named\nmain 10\n");
+    relink(&t, "fresh");
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+}
+
 /// Where the loader binds on the first call, an import's slot holds its
 /// own entry's address until the function is called. Code a patch lays
 /// out that reads the function's address reads a slot the loader fills

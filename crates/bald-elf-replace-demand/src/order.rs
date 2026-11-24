@@ -138,7 +138,10 @@ pub fn unchanged(
     let defines = |entry: &bald_input_cache_format::EntryView<'_>| {
         entry.meta.iter().any(|m| m.flags & 1 << 20 != 0 && differing.contains(&(m.len, m.h, m.c)))
     };
-    // An input whose record does not say where it is may be anywhere.
+    // An input whose record does not say where it is may be anywhere. One
+    // the command line names outright loads where it is named, whatever
+    // asks for what it defines.
+    let named = |path: &[u8]| std::str::from_utf8(path).is_ok_and(|path| eager.contains_key(stable(path).as_str()));
     let placed_in_order = |entry: &bald_input_cache_format::EntryView<'_>| {
         bald_input_cache_fingerprint::decode_patch_blob(entry.patch).is_none_or(|blob| {
             let within = |&(at, size): &(u64, u64)| {
@@ -153,13 +156,14 @@ pub fn unchanged(
     // objects' first requests of each. A name asked for after another the
     // same input defines changes nothing; one that comes first, or the
     // first that goes, may.
-    if recorded.par_iter().any(|&(_, entry)| defines(entry) && placed_in_order(entry)) {
+    if recorded.par_iter().any(|&(path, entry)| !named(path) && defines(entry) && placed_in_order(entry)) {
         let asked: FxHashSet<Key> = requests.iter().flat_map(|(was, now)| was.iter().chain(now)).copied().collect();
         let defined = |entry: &bald_input_cache_format::EntryView<'_>| -> FxHashSet<Key> {
             let keys = entry.meta.iter().filter(|m| m.flags & 1 << 20 != 0).map(|m| (m.len, m.h, m.c));
             keys.filter(|key| asked.contains(key)).collect()
         };
         let initializing: Vec<(&str, FxHashSet<Key>)> = (recorded.par_iter())
+            .filter(|&&(name, _)| !named(name))
             .filter_map(|&(name, entry)| Some((std::str::from_utf8(name).ok()?, entry, defined(entry))))
             .filter(|(_, entry, defined)| !defined.is_empty() && placed_in_order(entry))
             .map(|(name, _, defined)| (name, defined))
