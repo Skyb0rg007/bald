@@ -56,8 +56,11 @@ pub struct LinkRequest<'view, 'arg> {
 /// Whether `objects` laid out with incremental room stay within an arm64
 /// branch's reach (when `arm64`) and the image size the writer takes.
 fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) -> bool {
-    // Room for every function and the reserves past them, generously.
-    let (mut code, mut image) = (0u64, 0u64);
+    // Room for every function and the reserves past them, generously: the
+    // ladder's, or on arm64 the tightest level's, which a layout falls back
+    // to (each of an object's atoms, at most one per symbol and section,
+    // keeps a sixteenth and 15 bytes more).
+    let (mut ladder, mut tight, mut image) = (0u64, 0u64, 0u64);
     for object in objects {
         let functions =
             (object.symbols.iter()).filter(|symbol| !symbol.is_stab() && symbol.is_defined_sect()).count() as u64;
@@ -67,15 +70,16 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
                 || section.sectname == "__compact_unwind";
             let unwritten = dropped || matches!(section.flags & bald_macho_types::SECTION_TYPE, 0x1 | 0xc | 0x12);
             if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
-                code += bald_input_types::incremental_slot_of(section.size);
+                ladder += bald_input_types::incremental_slot_of(section.size);
+                tight += section.size + section.size / 16 + 15;
             } else if !unwritten {
                 image += section.size + section.size / 8;
             }
         }
-        code += functions * 48;
+        (ladder, tight) = (ladder + functions * 48, tight + functions * 15);
     }
-    let code = code + code / 8;
-    !(arm64 && code > 120 << 20) && code + image < 448 << 20
+    let code = if arm64 { tight + tight / 4 + (1 << 20) } else { ladder + ladder / 8 };
+    !(arm64 && code > bald_input_types::INCREMENTAL_ARM64_CODE) && code + image < 448 << 20
 }
 /// Loaded input relocations from which a link runs on every core; see
 /// `link_inner`.

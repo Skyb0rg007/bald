@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-types = { path = "../bald-input-types" }
 bald-macho-order-file = { path = "../bald-macho-order-file" }
 bald-macho-profile-chain = { path = "../bald-macho-profile-chain" }
 bald-call-graph-chain = { path = "../bald-call-graph-chain" }

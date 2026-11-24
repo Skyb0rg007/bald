@@ -290,6 +290,49 @@ pub fn incremental_slot_of(size: u64) -> u64 {
     }
 }
 
+/// The code, and the quarter more kept past it, an arm64 `--incremental`
+/// image may lay out and still reach its stubs with a branch (128 MiB).
+pub const INCREMENTAL_ARM64_CODE: u64 = 120 << 20;
+
+/// The room levels code slots take, roomiest first.
+pub const INCREMENTAL_CODE_LEVELS: u8 = 4;
+
+/// How a Mach-O `--incremental` layout slots atoms: the thousandths its
+/// DWARF frames grow by, and its code's room level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IncrementalSlack {
+    pub frames: u64,
+    pub code: u8,
+}
+
+/// A code slot at room `level`: 0 is `incremental_slot_of`'s ladder, and
+/// each later level keeps less headroom (a quarter and 12 bytes, an eighth
+/// and 3, a sixteenth), on 16 bytes, for images the ladder would not fit.
+pub fn incremental_code_slot(size: u64, level: u8) -> u64 {
+    match level {
+        _ if size == 0 => 0,
+        0 => incremental_slot_of(size),
+        _ => (size + (size >> (level + 1)) + (48 >> (2 * level))).next_multiple_of(16),
+    }
+}
+
+/// The roomiest level at which code of `sizes`, with the quarter more a
+/// layout keeps past it, stays within a branch's reach on arm64 (other
+/// targets reach further than any image's size limit); else the tightest.
+/// `BALD_TEST_INCREMENTAL_CODE_LEVEL` picks one, for tests of small images.
+pub fn incremental_code_level(sizes: &[u64], arm64: bool) -> u8 {
+    let forced = std::env::var("BALD_TEST_INCREMENTAL_CODE_LEVEL").ok().and_then(|level| level.parse::<u8>().ok());
+    if let Some(level) = forced {
+        return level.min(INCREMENTAL_CODE_LEVELS - 1);
+    }
+    let budget = if arm64 { INCREMENTAL_ARM64_CODE } else { u64::MAX };
+    let fits = |level| {
+        let slots: u64 = sizes.iter().map(|&size| incremental_code_slot(size, level)).sum();
+        slots.saturating_add(slots / 4) <= budget
+    };
+    (0..INCREMENTAL_CODE_LEVELS - 1).find(|&level| fits(level)).unwrap_or(INCREMENTAL_CODE_LEVELS - 1)
+}
+
 /// Per-global parse product: name length + deterministic routing sample +
 /// keyed identity hash. `#[repr(C)]` + Pod so the warm-relink cache can
 /// serialize the table as raw bytes and serve it back zero-copy from its mmap.

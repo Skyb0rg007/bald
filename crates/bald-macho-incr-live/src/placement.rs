@@ -1,11 +1,19 @@
 //! Placement rules shared by recording and changed-atom allocation.
+use bald_input_types::IncrementalSlack;
 use bald_macho_core::OutSec;
 use bald_macho_incr_state::AtomState;
 use bald_macho_input::{MachoObject, MachoSection};
 
-/// The room a placed atom may fill, using the full link's frame slack.
-pub fn slot(atom: &MachoSection, frames_slack: u64) -> u64 {
-    bald_macho_core::incremental_atom_slot(&atom.segname, &atom.sectname, atom.flags, atom.size, frames_slack)
+/// The room a placed atom may fill, using the full link's slack.
+pub fn slot(atom: &MachoSection, slack: IncrementalSlack) -> u64 {
+    bald_macho_core::incremental_atom_slot(&atom.segname, &atom.sectname, atom.flags, atom.size, slack)
+}
+
+/// What a patch gives the atoms it places in a laid-out section of `size`:
+/// frames slack while compact unwind can still name them, and code the
+/// roomiest slots, which the section's reserve bounds.
+pub fn patch_slack(size: u64) -> IncrementalSlack {
+    IncrementalSlack { frames: bald_macho_core::eh_frame_slack(size), code: 0 }
 }
 
 /// Whether an atom defines an external symbol.
@@ -50,7 +58,7 @@ pub fn extend_tails(
             {
                 continue;
             }
-            let need = slot(atom, bald_macho_core::eh_frame_slack(section.size));
+            let need = slot(atom, patch_slack(section.size));
             let Some(end) = before
                 .addr
                 .checked_add(need)

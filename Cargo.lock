@@ -9427,6 +9427,7 @@ name = "bald-macho-incr-live"
 version = "1.0.0"
 dependencies = [
  "bald-id",
+ "bald-input-types",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-state",
@@ -9515,6 +9516,7 @@ dependencies = [
 name = "bald-macho-incr-record"
 version = "1.0.0"
 dependencies = [
+ "bald-input-types",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-live",
@@ -10003,6 +10005,7 @@ dependencies = [
  "bald-call-graph-chain",
  "bald-call-graph-sort",
  "bald-error",
+ "bald-input-types",
  "bald-macho-atoms",
  "bald-macho-coalesce",
  "bald-macho-core",

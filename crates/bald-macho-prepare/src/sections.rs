@@ -138,7 +138,15 @@ fn merge_impl<const ROUTED: bool>(
         })
         .map(|kept| kept.size)
         .sum();
-    let frames_slack = bald_macho_core::eh_frame_slack(frames);
+    // Code takes the roomiest slots that keep it within a branch's reach.
+    let code: Vec<u64> = (kept.iter().filter(|kept| kept.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0))
+        .map(|kept| kept.size)
+        .collect();
+    let arm64 = objects.first().is_some_and(|object| object.cputype == bald_macho_types::CPU_TYPE_ARM64);
+    let slack = bald_input_types::IncrementalSlack {
+        frames: bald_macho_core::eh_frame_slack(frames),
+        code: if incremental { bald_input_types::incremental_code_level(&code, arm64) } else { 0 },
+    };
     let mut output = Vec::new();
     let mut output_of_key: Vec<Option<usize>> = vec![None; keys.len()];
     let mut placements = MachoPlacements::new(objects.iter().map(|object| object.sections.len()));
@@ -185,7 +193,7 @@ fn merge_impl<const ROUTED: bool>(
         // An incremental image gives atoms a slot to grow into, except in a
         // section whose `section$` bounds would then span the gaps.
         let slot = if incremental && !bounded.contains(&(out.segname.as_str(), out.sectname.as_str())) {
-            bald_macho_core::incremental_atom_slot(&out.segname, &out.sectname, flags, size, frames_slack)
+            bald_macho_core::incremental_atom_slot(&out.segname, &out.sectname, flags, size, slack)
         } else {
             size
         };

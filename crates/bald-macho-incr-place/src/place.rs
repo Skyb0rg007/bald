@@ -530,7 +530,7 @@ pub fn prepare(
             let key = keys[object_index][atom_index];
             let size = atom.size;
             // New frames take slack while compact unwind can still name them.
-            let need = slot(atom, bald_macho_core::eh_frame_slack(out_secs[out].size));
+            let need = slot(atom, bald_macho_incr_live::placement::patch_slack(out_secs[out].size));
             let pinned = defines_external(object, symbols)
                 || (!local_got.is_empty()
                     && (symbols.iter()).any(|&index| {

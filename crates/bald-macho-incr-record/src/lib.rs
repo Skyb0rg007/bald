@@ -32,7 +32,24 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         .filter(|&(id, _)| source.placements.get(id).is_some() && !folded.contains(&id))
         .map(|(_, size)| size)
         .sum();
-    let frames_slack = bald_macho_core::eh_frame_slack(frames);
+    // Code takes the room level the layout chose from the same atoms.
+    let code: Vec<u64> = (objects.iter().enumerate())
+        .flat_map(|(object_index, object)| {
+            (object.sections.iter().enumerate()).filter_map(move |(atom_index, atom)| {
+                let id = AtomId::from_indices_unchecked(object_index, atom_index);
+                (atom.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0).then_some((id, atom.size))
+            })
+        })
+        .filter(|&(id, _)| source.placements.get(id).is_some() && !folded.contains(&id))
+        .map(|(_, size)| size)
+        .collect();
+    let slack = bald_input_types::IncrementalSlack {
+        frames: bald_macho_core::eh_frame_slack(frames),
+        code: bald_input_types::incremental_code_level(
+            &code,
+            objects.first().is_some_and(|object| object.cputype == bald_macho_types::CPU_TYPE_ARM64),
+        ),
+    };
     for (object_index, object) in objects.iter().enumerate() {
         // Changed-object lookup is by name. A repeated input would otherwise
         // replace just one of its contributions and certify the stale others.
@@ -53,7 +70,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 continue;
             }
             let section = link.sections.get(placement.out_sec.index())?;
-            let slot = slot(atom, frames_slack);
+            let slot = slot(atom, slack);
             let end = &mut cursor[placement.out_sec.index()];
             *end = (*end).max(placement.offset + slot);
             atoms.push(AtomState {

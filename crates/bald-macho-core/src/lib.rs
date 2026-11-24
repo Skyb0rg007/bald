@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write32;
 use bald_error::implementation::integer_context_message as int_context_message;
+use bald_input_types::IncrementalSlack;
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
 use bald_macho_names::NameId;
 use bald_macho_types::{
@@ -502,14 +503,15 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
 }
 
 /// The room an incremental image gives an atom of `size` bytes from a
-/// section with these names and `flags`, the input's: code gets half again
-/// and more; DWARF frames a quarter; a large atom in a section a patch may write, as a C or C++
+/// section with these names and `flags`, the input's: code its `slack`
+/// level's; DWARF frames up to a quarter; a large atom in a section a patch may write, as a C or C++
 /// object's whole data or exception tables are, an eighth more; anything
 /// else just its size. Literals are shared, never rewritten, and
 /// thread-local values are copied per thread.
-pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u64, frames_slack: u64) -> u64 {
+pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u64, slack: IncrementalSlack) -> u64 {
+    let frames_slack = slack.frames;
     if flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
-        return bald_input_types::incremental_slot_of(size);
+        return bald_input_types::incremental_code_slot(size, slack.code);
     }
     // An object's pruned DWARF frames are one atom that grows and shrinks
     // with its functions; `__unwind_info` finds each frame by offset, so
@@ -608,11 +610,7 @@ const FRAMES_LIMIT: u64 = 1 << 24;
 /// can name, less a margin, and at most a quarter. The other half is the
 /// section's reserve.
 pub fn eh_frame_slack(frames: u64) -> u64 {
-    let room = FRAMES_LIMIT.saturating_sub(frames + (1 << 20));
-    if frames == 0 {
-        return 250;
-    }
-    (room / 2 * 1000 / frames).min(250)
+    (FRAMES_LIMIT.saturating_sub(frames + (1 << 20)) / 2 * 1000).checked_div(frames).map_or(250, |slack| slack.min(250))
 }
 
 /// The largest room any of a laid-out section's atoms takes.
