@@ -285,8 +285,12 @@ impl Security {
             if self.recording {
                 table.owners.reserve(table.entries.len());
             }
-            for entry in &table.entries {
-                let resolved = target_rva(entry, kind, objects, prepared, symbols, &local_weak, imports);
+            // Every entry's target in parallel (Chromium: 1M), recorded in order.
+            let shared: &Symbols<'_> = symbols;
+            let resolved: Vec<Option<u64>> = (table.entries.par_iter())
+                .map(|entry| target_rva(entry, kind, objects, prepared, shared, &local_weak, imports))
+                .collect();
+            for (entry, resolved) in table.entries.iter().zip(resolved) {
                 if let Some(rva) = resolved {
                     let rva = u32::try_from(rva)?;
                     table.values.push(rva);
@@ -305,7 +309,7 @@ impl Security {
                         .push((objects[*oi].symbol_name(&objects[*oi].symbols[id.index()]).to_vec(), *oi as u32));
                 }
             }
-            table.values.sort_unstable();
+            table.values.par_sort_unstable();
             if self.recording {
                 table.counts.reserve(table.values.len());
                 for &rva in &table.values {

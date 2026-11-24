@@ -11,6 +11,7 @@ use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_plan::{Def, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
+use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
 
 /// GNU's empty IAT still has a script location when a program names it.
 /// Ordinary import-free images that never name it need no extra table.
@@ -64,27 +65,44 @@ pub fn define_all<'a>(
 }
 
 fn mingw_bounds<'a>(symbols: &mut Symbols<'a>, objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>) {
+    type Range = Option<(u64, u64, OutputSectionId)>;
+    let widen = |range: Range, (rva, finish, out): (u64, u64, OutputSectionId)| {
+        Some(range.map_or((rva, finish, out), |(lo, hi, id)| (lo.min(rva), hi.max(finish), id)))
+    };
     let data = named(prepared, b".data");
-    for (section, start, end) in [
-        (b".data".as_slice(), b"__data_start__".as_slice(), b"__data_end__".as_slice()),
-        (b".bss", b"__bss_start__", b"__bss_end__"),
-    ] {
-        let mut range: Option<(u64, u64, OutputSectionId)> = None;
-        for (oi, object) in objects.iter().enumerate() {
+    let sections = [b".data".as_slice(), b".bss"];
+    // Each object's spans of both, in parallel (Chromium: 135 ms serially),
+    // combined in input order: the first contribution names the section.
+    let spans: Vec<[Range; 2]> = (objects.par_iter().enumerate())
+        .map(|(oi, object)| {
+            let mut spans = [None, None];
             for (si, header) in object.sections.iter().enumerate() {
                 let name = object.section_name_at(si);
-                if name != section && !(name.starts_with(section) && name.get(section.len()) == Some(&b'$')) {
+                let Some(which) = sections.iter().position(|section| {
+                    name == *section || name.starts_with(section) && name.get(section.len()) == Some(&b'$')
+                }) else {
                     continue;
-                }
+                };
                 let placement = prepared.placements[oi][si];
                 if placement.dropped {
                     continue;
                 }
                 let rva = prepared.outsecs[placement.out.index()].rva + placement.off;
-                let finish = rva + u64::from(header.size_of_raw_data);
-                range =
-                    Some(range.map_or((rva, finish, placement.out), |(lo, hi, id)| (lo.min(rva), hi.max(finish), id)));
+                spans[which] = widen(spans[which], (rva, rva + u64::from(header.size_of_raw_data), placement.out));
             }
+            spans
+        })
+        .collect();
+    for (which, (section, start, end)) in [
+        (b".data".as_slice(), b"__data_start__".as_slice(), b"__data_end__".as_slice()),
+        (b".bss", b"__bss_start__", b"__bss_end__"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut range: Range = None;
+        for span in spans.iter().filter_map(|spans| spans[which]) {
+            range = widen(range, span);
         }
         if section == b".bss"
             && let Some(out) = prepared.common_out

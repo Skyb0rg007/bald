@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 bald-pe-image-metadata = { path = "../bald-pe-image-metadata" }
