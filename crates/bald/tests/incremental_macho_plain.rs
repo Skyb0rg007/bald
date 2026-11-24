@@ -105,14 +105,20 @@ fn plain_edits_then_general_placement_keep_state_and_coordinates_current() {
             read_at_vmaddr(&bytes, addr + 8, 17 << 20).unwrap().to_vec()
         };
         assert!(payload("out") == payload("fresh/out"), "payload differs from cold");
-        // Corrupt state cannot be refreshed by the plain route.
+        // Corrupt state cannot be refreshed by the plain route. Its bytes
+        // come from the proof, which reads only object names there; the
+        // state is renamed in a checked copy, so it goes.
         let mut state = std::fs::read(t.path("cache.macho-incremental")).unwrap();
         state[24] ^= 1;
         std::fs::write(t.path("cache.macho-incremental"), state).unwrap();
         let input = stage(6, true);
-        let log = link(false, &input);
+        link(false, &input);
+        assert!(!t.path("cache.macho-incremental").exists(), "corrupt state was refreshed");
+        let patched = std::fs::read(t.path("out")).unwrap();
+        link(true, &input);
+        assert!(patched == std::fs::read(t.path("fresh/out")).unwrap(), "plain output differs from cold");
+        let log = link(false, &stage(7, true));
         assert!(!log.contains("patch-plain:"), "{log}");
-        assert!(log.contains("incremental state is unreadable"), "{log}");
     }
 }
 

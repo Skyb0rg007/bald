@@ -971,6 +971,45 @@ fn rustc_renamed_members_patch_and_other_units_do_not() {
     assert!(!patched(&stats), "another unit must not patch:\n{stats}");
 }
 
+/// Under `--incremental`, a renamed rustc unit's same-shape edit patches
+/// its bytes and renames the object in the incremental state too: the next
+/// edit, which grows the unit, finds it there by its new name and re-places
+/// it.
+#[test]
+fn incremental_renamed_units_patch_in_place_then_grow() {
+    let Some(p) = Project::new() else { return };
+    let main = p.object("main.c", MAIN);
+    let scale_o = p.object("scale.c", &scale(1));
+    // rustc's metadata makes an rlib large enough to patch in place.
+    let rmeta = p.t.path("lib.rmeta");
+    std::fs::write(&rmeta, (0..2u32 << 20).map(|at| (at * 7 % 251) as u8).collect::<Vec<_>>()).unwrap();
+    let lib = |member: &str, source: &str| {
+        let object = rustc_unit(&p, member, "offset.c", source);
+        let lib = p.archive("liba-1234abcd.a", &[&object, &rmeta]);
+        std::fs::remove_file(object).unwrap();
+        lib
+    };
+    let unit = "a-1234abcd.11jd5sivzr8zd1erlutcj6h6o";
+    let first = lib(&format!("{unit}.131wxgi.rcgu.o"), &offset(2));
+    let (_, stats) = link_incremental(&p, &[&main, &scale_o, &first], true);
+    assert!(!patched(&stats), "{stats}");
+    let steps = [
+        ("0nu6zro", offset(7), "117\n", true),
+        ("2xq81ka", "int offset(int x) { return x * x - x / 3 + 9; }\n".to_owned(), "15344\n", false),
+    ];
+    for (session, source, expected, in_place) in steps {
+        p.settle();
+        let lib = lib(&format!("{unit}.{session}.rcgu.o"), &source);
+        let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);
+        assert!(patched(&stats) && stats.contains("patch-plain") == in_place, "{session}:\n{stats}");
+        let map = nm_with(&["-a"], &out);
+        assert!(map.contains(&format!(".{session}.rcgu.o")), "{map}");
+        if can_execute_macho() {
+            assert_eq!(String::from_utf8_lossy(&run(&out).stdout), expected);
+        }
+    }
+}
+
 /// Without incremental compilation rustc numbers a crate's codegen units,
 /// `crate-extra.crate.hash-cgu.N.rcgu.o`. Each matches only itself, so an
 /// edit to one patches it alone, past a sibling the link left out.

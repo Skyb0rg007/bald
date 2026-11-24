@@ -404,6 +404,39 @@ pub struct StateView<'a> {
     names: &'a str,
 }
 
+/// The image UUID and object names a state records, read alone: without
+/// the checksum or the rest, which a plain-byte patch neither reads nor
+/// keeps but for a checked copy it renames after the link.
+pub struct ObjectNames<'a> {
+    pub uuid: [u8; 16],
+    pub names: Vec<&'a str>,
+}
+
+impl<'a> ObjectNames<'a> {
+    pub fn read(bytes: &'a [u8]) -> Option<Self> {
+        if bytes.len() < HEADER + CHECKSUM || &bytes[..8] != MAGIC {
+            return None;
+        }
+        let bytes = &bytes[..bytes.len() - CHECKSUM];
+        let table = |index: usize| -> Option<(usize, usize)> {
+            Some((
+                usize::try_from(u64_at(bytes, 48 + index * 16)).ok()?,
+                usize::try_from(u64_at(bytes, 56 + index * 16)).ok()?,
+            ))
+        };
+        let ((objects, count), (names, len)) = (table(4)?, table(TABLES)?);
+        let names = bytes.get(names..names.checked_add(len)?)?;
+        let records = bytes.get(objects..objects.checked_add(count.checked_mul(OBJECT)?)?)?;
+        let names = (records.as_chunks::<OBJECT>().0.iter())
+            .map(|record| {
+                let (offset, len) = (u32_at(record, 0) as usize, u32_at(record, 4) as usize);
+                std::str::from_utf8(names.get(offset..offset.checked_add(len)?)?).ok()
+            })
+            .collect::<Option<_>>()?;
+        Some(Self { uuid: bytes[8..24].try_into().ok()?, names })
+    }
+}
+
 /// A global read from a [`StateView`].
 pub struct Global<'a> {
     pub name: &'a str,
@@ -490,6 +523,23 @@ impl<'a> StateView<'a> {
         let checksum = twox_hash::XxHash3_128::oneshot(&bytes);
         bytes.extend_from_slice(&checksum.to_le_bytes());
         bytes
+    }
+
+    /// As `encode_with_uuid`, with each object `rename` names anew: in
+    /// place, so `None` where a new name's length differs.
+    pub fn encode_renamed(&self, uuid: [u8; 16], rename: impl Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
+        let mut bytes = self.bytes.to_vec();
+        let names = self.names.as_ptr() as usize - self.bytes.as_ptr() as usize;
+        for index in 0..self.object_count() {
+            let field = self.record(4, OBJECT, index);
+            let Some(new) = rename(self.name(field)) else { continue };
+            let (offset, len) = (names + u32_at(field, 0) as usize, u32_at(field, 4) as usize);
+            (new.len() == len).then(|| bytes[offset..offset + len].copy_from_slice(new.as_bytes()))?;
+        }
+        bytes[8..24].copy_from_slice(&uuid);
+        let checksum = twox_hash::XxHash3_128::oneshot(&bytes);
+        bytes.extend_from_slice(&checksum.to_le_bytes());
+        Some(bytes)
     }
 
     /// Every object's runs lie within their tables, and every index and

@@ -17,6 +17,9 @@ use std::path::Path;
 /// written; the final UUID pages and signature still follow after hashing.
 pub type EarlyBody<'a> = dyn Fn(&std::fs::File, &[(usize, &[u8])]) -> bool + Sync + 'a;
 
+/// Old and new names.
+pub type NamePairs = Vec<(String, String)>;
+
 /// A complete proof. Private body writes are unpublished until signature completion.
 pub struct Plan<'input> {
     pub source: std::fs::File,
@@ -27,8 +30,9 @@ pub struct Plan<'input> {
     pub zeros: Vec<(u64, u64)>,
     /// UUID page offsets excluded from a completed private body write.
     pub prewritten: Option<(usize, usize)>,
-    /// Incremental state also records names; byte-only callers cannot refresh those.
-    pub renamed: bool,
+    /// Inputs renamed by path, and archive members as `archive(member)`:
+    /// incremental state also records their names.
+    pub renamed: (NamePairs, NamePairs),
 }
 
 /// Retain member digests when a later general incremental patch may need
@@ -108,7 +112,7 @@ pub fn prove<'link>(
         code_limit: image.code_limit,
         zeros,
         prewritten,
-        renamed: !renamed.is_empty() || !member_renames.is_empty(),
+        renamed: (renamed, member_renames),
     })
 }
 fn patch_file<'link>(

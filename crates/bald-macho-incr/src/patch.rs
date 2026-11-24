@@ -71,20 +71,15 @@ pub fn patch(
     };
     // SAFETY: a read-only view of a state file that is only ever replaced by renaming a new one over it, which leaves this mapping intact.
     let state_map = unsafe { memmap2::Mmap::map(&state_file) }.map_err(|_| "no incremental state")?;
-    let state = StateView::parse(&state_map).ok_or("the incremental state is unreadable")?;
-    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
-        .ok()
-        .and_then(|bytes| Snapshot::decode(&bytes))
-        .ok_or("no patch snapshot")?;
+    // A plain-byte patch reads only object names here, and renames them in
+    // a checked copy after the link; the general placer checks it first.
+    let state = bald_macho_incr_state::ObjectNames::read(&state_map).ok_or("the incremental state is unreadable")?;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(!cfg!(target_os = "macos"))
         .open(request.output)
         .map_err(|_| "the output cannot be opened")?;
     let loaded = request.context.cache_read().loaded().ok_or("no relink cache")?;
-    if snapshot.generation != loaded.generation {
-        return Err("the patch snapshot describes another cache generation".into());
-    }
     let (metadata, identity) =
         bald_input_cache_io::stat_file_with_metadata(&file).ok_or("the output cannot be read")?;
     // A restored copy of the output is a new file with the old contents.
@@ -96,9 +91,7 @@ pub fn patch(
     if uuid != state.uuid {
         return Err("the incremental state describes another image".into());
     }
-    if uuid != snapshot.uuid {
-        return Err("the patch snapshot describes another image".into());
-    }
+    // The plain-byte proof reads and checks the snapshot itself.
     #[cfg(unix)]
     if let Some(result) = bald_macho_patch::incremental::patch(
         &bald_macho_patch::patch::PatchRequest {
@@ -112,6 +105,17 @@ pub fn patch(
     ) {
         phase("patch-plain");
         return result.map_err(Into::into);
+    }
+    let state = StateView::parse(&state_map).ok_or("the incremental state is unreadable")?;
+    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
+        .ok()
+        .and_then(|bytes| Snapshot::decode(&bytes))
+        .ok_or("no patch snapshot")?;
+    if snapshot.generation != loaded.generation {
+        return Err("the patch snapshot describes another cache generation".into());
+    }
+    if uuid != snapshot.uuid {
+        return Err("the patch snapshot describes another image".into());
     }
     // Use the same candidate spelling and order as the full writer. The command may name `foo` while the selected symbol is `_foo`.
     let entry = request
