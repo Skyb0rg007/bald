@@ -340,7 +340,11 @@ toolchains, and the released RAD Linker. `build-pe-llvm-sdk.py` then builds
 that LLVM release as a DLL with `LTO.dll` and Bald's LTO helper beside it
 (`BALD_PE_LTO_SDK`); `windows-env.ps1` puts it first on `PATH`, because a
 release `LTO.dll` links LLVM statically and no helper can share its runtime.
-This takes a few minutes on a many-core host. It builds Bald and keeps that clean
+This takes a few minutes on a many-core host. Before it,
+`build-windows-test-llvm.py` builds clang and the LLVM tools of the same
+release for every target the tests assemble for (the installer's clang has no
+PowerPC, SystemZ, LoongArch, Sparc or Mips), with zlib, zstd and dsymutil; the SDK
+links them into its `bin`. That build takes about 15 minutes on a many-core host, once. It builds Bald and keeps that clean
 pre-edit executable as `BALD_BASELINE`, builds `origin/main` in a temporary
 worktree as `BALD_MAIN`, and runs the native PE checks. Generated workloads
 and the disposable main build tree live on the benchmark volume; JSON reports
@@ -361,6 +365,7 @@ Visual Studio bootstrapper is checked by its Authenticode signature.
 | `-SkipLargePagePrivilege` | Do not grant the current user the large-page (lock pages in memory) privilege. Setup grants it by default: Bald links large applications about 30% faster with it, and `bench-pe.ps1 -RadLargePages` needs it. It changes local security policy and takes effect after signing out and back in. `-GrantLargePagePrivilege` is still accepted. |
 | `-ResetBaseline` | Replace the preserved `BALD_BASELINE` and `BALD_MAIN` on rerun. |
 | `-SkipLtoSdk` | Skip the PE LTO runtime; PE LTO tests then fail under `BALD_REQUIRE_PE_LTO`. |
+| `-SkipTestLlvm` | Skip the all-target test clang and tools; tests for targets the installer's clang lacks, and those needing zlib, zstd or dsymutil, then fail. |
 | `-SkipMsys2` | Skip MSYS2's MinGW-w64 GCC and binutils; tests linking GCC-built programs or GNU import libraries then skip. |
 | `-SkipMainBuild`, `-SkipBuild`, `-SkipTests`, `-SkipPowerPlan` | Partial reruns. |
 

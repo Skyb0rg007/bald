@@ -40,6 +40,9 @@ def main():
     p.add_argument('--directory', type=Path, required=True)
     p.add_argument('--llvm', type=Path, required=True,
                    help='LLVM installation supplying clang-cl, clang++ and lld-link, and compiling test bitcode')
+    p.add_argument('--tools', type=Path,
+                   help='installation from build-windows-test-llvm.py whose clang and tools, with every target, '
+                        'replace the native ones here')
     p.add_argument('--jobs', type=int, default=os.cpu_count())
     a = p.parse_args()
     if os.name != 'nt':
@@ -72,10 +75,22 @@ def main():
     # LLVM installation: the native installer's, beside the TOOLS built here.
     # The installer omits llvm-readelf; llvm-readobj under that name acts as
     # readelf. It is linked, not built: the DLL lacks its Option library.
-    for tool, name in (('clang', 'clang'), ('clang++', 'clang++'), ('lld-link', 'lld-link'), ('llvm-ar', 'llvm-ar'),
-                       ('llvm-objdump', 'llvm-objdump'), ('llvm-readobj', 'llvm-readobj'),
-                       ('llvm-readobj', 'llvm-readelf')):
-        source, target = llvm_bin/f'{tool}.exe', install/'bin'/f'{name}.exe'
+    links = [(llvm_bin/f'{tool}.exe', name) for tool, name in (
+        ('clang', 'clang'), ('clang++', 'clang++'), ('lld-link', 'lld-link'), ('llvm-ar', 'llvm-ar'),
+        ('llvm-objdump', 'llvm-objdump'), ('llvm-readobj', 'llvm-readobj'), ('llvm-readobj', 'llvm-readelf'))]
+    if a.tools:
+        # The full test toolchain is the same LLVM release, so its clang's
+        # bitcode suits this LTO.dll; take every tool it has over the above.
+        tools = a.tools.resolve()
+        built = {path.stem: path for path in (tools/'bin').glob('*.exe')}
+        links = [(built.get(name, source), name) for source, name in links]
+        links += [(path, name) for name, path in built.items() if name not in {name for _, name in links}]
+        # Clang finds its headers beside its own bin, wherever it is linked.
+        resources = install/'lib'/'clang'
+        shutil.rmtree(resources, ignore_errors=True)
+        shutil.copytree(tools/'lib'/'clang', resources)
+    for source, name in links:
+        target = install/'bin'/f'{name}.exe'
         target.unlink(missing_ok=True)
         try:
             os.link(source, target)
@@ -96,7 +111,9 @@ assert lto.lto_get_version()==helper.bald_lto_runtime_identity(), 'helper and LT
     print(f'{install/"bin"}: PE LTO runtime and helper')
 
 
-def build_llvm(d, install, llvm_bin, jobs):
+def fetch_source(d, projects=()):
+    """The pinned LLVM source tree in `d`, with `projects` beside llvm,
+    downloaded and checked once."""
     archive = d/f'{SOURCE}.tar.xz'
     if not archive.exists():
         temporary = d/'source.download'
@@ -109,7 +126,14 @@ def build_llvm(d, install, llvm_bin, jobs):
     # Unbuilt documentation and tests hold paths beyond Windows' MAX_PATH.
     load_script('build-wasm-llvm-sdk.py').extract_source(
         archive, source, SOURCE.removeprefix('llvm-project-'),
-        exclude=('llvm/docs/', 'llvm/test/', 'llvm/unittests/'))
+        exclude=('llvm/docs/', 'llvm/test/', 'llvm/unittests/',
+                 *(f'{project}/{part}/' for project in projects for part in ('docs', 'test', 'unittests'))),
+        projects=projects)
+    return source
+
+
+def build_llvm(d, install, llvm_bin, jobs):
+    source = fetch_source(d)
     build = d/'build'
     subprocess.run(['cmake', '-G', 'Ninja', '-S', str(source/'llvm'), '-B', str(build),
                     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_INSTALL_PREFIX='+str(install),

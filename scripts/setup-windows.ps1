@@ -25,6 +25,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipTests,
     [switch]$SkipLtoSdk,
+    [switch]$SkipTestLlvm,
     [switch]$SkipMsys2,
     [switch]$SkipPowerPlan
 )
@@ -797,12 +798,24 @@ try {
     Invoke-Native -File (Join-Path $uvRoot 'uv.exe') -Arguments @('python', 'install')
 
     if (-not $SkipLtoSdk) {
+        # Clang and the LLVM tools for every target Bald's tests assemble
+        # for, which the native installer lacks (about 15 minutes, once).
+        $toolArguments = @()
+        if (-not $SkipTestLlvm) {
+            Write-Step "building the all-target test LLVM $nativeLlvmVersion"
+            $testLlvmRoot = Join-Path $ToolRoot "test-llvm-$nativeLlvmVersion"
+            Invoke-Native -File (Join-Path $uvRoot 'uv.exe') -Arguments @(
+                'run', '--managed-python', '--with', 'cmake==3.31.6', '--with', 'ninja==1.11.1.4',
+                '--script', 'scripts\build-windows-test-llvm.py', '--directory', $testLlvmRoot,
+                '--llvm', $nativeLlvmRoot)
+            $toolArguments = @('--tools', (Join-Path $testLlvmRoot 'install'))
+        }
         Write-Step "building the PE LTO runtime and helper from LLVM $nativeLlvmVersion"
         $peLtoRoot = Join-Path $ToolRoot "pe-lto-llvm-$nativeLlvmVersion"
-        Invoke-Native -File (Join-Path $uvRoot 'uv.exe') -Arguments @(
+        Invoke-Native -File (Join-Path $uvRoot 'uv.exe') -Arguments (@(
             'run', '--managed-python', '--with', 'cmake==3.31.6', '--with', 'ninja==1.11.1.4',
             '--script', 'scripts\build-pe-llvm-sdk.py', '--directory', $peLtoRoot,
-            '--llvm', $nativeLlvmRoot)
+            '--llvm', $nativeLlvmRoot) + $toolArguments)
         [Environment]::SetEnvironmentVariable('BALD_PE_LTO_SDK', $peLtoRoot, 'User')
         . $envScript -Quiet
     }
