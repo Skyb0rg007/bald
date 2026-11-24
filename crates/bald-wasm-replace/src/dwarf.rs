@@ -60,17 +60,14 @@ pub(crate) fn plan(
     let abbrev = sections.get_mut(".debug_abbrev").ok_or("no .debug_abbrev")?;
     let filler_abbrev = u32::try_from(abbrev.end - abbrev.contents).map_err(|_| "a debug section is too large")?;
     abbrev.tail.extend(bald_wasm_replace_image::filler::ABBREV);
+    // New units go where replaced ones were if they fit, else last.
+    let mut holes = bald_wasm_replace_image::filler::Holes::default();
     if let Some(info) = sections.get(".debug_info") {
         for object in state.objects.iter().filter(|o| replaced.contains(o.name.as_str())) {
             for c in object.customs.iter().filter(|c| c.section == ".debug_info") {
                 let at = info.contents + usize::try_from(c.offset).map_err(|_| "a unit is out of range")?;
                 let len = usize::try_from(c.len).map_err(|_| "a unit is out of range")?;
-                let unit = bytes.get(at..at + len).filter(|_| at + len <= info.end).ok_or("a unit is out of range")?;
-                let version = u16::from_le_bytes([*unit.get(4).ok_or("a unit is cut short")?, unit[5]]);
-                let address_size = *unit.get(if version >= 5 { 7 } else { 10 }).ok_or("a unit is cut short")?;
-                let blank = bald_wasm_replace_image::filler::unit(version, address_size, filler_abbrev, len)
-                    .ok_or("a unit is too short to blank")?;
-                writes.push((at as u64, blank));
+                holes.add(&bytes[..info.end], at, len).ok_or("a unit is out of range")?;
             }
         }
     }
@@ -93,10 +90,14 @@ pub(crate) fn plan(
         let mut records = Vec::new();
         for custom in object.custom.iter().filter(|c| c.name.starts_with(".debug_") && c.name != STR) {
             let section = sections.get_mut(custom.name.as_str()).ok_or("a debug section went")?;
-            let base = (section.end - section.contents + section.tail.len()) as u64;
-            bases.insert(custom.section, base);
-            section.tail.resize(section.tail.len() + custom.chunk.bytes.len(), 0);
-            records.push(Custom { section: custom.name.clone(), offset: base, len: custom.chunk.bytes.len() as u64 });
+            let len = custom.chunk.bytes.len();
+            let hole = (custom.name == ".debug_info").then(|| holes.take(len)).flatten();
+            let base = hole.unwrap_or(section.end + section.tail.len()) - section.contents;
+            bases.insert(custom.section, base as u64);
+            if hole.is_none() {
+                section.tail.resize(section.tail.len() + len, 0);
+            }
+            records.push(Custom { section: custom.name.clone(), offset: base as u64, len: len as u64 });
         }
         for custom in object.custom.iter().filter(|c| c.name.starts_with(".debug_") && c.name != STR) {
             let mut contents = custom.chunk.bytes.to_vec();
@@ -129,11 +130,14 @@ pub(crate) fn plan(
             }
             let section = sections.get_mut(custom.name.as_str()).ok_or("a debug section went")?;
             let base = usize::try_from(bases[&custom.section]).map_err(|_| "a debug section is too large")?;
-            let at = base - (section.end - section.contents);
-            section.tail[at..at + contents.len()].copy_from_slice(&contents);
+            match base.checked_sub(section.end - section.contents) {
+                Some(at) => section.tail[at..at + contents.len()].copy_from_slice(&contents),
+                None => writes.push(((section.contents + base) as u64, contents)),
+            }
         }
         out.push(records);
     }
+    writes.extend(holes.blanks(filler_abbrev).ok_or("a unit is too short to blank")?);
     // Each placed input's strings are among the ones this patch drew on.
     let (start, len) = strings.appended;
     ranges.extend((len > 0).then_some((start, len)));

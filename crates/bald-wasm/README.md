@@ -479,9 +479,11 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   slot calling it if it outgrew it, and a new one is appended; rustc's
   renumbered read-only constants are found by their bytes, and new data goes
   to memory left free before the heap (`--stack-first`, no explicit memory
-  size). The replaced units' compile units are blanked to filler units and
-  the placed units' debug contributions appended, relocated against where
-  their code went, so line tables describe the new code. All of it goes in
+  size). The placed units' compile units take the places of the replaced
+  ones where they fit, what is left of those being blanked to filler units,
+  and their other debug contributions are appended, relocated against where
+  their code went, so line tables describe the new code; their strings
+  refer to the replaced units' copies where those hold them. All of it goes in
   the room after each section. A function keeps its slot only if its type
   is the slot's: a renumbered closure of another type is appended. What an
   edit comes to use that the link left out is pulled in as the full link
@@ -494,7 +496,8 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   writes, so later edits to it re-place too, until one declines (room used
   up, a new import or global) and the link runs in full. On ripgrep's 69 MB
   `-g` dev build edits that changed code size relinked in 29-48 ms, where a
-  full link takes 150-180; twenty in a row fit the room. Edits that add a
+  full link takes 150-180; forty alternating edits in a row fit the room.
+  Edits that add a
   closure, a `format!` of a std type, a trait object or a new std API call
   re-place in 26-40 ms too. The state it needs is kept
   in `<cache>.wasm-replace` (`bald-wasm-replace-state`).
