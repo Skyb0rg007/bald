@@ -744,13 +744,10 @@ pub(crate) fn set_tls_alignment(
     let Some(_) = prepared.out_index.get(b".tls".as_slice()) else {
         return providers;
     };
-    let align = prepared
-        .placements
-        .iter()
-        .zip(objects)
-        .enumerate()
-        .map(|(oi, (placements, object))| {
-            let alignment = placements
+    // Each object's sections in parallel (Godot: 7 ms serially), in order.
+    let alignments: Vec<_> = (prepared.placements.par_iter().zip(objects))
+        .map(|(placements, object)| {
+            placements
                 .iter()
                 .zip(&object.sections)
                 .enumerate()
@@ -761,15 +758,14 @@ pub(crate) fn set_tls_alignment(
                 .map(|(_, (_, header))| bald_coff_types::align_of_characteristics(header.characteristics))
                 .max()
                 .unwrap_or(0)
-                .min(8192);
-            if record && alignment != 0 {
-                providers.push((oi as u32, alignment as u16));
-            }
-            alignment
+                .min(8192)
         })
-        .max()
-        .unwrap_or(0)
-        .min(8192);
+        .collect();
+    if record {
+        let nonzero = alignments.iter().enumerate().filter(|&(_, &alignment)| alignment != 0);
+        providers.extend(nonzero.map(|(oi, &alignment)| (oi as u32, alignment as u16)));
+    }
+    let align = alignments.into_iter().max().unwrap_or(0).min(8192);
     let section = &prepared.outsecs[directory.out.index()];
     let Some(at) = (directory.rva + if i386 { 20 } else { 36 })
         .checked_sub(section.rva)

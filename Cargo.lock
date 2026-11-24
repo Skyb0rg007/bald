@@ -15102,6 +15102,7 @@ dependencies = [
  "bald-error",
  "bald-output-field",
  "bald-pe-write-plan",
+ "bald-rayon",
 ]
 
 [[package]]

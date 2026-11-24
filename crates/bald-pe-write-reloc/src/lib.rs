@@ -18,6 +18,7 @@ use bald_coff_types::{
 };
 use bald_output_field::Field;
 use bald_pe_write_plan::{IMAGE_REL_BASED_ABSOLUTE, IMAGE_REL_BASED_DIR64, IMAGE_REL_BASED_HIGHLOW};
+use rayon::slice::ParallelSliceMut as _;
 use std::fmt;
 
 /// Relocations whose value depends on an output section's coordinates.
@@ -681,7 +682,8 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
         return Ok(Vec::new());
     }
     let mut sorted = sites.to_vec();
-    sorted.sort_by_key(|&(rva, _)| rva);
+    // Stable, like sort_by_key: Godot's 300k sites took 8 ms on one thread.
+    sorted.par_sort_by_key(|&(rva, _)| rva);
     let mut out = Vec::new();
     let (mut i, mut entries) = (0, Vec::<u16>::new());
     while i < sorted.len() {
