@@ -2,8 +2,8 @@
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, bald_msvc, has, hex, pe_data_directory, read_u32,
-    readobj, run, run_err, stderr, tools,
+    P, assembler, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, bald_msvc, has, hex,
+    pe_data_directory, read_u32, readobj, run, run_err, stderr, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -251,7 +251,7 @@ fn locally_defined_imports_become_pointers_like_lld() {
 /// the alias's target and a common's object.
 #[test]
 fn local_imports_through_aliases_and_commons_match_lld() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -266,10 +266,7 @@ fn local_imports_through_aliases_and_commons_match_lld() {
         let source = t.path(&format!("local_{name}.s"));
         std::fs::write(&source, format!("  .text\n  .globl f\nf: movq __imp_x(%rip), %rax\n{body}")).unwrap();
         let object = t.path(&format!("local_{name}.obj"));
-        run(Command::new("llvm-mc")
-            .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-            .arg(&object)
-            .arg(&source));
+        run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
         for (tag, mut linker) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))] {
             let out = t.path(&format!("local_{name}_{tag}.dll"));
             let linked = linker
@@ -373,7 +370,7 @@ retq
 /// takes it.
 #[test]
 fn ignore_4217_silences_local_import_warnings() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -381,10 +378,7 @@ fn ignore_4217_silences_local_import_warnings() {
     let source = t.path("ignored.s");
     std::fs::write(&source, "  .text\n  .globl f, x\nf: movq __imp_x(%rip), %rax\n  ret\nx: ret\n").unwrap();
     let object = t.path("ignored.obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&source));
+    run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
     for (ignore, option) in [
         (false, None),
         (true, Some("/ignore:4217")),
@@ -413,7 +407,7 @@ fn ignore_4217_silences_local_import_warnings() {
 /// and no LNK4217 warned of; a live reference still uses the definition.
 #[test]
 fn collected_imp_definitions_are_not_local_imports() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -422,10 +416,7 @@ fn collected_imp_definitions_are_not_local_imports() {
         let source = t.path(&format!("{stem}.s"));
         std::fs::write(&source, text).unwrap();
         let object = t.path(&format!("{stem}.obj"));
-        run(Command::new("llvm-mc")
-            .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-            .arg(&object)
-            .arg(&source));
+        run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
         object
     };
     let definer = assemble(

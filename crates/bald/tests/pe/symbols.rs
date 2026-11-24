@@ -4,7 +4,7 @@ mod map;
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_ok, bald, bald_as_lld_link, file_has_u64, has, header_field, lld_link,
+    P, assembler, assert_exit_in_prefix, assert_ok, bald, bald_as_lld_link, file_has_u64, has, header_field, lld_link,
     output_with_timeout, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{
@@ -395,10 +395,7 @@ fn assemble(t: &P, name: &str, source: &str) -> PathBuf {
     let path = t.path(&format!("{name}.s"));
     std::fs::write(&path, source).unwrap();
     let object = t.path(&format!("{name}.obj"));
-    run(Command::new("llvm-mc")
-        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&path));
+    run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&path));
     object
 }
 
@@ -431,7 +428,7 @@ fn same_as_lld_link(t: &P, name: &str, args: &[std::ffi::OsString], error: Optio
 /// applies).
 #[test]
 fn alternatename_chains_through_exports_entries_and_import_libraries() {
-    if !tools() || !has("llvm-mc") || !has("llvm-dlltool") {
+    if !tools() || !has("llvm-dlltool") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -474,7 +471,7 @@ fn alternatename_chains_through_exports_entries_and_import_libraries() {
 /// loaded for another name (`d`).
 #[test]
 fn alternatename_targets_in_loaded_members_load_nothing_more() {
-    if !tools() || !has("llvm-mc") || !has("llvm-lib") {
+    if !tools() || !has("llvm-lib") {
         eprintln!("skipping: tools unavailable");
         return;
     }

@@ -3,8 +3,8 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, read_at_rva, readobj, run, run_err,
-    tools,
+    P, assembler, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, read_at_rva, readobj, run,
+    run_err, tools,
 };
 use std::ffi::OsString;
 use std::fs;
@@ -250,7 +250,7 @@ fn constant_imports_bind_their_bare_name_to_the_slot() {
 /// function a DATA member, so callers through the bare name could not link.
 #[test]
 fn executable_sections_without_cnt_code_export_code() {
-    if !tools() || !has("llvm-mc") || !has("llvm-nm") {
+    if !tools() || !has("llvm-nm") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -258,10 +258,7 @@ fn executable_sections_without_cnt_code_export_code() {
     let source = t.path("xonly.s");
     fs::write(&source, ".section .xtext,\"xr\"\n.globl f\nf: movl $42, %eax\nret\n").unwrap();
     let object = t.path("xonly.obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&source));
+    run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
     // Clear IMAGE_SCN_CNT_CODE from `.xtext`, leaving MEM_EXECUTE.
     let mut bytes = fs::read(&object).unwrap();
     let sections = usize::from(u16::from_le_bytes([bytes[2], bytes[3]]));
@@ -671,7 +668,7 @@ fn export_points_at(image: &Path, name: &str) -> String {
 /// export a short import library's thunk too, as GNU ld does.
 #[test]
 fn exports_of_imports_and_the_image_base_match_lld() {
-    if !tools() || !has("llvm-dlltool") || !has("llvm-mc") {
+    if !tools() || !has("llvm-dlltool") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -738,10 +735,7 @@ fn exports_of_imports_and_the_image_base_match_lld() {
     let absolute = t.path("absolute.s");
     fs::write(&absolute, "  .globl absval\n  .set absval, 0x1234\n").unwrap();
     let absolute_object = t.path("absolute.obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&absolute_object)
-        .arg(&absolute));
+    run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&absolute_object).arg(&absolute));
     // An unrepresentable PE32+ export must not wrap to another address.
     let dll = t.path("absolute_bald.dll");
     let out = bald_as_lld_link(t.dir.path())
@@ -1224,7 +1218,7 @@ fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
 /// exist. Bald took those spellings as they were and exported them.
 #[test]
 fn i386_exports_name_c_symbols_even_beside_their_own_spelling() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1232,10 +1226,7 @@ fn i386_exports_name_c_symbols_even_beside_their_own_spelling() {
     let source = t.path("spelled.s");
     fs::write(&source, "  .text\n  .globl foo, _bar, _baz\nfoo: ret\n_bar: ret\n_baz: ret\n").unwrap();
     let object = t.path("spelled.obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", "i686-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&source));
+    run(assembler("i686-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
     let gnu_ld = has("i686-w64-mingw32-ld");
     for (index, name) in ["_bar", "foo", "baz"].into_iter().enumerate() {
         let def = t.path(&format!("spelled{index}.def"));
@@ -1710,10 +1701,7 @@ fn definition_exports(t: &P, name: &str, definition: &str, gnu: bool) -> Option<
     )
     .unwrap();
     let object = t.path("attribute_names.obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&source));
+    run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
     let def = t.path(&format!("{name}.def"));
     fs::write(&def, definition).unwrap();
     let links: [(&str, Command); 2] = if gnu {
@@ -1751,7 +1739,7 @@ fn definition_exports(t: &P, name: &str, definition: &str, gnu: bool) -> Option<
 /// lower-case one. Any other spelling is the next export.
 #[test]
 fn module_definition_attributes_are_read_as_the_reference_spells_them() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1792,7 +1780,7 @@ fn module_definition_attributes_are_read_as_the_reference_spells_them() {
 /// after the ordinal and between exports.
 #[test]
 fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1840,7 +1828,7 @@ fn module_definition_ordinals_are_read_as_the_reference_reads_them() {
 /// count, where lld-link numbers them after the highest.
 #[test]
 fn gnu_style_implicit_ordinals_fill_from_the_table_base() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1869,7 +1857,7 @@ fn gnu_style_implicit_ordinals_fill_from_the_table_base() {
 /// first, with the last explicit ordinal and every flag.
 #[test]
 fn gnu_style_duplicate_exports_merge_as_gnu_ld_merges_them() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1905,7 +1893,7 @@ fn gnu_style_duplicate_exports_merge_as_gnu_ld_merges_them() {
 /// lists `a`. Bald kept the first written.
 #[test]
 fn gnu_style_duplicate_exports_keep_the_first_listed_name() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1924,7 +1912,7 @@ fn gnu_style_duplicate_exports_keep_the_first_listed_name() {
 /// every symbol and a reference to DLL data is auto-imported.
 #[test]
 fn lldmingw_selects_mingw_semantics() {
-    if !tools() || !has("llvm-mc") || !has("llvm-dlltool") {
+    if !tools() || !has("llvm-dlltool") {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -1933,10 +1921,7 @@ fn lldmingw_selects_mingw_semantics() {
         let path = t.path(&format!("{name}.s"));
         fs::write(&path, source).unwrap();
         let object = t.path(&format!("{name}.obj"));
-        run(Command::new("llvm-mc")
-            .args(["-triple", "x86_64-w64-windows-gnu", "-filetype=obj", "-o"])
-            .arg(&object)
-            .arg(&path));
+        run(assembler("x86_64-w64-windows-gnu").arg("-o").arg(&object).arg(&path));
         object
     };
     let functions = assemble("mingw_functions", "  .text\n  .globl f1, f2\nf1: ret\nf2: ret\n");
@@ -1980,7 +1965,7 @@ fn lldmingw_selects_mingw_semantics() {
 /// DLL failed on the undefined `_DllMainCRTStartup`.
 #[test]
 fn lldmingw_takes_mingw_entries_and_subsystems() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -2058,7 +2043,7 @@ fn bald_and_lld(t: &P, args: &[OsString]) -> [(Option<String>, String); 2] {
 /// without `-lldmingw`. Bald refused all three.
 #[test]
 fn lldmingw_decorates_i386_exports_and_merges_same_size_comdats() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -2132,7 +2117,7 @@ fn lldmingw_decorates_i386_exports_and_merges_same_size_comdats() {
 /// rejected each as an unknown flag.
 #[test]
 fn lldmingw_takes_lld_link_mingw_options() {
-    if !tools() || !has("llvm-mc") || !has("llvm-dlltool") {
+    if !tools() || !has("llvm-dlltool") {
         eprintln!("skipping: tools unavailable");
         return;
     }

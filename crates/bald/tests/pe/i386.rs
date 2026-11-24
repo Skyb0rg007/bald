@@ -3,7 +3,7 @@
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_lto::helper::native_helper;
-use bald_test_support_pe::pe::{P, has, pe_command, readobj, run};
+use bald_test_support_pe::pe::{P, assembler, has, pe_command, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -11,8 +11,8 @@ const TARGET: &str = "i686-pc-windows-msvc";
 const KERNEL32: &str = "/usr/i686-w64-mingw32/lib/libkernel32.a";
 
 fn tools() -> bool {
-    let ready = ["clang", "llvm-readobj", "llvm-mc", "llvm-pdbutil", "llvm-dlltool"].into_iter().all(has)
-        && Path::new(KERNEL32).exists();
+    let ready =
+        ["clang", "llvm-readobj", "llvm-pdbutil", "llvm-dlltool"].into_iter().all(has) && Path::new(KERNEL32).exists();
     if !ready {
         eprintln!("skipping: clang/LLVM tools or i686 mingw-w64 libraries missing");
     }
@@ -92,11 +92,7 @@ fn safeseh_tables_list_each_objects_handlers() {
          \x20 .long ___safe_se_handler_count\n",
     )
     .unwrap();
-    run(Command::new("llvm-mc")
-        .args(["-triple", TARGET, "-filetype=obj"])
-        .arg(t.path("seh.s"))
-        .arg("-o")
-        .arg(t.path("seh.obj")));
+    run(assembler(TARGET).arg(t.path("seh.s")).arg("-o").arg(t.path("seh.obj")));
     let ours = bald_link(&t, "seh.exe", &["/entry:entry"], &[&t.path("seh.obj")]);
     let theirs = t.path("lld.exe");
     run(reference_lld(Flavor::LldLink)
@@ -199,11 +195,7 @@ fn seh_handlers_run_and_safeseh_settings_match_lld_link() {
         .arg(t.path("k.def"))
         .arg("-l")
         .arg(t.path("k.lib")));
-    run(Command::new("llvm-mc")
-        .args(["-triple", TARGET, "-filetype=obj"])
-        .arg(t.path("fault.s"))
-        .arg("-o")
-        .arg(t.path("fault.obj")));
+    run(assembler(TARGET).arg(t.path("fault.s")).arg("-o").arg(t.path("fault.obj")));
     let shape = |image: &Path| {
         let config = readobj(&["--coff-load-config"], image);
         let count = config

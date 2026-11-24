@@ -5,8 +5,8 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_ok, assert_runs_42, bald, bald_as_lld_link, contains_bytes, file_has_u64, has, header_field, hex,
-    pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
+    P, assembler, assert_ok, assert_runs_42, bald, bald_as_lld_link, contains_bytes, file_has_u64, has, header_field,
+    hex, pe_has_section, pe_section_bytes, readobj, run, run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -382,7 +382,7 @@ fn debug_symtab_lists_linker_symbols_inputs_use() {
 /// /DEBUG value, even an undone one, is DWARF.
 #[test]
 fn long_section_names_only_for_discardable_sections() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: LLVM PE tools unavailable");
         return;
     }
@@ -396,10 +396,7 @@ fn long_section_names_only_for_discardable_sections() {
     )
     .unwrap();
     let object = t.path("long.obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&source));
+    run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
     for (index, options) in [
         &[][..],
         &["/debug:dwarf"][..],
@@ -2094,7 +2091,7 @@ fn assert_exits(image: &Path, code: i32) {
 /// ld, report only what a kept section refers to.
 #[test]
 fn undefined_symbols_no_kept_section_uses_are_errors_as_in_lld_link() {
-    if !tools() || !has("llvm-mc") {
+    if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
@@ -2107,10 +2104,7 @@ fn undefined_symbols_no_kept_section_uses_are_errors_as_in_lld_link() {
     )
     .unwrap();
     let object = t.path("u.obj");
-    run(Command::new("llvm-mc")
-        .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&source));
+    run(assembler("x86_64-pc-windows-msvc").arg("-o").arg(&object).arg(&source));
     let link = |mut command: Command, extra: &[&str]| {
         command
             .args(["/nodefaultlib", "/subsystem:console"])

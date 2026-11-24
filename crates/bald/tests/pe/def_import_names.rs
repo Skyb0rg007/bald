@@ -3,7 +3,9 @@
 //! lld-link 23 and GNU ld, and which DLL export a consumer then binds.
 
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, assert_ok, bald_as_lld_link, has, read_at_rva, readobj, run, stderr, tools};
+use bald_test_support_pe::pe::{
+    P, assembler, assert_ok, bald_as_lld_link, has, read_at_rva, readobj, run, stderr, tools,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,7 +39,7 @@ fn assemble(t: &P, arch: Arch, name: &str, source: &str) -> PathBuf {
     let path = t.path(&format!("{name}_{}.s", arch.tag));
     fs::write(&path, source).unwrap();
     let object = path.with_extension("obj");
-    run(Command::new("llvm-mc").args(["-triple", arch.triple, "-filetype=obj", "-o"]).arg(&object).arg(&path));
+    run(assembler(arch.triple).arg("-o").arg(&object).arg(&path));
     object
 }
 
@@ -265,7 +267,7 @@ fn lld_link_dll(
 }
 
 fn lld_tools() -> bool {
-    if !tools() || !has("llvm-mc") || !has("llvm-nm") {
+    if !tools() || !has("llvm-nm") {
         eprintln!("skipping: tools unavailable");
         return false;
     }
@@ -569,8 +571,8 @@ fn lld_link_renames_of_decorated_symbols_bind_their_exports() {
     }
 }
 
-/// GNU ld for `emulation`: the MinGW cross linker, or a native ld.bfd that
-/// has the PE emulation.
+/// GNU ld for `emulation`: the MinGW cross linker, or a native ld.bfd (or
+/// MSYS2's plain ld) that has the PE emulation.
 fn gnu_ld(arch: Arch) -> Option<Command> {
     let cross = match arch.tag {
         "x64" => "x86_64-w64-mingw32-ld",
@@ -579,12 +581,59 @@ fn gnu_ld(arch: Arch) -> Option<Command> {
     if has(cross) {
         return Some(Command::new(cross));
     }
-    let emulations = Command::new("ld.bfd").arg("-V").output().ok()?;
-    String::from_utf8_lossy(&emulations.stdout).lines().any(|line| line.trim() == arch.emulation).then(|| {
-        let mut ld = Command::new("ld.bfd");
-        ld.args(["-m", arch.emulation]);
-        ld
+    // A native ld.bfd, or MSYS2's unprefixed ld, with the PE emulation.
+    ["ld.bfd", "ld"].into_iter().find_map(|name| {
+        let emulations = Command::new(name).arg("-V").output().ok()?;
+        String::from_utf8_lossy(&emulations.stdout).lines().any(|line| line.trim() == arch.emulation).then(|| {
+            let mut ld = Command::new(name);
+            ld.args(["-m", arch.emulation]);
+            ld
+        })
     })
+}
+
+/// Whether this GNU ld numbers implicit ordinals by the listed name of a
+/// `name == other` export. binutils 2.43 started to (d544a1dc, 2024-01-19,
+/// "fix 32-bit mingw DLL symbol export bug"); 2.42 and older number by the
+/// source name. Bald follows current binutils.
+fn gnu_ld_orders_by_listed_name(arch: Arch) -> bool {
+    let Some(output) = gnu_ld(arch).and_then(|mut ld| ld.arg("--version").output().ok()) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let version = text.lines().next().and_then(|line| line.split_whitespace().last()).unwrap_or("");
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    let current = (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= (2, 43);
+    if !current {
+        eprintln!("GNU ld {version} predates listed-name ordinals; checking Bald alone");
+    }
+    current
+}
+
+/// GNU ld re-sorts exports by table name with `qsort` once --kill-at
+/// strips a name's `@` (pe-dll.c `pe_export_sort` compares the table name
+/// alone), so the order of exports that share a table name follows the
+/// host C library: glibc keeps their listed order, which Bald follows, and
+/// MSYS2's MSVCRT build does not. On Windows, those ties' ordinals are not
+/// compared.
+fn tied(table: &[String]) -> Vec<String> {
+    if !cfg!(windows) {
+        return table.to_vec();
+    }
+    let name = |row: &str| row.split('@').next().unwrap_or("").to_owned();
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    for row in table {
+        *counts.entry(name(row)).or_default() += 1;
+    }
+    let mut rows: Vec<String> = (table.iter())
+        .map(|row| {
+            let shared = counts[&name(row)] > 1;
+            let target = row.split_once(" -> ").map_or("", |(_, target)| target);
+            if shared && !name(row).is_empty() { format!("{}@? -> {target}", name(row)) } else { row.clone() }
+        })
+        .collect();
+    rows.sort();
+    rows
 }
 
 /// GNU ld's `name == other` names the export `other` in the table, beside
@@ -641,7 +690,10 @@ fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
             };
             let [(bald_dll, bald_lib), (ld_dll, ld_lib)] = [link(true), link(false)];
             let table = exports(&bald_dll, arch);
-            assert_eq!(table, exports(&ld_dll, arch), "{} {extra:?}", arch.tag);
+            let compare = gnu_ld_orders_by_listed_name(arch);
+            if compare {
+                assert_eq!(tied(&table), tied(&exports(&ld_dll, arch)), "{} {extra:?}", arch.tag);
+            }
             for (name, label) in [
                 ("bar", "bar"),
                 ("bar", "foo"),
@@ -657,7 +709,9 @@ fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
             // library. (Not `bar`, which GNU ld lists twice.)
             let user = consumer(&t, arch, &format!("gnu{index}_user"), &["baz", "quux", "corge"], &["var"]);
             let bound = bindings(&t, arch, &user, &bald_lib, &bald_dll);
-            assert_eq!(bound, bindings(&t, arch, &user, &ld_lib, &ld_dll), "{} {extra:?}", arch.tag);
+            if compare {
+                assert_eq!(bound, bindings(&t, arch, &user, &ld_lib, &ld_dll), "{} {extra:?}", arch.tag);
+            }
             assert_eq!(bound, ["@9 -> quux", "b7 -> baz", "corge -> corge", "vd -> var"], "{} {extra:?}", arch.tag);
         }
     }
@@ -694,7 +748,9 @@ fn gnu_style_implicit_ordinals_follow_listed_names() {
                 exports(&dll, arch)
             };
             let expected = ["aaa@1 -> baz", "bar@2 -> bar", "corge@3 -> corge", "zzz@4 -> foo"];
-            assert_eq!(link(false), expected, "{} {flags:?}: GNU ld", arch.tag);
+            if gnu_ld_orders_by_listed_name(arch) {
+                assert_eq!(link(false), expected, "{} {flags:?}: GNU ld", arch.tag);
+            }
             assert_eq!(link(true), expected, "{} {flags:?}: Bald", arch.tag);
         }
     }

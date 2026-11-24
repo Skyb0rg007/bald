@@ -832,13 +832,13 @@ fn gnu_calls_to_undefined_weak_functions_link() {
 /// value and SECTION holds 0.
 #[test]
 fn gnu_relocation_reach_follows_bfd() {
-    if !has("llvm-mc") {
-        eprintln!("skipping: llvm-mc unavailable");
-        return;
-    }
     let t = P::new();
+    // Bald run as MinGW's ld.lld: a symlink, or a copy where there are none.
+    let ld_lld = t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
     #[cfg(unix)]
-    std::os::unix::fs::symlink(bald_executable(), t.path("ld.lld")).unwrap();
+    std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(bald_executable(), &ld_lld).unwrap();
     let x64 = "x86_64-pc-windows-msvc";
     let x86 = "i686-pc-windows-msvc";
     let abs = |name: &str, triple: &str, symbol: &str, value: &str| {
@@ -863,7 +863,7 @@ fn gnu_relocation_reach_follows_bfd() {
     t.assemble("secrel32", x86, secrel32);
     let link = |program: &str, gnu: bool, inputs: &[&str]| {
         let i386 = inputs[0].ends_with("32") || inputs[0] == "disp";
-        let mut command = Command::new(if gnu { bald_executable() } else { t.path("ld.lld") });
+        let mut command = Command::new(if gnu { bald_executable() } else { ld_lld.clone() });
         command
             .current_dir(t.dir.path())
             .args(["--no-fork", "-m", if i386 { "i386pe" } else { "i386pep" }])
