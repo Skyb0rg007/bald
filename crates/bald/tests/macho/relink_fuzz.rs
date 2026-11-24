@@ -179,6 +179,9 @@ struct Image {
     /// Stub and GOT slots, by the import (or `LOCAL`) they serve.
     indirect: BTreeMap<u64, String>,
     chained: bool,
+    /// Where a function a patch moved now starts, by its name: its symbol
+    /// keeps the old address, which holds a jump there.
+    moved: BTreeMap<u64, String>,
 }
 
 fn hex(token: &str) -> Option<u64> {
@@ -232,7 +235,39 @@ impl Image {
             }
         }
         let chained = load_commands(&data).iter().any(|c| c.cmd == LC_DYLD_CHAINED_FIXUPS);
-        Ok(Image { path: path.to_owned(), chained, data, sections, symbols, indirect })
+        let mut image =
+            Image { path: path.to_owned(), chained, data, sections, symbols, indirect, moved: BTreeMap::new() };
+        image.moved = image.moved_bodies();
+        Ok(image)
+    }
+
+    /// Functions whose code is a single jump to an unnamed address in `__text`.
+    fn moved_bodies(&self) -> BTreeMap<u64, String> {
+        let mut moved = BTreeMap::new();
+        for text in self.sections.iter().filter(|s| s.name == "__text") {
+            let limit = text.address + text.size;
+            let starts: Vec<(&u64, &String)> = self.symbols.range(text.address..limit).collect();
+            for (index, &(&start, name)) in starts.iter().enumerate() {
+                let end = starts.get(index + 1).map_or(limit, |n| *n.0);
+                let mut words = self.words(text, start, end);
+                trim_fill(&mut words);
+                if let [jump] = words[..]
+                    && jump & 0xfc00_0000 == 0x1400_0000
+                {
+                    let body = self
+                        .through_jumps(start.wrapping_add_signed(sign_extend(u64::from(jump) & 0x3ff_ffff, 26) * 4));
+                    if text.address <= body && body < limit && !self.symbols.contains_key(&body) {
+                        moved.insert(body, name.clone());
+                    }
+                }
+            }
+        }
+        moved
+    }
+
+    fn words(&self, text: &MachoSection, start: u64, end: u64) -> Vec<u32> {
+        let bytes = self.bytes(text, start, (end - start) as usize);
+        bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()
     }
 
     /// Whether an indirect-table name is this image's own.
@@ -240,8 +275,11 @@ impl Image {
         name == "LOCAL" || self.symbols.values().any(|n| n == name)
     }
 
+    /// An empty section (an incremental image's unused reserve) shares its
+    /// address with the next one, which owns what is there.
     fn section_of(&self, address: u64) -> Option<&MachoSection> {
-        self.sections.iter().find(|s| s.address <= address && address < s.address + s.size.max(1))
+        (self.sections.iter().find(|s| s.address <= address && address < s.address + s.size))
+            .or_else(|| self.sections.iter().find(|s| s.size == 0 && s.address == address))
     }
 
     fn bytes(&self, section: &MachoSection, address: u64, len: usize) -> Vec<u8> {
@@ -269,7 +307,13 @@ impl Image {
             let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
             return format!("{:?}", String::from_utf8_lossy(&text[..end]));
         }
-        match self.symbols.range(section.address..=address).next_back() {
+        let symbol = self.symbols.range(section.address..=address).next_back();
+        let moved = self.moved.range(section.address..=address).next_back();
+        let nearest = match (symbol, moved) {
+            (Some(symbol), Some(moved)) => Some(if moved.0 > symbol.0 { moved } else { symbol }),
+            (symbol, moved) => symbol.or(moved),
+        };
+        match nearest {
             Some((start, name)) => format!("{name}+{:#x}", address - start),
             None => format!("{}+{:#x}", section.name, address - section.address),
         }
@@ -300,8 +344,17 @@ impl Image {
             let starts: Vec<(&u64, &String)> = self.symbols.range(text.address..text.address + text.size).collect();
             for (index, &(&start, name)) in starts.iter().enumerate() {
                 let end = starts.get(index + 1).map_or(text.address + text.size, |n| *n.0);
-                let bytes = self.bytes(text, start, (end - start) as usize);
-                let mut words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+                // A moved function's code is where its jump goes.
+                let (start, end) = match self.moved.iter().find(|(_, moved)| *moved == name) {
+                    Some((&body, _)) => {
+                        let next = self.symbols.range(body + 1..).next().map(|(&at, _)| at);
+                        let next_moved = self.moved.range(body + 1..).next().map(|(&at, _)| at);
+                        let limit = text.address + text.size;
+                        (body, next.into_iter().chain(next_moved).fold(limit, u64::min))
+                    }
+                    None => (start, end),
+                };
+                let mut words = self.words(text, start, end);
                 trim_fill(&mut words);
                 let mut state = Decoder::default();
                 let view = functions.entry((*name).clone()).or_default();
@@ -496,7 +549,8 @@ impl Image {
             // GOT and thread-pointer slots for local addresses are a layout
             // choice; the code view follows every load through them.
             .filter(|line| {
-                let bind = line.contains(" bind ") || line.split(' ').count() >= 6;
+                // `--bind` lines name no kind; `--dyld-info` rebases have as many fields.
+                let bind = line.contains(" bind ") || (line.split(' ').count() >= 6 && !line.contains(" rebase "));
                 !line.contains("__thread_ptrs") && (bind || !line.contains("__got"))
             })
             .collect();
