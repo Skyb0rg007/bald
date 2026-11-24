@@ -76,7 +76,9 @@ pub fn finish(
                 .ok_or("invalid custom name")?;
             // These sections contain code/file positions. Unknown custom
             // sections are opaque too: their absence of addresses is unproven.
+            // Room for a re-placing patch (`bald_wasm_room`) holds only zeros.
             if !matches!(name, b"name" | b"producers" | b"target_features" | b"build_id")
+                && name != bald_wasm_room::NAME.as_bytes()
                 && !(opts.emit_relocs || opts.relocatable())
                 && snapshot.customs.binary_search(&bald_input_fingerprint::probe_hash(name)).is_err()
             {
@@ -91,7 +93,11 @@ pub fn finish(
     let mut cursor = payload;
     let count = uleb(&image[..end], &mut cursor)?;
     let mut framed = Vec::new();
-    uint(&mut framed, count as u32);
+    // A padded count stays padded, as the full link wrote it.
+    match cursor - payload {
+        5 => framed.extend(bald_wasm_room::padded(count as u32)),
+        _ => uint(&mut framed, count as u32),
+    }
     let mut places = BTreeMap::new();
     let mut used = 0;
     for _ in 0..count {

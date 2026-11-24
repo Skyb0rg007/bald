@@ -1147,3 +1147,67 @@ fn a_crash_before_the_commit_marker_forces_a_full_link() {
     relink(&t, &[], "full");
     relink(&t, &[], "null");
 }
+
+/// An `--incremental` image keeps room for a re-placing patch after CODE,
+/// DATA and each debug section, in custom sections that hold zeros: the
+/// module runs as one without them, and patches leave it as a full link
+/// of their objects writes it.
+#[test]
+fn incremental_images_reserve_room_after_code_data_and_debug_sections() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental"]);
+    t.add("value.c", &VALUE_C.replace("VALUE", "8"), &["-O1", "-g"]);
+    t.add("main.c", MAIN_C, &["-O1", "-g"]);
+    relink(&t, &[], "full");
+    let image = std::fs::read(t.path("out.wasm")).unwrap();
+    let mut at = 8;
+    let mut order = Vec::new();
+    let uleb = |at: &mut usize| {
+        let (mut value, mut shift) = (0usize, 0);
+        loop {
+            let byte = image[*at];
+            *at += 1;
+            value |= usize::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return value;
+            }
+            shift += 7;
+        }
+    };
+    while at < image.len() {
+        let id = image[at];
+        at += 1;
+        let size = uleb(&mut at);
+        let end = at + size;
+        let label = match id {
+            0 => {
+                let len = uleb(&mut at);
+                let name = String::from_utf8(image[at..at + len].to_vec()).unwrap();
+                if name == "bald.room" {
+                    assert!(image[at + len..end].iter().all(|&byte| byte == 0), "room holds zeros");
+                }
+                name
+            }
+            id => id.to_string(),
+        };
+        order.push(label);
+        at = end;
+    }
+    let after = |label: &str| order.iter().position(|l| l == label).map(|i| order[i + 1].as_str());
+    assert_eq!(after("10"), Some("bald.room"), "{order:?}");
+    if order.iter().any(|l| l == "11") {
+        assert_eq!(after("11"), Some("bald.room"), "{order:?}");
+    }
+    assert_eq!(after(".debug_info"), Some("bald.room"), "{order:?}");
+    assert_eq!(order[order.iter().position(|l| l == "10").unwrap() - 1], "bald.room", "{order:?}");
+    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+    assert_eq!(run(&t.path("out.wasm")), run(&t.path("scratch/out.wasm")));
+    // A patch leaves the image a full link of its objects writes.
+    t.compile("value.c", &VALUE_C.replace("VALUE", "9"), &["-O1", "-g"]);
+    relink(&t, &[], "patch");
+    let patched = std::fs::read(t.path("out.wasm")).unwrap();
+    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+    assert_eq!(patched, std::fs::read(t.path("scratch/out.wasm")).unwrap());
+}

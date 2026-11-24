@@ -18208,6 +18208,7 @@ dependencies = [
  "bald-wasm-partial",
  "bald-wasm-reports",
  "bald-wasm-resolution",
+ "bald-wasm-room",
  "bald-wasm-select",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",
@@ -18464,6 +18465,7 @@ dependencies = [
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-parse",
+ "bald-wasm-room",
 ]
 
 [[package]]
@@ -18486,6 +18488,7 @@ dependencies = [
  "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-room",
  "bald-wasm-types",
  "bald-wasm-value-types",
 ]
@@ -18504,6 +18507,7 @@ dependencies = [
  "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-room",
  "memmap2",
 ]
 
@@ -18918,6 +18922,10 @@ dependencies = [
  "bald-wasm-definitions",
  "bald-wasm-object",
 ]
+
+[[package]]
+name = "bald-wasm-room"
+version = "1.0.0"
 
 [[package]]
 name = "bald-wasm-runtime"

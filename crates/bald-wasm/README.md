@@ -440,6 +440,13 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   writes. Unlike a full link, which replaces the output, a patch writes it
   in place, so an output that is a symlink or has other hard links relinks
   in full. A named cache also permits unpadded body reframing.
+  An `--incremental` image (not `-r`, PIC, `--emit-relocs` or `--Map`)
+  also carries custom sections named `bald.room`, holding zeros, before
+  CODE and after CODE, DATA and each `.debug_*` section, whose sizes are
+  padded to five bytes: room a re-placing patch grows into without moving
+  what follows. CODE and its room take a stepped span (a quarter more and
+  64 KiB, in quarter powers of two), so a resized body leaves the rest of
+  the image where a full link of the same objects puts it.
   `--incremental` pads each body with `nop`s before its `end` to its length
   plus half plus 24 bytes, rounded up a 1-1.5-2 ladder from 32, and a body
   may grow or shrink. A new canonical slot reframes CODE, retains unchanged

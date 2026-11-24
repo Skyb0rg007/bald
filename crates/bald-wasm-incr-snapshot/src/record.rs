@@ -304,7 +304,10 @@ impl Layout {
                     let len = usize::try_from(section.uleb()?).ok()?;
                     let name = image.get(section.at..section.at.checked_add(len)?)?;
                     section.skip(len)?;
-                    layout.customs.push((probe_hash(name), section.at as u64));
+                    // Room for a re-placing patch holds no input's bytes.
+                    if name != bald_wasm_room::NAME.as_bytes() {
+                        layout.customs.push((probe_hash(name), section.at as u64));
+                    }
                 }
                 10 => {
                     layout.code_base = section.at as u64;

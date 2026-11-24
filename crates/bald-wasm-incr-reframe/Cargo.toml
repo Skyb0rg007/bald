@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-room = { path = "../bald-wasm-room" }
 bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
 anyhow.workspace = true
 bald-wasm-binary = { path = "../bald-wasm-binary" }

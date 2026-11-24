@@ -108,8 +108,14 @@ pub fn rebuild(
     let mut layout = Layout { sections: Vec::new(), bodies, fields, code_base: 0 };
     // CODE remains at its old section position, so its payload base is known
     // before following relocation tables are rebuilt.
+    // An `--incremental` image pads CODE's size and has room after it
+    // (`bald_wasm_room`), which takes up what CODE grows or gives back.
+    let padded = input[code_index].payload - input[code_index].start == 6;
     let mut header = vec![10];
-    bald_wasm_binary::binary::uint(&mut header, code.len().try_into()?);
+    match padded {
+        true => header.extend(bald_wasm_room::padded(code.len().try_into()?)),
+        false => bald_wasm_binary::binary::uint(&mut header, code.len().try_into()?),
+    }
     layout.code_base = input[code_index].start as u64 + header.len() as u64;
     // Only CODE needs a placement for relocation-table offset translation.
     layout.sections.push(Section {
@@ -186,16 +192,37 @@ pub fn rebuild(
     }
     layout.sections.clear();
     let mut output = image[..8].to_vec();
+    let mut code_len = 0;
     for (index, s) in input.iter().enumerate() {
-        let payload = if s.id == 10 { code } else { tables.get(&index).map_or(s.bytes, Vec::as_slice) };
         let start = output.len();
-        section(&mut output, s.id, payload);
+        let room = padded && index == code_index + 1 && s.label.as_deref() == Some(bald_wasm_room::NAME);
+        let payload = if s.id == 10 {
+            output.extend_from_slice(&header);
+            output.extend_from_slice(code);
+            code_len = output.len() - start;
+            output.len() - code.len()
+        } else if room {
+            let zeros = bald_wasm_room::code_room(code_len);
+            output.push(0);
+            output.extend(bald_wasm_room::padded((1 + bald_wasm_room::NAME.len() + zeros).try_into()?));
+            output.push(bald_wasm_room::NAME.len() as u8);
+            output.extend(bald_wasm_room::NAME.as_bytes());
+            output.resize(output.len() + zeros, 0);
+            start + 6
+        } else if let Some(table) = tables.get(&index) {
+            section(&mut output, s.id, table);
+            output.len() - table.len()
+        } else {
+            // Unchanged, header and all.
+            output.extend_from_slice(&image[s.start..s.end]);
+            start + (s.payload - s.start)
+        };
         layout.sections.push(Section {
             old_start: s.start as u64,
             old_payload: s.payload as u64,
             old_end: s.end as u64,
             new_start: start as u64,
-            new_payload: (output.len() - payload.len()) as u64,
+            new_payload: payload as u64,
             new_end: output.len() as u64,
             code: s.id == 10,
         });

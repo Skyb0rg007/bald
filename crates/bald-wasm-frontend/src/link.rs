@@ -98,6 +98,14 @@ pub fn link(
     let result = crate::relink::note_side_inputs(&context, opts)
         .and_then(|()| link_impl(opts, diagnostics, &storage, &context, &mut timer, &mut files))
         .and_then(|mut linked| {
+            // Room for a re-placing patch (`bald_wasm_room`), recorded with
+            // the snapshot this output's layout is read into. A map was
+            // written of the image without it.
+            let roomy =
+                opts.incremental && !opts.relocatable() && !opts.emit_relocs && !opts.pic() && opts.map.is_none();
+            if let Some(reserved) = (roomy && linked.staged.is_none()).then(|| bald_wasm_room::reserve(&linked.bytes)) {
+                linked.bytes = reserved.unwrap_or(linked.bytes);
+            }
             let placed = linked.placed.take();
             let digests = bald_input_cache_state::output_digests(cache.commit().read());
             publish(linked, digests).map(|()| placed)

@@ -11,6 +11,7 @@ rust-version.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-wasm-room = { path = "../bald-wasm-room" }
 bald-execution = { path = "../bald-execution" }
 rayon.workspace = true
 bald-wasm-lto = { path = "../bald-wasm-lto" }
