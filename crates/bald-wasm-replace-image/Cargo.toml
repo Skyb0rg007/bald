@@ -11,6 +11,7 @@ bald-wasm-incr-fingerprint = { path = "../bald-wasm-incr-fingerprint" }
 bald-wasm-room = { path = "../bald-wasm-room" }
 bald-wasm-types = { path = "../bald-wasm-types" }
 hashbrown.workspace = true
+memchr.workspace = true
 
 [lints]
 workspace = true

@@ -18923,6 +18923,7 @@ dependencies = [
  "bald-wasm-room",
  "bald-wasm-types",
  "hashbrown 0.15.5",
+ "memchr",
 ]
 
 [[package]]

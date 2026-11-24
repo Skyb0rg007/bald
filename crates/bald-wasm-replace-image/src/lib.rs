@@ -2,6 +2,8 @@
 //! table entries and data are.
 pub mod append;
 pub mod edit;
+pub mod filler;
+pub mod strings;
 
 use bald_wasm_room::Section;
 use hashbrown::HashMap;

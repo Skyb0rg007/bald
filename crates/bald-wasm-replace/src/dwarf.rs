@@ -19,31 +19,6 @@ struct Debug {
     tail: Vec<u8>,
 }
 
-/// An abbreviation for a compile unit with no children and one attribute,
-/// DW_AT_lo_user as a DW_FORM_block4: a unit that holds nothing a debugger
-/// reads, as long as its block makes it.
-const FILLER_ABBREV: [u8; 9] = [1, 0x11, 0, 0x80, 0x40, 0x04, 0, 0, 0];
-
-/// A compile unit `len` bytes long, of DWARF `version`, holding nothing.
-fn filler(version: u16, address_size: u8, abbrev: u32, len: usize) -> Option<Vec<u8>> {
-    let header = if version >= 5 { 12 } else { 11 };
-    let block = len.checked_sub(header + 1 + 4)?;
-    let mut unit = Vec::with_capacity(len);
-    unit.extend(u32::try_from(len - 4).ok()?.to_le_bytes());
-    unit.extend(version.to_le_bytes());
-    if version >= 5 {
-        unit.extend([1, address_size]);
-        unit.extend(abbrev.to_le_bytes());
-    } else {
-        unit.extend(abbrev.to_le_bytes());
-        unit.push(address_size);
-    }
-    unit.push(1);
-    unit.extend(u32::try_from(block).ok()?.to_le_bytes());
-    unit.resize(len, 0);
-    Some(unit)
-}
-
 /// Blank the replaced inputs' `.debug_info` units and append the placed
 /// inputs' debug contributions. Returns each placed input's contributions.
 #[expect(clippy::too_many_arguments, reason = "the patch's parts, each its own")]
@@ -84,7 +59,7 @@ pub(crate) fn plan(
     // The filler units' abbreviation, once per patch.
     let abbrev = sections.get_mut(".debug_abbrev").ok_or("no .debug_abbrev")?;
     let filler_abbrev = u32::try_from(abbrev.end - abbrev.contents).map_err(|_| "a debug section is too large")?;
-    abbrev.tail.extend(FILLER_ABBREV);
+    abbrev.tail.extend(bald_wasm_replace_image::filler::ABBREV);
     if let Some(info) = sections.get(".debug_info") {
         for object in state.objects.iter().filter(|o| replaced.contains(o.name.as_str())) {
             for c in object.customs.iter().filter(|c| c.section == ".debug_info") {
@@ -93,11 +68,22 @@ pub(crate) fn plan(
                 let unit = bytes.get(at..at + len).filter(|_| at + len <= info.end).ok_or("a unit is out of range")?;
                 let version = u16::from_le_bytes([*unit.get(4).ok_or("a unit is cut short")?, unit[5]]);
                 let address_size = *unit.get(if version >= 5 { 7 } else { 10 }).ok_or("a unit is cut short")?;
-                let blank = filler(version, address_size, filler_abbrev, len).ok_or("a unit is too short to blank")?;
+                let blank = bald_wasm_replace_image::filler::unit(version, address_size, filler_abbrev, len)
+                    .ok_or("a unit is too short to blank")?;
                 writes.push((at as u64, blank));
             }
         }
     }
+    // Strings the replaced inputs used are referred to where they are.
+    const STR: &str = ".debug_str";
+    let mut ranges: Vec<(u64, u64)> = (state.objects.iter())
+        .filter(|o| replaced.contains(o.name.as_str()))
+        .flat_map(|o| o.customs.iter().filter(|c| c.section == STR).map(|c| (c.offset, c.len)))
+        .collect();
+    ranges.sort_unstable();
+    ranges.dedup();
+    let pool = sections.get(STR).map_or(&[][..], |s| &bytes[s.contents..s.end]);
+    let mut strings = bald_wasm_replace_image::strings::Strings::new(pool, ranges.iter().copied(), pool.len() as u64);
     let mut out = Vec::with_capacity(placings.len());
     for (oi, placing) in placings.iter().enumerate() {
         let object = &placing.object;
@@ -105,14 +91,14 @@ pub(crate) fn plan(
         // what this patch appended before it.
         let mut bases: HashMap<usize, u64> = HashMap::new();
         let mut records = Vec::new();
-        for custom in object.custom.iter().filter(|c| c.name.starts_with(".debug_")) {
+        for custom in object.custom.iter().filter(|c| c.name.starts_with(".debug_") && c.name != STR) {
             let section = sections.get_mut(custom.name.as_str()).ok_or("a debug section went")?;
             let base = (section.end - section.contents + section.tail.len()) as u64;
             bases.insert(custom.section, base);
             section.tail.resize(section.tail.len() + custom.chunk.bytes.len(), 0);
             records.push(Custom { section: custom.name.clone(), offset: base, len: custom.chunk.bytes.len() as u64 });
         }
-        for custom in object.custom.iter().filter(|c| c.name.starts_with(".debug_")) {
+        for custom in object.custom.iter().filter(|c| c.name.starts_with(".debug_") && c.name != STR) {
             let mut contents = custom.chunk.bytes.to_vec();
             let tombstone = bald_wasm_patch::tombstone(&custom.name);
             for r in object.relocs(&custom.chunk).iter() {
@@ -124,10 +110,17 @@ pub(crate) fn plan(
                             ci.and_then(|ci| placing.bodies.get(ci).copied().flatten()).filter(|_| !symbol.undefined());
                         body.and_then(offset).map_or(tombstone, |at| at.wrapping_add_signed(r.addend))
                     }
-                    9 => {
-                        let base = bases.get(&(symbol.index as usize)).copied();
-                        base.map_or(tombstone, |b| b.wrapping_add_signed(r.addend))
-                    }
+                    9 => match object.custom.iter().find(|c| c.section == symbol.index as usize && c.name == STR) {
+                        Some(pool) => {
+                            let at = usize::try_from(r.addend).map_err(|_| "a debug string is out of range")?;
+                            let tail = &mut sections.get_mut(STR).ok_or("no .debug_str")?.tail;
+                            strings.place(pool.chunk.bytes, at, tail).ok_or("a debug string does not end")?
+                        }
+                        None => {
+                            let base = bases.get(&(symbol.index as usize)).copied();
+                            base.map_or(tombstone, |b| b.wrapping_add_signed(r.addend))
+                        }
+                    },
                     _ => resolver.value(oi, placing, &r).unwrap_or(tombstone),
                 };
                 let field =
@@ -141,12 +134,21 @@ pub(crate) fn plan(
         }
         out.push(records);
     }
+    // Each placed input's strings are among the ones this patch drew on.
+    let (start, len) = strings.appended;
+    ranges.extend((len > 0).then_some((start, len)));
+    for (records, placing) in out.iter_mut().zip(placings) {
+        if placing.object.custom.iter().any(|c| c.name == STR) {
+            records.extend(ranges.iter().map(|&(offset, len)| Custom { section: STR.into(), offset, len }));
+        }
+    }
     let made: Vec<(String, Vec<u8>)> =
         fresh.into_iter().filter_map(|name| Some((name.clone(), sections.remove(&name)?.tail))).collect();
-    for section in sections.values_mut().filter(|s| !s.tail.is_empty()) {
-        let left = (section.room.1 - section.room.0)
+    for (name, section) in sections.iter_mut().filter(|(_, s)| !s.tail.is_empty()) {
+        let room = section.room.1 - section.room.0;
+        let left = room
             .checked_sub(section.tail.len() + bald_wasm_room::FRAMING)
-            .ok_or("a debug section's room is used up")?;
+            .ok_or_else(|| format!("{name}'s room is used up ({} bytes more, {room} free)", section.tail.len()))?;
         let size = u32::try_from(section.end - section.start - 6 + section.tail.len()).map_err(|_| "too large")?;
         writes.push((section.start as u64 + 1, bald_wasm_room::padded(size).to_vec()));
         let mut tail = std::mem::take(&mut section.tail);
