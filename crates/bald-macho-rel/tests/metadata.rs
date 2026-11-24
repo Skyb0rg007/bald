@@ -2,6 +2,21 @@ use bald_macho_input::parse_bytes;
 use bald_macho_rel::build_reusing;
 use std::{fs, process::Command};
 
+/// ld64.lld: named with the host's suffix, since a name with an extension
+/// of its own (`.lld`) gets no `.exe` on Windows.
+fn ld64() -> Command {
+    Command::new(format!("ld64.lld{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// dsymutil, which the Windows LLVM installer does not ship.
+fn has_dsymutil() -> bool {
+    let found = Command::new("dsymutil").arg("--version").output().is_ok();
+    if !found {
+        eprintln!("skipping: dsymutil unavailable");
+    }
+    found
+}
+
 fn compile(dir: &std::path::Path, name: &str, source: &str, assembly: bool, dwarf: u8) -> Vec<u8> {
     let input = dir.join(format!("{name}.{}", if assembly { "s" } else { "c" }));
     let output = dir.join(format!("{name}.o"));
@@ -18,6 +33,9 @@ fn compile(dir: &std::path::Path, name: &str, source: &str, assembly: bool, dwar
     fs::read(output).unwrap()
 }
 fn check(dwarf: u8, mixed: bool) {
+    if !has_dsymutil() {
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("bald-partial-metadata-{}-{dwarf}-{mixed}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let a = compile(
@@ -105,7 +123,7 @@ fn check(dwarf: u8, mixed: bool) {
     let bytes = build_reusing(&mut again, (1, 0x000d0000, 0x000d0000), false, false, false, (false, 15), None).unwrap();
     fs::write(&partial, &bytes).unwrap();
     let library = dir.join("debug.dylib");
-    let linked = Command::new("ld64.lld")
+    let linked = ld64()
         .args([
             "-arch",
             "x86_64",
@@ -144,6 +162,9 @@ fn dwarf5_partial_output_is_self_contained_and_preserves_coalescing() {
 
 #[test]
 fn hidden_inline_static_has_one_storage_and_debug_location_after_repeated_partial_links() {
+    if !has_dsymutil() {
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("bald-hidden-static-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let mut inputs = Vec::new();
@@ -194,7 +215,7 @@ fn hidden_inline_static_has_one_storage_and_debug_location_after_repeated_partia
         fs::remove_file(dir.join(name)).unwrap();
     }
     let library = dir.join("counter.dylib");
-    let linked = Command::new("ld64.lld")
+    let linked = ld64()
         .args([
             "-arch",
             "arm64",

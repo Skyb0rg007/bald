@@ -14,6 +14,12 @@ fn check(args: &[&str], expected: &[&str]) {
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), format!("{expected:?}"), "{args:?}");
 }
 
+/// A path as a response file names it: forward slashes, which Windows
+/// accepts and POSIX quoting does not take as escapes.
+fn named(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
 fn main() {
     if std::env::var_os("BALD_RESPONSE_NUL_CHILD").is_some() {
         let arguments = Arguments::load().unwrap();
@@ -29,7 +35,7 @@ fn main() {
     std::fs::create_dir_all(&dir).unwrap();
     let inner = dir.join("inner.rsp");
     let outer = dir.join("outer.rsp");
-    std::fs::write(&outer, format!("@{}", inner.display())).unwrap();
+    std::fs::write(&outer, format!("@{}", named(&inner))).unwrap();
     for (payload, gnu, posix, windows) in [
         ("entry\0extra", vec!["entry"], vec!["entry"], vec!["entry", "extra"]),
         ("entry\0 extra", vec!["entry"], vec!["entry", "extra"], vec!["entry", "extra"]),
@@ -71,7 +77,14 @@ fn main() {
                 args.extend(["--rpath", &primary]);
             }
             args.push(&response);
-            let decoded = if in_response { format!("{trigger}loaderlib") } else { "secondarylib".to_owned() };
+            // GNU quoting drops a lone backslash; Windows quoting, the host
+            // default there, keeps it.
+            let decoded = match (in_response, cfg!(windows)) {
+                (true, false) => format!("{trigger}loaderlib"),
+                (false, false) => "secondarylib".to_owned(),
+                (true, true) => primary.clone(),
+                (false, true) => "secondary\\lib".to_owned(),
+            };
             let mut expected = vec![];
             if !in_response {
                 expected.extend(["--rpath", &primary]);
@@ -80,50 +93,55 @@ fn main() {
             check(&args, &expected);
         }
     }
-    for payload in [b"entry\0\xff".as_slice(), b"entry\0 \xff", b"\"entry\0\xff\" extra"] {
-        std::fs::write(&inner, payload).unwrap();
-        for path in [&inner, &outer] {
-            check(&[&format!("@{}", path.display())], &["entry"]);
+    // Non-UTF-8 bytes: Unix hosts carry them as native arguments; Windows
+    // arguments are UTF-16, so bald-response-bytes rejects them there.
+    if cfg!(unix) {
+        for payload in [b"entry\0\xff".as_slice(), b"entry\0 \xff", b"\"entry\0\xff\" extra"] {
+            std::fs::write(&inner, payload).unwrap();
+            for path in [&inner, &outer] {
+                check(&[&format!("@{}", path.display())], &["entry"]);
+            }
+        }
+        // Native tokens now share process argv's typed transport, including when
+        // a response file selected the quoting. Bytes after GNU's NUL remain ignored.
+        for (payload, flags, expected) in [
+            (
+                b"entry\xff\0".as_slice(),
+                vec![],
+                vec!["--bald-internal-native-argv-v1", "--bald-internal-native-file=656e747279ff"],
+            ),
+            (
+                b"/out:bad entry\0\xff".as_slice(),
+                vec![],
+                vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
+            ),
+            (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"], vec!["--bald-internal-native-argv-v1", "entry"]),
+            (
+                b"entry\0\xff".as_slice(),
+                vec!["/out:bad"],
+                vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
+            ),
+        ] {
+            std::fs::write(&inner, payload).unwrap();
+            let response = format!("@{}", inner.display());
+            let mut arguments = flags;
+            arguments.push(&response);
+            check(&arguments, &expected);
         }
     }
-    // Native tokens now share process argv's typed transport, including when
-    // a response file selected the quoting. Bytes after GNU's NUL remain ignored.
-    for (payload, flags, expected) in [
-        (
-            b"entry\xff\0".as_slice(),
-            vec![],
-            vec!["--bald-internal-native-argv-v1", "--bald-internal-native-file=656e747279ff"],
-        ),
-        (
-            b"/out:bad entry\0\xff".as_slice(),
-            vec![],
-            vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
-        ),
-        (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"], vec!["--bald-internal-native-argv-v1", "entry"]),
-        (
-            b"entry\0\xff".as_slice(),
-            vec!["/out:bad"],
-            vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
-        ),
-    ] {
-        std::fs::write(&inner, payload).unwrap();
-        let response = format!("@{}", inner.display());
-        let mut arguments = flags;
-        arguments.push(&response);
-        check(&arguments, &expected);
-    }
+
     // Migrated from the private unit helper to the complete process loader.
     let leaf = dir.join("depth-0.rsp");
     std::fs::write(&leaf, "-rpath @loader_path/no-such-bald-response-depth-test").unwrap();
     let mut previous = leaf.clone();
     for depth in 1..64 {
         let next = dir.join(format!("depth-{depth}.rsp"));
-        std::fs::write(&next, format!("@{}", previous.display())).unwrap();
+        std::fs::write(&next, format!("@{}", named(&previous))).unwrap();
         previous = next;
     }
     let top = format!("@{}", previous.display());
     check(&[&top], &["-rpath", "@loader_path/no-such-bald-response-depth-test"]);
-    std::fs::write(&leaf, format!("@{}", inner.display())).unwrap();
+    std::fs::write(&leaf, format!("@{}", named(&inner))).unwrap();
     let failure =
         Command::new(std::env::current_exe().unwrap()).arg(&top).env("BALD_RESPONSE_NUL_CHILD", "1").output().unwrap();
     assert!(!failure.status.success());

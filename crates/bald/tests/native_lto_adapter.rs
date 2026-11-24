@@ -816,7 +816,9 @@ fn pe_lto_places_split_dwarf_in_the_requested_directory() {
             let skeleton = success(Command::new(bin.join("llvm-dwarfdump")).arg("--debug-info").arg(&image));
             let skeleton = String::from_utf8_lossy(&skeleton.stdout);
             assert!(skeleton.contains("DW_AT_dwo_name"), "{skeleton}");
-            assert!(skeleton.contains(&directory.to_string_lossy().to_string()), "{skeleton}");
+            // llvm-dwarfdump escapes a string's backslashes (Windows paths).
+            let escaped = directory.to_string_lossy().replace('\\', "\\\\");
+            assert!(skeleton.contains(&escaped), "{skeleton}");
             if !reference {
                 for file in &files {
                     std::fs::remove_file(file).unwrap();

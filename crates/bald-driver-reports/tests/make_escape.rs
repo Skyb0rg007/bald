@@ -16,7 +16,10 @@ fn make_escape_matches_how_make_reads_names() {
     assert_eq!(make_escape(r"tail\"), r"tail\");
 }
 
+/// Unix only: Windows file names cannot hold most of these (`:`, a tab, a
+/// trailing `\`), and the round trip needs real files of each name.
 #[test]
+#[cfg(unix)]
 fn dependency_paths_roundtrip_through_gnu_make() {
     use bald_driver_reports::write_dependency_file;
     use bald_output_io::OutputTransaction;

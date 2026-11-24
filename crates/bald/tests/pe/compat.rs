@@ -364,6 +364,9 @@ int mainCRTStartup(void) {
     run(Command::new(bald_executable())
         .args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE", "/DELAYLOAD:PAYLOAD.DLL", "/OPT:REF,ICF"])
         .arg(format!("/OUT:{}", output.display()))
+        // /PDB alone writes no PDB, as in lld-link; cdb needs it to resolve
+        // `delay!` below.
+        .arg("/DEBUG")
         .arg(format!("/PDB:{}", t.path("delay.pdb").display()))
         .arg(entry)
         .arg(t.path("payload.lib"))
@@ -384,13 +387,17 @@ int mainCRTStartup(void) {
         let cdb =
             PathBuf::from(std::env::var_os("ProgramFiles(x86)").unwrap()).join("Windows Kits/10/Debuggers/x64/cdb.exe");
         if cdb.exists() {
-            let stack = run(Command::new(cdb)
+            // `q` ends the debuggee, so cdb exits with -1: read its output.
+            let debugged = Command::new(cdb)
                 .arg("-y")
                 .arg(t.dir.path())
                 .arg("-c")
                 .arg("bp delay!__delayLoadHelper2;g;k;q")
                 .arg(&output)
-                .current_dir(t.dir.path()));
+                .current_dir(t.dir.path())
+                .output()
+                .unwrap();
+            let stack = String::from_utf8_lossy(&debugged.stdout);
             assert!(stack.contains("Breakpoint 0 hit"), "{stack}");
             assert!(stack.contains("delay!mainCRTStartup"), "{stack}");
         }
