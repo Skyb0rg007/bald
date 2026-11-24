@@ -1243,6 +1243,17 @@ fn moved_codegen_units_re_place() {
         vec![("b3.rcgu.c", helper(7)), ("c3.rcgu.c", value(3, ""))],
         // And back.
         vec![("a4.rcgu.c", format!("{}{}", helper(1), value(4, "")))],
+        // A function of a new type, called through the table.
+        vec![(
+            "a5.rcgu.c",
+            format!(
+                "{}{}",
+                helper(1),
+                value(5, "typedef double (*half_fn)(double);\n__attribute__((noinline)) double half(double d) { return d / 2; }\n\
+                 volatile half_fn pick = half;\nint halved(int x) { return (int)pick((double)x); }\n")
+                    .replace("helper(x) + 5", "helper(x) + halved(10)")
+            ),
+        )],
     ];
     for edit in edits {
         units(&mut t, &edit);

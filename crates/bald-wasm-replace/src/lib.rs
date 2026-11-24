@@ -14,9 +14,9 @@
 mod dwarf;
 
 use bald_wasm_object::object::{Object, Reloc};
+use bald_wasm_replace_image::Image;
 use bald_wasm_replace_state::State;
 use hashbrown::{HashMap, HashSet};
-use bald_wasm_replace_image::Image;
 
 /// What the patch writes: (file offset, bytes), and the output's new size.
 pub struct Plan {
@@ -52,9 +52,15 @@ fn padded(bytes: &[u8], span: usize) -> Option<Vec<u8>> {
 /// Where the inputs a patch replaces had their functions and data, and the
 /// names the whole link defines.
 struct Old<'s> {
-    /// Global functions by name, with the object that defined them.
+    /// Global functions by name: the first live definition, for references.
+    /// Definitions of one name are one item (rustc's generics in a unit and
+    /// an upstream rlib alike), so any is the one a call means.
     functions: HashMap<&'s str, Option<(u32, usize)>>,
     data: HashMap<&'s str, Option<(u64, usize)>>,
+    /// The replaced inputs' own global definitions, which their successors'
+    /// take the places of.
+    owned: HashMap<&'s str, u32>,
+    owned_data: HashMap<&'s str, u64>,
     /// Local functions of the replaced inputs, by name.
     locals: HashMap<&'s str, Option<u32>>,
     /// Read-only constants of the replaced inputs, by their bytes.
@@ -71,6 +77,8 @@ impl<'s> Old<'s> {
         let mut old = Old {
             functions: HashMap::new(),
             data: HashMap::new(),
+            owned: HashMap::new(),
+            owned_data: HashMap::new(),
             locals: HashMap::new(),
             constants: HashMap::new(),
             replaced: HashSet::new(),
@@ -82,14 +90,20 @@ impl<'s> Old<'s> {
             }
             for f in &object.functions {
                 if !f.local {
-                    unique(&mut old.functions, f.name.as_str(), (f.body, o));
+                    old.functions.entry(f.name.as_str()).or_insert(Some((f.body, o)));
+                    if replacing {
+                        old.owned.entry(f.name.as_str()).or_insert(f.body);
+                    }
                 } else if replacing {
                     unique(&mut old.locals, f.name.as_str(), f.body);
                 }
             }
             for d in &object.data {
                 if !d.local {
-                    unique(&mut old.data, d.name.as_str(), (d.address, o));
+                    old.data.entry(d.name.as_str()).or_insert(Some((d.address, o)));
+                    if replacing {
+                        old.owned_data.entry(d.name.as_str()).or_insert(d.address);
+                    }
                 } else if replacing && d.read_only {
                     let len = usize::try_from(d.size).unwrap_or(usize::MAX);
                     if let Some(bytes) = image.data(d.address, len).filter(|_| len > 0) {
@@ -120,6 +134,52 @@ struct Resolver<'i, 'a> {
     /// the old definitions, which are theirs if anyone's.
     functions: HashMap<String, u32>,
     data: HashMap<String, u64>,
+    /// Types and table entries the patch adds, in order.
+    new_types: Vec<Vec<u8>>,
+    new_table: Vec<u32>,
+}
+
+impl Resolver<'_, '_> {
+    /// The output type of `object`'s type `ty`: one the image has, or a new
+    /// one after them.
+    fn type_index(&mut self, object: &Object<'_>, ty: u32) -> Result<u32, String> {
+        let types = &self.image.types;
+        if let Some(t) = (0..types.len() as u32).find(|&t| object.type_info.equivalent(ty, types, t)) {
+            return Ok(t);
+        }
+        let shape = object.type_info.plain(ty).ok_or("a function needs a new type of a kind not re-placed")?;
+        let at = match self.new_types.iter().position(|s| s.as_slice() == shape) {
+            Some(at) => at,
+            None => {
+                self.new_types.push(shape.to_vec());
+                self.new_types.len() - 1
+            }
+        };
+        Ok((self.image.types.len() + at) as u32)
+    }
+
+    /// Function `index`'s table slot: the one it has, or a new one after the
+    /// element segment's.
+    fn table_slot(&mut self, index: u32) -> Result<u32, String> {
+        if let Some(&slot) = self.image.table.get(&index) {
+            return Ok(slot);
+        }
+        // A module with no table gets one, its index 0 null as wasm-ld leaves it.
+        let (base, count) = match (self.image.elements, self.image.limits) {
+            (Some(elements), _) => elements,
+            (None, None) => (1, 0),
+            (None, Some((_, min, _))) if min <= 1 => (1, 0),
+            (None, Some(_)) => return Err("the table has no one element segment to grow".into()),
+        };
+        let at = match self.new_table.iter().position(|&f| f == index) {
+            Some(at) => at,
+            None => {
+                self.new_table.push(index);
+                self.new_table.len() - 1
+            }
+        };
+        Ok(base + count + at as u32)
+    }
 }
 
 impl Resolver<'_, '_> {
@@ -170,11 +230,7 @@ impl Resolver<'_, '_> {
             0 => Ok(u64::from(function(symbol()?)?)),
             1 | 2 => {
                 let index = function(symbol()?)?;
-                self.image
-                    .table
-                    .get(&index)
-                    .map(|&t| u64::from(t))
-                    .ok_or_else(|| "a function needs a new table slot".into())
+                Ok(u64::from(self.table_slot(index)?))
             }
             3..=5 => Ok(address(symbol()?)?.wrapping_add_signed(r.addend) & 0xffff_ffff),
             6 => {
@@ -182,9 +238,7 @@ impl Resolver<'_, '_> {
                 if let Some(&t) = self.types.get(&key) {
                     return Ok(u64::from(t));
                 }
-                let found = (0..self.image.types.len() as u32)
-                    .find(|&t| object.type_info.equivalent(r.index, &self.image.types, t))
-                    .ok_or("a function needs a new type")?;
+                let found = self.type_index(object, r.index)?;
                 self.types.insert(key, found);
                 Ok(u64::from(found))
             }

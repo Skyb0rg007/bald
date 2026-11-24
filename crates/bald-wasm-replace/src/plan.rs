@@ -1,22 +1,11 @@
 //! Plan a re-placing patch: where every function and datum of the inputs
 //! it replaces goes, and the bytes to write.
-use bald_wasm_replace_image::{Image, uleb};
 use crate::{Old, Placing, Plan, Resolver, decode, padded};
 use bald_wasm_object::object::Object;
+use bald_wasm_replace_image::edit::leb;
+use bald_wasm_replace_image::{Image, uleb};
 use bald_wasm_replace_state::State;
 use hashbrown::HashSet;
-
-fn leb(out: &mut Vec<u8>, mut value: u64) {
-    loop {
-        let byte = (value & 0x7f) as u8;
-        value >>= 7;
-        if value == 0 {
-            out.push(byte);
-            return;
-        }
-        out.push(byte | 0x80);
-    }
-}
 
 fn leb_len(value: u64) -> usize {
     let mut out = Vec::new();
@@ -85,24 +74,18 @@ pub fn plan(
             match s.kind {
                 0 => {
                     let Some(ci) = (s.index as usize).checked_sub(object.imports.len()) else { continue };
-                    let slot = if s.local() {
-                        old.locals.get(s.name).copied().flatten()
-                    } else {
-                        match old.functions.get(s.name) {
-                            Some(Some((body, owner))) if old.replaced.contains(owner) => Some(*body),
-                            Some(_) => return Err(format!("{} is defined twice", s.name)),
-                            None => None,
-                        }
+                    // A name an unchanged input defines too is the same item:
+                    // this copy goes last, references keep the one they have.
+                    let slot = match s.local() {
+                        true => old.locals.get(s.name).copied().flatten(),
+                        false => old.owned.get(s.name).copied(),
                     };
                     if let Some(slot) = slot.filter(|&slot| taken.insert(slot)) {
                         placing.bodies[ci] = Some(slot);
                     }
                 }
                 1 if !s.local() => {
-                    if let Some(Some((address, owner))) = old.data.get(s.name) {
-                        if !old.replaced.contains(owner) {
-                            return Err(format!("{} is defined twice", s.name));
-                        }
+                    if let Some(&address) = old.owned_data.get(s.name) {
                         placing.segments[s.index as usize] = Some(address - s.offset);
                     }
                 }
@@ -111,6 +94,8 @@ pub fn plan(
         }
     }
     let mut resolver = Resolver {
+        new_types: Vec::new(),
+        new_table: Vec::new(),
         image: &image,
         old: &old,
         types: Default::default(),
@@ -246,10 +231,7 @@ pub fn plan(
                 }
             }
             let new = relocated(&mut resolver, oi, placing, ci)?;
-            let ty = placing.object.functions[ci];
-            let ty = (0..image.types.len() as u32)
-                .find(|&t| placing.object.type_info.equivalent(ty, &image.types, t))
-                .ok_or("a function needs a new type")?;
+            let ty = resolver.type_index(&placing.object, placing.object.functions[ci])?;
             if fresh {
                 new_bodies.push((body, new, ty));
                 continue;
@@ -283,7 +265,7 @@ pub fn plan(
         }
         segments.push((at, contents));
     }
-    append_data(&image, bytes, &segments, &mut writes)?;
+    bald_wasm_replace_image::edit::append_data(&image, bytes, &segments, &mut writes)?;
     let mut placed_at = hashbrown::HashMap::new();
     let size = append(&image, bytes, &new_bodies, &placings, &appended, &mut writes, &mut placed_at)?;
     // Each body's code offset, an outgrown one's where it went.
@@ -293,61 +275,36 @@ pub fn plan(
         let at = placed_at.get(&body).copied().or_else(|| image.bodies.get(body as usize).map(|b| b.0))?;
         Some((at - code_payload) as u64)
     };
-    let customs = crate::dwarf::plan(&image, bytes, state, replaced, &placings, &mut resolver, &offset, &mut writes)?;
+    let (customs, made) =
+        crate::dwarf::plan(&image, bytes, state, replaced, &placings, &mut resolver, &offset, &mut writes)?;
+    // New debug sections go last, each with room after it.
+    let mut size = size;
+    for (name, contents) in made {
+        let mut section = vec![0];
+        let payload = 1 + name.len() + contents.len();
+        section.extend(bald_wasm_room::padded(u32::try_from(payload).map_err(|_| "a debug section is too large")?));
+        leb(&mut section, name.len() as u64);
+        section.extend(name.as_bytes());
+        section.extend(contents.iter());
+        let room = contents.len() / 2 + (64 << 10);
+        section.push(0);
+        section.extend(bald_wasm_room::padded((1 + bald_wasm_room::NAME.len() + room) as u32));
+        section.push(bald_wasm_room::NAME.len() as u8);
+        section.extend(bald_wasm_room::NAME.as_bytes());
+        section.resize(section.len() + room, 0);
+        writes.push((size, section.clone()));
+        size += section.len() as u64;
+    }
+    let functions: Vec<u32> = new_bodies.iter().map(|(_, _, ty)| *ty).collect();
+    bald_wasm_replace_image::edit::prefix(
+        &image,
+        bytes,
+        (&resolver.new_types, &functions, &resolver.new_table),
+        &mut writes,
+    )?;
     let mut state = updated(state, replaced, &placings, inputs, customs);
     state.memory.0 = free;
     Ok(Plan { writes, size, state })
-}
-
-/// Append data `segments` (address, bytes) to DATA, in the room after it.
-fn append_data(
-    image: &Image<'_>,
-    bytes: &[u8],
-    segments: &[(u64, Vec<u8>)],
-    writes: &mut Vec<(u64, Vec<u8>)>,
-) -> Result<(), String> {
-    if segments.is_empty() {
-        return Ok(());
-    }
-    let index = image.sections.iter().position(|s| s.id == 11).ok_or("no DATA")?;
-    let data = image.sections[index];
-    if !image.is_room(index + 1) || data.payload - data.start != 6 || image.section(12).is_some() {
-        return Err("DATA has no room after it".into());
-    }
-    let room = image.sections[index + 1];
-    let mut at = data.payload;
-    let count = uleb(bytes, &mut at).ok_or("DATA is unreadable")?;
-    if at - data.payload != 5 {
-        return Err("DATA's count is not padded".into());
-    }
-    let mut tail = Vec::new();
-    for (address, contents) in segments {
-        tail.extend([0, 0x41]);
-        let mut value = *address as i64;
-        loop {
-            let byte = (value & 0x7f) as u8;
-            value >>= 7;
-            let done = (value == 0 && byte & 0x40 == 0) || (value == -1 && byte & 0x40 != 0);
-            tail.push(if done { byte } else { byte | 0x80 });
-            if done {
-                break;
-            }
-        }
-        tail.push(0x0b);
-        leb(&mut tail, contents.len() as u64);
-        tail.extend(contents);
-    }
-    let left =
-        (room.end - room.start).checked_sub(tail.len() + bald_wasm_room::FRAMING).ok_or("DATA's room is used up")?;
-    writes.push((data.payload as u64, bald_wasm_room::padded((count + segments.len() as u64) as u32).to_vec()));
-    writes
-        .push((data.start as u64 + 1, bald_wasm_room::padded((data.end - data.payload + tail.len()) as u32).to_vec()));
-    tail.push(0);
-    tail.extend(bald_wasm_room::padded((1 + bald_wasm_room::NAME.len() + left) as u32));
-    tail.push(bald_wasm_room::NAME.len() as u8);
-    tail.extend(bald_wasm_room::NAME.as_bytes());
-    writes.push((data.end as u64, tail));
-    Ok(())
 }
 
 /// Append `bodies` to CODE and the function and name sections, in the
@@ -397,33 +354,6 @@ fn append(
     room_bytes.push(bald_wasm_room::NAME.len() as u8);
     room_bytes.extend(bald_wasm_room::NAME.as_bytes());
     writes.push((code.end as u64, room_bytes));
-    // The function section and the prefix after it, in the room before CODE.
-    let functions = image.section(3).ok_or("no function section")?;
-    if !image.is_room(code_index - 1) {
-        return Err("the sections before CODE have no room".into());
-    }
-    let prefix_room = image.sections[code_index - 1];
-    let mut section = Vec::new();
-    leb(&mut section, count);
-    for &ty in &image.function_types {
-        leb(&mut section, u64::from(ty));
-    }
-    for (_, _, ty) in bodies {
-        leb(&mut section, u64::from(*ty));
-    }
-    let mut prefix = vec![3];
-    leb(&mut prefix, section.len() as u64);
-    prefix.extend(section);
-    prefix.extend_from_slice(&bytes[functions.end..prefix_room.start]);
-    let left = (prefix_room.end - functions.start)
-        .checked_sub(prefix.len() + bald_wasm_room::FRAMING)
-        .ok_or("the room before CODE is used up")?;
-    prefix.push(0);
-    prefix.extend(bald_wasm_room::padded((1 + bald_wasm_room::NAME.len() + left) as u32));
-    prefix.push(bald_wasm_room::NAME.len() as u8);
-    prefix.extend(bald_wasm_room::NAME.as_bytes());
-    prefix.resize(prefix_room.end - functions.start, 0);
-    writes.push((functions.start as u64, prefix));
     // Their names, at the end of the function names, and what follows.
     let names = (image.sections.iter().copied())
         .find(|&s| s.id == 0 && bald_wasm_room::custom_name(bytes, s).is_some_and(|(n, _)| n == b"name"))

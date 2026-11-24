@@ -1,10 +1,14 @@
 //! Debug information for a re-placing patch: the replaced inputs' compile
 //! units give way to the placed inputs', appended in each debug section's
 //! room and relocated against where their functions and data now are.
-use bald_wasm_replace_image::Image;
 use crate::{Placing, Resolver};
+use bald_wasm_replace_image::Image;
 use bald_wasm_replace_state::{Custom, State};
 use hashbrown::{HashMap, HashSet};
+
+/// Each placed input's debug contributions, and the debug sections the
+/// image lacked, made: (name, contents).
+pub(crate) type Debugged = (Vec<Vec<Custom>>, Vec<(String, Vec<u8>)>);
 
 /// A debug section: where its contents start and end, and the room after it.
 struct Debug {
@@ -52,18 +56,30 @@ pub(crate) fn plan(
     resolver: &mut Resolver<'_, '_>,
     offset: &dyn Fn(u32) -> Option<u64>,
     writes: &mut Vec<(u64, Vec<u8>)>,
-) -> Result<Vec<Vec<Custom>>, String> {
-    let mut sections: HashMap<&str, Debug> = HashMap::new();
+) -> Result<Debugged, String> {
+    let mut sections: HashMap<String, Debug> = HashMap::new();
     for (i, &s) in image.sections.iter().enumerate() {
         let Some((name, contents)) = bald_wasm_room::custom_name(bytes, s).filter(|_| s.id == 0) else { continue };
         let Some(name) = std::str::from_utf8(name).ok().filter(|n| n.starts_with(".debug_")) else { continue };
         let room = image.is_room(i + 1).then(|| image.sections[i + 1]).map(|r| (r.start, r.end));
         let room = room.filter(|_| s.payload - s.start == 6).ok_or_else(|| format!("{name} has no room after it"))?;
-        sections.insert(name, Debug { start: s.start, contents, end: s.end, room, tail: Vec::new() });
+        sections.insert(name.to_owned(), Debug { start: s.start, contents, end: s.end, room, tail: Vec::new() });
     }
     let wants_debug = placings.iter().any(|p| p.object.custom.iter().any(|c| c.name.starts_with(".debug_")));
     if sections.is_empty() && !wants_debug {
-        return Ok(vec![Vec::new(); placings.len()]);
+        return Ok((vec![Vec::new(); placings.len()], Vec::new()));
+    }
+    // Debug sections the image lacks are made at its end.
+    let mut fresh: Vec<String> = Vec::new();
+    for placing in placings {
+        for custom in placing.object.custom.iter().filter(|c| c.name.starts_with(".debug_")) {
+            if !sections.contains_key(custom.name.as_str()) && !fresh.contains(&custom.name) {
+                fresh.push(custom.name.clone());
+            }
+        }
+    }
+    for name in &fresh {
+        sections.insert(name.clone(), Debug { start: 0, contents: 0, end: 0, room: (0, 0), tail: Vec::new() });
     }
     // The filler units' abbreviation, once per patch.
     let abbrev = sections.get_mut(".debug_abbrev").ok_or("no .debug_abbrev")?;
@@ -90,7 +106,7 @@ pub(crate) fn plan(
         let mut bases: HashMap<usize, u64> = HashMap::new();
         let mut records = Vec::new();
         for custom in object.custom.iter().filter(|c| c.name.starts_with(".debug_")) {
-            let section = sections.get_mut(custom.name.as_str()).ok_or_else(|| format!("{} is new", custom.name))?;
+            let section = sections.get_mut(custom.name.as_str()).ok_or("a debug section went")?;
             let base = (section.end - section.contents + section.tail.len()) as u64;
             bases.insert(custom.section, base);
             section.tail.resize(section.tail.len() + custom.chunk.bytes.len(), 0);
@@ -125,6 +141,8 @@ pub(crate) fn plan(
         }
         out.push(records);
     }
+    let made: Vec<(String, Vec<u8>)> =
+        fresh.into_iter().filter_map(|name| Some((name.clone(), sections.remove(&name)?.tail))).collect();
     for section in sections.values_mut().filter(|s| !s.tail.is_empty()) {
         let left = (section.room.1 - section.room.0)
             .checked_sub(section.tail.len() + bald_wasm_room::FRAMING)
@@ -138,5 +156,5 @@ pub(crate) fn plan(
         tail.extend(bald_wasm_room::NAME.as_bytes());
         writes.push((section.end as u64, tail));
     }
-    Ok(out)
+    Ok((out, made))
 }

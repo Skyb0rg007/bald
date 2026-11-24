@@ -1,5 +1,7 @@
 //! The output a re-placing patch starts from: where its sections, bodies,
 //! table entries and data are.
+pub mod edit;
+
 use bald_wasm_room::Section;
 use hashbrown::HashMap;
 
@@ -58,6 +60,10 @@ pub struct Image<'a> {
     pub bodies: Vec<(usize, usize)>,
     /// Table slots by function index.
     pub table: HashMap<u32, u32>,
+    /// The table's limits (flags, minimum, maximum), when it has one.
+    pub limits: Option<(u8, u32, Option<u32>)>,
+    /// The one element segment's base and length.
+    pub elements: Option<(u32, u32)>,
     pub globals: HashMap<&'a str, u32>,
     /// Active data segments: address, file offset of their bytes, length.
     pub segments: Vec<(u64, usize, usize)>,
@@ -96,6 +102,8 @@ impl<'a> Image<'a> {
             function_types: Vec::new(),
             bodies: Vec::new(),
             table: HashMap::new(),
+            limits: None,
+            elements: None,
             globals: HashMap::new(),
             segments: Vec::new(),
         };
@@ -140,13 +148,35 @@ impl<'a> Image<'a> {
                         image.function_types.push(u32_at(payload, &mut at).ok_or_else(|| unreadable("functions"))?);
                     }
                 }
+                4 => {
+                    if u32_at(payload, &mut at) == Some(1) && payload.get(at) == Some(&0x70) {
+                        at += 1;
+                        let flags = *payload.get(at).ok_or_else(|| unreadable("table"))?;
+                        at += 1;
+                        let min = u32_at(payload, &mut at).ok_or_else(|| unreadable("table"))?;
+                        let max = if flags & 1 != 0 {
+                            Some(u32_at(payload, &mut at).ok_or_else(|| unreadable("table"))?)
+                        } else {
+                            None
+                        };
+                        image.limits = Some((flags, min, max));
+                    }
+                }
                 9 => {
-                    for _ in 0..u32_at(payload, &mut at).ok_or_else(|| unreadable("elements"))? {
+                    let segments = u32_at(payload, &mut at).ok_or_else(|| unreadable("elements"))?;
+                    if segments != 1 {
+                        image.elements = None;
+                    }
+                    for _ in 0..segments {
                         if u32_at(payload, &mut at) != Some(0) {
                             return Err("the output's table has elements a patch cannot follow".into());
                         }
                         let base = constant(payload, &mut at).ok_or_else(|| unreadable("elements"))?;
-                        for i in 0..u32_at(payload, &mut at).ok_or_else(|| unreadable("elements"))? {
+                        let count = u32_at(payload, &mut at).ok_or_else(|| unreadable("elements"))?;
+                        if segments == 1 {
+                            image.elements = Some((base as u32, count));
+                        }
+                        for i in 0..count {
                             let function = u32_at(payload, &mut at).ok_or_else(|| unreadable("elements"))?;
                             image.table.entry(function).or_insert(base as u32 + i);
                         }

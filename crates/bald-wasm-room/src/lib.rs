@@ -89,6 +89,10 @@ fn room(kind: Kind, size: usize) -> usize {
     }
 }
 
+fn room_size(size: usize) -> usize {
+    room(Kind::Grown, size)
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Prefix,
@@ -177,6 +181,14 @@ pub fn reserve(image: &[u8]) -> Option<Vec<u8>> {
                 push_padded(&mut out, image, s, false)?;
                 let room = code_room(out.len() - before);
                 push_room(&mut out, room);
+                // A module with no data gets an empty DATA, for a patch to
+                // add segments to.
+                if !sections.iter().any(|s| s.id == 11) {
+                    out.push(11);
+                    out.extend(padded(5));
+                    out.extend(padded(0));
+                    push_room(&mut out, room_size(5));
+                }
             }
             11 => {
                 push_padded(&mut out, image, s, true)?;

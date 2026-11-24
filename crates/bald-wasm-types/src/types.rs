@@ -143,6 +143,14 @@ impl InputTypes {
         }
     }
 
+    /// The encoding of type `index` where it is a plain type, alone in its
+    /// group and naming no other type: what a module's type section holds.
+    pub fn plain(&self, index: u32) -> Option<&[u8]> {
+        let &(group, _) = self.positions.get(index as usize)?;
+        let group = &self.groups[group];
+        (group.members.len() == 1 && !group.relocates).then_some(group.shape.as_slice())
+    }
+
     pub fn section(&self) -> Result<Vec<u8>> {
         self.shifted_section(0)
     }
