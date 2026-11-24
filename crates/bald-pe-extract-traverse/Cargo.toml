@@ -10,6 +10,7 @@ edition.workspace = true
 bald-pe-extract-scan = { path = "../bald-pe-extract-scan" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-input-file-name = { path = "../bald-input-file-name" }
+bald-input-load = { path = "../bald-input-load" }
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-archive-providers = { path = "../bald-archive-providers" }
 bald-coff = { path = "../bald-coff" }

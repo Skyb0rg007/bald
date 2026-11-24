@@ -204,6 +204,11 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     );
     // Members already considered for speculative parsing.
     let mut speculated: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
+    // Thin members are files of their own: read them ahead in parallel too,
+    // unless a dependency report or --verbose records reads in their order
+    // (cache notes are sorted when stored).
+    let context = lto.input_context();
+    let thin_ahead = !context.record_dependencies && !context.verbose();
     let mut runtime_checked = exports.gnu;
     let mut runtime_roots = Vec::new();
     loop {
@@ -295,7 +300,10 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             }
             if rayon::current_num_threads() > 1
                 && !cached_objects.contains_key(&loc)
-                && coff_member(archives, loc).is_some()
+                && archives.get(&loc.0).and_then(|archive| archive.member(loc.1)).is_some_and(|member| {
+                    matches!(member, coff_archive::Member::Coff(_))
+                        || thin_ahead && matches!(member, coff_archive::Member::Thin(_))
+                })
                 && speculated.insert(loc)
             {
                 let seeds =
@@ -315,11 +323,9 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                         .par_iter()
                         .filter(|&&key| !cached_objects.contains_key(&key))
                         .filter_map(|&key| {
-                            let mut object = coff::CoffObject::parse(
-                                archives.get(&key.0)?.object_name(&paths[key.0], key.1),
-                                coff_member(archives, key)?,
-                            )
-                            .ok()?;
+                            let (name, bytes, thin) =
+                                speculative_member(archives, paths, key, thin_ahead, context, *rewrite_member)?;
+                            let mut object = coff::CoffObject::parse(name, bytes).ok()?;
                             if exports.gnu {
                                 object.retain_gnu_directives();
                             }
@@ -332,11 +338,14 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                                 .collect();
                             next.sort_unstable();
                             next.dedup();
-                            Some((key, Arc::new(object), planned, next))
+                            Some((key, Arc::new(object), planned, next, thin))
                         })
                         .collect();
                     level.clear();
-                    for (key, object, planned, next) in parsed {
+                    for (key, object, planned, next, thin) in parsed {
+                        if let Some((path, raw)) = thin {
+                            lto.adopt_thin(path, raw);
+                        }
                         cached_objects.insert(key, object);
                         symbol_cache.planned.insert(key, planned);
                         level.extend(next.into_iter().filter(|&key| speculated.insert(key)));
@@ -365,8 +374,8 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                         ..Default::default()
                     }));
                 }
-                Some(coff_archive::Member::Thin(name)) => {
-                    let path = paths[loc.0].parent().unwrap_or_else(|| std::path::Path::new(".")).join(name);
+                Some(coff_archive::Member::Thin(_)) => {
+                    let (path, _) = archives[&loc.0].thin_member(&paths[loc.0], loc.1).context("thin member")?;
                     let bytes = lto.load_thin(&path).with_context(|| {
                         format!("cannot read thin archive member {} from {}", path.display(), paths[loc.0].display())
                     })?;
@@ -390,12 +399,8 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
                 set_origin(object, length, rank, arrival);
                 object.clone()
             } else {
-                let name = match &thin_path {
-                    Some(path) => format!(
-                        "{}({})",
-                        bald_input_file_name::of_path(&paths[loc.0]),
-                        bald_coff_archive::path_identity(path)
-                    ),
+                let name = match thin_path {
+                    Some(_) => archives[&loc.0].thin_member(&paths[loc.0], loc.1).context("thin member")?.1,
                     None => archives[&loc.0].object_name(&paths[loc.0], loc.1),
                 };
                 let archive = &archives[&loc.0];
@@ -611,18 +616,28 @@ fn weak_definitions(
 /// A regular COFF archive member's bytes: the members speculation parses.
 /// Selection itself loads imports and thin or bitcode members, and reparses a
 /// malformed object to report its diagnostic.
-fn coff_member<'a>(
+/// A member's name and bytes for a speculative parse, named as its load
+/// names it; for a thin member (read only when `thin`), also its path and
+/// unrewritten bytes, which its load then takes rather than read it again.
+type Speculated<'a> = (String, &'a [u8], Option<(std::path::PathBuf, &'a [u8])>);
+
+fn speculative_member<'a>(
     archives: &rustc_hash::FxHashMap<usize, bald_pe_extract_types::CachedArchive<'a>>,
-    (archive, offset): (usize, u64),
-) -> Option<&'a [u8]> {
-    let members = &archives.get(&archive)?.members;
-    let index = members.binary_search_by_key(&offset, |(offset, _)| *offset).ok()?;
-    match members[index].1 {
-        coff_archive::Member::Coff(bytes) if coff::is_coff(bytes) => Some(bytes),
-        coff_archive::Member::Coff(_)
-        | coff_archive::Member::Thin(_)
-        | coff_archive::Member::Import(_)
-        | coff_archive::Member::Meta => None,
+    paths: &[std::path::PathBuf],
+    key: (usize, u64),
+    thin: bool,
+    context: &bald_input_load::InputContext<'a>,
+    rewrite: Option<&bald_pe_extract_types::MemberRewrite<'a>>,
+) -> Option<Speculated<'a>> {
+    let archive = archives.get(&key.0)?;
+    match archive.member(key.1)? {
+        coff_archive::Member::Coff(bytes) => Some((archive.object_name(&paths[key.0], key.1), bytes, None)),
+        coff_archive::Member::Thin(_) if thin => {
+            let (path, name) = archive.thin_member(&paths[key.0], key.1)?;
+            let raw = bald_input_load::mmap_input(context, &path).ok()?;
+            Some((name, rewrite.and_then(|rewrite| rewrite(raw)).unwrap_or(raw), Some((path, raw))))
+        }
+        coff_archive::Member::Thin(_) | coff_archive::Member::Import(_) | coff_archive::Member::Meta => None,
     }
 }
 

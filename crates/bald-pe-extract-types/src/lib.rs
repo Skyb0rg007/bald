@@ -64,6 +64,24 @@ pub struct CachedArchive<'a> {
     pub sorted_index: bool,
 }
 
+impl<'a> CachedArchive<'a> {
+    /// The member at `offset`.
+    pub fn member(&self, offset: u64) -> Option<&coff_archive::Member<'a>> {
+        let index = self.members.binary_search_by_key(&offset, |(at, _)| *at).ok()?;
+        Some(&self.members[index].1)
+    }
+    /// A thin archive's member at `offset`: its file, beside `archive`, and
+    /// the object name a link gives it.
+    pub fn thin_member(&self, archive: &std::path::Path, offset: u64) -> Option<(std::path::PathBuf, String)> {
+        let coff_archive::Member::Thin(name) = self.member(offset)? else {
+            return None;
+        };
+        let path = archive.parent().unwrap_or_else(|| std::path::Path::new(".")).join(name);
+        let object = format!("{}({})", bald_input_file_name::of_path(archive), bald_coff_archive::path_identity(&path));
+        Some((path, object))
+    }
+}
+
 impl CachedArchive<'_> {
     /// The name of the object member at header `offset`: `archive(member)`,
     /// which stays the same when the archive is rebuilt around it.

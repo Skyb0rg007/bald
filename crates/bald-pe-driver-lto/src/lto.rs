@@ -244,6 +244,15 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         self
     }
+    /// The link's inputs, for reads made outside this state (in parallel).
+    pub fn input_context(&self) -> &'ctx InputContext<'link> {
+        self.context
+    }
+    /// A thin member read ahead of its turn (`mmap_input`): its later
+    /// [`Self::load_thin`] returns these bytes without reading it again.
+    pub fn adopt_thin(&mut self, path: PathBuf, bytes: &'link [u8]) {
+        self.thin_datas.entry(path).or_insert(bytes);
+    }
     pub fn load_thin(&mut self, path: &Path) -> Result<&'link [u8]> {
         if let Some(&bytes) = self.thin_datas.get(path) {
             return Ok(bytes);

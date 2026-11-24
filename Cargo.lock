@@ -13134,6 +13134,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-input-file-name",
+ "bald-input-load",
  "bald-llvm-lto",
  "bald-pe-driver-lto",
  "bald-pe-extract-scan",
