@@ -191,7 +191,8 @@ fn elf_calls_ignore_callee_sizes_but_still_follow_moved_bodies() {
                 false,
             );
             let log = link(dir, &args, false);
-            if i == 1 || i == 2 {
+            // RISC-V applies its relocations directly (`bald_elf_reuse`).
+            if (i == 1 || i == 2) && !triple.starts_with("riscv") {
                 assert!(relocated(&log) > 0, "{triple}: {log}");
             }
             if i == 3 {
