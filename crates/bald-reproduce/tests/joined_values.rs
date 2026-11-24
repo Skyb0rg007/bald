@@ -44,6 +44,20 @@ fn response_mode(dir: &Path, read: &[&str], argv: &[&str], elf: bool, pe: bool) 
     text.lines().map(|line| line.trim_matches('"').to_owned()).collect()
 }
 
+/// Where the tar stores `dir`, as lld does: from the root, with forward
+/// slashes and a Windows drive `C:` as `C`.
+fn stored_root(dir: &std::path::Path) -> String {
+    #[cfg(not(windows))]
+    let root = std::fs::canonicalize(dir).unwrap().display().to_string().trim_start_matches('/').to_owned();
+    #[cfg(windows)]
+    let root = {
+        let absolute = std::path::absolute(dir).unwrap().display().to_string().replace('\\', "/");
+        let (drive, rest) = absolute.split_once(':').unwrap();
+        format!("{drive}{rest}")
+    };
+    root
+}
+
 /// A file named in an option's joined value, `-Tlink.ld` or lld-link's
 /// `/def:x.def`, points at its copy in the tar as a separate value does, and
 /// lld-link's `/libpath:` directory is rewritten as `-L` is.
@@ -55,15 +69,8 @@ fn joined_values_name_the_copies_in_the_tar() {
     for file in ["link.ld", "x.def"] {
         std::fs::write(dir.join(file), b"").unwrap();
     }
-    let root = std::fs::canonicalize(&dir).unwrap();
-    // As lld stores it: from the root, with a Windows drive `C:` as `C`.
-    #[cfg(windows)]
-    let root = {
-        let absolute = std::path::absolute(&dir).unwrap().display().to_string().replace('\\', "/");
-        let (drive, rest) = absolute.split_once(':').unwrap();
-        std::path::PathBuf::from(format!("{drive}{rest}"))
-    };
-    let stored = |name: &str| format!("{}/{name}", root.display().to_string().trim_start_matches('/'));
+    let root = stored_root(&dir);
+    let stored = |name: &str| format!("{root}/{name}");
 
     let gnu = response(&dir, &["link.ld"], &["-o", "out", "-Tlink.ld"]);
     assert_eq!(gnu, ["-o", "out", &format!("-T{}", stored("link.ld"))]);
@@ -102,8 +109,7 @@ fn just_symbols_files_named_by_dash_r_point_at_their_copies() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("syms.o"), b"").unwrap();
-    let root = std::fs::canonicalize(&dir).unwrap();
-    let stored = format!("{}/syms.o", root.display().to_string().trim_start_matches('/'));
+    let stored = format!("{}/syms.o", stored_root(&dir));
     let elf = response_for(&dir, &["syms.o"], &["-R", "syms.o", "-Rsyms.o", "-R", "/run/lib"], true);
     assert_eq!(elf, ["--chroot", ".", "-R", stored.as_str(), &format!("-R{stored}"), "-R", "/run/lib"]);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -166,8 +172,7 @@ fn macho_sdk_and_framework_search_paths_use_the_archived_directories() {
     for file in ["sdk/usr/lib/libSystem.tbd", "fw/Foo.framework/Foo.tbd"] {
         std::fs::write(dir.join(file), b"").unwrap();
     }
-    let root = std::fs::canonicalize(&dir).unwrap();
-    let stored = root.display().to_string().trim_start_matches('/').to_owned();
+    let stored = stored_root(&dir);
     for joined in [false, true] {
         let args = if joined { vec!["-syslibroot", "sdk", "-Ffw"] } else { vec!["-syslibroot", "sdk", "-F", "fw"] };
         let actual = response_for(&dir, &["sdk/usr/lib/libSystem.tbd", "fw/Foo.framework/Foo.tbd"], &args, false);
