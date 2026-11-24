@@ -62,10 +62,13 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
         let functions =
             (object.symbols.iter()).filter(|symbol| !symbol.is_stab() && symbol.is_defined_sect()).count() as u64;
         for section in &object.sections {
-            let zerofill = matches!(section.flags & bald_macho_types::SECTION_TYPE, 0x1 | 0xc | 0x12);
+            // As `should_skip` in bald-macho-prepare: debug, bitcode and unwind input never reach the image.
+            let dropped = matches!(section.segname.as_str(), "__DWARF" | "__LLVM" | "__LD")
+                || section.sectname == "__compact_unwind";
+            let unwritten = dropped || matches!(section.flags & bald_macho_types::SECTION_TYPE, 0x1 | 0xc | 0x12);
             if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
                 code += bald_input_types::incremental_slot_of(section.size);
-            } else if !zerofill {
+            } else if !unwritten {
                 image += section.size + section.size / 8;
             }
         }
