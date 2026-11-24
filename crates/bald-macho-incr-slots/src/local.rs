@@ -33,11 +33,13 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
                 if symbol.is_ext() || !(symbol.is_defined_sect() || symbol.is_absolute()) {
                     continue;
                 }
-                if mini.arch == Arch::X86_64
-                    && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD
-                    && can_relax(mini, oi, ai, *r)
-                    && !symbol.is_absolute()
-                {
+                let relaxes = match mini.arch {
+                    Arch::X86_64 => {
+                        r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD && can_relax(mini, oi, ai, *r)
+                    }
+                    Arch::Arm64 => arm64_got_load(r.r_type()),
+                };
+                if relaxes && !symbol.is_absolute() {
                     continue;
                 }
                 if seen.insert((oi, si, tlv)) {
@@ -95,6 +97,11 @@ pub(super) fn allocate(mini: &mut Mini, state: &StateView<'_>) -> Result<Vec<New
         }));
     }
     Ok(result)
+}
+
+/// An arm64 GOT load the relocator rewrites to address a definition with no slot.
+pub(super) fn arm64_got_load(r_type: u8) -> bool {
+    matches!(r_type, bald_macho_types::ARM64_RELOC_GOT_LOAD_PAGE21 | bald_macho_types::ARM64_RELOC_GOT_LOAD_PAGEOFF12)
 }
 
 /// A patch may move a formerly near definition outside the instruction's reach.
