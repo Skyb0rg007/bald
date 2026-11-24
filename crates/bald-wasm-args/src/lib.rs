@@ -185,6 +185,7 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     while let Some(arg) = args.next() {
         input_modes.resize(inputs.len(), static_libraries);
         if let Some(path) = native.file(arg).map_err(anyhow::Error::msg)? {
+            opts.direct_inputs.push((arg.as_ptr() as usize, arg.len()));
             inputs.push((Named::Path(path), whole));
             continue;
         }
@@ -637,7 +638,10 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             _ if arg.starts_with('-') => {
                 return Err(message(format!("unsupported WebAssembly option: {arg}")));
             }
-            _ => inputs.push((Named::Path(arg.into()), whole)),
+            _ => {
+                opts.direct_inputs.push((arg.as_ptr() as usize, arg.len()));
+                inputs.push((Named::Path(arg.into()), whole));
+            }
         }
     }
     if let Some(value) = invalid_thread_jobs.filter(|_| !explicit_lto_jobs) {

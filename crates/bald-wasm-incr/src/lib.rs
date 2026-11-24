@@ -45,7 +45,12 @@ pub fn patch(
         .zip(file.metadata().ok())
         .map(|(identity, metadata)| OutputStamp::of(&metadata, identity))
         .ok_or_else(|| String::from("the output cannot be read"))?;
-    if identity != snapshot.output {
+    // rustc deletes its output before each link; the proof put the kept copy
+    // back, the cached output's bytes as a new file.
+    let restored = bald_output_retain::restored(cache.read(), &opts.output)
+        && (identity.identity.size, identity.identity.mtime_ns)
+            == (snapshot.output.identity.size, snapshot.output.identity.mtime_ns);
+    if identity != snapshot.output && !restored {
         return Err("the patch snapshot describes another output".into());
     }
     let mut writes = Writes::new();
@@ -83,6 +88,7 @@ pub fn patch(
     write_staged(&opts.output, file, &writes, output_size)?;
     let dirty: Vec<_> = (writes.iter()).map(|(at, bytes)| *at as usize..*at as usize + bytes.len()).collect();
     bald_fast_relink_commit::commit_foreign(cache, changes, &dirty);
+    snapshot.rename(changes.cache.rename.as_ref().map_or(&[][..], |rename| &rename.renamed[..]));
     // The snapshot names the output as the commit left it.
     match bald_input_cache_io::stat_path(&opts.output) {
         Some((metadata, identity)) => {
@@ -372,13 +378,20 @@ fn patch_chunk(
 
 /// After a null link moved the output's timestamp: the snapshot follows it,
 /// if it described the output as it was (`before`).
-pub fn follow_null(cache: CacheCommit<'_>, output: &std::path::Path, before: OutputStamp) {
+pub fn follow_null(
+    cache: CacheCommit<'_>,
+    output: &std::path::Path,
+    before: OutputStamp,
+    renamed: &[(String, String)],
+) {
     let Some(cache_path) = cache.cache_path() else {
         return;
     };
     let path = path_beside(cache_path);
     match bald_input_cache_io::stat_path(output) {
-        Some((metadata, after)) => bald_wasm_incr_snapshot::follow(&path, before, OutputStamp::of(&metadata, after)),
+        Some((metadata, after)) => {
+            bald_wasm_incr_snapshot::follow(&path, before, OutputStamp::of(&metadata, after), renamed);
+        }
         None => {
             let _ = std::fs::remove_file(&path);
         }

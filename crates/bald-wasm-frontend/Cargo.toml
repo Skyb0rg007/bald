@@ -66,6 +66,7 @@ bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-stage = { path = "../bald-output-stage" }
+bald-output-retain = { path = "../bald-output-retain" }
 bald-timing = { path = "../bald-timing" }
 
 [lints]

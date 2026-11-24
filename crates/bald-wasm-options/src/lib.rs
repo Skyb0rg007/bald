@@ -104,6 +104,9 @@ pub struct Options {
     pub compress_relocations: bool,
     pub strip_all: bool,
     pub inputs: Vec<(PathBuf, bool)>,
+    /// The argument tokens (address, length) the parser took as direct path
+    /// inputs, for the relink key that lets those paths change.
+    pub direct_inputs: Vec<(usize, usize)>,
     pub lazy_inputs: HashSet<usize>,
     /// Inputs named in a static link mode (`-Bstatic`, or a non-PIC link).
     pub static_inputs: HashSet<usize>,
@@ -292,6 +295,7 @@ impl Default for Options {
             compress_relocations: false,
             strip_all: false,
             inputs: vec![],
+            direct_inputs: vec![],
             lazy_inputs: Default::default(),
             static_inputs: Default::default(),
             exports: vec![],

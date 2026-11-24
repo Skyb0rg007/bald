@@ -109,6 +109,19 @@ const DEAD: u64 = u64::MAX;
 const FIXED: u64 = u64::MAX - 1;
 
 impl Snapshot {
+    /// Give the records of renamed inputs (cached path, current path) their
+    /// current paths, all at once: renames may swap names.
+    pub fn rename(&mut self, renamed: &[(String, String)]) {
+        if renamed.is_empty() {
+            return;
+        }
+        let to: std::collections::HashMap<&str, &str> = renamed.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        for file in &mut self.files {
+            if let Some(&path) = to.get(file.path.as_str()) {
+                file.path = path.to_owned();
+            }
+        }
+    }
     pub fn encode(&self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         for value in self.output.words() {
@@ -240,8 +253,22 @@ impl Snapshot {
 /// the output as it is now (`after`), as when a null link moved its
 /// timestamp: only the identity field changes, so only it is rewritten.
 /// The snapshot is removed when it described some other output.
-pub fn follow(path: &std::path::Path, before: OutputStamp, after: OutputStamp) {
+pub fn follow(path: &std::path::Path, before: OutputStamp, after: OutputStamp, renamed: &[(String, String)]) {
     use std::io::{Read as _, Seek as _, Write as _};
+    if !renamed.is_empty() {
+        // The records name the inputs too: rewrite them all.
+        let followed = (bald_input_cache_io::read_regular(path).ok().and_then(|bytes| Snapshot::decode(&bytes)))
+            .filter(|snapshot| snapshot.output == before)
+            .and_then(|mut snapshot| {
+                snapshot.rename(renamed);
+                snapshot.output = after;
+                snapshot.save(path)
+            });
+        if followed.is_none() {
+            let _ = std::fs::remove_file(path);
+        }
+        return;
+    }
     let followed = (|| -> Option<()> {
         let mut file = bald_input_cache_io::open_regular(path, true).ok()?;
         let mut head = [0u8; 48];

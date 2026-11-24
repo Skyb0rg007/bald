@@ -64,7 +64,7 @@ pub fn link(
         None,
         None,
     );
-    if crate::relink::try_fast(opts, &context, cache.commit(), &mut timer) {
+    if crate::relink::try_fast(opts, argv, done, &context, cache.commit(), &mut timer) {
         return Ok(());
     }
     let mut planned_opts = opts.clone();
@@ -100,12 +100,17 @@ pub fn link(
         {
             reuse.report_with(opts.archive_order_reuse.as_deref());
         }
+        // The output's identity is final before the build is released; the
+        // kept copy follows in teardown.
+        bald_input_cache_store::settle_output_before_release(cache.commit(), done.is_some());
         // The output is complete: release the waiting parent.
         if let Some(fd) = done {
             let _ = bald_subprocess::notify_parent(fd);
         }
+        crate::relink::retain(opts, argv, cache.commit());
+        timer.phase("wasm-retain");
         let map_manifest = opts.map.as_ref().and_then(|_| bald_relink_artifact::input_manifest(cache.commit().read()));
-        crate::relink::finish(&context, cache.commit(), diagnostics.warnings() > 0);
+        crate::relink::finish(&context, cache.commit(), diagnostics.warnings() > 0, opts, argv);
         timer.phase("wasm-cache");
         crate::relink::record(opts, cache.commit(), &files, placed);
         if let Some(((cache, map), manifest)) = cache.commit().cache_path().zip(opts.map.as_ref()).zip(map_manifest) {

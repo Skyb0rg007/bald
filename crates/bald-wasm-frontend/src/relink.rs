@@ -33,8 +33,43 @@ fn caching(opts: &Options) -> Option<bald_env::CacheMode> {
 pub fn open<'link>(storage: &'link LinkStorage, opts: &Options, argv: &[&str]) -> Option<CacheSession<'link>> {
     let mode = caching(opts)?;
     let hash = args_hash(argv, opts.aux_hash);
-    // No rename proof: the rename key is the strict one.
-    bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, hash, hash, false)
+    // rustc names each codegen unit's object anew on every build. The rename
+    // key leaves direct input paths out; the cache still proves the bytes of
+    // every renamed file. A map names the inputs, so it keeps the strict key.
+    let rename = if opts.map.is_some() {
+        hash
+    } else {
+        let inputs = direct_inputs(opts, argv).into_iter();
+        bald_relink_args::argument_hashes(argv, inputs, std::iter::empty(), None, args_hash(&[], opts.aux_hash), false)
+            .rename
+    };
+    bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, rename, hash, false)
+}
+
+/// rustc deletes its output before every link, so a later relink restores
+/// the copy kept beside the cache (`bald_output_retain`); a restore uses it up.
+/// cargo hard-links the output as soon as it is released, while the copy runs.
+pub fn retain(opts: &Options, argv: &[&str], cache: CacheCommit<'_>) {
+    if let Some(cache_path) = cache.cache_path()
+        && bald_output_retain::driven_by_rustc(direct_inputs(opts, argv).into_iter())
+    {
+        bald_output_retain::retain_through_links(&opts.output, cache_path);
+    }
+}
+
+/// A relink that stood in for a full link is done: release the build, then
+/// keep the copy the next relink restores.
+fn release_then_retain(opts: &Options, argv: &[&str], cache: CacheCommit<'_>, done: Option<i32>) {
+    if let Some(fd) = done {
+        let _ = bald_subprocess::notify_parent(fd);
+    }
+    retain(opts, argv, cache);
+}
+
+/// The arguments the parser took as direct path inputs, in order.
+fn direct_inputs<'a>(opts: &Options, argv: &[&'a str]) -> Vec<&'a str> {
+    let direct: std::collections::HashSet<_> = opts.direct_inputs.iter().copied().collect();
+    argv.iter().copied().filter(|arg| direct.contains(&(arg.as_ptr() as usize, arg.len()))).collect()
 }
 
 /// FNV-1a over the arguments, the contents of the files they named as the
@@ -91,6 +126,8 @@ pub fn records_patches(opts: &Options) -> bool {
 /// and data alone changed. Returns whether it did either.
 pub fn try_fast(
     opts: &Options,
+    argv: &[&str],
+    done: Option<i32>,
     context: &InputContext<'_>,
     cache: CacheCommit<'_>,
     timer: &mut bald_timing::Timer,
@@ -119,7 +156,7 @@ pub fn try_fast(
             .and_then(|()| Ok(transaction.commit().map(drop)?))
             .is_ok()
     };
-    let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new, None);
+    let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &|| direct_inputs(opts, argv), None);
     if matches!(
         &verdict,
         ForeignVerdict::Full(
@@ -142,10 +179,12 @@ pub fn try_fast(
             });
             if bald_fast_relink_commit::commit_null(cache, &plan).is_ok() {
                 if let Some(before) = before {
-                    bald_wasm_incr::follow_null(cache, &opts.output, before);
+                    let renamed = plan.rename.as_ref().map_or(&[][..], |rename| &rename.renamed[..]);
+                    bald_wasm_incr::follow_null(cache, &opts.output, before, renamed);
                 }
                 if replay_map(None) {
                     timer.phase("null-link");
+                    release_then_retain(opts, argv, cache, done);
                     return true;
                 }
             }
@@ -155,6 +194,7 @@ pub fn try_fast(
                 Ok(replacement) => {
                     if replay_map(replacement.as_deref()) {
                         timer.phase("patch-link");
+                        release_then_retain(opts, argv, cache, done);
                         return true;
                     }
                 }
@@ -215,7 +255,7 @@ pub fn note_toolchain(context: &InputContext<'_>, opts: &Options, toolchain: &ba
 
 /// After the output is published: store what a later null link proves.
 /// Best effort, like every cache write.
-pub fn finish(context: &InputContext<'_>, cache: CacheCommit<'_>, warned: bool) {
+pub fn finish<'a>(context: &InputContext<'_>, cache: CacheCommit<'a>, warned: bool, opts: &Options, argv: &[&'a str]) {
     // A null link would not repeat the warnings.
     if warned {
         bald_input_cache_state::veto_null(context.cache_recorder());
@@ -223,7 +263,10 @@ pub fn finish(context: &InputContext<'_>, cache: CacheCommit<'_>, warned: bool) 
     // The stored notes describe the inputs of the link that wrote them; a
     // full link re-records them all.
     bald_input_cache_state::mark_cache_stale(context.cache_recorder());
-    match bald_input_cache_state::finish_recording(cache, Vec::new()) {
+    // The direct inputs by position, against which a later link proves renames.
+    let direct =
+        if bald_input_cache_state::needs_direct_inputs(cache) { direct_inputs(opts, argv) } else { Vec::new() };
+    match bald_input_cache_state::finish_recording(cache, direct) {
         Ok(finalized) => bald_input_cache_store::persist_best_effort(finalized, true),
         // No rewrite is stored: the old cache must not take this output.
         Err(_) => bald_input_cache_store::disown_output_best_effort(cache),
