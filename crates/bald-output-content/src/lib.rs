@@ -282,10 +282,8 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 );
             }
             let layout = copy.inputs.layout;
-            // Every cached link records where its erratum fixes went: Ubuntu's
-            // AArch64 GCC asks for them by default, and an in-place patch
-            // needs them, `--incremental` or not. Capturing costs no
-            // measurable time beside a 1.4 GB debug link.
+            // Every cached link records where its erratum fixes went (an in-place
+            // patch needs them; Ubuntu's AArch64 GCC asks for them by default).
             let a53 = (copy.inputs.record_a53 && layout.relocation.arch.is_aarch64())
             .then(|| {
                 copy.inputs.reuse.and_then(|_| {
