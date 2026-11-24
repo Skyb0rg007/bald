@@ -27,8 +27,14 @@ pub fn prefetch<'scope, 'a: 'scope>(input: Prefetch<'_, 'scope, 'a>) {
         let limit = parsed_members.available().min(pool.current_num_threads().saturating_mul(2));
         // The earliest unparsed members unresolved names would select, in
         // input order, without visiting every unresolved name.
-        let mut frontier =
-            queue.earliest(extraction, |id| needed.contains(&id), |index| parsed_members.contains_key(&index), limit);
+        // Prefetching only schedules parses (selection stays serial), so a
+        // bounded look at the queue may find fewer members, never others.
+        let mut frontier = queue.earliest(
+            extraction,
+            |id| needed.contains(&id),
+            |index| parsed_members.contains_key(&index),
+            (limit, 8 * limit),
+        );
         if let Some(index) = selected_member.filter(|index| !parsed_members.contains_key(index))
             && let Err(at) = frontier.binary_search(&index)
         {

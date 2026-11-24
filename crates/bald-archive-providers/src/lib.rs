@@ -322,20 +322,25 @@ impl IdProviderQueue {
     }
 
     /// Up to `limit` of the earliest distinct unselected providers of IDs still
-    /// in the set, in member order, leaving out members `skip` accepts.
+    /// in the set, in member order, leaving out members `skip` accepts. At
+    /// most `budget` entries are looked at: skipped members' entries stay at
+    /// the top until selected, and a member can provide thousands of IDs.
     pub fn earliest(
         &mut self,
         order: &IdMemberOrder,
         contains: impl Fn(usize) -> bool,
         skip: impl Fn(usize) -> bool,
-        limit: usize,
+        (limit, budget): (usize, usize),
     ) -> Vec<usize> {
         self.compact(order, &contains);
         let mut members = Vec::new();
         let mut kept = Vec::new();
+        let mut looked = 0;
         while members.len() < limit
+            && looked < budget
             && let Some(Reverse((member, id))) = self.heap.pop()
         {
+            looked += 1;
             if !contains(id) {
                 continue;
             }
@@ -406,7 +411,10 @@ mod tests {
                         expected.dedup();
                         expected.truncate(limit);
                         let contains = |id| needed.contains(&id);
-                        let earliest = queue.earliest(&queued, contains, |m| m % 3 == 1, limit);
+                        // A bounded look returns a prefix and leaves the queue as it was.
+                        let bounded = queue.earliest(&queued, contains, |m| m % 3 == 1, (limit, 1 + next(4)));
+                        assert!(expected.starts_with(&bounded), "{bounded:?} {expected:?}");
+                        let earliest = queue.earliest(&queued, contains, |m| m % 3 == 1, (limit, usize::MAX));
                         assert_eq!(earliest, expected);
                     }
                     _ => {
