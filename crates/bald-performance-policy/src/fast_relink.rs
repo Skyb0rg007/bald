@@ -82,10 +82,14 @@ impl FastRelinkPolicy {
     /// and a link the same 240 ms; ones a seventeenth, half as long again).
     /// `rustc`'s objects are code and symbols in thousands of sections,
     /// 20 ms a MiB to patch, and its link in full writes over the copy
-    /// kept of the output at 0.3 ms a MiB: a sixty-fourth.
+    /// kept of the output at 0.3 ms a MiB: a sixty-fourth. But under 4 MiB
+    /// what a patch of them costs is its objects' (`replace_sooner_objects`)
+    /// more than their bytes: x86-64 ripgrep's edits that rustc spread over
+    /// 12 to 63 codegen units, 3.8 to 4 MiB of a 66 MiB image, re-placed in
+    /// 28 to 54 ms where the link in full takes 60 to 70.
     #[inline]
     pub fn replace_sooner_bytes(self, image: u64, rustc: bool) -> u64 {
-        (image / if rustc { 64 } else { 48 }).max(1 << 20)
+        (image / if rustc { 64 } else { 48 }).max(if rustc { 4 << 20 } else { 1 << 20 })
     }
 
     /// The changed objects a re-placing patch lays out sooner than a full
@@ -181,7 +185,8 @@ mod tests {
         let rust = PRODUCTION.replace_sooner_bytes(3065 * MIB, true);
         assert!((43 * MIB..63 * MIB).contains(&rust), "{rust}");
         assert_eq!(PRODUCTION.replace_sooner_bytes(1008 * MIB, false), 21 * MIB);
-        assert_eq!(PRODUCTION.replace_sooner_bytes(MIB, true), MIB);
+        assert_eq!(PRODUCTION.replace_sooner_bytes(MIB, true), 4 * MIB);
+        assert_eq!(PRODUCTION.replace_sooner_bytes(MIB, false), MIB);
         // ruff, mold's Rust build, and a program past every limit.
         assert_eq!(PRODUCTION.replace_sooner_objects(196 * MIB, false), 64);
         assert_eq!(PRODUCTION.replace_sooner_objects(3065 * MIB, false), 255);
