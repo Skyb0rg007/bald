@@ -436,6 +436,13 @@ pub fn plan(
     if let Some(order) = &options.template {
         template(image, objects, order, &lives, areas, &mut plan)?;
     }
+    // A section rustc moved to another codegen unit may stay where it was
+    // while the unit it left is laid out again too: that unit's places are
+    // held free of its pinned names (`bald_elf_replace_own::places`), and
+    // every claim is `reused`. (A moved static cost ripgrep 8 ms of round.)
+    let released = bald_elf_replace_spans::holding(
+        (objects.iter()).flat_map(|(_, old)| old.replaced()).map(|&(start, size, _)| (start, size)),
+    );
     for (((object, old), definitions), (live, eh)) in objects.iter().zip(definitions).zip(lives) {
         let laid = lay_out(
             (object, old),
@@ -446,7 +453,7 @@ pub fn plan(
             areas,
             &mut plan,
             &mut reused,
-            (image, options.several),
+            (image, options.several, &released),
         )?;
         plan.objects.push(laid);
     }
@@ -768,7 +775,7 @@ fn lay_out(
     areas: &mut Areas,
     plan: &mut Plan,
     reused: &mut bald_elf_replace_spans::Taken,
-    (image, several): (&Image<'_>, bool),
+    (image, several, released): (&Image<'_>, bool, &dyn Fn(u64, u64) -> bool),
 ) -> Result<Laid, String> {
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
@@ -899,7 +906,8 @@ fn lay_out(
                     && (section.flags & SHF_WRITE == 0 || segment.flags & bald_elf_types::PF_W != 0)
                     && (!executable || segment.flags & bald_elf_types::PF_X != 0)
             });
-            let owned = base.checked_add(section.size).is_some() && owns(base, section.size);
+            let owned =
+                base.checked_add(section.size).is_some() && (owns(base, section.size) || released(base, section.size));
             let fits = bald_elf_replace_object::identity::protection(object, i, base, &image.elf)
                 && consistent
                 && owned

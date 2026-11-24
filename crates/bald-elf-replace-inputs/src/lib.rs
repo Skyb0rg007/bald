@@ -40,7 +40,7 @@ pub struct Shelf<'l, 'c, 'link> {
     pub keys: &'l bald_input_name::NameHashKeys,
     pub context: &'c InputContext<'link>,
     /// Where the command line has each input it names (what it does not, after).
-    order: FxHashMap<String, usize>,
+    pub order: FxHashMap<String, usize>,
     maps: OnceCell<Vec<Mapped<'link>>>,
     /// The inputs the cache keeps no names of.
     pub others: Others<'l, 'c, 'link>,
@@ -196,42 +196,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         }
         named
     }
-    /// A cached name or a reference introduced by an earlier patch may bind.
-    pub fn may_reference(&self, names: &FxHashSet<Vec<u8>>) -> bool {
-        self.state.is_some_and(|state| {
-            state.objects.iter().any(|object| object.undefined.iter().any(|name| names.contains(name)))
-        }) || self.may_use(names)
-    }
-    pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
-        if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
-            return record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).any(|old| old == name);
-        }
-        let hash = bald_input_name::name_bytes_hash(name);
-        let confirm = bald_input_name::name_confirm(self.keys, name);
-        self.loaded.index.get(key.as_bytes()).is_some_and(|entry| {
-            entry.meta.iter().any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
-        })
-    }
-    /// [`Self::previously_named`] for any of `keys`: the objects' names gathered once.
-    pub fn named_before<'k>(&'k self, keys: impl Iterator<Item = &'k str>) -> impl Fn(&[u8]) -> bool + 'k {
-        let (mut stated, mut cached) = (FxHashSet::default(), FxHashMap::<(u32, u64), Vec<u64>>::default());
-        for key in keys {
-            if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
-                stated.extend(record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).map(Vec::as_slice));
-            } else if let Some(entry) = self.loaded.index.get(key.as_bytes()) {
-                entry.meta.iter().for_each(|meta| cached.entry((meta.len, meta.h)).or_default().push(meta.c));
-            }
-        }
-        move |name: &[u8]| {
-            // (The second hash only of a name the first one finds.)
-            let hashed = || {
-                let first = u32::try_from(name.len()).ok().map(|len| (len, bald_input_name::name_bytes_hash(name)));
-                let found = first.and_then(|first| cached.get(&first));
-                found.is_some_and(|confirms| confirms.contains(&bald_input_name::name_confirm(self.keys, name)))
-            };
-            stated.contains(name) || (!cached.is_empty() && hashed())
-        }
-    }
     /// The unchanged input files the cache records, mapped.
     fn maps(&self) -> &[Mapped<'link>] {
         self.maps.get_or_init(|| self.mapped(&|_, _| true))
@@ -358,6 +322,34 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 || placed.contains(bald_elf_replace_old::stable(key).as_str())
         };
         self.tables_of(&self.mapped(&names))
+    }
+    /// As [`Self::tables_for`], for the objects the link has that name one
+    /// of `names` (`Tables::users`): an archive is read for a member it
+    /// selected that does, not for one it could. Data a ripgrep patch
+    /// moved had every rlib read for the two objects that use it, 5 ms.
+    pub fn holding(&self, names: &FxHashSet<Vec<u8>>) -> Tables<'_> {
+        let key = |n: &Vec<u8>| {
+            (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n))
+        };
+        let wanted: FxHashSet<(u32, u64, u64)> = names.iter().map(key).collect();
+        let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects)).map(|o| o.key.as_str()).collect();
+        let named = |key: &str, entry: &bald_input_cache_format::EntryView<'_>| {
+            entry.meta.is_empty()
+                || entry.meta.iter().any(|m| wanted.contains(&(m.len, m.h, m.c)))
+                || placed.contains(bald_elf_replace_old::stable(key).as_str())
+        };
+        let mut archives: FxHashMap<&str, bool> = FxHashMap::default();
+        for (key, entry) in self.loaded.index.iter() {
+            let Some(key) = std::str::from_utf8(key).ok() else { continue };
+            if let Some((archive, _)) = key.strip_suffix(')').and_then(|k| k.rsplit_once('(')) {
+                *archives.entry(archive).or_default() |= named(key, entry);
+            }
+        }
+        let keep = |key: &str, entry: &bald_input_cache_format::EntryView<'_>| match archives.get(key) {
+            Some(&holds) => holds,
+            None => named(key, entry),
+        };
+        self.tables_of(&self.mapped(&keep))
     }
     /// The tables to ask about `names`: all if read, else the namers', in `narrowed`.
     pub fn asked<'t, 's: 't>(

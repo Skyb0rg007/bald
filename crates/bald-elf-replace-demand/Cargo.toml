@@ -7,6 +7,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-common = { path = "../bald-args-common" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }

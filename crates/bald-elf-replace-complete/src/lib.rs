@@ -316,7 +316,7 @@ pub fn transitions<'s>(
     }
     named.extend(undefined.iter().cloned());
     let unimported = bald_elf_replace_imports::prove(image, changed, shelf, tables, &named, removable)?;
-    weak::copies_still_read(image, changed, &|key, name| shelf.previously_named(key, name))?;
+    weak::copies_still_read(image, changed, &|key, name| previously_named(shelf, key, name))?;
     let known =
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
     new.retain(|name| !known.contains_key(name));
@@ -480,4 +480,17 @@ pub fn transitions<'s>(
     }
     imported.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Bindings { bounds_unused: unused, imports: imported, unimported })
+}
+
+/// Whether the object `key` named `name` in the cached link or as a patch
+/// placed it.
+pub(crate) fn previously_named(shelf: &bald_elf_replace_inputs::Shelf<'_, '_, '_>, key: &str, name: &[u8]) -> bool {
+    if let Some(record) = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
+        return record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).any(|old| old == name);
+    }
+    let hash = bald_input_name::name_bytes_hash(name);
+    let confirm = bald_input_name::name_confirm(shelf.keys, name);
+    shelf.loaded.index.get(key.as_bytes()).is_some_and(|entry| {
+        entry.meta.iter().any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
+    })
 }

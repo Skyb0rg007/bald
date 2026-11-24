@@ -100,8 +100,13 @@ pub fn unchanged(
     // followed through the selection the link made). One a name the edit
     // asks for no longer had loaded may not be loaded by a full link, and
     // a weak reference to what it defines would then find nothing.
+    // (Nor is one this patch lays out again or drops: a codegen unit rustc
+    // stopped making is no longer on the command line, yet was never asked for.)
     let asked_for = |path: &[u8]| {
-        std::str::from_utf8(path).is_ok_and(|path| !path.ends_with(')') && !eager.contains_key(stable(path).as_str()))
+        std::str::from_utf8(path).is_ok_and(|path| {
+            let key = stable(path);
+            !path.ends_with(')') && !eager.contains_key(key.as_str()) && !wanted.contains(key.as_str())
+        })
     };
     let drops = |entry: &bald_input_cache_format::EntryView<'_>| {
         // A tentative definition (bit 8) loads an input as any other does.

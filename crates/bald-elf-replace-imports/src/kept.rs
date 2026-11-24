@@ -153,7 +153,7 @@ pub fn settle(
     // lost a use if a changed object named it and names it no longer, or
     // names it in unwind records.
     let unwound: FxHashSet<&[u8]> = whole.iter().flat_map(|c| unwinding(&c.object)).collect();
-    let held = shelf.named_before(whole.iter().map(|c| c.key.as_str()));
+    let held = crate::named::named_before(shelf, whole.iter().map(|c| c.key.as_str()));
     let lost_use = |name: &[u8]| match &went {
         Some(went) => went.contains(&key(name)) || unwound.contains(name) || held(name) && !now.contains(name),
         None => now.contains(name) || held(name),

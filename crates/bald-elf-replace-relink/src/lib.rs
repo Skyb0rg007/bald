@@ -124,6 +124,7 @@ pub fn prepare(
     };
     let inputs = args.common.inputs.iter().enumerate().filter_map(outright);
     let eager = bald_elf_replace_demand::order::eager_positions(inputs);
+    bald_elf_replace_demand::archive::note_order(&args.common.inputs);
     let read = context.cache_read();
     let fetch = |(loaded, path): (&bald_input_cache_format::Loaded<'_>, _)| {
         State::fetch(state_path(path), loaded.generation, loaded.out_size)
@@ -464,7 +465,14 @@ fn place(
             if attempt.exports.as_ref().is_some_and(policy) {
                 return Ok(true);
             }
-            bald_elf_replace_loads::stands(loaded, &parsed, state.as_ref(), &changed, (&shelf, &tables), (name, attempt.gc))
+            bald_elf_replace_loads::stands(
+                loaded,
+                &parsed,
+                state.as_ref(),
+                &changed,
+                (&shelf, &tables),
+                (name, attempt.gc),
+            )
         };
         let (hidden, localized) =
             exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);

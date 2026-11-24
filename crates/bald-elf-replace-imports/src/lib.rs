@@ -6,6 +6,7 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
 pub mod kept;
+pub mod named;
 #[cfg(test)]
 mod tests;
 /// Undefined weak names resolved to zero may have no output symbol at all.
@@ -16,7 +17,7 @@ pub fn added<'s>(
     shelf: &'s Shelf<'_, '_, '_>,
     tables: &OnceCell<Tables<'s>>,
 ) -> Result<(), String> {
-    if names.is_empty() || !shelf.may_reference(names) {
+    if names.is_empty() || !named::may_reference(shelf, names) {
         return Ok(());
     }
     let skip = changed.iter().map(|c| c.object.identity).collect();
@@ -94,7 +95,7 @@ pub fn prove<'s>(
     let versioned = versioned(image);
     let spelled = |name: &[u8]| versioned.get(name).map(Vec::as_slice);
     // By a changed object the patch lays out whole.
-    let before = shelf.named_before(changed.iter().filter(|c| c.old.present.is_none()).map(|c| c.key.as_str()));
+    let before = named::named_before(shelf, changed.iter().filter(|c| c.old.present.is_none()).map(|c| c.key.as_str()));
     let named = |name: &[u8]| before(name) || spelled(name).is_some_and(&before);
     let names =
         |name: &[u8]| undefined.contains(name) || spelled(name).is_some_and(|spelled| undefined.contains(spelled));

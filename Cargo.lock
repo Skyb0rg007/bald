@@ -2933,6 +2933,7 @@ dependencies = [
  "bald-input-cache-format",
  "bald-input-cache-types",
  "bald-input-fingerprint",
+ "bald-input-name",
  "bald-performance-policy",
  "bald-rayon",
  "rustc-hash",
@@ -2979,6 +2980,7 @@ dependencies = [
 name = "bald-elf-replace-demand"
 version = "1.0.0"
 dependencies = [
+ "bald-args-common",
  "bald-elf-archive-patch",
  "bald-elf-replace",
  "bald-elf-replace-elf",
