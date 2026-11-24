@@ -30,12 +30,6 @@ impl<'link> Context<'_, 'link> {
         copy: impl FnOnce(&mut [u8], &[u8]),
     ) -> Result<()> {
         let index = job.section.section().index();
-        let identity = self.reuse.and_then(|r| r.key(job, source, relaxed, self.layout, self.resolution));
-        if let Some((reuse, identity)) = self.reuse.zip(identity)
-            && reuse.replay(job, identity, destination, self.layout, !object.relas_for(index)?.is_empty())
-        {
-            return Ok(());
-        }
         copy(destination, relaxed);
         bald_output_apply::apply_relocations(job, destination, object, self.resolution, &self.layout, source)?;
         if INSPECT && self.layout.report_errors.is_some() && self.layout.lld {
@@ -54,9 +48,6 @@ impl<'link> Context<'_, 'link> {
             bald_layout_placement::legacy::Array::for_section(object, index, &output.name, self.layout.lld)?
         {
             array.reverse(destination);
-        }
-        if let Some((reuse, identity)) = self.reuse.zip(identity) {
-            reuse.record(job, identity, destination, self.layout);
         }
         Ok(())
     }

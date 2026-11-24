@@ -3657,23 +3657,9 @@ dependencies = [
 name = "bald-elf-reuse"
 version = "1.0.0"
 dependencies = [
- "bald-comdat-twins",
- "bald-elf-ppc64",
- "bald-elf-types",
- "bald-got-types",
  "bald-input-cache-state",
  "bald-input-types",
- "bald-layout-placement",
- "bald-output-apply-merge",
- "bald-output-apply-routing",
- "bald-output-apply-types",
- "bald-ppc64-calls",
  "bald-relink-reuse",
- "bald-reloc",
- "bald-reloc-records",
- "bald-reloc-scan",
- "bald-resolve-types",
- "bytemuck",
 ]
 
 [[package]]

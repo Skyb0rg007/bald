@@ -191,7 +191,7 @@ fn elf_calls_ignore_callee_sizes_but_still_follow_moved_bodies() {
                 false,
             );
             let log = link(dir, &args, false);
-            // Relocations are applied directly (`bald_elf_reuse`'s `cheap`).
+            // Relocations are applied directly (`bald_elf_reuse`).
             assert_eq!(relocated(&log), 0, "{triple}: {log}");
             fresh_equal(dir, &args);
         }

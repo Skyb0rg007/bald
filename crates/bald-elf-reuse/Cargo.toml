@@ -7,24 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-comdat-twins = { path = "../bald-comdat-twins" }
-bald-ppc64-calls = { path = "../bald-ppc64-calls" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bytemuck.workspace = true
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-output-apply-merge = { path = "../bald-output-apply-merge" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-
-bald-reloc = { path = "../bald-reloc" }
 
 [lints]
 workspace = true

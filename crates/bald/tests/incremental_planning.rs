@@ -5,9 +5,9 @@ fn checked(output: Output) -> String {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stderr).unwrap()
 }
-// Cached links apply relocations directly rather than replaying retained
-// results, on every target but x86-64's instruction-deletion streams: the
-// proof costs more than the arithmetic (`bald_elf_reuse`'s `cheap::direct`).
+// Cached links apply relocations directly: they retain no relocated
+// section contents, whose proof cost more than the arithmetic on every
+// target (`bald_elf_reuse`).
 fn relocated_hits(log: &str) -> usize {
     log.split(" bytes; ")
         .nth(1)
