@@ -102,8 +102,14 @@ fn decode_rename<'arg: 'link, 'link>(
     }
     // A path the old list has elsewhere moved rather than was renamed, as
     // rustc's rlibs do when a crate's uses of them change: pairing it by
-    // position would give it another input's record.
+    // position would give it another input's record. Inputs whose records
+    // hash alike can trade places, which no link can observe.
     let was: rustc_hash::FxHashSet<&str> = old_direct.iter().map(|(path, _)| *path).collect();
+    let records: rustc_hash::FxHashMap<&str, (u64, u64)> =
+        files.iter().map(|check| (check.cache_path, (check.size, check.chash))).collect();
+    let alike = |old: &str, new: &str| {
+        records.get(old).is_some_and(|&(size, hash)| hash != 0 && records.get(new) == Some(&(size, hash)))
+    };
     let mut forward: rustc_hash::FxHashMap<&str, &str> = Default::default();
     let mut reverse: rustc_hash::FxHashMap<&str, &str> = Default::default();
     let mut writes = Vec::new();
@@ -111,7 +117,7 @@ fn decode_rename<'arg: 'link, 'link>(
     let mut key_checks = Vec::new();
     for ((old, field_offset), &new) in old_direct.iter().zip(&current) {
         if old.len() != new.len()
-            || (*old != new && was.contains(new))
+            || (*old != new && was.contains(new) && !alike(old, new))
             || forward.get(old).is_some_and(|&seen| seen != new)
             || reverse.get(new).is_some_and(|&seen| seen != *old)
         {
