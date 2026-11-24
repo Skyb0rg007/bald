@@ -8,6 +8,12 @@ the cache off, byte for byte. The objects exercise every relaxation the
 patch path keeps windows for: calls, gp- and tp-relative accesses, and
 ALIGN padding; patches into relaxed sections follow recorded deletions.
 
+An `--incremental` re-placing patch moves changed code into the image's
+patch segments, a layout no scratch link has, and later relinks keep it.
+Such a case is counted and ends there; the generated objects cannot run,
+so re-place is checked by `fuzz-incremental-lua.py --cross riscv64`, which
+runs every output under qemu.
+
     uv run --managed-python --script scripts/test-riscv-relink.py target/ci-test/bald --seeds 8
 """
 import argparse
@@ -89,6 +95,8 @@ def main():
                 done = subprocess.run(command, capture_output=True, text=True, env=env)
                 if done.returncode:
                     sys.exit(f'link failed in {directory}: {" ".join(map(str, command))}\n{done.stderr}')
+                if 'replace-link' in done.stderr:
+                    return 'replace'
                 if 'patch-link' in done.stderr:
                     return 'patch'
                 return 'null' if 'null-link' in done.stderr else 'full'
@@ -108,6 +116,9 @@ def main():
                     compile(f'f{index}.c', source(seeds[index], index, count, constants[index]), cflags)
                 verdict = link(directory / 'out', directory / 'out.cache')
                 verdicts[verdict] = verdicts.get(verdict, 0) + 1
+                if verdict == 'replace':
+                    shutil.rmtree(directory)
+                    break
                 link(directory / 'scratch' / 'out', 0)
                 if (directory / 'out').read_bytes() != (directory / 'scratch' / 'out').read_bytes():
                     failures.append(f'seed {seed} case {number}: {verdict} relink differs from a scratch link '
