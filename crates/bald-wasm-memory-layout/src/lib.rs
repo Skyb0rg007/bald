@@ -197,7 +197,10 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     // defined; otherwise memory sizes count from the end of the data, which
     // follows the stack by default.
     let synthetic = &symbols[symbols.partition_point(|r| r.0 < synthetic_object)..];
-    let heap_end = stack_top.max(data_end);
+    // An `--incremental` image leaves room after its data for a re-placing
+    // patch (`bald_wasm_room::memory_end`).
+    let room = opts.reserves_memory_room().then(|| bald_wasm_room::memory_end(data_start, data_end));
+    let heap_end = stack_top.max(room.unwrap_or(data_end));
     let heap_base = if synthetic.iter().any(|r| objects[r.0].symbols[r.1].name == "__heap_base") {
         align(heap_end, 4)?
     } else {

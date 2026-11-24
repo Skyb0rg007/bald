@@ -21,6 +21,7 @@ fn compare(files: &[InputFile<'_>], placed_names: &[&str]) {
         .iter()
         .enumerate()
         .map(|(i, &name)| Placed {
+            replace: Default::default(),
             name: name.to_owned(),
             structure: 0,
             segments: Default::default(),

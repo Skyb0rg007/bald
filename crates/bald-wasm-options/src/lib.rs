@@ -160,6 +160,25 @@ impl Options {
         !self.strip_all || self.keep_sections.contains(name)
     }
     /// `-r`: relocatable output, possibly also `--shared`.
+    /// Whether the image keeps room in the file for a re-placing patch
+    /// (`bald_wasm_room`): an `--incremental` executable with no map.
+    pub fn reserves_room(&self) -> bool {
+        self.incremental && !self.relocatable() && !self.emit_relocs && !self.pic() && self.map.is_none()
+    }
+
+    /// Whether it keeps room in memory too, after its data: only where the
+    /// stack comes first (it would follow the data otherwise) and the
+    /// memory's size is not given.
+    pub fn reserves_memory_room(&self) -> bool {
+        self.reserves_room() && self.stack_first && self.initial_memory.is_none() && self.max_memory.is_none()
+    }
+
+    /// The arguments of `argv` that named direct inputs, in order.
+    pub fn direct_input_args<'a>(&self, argv: &[&'a str]) -> Vec<&'a str> {
+        let direct: std::collections::HashSet<_> = self.direct_inputs.iter().copied().collect();
+        argv.iter().copied().filter(|arg| direct.contains(&(arg.as_ptr() as usize, arg.len()))).collect()
+    }
+
     pub fn relocatable(&self) -> bool {
         matches!(self.output_kind, OutputKind::Relocatable | OutputKind::RelocatableShared)
     }

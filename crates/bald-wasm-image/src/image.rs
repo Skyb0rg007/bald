@@ -885,7 +885,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         wrapper_ids,
         synthetic_wrapper_ids,
     })?;
-    linked.placed = placed;
+    (linked.placed, linked.data_end) = (placed, data_end);
     Ok(linked)
 }
 

@@ -62,6 +62,34 @@ pub fn exchange(cache: CacheRead<'_>) -> Option<Record> {
 /// What changed since the cached link, whose record `previous` is, when
 /// its command line differs from this link's only in codegen units.
 pub fn churned(cache: CacheRead<'_>, previous: Option<Record>, inputs: &[Input<'_>]) -> Result<ForeignChanges, String> {
+    // An object after an archive or library could resolve against it
+    // differently: rustc's units all come before them.
+    let mut objects = true;
+    for input in inputs {
+        let path = match &input.kind {
+            InputKind::File(path) if input.direct => path.as_ref(),
+            InputKind::File(_)
+            | InputKind::NativeFile(_)
+            | InputKind::ScriptFile(_)
+            | InputKind::Lib(_)
+            | InputKind::Framework(_) => "",
+        };
+        let object = path.ends_with(".o");
+        if object && !objects && path.ends_with(".rcgu.o") {
+            return Err("a codegen unit follows an archive or library".into());
+        }
+        objects &= object;
+    }
+    churned_paths(cache, previous, bald_fast_relink_probe::direct_input_paths(inputs).collect())
+}
+
+/// [`churned`] for a link whose direct inputs are `current`, in order, and
+/// whose codegen units come before any archive or library.
+pub fn churned_paths(
+    cache: CacheRead<'_>,
+    previous: Option<Record>,
+    current: Vec<&str>,
+) -> Result<ForeignChanges, String> {
     let loaded = cache.loaded().ok_or(CACHE)?;
     let args = args_identity(cache).ok_or(CACHE)?;
     let previous = previous.ok_or("no record of the cached link's arguments")?;
@@ -115,25 +143,6 @@ pub fn churned(cache: CacheRead<'_>, previous: Option<Record>, inputs: &[Input<'
     if !cursor.is_finished() {
         return Err(CACHE.into());
     }
-    // An object after an archive or library could resolve against it
-    // differently: rustc's units all come before them.
-    let mut objects = true;
-    for input in inputs {
-        let path = match &input.kind {
-            InputKind::File(path) if input.direct => path.as_ref(),
-            InputKind::File(_)
-            | InputKind::NativeFile(_)
-            | InputKind::ScriptFile(_)
-            | InputKind::Lib(_)
-            | InputKind::Framework(_) => "",
-        };
-        let object = path.ends_with(".o");
-        if object && !objects && path.ends_with(".rcgu.o") {
-            return Err("a codegen unit follows an archive or library".into());
-        }
-        objects &= object;
-    }
-    let current: Vec<&str> = bald_fast_relink_probe::direct_input_paths(inputs).collect();
     let by_name = |paths: &[&str]| -> Result<FxHashMap<String, String>, String> {
         let mut named = FxHashMap::default();
         for path in paths {

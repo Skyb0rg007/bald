@@ -362,5 +362,5 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         }
         crate::reports::map(opts, &output, imports.len() as u32, global_imports.len() as u32, rows)?;
     }
-    Ok(Linked { bytes: output, staged, placed: None })
+    Ok(Linked { bytes: output, staged, placed: None, data_end: 0 })
 }

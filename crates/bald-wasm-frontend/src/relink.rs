@@ -36,14 +36,17 @@ pub fn open<'link>(storage: &'link LinkStorage, opts: &Options, argv: &[&str]) -
     // rustc names each codegen unit's object anew on every build. The rename
     // key leaves direct input paths out; the cache still proves the bytes of
     // every renamed file. A map names the inputs, so it keeps the strict key.
-    let rename = if opts.map.is_some() {
-        hash
+    // The churn key leaves rustc's codegen units out, whose set changes as
+    // it repartitions a crate: a re-placing patch adds and removes them.
+    let (rename, churn) = if opts.map.is_some() {
+        (hash, 0)
     } else {
         let inputs = direct_inputs(opts, argv).into_iter();
-        bald_relink_args::argument_hashes(argv, inputs, std::iter::empty(), None, args_hash(&[], opts.aux_hash), false)
-            .rename
+        let aux = args_hash(&[], opts.aux_hash);
+        let hashes = bald_relink_args::argument_hashes(argv, inputs, std::iter::empty(), None, aux, true);
+        (hashes.rename, if opts.incremental { hashes.churn } else { 0 })
     };
-    bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, rename, hash, false)
+    bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, rename, churn, false)
 }
 
 /// rustc deletes its output before every link, so a later relink restores
@@ -68,8 +71,7 @@ pub(crate) fn release_then_retain(opts: &Options, argv: &[&str], cache: CacheCom
 
 /// The arguments the parser took as direct path inputs, in order.
 fn direct_inputs<'a>(opts: &Options, argv: &[&'a str]) -> Vec<&'a str> {
-    let direct: std::collections::HashSet<_> = opts.direct_inputs.iter().copied().collect();
-    argv.iter().copied().filter(|arg| direct.contains(&(arg.as_ptr() as usize, arg.len()))).collect()
+    opts.direct_input_args(argv)
 }
 
 /// FNV-1a over the arguments, the contents of the files they named as the
@@ -165,6 +167,10 @@ pub fn try_fast(
     ) {
         bald_input_cache_state::veto_replan(cache.read());
     }
+    if bald_wasm_replace_relink::after_churn(cache, opts, &verdict, &|| direct_inputs(opts, argv)) {
+        timer.phase("replace-link");
+        return true;
+    }
     match verdict {
         ForeignVerdict::Null(plan) => {
             let before = cache.read().loaded().map(|loaded| OutputStamp {
@@ -195,10 +201,15 @@ pub fn try_fast(
                         return true;
                     }
                 }
-                Err(reason) if opts.stats => {
-                    eprintln!("bald: fast relink declined: {reason}");
+                Err(reason) => {
+                    if opts.stats {
+                        eprintln!("bald: fast relink declined: {reason}");
+                    }
+                    if bald_wasm_replace_relink::after_decline(cache, opts, &changes) {
+                        timer.phase("replace-link");
+                        return true;
+                    }
                 }
-                Err(_) => {}
             }
         }
         ForeignVerdict::Changed(_) if opts.stats => {
@@ -277,16 +288,10 @@ pub fn record(
     opts: &Options,
     cache: CacheCommit<'_>,
     files: &[bald_wasm_incr_snapshot::record::InputFile<'_>],
-    placed: Option<Vec<bald_wasm_incr_snapshot::record::Placed>>,
+    placed: Option<(Vec<bald_wasm_incr_snapshot::record::Placed>, u64)>,
 ) {
-    let Some(cache_path) = cache.cache_path() else {
-        return;
-    };
-    let path = bald_wasm_incr_snapshot::path_beside(cache_path);
-    let saved = placed
-        .filter(|_| bald_input_cache_state::null_allowed(cache.read()))
-        .and_then(|placed| bald_wasm_incr_snapshot::record::record_output(&opts.output, files, placed)?.save(&path));
-    if saved.is_none() {
-        let _ = std::fs::remove_file(&path);
+    if let Some(cache_path) = cache.cache_path() {
+        let placed = placed.filter(|_| bald_input_cache_state::null_allowed(cache.read()));
+        bald_wasm_replace_relink::record(opts, cache_path, files, placed);
     }
 }

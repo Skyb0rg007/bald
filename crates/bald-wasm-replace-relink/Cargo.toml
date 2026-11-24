@@ -1,0 +1,27 @@
+[package]
+name = "bald-wasm-replace-relink"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-replace-churn = { path = "../bald-elf-replace-churn" }
+bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-name = { path = "../bald-input-name" }
+bald-output-io = { path = "../bald-output-io" }
+bald-output-patch-write = { path = "../bald-output-patch-write" }
+bald-output-retain = { path = "../bald-output-retain" }
+bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-replace = { path = "../bald-wasm-replace" }
+bald-wasm-replace-state = { path = "../bald-wasm-replace-state" }
+hashbrown.workspace = true
+memmap2.workspace = true
+
+[lints]
+workspace = true

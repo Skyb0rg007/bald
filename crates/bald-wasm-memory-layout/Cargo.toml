@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-wasm-room = { path = "../bald-wasm-room" }
 bald-wasm-global-order = { path = "../bald-wasm-global-order" }
 bald-layout-sequence = { path = "../bald-layout-sequence" }
 bald-ragged-table = { path = "../bald-ragged-table" }

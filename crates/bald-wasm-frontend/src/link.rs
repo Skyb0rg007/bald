@@ -101,12 +101,11 @@ pub fn link(
             // Room for a re-placing patch (`bald_wasm_room`), recorded with
             // the snapshot this output's layout is read into. A map was
             // written of the image without it.
-            let roomy =
-                opts.incremental && !opts.relocatable() && !opts.emit_relocs && !opts.pic() && opts.map.is_none();
+            let roomy = opts.reserves_room();
             if let Some(reserved) = (roomy && linked.staged.is_none()).then(|| bald_wasm_room::reserve(&linked.bytes)) {
                 linked.bytes = reserved.unwrap_or(linked.bytes);
             }
-            let placed = linked.placed.take();
+            let placed = linked.placed.take().map(|placed| (placed, linked.data_end));
             let digests = bald_input_cache_state::output_digests(cache.commit().read());
             publish(linked, digests).map(|()| placed)
         });

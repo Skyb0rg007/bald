@@ -110,6 +110,16 @@ pub fn code_span(len: usize) -> usize {
     (4..=8).map(|quarters| power / 4 * quarters).find(|&span| span >= wanted).unwrap_or(wanted)
 }
 
+/// Where the heap starts in an `--incremental` image whose data runs from
+/// `start` to `end`: past room for a re-placing patch to place new data in,
+/// a quarter of the data more and 64 KiB, in the steps of [`code_span`] and
+/// 16-byte aligned. Data that grows within a step leaves the heap where a
+/// full link puts it.
+pub fn memory_end(start: u64, end: u64) -> u64 {
+    let span = code_span(usize::try_from(end.saturating_sub(start)).unwrap_or(usize::MAX)) as u64;
+    (start + span).next_multiple_of(16)
+}
+
 /// The zeros in the room after a CODE section of `len` bytes.
 pub fn code_room(len: usize) -> usize {
     code_span(len) - len - FRAMING

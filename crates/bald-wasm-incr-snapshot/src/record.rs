@@ -34,6 +34,9 @@ pub struct Placed {
     pub offsets: Vec<(Spot, u64, bald_wasm_incr_state::offsets::Binding, u8)>,
     pub code: Vec<PlacedCode>,
     pub data: Vec<(u64, Spot)>,
+    /// Where its symbols and debug contributions went, for a re-placing
+    /// patch (`bald_wasm_replace_state`); named by its input name here.
+    pub replace: bald_wasm_replace_state::Object,
 }
 
 pub struct PlacedCode {
@@ -67,6 +70,7 @@ pub fn place_mapped(
     target: impl Fn(&Reloc) -> Option<bald_wasm_incr_state::offsets::Binding>,
     custom_at: impl Fn(&bald_wasm_object::object::Custom<'_>) -> Option<u32>,
 ) -> Placed {
+    let replace = replace_symbols(object, &body, &data, &custom_at);
     let segments = bald_wasm_incr_state::segments::Plan::record(object, |ci| body(ci).is_some(), index);
     let structure = structure_for(object, opts);
     // Only a fixed chunk's bytes are compared later, and only a placed
@@ -140,6 +144,7 @@ pub fn place_mapped(
         })
         .collect();
     Placed {
+        replace,
         name: object.name.clone(),
         structure,
         segments: segments.unwrap_or_default(),
@@ -149,6 +154,40 @@ pub fn place_mapped(
         code,
         data,
     }
+}
+
+/// The defined functions and data of `object` where the link put them, and
+/// its contributions to custom sections.
+fn replace_symbols(
+    object: &Object<'_>,
+    body: &impl Fn(usize) -> Option<u32>,
+    data: &impl Fn(usize) -> Spot,
+    custom_at: &impl Fn(&bald_wasm_object::object::Custom<'_>) -> Option<u32>,
+) -> bald_wasm_replace_state::Object {
+    use bald_wasm_replace_state::{Custom, Data, Function};
+    let defined = |kind| object.symbols.iter().filter(move |s| s.kind == kind && !s.undefined() && !s.name.is_empty());
+    let functions = defined(0)
+        .filter_map(|s| {
+            let body = body((s.index as usize).checked_sub(object.imports.len())?)?;
+            Some(Function { name: s.name.to_owned(), local: s.local(), body })
+        })
+        .collect();
+    let data = defined(1)
+        .filter_map(|s| {
+            let Spot::Address(at) = data(s.index as usize) else {
+                return None;
+            };
+            let read_only = object.data_names.get(s.index as usize).is_some_and(|name| name.starts_with(".rodata"));
+            Some(Data { name: s.name.to_owned(), local: s.local(), address: at + s.offset, size: s.size, read_only })
+        })
+        .collect();
+    let customs = (object.custom.iter())
+        .filter_map(|c| {
+            let offset = u64::from(custom_at(c)?);
+            Some(Custom { section: c.name.clone(), offset, len: c.chunk.bytes.len() as u64 })
+        })
+        .collect();
+    bald_wasm_replace_state::Object { name: String::new(), functions, data, customs }
 }
 
 /// The snapshot of a link whose output is at `output`.

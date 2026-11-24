@@ -108,7 +108,9 @@ fn run(path: &Path) -> Option<String> {
 fn verdict(out: &Output) -> &'static str {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
-    if err.contains("patch-link") {
+    if err.contains("replace-link") {
+        "replace"
+    } else if err.contains("patch-link") {
         "patch"
     } else if err.contains("null-link") {
         "null"
@@ -1210,4 +1212,46 @@ fn incremental_images_reserve_room_after_code_data_and_debug_sections() {
     let patched = std::fs::read(t.path("out.wasm")).unwrap();
     assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
     assert_eq!(patched, std::fs::read(t.path("scratch/out.wasm")).unwrap());
+}
+
+/// rustc repartitions a crate's codegen units as an edit changes its
+/// functions' sizes, renaming the units: a re-placing patch keeps every
+/// function and datum where it was, by its name, and the module runs as a
+/// full link of the same units does, with debug information.
+#[test]
+fn moved_codegen_units_re_place() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental"]);
+    let run_c = "int value(int);\n__attribute__((export_name(\"run\"))) int run(void) { return value(5); }\n";
+    let helper = |k: i32| format!("static const char tag[] = \"tag {k}\";\nint helper(int x) {{ return x * 2 + tag[4]; }}\n");
+    let value = |k: i32, extra: &str| format!("int helper(int);\n{extra}int value(int x) {{ return helper(x) + {k}; }}\n");
+    let flags = ["-O1", "-g"];
+    let mut units = |t: &mut Relink, sources: &[(&str, String)]| {
+        t.inputs = vec![t.compile("run.rcgu.c", run_c, &flags).to_string_lossy().into_owned()];
+        for (name, source) in sources {
+            t.inputs.push(t.compile(name, source, &flags).to_string_lossy().into_owned());
+        }
+    };
+    units(&mut t, &[("a1.rcgu.c", format!("{}{}", helper(1), value(1, "")))]);
+    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    let edits = [
+        // The unit is renamed and grows a function.
+        vec![("a2.rcgu.c", format!("{}{}", helper(1), value(2, "int spare(int y) { return y * 3; }\n")))],
+        // A function moves to a new unit, its constant changing.
+        vec![("b3.rcgu.c", helper(7)), ("c3.rcgu.c", value(3, ""))],
+        // And back.
+        vec![("a4.rcgu.c", format!("{}{}", helper(1), value(4, "")))],
+    ];
+    for edit in edits {
+        units(&mut t, &edit);
+        let log = t.link("out.wasm", &[]);
+        assert_eq!(verdict(&log), "replace", "{}", String::from_utf8_lossy(&log.stderr));
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        if let Some(ran) = run(&t.path("scratch/out.wasm")) {
+            assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()));
+        }
+    }
+    assert_eq!(verdict(&t.link("out.wasm", &[])), "null");
 }

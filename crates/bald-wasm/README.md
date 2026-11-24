@@ -469,6 +469,27 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   73 ms full link, a same-size patch took 12 ms and a null link 3-7 ms;
   without `-g`, `--incremental` growth patches took 6-9 ms against a 37 ms
   full link.
+- **Re-placing patches.** rustc repartitions a crate's codegen units as an
+  edit changes its functions' sizes, renaming the units it moved, so every
+  such edit would change most of a byte-identical image. Under
+  `--incremental`, when only codegen units (`*.rcgu.o`) came, went or
+  changed, the patch keeps each function's index and body slot, and each
+  datum's address, by name: a moved function whose bytes are its slot's is
+  left alone, a changed one is written into its slot, or appended with the
+  slot calling it if it outgrew it, and a new one is appended; rustc's
+  renumbered read-only constants are found by their bytes, and new data goes
+  to memory left free before the heap (`--stack-first`, no explicit memory
+  size). The replaced units' compile units are blanked to filler units and
+  the placed units' debug contributions appended, relocated against where
+  their code went, so line tables describe the new code. All of it goes in
+  the room after each section. The module behaves as a full link of the same
+  objects but for function indices and placements a program cannot observe;
+  it is not the image a full link writes, so later edits to it re-place
+  too, until one declines (room used up, a new import, type, global or
+  table entry) and the link runs in full. On ripgrep's 69 MB `-g` dev build
+  edits that changed code size relinked in 29-48 ms, where a full link
+  takes 150-180; twenty in a row fit the room. The state it needs is kept
+  in `<cache>.wasm-replace` (`bald-wasm-replace-state`).
 - **Replay.** `--reproduce=FILE` writes the consumed inputs and a replay
   response file to a tar archive, even when the link fails.
   `--rsp-quoting=posix|windows` selects response-file quoting.

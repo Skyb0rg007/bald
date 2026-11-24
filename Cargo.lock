@@ -18206,6 +18206,7 @@ dependencies = [
  "bald-wasm-output",
  "bald-wasm-parse",
  "bald-wasm-partial",
+ "bald-wasm-replace-relink",
  "bald-wasm-reports",
  "bald-wasm-resolution",
  "bald-wasm-room",
@@ -18507,6 +18508,7 @@ dependencies = [
  "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-replace-state",
  "bald-wasm-room",
  "memmap2",
 ]
@@ -18646,6 +18648,7 @@ dependencies = [
  "bald-wasm-global-order",
  "bald-wasm-memory-types",
  "bald-wasm-resolution",
+ "bald-wasm-room",
  "bald-wasm-segments",
  "bald-wasm-select",
  "bald-wasm-strings",
@@ -18893,6 +18896,62 @@ dependencies = [
  "bald-binary-write",
  "bald-wasm-binary",
  "bald-wasm-value-types",
+]
+
+[[package]]
+name = "bald-wasm-replace"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-wasm-incr-fingerprint",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "bald-wasm-parse",
+ "bald-wasm-patch",
+ "bald-wasm-replace-image",
+ "bald-wasm-replace-state",
+ "bald-wasm-room",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-replace-image"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-room",
+ "bald-wasm-types",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-replace-relink"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-churn",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-name",
+ "bald-output-io",
+ "bald-output-patch-write",
+ "bald-output-retain",
+ "bald-wasm-incr-snapshot",
+ "bald-wasm-options",
+ "bald-wasm-replace",
+ "bald-wasm-replace-state",
+ "hashbrown 0.15.5",
+ "memmap2",
+]
+
+[[package]]
+name = "bald-wasm-replace-state"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-input-cache-io",
+ "bald-input-name",
+ "bald-wasm-room",
 ]
 
 [[package]]
