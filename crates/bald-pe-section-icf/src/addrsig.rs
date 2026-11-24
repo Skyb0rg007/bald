@@ -16,6 +16,40 @@ const SHARDS: usize = 64;
 /// A definition's (object, section).
 type At = (usize, usize);
 
+/// Each section's external names, flat: section `si`'s are
+/// `names[starts[si]..starts[si + 1]]` (one vector per section of
+/// Chromium's objects cost millions of allocations).
+#[derive(Default)]
+struct SectionNames<'a> {
+    starts: Vec<u32>,
+    names: Vec<&'a [u8]>,
+}
+
+impl<'a> SectionNames<'a> {
+    fn new(sections: usize, mut pairs: Vec<(u32, &'a [u8])>) -> Self {
+        pairs.sort_by_key(|&(section, _)| section);
+        let mut starts = vec![0; sections + 1];
+        for &(section, _) in &pairs {
+            starts[section as usize + 1] += 1;
+        }
+        for index in 0..sections {
+            starts[index + 1] += starts[index];
+        }
+        Self { starts, names: pairs.into_iter().map(|(_, name)| name).collect() }
+    }
+
+    fn of(&self, section: usize) -> &[&'a [u8]] {
+        &self.names[self.starts[section] as usize..self.starts[section + 1] as usize]
+    }
+}
+
+/// One shard's definitions: each name's first, and any further ones.
+#[derive(Default)]
+struct Definitions<'a> {
+    first: FxHashMap<&'a [u8], At>,
+    more: FxHashMap<&'a [u8], Vec<At>>,
+}
+
 fn shard(name: &[u8]) -> usize {
     use std::hash::{Hash, Hasher};
     let mut hasher = rustc_hash::FxHasher::default();
@@ -27,7 +61,7 @@ struct Scan<'a> {
     unique: Vec<bool>,
     significant: [Vec<&'a [u8]>; SHARDS],
     definitions: [Vec<(&'a [u8], At)>; SHARDS],
-    section_names: Vec<Vec<&'a [u8]>>,
+    section_names: SectionNames<'a>,
     aliases: Vec<(&'a [u8], &'a [u8])>,
 }
 
@@ -42,9 +76,10 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
         unique: vec![false; object.sections.len()],
         significant: std::array::from_fn(|_| Vec::new()),
         definitions: std::array::from_fn(|_| Vec::new()),
-        section_names: vec![Vec::new(); object.sections.len()],
+        section_names: SectionNames::default(),
         aliases: Vec::new(),
     };
+    let mut section_names = Vec::new();
     let mark = |out: &mut Scan<'a>, index: usize| {
         let symbol = &object.symbols[index];
         if symbol.section_number > 0 {
@@ -86,7 +121,7 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
             let si = symbol.section_number as usize - 1;
             out.definitions[shard(name)].push((name, (oi, si)));
-            out.section_names[si].push(name);
+            section_names.push((si as u32, name));
             if (options.export_all && options.filter.allows(&object.name, name)) || out.unique[si] {
                 out.significant[shard(name)].push(name);
             }
@@ -100,6 +135,7 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
             }
         }
     }
+    out.section_names = SectionNames::new(object.sections.len(), section_names);
     Ok(out)
 }
 
@@ -117,16 +153,25 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
     let scans =
         (objects.par_iter().enumerate()).map(|(oi, object)| scan(oi, object, options)).collect::<Result<Vec<_>>>()?;
     // Merging 450k definitions into one map serially cost Godot 67 ms.
-    let definitions: Vec<FxHashMap<&[u8], Vec<At>>> = (0..SHARDS)
+    let definitions: Vec<Definitions<'_>> = (0..SHARDS)
         .into_par_iter()
         .map(|index| {
-            let mut map: FxHashMap<_, Vec<_>> = FxHashMap::default();
+            // Sized up front: growing Chromium's shards rehashed millions of names.
+            let count = scans.iter().map(|scan| scan.definitions[index].len()).sum();
+            let mut shard = Definitions {
+                first: FxHashMap::with_capacity_and_hasher(count, Default::default()),
+                more: FxHashMap::default(),
+            };
             for scan in &scans {
                 for &(name, at) in &scan.definitions[index] {
-                    map.entry(name).or_default().push(at);
+                    if let Some(&first) = shard.first.get(name) {
+                        shard.more.entry(name).or_insert_with(|| vec![first]).push(at);
+                    } else {
+                        shard.first.insert(name, at);
+                    }
                 }
             }
-            map
+            shard
         })
         .collect();
     // Significant names are sharded the same way: objects without an
@@ -135,6 +180,7 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
         .into_par_iter()
         .map(|index| scans.iter().flat_map(|scan| scan.significant[index].iter().copied()).collect())
         .collect();
+    aliases.reserve(scans.iter().map(|scan| scan.aliases.len()).sum());
     for scan in scans {
         unique.push(scan.unique);
         section_names.push(scan.section_names);
@@ -162,8 +208,11 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
                         // those hidden by a strong definition or another weak alias.
                         names.extend(targets.iter().copied());
                     }
-                    if let Some(defined) = definitions[shard(name)].get(name) {
+                    let shard = &definitions[shard(name)];
+                    if let Some(defined) = shard.more.get(name) {
                         sections.extend(defined.iter().copied());
+                    } else if let Some(&first) = shard.first.get(name) {
+                        sections.push(first);
                     }
                     (names, sections)
                 },
@@ -181,7 +230,7 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
                 unique[oi][si] = true;
                 // Local aliases inside a discarded COMDAT must also keep the
                 // selected definition's address distinct.
-                names.extend(section_names[oi][si].iter().copied());
+                names.extend(section_names[oi].of(si).iter().copied());
             }
         }
         let shards: Vec<u8> = names.par_iter().map(|name| shard(name) as u8).collect();
