@@ -7,8 +7,10 @@ fn checked(output: Output) -> String {
 }
 /// x86-64 applies relocations directly instead of retaining their results:
 /// the proof costs more than the arithmetic (`bald-elf-reuse`'s `cheap`).
+/// Whether cached links retain relocated sections for replay: x86-64 and
+/// RISC-V apply them directly (`bald_elf_reuse`'s `cheap::direct`).
 fn retains_relocations(triple: &str) -> bool {
-    !triple.starts_with("x86_64")
+    !triple.starts_with("x86_64") && !triple.starts_with("riscv")
 }
 fn relocated_hits(log: &str) -> usize {
     log.split(" bytes; ")
