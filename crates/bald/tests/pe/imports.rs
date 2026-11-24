@@ -405,3 +405,52 @@ fn ignore_4217_silences_local_import_warnings() {
         }
     }
 }
+
+/// A definition of `__imp_x` supplies references to it even where /OPT:REF
+/// collects it, as lld-link resolves before GC: rustc defines its own
+/// `__imp_` pointers in NODUPLICATES COMDATs, and Chromium's chrome.dll
+/// (`/WX`) refers to some only from dead sections. No local import is made
+/// and no LNK4217 warned of; a live reference still uses the definition.
+#[test]
+fn collected_imp_definitions_are_not_local_imports() {
+    if !tools() || !has("llvm-mc") {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let assemble = |stem: &str, text: &str| {
+        let source = t.path(&format!("{stem}.s"));
+        std::fs::write(&source, text).unwrap();
+        let object = t.path(&format!("{stem}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&source));
+        object
+    };
+    let definer = assemble(
+        "definer",
+        "  .section .rdata,\"dr\"\n  .globl x\nx: .quad 42\n\
+         \x20 .section .data,\"dw\",one_only,__imp_x\n  .globl __imp_x\n  .p2align 3\n__imp_x: .quad x\n",
+    );
+    let user = assemble(
+        "user",
+        "  .section .text,\"xr\",one_only,keep\n  .globl keep\nkeep: ret\n\
+         \x20 .section .text,\"xr\",one_only,user\n  .globl user\nuser: movq __imp_x(%rip), %rax\n  ret\n",
+    );
+    for root in ["keep", "user"] {
+        for option in ["/OPT:REF", "/OPT:NOREF"] {
+            for (tag, mut linker) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))]
+            {
+                let out = t.path(&format!("collected_{tag}.dll"));
+                linker
+                    .args(["/dll", "/noentry", "/nodefaultlib", "/WX", option])
+                    .arg(format!("/include:{root}"))
+                    .arg(format!("/out:{}", out.display()))
+                    .args([&definer, &user]);
+                let linked = linker.output().unwrap();
+                assert!(linked.status.success(), "{tag} {root} {option}: {}", stderr(&linked));
+            }
+        }
+    }
+}

@@ -92,9 +92,13 @@ fn local_imports<'a>(objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>, imp
                     IMAGE_SYM_ABSOLUTE => true,
                     // A common symbol (its value is its size).
                     0 => true,
-                    number if number > 0 => {
-                        (prepared.placements[oi]).get(number as usize - 1).is_some_and(|placement| !placement.dropped)
-                    }
+                    // lld-link resolves `__imp_X` before /OPT:REF, so a
+                    // definition GC later collects still supplies it (rustc
+                    // defines its own `__imp_` pointers in NODUPLICATES
+                    // COMDATs). X itself must survive: the pointer needs it.
+                    number if number > 0 => (prepared.placements[oi]).get(number as usize - 1).is_some_and(|placement| {
+                        if name.starts_with(b"__imp_") { !placement.discarded() } else { !placement.dropped }
+                    }),
                     _ => false,
                 };
                 if live {
