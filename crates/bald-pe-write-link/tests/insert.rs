@@ -153,14 +153,30 @@ fn gnu_default_replacement_script_generates_tables_and_bounds() {
     assert_eq!(&image[file..file + 8], &[11, 0, 0, 0, 22, 0, 0, 0]);
     assert_eq!(u64::from_le_bytes(image[data..data + 8].try_into().unwrap()), opts.image_base + rva);
     assert_eq!(u64::from_le_bytes(image[data + 8..data + 16].try_into().unwrap()), opts.image_base + rva + 8);
-    let (_, rdata, _) = section(&image, b".rdata");
-    assert_eq!(
-        &image[rdata..rdata + 32],
-        &[
-            255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0,
-            0, 0, 0, 0, 0, 0, 0
-        ]
-    );
+    // The constructor list, then the destructor list, each empty.
+    let lists = [[255; 8], [0; 8], [255; 8], [0; 8]].concat();
+    let (_, contents) = raw(&image, ctor_section(default));
+    assert!(contents.windows(32).any(|window| window == lists), "no empty constructor lists");
+}
+
+/// The output section the default script's `__CTOR_LIST__` is in: `.text`
+/// in binutils 2.42, `.rdata` in newer releases (2.46).
+#[cfg(target_os = "linux")]
+fn ctor_section(script: &str) -> &'static [u8] {
+    let at = script.find("__CTOR_LIST__ = .").expect("default script defines __CTOR_LIST__");
+    let rdata = script.find(".rdata BLOCK").expect("default script has .rdata");
+    if rdata < at { b".rdata" } else { b".text" }
+}
+
+/// A section's RVA and raw contents.
+#[cfg(target_os = "linux")]
+fn raw<'a>(image: &'a [u8], name: &[u8]) -> (u64, &'a [u8]) {
+    let (rva, file, index) = section(image, name);
+    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+    let optional = u16::from_le_bytes(image[pe + 20..pe + 22].try_into().unwrap()) as usize;
+    let h = pe + 24 + optional + index * 40;
+    let size = u32::from_le_bytes(image[h + 16..h + 20].try_into().unwrap()) as usize;
+    (rva, &image[file..file + size])
 }
 
 #[cfg(target_os = "linux")]
@@ -251,14 +267,16 @@ fn default_script_bounds_include_common_storage_and_runtime_lists() {
     let reference = reference_image(&bytes, script, opts.image_base);
     for image in [&reference, &candidate] {
         let (bss, _, _) = section(image, b".bss");
-        let (rdata, _, _) = section(image, b".rdata");
+        let (lists, contents) = raw(image, ctor_section(script));
         let (_, data, _) = section(image, b".data");
         let pointers: Vec<_> =
             (0..4).map(|i| u64::from_le_bytes(image[data + i * 8..data + i * 8 + 8].try_into().unwrap())).collect();
         assert_eq!(pointers[0], opts.image_base + bss);
         assert_eq!(pointers[1], opts.image_base + bss + 12);
         assert_eq!(pointers[2], opts.image_base + bss);
-        assert_eq!(pointers[3], opts.image_base + rdata);
+        // `__CTOR_LIST__` addresses the list's -1 sentinel.
+        let ctor = usize::try_from(pointers[3] - opts.image_base - lists).unwrap();
+        assert_eq!(&contents[ctor..ctor + 8], &[255; 8]);
     }
 }
 
