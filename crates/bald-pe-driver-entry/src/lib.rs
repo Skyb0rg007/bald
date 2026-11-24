@@ -18,8 +18,20 @@ pub fn mangled_entry(entry: &str, i386: bool, cache: &bald_pe_extract_types::Ext
             })
             .map(|symbol| object.symbol_name(symbol))
     });
-    if eager.clone().any(|name| name == entry.as_bytes())
-        || cache.names.lookup(entry.as_bytes()).is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some))
+    // The archive index answers at once; the command line's objects, read in
+    // parallel, otherwise (each extraction round asks again).
+    let defined_eagerly = || {
+        cache.object_slots.par_iter().any(|&slot| {
+            let object = &cache.objects[&(slot, u64::MAX)];
+            object.symbols.iter().any(|symbol| {
+                ((symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0)
+                    || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
+                    && object.symbol_name(symbol) == entry.as_bytes()
+            })
+        })
+    };
+    if cache.names.lookup(entry.as_bytes()).is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some))
+        || defined_eagerly()
     {
         return None;
     }
