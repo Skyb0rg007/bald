@@ -378,6 +378,15 @@ pub fn prepare(
             }
             imports.local_got.insert(name, slot);
         }
+        // A weak thread variable defined here is reached through the
+        // `__thread_ptrs` cell dyld binds by name to whichever copy it
+        // coalesces to. Others are addressed directly: their cell is a
+        // rebase to where the descriptor was.
+        if global_of(name).is_some_and(|global| global.flags & GlobalState::WEAK != 0)
+            && let Some(slot) = state.import(&text(name)).and_then(|import| import.tlv)
+        {
+            imports.tlv.insert(name, slot);
+        }
     }
     // Each atom's symbols and key, for liveness and placement alike.
     let (symbols_by_atom, keys): (Vec<Vec<Vec<usize>>>, Vec<Vec<u64>>) = {
