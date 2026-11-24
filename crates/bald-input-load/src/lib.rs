@@ -39,7 +39,8 @@ pub struct InputContext<'a> {
     storage: &'a LinkStorage,
     cache: cache::CacheRecorder<'a>,
     dependencies: bald_input_cache_notes::dependencies::Ledger,
-    record_dependencies: bool,
+    /// Whether reports (`--reproduce`, dependency files) need every file read.
+    pub record_dependencies: bool,
     archive_reports: Option<Box<bald_input_cache_notes::archives::Archives>>,
     report_names: bool,
     trace_inputs: Option<Box<TraceInputs<'a>>>,
@@ -515,10 +516,6 @@ impl<'a> InputContext<'a> {
         }
     }
     /// Every opened path once, in input order followed by other discovered paths.
-    /// Whether reports (`--reproduce`, dependency files) need every file read.
-    pub fn records_dependencies(&self) -> bool {
-        self.record_dependencies
-    }
     pub fn dependencies(&self) -> Vec<PathBuf> {
         self.dependencies.snapshot()
     }

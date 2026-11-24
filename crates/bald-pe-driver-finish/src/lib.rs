@@ -523,7 +523,7 @@ pub fn finish<'link>(
     };
     // Compiler PDBs are read during PDB writing: record them for the cache
     // and for reports such as `/reproduce`, which must ship them too.
-    if input_context.cache_recorder().is_enabled() || input_context.records_dependencies() {
+    if input_context.cache_recorder().is_enabled() || input_context.record_dependencies {
         for object in &objects {
             for section in &object.sections {
                 if bald_coff_types::is_codeview_type_section(object.section_name(section)) {
