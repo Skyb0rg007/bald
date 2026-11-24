@@ -282,9 +282,11 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 );
             }
             let layout = copy.inputs.layout;
-            let a53 = (copy.inputs.record_a53
-                && bald_input_cache_state::incremental_enabled(copy.inputs.cache.read())
-                && layout.relocation.arch.is_aarch64())
+            // Every cached link records where its erratum fixes went: Ubuntu's
+            // AArch64 GCC asks for them by default, and an in-place patch
+            // needs them, `--incremental` or not. Capturing costs no
+            // measurable time beside a 1.4 GB debug link.
+            let a53 = (copy.inputs.record_a53 && layout.relocation.arch.is_aarch64())
             .then(|| {
                 copy.inputs.reuse.and_then(|_| {
                     bald_elf_incr_errata::record::Capture::new(

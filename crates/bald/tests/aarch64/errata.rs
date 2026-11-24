@@ -681,3 +681,42 @@ fn incremental_erratum_patches_match_scratch_links() {
         );
     }
 }
+
+/// A cached link without `--incremental` records where its erratum fixes
+/// went too (Ubuntu's AArch64 GCC asks for both by default), so an edit
+/// that keeps every body's size is patched in place, as a scratch link has it.
+#[test]
+fn cached_links_with_erratum_fixes_patch_in_place() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = |value: u32| {
+        format!(
+            ".section .text.a,\"ax\"\n.globl _start\n_start:\n bl f\n mov x8, #93\n svc #0\n\
+             .section .text.f,\"ax\"\n.globl f\nf:\n ldr x5, [sp]\n madd x0, x1, x3, x4\n\
+             .rept 8\n nop\n .endr\n mov x0, #{value}\n ret\n"
+        )
+    };
+    let t = A::new();
+    let args = ["--fix-cortex-a53-843419", "--fix-cortex-a53-835769"];
+    for (value, patched) in [(1, false), (2, true), (3, true)] {
+        let o = assemble(&t, "fixed.s", &src(value));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        command.args(["--no-fork", "--stats", "-static", "-e", "_start", "-o"]).arg(t.path("out"));
+        let linked = command.args(args).arg(&o).output().unwrap();
+        let log = String::from_utf8_lossy(&linked.stderr);
+        assert!(linked.status.success(), "{log}");
+        assert_eq!(log.contains("patch-link"), patched, "{value}: {log}");
+        let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env("BALD_CACHE", "0")
+            .args(["--no-fork", "-static", "-e", "_start", "-o"])
+            .arg(t.path("scratch"))
+            .args(args)
+            .arg(&o)
+            .output()
+            .unwrap();
+        assert!(scratch.status.success());
+        assert!(std::fs::read(t.path("out")).unwrap() == std::fs::read(t.path("scratch")).unwrap(), "{value}");
+    }
+}
