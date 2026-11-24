@@ -140,9 +140,9 @@ impl<'a, 'input> Pages<'a, 'input> {
         }
     }
 
-    /// Read `len` bytes at `at` as the patch leaves them.
-    pub(crate) fn read(&mut self, at: usize, len: usize) -> Option<Vec<u8>> {
-        self.overlay.read(at as u64, len)
+    /// Read `len` bytes at `at` as the patch leaves them, without loading pages.
+    pub(crate) fn peek(&self, at: usize, len: usize) -> Option<Vec<u8>> {
+        self.overlay.peek(at as u64, len)
     }
 
     /// Derive the new UUID as a full link would, from page hashes taken

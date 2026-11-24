@@ -242,6 +242,32 @@ impl<'f, 'i> Overlay<'f, 'i> {
         Some(out)
     }
 
+    /// `len` bytes at `at`, as `read` returns them, without loading pages:
+    /// a scan of many places a patch mostly leaves alone keeps the overlay
+    /// (and what signing and publication visit) to the pages it writes.
+    pub fn peek(&self, at: u64, len: usize) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity(len);
+        while out.len() < len {
+            let offset = at + out.len() as u64;
+            let (index, within) = (offset / PAGE, (offset % PAGE) as usize);
+            let page_len = (index * PAGE + PAGE).min(self.limit).saturating_sub(index * PAGE) as usize;
+            let count = page_len.checked_sub(within).filter(|&count| count > 0)?.min(len - out.len());
+            if let Some((_, page)) = self.pages.get(&index) {
+                out.extend_from_slice(&page[within..within + count]);
+                continue;
+            }
+            let (start, present) = (out.len(), self.file_len.saturating_sub(offset).min(count as u64) as usize);
+            out.resize(start + count, 0);
+            match &self.mapped {
+                Some(mapped) => {
+                    out[start..start + present].copy_from_slice(mapped.get(offset as usize..offset as usize + present)?)
+                }
+                None => read_exact_at(self.file, &mut out[start..start + present], offset).ok()?,
+            }
+        }
+        Some(out)
+    }
+
     fn is_changed(&self, index: u64, (before, after): &Page<'_>) -> bool {
         if matches!(after, Cow::Borrowed(_)) {
             return true;
@@ -267,5 +293,35 @@ impl<'f, 'i> Overlay<'f, 'i> {
         let page = self.pages.remove(&index)?;
         let changed = self.is_changed(index, &page);
         Some((page.1, changed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Overlay, PAGE};
+    use std::io::Write as _;
+
+    /// A peek sees the patch's writes and the file's bytes, through a map
+    /// or not, yet loads no page: only written pages are signed and published.
+    #[test]
+    fn peeks_read_as_the_patch_leaves_bytes_without_loading_pages() {
+        let mut file = tempfile::tempfile().unwrap();
+        let bytes: Vec<u8> = (0..3 * PAGE + 100).map(|at| (at % 251) as u8).collect();
+        file.write_all(&bytes).unwrap();
+        let map = Some(unsafe { memmap2::Mmap::map(&file) }.unwrap());
+        for mapped in [None, map] {
+            let mut overlay = Overlay::with_map(&file, 4 * PAGE, mapped, false);
+            overlay.write(PAGE - 2, b"abcd").unwrap();
+            let (at, len) = (PAGE - 10, 2 * PAGE as usize + 300);
+            let peeked = overlay.peek(at, len).unwrap();
+            // Only the two pages the write straddles.
+            assert_eq!(overlay.loaded().count(), 2);
+            assert_eq!(peeked, overlay.read(at, len).unwrap());
+            assert_eq!(&peeked[8..12], b"abcd");
+            assert_eq!(peeked[20], bytes[(at + 20) as usize]);
+            // Past the file's end, below the limit, pages read as zeros.
+            assert!(peeked[(3 * PAGE + 100 - at) as usize..].iter().all(|&byte| byte == 0));
+            assert_eq!(overlay.peek(4 * PAGE - 1, 2), None);
+        }
     }
 }

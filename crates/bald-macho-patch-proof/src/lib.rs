@@ -373,7 +373,7 @@ fn rename_debug_map(
         let strx = u32::from_le_bytes(symbol[..4].try_into().unwrap_or_default()) as usize;
         let len = (longest + 1).min(strsize.saturating_sub(strx));
         let at = stroff + strx;
-        let name = pages.read(at, len).ok_or_else(|| String::from("the output's string table cannot be read"))?;
+        let name = pages.peek(at, len).ok_or_else(|| String::from("the output's string table cannot be read"))?;
         for new in renames.apply(&name) {
             pages.write(at, new).ok_or_else(|| String::from("the output's string table cannot be written"))?;
         }
