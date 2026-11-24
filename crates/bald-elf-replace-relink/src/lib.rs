@@ -452,7 +452,7 @@ fn place(
             || parsed.dynamic.as_ref().is_some_and(|dynamic| dynamic.get(bald_elf_types::DT_NEEDED as u64).is_some());
         let riscv = parsed.elf.header.machine == bald_elf_types::EM_RISCV;
         if riscv {
-            complete::loads::attributes(&parsed, &changed, (&shelf, &tables), attempt.lld)?;
+            bald_elf_replace_loads::attributes(&parsed, &changed, (&shelf, &tables), attempt.lld)?;
         }
         let loads = riscv && loader && !attempt.lld && !attempt.shared;
         if loads && attempt.exports.is_none() {
@@ -464,7 +464,7 @@ fn place(
             if attempt.exports.as_ref().is_some_and(policy) {
                 return Ok(true);
             }
-            complete::loads::stands(loaded, &parsed, state.as_ref(), &changed, (&shelf, &tables), (name, attempt.gc))
+            bald_elf_replace_loads::stands(loaded, &parsed, state.as_ref(), &changed, (&shelf, &tables), (name, attempt.gc))
         };
         let (hidden, localized) =
             exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);

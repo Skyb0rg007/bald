@@ -17,6 +17,7 @@ bald-elf-replace-room = { path = "../bald-elf-replace-room" }
 bald-input-member-hashes = { path = "../bald-input-member-hashes" }
 bald-elf-replace-properties = { path = "../bald-elf-replace-properties" }
 bald-elf-replace-complete = { path = "../bald-elf-replace-complete" }
+bald-elf-replace-loads = { path = "../bald-elf-replace-loads" }
 bald-build-id-ledger = { path = "../bald-build-id-ledger" }
 bald-elf-ctf = { path = "../bald-elf-ctf" }
 bald-elf-replace-imports = { path = "../bald-elf-replace-imports" }

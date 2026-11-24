@@ -14,7 +14,6 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use bald_input_cache_format::Loaded;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-pub mod loads;
 pub mod moves;
 mod sooner;
 pub mod template;

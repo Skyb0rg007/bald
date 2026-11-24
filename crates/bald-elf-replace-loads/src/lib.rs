@@ -12,8 +12,8 @@ use rustc_hash::FxHashSet;
 
 /// Whether the image's export of `name` stands whatever the changed
 /// objects load now: none of them named it when it was last laid out, or
-/// a shared library uses it, or an unchanged object loads it through the
-/// GOT from a section the image has.
+/// a shared library uses or defines it, or an unchanged object loads it
+/// through the GOT from a section the image has.
 pub fn stands<'a>(
     loaded: &Loaded<'_>,
     image: &Image<'_>,
@@ -40,7 +40,8 @@ pub fn stands<'a>(
         return Ok(true);
     }
     let wanted: FxHashSet<Vec<u8>> = [name.to_vec()].into_iter().collect();
-    if shelf.others.dsos(&wanted)?.undefined.contains(name) {
+    let dsos = shelf.others.dsos(&wanted)?;
+    if dsos.undefined.contains(name) || overrides(image, dsos.definers.get(name)) {
         return Ok(true);
     }
     let machine = image.machine.ok_or("the image's machine is not re-placed")?;
@@ -79,6 +80,22 @@ pub fn stands<'a>(
         }
     }
     Ok(false)
+}
+
+/// Whether a library the image loads defines the name, at its default
+/// version: GNU ld exports each definition that overrides such a one,
+/// whatever loads it. The libraries the image loads stay as they are.
+fn overrides(image: &Image<'_>, definers: Option<&Vec<(Vec<u8>, u8)>>) -> bool {
+    let (Some(definers), Some(dynamic)) = (definers, image.dynamic.as_ref()) else {
+        return false;
+    };
+    let Some(names) = image.elf.find(b".dynstr").and_then(|index| image.elf.bytes(index)) else {
+        return false;
+    };
+    let needed = (dynamic.entries.iter())
+        .filter(|(_, entry)| entry.tag == bald_elf_types::DT_NEEDED as u64)
+        .filter_map(|(_, entry)| bald_elf_replace_elf::string(names, u32::try_from(entry.value).ok()?));
+    needed.into_iter().any(|library| definers.iter().any(|(defines, _)| defines.as_slice() == library))
 }
 
 fn section<'d>(elf: &bald_elf_replace_elf::Elf<'d>) -> Option<&'d [u8]> {

@@ -599,3 +599,36 @@ fn an_edit_that_stops_taking_a_protected_exports_address_links_in_full() {
         assert_loads_like(&t.path("libuse.so"), &t.path("fresh"));
     }
 }
+
+/// GNU ld exports a program's definition of a name a library it loads
+/// defines too, whatever loads it: an edit to code that only calls it
+/// leaves the export as it is, and the image is re-placed.
+#[test]
+fn an_export_that_overrides_a_librarys_definition_stands_through_an_edit() {
+    if !cross() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = compile(
+        &t,
+        "lib.c",
+        "int twice(int x) { return x * 2; }\nint lib_use(int x) { return twice(x); }\n",
+        &["-fPIC", "-O2"],
+    );
+    let mut shared = Command::new(GCC);
+    shared.args(["-shared", "-Wl,-soname,libd.so", "-o"]).arg(t.path("libd.so")).arg(library);
+    assert_success(&shared.output().unwrap());
+    let main = "#include <stdio.h>\nint twice(int x) { return x * 3; }\nint lib_use(int), user(int);\n\
+        int main(void) { printf(\"%d %d\\n\", lib_use(2), user(2)); return 0; }\n";
+    let flags = ["-fPIE", "-O2"];
+    let unit = |grown: &str| format!("int twice(int);\nint user(int x) {{ {grown}return twice(x) + 1; }}\n");
+    let inputs = [compile(&t, "main.c", main, &flags), t.path("unit.o"), t.path("libd.so")];
+    let linked = ["-pie", "-Wl,--no-relax"];
+    compile(&t, "unit.c", &unit(""), &flags);
+    assert!(!replaced(&link(&t, false, "out", &linked, &inputs)));
+    assert_eq!(run(&t, "out"), (Some(0), "6 7\n".to_owned()));
+    let exported = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
+    assert!(exported.lines().any(|line| line.ends_with(" twice") && !line.contains(" UND ")), "{exported}");
+    compile(&t, "unit.c", &unit("int s = 0; for (int i = 0; i < 4; i++) s += twice(i) ^ 5; x += s; "), &flags);
+    assert_eq!(relink(&t, false, &linked, &inputs), (Some(0), "6 85\n".to_owned()));
+}
