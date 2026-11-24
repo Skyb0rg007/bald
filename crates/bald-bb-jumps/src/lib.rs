@@ -14,31 +14,43 @@ pub struct Plan {
     pub flips: FxHashMap<InputSectionId, X86JumpFlip>,
 }
 
+/// The sections that end in a `jmp rel32`, by where the jump starts: what
+/// the input files hold, so one list serves every round of a link.
+pub struct Candidates(FxHashMap<InputSectionId, u64>);
+
+impl Candidates {
+    pub fn of(files: &[FileRef<'_>]) -> Self {
+        Self(
+            (files.par_iter().enumerate())
+                .flat_map_iter(|(fi, file)| {
+                    file.sections.iter().enumerate().filter_map(move |(si, section)| {
+                        if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
+                            return None;
+                        }
+                        let bytes = file.section_bytes(si).ok()?;
+                        let start = bytes.len().checked_sub(5)?;
+                        (bytes[start] == 0xe9).then(|| (InputSectionId::from_usize_unchecked(fi, si), start as u64))
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
 pub fn plan<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution,
     layout: &Layout<'link>,
-    folds: &[SectionFold],
+    (folds, candidates): (&[SectionFold], &Candidates),
 ) -> Result<Plan> {
     let view = RelocationLayout::from_layout(layout, files);
     let aliases: FxHashMap<_, _> = folds.iter().map(|fold| (fold.removed(), fold.representative())).collect();
     let canonical = |id| aliases.get(&id).copied().unwrap_or(id);
     // Only a section that ends in a `jmp rel32` can lose it, and only what
     // names an offset in its last five bytes, or a symbol past their start,
-    // can keep it: those sections are found first, and every relocation is
-    // then read for what lands in their tails, each file on its own.
-    let candidates: FxHashMap<InputSectionId, u64> = (files.par_iter().enumerate())
-        .flat_map_iter(|(fi, file)| {
-            file.sections.iter().enumerate().filter_map(move |(si, section)| {
-                if section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) != SHF_EXECINSTR {
-                    return None;
-                }
-                let bytes = file.section_bytes(si).ok()?;
-                let start = bytes.len().checked_sub(5)?;
-                (bytes[start] == 0xe9).then(|| (InputSectionId::from_usize_unchecked(fi, si), start as u64))
-            })
-        })
-        .collect();
+    // can keep it: every relocation is read for what lands in those tails,
+    // each file on its own.
+    let candidates = &candidates.0;
     let tail = |id: InputSectionId, offset: u64| candidates.get(&id).is_some_and(|&start| offset >= start);
     type Found = (Vec<(InputSectionId, u64)>, Vec<(InputSectionId, u64)>);
     let found: Vec<Found> = (files.par_iter().enumerate())

@@ -545,8 +545,10 @@ fn relax_basic_blocks<'link>(
     hints: Hints,
 ) -> Result<Layout<'link>> {
     let mut cycle = RelaxationCycle::new(layout.relocations.deletions.clone());
+    let candidates = bald_bb_jumps::Candidates::of(plan.build_inputs.files);
     loop {
-        let next = bald_bb_jumps::plan(plan.build_inputs.files, resolution, &layout, plan.build_inputs.folds)?;
+        let folds = (plan.build_inputs.folds, &candidates);
+        let next = bald_bb_jumps::plan(plan.build_inputs.files, resolution, &layout, folds)?;
         if next.deletions == layout.relocations.deletions {
             layout.relocations.x86_jump_flips = next.flips;
             return Ok(layout);
