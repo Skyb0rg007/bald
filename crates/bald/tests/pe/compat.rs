@@ -1423,3 +1423,38 @@ _load_config_used:
         assert!(fids.contains(&rva), "export {name} at RVA {rva:#x} missing from GuardCFFunctionTable {fids:x?}");
     }
 }
+
+/// A link of many inputs on Windows returns through a worker process
+/// (`bald_subprocess::early_exit`): the caller gets the output, the exit
+/// status, the diagnostics and the end of its pipes as from one process.
+#[test]
+#[cfg(windows)]
+fn many_input_links_report_through_the_early_exit_worker() {
+    if !tools() || !has("llvm-lib") {
+        eprintln!("skipping: tools or llvm-lib unavailable");
+        return;
+    }
+    let t = P::new();
+    let ok = t.cc("main.c", "int mainCRTStartup(void) { return 42; }\n");
+    let bad = t.cc("bad.c", "int missing(void); int mainCRTStartup(void) { return missing(); }\n");
+    let filler = t.cc("filler.c", "int filler(void) { return 1; }\n");
+    t.llvm_lib("filler.lib", &[&filler]);
+    // Enough direct inputs to start the worker: one archive, named again.
+    let link = |object: &Path, out: &str| {
+        let output = Command::new(bald_executable())
+            .args(["-flavor", "link", "/nologo", "/nodefaultlib", "/subsystem:console"])
+            .arg(format!("/out:{}", t.path(out).display()))
+            .arg(object)
+            .args(std::iter::repeat_n(t.path("filler.lib"), 300))
+            .output()
+            .unwrap();
+        (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    let (status, stderr) = link(&ok, "ok.exe");
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(Command::new(t.path("ok.exe")).status().unwrap().code(), Some(42));
+    let (status, stderr) = link(&bad, "bad.exe");
+    assert_eq!(status, Some(1), "{stderr}");
+    assert!(stderr.contains("undefined symbol") && stderr.contains("missing"), "{stderr}");
+    assert!(!t.path("bad.exe").exists());
+}

@@ -17375,6 +17375,7 @@ version = "1.0.0"
 dependencies = [
  "bald-output-stage",
  "libc",
+ "windows-sys",
 ]
 
 [[package]]

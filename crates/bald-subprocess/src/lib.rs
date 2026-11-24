@@ -147,12 +147,29 @@ pub fn fork_early_exit(output: &std::path::Path) -> Option<i32> {
     }
 }
 
-/// Windows has no fork-style address-space clone. Linking stays in this
-/// process; the OS reclaims its pages when it exits.
+#[cfg(windows)]
+mod windows;
+
+/// Windows has no fork. A native link uses [`early_exit`] instead; this
+/// keeps the link in this process.
 #[cfg(windows)]
 #[inline]
 pub fn fork_early_exit(_output: &std::path::Path) -> Option<i32> {
     None
+}
+
+/// A native link's early exit: [`fork_early_exit`] on Unix. Windows runs
+/// the command again as a worker the first process waits for (see
+/// `windows`), only when `worth` it: starting one costs about 4 ms, and
+/// only large links' teardown repays it. A worker always knows itself.
+pub fn early_exit(output: &std::path::Path, worth: bool) -> Option<i32> {
+    #[cfg(windows)]
+    return windows::early_exit(output, worth);
+    #[cfg(unix)]
+    {
+        let _ = worth;
+        fork_early_exit(output)
+    }
 }
 
 /// Signal the waiting parent that the output file is complete.
@@ -211,9 +228,8 @@ pub fn notify_parent(fd: i32) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-#[inline]
-pub fn notify_parent(_fd: i32) -> std::io::Result<()> {
-    Ok(())
+pub fn notify_parent(handle: i32) -> std::io::Result<()> {
+    windows::notify(handle)
 }
 
 #[cfg(all(test, unix))]
