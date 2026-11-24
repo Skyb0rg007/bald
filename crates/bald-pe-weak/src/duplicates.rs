@@ -17,8 +17,13 @@ pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bo
         |symbol: &bald_coff_types::Symbol| symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL;
     // Only names with a weak definition are looked up below: a large link has
     // millions of strong names, which hashed serially cost Godot 40 ms.
-    let weak: FxHashSet<&[u8]> = (objects.par_iter())
-        .flat_map_iter(|object| object.symbols.iter().filter(|s| is_weak(s)).map(|s| object.symbol_name(s)))
+    // Each object's weak externals, found once in parallel; the ordered pass
+    // below visits only these instead of every symbol again.
+    let weak_by_object: Vec<Vec<usize>> = (objects.par_iter())
+        .map(|object| (object.symbols.iter().enumerate()).filter(|(_, s)| is_weak(s)).map(|(i, _)| i).collect())
+        .collect();
+    let weak: FxHashSet<&[u8]> = (objects.iter().zip(&weak_by_object))
+        .flat_map(|(object, indices)| indices.iter().map(|&i| object.symbol_name(&object.symbols[i])))
         .collect();
     if weak.is_empty() {
         return Vec::new();
@@ -44,10 +49,8 @@ pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bo
         // Ordinary definitions in this object precede its weak aux records;
         // definitions in later objects cannot undo an existing duplicate.
         strong.extend(strong_by_object[oi].iter().copied());
-        for (index, symbol) in object.symbols.iter().enumerate() {
-            if !is_weak(symbol) {
-                continue;
-            }
+        for &index in &weak_by_object[oi] {
+            let symbol = &object.symbols[index];
             let Some((id, search)) = object.weak_external(SymbolId::from_usize_unchecked(index)) else {
                 continue;
             };
