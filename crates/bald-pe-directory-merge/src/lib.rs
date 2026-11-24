@@ -7,7 +7,9 @@ use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_prepare::{MergedSection, Prepared};
 use bald_pe_write_types::OutputSectionId;
-use rayon::iter::{IntoParallelRefMutIterator as _, ParallelIterator as _};
+use rayon::iter::{
+    IndexedParallelIterator as _, IntoParallelRefIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _,
+};
 
 fn align(value: u64, alignment: u64) -> Result<u64> {
     checked_align_up(value, alignment).context("PE directory merge alignment overflows")
@@ -193,18 +195,15 @@ fn repack_native(
     {
         return Ok(false);
     }
-    for (object, places) in objects.iter().zip(&prepared.placements) {
-        if let Some((header, _)) = object
-            .sections
-            .iter()
-            .zip(places)
+    // The first contribution at offset 0, in input order, searched in
+    // parallel: Godot's .idata has none, and a serial scan took 9 ms.
+    let first = objects.par_iter().zip(&prepared.placements).find_map_first(|(object, places)| {
+        (object.sections.iter().zip(places))
             .find(|(_, place)| !place.dropped && !place.folded && place.out == source && place.off == 0)
-        {
-            if bald_coff_types::align_of_characteristics(header.characteristics) >= src.align {
-                return Ok(false);
-            }
-            break;
-        }
+            .map(|(header, _)| header.characteristics)
+    });
+    if first.is_some_and(|characteristics| bald_coff_types::align_of_characteristics(characteristics) >= src.align) {
+        return Ok(false);
     }
     struct Chunk {
         old: u64,

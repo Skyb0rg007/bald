@@ -7,6 +7,7 @@ mod tree;
 use anyhow::{Context, Result, ensure};
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use std::{path::PathBuf, process::Command};
 
 /// The `.res` `files`, the embedded manifest and, when there is more than
@@ -22,7 +23,8 @@ pub fn build(
     warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>> {
     ensure!(opts.manifest_embed || opts.manifest_inputs.is_empty(), "/MANIFESTINPUT requires /MANIFEST:EMBED");
-    let resource_objects = objects.iter().filter(|o| tree::has_resources(o)).count();
+    // Every section name of every object, in parallel (Godot: 7 ms serially).
+    let resource_objects = objects.par_iter().filter(|o| tree::has_resources(o)).count();
     // A lone resource object links as it is; several, or one with `.res`
     // inputs or a manifest, merge into one tree as lld's MinGW mode does.
     let merge = resource_objects > 1 || (resource_objects == 1 && (!files.is_empty() || opts.manifest_embed));

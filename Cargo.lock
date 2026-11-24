@@ -14640,6 +14640,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-pe-resource-values",
+ "bald-rayon",
  "tempfile",
  "twox-hash",
 ]

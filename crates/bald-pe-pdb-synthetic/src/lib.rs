@@ -127,8 +127,9 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
     for c in inputs.inputs {
         taken.entry(c.section).or_default().push((c.offset, c.offset.saturating_add(c.size)));
     }
+    // A few sections hold hundreds of thousands of ranges (Godot: 6 ms serially).
     for ranges in taken.values_mut() {
-        ranges.sort_unstable();
+        ranges.par_sort_unstable();
     }
     let free = |chunk: &Chunk| {
         let Some((section, offset, _)) = image.place(chunk.rva) else {
