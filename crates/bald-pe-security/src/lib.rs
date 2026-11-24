@@ -201,27 +201,29 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
                 .and_then(|v| v.checked_add(0x1000))
                 .context("CFG provisional address overflow")?;
         }
-        let counts = if let Some(counts) = counts::direct(objects, prepared, &tables) {
-            counts
-        } else {
+        let imports = bald_pe_image_layout::symbols::import_addresses(prepared);
+        let full = || -> Result<Vec<usize>> {
             let symbols = bald_pe_image_layout::symbols::resolve(objects, opts, prepared)?;
-            let imports = bald_pe_image_layout::symbols::import_addresses(prepared);
             let weak = prepared.local_weak.iter().enumerate().map(|(index, alias)| (alias.name, index)).collect();
-            let counts: Vec<usize> = tables
-                .iter()
-                .enumerate()
+            Ok((tables.iter().enumerate())
                 .map(|(kind, table)| {
-                    let mut values: Vec<_> = table
-                        .entries
-                        .iter()
+                    let mut values: Vec<_> = (table.entries.iter())
                         .filter_map(|entry| target_rva(entry, kind, objects, prepared, &symbols, &weak, &imports))
                         .collect();
                     values.sort_unstable();
                     values.dedup();
                     values.len()
                 })
-                .collect();
-            counts
+                .collect())
+        };
+        let counts = match counts::direct(objects, prepared, &tables, &imports) {
+            // Debug builds, as the tests run, prove the counts as the full resolver does.
+            Some(counts) if cfg!(debug_assertions) => {
+                assert_eq!(counts, full()?, "direct CFG counts differ from the full resolver");
+                counts
+            }
+            Some(counts) => counts,
+            None => full()?,
         };
         for section in &mut prepared.outsecs {
             section.rva = 0;
