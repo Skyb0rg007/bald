@@ -29,4 +29,7 @@ impl<'a> Roots<'a> {
     pub(crate) fn requires(&self, name: &str) -> bool {
         self.required.contains(name)
     }
+    pub(crate) fn required(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.required.iter().copied()
+    }
 }

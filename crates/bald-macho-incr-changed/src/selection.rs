@@ -14,7 +14,7 @@ pub fn check(
     parsed: &[MachoObject<'_>],
     removed: &[usize],
     inputs: crate::reachability::Inputs<'_, '_>,
-    required: &dyn Fn(&str) -> bool,
+    required: &[&str],
 ) -> Result<(), String> {
     let result = unchanged(state, changed, parsed, removed);
     if result.is_err()
@@ -100,7 +100,7 @@ fn possibly_retained(
     changed: &[Changed],
     parsed: &[MachoObject<'_>],
     removed: &[usize],
-    required: &dyn Fn(&str) -> bool,
+    required: &[&str],
 ) -> bool {
     if !removed.is_empty() {
         return false;
@@ -114,10 +114,7 @@ fn possibly_retained(
             !(name.ends_with(')') && name.contains('('))
         })
         .collect();
-    queue.extend((0..state.global_count()).filter_map(|index| {
-        let global = state.global_at(index);
-        (global.definer.filter(|_| required(global.name))).map(NonMaxU32::index)
-    }));
+    queue.extend(required.iter().filter_map(|name| state.global(name)?.definer.map(NonMaxU32::index)));
     while let Some(index) = queue.pop() {
         if index >= reached.len() || std::mem::replace(&mut reached[index], true) {
             continue;

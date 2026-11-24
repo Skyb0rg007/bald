@@ -7,7 +7,9 @@ use bald_fast_relink_plan::ForeignChanges;
 use bald_input_load::InputContext;
 use bald_macho_incr_state::{GlobalState, StateView};
 use bald_macho_patch_snapshot::Snapshot;
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::path::Path;
 
 /// Who defines a name.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,7 +27,7 @@ pub type Inputs<'a, 'link> = (&'a InputContext<'link>, &'a Snapshot, &'a Foreign
 pub fn retained(
     state: &StateView<'_>,
     (context, snapshot, changes, renamed): Inputs<'_, '_>,
-    required: &dyn Fn(&str) -> bool,
+    required: &[&str],
 ) -> Option<()> {
     // Membership alone cannot certify the winning copy if extraction order
     // could change which of several weak definitions is first.
@@ -46,31 +48,41 @@ pub fn retained(
         seen: vec![false; state.object_count()],
         roots: Vec::new(),
     };
-    for file in &snapshot.files {
-        let path = current.get(file.path.as_str()).copied().unwrap_or(&file.path);
-        let data = match changes.files.iter().find(|file| file.path == path) {
-            Some(file) => file.data,
-            None => bald_input_load::mmap_input(context, std::path::Path::new(path)).ok()?,
+    let paths: Vec<&str> =
+        snapshot.files.iter().map(|file| current.get(file.path.as_str()).copied().unwrap_or(&file.path)).collect();
+    let changed = |path: &str| changes.files.iter().find(|file| file.path == path).map(|file| file.data);
+    // Unnoted inputs map in parallel; others keep the loader's order.
+    let early: Vec<_> = (paths.par_iter())
+        .map(|&path| {
+            changed(path).map_or_else(|| bald_input_load::map_unnoted(context, Path::new(path)), |d| Some(Ok(d)))
+        })
+        .collect();
+    let mut units = Vec::new();
+    for ((file, &path), early) in snapshot.files.iter().zip(&paths).zip(early) {
+        let data = match early {
+            Some(data) => data.ok()?,
+            None => bald_input_load::mmap_input(context, Path::new(path)).ok()?,
         };
         if file.archive {
             let name = context.storage().retain(path.to_owned());
-            let members = bald_input_archive::parse_archive_at_path(
-                context,
-                name,
-                std::path::Path::new(path),
-                data,
-                data.starts_with(bald_ar::THIN_MAGIC),
-            )
-            .ok()?;
+            let thin = data.starts_with(bald_ar::THIN_MAGIC);
+            let members = bald_input_archive::parse_archive_at_path(context, name, Path::new(path), data, thin).ok()?;
             for member in members {
                 let old = previous.get(member.name).copied().unwrap_or(member.name);
-                graph.add(member.name, member.data, indices.get(old).copied())?;
+                units.push((member.name, member.data, indices.get(old).copied(), false));
             }
         } else {
-            let index = *indices.get(file.path.as_str())?;
-            graph.add(path, data, Some(index))?;
-            graph.roots.push(index);
+            units.push((path, data, Some(*indices.get(file.path.as_str())?), true));
         }
+    }
+    // Unusual layouts/autolink need a full replan, never a guessed edge.
+    let symbols: Vec<_> = (units.par_iter())
+        .map(|&(name, data, ..)| bald_macho_input::archive::scan_archive_symbols(name, data).ok().flatten())
+        .collect();
+    graph.providers.reserve(symbols.iter().flatten().map(|symbols| symbols.defined.len()).sum());
+    for ((_, _, index, root), symbols) in units.into_iter().zip(symbols) {
+        graph.add(symbols?, index)?;
+        graph.roots.extend(index.filter(|_| root));
     }
     // An ambiguous reference might select a previously unused member before
     // a retained member supplies the same name. Membership of old members
@@ -78,13 +90,11 @@ pub fn retained(
     if graph.refs.iter().flatten().any(|name| graph.providers.get(name) == Some(&Provider::Unselected)) {
         return None;
     }
-    for (&name, &provider) in &graph.providers {
-        if std::str::from_utf8(name).is_ok_and(required) {
-            match provider {
-                Provider::One(index) => graph.roots.push(index),
-                Provider::Several => {}
-                Provider::Unselected => return None,
-            }
+    for name in required {
+        match graph.providers.get(name.as_bytes()) {
+            Some(&Provider::One(index)) => graph.roots.push(index),
+            Some(Provider::Unselected) => return None,
+            Some(Provider::Several) | None => {}
         }
     }
     let mut reached = vec![false; state.object_count()];
@@ -112,9 +122,7 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn add(&mut self, name: &str, data: &'a [u8], index: Option<usize>) -> Option<()> {
-        // Unusual layouts/autolink need a full replan, never a guessed edge.
-        let symbols = bald_macho_input::archive::scan_archive_symbols(name, data).ok()??;
+    fn add(&mut self, symbols: bald_macho_input::archive::ArchiveSymbols<'a>, index: Option<usize>) -> Option<()> {
         for name in symbols.defined {
             self.providers
                 .entry(name)

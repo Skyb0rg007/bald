@@ -196,7 +196,7 @@ pub fn patch(
         &parsed,
         &removed,
         (request.context, &snapshot, changes, &renamed),
-        &|name| roots.requires(name) || entry_target == Some(name) || init_target == Some(name),
+        &roots.required().chain(entry_target).chain(init_target).collect::<Vec<_>>(),
     )?;
     let pulled = bald_macho_incr_pull::dropped_definers(&changed, &parsed, &state, &removed);
     if !pulled.is_empty() {

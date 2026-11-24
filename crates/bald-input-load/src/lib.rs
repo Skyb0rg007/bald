@@ -699,7 +699,7 @@ pub fn mmap_input_at<'link>(context: &InputContext<'link>, path: &Path, position
     let path = &*remapped(context, path, position);
     let file =
         File::open(context.resolve(path)).map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
-    mmap_opened(context, path, &file, None, None)
+    mmap_opened(context, path, &file)
 }
 /// Open `path` ahead of an in-order `mmap_input_file`, when `mmap_input`
 /// would only open it: no remap, cache or output tracking. `None` defers
@@ -718,25 +718,21 @@ pub fn mmap_input_opened<'link>(
     path: &Path,
     file: Option<&File>,
 ) -> Result<&'link [u8]> {
-    match file {
-        Some(file) => mmap_opened(context, path, file, None, None),
-        None => mmap_input(context, path),
-    }
+    file.map_or_else(|| mmap_input(context, path), |file| mmap_opened(context, path, file))
 }
 /// Linker-owned compiler output uses host paths and is not an input dependency.
 pub fn mmap_host_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
     let file = File::open(path).map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
-    mmap_opened(context, path, &file, None, None)
+    mmap_opened(context, path, &file)
 }
-
-fn mmap_opened<'link>(
-    context: &InputContext<'link>,
-    path: &Path,
-    file: &File,
-    known_len: Option<usize>,
-    metadata: Option<&std::fs::Metadata>,
-) -> Result<&'link [u8]> {
-    mmap_opened_hinted(context, path, file, known_len, metadata, None).map(|(data, _, _)| data)
+/// Map an input a proof only reads, with no cache or dependency note and from
+/// any thread; `None` where remaps or path policies need the noting loader.
+pub fn map_unnoted<'link>(context: &InputContext<'link>, path: &Path) -> Option<Result<&'link [u8]>> {
+    let plain = !context.record_dependencies && context.cache_paths.is_none() && context.remap.is_none();
+    (plain && context.opened.is_empty()).then(|| mmap_host_input(context, &context.resolve(path)))
+}
+fn mmap_opened<'link>(context: &InputContext<'link>, path: &Path, file: &File) -> Result<&'link [u8]> {
+    mmap_opened_hinted(context, path, file, None, None, None).map(|(data, _, _)| data)
 }
 
 /// Transcode a staged BE object in the arena, preserving its original digest.
