@@ -278,6 +278,30 @@ pub fn retain_optional_definitions<'a, 'root>(
     Ok(())
 }
 
+/// `bald_input_probe::is_file` for a link's inputs, with every named file
+/// input probed up front in parallel: lld-link checks each before searching
+/// the library paths (Chromium: 20k probes, 270 ms one by one on Windows).
+/// An absent path is probed again when asked, which records its miss.
+pub fn file_probe<'i, 'arg, 'c>(
+    inputs: &'i [bald_args_common::Input<'arg>],
+    prefetch: bool,
+    cache: bald_input_cache_state::CacheRecorder<'c>,
+) -> impl Fn(&std::path::Path) -> bool {
+    use bald_args_common::InputKind;
+    use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+    let present: rustc_hash::FxHashSet<&std::path::Path> = (inputs.par_iter())
+        .filter(|_| prefetch)
+        .filter_map(|input| match &input.kind {
+            InputKind::File(path) => Some(std::path::Path::new(path.as_ref())),
+            InputKind::ScriptFile(file) => Some(file.path.as_path()),
+            InputKind::NativeFile(path) => Some(path.as_path()),
+            InputKind::Lib(_) | InputKind::Framework(_) => None,
+        })
+        .filter(|path| path.is_file())
+        .collect();
+    move |path| present.contains(path) || bald_input_probe::is_file(cache, path)
+}
+
 pub fn mode(input: &bald_args_common::Input<'_>, whole_all: bool) -> InputMode {
     InputMode { binary: input.binary, group: input.group, whole: input.whole_archive || whole_all, lazy: input.lazy }
 }

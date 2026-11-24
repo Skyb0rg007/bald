@@ -122,6 +122,7 @@ pub fn load<'link>(
     let mut definition_inputs: rustc_hash::FxHashSet<std::path::PathBuf> = Default::default();
     let mut definition_ranges = Vec::new();
     let mut import_definitions = Vec::new();
+    let is_file = inputs::file_probe(inputs, overlay.is_none(), input_context.cache_recorder());
     for input in inputs {
         match &input.kind {
             kind @ (InputKind::File(_) | InputKind::ScriptFile(_) | InputKind::NativeFile(_)) => {
@@ -131,7 +132,6 @@ pub fn load<'link>(
                     InputKind::NativeFile(path) => path.clone(),
                     InputKind::Lib(_) | InputKind::Framework(_) => unreachable!(),
                 };
-                let is_file = |p: &std::path::Path| bald_input_probe::is_file(input_context.cache_recorder(), p);
                 let obj = (pe_args.lld_link || request.ld_lld) && !path.as_os_str().as_encoded_bytes().contains(&b'.');
                 if overlay.is_none()
                     && (!(pe_args.lld_link || request.ld_lld) || !path.is_absolute())
