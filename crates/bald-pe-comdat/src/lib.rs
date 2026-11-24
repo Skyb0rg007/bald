@@ -435,18 +435,37 @@ pub fn select_with_displaced<'a>(
         }
         kept[oi][si] = true;
     }
-    for (oi, ((object, roles), selected)) in objects.iter().zip(info).zip(&mut kept).enumerate() {
-        resolve_comdat_associations(object, roles, selected)?;
-        // Preserve local references to displaced contributions without letting
-        // their associative external definitions compete with the new group.
-        let mut local = roles.iter().map(|role| matches!(role, Some(Comdat::LocalOnly { .. }))).collect::<Vec<_>>();
-        resolve_comdat_associations(object, roles, &mut local)?;
-        for (si, (role, local)) in roles.iter_mut().zip(local).enumerate() {
-            if local && let Some(Comdat::Associative { parent }) = *role {
-                *role = Some(Comdat::LocalOnlyAssociative { parent });
-                displaced.push(InputSectionRef::from_indices_unchecked(oi, si));
+    // Only objects holding a displaced leader change: the others' kept bits
+    // and roles are as the selection above resolved them, and resolving is
+    // idempotent (Chromium: every object twice took 350 ms). Those objects
+    // in parallel; the newly displaced sections follow in object order, and
+    // so does any error.
+    let mut changed = vec![false; objects.len()];
+    for input in &displaced {
+        changed[input.object().index()] = true;
+    }
+    let associated: Vec<Result<Vec<InputSectionRef>>> = (objects.par_iter().zip(info.par_iter_mut()))
+        .zip(kept.par_iter_mut())
+        .enumerate()
+        .filter(|(oi, _)| changed[*oi])
+        .map(|(oi, ((object, roles), selected))| {
+            resolve_comdat_associations(object, roles, selected)?;
+            // Preserve local references to displaced contributions without letting
+            // their associative external definitions compete with the new group.
+            let mut local = roles.iter().map(|role| matches!(role, Some(Comdat::LocalOnly { .. }))).collect::<Vec<_>>();
+            resolve_comdat_associations(object, roles, &mut local)?;
+            let mut displaced = Vec::new();
+            for (si, (role, local)) in roles.iter_mut().zip(local).enumerate() {
+                if local && let Some(Comdat::Associative { parent }) = *role {
+                    *role = Some(Comdat::LocalOnlyAssociative { parent });
+                    displaced.push(InputSectionRef::from_indices_unchecked(oi, si));
+                }
             }
-        }
+            Ok(displaced)
+        })
+        .collect();
+    for more in associated {
+        displaced.extend(more?);
     }
     Ok((kept, displaced))
 }
