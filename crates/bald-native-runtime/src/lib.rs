@@ -661,6 +661,11 @@ fn run(
         };
         #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
         let mut handoff = Completion::default();
+        #[cfg(windows)]
+        if parsed.common.stats {
+            let (mib, ms, slow) = bald_alloc_pages::large_page_report();
+            eprintln!("bald: large pages: {mib} MiB in {ms:.1} ms{}", if slow { " (then too slow: stopped)" } else { "" });
+        }
         match link_result {
             Ok(()) => {
                 strategy.linked(cache_handles.commit());

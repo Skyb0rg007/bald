@@ -55,5 +55,8 @@ bald-subprocess = { path = "../bald-subprocess" }
 anyhow.workspace = true
 rayon.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+bald-alloc-pages = { path = "../bald-alloc-pages" }
+
 [lints]
 workspace = true

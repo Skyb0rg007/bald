@@ -27,6 +27,17 @@ pub static LARGE_PAGE_NANOS: std::sync::atomic::AtomicU64 = std::sync::atomic::A
 #[cfg(windows)]
 pub static LARGE_PAGE_MIB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// For `--stats`: the MiB of large pages acquired, the milliseconds spent
+/// acquiring them, and whether later requests gave up on them as too slow.
+#[cfg(windows)]
+pub fn large_page_report() -> (u64, f64, bool) {
+    (
+        LARGE_PAGE_MIB.load(Ordering::Relaxed),
+        LARGE_PAGE_NANOS.load(Ordering::Relaxed) as f64 / 1e6,
+        LARGE_PAGES_SLOW.load(Ordering::Relaxed),
+    )
+}
+
 /// Reserve large pages at the requested address, or let Windows choose when zero.
 #[cfg(windows)]
 pub fn allocate_large_pages(base: usize, size: usize) -> *mut std::ffi::c_void {

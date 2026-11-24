@@ -10518,6 +10518,7 @@ name = "bald-native-runtime"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-alloc-pages",
  "bald-arena-counter",
  "bald-args",
  "bald-args-common",
