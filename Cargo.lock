@@ -14796,6 +14796,7 @@ dependencies = [
  "bald-pe-section-plan",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 
