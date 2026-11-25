@@ -130,6 +130,18 @@ pub fn place(
     {
         return Err(format!("{} has DWARF sections a patch would not rewrite", object.name).into());
     }
+    // The C runtime's control-flow guard pointers (`.00cfg`, merged into
+    // `.rdata`), which the load config names and the loader writes, change
+    // only in a full link. No object an edit loop changes contributes any.
+    let guard = |name: &[u8]| {
+        let name = name.split(|&b| b == 0).next().unwrap_or_default();
+        bald_pe_write_plan::canonical(name) == b".00cfg"
+    };
+    if detail.sections.iter().any(|s| guard(&s.key))
+        || (0..object.sections.len()).any(|si| guard(object.section_name_at(si)))
+    {
+        return Err(format!("{} contributes to .00cfg, the loader's guard pointers", object.name).into());
+    }
     // A link without /ENTRY infers its entry point and subsystem from which
     // of these the image defines (`main_definitions`); a patch keeps both.
     let mains: [&[u8]; 4] = if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
@@ -562,8 +574,8 @@ pub fn place(
                         || symbol.value == 0
                             && !pin.rva.is_multiple_of(align_of_characteristics(object.sections[si].characteristics))
                         || state.code.entry.binary_search(&pin.rva).is_ok()
-                        || implicit
-                            .get_or_insert_with(|| (0..object.sections.len()).map(|_| None).collect::<Vec<_>>())[si]
+                        || implicit.get_or_insert_with(|| (0..object.sections.len()).map(|_| None).collect::<Vec<_>>())
+                            [si]
                             .get_or_insert_with(|| bald_pe_incr_refs::implicit::captures(object, si))
                             .names(symbol.value as usize)
                         || blocked

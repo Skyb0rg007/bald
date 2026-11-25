@@ -794,7 +794,12 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
         // their placement must not disable the native proof that an eager
         // default merge produced (including the empty .bss every object has).
         let target = prepared.outsecs[merged.target.index()].name.as_slice();
-        if (name == b".bss" && target == b".data") || (name == b".xdata" && target == b".rdata") {
+        // So are the C runtime's guard pointers, which every MSVC-CRT image
+        // merges; a patch never changes an object that contributes them.
+        if (name == b".bss" && target == b".data")
+            || (name == b".xdata" && target == b".rdata")
+            || (name == b".00cfg" && target == b".rdata")
+        {
             continue;
         }
         if !gnu_tables && target == b".rdata" && synthetic_runtime_list(prepared, objects, source, name) {

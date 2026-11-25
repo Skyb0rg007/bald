@@ -1164,3 +1164,45 @@ fn every_moved_function_brings_its_callers_in_one_replay() {
     assert_eq!(stderr(&out).matches("pe-replay-users").count(), 1, "{}", stderr(&out));
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-two-moved"), 0);
 }
+
+/// Every program linked against the MSVC C runtime merges its control-flow
+/// guard pointers (`.00cfg`) into `.rdata`. Such an image still patches
+/// edits to other objects; an object contributing those pointers links in
+/// full.
+#[test]
+fn guard_pointer_images_patch_other_objects() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let runtime = |n: u32| {
+        cc(
+            &t,
+            "crt.c",
+            &format!(
+                "static int nop(void){{return {n};}}\
+                 __attribute__((section(\".00cfg\"),used)) int (*const guard_fptr)(void)=nop;\
+                 int guard(void){{return guard_fptr()-{n};}}"
+            ),
+        )
+    };
+    let code = |n: u32| {
+        cc(
+            &t,
+            "a.c",
+            &format!("int guard(void);__declspec(noinline) int f(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return k;}}int entry(void){{return guard()+f(0);}}"),
+        )
+    };
+    let crt = runtime(7);
+    let a = code(3);
+    let objects: [&Path; 2] = [&a, &crt];
+    link(&t, &objects);
+    let sections = readobj(&["--sections"], &t.path("app.exe"));
+    assert!(!sections.contains("Name: .00cfg"), "merged into .rdata: {sections}");
+    code(40);
+    assert_patched(&link(&t, &objects), "an edit beside the guard pointers");
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-guard"), 780);
+    runtime(9);
+    assert_full(&link(&t, &objects), "the guard pointers' object", "contributes to .00cfg");
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-guard"), 780);
+}
