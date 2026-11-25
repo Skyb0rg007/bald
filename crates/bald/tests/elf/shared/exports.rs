@@ -260,8 +260,7 @@ fn a_dropped_as_needed_library_exports_nothing_under_gnu_ld() {
     let archive = t.path("libcb.a");
     output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&member), "ar");
     let archive = archive.display().to_string();
-    let lld_driver = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld_driver).unwrap();
+    let lld_driver = bald_as(t.dir.path(), "ld.lld");
     let as_needed = |main: &str, libraries: &[&str]| {
         let mut args = vec![main.to_string(), archive.clone(), "--as-needed".into()];
         args.extend(libraries.iter().map(|library| library.to_string()));

@@ -6,7 +6,9 @@
 //! directories, never -L. ld.lld loads none.
 
 use super::*;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::fuse_ld_lld;
+use bald_test_support_pe::pe::stderr;
 
 /// How a test links: through gcc, with bald or a reference linker under
 /// the name it runs as.
@@ -21,14 +23,10 @@ enum Linker {
 /// Environment variables a link runs with.
 type Env = Vec<(&'static str, String)>;
 
-fn installed(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
-
 /// The linkers to compare: bald, and GNU ld when it is installed.
 fn gnu_linkers() -> Vec<Linker> {
     let mut linkers = vec![Linker::Bald];
-    if installed("ld.bfd") {
+    if available("ld.bfd") {
         linkers.push(Linker::Bfd);
     }
     linkers
@@ -38,10 +36,7 @@ fn gnu_linkers() -> Vec<Linker> {
 fn bald_as_ld_lld(t: &TestDir) -> PathBuf {
     let dir = t.path("lld-bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    bald_as(&dir, "ld.lld");
     dir
 }
 
@@ -99,10 +94,6 @@ fn exported(image: &Path) -> Vec<String> {
     names
 }
 
-fn stderr(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
-}
-
 /// A diagnostic without the reporting linker's name and bald's category.
 fn diagnostic_lines(out: &Output, marker: &str) -> Vec<String> {
     stderr(out).lines().filter_map(|line| line.find(marker).map(|at| line[at..].to_string())).collect()
@@ -122,7 +113,7 @@ fn callback_chain(t: &TestDir) {
 }
 
 fn skip() -> bool {
-    if !elf_x86_64_host() || !installed("gcc") {
+    if !elf_x86_64_host() || !available("gcc") {
         eprintln!("skipping: needs an x86-64 Linux host with gcc");
         return true;
     }
@@ -212,7 +203,7 @@ fn copy_dt_needed_entries_binds_to_needed_libraries() {
 /// codegen; preservation and final dynamic export are separate decisions.
 #[test]
 fn lto_callbacks_follow_explicit_shared_inputs_and_the_gnu_plugin_policy() {
-    if skip() || !installed("ld.bfd") {
+    if skip() || !available("ld.bfd") {
         eprintln!("skipping: GNU ld reference unavailable");
         return;
     }
@@ -362,7 +353,7 @@ fn an_explicit_callback_export_survives_lto_for_a_transitive_library() {
         "-Wl,--export-dynamic-symbol=cb",
     ];
     for linker in [Linker::BaldLld, Linker::Bfd] {
-        if linker == Linker::Bfd && !installed("ld.bfd") {
+        if linker == Linker::Bfd && !available("ld.bfd") {
             continue;
         }
         let out = link(&t, linker, &args, &[]);
@@ -815,7 +806,7 @@ fn a_relaxed_tls_call_keeps_its_import_under_gc_sections() {
     }
     for (bits, name) in targets {
         for linker in [Linker::Bald, Linker::Bfd, Linker::BaldLld, Linker::Lld] {
-            if linker == Linker::Bfd && !installed("ld.bfd") {
+            if linker == Linker::Bfd && !available("ld.bfd") {
                 continue;
             }
             let args = [bits, "-fPIC", "-O2", "tls.c", "-pie", "-Wl,--gc-sections", "-o", "out"];
@@ -874,7 +865,7 @@ fn standard_bounds_a_library_names_are_defined_and_exported() {
         assert!(!lld.is_empty(), "{flags:?}");
         assert_eq!(names(Linker::BaldLld), lld, "{flags:?}");
         let bald = names(Linker::Bald);
-        if installed("ld.bfd") {
+        if available("ld.bfd") {
             assert_eq!(bald, names(Linker::Bfd), "{flags:?}");
         }
         assert_eq!(bald, lld, "{flags:?}");
@@ -916,7 +907,7 @@ fn an_unresolved_weak_imports_type_follows_the_linker() {
     assert_eq!(kind(Linker::Lld).as_deref(), Some("NOTYPE"));
     assert_eq!(kind(Linker::BaldLld).as_deref(), Some("NOTYPE"));
     assert_eq!(kind(Linker::Bald).as_deref(), Some("FUNC"));
-    if installed("ld.bfd") {
+    if available("ld.bfd") {
         assert_eq!(kind(Linker::Bfd).as_deref(), Some("FUNC"));
     }
 }
@@ -930,7 +921,7 @@ fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
     for (triple, qemu) in [("aarch64-linux-gnu", "qemu-aarch64-static"), ("riscv64-linux-gnu", "qemu-riscv64-static")] {
         let gcc = format!("{triple}-gcc");
         let sysroot = format!("/usr/{triple}");
-        if !installed(&gcc) || !installed(qemu) || !Path::new(&sysroot).is_dir() {
+        if !available(&gcc) || !available(qemu) || !Path::new(&sysroot).is_dir() {
             eprintln!("skipping {triple}: needs {gcc}, {qemu} and {sysroot}");
             continue;
         }

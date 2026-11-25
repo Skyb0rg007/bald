@@ -1,4 +1,5 @@
 #![cfg(not(windows))]
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_elf::elf_harness::{touch_future, write_file};
@@ -334,8 +335,7 @@ int main() {
 ",
     );
     let exe = t.path("exceptions");
-    let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &linker).unwrap();
+    let linker = bald_as(t.dir.path(), "ld.lld");
     for _ in 0..3 {
         output_ok(
             Command::new("clang++")

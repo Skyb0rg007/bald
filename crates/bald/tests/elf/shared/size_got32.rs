@@ -260,8 +260,7 @@ fn size32_bounds_follow_the_driver_personality() {
          .long big@SIZE\n.globl _start\n_start:\n",
         &[],
     );
-    let lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for (linker, signed) in [(bald_executable(), false), (lld, true)] {
         for (object, accepted) in [(&fits, signed), (&big, !signed)] {
             let out = Command::new(&linker).arg("-o").arg(t.path("out")).arg(object).output().unwrap();

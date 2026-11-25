@@ -1,6 +1,7 @@
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_elf::elf_harness::{assert_success, driver, readelf_ok, write_file, x86_64_host};
 use bald_test_support_elf::elf_script::{section_table, symbol_value, system_ld};
 use std::path::{Path, PathBuf};
@@ -8100,7 +8101,7 @@ fn gc_empty_x86_data_uses_the_default_script_cursor() {
 #[test]
 fn gc_empty_cross_target_data_uses_its_emulation_cursor() {
     let clang = std::env::var("BALD_TEST_CLANG").unwrap_or_else(|_| "clang".into());
-    if !std::process::Command::new(&clang).arg("--version").output().is_ok_and(|r| r.status.success()) {
+    if !available(&clang) {
         return;
     }
     for (target, emulation, instruction, nmagic, separate) in [

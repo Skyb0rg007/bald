@@ -1,8 +1,8 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -307,8 +307,7 @@ fn lld_keeps_explicit_and_default_definitions_independent() {
         return;
     }
     let mut t = TestDir::new();
-    let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    let linker = bald_as(t.dir.path(), "ld.lld");
     let default = definition(&mut t, "default.s", "globl", "@@V1", 42);
     let explicit = definition(&mut t, "explicit.s", "globl", "@V1", 7);
     for versioned in [false, true] {

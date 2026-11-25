@@ -1,6 +1,8 @@
 #![cfg(not(windows))]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_elf::elf_harness::{assert_success, driver};
 use bald_test_support_incremental::loader_view::{assert_loads_like, loader_view};
 use std::process::Command;
@@ -2578,7 +2580,7 @@ fn a_patch_names_a_new_import_as_the_images_linker_does() {
         let relink = |t: &TestDir, image: &str| {
             let mut command = driver(t, "cc");
             if lld {
-                let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), t.path("bdir/ld.lld"));
+                bald_as(&t.path("bdir"), "ld.lld");
                 command.arg("-fuse-ld=lld");
             }
             command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]);
@@ -3112,12 +3114,12 @@ fn a_version_scripts_local_names_are_found_and_stay_local() {
         return;
     }
     for flavour in ["ld", "ld.lld"] {
-        let clang = Command::new("clang").arg("--version").output().is_ok_and(|out| out.status.success());
+        let clang = available("clang");
         if flavour == "ld.lld" && !clang {
             continue;
         }
         let mut t = TestDir::new();
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), t.path("ld.lld")).unwrap();
+        bald_as(t.dir.path(), "ld.lld");
         std::fs::write(t.path("script"), "{ global: keep*; local: *; };\n").unwrap();
         let main = t.obj(
             "main.c",
@@ -4297,7 +4299,7 @@ fn a_static_program_is_re_placed_with_its_unwind_records() {
     if !elf_x86_64_host() || !bald_test_support_base::elf_libc::glibc_static_available() {
         return;
     }
-    if !Command::new("g++").arg("--version").output().is_ok_and(|out| out.status.success()) {
+    if !available("g++") {
         return;
     }
     let t = TestDir::new();

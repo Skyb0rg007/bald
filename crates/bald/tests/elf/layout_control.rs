@@ -7,6 +7,7 @@ use bald_test_support_base::elf_core::{TestDir, run};
 use bald_test_support_base::elf_libc::link_via_gcc;
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_harness::{driver, plain_with, write_file, x86_64_host};
+use bald_test_support_pe::pe::stderr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -86,10 +87,6 @@ fn gcc_link(t: &TestDir, src_name: &str, source: &str, flags: &[&str]) -> (PathB
     let exe = t.path("out");
     let out = driver(t, "gcc").args(flags).arg("-o").arg(&exe).arg(&src).output().unwrap();
     (exe, out)
-}
-
-fn stderr(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 /// A freestanding program whose exit status (34) reads .text, .rodata,

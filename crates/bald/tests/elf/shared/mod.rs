@@ -1,9 +1,9 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::{GLIBC_DIR, bald_as_ld, glibc_static_available, link_via_gcc};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_dynamic::driver::{
     assert_success, compile_with, dynsym_defines, readelf_ok, run_with_library_path, with_bald,
 };
@@ -48,6 +48,10 @@ mod tls;
 mod weak_calls;
 mod z_keywords;
 
+fn write(t: &TestDir, name: &str, source: &str) {
+    std::fs::write(t.path(name), source).unwrap();
+}
+
 fn checked(command: &mut Command) -> Output {
     let output = command.output().unwrap();
     assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
@@ -63,19 +67,15 @@ fn run_against(t: &TestDir, mainsrc: &Path, lib: &str) -> Output {
 
 /// Select the personality explicitly when GNU ld and LLD differ.
 fn personality_linker(t: &TestDir, lld: bool) -> PathBuf {
-    let path = t.path(if lld { "ld.lld" } else { "ld" });
-    if !path.exists() {
-        bald_test_support_base::fs::make_file_link(bald_executable(), &path).unwrap();
-    }
-    path
+    bald_as(t.dir.path(), if lld { "ld.lld" } else { "ld" })
 }
 fn personality_driver(t: &TestDir, driver: &str, lld: bool) -> Command {
     personality_linker(t, lld);
     let mut command = Command::new(driver);
     command.arg(format!("-B{}", t.dir.path().display()));
     command.arg(if lld { "-fuse-ld=lld" } else { "-fuse-ld=bfd" });
-    if !lld && !t.path("ld.bfd").exists() {
-        bald_test_support_base::fs::make_file_link(bald_executable(), t.path("ld.bfd")).unwrap();
+    if !lld {
+        bald_as(t.dir.path(), "ld.bfd");
     }
     command
 }

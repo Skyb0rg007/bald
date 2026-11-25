@@ -1,3 +1,4 @@
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_tools::{available, readelf};
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use std::{path::Path, process::Command};
@@ -293,8 +294,7 @@ fn ld_run_path_is_the_run_path_without_rpath() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let object = compile_pic(root, "f", "int f(void) { return 1; }");
-    let lld = root.join("ld.lld");
-    bald_test_support_base::fs::make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    let lld = bald_as(root, "ld.lld");
     let tags = |linker: &Path, run_path: Option<&str>, flags: &[&str]| {
         let mut command = Command::new(linker);
         command.env_remove("LD_RUN_PATH").current_dir(root);

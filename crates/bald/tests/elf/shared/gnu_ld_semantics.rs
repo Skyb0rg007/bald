@@ -1,10 +1,6 @@
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 
-fn write(t: &TestDir, name: &str, source: &str) {
-    std::fs::write(t.path(name), source).unwrap();
-}
-
 fn run_here(t: &TestDir, program: &str) -> String {
     let output =
         Command::new(t.path(program)).current_dir(t.dir.path()).env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap();

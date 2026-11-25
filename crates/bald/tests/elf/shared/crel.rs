@@ -137,8 +137,7 @@ fn deferred_debug_crel_is_not_an_empty_relocation_table() {
     bytes[header + 24..header + 32].copy_from_slice(&offset.to_le_bytes());
     bytes[header + 32..header + 40].copy_from_slice(&(encoded.len() as u64).to_le_bytes());
     std::fs::write(&input, bytes).unwrap();
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for program in [bald_executable(), lld] {
         for threads in ["--threads=1", "--threads=4"] {
             let result = Command::new(&program)

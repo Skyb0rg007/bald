@@ -1,4 +1,5 @@
 use super::*;
+use bald_test_support_base::elf_tools::available;
 
 #[test]
 fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
@@ -60,7 +61,7 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
     }
     assert!(!generated.exists(), "worker cleanup did not run");
     assert_eq!(run(&exe).status.code(), Some(42));
-    if Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
+    if available("clang") {
         // Real symbol tables bypass opaque reconstruction and exercise batching.
         // Even an unchanged custom plugin runs again: its environment, side
         // outputs and cleanup are outside the known compiler cache contract.

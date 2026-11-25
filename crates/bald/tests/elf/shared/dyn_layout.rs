@@ -1,10 +1,6 @@
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 
-fn write(t: &TestDir, name: &str, source: &str) {
-    std::fs::write(t.path(name), source).unwrap();
-}
-
 fn dynsym_value(image: &Path, name: &str) -> u64 {
     let syms = readelf_stdout(&["--dyn-syms", "-W"], image);
     let line = syms

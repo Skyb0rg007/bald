@@ -424,11 +424,9 @@ fn bitcode_only_links_take_elf_from_the_emulation_or_ld_lld() {
     let t = TestDir::new();
     let one = clang_object(&t, "one", "int two(void); int one(void){return two();}", &["-flto"]);
     let two = clang_object(&t, "two", "int two(void){return 2;}", &["-flto"]);
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     // Windows' name, which lld reads without its `.exe`, in any case.
-    let lld_exe = t.path("ld.lld.EXE");
-    std::os::unix::fs::symlink(bald_executable(), &lld_exe).unwrap();
+    let lld_exe = bald_as(t.dir.path(), "ld.lld.EXE");
     for (name, program, extra) in [
         ("emulation", bald_executable(), &["-m", "elf_x86_64"][..]),
         ("ld-lld", lld.clone(), &[][..]),
@@ -567,7 +565,7 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
     let gnu = bald_as_ld(&t);
     let lld = t.path("lld-bin");
     std::fs::create_dir_all(&lld).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), lld.join("ld.lld")).unwrap();
+    bald_as(&lld, "ld.lld");
     let path = llvm.path_with_versioned_clang(&t.path("versioned"));
     std::fs::write(
         t.path("m.c"),

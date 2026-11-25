@@ -182,8 +182,7 @@ fn ld_lld_defsym_and_script_assignments_preempt_ir_definitions() {
     let f = ir("f.c", "int foo(void) { return 1; }\nint bar(void) { return 2; }\n");
     let main =
         ir("m.c", "#include <stdio.h>\nint foo(void);\nint main(void) { printf(\"%d\\n\", foo()); return 0; }\n");
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     let script = t.path("s.lds");
     std::fs::write(&script, "foo = bar;\n").unwrap();
     for (name, option) in

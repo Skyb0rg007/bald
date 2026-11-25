@@ -116,8 +116,7 @@ fn exclude_libs_matches_the_stem_only_for_gnu_ld() {
     t.compile("api.c", "extern int helper(void); int api(void) { return helper(); }", flags);
     let member = t.obj("helper.c", "int helper(void) { return 1; }", flags);
     t.archive("libhelper.a", &[&member], "rcs");
-    let bald_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let bald_lld = bald_as(t.dir.path(), "ld.lld");
     let exports_helper = |linker: &Path, exclusion: &str| {
         let so = t.path("out.so");
         let out = Command::new(linker)

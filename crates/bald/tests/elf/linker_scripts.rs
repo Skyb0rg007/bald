@@ -1,5 +1,6 @@
 #![cfg(not(windows))]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -29,10 +30,7 @@ fn gnu_ld(ld: &str, args: &[&str], out: &Path, script: &Path, input: &Path) {
 
 /// Link `t`'s objects with bald run as `ld.lld`, which must succeed.
 fn link_as_ld_lld(t: &TestDir, args: &[&str]) -> std::path::PathBuf {
-    let ld_lld = t.path("ld.lld");
-    if !ld_lld.exists() {
-        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
-    }
+    let ld_lld = bald_as(t.dir.path(), "ld.lld");
     let exe = t.path("out");
     output_ok(Command::new(&ld_lld).arg("-o").arg(&exe).args(args).args(&t.objects), "bald as ld.lld");
     exe
@@ -1377,8 +1375,7 @@ fn a_header_load_after_a_bare_load_is_gnu_lds_error() {
     let obj = t.compile("o.s", ".text\n.globl _start\n_start: ret\n.data\n.long 9\n", &[]);
     let body = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n\
                 .data 0x600000 : { *(.data) } :data }\n";
-    let ld_lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
+    let ld_lld = bald_as(t.dir.path(), "ld.lld");
     let message = "PHDRS and FILEHDR are not supported when prior PT_LOAD headers lack them";
     for (i, (phdrs, refused)) in [
         ("data PT_LOAD; text PT_LOAD FILEHDR PHDRS;", true),

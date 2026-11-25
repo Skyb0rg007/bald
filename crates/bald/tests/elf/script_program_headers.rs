@@ -1,5 +1,6 @@
 #![cfg(not(windows))]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_harness::{write_file, x86_64_host};
@@ -72,13 +73,7 @@ enum Linker {
 fn link(t: &TestDir, linker: Linker, args: &[&str], inputs: &[&Path], name: &str) -> Output {
     let program: PathBuf = match linker {
         Linker::Bald => bald_test_support_base::bald_executable(),
-        Linker::BaldLld => {
-            let ld_lld = t.path("ld.lld");
-            if !ld_lld.exists() {
-                bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &ld_lld).unwrap();
-            }
-            ld_lld
-        }
+        Linker::BaldLld => bald_as(t.dir.path(), "ld.lld"),
         Linker::GnuLd => system_ld().expect("GNU ld").into(),
         Linker::Lld => reference_lld_path(Flavor::LdLld),
     };

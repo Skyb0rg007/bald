@@ -31,8 +31,7 @@ fn audit_archive_policy(dso_provider: bool, visibility: &str) {
     } else {
         vec![entry, early_archive, late_archive]
     };
-    let bald_lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
+    let bald_lld = bald_as(t.dir.path(), "ld.lld");
     let output = t.path("libpolicy.so");
     let main = t.obj("main.c", "int entry(void); int main(void) { return entry(); }", &[]);
     let runner = t.path("runner");
@@ -132,8 +131,7 @@ fn ld_lld_nested_members_preserve_depth_first_causes() {
     }
     t.archive("nested.a", &[&t.path("a.o"), &t.path("b.o"), &t.path("x.o"), &t.path("d.o"), &t.path("c.o")], "rcs");
     t.obj("main.s", ".text\n.globl _start\n_start: call c\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
-    let bald_lld = t.path("ld.lld");
-    bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
+    let bald_lld = bald_as(t.dir.path(), "ld.lld");
     let main_name = t.path("main.o").display().to_string();
     let archive_name = t.path("nested.a").display().to_string();
     let mut expected = vec![

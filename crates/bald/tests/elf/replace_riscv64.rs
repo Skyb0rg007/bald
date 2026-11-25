@@ -1,5 +1,6 @@
 #![cfg(not(windows))]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_libc::bald_as_ld;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout};
@@ -38,7 +39,7 @@ fn link(t: &TestDir, lld: bool, image: &str, flags: &[&str], inputs: &[PathBuf])
     let mut command = Command::new(if t.path("main.cc").exists() { GXX } else { GCC });
     command.arg(format!("-B{}/", tools.display()));
     if lld {
-        let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), tools.join("ld.lld"));
+        bald_as(&tools, "ld.lld");
         command.arg("-fuse-ld=lld");
     }
     command.args(["-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]).args(flags);
