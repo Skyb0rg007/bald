@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit of bald's size thresholds: inputs just past the cutoffs at
-//! which bald switches to parallel or "large link" code paths, compared with
-//! the same link below the cutoff and with the reference linker.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::os::unix::process::CommandExt;
@@ -16,7 +12,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// `bald` under the name `ld` (its GNU personality).
 fn gnu_bald(t: &TestDir) -> PathBuf {
     let dir = t.path("gnu-bin");
     if !dir.exists() {
@@ -26,9 +21,6 @@ fn gnu_bald(t: &TestDir) -> PathBuf {
     dir.join("ld")
 }
 
-/// Run `linker args` in its own process group; `None` when it has not
-/// finished within `limit` (the whole group, including bald's worker
-/// process, is then killed).
 fn run_with_limit(t: &TestDir, linker: &Path, args: &[&str], limit: Duration) -> Option<std::process::Output> {
     let mut child = Command::new(linker)
         .env("BALD_CACHE", "0")
@@ -55,28 +47,13 @@ fn run_with_limit(t: &TestDir, linker: &Path, args: &[&str], limit: Duration) ->
     }
 }
 
-/// Severity: crash (hang). Input: realistic-asm (what gcc + gas emit for a
-/// translation unit with ~25 MB of string literals: gas keeps a local `.LCn`
-/// symbol for every literal referenced with an addend, which every
-/// RIP-relative `leaq .LCn(%rip)` is. Found linking the `ld -r` partial link
-/// of 400 objects with large string tables, GNU's or bald's own `-r`
-/// output alike).
-///
-/// GNU ld 2.44 links any object whose `SHF_MERGE|SHF_STRINGS` section is
-/// large, however many local symbols point into it. bald deadlocks on such a
-/// link intermittently (every worker parked in a futex wait, no CPU used,
-/// the link never finishes): local-symbol assignment runs in parallel
-/// chunks, each `.LCn` lookup calls `FragMap::map_offset`, and the first
-/// lookup builds the section's offset radix inside a `OnceLock`
-/// (`FragMap::build_bucket`). For a merge input of 4 MiB or more (65,536+
-/// 64-byte buckets) that build itself runs `par_chunks_mut` on the rayon
-/// pool while holding the `OnceLock`; the initialising worker can steal
+/// GNU ld 2.44 links any object whose `SHF_MERGE|SHF_STRINGS` section is large,
+/// however many local symbols point into it. For a merge input of 4 MiB or more
+/// (65,536+ 64-byte buckets) that build itself runs `par_chunks_mut` on the
+/// rayon pool while holding the `OnceLock`; the initialising worker can steal
 /// another local-symbol chunk which then waits on the same `OnceLock` it is
 /// initialising (the other workers are already waiting on it), so nothing
-/// progresses. Smaller merge sections build the radix serially and never
-/// hang. Likely: crates/bald-layout-merge-types/src/lib.rs
-/// (`build_bucket`'s parallel fill inside `get_or_init`), reached from
-/// crates/bald-layout-assign-locals.
+/// progresses. Smaller merge sections build the radix serially and never hang.
 #[test]
 fn large_string_merge_section_with_local_labels_does_not_deadlock() {
     if !cfg!(target_arch = "x86_64") || !have("as") {

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 GNUDEFAULT audit: bald's emulation of GNU ld's built-in
-//! default linker scripts (no `-T`), checked against GNU ld 2.44 (Ubuntu
-//! `binutils-*-linux-gnu` 2.44-3ubuntu1.3) for the same inputs. Expected
-//! values are GNU ld's.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -59,7 +54,6 @@ impl Case {
         obj
     }
 
-    /// bald run as GNU `ld`.
     fn run(&self, args: &[&str]) -> Output {
         Command::new(self.dir.join("ld")).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
@@ -124,17 +118,11 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output (low).
-///
 /// GNU ld's `-N` (`--omagic`) clears `config.text_read_only`, and
 /// `lang_process` then drops SEC_READONLY from the output section named
 /// `.text`, so its header carries SHF_WRITE (`WAX`); `.init`/`.fini` stay
 /// `AX`. This holds for every ELF emulation (checked on x86-64, i386,
 /// AArch64, RISC-V, ARM, ppc32/64, s390x, SPARC, m68k, SH-4, LoongArch).
-///
-/// Repro: `ld -N a.o` with a `.text` input. bald keeps `.text` `AX`
-/// (the built-in layout never adds SHF_WRITE for `-N`; only the segment
-/// flags become RWX, in `bald-layout-script-segments`).
 #[test]
 fn omagic_makes_the_text_section_writable() {
     let case = Case::new();
@@ -144,15 +132,8 @@ fn omagic_makes_the_text_section_writable() {
     assert!(text.flags.contains('W'), "GNU ld -N gives .text WAX: {text:?}");
 }
 
-/// Severity: wrong-output (low).
-///
-/// GNU ld (and LLD) align `.got` to the target's word: 4 on i386, ARM,
-/// RISC-V 32, ppc32, m68k and SH-4. bald gives every `.got` an
-/// `sh_addralign` of 8 (`configure_got_section` in
-/// `crates/bald-layout-dyn-got/src/lib.rs`: `let payload_alignment = 8;`),
-/// padding the section start on 32-bit targets.
-///
-/// Repro: i386 `-shared` object loading `x@GOT(%ebx)`.
+/// GNU ld (and LLD) align `.got` to the target's word: 4 on i386, ARM, RISC-V
+/// 32, ppc32, m68k and SH-4.
 #[test]
 fn got_alignment_is_the_word_size_on_32_bit_targets() {
     let case = Case::new();
@@ -165,14 +146,9 @@ fn got_alignment_is_the_word_size_on_32_bit_targets() {
     assert_eq!(case.section("out", ".got").align, 4);
 }
 
-/// Severity: wrong-decision (a link GNU ld accepts fails).
-///
-/// GNU ld's ppc32 backend (`ppc_elf_set_sdata_syms`) defines
-/// `_SDA2_BASE_` at `.sdata2` + 0x8000 (as `_SDA_BASE_` at `.sdata` +
-/// 0x8000) for elf32ppclinux too. bald defines `_SDA_BASE_` but not
-/// `_SDA2_BASE_`, so a reference is an "undefined symbol" error.
-///
-/// Repro: `.sdata2` input plus `.long _SDA2_BASE_`, `ld -m elf32ppclinux`.
+/// GNU ld's ppc32 backend (`ppc_elf_set_sdata_syms`) defines `_SDA2_BASE_` at
+/// `.sdata2` + 0x8000 (as `_SDA_BASE_` at `.sdata` + 0x8000) for elf32ppclinux
+/// too.
 #[test]
 fn ppc32_defines_sda2_base_at_sdata2_plus_0x8000() {
     let case = Case::new();
@@ -186,21 +162,14 @@ fn ppc32_defines_sda2_base_at_sdata2_plus_0x8000() {
     assert_eq!(case.symbol("out", "_SDA2_BASE_"), Some(sdata2.addr + 0x8000));
 }
 
-/// Severity: wrong-output (low).
-///
-/// GNU ld's default script places `.rodata` first in the read-only data,
-/// then `.rodata1`, `.sdata2`, `.sbss2`, `.ARM.extab`, `.ARM.exidx`, ...;
-/// a read-only orphan goes right after `.rodata` (`ldelf_place_orphan`'s
+/// GNU ld's default script places `.rodata` first in the read-only data, then
+/// `.rodata1`, `.sdata2`, `.sbss2`, `.ARM.extab`, `.ARM.exidx`, ...; a
+/// read-only orphan goes right after `.rodata` (`ldelf_place_orphan`'s
 /// `.rodata` anchor), so for inputs `.foo`, `.rodata1`, `.rodata` (in that
-/// order) GNU ld lays out `.rodata .foo .rodata1`. bald gives `.rodata`,
-/// `.rodata1`, `.sdata2`, ARM's unwind tables and read-only orphans one
-/// rank (27, `section_rank` in `crates/bald-layout-script-order/src/rank.rs`;
-/// `key` in `crates/bald-layout-builtin-order` breaks the tie by input
-/// order), so it lays out `.foo .rodata1 .rodata`. The TLS bucket has
-/// the same tie: a TLS orphan read before `.tdata` lands ahead of it
-/// (GNU: after `.tdata`). Same on ppc32
-/// (`.sdata2` ahead of `.rodata`) and ARM (`.ARM.extab .ARM.exidx`
-/// ahead of `.rodata`) whenever those inputs come first.
+/// order) GNU ld lays out `.rodata .foo .rodata1`. A TLS orphan read before
+/// `.tdata` lands ahead of it (GNU: after `.tdata`). Same on ppc32 (`.sdata2`
+/// ahead of `.rodata`) and ARM (`.ARM.extab .ARM.exidx` ahead of `.rodata`)
+/// whenever those inputs come first.
 #[test]
 fn rodata_precedes_rodata1_and_read_only_orphans() {
     let case = Case::new();
@@ -238,37 +207,27 @@ fn copy_case() -> Case {
     case
 }
 
-/// Severity: wrong-output (low).
-///
 /// GNU ld's script starts `.bss` with `*(.dynbss)`, so the storage of
-/// COPY-relocated variables comes before the inputs' `.bss`
-/// (`v` at `.bss`+0 below). bald appends the COPY slots after the input
-/// `.bss` (`v` at `.bss`+0x20): `allocate` in
-/// `crates/bald-layout-dyn-copies/src/lib.rs`.
+/// COPY-relocated variables comes before the inputs' `.bss` (`v` at `.bss`+0
+/// below).
 #[test]
 fn copy_relocated_storage_leads_bss() {
     let case = copy_case();
     assert_eq!(case.symbol("out", "v"), Some(case.section("out", ".bss").addr));
 }
 
-/// Severity: wrong-output (low).
-///
-/// The read-only half of the same rule: GNU ld's `-z relro` COPY storage
-/// for a read-only object is its `.data.rel.ro` input section from the
-/// linker's own bfd, which `*(.data.rel.ro ...)` takes after the program's
-/// inputs (`rv` at `.data.rel.ro`+0x10 below). bald puts the slot first
-/// (`.data.rel.ro`+0): `allocate` in `crates/bald-layout-dyn-copies`.
+/// The read-only half of the same rule: GNU ld's `-z relro` COPY storage for a
+/// read-only object is its `.data.rel.ro` input section from the linker's own
+/// bfd, which `*(.data.rel.ro ...)` takes after the program's inputs (`rv` at
+/// `.data.rel.ro`+0x10 below).
 #[test]
 fn read_only_copy_storage_follows_data_rel_ro_inputs() {
     let case = copy_case();
     assert_eq!(case.symbol("out", "rv"), Some(case.section("out", ".data.rel.ro").addr + 0x10));
 }
 
-/// Severity: wrong-output (low).
-///
-/// For a TLS template of only `.tbss`, GNU ld (and LLD) set PT_TLS's
-/// `p_offset` to the section's file offset (0x2000 below). bald writes 0,
-/// in both personalities, although the section header says 0x2000.
+/// For a TLS template of only `.tbss`, GNU ld (and LLD) set PT_TLS's `p_offset`
+/// to the section's file offset (0x2000 below).
 #[test]
 fn tbss_only_pt_tls_has_the_section_file_offset() {
     let case = Case::new();
@@ -283,13 +242,10 @@ fn tbss_only_pt_tls_has_the_section_file_offset() {
     assert_eq!((tls.offset, tls.vaddr, tls.memsz), (tbss.offset, tbss.addr, 4));
 }
 
-/// Severity: wrong-output (low).
-///
-/// GNU ld's `_bfd_elf_map_sections_to_segments` starts a new PT_LOAD when
-/// a section begins at least a page past where the previous one ends
-/// (here `.data`, `.p2align 16`, after a RELRO `.init_array`), so the
-/// gap costs no file space. bald keeps one RW LOAD and pads the file by
-/// ~56 KiB to reach the over-aligned section.
+/// GNU ld's `_bfd_elf_map_sections_to_segments` starts a new PT_LOAD when a
+/// section begins at least a page past where the previous one ends (here
+/// `.data`, `.p2align 16`, after a RELRO `.init_array`), so the gap costs no
+/// file space.
 #[test]
 fn page_gap_before_an_over_aligned_section_starts_a_new_load() {
     let case = Case::new();
@@ -312,16 +268,9 @@ fn page_gap_before_an_over_aligned_section_starts_a_new_load() {
     assert!(headers.iter().any(|p| p.kind == "LOAD" && p.vaddr == data.addr));
 }
 
-/// Severity: wrong-decision (a link GNU ld accepts fails).
-///
-/// GNU ld's elf64ppc script keeps `.tocbss` (`ALIGN(8)`) with the TOC,
-/// after `.sdata` and before `.sbss`, `.data` and `.bss`, so `@toc`
-/// references to it stay within r2 ± 32 KiB. bald ranks `.tocbss` as
-/// ordinary NOBITS data and, when `.bss` comes first in the input, places
-/// it after `.bss`; with a 64 KiB `.bss` the `R_PPC64_TOC16_DS` is then
-/// reported out of range. Rank: `section_rank`/`small_rank`
-/// (`crates/bald-layout-script-order/src/rank.rs`,
-/// `crates/bald-layout-default-names/src/lib.rs`).
+/// GNU ld's elf64ppc script keeps `.tocbss` (`ALIGN(8)`) with the TOC, after
+/// `.sdata` and before `.sbss`, `.data` and `.bss`, so `@toc` references to it
+/// stay within r2 ± 32 KiB. Rank: `section_rank`/`small_rank`.
 #[test]
 fn ppc64_tocbss_stays_ahead_of_bss_within_toc_reach() {
     let case = Case::new();
@@ -339,14 +288,10 @@ fn ppc64_tocbss_stays_ahead_of_bss_within_toc_reach() {
     assert!(case.section("out", ".tocbss").addr < case.section("out", ".bss").addr);
 }
 
-/// Severity: wrong-output (hardening).
-///
 /// GNU ld's elf64ppc script puts ELFv1 function descriptors (`.opd`,
 /// `ALIGN(8)`) and `.toc1` in the RELRO region ahead of `.got`, so the
-/// descriptors are read-only once relocated (elf32ppclinux likewise
-/// names `.got1` ahead of `.got2` in RELRO; bald puts it after `.data`). bald ranks `.opd` and `.toc1`
-/// as ordinary writable data: they land after `.data`, outside
-/// PT_GNU_RELRO (and `.toc1` gets alignment 1).
+/// descriptors are read-only once relocated (elf32ppclinux likewise names
+/// `.got1` ahead of `.got2` in RELRO; bald puts it after `.data`).
 #[test]
 fn ppc64_elfv1_opd_is_relro_ahead_of_the_got() {
     let case = Case::new();
@@ -368,14 +313,7 @@ fn ppc64_elfv1_opd_is_relro_ahead_of_the_got() {
     );
 }
 
-/// Severity: wrong-output (low).
-///
 /// GNU ld's `.plt` has `sh_addralign` 4 on ARM, s390x, m68k and SH-4.
-/// bald gives every target's `.plt` 16 (`let payload_alignment = 16;` in
-/// `crates/bald-layout-dyn-plt/src/lib.rs`), LLD's value, in the GNU
-/// personality too.
-///
-/// Repro: `bl f` to a shared library's `f`, `ld -m armelf_linux_eabi`.
 #[test]
 fn arm_plt_is_word_aligned() {
     let case = Case::new();
@@ -386,11 +324,7 @@ fn arm_plt_is_word_aligned() {
     assert_eq!(case.section("out", ".plt").align, 4);
 }
 
-/// Severity: wrong-output (low).
-///
-/// GNU ld's RISC-V backend makes `.got.plt` only for PLT entries. bald
-/// adds an empty-PLT `.got.plt` (two reserved words) to every RISC-V PIE
-/// and shared library, even with no PLT.
+/// GNU ld's RISC-V backend makes `.got.plt` only for PLT entries.
 #[test]
 fn riscv_pie_without_plt_has_no_got_plt() {
     let case = Case::new();
@@ -400,15 +334,10 @@ fn riscv_pie_without_plt_has_no_got_plt() {
     assert!(!names.iter().any(|n| n == ".got.plt"), "{names:?}");
 }
 
-/// Severity: wrong-output (low).
-///
 /// On targets whose GNU script names `.sdata` after `.data`/`.data1`
-/// (elf32ppclinux, elf64loongarch, shlelf_linux), a writable orphan goes
-/// after `.data` (`ldelf_place_orphan`'s `.data` anchor) and so before
-/// `.sdata`: inputs `.sdata`, `.wfoo`, `.data` give `.data .wfoo .sdata`.
-/// bald's `small_rank` (`crates/bald-layout-default-names/src/lib.rs`)
-/// gives `.sdata` the rank of an ordinary writable orphan on these
-/// targets, so input order decides: `.data .sdata .wfoo`.
+/// (elf32ppclinux, elf64loongarch, shlelf_linux), a writable orphan goes after
+/// `.data` (`ldelf_place_orphan`'s `.data` anchor) and so before `.sdata`:
+/// inputs `.sdata`, `.wfoo`, `.data` give `.data .wfoo .sdata`.
 #[test]
 fn writable_orphan_goes_between_data_and_sdata() {
     let case = Case::new();
@@ -424,12 +353,9 @@ fn writable_orphan_goes_between_data_and_sdata() {
     assert!(wfoo < sdata, ".wfoo {wfoo:#x} .sdata {sdata:#x}");
 }
 
-/// Severity: wrong-output (low).
-///
-/// `ldelf_place_orphan` sends every orphan without SEC_LOAD (any
-/// SHT_NOBITS section, writable or not) to the `.bss` anchor, so a
-/// read-only NOBITS orphan `.rbss` lands after `.bss` in the RW segment.
-/// bald places it with the read-only data, ahead of `.data`/`.bss`.
+/// `ldelf_place_orphan` sends every orphan without SEC_LOAD (any SHT_NOBITS
+/// section, writable or not) to the `.bss` anchor, so a read-only NOBITS orphan
+/// `.rbss` lands after `.bss` in the RW segment.
 #[test]
 fn read_only_nobits_orphan_follows_bss() {
     let case = Case::new();
@@ -445,15 +371,10 @@ fn read_only_nobits_orphan_follows_bss() {
     assert!(rbss > bss, ".rbss {rbss:#x} .bss {bss:#x}");
 }
 
-/// Severity: wrong-output (low).
-///
-/// GNU ld's script lists `.preinit_array`, `.init_array`, `.fini_array`,
-/// then `.ctors`, `.dtors`, `.jcr`. The `.ctors`/`.dtors` that stay
-/// output sections (crtbegin/crtend's, which `EXCLUDE_FILE` keeps out of
-/// the arrays) therefore follow `.fini_array`. bald ranks `.fini_array`,
-/// `.ctors`, `.dtors` and `.jcr` equally (33, `section_rank` in
-/// `crates/bald-layout-script-order/src/rank.rs`), so with crtbegin.o
-/// first it lays out `.init_array .ctors .dtors .fini_array`.
+/// GNU ld's script lists `.preinit_array`, `.init_array`, `.fini_array`, then
+/// `.ctors`, `.dtors`, `.jcr`. The `.ctors`/`.dtors` that stay output sections
+/// (crtbegin/crtend's, which `EXCLUDE_FILE` keeps out of the arrays) therefore
+/// follow `.fini_array`.
 #[test]
 fn crtbegin_ctors_and_dtors_follow_fini_array() {
     let case = Case::new();
@@ -475,16 +396,12 @@ fn crtbegin_ctors_and_dtors_follow_fini_array() {
     assert!(fini < ctors && ctors < dtors, ".fini_array {fini:#x} .ctors {ctors:#x} .dtors {dtors:#x}");
 }
 
-/// Severity: wrong-output (low).
-///
-/// With no `.preinit_array`/`.init_array`/`.fini_array`/`.tdata` input,
-/// GNU ld still evaluates `__init_array_start = .` (and the other bounds)
-/// where those statements stand: at the `DATA_SEGMENT_ALIGN` result,
-/// before the next section's own alignment (AArch64 below: `.rodata` ends
-/// at 0x4000b5, so 0x4100b5, while the 16-aligned `.data` starts at
-/// 0x4100c0). bald's `array_fallback` (`init_array_bounds` in
-/// `crates/bald-layout-assign-values/src/lib.rs`) gives the next
-/// section's start instead. Same layout, different symbol values.
+/// With no `.preinit_array`/`.init_array`/`.fini_array`/`.tdata` input, GNU ld
+/// still evaluates `__init_array_start = .` (and the other bounds) where those
+/// statements stand: at the `DATA_SEGMENT_ALIGN` result, before the next
+/// section's own alignment (AArch64 below: `.rodata` ends at 0x4000b5, so
+/// 0x4100b5, while the 16-aligned `.data` starts at 0x4100c0). Same layout,
+/// different symbol values.
 #[test]
 fn empty_init_array_bounds_sit_at_the_data_segment_dot() {
     let case = Case::new();
@@ -502,14 +419,9 @@ fn empty_init_array_bounds_sit_at_the_data_segment_dot() {
     assert_eq!(case.symbol("out", "__init_array_end"), Some(dot));
 }
 
-/// Severity: wrong-output (low).
-///
 /// GNU ld's ARM script defines `__exidx_start`/`__exidx_end` inside the
-/// `.ARM.exidx` statement, so without unwind tables both are the address
-/// where it would stand (here right after `.rodata`), relative to the
-/// image. bald's `bounds` (`crates/bald-layout-assign-values/src/lib.rs`)
-/// returns absolute 0 for a missing section; the same holds for
-/// `__rel[a]_iplt_start`/`_end` without IRELATIVE records.
+/// `.ARM.exidx` statement, so without unwind tables both are the address where
+/// it would stand (here right after `.rodata`), relative to the image.
 #[test]
 fn arm_exidx_bounds_without_unwind_tables_are_not_zero() {
     let case = Case::new();
@@ -525,14 +437,10 @@ fn arm_exidx_bounds_without_unwind_tables_are_not_zero() {
     assert_eq!(case.symbol("out", "__exidx_end"), Some(rodata.addr + rodata.size));
 }
 
-/// Severity: wrong-output (low).
-///
-/// In GNU ld a `.tbss` output section takes no space, but its start is
-/// still aligned and the location counter keeps that aligned start, so the
-/// next section begins at `.tbss`'s address (`.tdata` 1 byte at 0x402000,
-/// `.tbss` aligned 64 at 0x402040, then `.data` at 0x402040 with
-/// `-z norelro`). bald continues from the end of `.tdata` (`.data` at
-/// 0x402001), dropping the alignment padding from the location counter.
+/// In GNU ld a `.tbss` output section takes no space, but its start is still
+/// aligned and the location counter keeps that aligned start, so the next
+/// section begins at `.tbss`'s address (`.tdata` 1 byte at 0x402000, `.tbss`
+/// aligned 64 at 0x402040, then `.data` at 0x402040 with `-z norelro`).
 #[test]
 fn section_after_tbss_starts_at_the_aligned_tbss_address() {
     let case = Case::new();
@@ -546,13 +454,9 @@ fn section_after_tbss_starts_at_the_aligned_tbss_address() {
     assert_eq!(case.section("out", ".data").addr, case.section("out", ".tbss").addr);
 }
 
-/// Severity: wrong-output (low).
-///
-/// A writable and executable orphan (`"awx"`) is placed by GNU ld after
-/// `.data` (the `.data` anchor) and mapped into the one RW segment, whose
-/// flags become RWX: `LOAD .data .wxfoo .bss`. bald gives the section a
-/// PT_LOAD of its own and then starts yet another for `.bss`, three RW
-/// LOADs instead of one.
+/// A writable and executable orphan (`"awx"`) is placed by GNU ld after `.data`
+/// (the `.data` anchor) and mapped into the one RW segment, whose flags become
+/// RWX: `LOAD .data .wxfoo .bss`.
 #[test]
 fn writable_code_orphan_shares_the_data_segment() {
     let case = Case::new();
@@ -571,14 +475,9 @@ fn writable_code_orphan_shares_the_data_segment() {
     assert_eq!(writable.len(), 1, "{writable:#?}");
 }
 
-/// Severity: wrong-output (low).
-///
-/// In a shared library GNU ld anchors an orphan note at `.rodata` and,
-/// as for every orphan, appends it after the orphans already placed
-/// there: inputs `.strs` (orphan), `.mynote`, `.rodata` give
-/// `.rodata .strs .mynote`. bald's `position` for `Place::AfterRodata`
-/// (`crates/bald-layout-gnu-notes/src/lib.rs`) inserts the note directly
-/// after `.rodata`: `.rodata .mynote .strs`.
+/// In a shared library GNU ld anchors an orphan note at `.rodata` and, as for
+/// every orphan, appends it after the orphans already placed there: inputs
+/// `.strs` (orphan), `.mynote`, `.rodata` give `.rodata .strs .mynote`.
 #[test]
 fn shared_orphan_note_follows_earlier_rodata_orphans() {
     let case = Case::new();
@@ -594,14 +493,11 @@ fn shared_orphan_note_follows_earlier_rodata_orphans() {
     assert!(strs < note, ".strs {strs:#x} .mynote {note:#x}");
 }
 
-/// Severity: wrong-output (low).
-///
-/// GNU ld picks its default script by testing `-N` (`.xbn`) and `-n`
-/// (`.xn`) before `-pie`/`-shared` (`gld${EMULATION}_get_script` in
-/// `ld/emultempl/elf.em`), so `-n -shared` (or `-N -shared`) lays the
-/// library out with the executable script: `SEGMENT_START("text-segment",
-/// 0x400000)`, so the image starts at 0x4000b0 on x86-64. bald keeps the
-/// shared-library base 0.
+/// GNU ld picks its default script by testing `-N` (`.xbn`) and `-n` (`.xn`)
+/// before `-pie`/`-shared` (`gld${EMULATION}_get_script` in
+/// `ld/emultempl/elf.em`), so `-n -shared` (or `-N -shared`) lays the library
+/// out with the executable script: `SEGMENT_START("text-segment", 0x400000)`,
+/// so the image starts at 0x4000b0 on x86-64.
 #[test]
 fn nmagic_shared_library_uses_the_executable_text_segment_start() {
     let case = Case::new();

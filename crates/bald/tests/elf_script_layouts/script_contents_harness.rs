@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-47 audit: linker-script contents, relocations and RELRO, found by
-//! the persistent script-layout harness extended with section-contents,
-//! dynamic-relocation, DT_* and RELRO-coverage facts, LLD-compatible full
-//! scripts (LLD's own section order, GNU's default script, firmware MEMORY /
-//! PHDRS and vmlinux.lds shapes) and LTO table inputs. GNU personality
-//! against GNU ld 2.44, ld.lld personality against LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -89,8 +82,6 @@ fn run(target: &Target, image: &Path) -> String {
     format!("rc={:?} {}", run.status.code(), String::from_utf8_lossy(&run.stdout).trim())
 }
 
-/// Links with the reference (when installed) and bald for `targets` and hands
-/// (target, reference, bald) results to `check`.
 fn each_target(
     targets: &[Target],
     personality: Personality,
@@ -154,24 +145,10 @@ fn relro_covers(image: &Path, section: &str) -> bool {
     })
 }
 
-/// Severity: wrong-output. Input: real-script (an `INSERT BEFORE .dynamic`
-/// fragment for a constant table, and the same table in an LLD-style full
-/// `-T` script that lists `.data.rel.ro`, the table, `.dynamic` and `.got`)
-/// with compiler-generated C; found by the round-47 harness (spaces L.lld,
-/// R.lld: ~1100 configs - a read-only or non-RELRO writable section placed
-/// after `.tbss`, `.init_array` or `.data.rel.ro`, or before/after `.got`,
-/// with INSERT, LLD's own order, or GNU's default script; -pie, -no-pie,
-/// -shared, -static-pie).
-/// Rule: when a section that is not RELRO lies between RELRO sections, LLD 23
-/// still protects the RELRO sections on both sides: it emits one
-/// PT_GNU_RELRO per run (or, with GNU's `DATA_SEGMENT_RELRO_END` script, one
-/// segment spanning the read-only section), so `.dynamic` and `.got` stay
-/// covered. bald ends PT_GNU_RELRO at the first non-RELRO section: every
-/// RELRO section after it - `.dynamic`, `.got`, `.got.plt` under `-z now` -
-/// is left writable.
-/// Consequence: the GOT (and with `-z now` the PLT slots) remain writable
-/// after relocation - the hardening RELRO exists for is lost.
-/// Likely crate: RELRO segment construction (`crates/bald-layout-segments`).
+/// When a section that is not RELRO lies between RELRO sections, LLD 23 still
+/// protects the RELRO sections on both sides: it emits one PT_GNU_RELRO per run
+/// (or, with GNU's `DATA_SEGMENT_RELRO_END` script, one segment spanning the
+/// read-only section), so `.dynamic` and `.got` stay covered.
 #[test]
 fn lld_relro_split_by_a_read_only_script_section_protects_the_got() {
     let main = "#include <stdio.h>\nint counter = 5;\nint *const pc = &counter;\n\
@@ -217,23 +194,10 @@ fn lld_relro_split_by_a_read_only_script_section_protects_the_got() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: runtime. Input: real-script (an `INSERT AFTER .data` fragment
-/// for a cache-line aligned table: `.tbl : { . = ALIGN(64); KEEP(*(.tbl)) }`)
-/// with compiler-generated C; found by the round-47 harness (space R.lld,
-/// ~100 configs: any INSERT section with an `ALIGN` - leading `. = ALIGN()`
-/// or an `ALIGN(64)` address - anywhere in the image, -pie/-shared, x86-64,
-/// AArch64 and RISC-V 64).
-/// Rule: LLD 23 pads the end of PT_GNU_RELRO to a page boundary
-/// (`.relro_padding`), because the loader rounds the end of the RELRO range
-/// DOWN to a page before `mprotect`: the program's `.data.rel.ro` becomes
-/// read-only and writing it faults (`relro=protected`). With such an INSERT
-/// section bald stops padding: PT_GNU_RELRO starts on a page and ends inside
-/// it, so the loader protects nothing and the write succeeds
-/// (`relro=writable`). Without the `ALIGN` bald pads like LLD.
-/// Consequence: RELRO is silently void - `.data.rel.ro`, `.dynamic` and the
-/// GOT stay writable at run time.
-/// Likely crate: RELRO end padding once a script section changes alignment
-/// (`crates/bald-layout-segments` / `crates/bald-layout-assign-addresses`).
+/// LLD 23 pads the end of PT_GNU_RELRO to a page boundary (`.relro_padding`),
+/// because the loader rounds the end of the RELRO range DOWN to a page before
+/// `mprotect`: the program's `.data.rel.ro` becomes read-only and writing it
+/// faults (`relro=protected`). Without the `ALIGN` bald pads like LLD.
 #[test]
 fn lld_insert_section_with_an_align_keeps_relro_page_padded() {
     let main = "#include <stdio.h>\n#include <signal.h>\n#include <setjmp.h>\nstatic sigjmp_buf jb;\n\
@@ -266,27 +230,10 @@ fn lld_insert_section_with_an_align_keeps_relro_page_padded() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (an `INSERT AFTER
-/// .data.rel.ro` fragment that sorts a `__start_`/`__stop_` hook set by
-/// priority, `hooks : { KEEP(*(SORT(hooks.*))) }`) with compiler-generated C
-/// whose entries all use the default-priority `hooks` section, so the
-/// script's own pattern matches nothing; found by the round-47 harness
-/// (space R.gnu, ~80 configs: an INSERT description whose patterns match no
-/// input and an orphan of the same name, after `.rodata`, `.tbss`,
-/// `.data.rel.ro`, before `.got`/`.tdata`, -pie/-shared/-static-pie).
-/// Rule: GNU ld 2.44 places the orphan `hooks` input into the script's
-/// output section of the same name, at the INSERT position: `hooks` lies
-/// between `.data.rel.ro` and `.dynamic`, inside PT_GNU_RELRO, so the
-/// relocated function-pointer table becomes read-only. bald's GNU
-/// personality moves the section to the orphan position after `.data`,
-/// outside RELRO (with `INSERT AFTER .rodata` likewise after `.data`).
-/// Incomplete repair of the fixed
-/// audit41_empty::gnu_orphan_joins_the_insert_section_of_its_own_name, which
-/// covers the case where the script's patterns match some inputs.
-/// Consequence: the hook table stays writable at run time (and sits at a
-/// different place than the script asks for).
-/// Likely crate: GNU orphan placement against `INSERT`ed output
-/// descriptions with no matched input (`crates/bald-layout-script-orphans`).
+/// GNU ld 2.44 places the orphan `hooks` input into the script's output section
+/// of the same name, at the INSERT position: `hooks` lies between
+/// `.data.rel.ro` and `.dynamic`, inside PT_GNU_RELRO, so the relocated
+/// function-pointer table becomes read-only.
 #[test]
 fn gnu_orphan_joins_an_insert_section_whose_patterns_match_nothing() {
     let source = "#include <stdio.h>\ntypedef void (*hook)(void);\nstatic void h0(void) { puts(\"h0\"); }\n\
@@ -319,23 +266,9 @@ fn gnu_orphan_joins_an_insert_section_whose_patterns_match_nothing() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (an `INSERT AFTER .tdata`
-/// fragment collecting a project's thread-local table section,
-/// `.tls_tbl : { KEEP(*(.tdata.tbl)) }`) with compiler-generated C
-/// (`__thread int x __attribute__((section(".tdata.tbl")))`); found by the
-/// round-47 harness (space R.gnu, `-static-pie`; reproduced with `-static`).
-/// Rule: GNU ld 2.44 keeps one PT_GNU_RELRO from `.tdata` through `.got`
-/// (`.tdata`, the TLS table, `.init_array`, `.data.rel.ro`, `.got`) in a
-/// static x86-64 or RISC-V 64 program. bald ends PT_GNU_RELRO at the first
-/// page boundary after `.tdata` (0x340 or 0xc88 bytes instead of 0x4360),
-/// in the middle of glibc's `.data.rel.ro`, so the rest of `.data.rel.ro` and
-/// the whole `.got` are outside RELRO. Without the TLS input in the INSERT
-/// section (an empty one, or the same fragment `INSERT AFTER .data`) bald
-/// matches; AArch64 matches.
-/// Consequence: function-pointer tables in `.data.rel.ro` and the GOT of
-/// every such static program stay writable after start-up.
-/// Likely crate: RELRO range of static layouts with an INSERTed TLS output
-/// section (`crates/bald-layout-segments`).
+/// GNU ld 2.44 keeps one PT_GNU_RELRO from `.tdata` through `.got` (`.tdata`,
+/// the TLS table, `.init_array`, `.data.rel.ro`, `.got`) in a static x86-64 or
+/// RISC-V 64 program.
 #[test]
 fn gnu_static_insert_of_a_tls_section_after_tdata_keeps_the_got_in_relro() {
     let source = "#include <stdio.h>\n__thread int tv = 3;\n\
@@ -367,26 +300,10 @@ fn gnu_static_insert_of_a_tls_section_after_tdata_keeps_the_got_in_relro() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: runtime. Input: real-script (a bare-metal firmware script with
-/// `MEMORY` and `PHDRS` whose first FLASH section is an optional vector or
-/// table section, `.vectors : { KEEP(*(.vectors)) } > FLASH :text`) with
-/// compiler-generated C that declares the section through a zero-length
-/// array; found by the round-47 harness (space L.lld on AArch64, firmware
-/// template: an empty input section first in a PHDRS segment; 15 configs).
-/// Rule: LLD 23 starts the `text` PT_LOAD at the file offset of its first
-/// non-empty content (`.text`), congruent with the address modulo the page
-/// size, with `p_filesz == p_memsz`. bald takes the segment's file offset
-/// from the zero-size `.vectors` section, which it places right after the
-/// program headers (offset 0xb0, not congruent with 0x400000 modulo the
-/// page), and stretches `p_filesz` to reach `.text` (0xf92 > `p_memsz`
-/// 0x42 on x86-64; 0xff9c > 0x4c on AArch64). The GNU personality and the
-/// same script without the empty section match.
-/// Consequence: the image is malformed - Linux maps the wrong bytes and the
-/// program crashes (x86-64 SIGSEGV), qemu-aarch64 refuses it ("Error mapping
-/// file"), `readelf` reports "the segment's file size is larger than its
-/// memory size"; flashing tools that copy `p_filesz` bytes copy garbage.
-/// Likely crate: segment file offsets for PHDRS-assigned segments that start
-/// with an empty section (`crates/bald-layout-segments`).
+/// LLD 23 starts the `text` PT_LOAD at the file offset of its first non-empty
+/// content (`.text`), congruent with the address modulo the page size, with
+/// `p_filesz == p_memsz`. The GNU personality and the same script without the
+/// empty section match.
 #[test]
 fn lld_phdrs_segment_starting_with_an_empty_section_has_a_valid_file_range() {
     let source = "static long sys3(long n, long a, long b, long c) {\n#if defined(__x86_64__)\n\

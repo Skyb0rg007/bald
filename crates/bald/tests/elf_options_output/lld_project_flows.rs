@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-6 audit of bald's `ld.lld` personality against the pinned LLD 23 in
-//! the flows clang-built projects use: archive reports, profile-guided
-//! section ordering and link maps.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -122,19 +118,13 @@ fn profiled_functions(profile: bool) -> String {
     text
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// LLD's `--print-archive-stats` writes one row per archive *occurrence* on
-/// the command line (each is its own set of lazy members): `members` is the
-/// member count of that archive and `extracted` how many of that occurrence's
-/// members were pulled. A clang link names `libgcc.a` four times (`-lgcc
-/// --as-needed -lgcc_s --no-as-needed -lc -lgcc …` around `-lc`), so LLD
-/// prints four `265 0 …/libgcc.a` rows. bald folds the rows by archive path
-/// and adds the member counts (`archive_extraction_counts` in
-/// bald-elf-reports): every clang link reports `1060 0 …/libgcc.a`, and an
-/// archive listed twice (`a.o lib.a lib.a`) reports twice its real member
-/// count. Build-size tooling that reads the report sees members that do not
-/// exist and loses the per-occurrence extraction split.
+/// LLD's `--print-archive-stats` writes one row per archive *occurrence* on the
+/// command line (each is its own set of lazy members): `members` is the member
+/// count of that archive and `extracted` how many of that occurrence's members
+/// were pulled. A clang link names `libgcc.a` four times (`-lgcc --as-needed
+/// -lgcc_s --no-as-needed -lc -lgcc …` around `-lc`), so LLD prints four `265 0
+/// …/libgcc.a` rows. Build-size tooling that reads the report sees members that
+/// do not exist and loses the per-occurrence extraction split.
 #[test]
 fn lld_print_archive_stats_reports_each_archive_occurrence() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-ar"]) else {
@@ -153,18 +143,12 @@ fn lld_print_archive_stats_reports_each_archive_occurrence() {
     assert_eq!(w.read("bald.txt"), expected, "bald must report each occurrence of a.a with its own two members");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// LLD 23 combines `--symbol-ordering-file` with the call-graph profile: the
 /// sections that define listed symbols come first, and the remaining sections
 /// keep the order the default `--call-graph-profile-sort=cdsort` gives them
 /// from the objects' `.llvm.call-graph-profile` (Android/Chromium-style links
-/// pass both a startup order file and PGO-built objects). bald turns the
-/// call-graph sort off as soon as an ordering file is given (the docs' "as in
-/// lld, an ordering file turns call-graph-profile sorting off" describes
-/// older LLD), so every unlisted function falls back to input order: LLD
-/// 23 lays out `f1 f2 _start f4 f3`, bald `f1 _start f2 f3 f4`. The PGO
-/// layout of everything not in the order file is lost.
+/// pass both a startup order file and PGO-built objects). The PGO layout of
+/// everything not in the order file is lost.
 #[test]
 fn lld_symbol_ordering_file_keeps_call_graph_order_for_unlisted_sections() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-nm"]) else {
@@ -180,16 +164,12 @@ fn lld_symbol_ordering_file_keeps_call_graph_order_for_unlisted_sections() {
     assert_eq!(w.function_order("bald"), reference, "unlisted functions must keep the call-graph-profile order");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// With `--call-graph-ordering-file`, LLD reads its edges *instead of* the
 /// objects' `.llvm.call-graph-profile` sections (`readCallGraph` vs
 /// `readCallGraphsFromObjectFiles` in its driver): the file is how a project
-/// overrides the profile clang embedded. bald adds the file's edges to every
-/// object's profile, so the PGO edges still steer the clustering. Here the
-/// file gives `f3 f1 _start f4 f2` (LLD 23, and bald when the object carries
-/// no profile), while bald with the profiled object lays out
-/// `_start f4 f2 f3 f1`.
+/// overrides the profile clang embedded. Here the file gives `f3 f1 _start f4
+/// f2` (LLD 23, and bald when the object carries no profile), while bald with
+/// the profiled object lays out `_start f4 f2 f3 f1`.
 #[test]
 fn lld_call_graph_ordering_file_replaces_object_profiles() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-nm"]) else {
@@ -205,17 +185,11 @@ fn lld_call_graph_ordering_file_replaces_object_profiles() {
     assert_eq!(w.function_order("bald"), reference, "the ordering file's edges must replace the objects' profiles");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// `ld.lld -Map` writes LLD's link map: a `VMA LMA Size Align Out In Symbol`
-/// header, then one row per output section, input section
-/// (`file.o:(.text.f1)`) and symbol. Tools that consume ld.lld maps detect
-/// the format from that header (Chromium's `supersize` linker-map parser,
-/// for one, picks its lld parser from the first line). bald's ld.lld
-/// personality writes its GNU-ld-style map instead ("Archive member included
-/// to satisfy reference by file (symbol)", then `SECTION VMA SIZE` rows), so
-/// those consumers misdetect or reject the map; bald's own lld-link and
-/// MinGW personalities already write LLD's format.
+/// header, then one row per output section, input section (`file.o:(.text.f1)`)
+/// and symbol. Tools that consume ld.lld maps detect the format from that
+/// header (Chromium's `supersize` linker-map parser, for one, picks its lld
+/// parser from the first line).
 #[test]
 fn lld_map_file_uses_lld_format() {
     let Some(w) = Work::new(&["llvm-mc"]) else {

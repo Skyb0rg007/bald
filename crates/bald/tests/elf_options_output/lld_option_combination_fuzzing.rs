@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-16 option-combination fuzzing of bald's `ld.lld` personality against
-//! LLD 23: a fixed corpus of realistic programs (TLS, IFUNC, C++ exceptions,
-//! constructors, a versioned library, a dlopen plugin, archives,
-//! `__start_`/`__stop_` registries, ThinLTO C++, debug info with identical
-//! functions) linked with random subsets of everyday ld.lld options; the
-//! oracle compares link status, warnings, run output and a semantic summary
-//! (program headers, dynamic tags, exports, relocations, notes).
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::reference_lld_dir;
 use std::path::{Path, PathBuf};
@@ -88,24 +80,12 @@ fn text_symbols_by_address(image: &Path) -> Vec<String> {
 
 const IMPL_F: &str = "_ZNK4ImplILi3EE1fEv";
 
-/// Severity: wrong-output. Input: compiler-generated (`clang++ -O2 -fPIC
-/// -flto=thin` C++ library whose template class has inline virtual members;
-/// found by the option fuzzer on the corpus's ThinLTO shape library linked
-/// with `--export-dynamic-symbol=<inline virtual member>`, also seen with
-/// `--dynamic-list` in an executable).
-///
 /// Rule (LLD 23, `LTO.cpp`): a symbol named by `--export-dynamic-symbol` or
 /// a `--dynamic-list` is exported on purpose, so the bitcode definition is
 /// reported to LTO as visible to regular objects and is kept and exported
 /// even when it is `linkonce_odr unnamed_addr` (`canBeOmittedFromSymbolTable`).
 /// Only definitions exported merely by default (`-shared`, `-E`) may be
 /// omitted. Native objects behave the same in both linkers.
-///
-/// bald applies the F608 "IR-only, exported" answer to explicitly listed
-/// symbols too, so LTO internalises `Impl<3>::f() const` and the library's
-/// `.dynsym` lacks it in full and ThinLTO links (GNU mode agrees with GNU ld +
-/// LLVMgold, which also omits it). A consumer that `dlsym`s the listed
-/// entry point, or links against it, does not find it.
 #[test]
 fn lld_explicitly_exported_omittable_ir_definition_stays_in_dynsym() {
     if !have("clang++")
@@ -146,22 +126,10 @@ fn lld_explicitly_exported_omittable_ir_definition_stays_in_dynsym() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`gcc -O1
-/// -ffunction-sections` objects) plus a realistic INSERT script; found by the
-/// option fuzzer (`--symbol-ordering-file` combined with a one-statement
-/// `SECTIONS { .mydata : { *(.data.kept*) } } INSERT AFTER .bss;` script),
-/// and the same holds for `--call-graph-ordering-file`.
-///
 /// Rule (LLD 23): an INSERT script only adds statements to the default
 /// layout; section priorities from `--symbol-ordering-file` (and call-graph
 /// ordering) still sort every input section description that has no explicit
 /// `SORT`, exactly as without a script and as with a full `-T` script.
-///
-/// bald honours the ordering file with no script and with a full `SECTIONS`
-/// script, but ignores it (silently: not even the "no such symbol" warning)
-/// as soon as an INSERT script is on the command line, so `.text` keeps input
-/// order. The function order an order file asks for (startup locality,
-/// hot/cold grouping) is lost.
 #[test]
 fn lld_symbol_ordering_file_applies_with_an_insert_script() {
     if !have("gcc") || !have("clang") || !have("llvm-nm") {
@@ -200,24 +168,11 @@ fn lld_symbol_ordering_file_applies_with_an_insert_script() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (`gcc -O1` archive members
-/// with registration constructors, pulled in by two `--undefined-glob`
-/// patterns; found by the option fuzzer as a constructor-order difference
-/// between the corpus's `libextra.a` members under
-/// `--undefined-glob=opt_extra_other --undefined-glob=opt_extra_fn`).
-///
 /// Rule (LLD 23, `Driver.cpp`): after all inputs are read, each
-/// `--undefined-glob` is handled in command-line order
-/// (`handleUndefinedGlob` per option), and every match extracts its lazy
-/// archive member then, so members join the link — and their
-/// `.init_array` entries the constructor order — in the order of the glob
-/// options. (`-u` names are different: they are pending before the archive
-/// is read, so its members load in archive order; bald matches that.)
-///
-/// bald extracts all glob matches in archive order regardless of which
-/// option matched them, so `--undefined-glob=beta_* --undefined-glob=plugin_*`
-/// runs `alpha`'s constructor before `beta`'s; LLD runs `beta`'s first.
-/// Programs whose registrations depend on that order behave differently.
+/// `--undefined-glob` is handled in command-line order (`handleUndefinedGlob`
+/// per option), and every match extracts its lazy archive member then, so
+/// members join the link — and their `.init_array` entries the constructor
+/// order — in the order of the glob options.
 #[test]
 fn lld_undefined_glob_extracts_members_in_option_order() {
     if !have("gcc") || !have("clang") || !have("ar") {

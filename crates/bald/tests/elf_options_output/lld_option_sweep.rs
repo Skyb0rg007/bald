@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-12 sweep of bald's `ld.lld` personality options on x86-64 ELF
-//! against the pinned LLD 23: exit status, warnings under `--fatal-warnings`,
-//! and what each option does to the output or its reports.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -149,21 +145,12 @@ zero:
   .zero 4
 ";
 
-/// Severity: wrong-output. Input: compiler-generated (`-ffunction-sections
-/// -fdata-sections`).
-///
-/// LLD's `--unique` gives every orphan input section its own output
-/// section but still names it as LLD names any output section
-/// (`getOutputSectionName`): `.text.keep` becomes a second `.text`,
-/// `.data.var` a `.data`, `.rodata.konst` a `.rodata`, `.bss.zero` a `.bss`
-/// (GNU ld 2.44, whose built-in script names these sections, keeps them all
-/// in one `.text` etc.; bald run as GNU ld agrees). bald run as ld.lld names
-/// each unique output section after its input section (`.text.keep`,
-/// `.data.var`, ...), so tools that select code and data by section name
-/// (`objcopy -j .text`, `size -A`, firmware packagers) see sections LLD
-/// never emits and miss the code. The unique output section is created
-/// from the input name in bald-layout-bin-core's serial assignment rather
-/// than from the mapped output name.
+/// LLD's `--unique` gives every orphan input section its own output section but
+/// still names it as LLD names any output section (`getOutputSectionName`):
+/// `.text.keep` becomes a second `.text`, `.data.var` a `.data`,
+/// `.rodata.konst` a `.rodata`, `.bss.zero` a `.bss` (GNU ld 2.44, whose
+/// built-in script names these sections, keeps them all in one `.text` etc.;
+/// bald run as GNU ld agrees).
 #[test]
 fn lld_unique_keeps_output_section_names() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-objdump"]) else {
@@ -181,20 +168,11 @@ fn lld_unique_keeps_output_section_names() {
     assert_eq!(bald, reference, "bald's --unique output section names differ from LLD 23's");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (every gcc/clang
-/// object on x86-64 has `.eh_frame` with an FDE per function).
-///
 /// `--why-live=SYM` reports the chain of references that keeps SYM after
-/// `--gc-sections`. LLD 23 follows real liveness edges: for `keep`, called
-/// from the entry point, it prints `referenced by: a.o:(.text._start)` /
-/// `contained live symbol: a.o:(_start) (entry point)`. `.eh_frame` is no
-/// such edge (an FDE never keeps its function alive; `dead`'s FDE is
-/// dropped with it). bald's reverse-edge graph (bald-gc-why-live) includes
-/// `.eh_frame`'s relocations, and since nothing references `.eh_frame` the
-/// breadth-first walk stops there at once: every function is reported as
-/// `referenced by a.o:(.eh_frame) which is a root of the link`, so the
-/// report never names the real referrer and is useless for the
-/// binary-size work the option exists for.
+/// `--gc-sections`. LLD 23 follows real liveness edges: for `keep`, called from
+/// the entry point, it prints `referenced by: a.o:(.text._start)` / `contained
+/// live symbol: a.o:(_start) (entry point)`. `.eh_frame` is no such edge (an
+/// FDE never keeps its function alive; `dead`'s FDE is dropped with it).
 #[test]
 fn lld_why_live_does_not_blame_eh_frame() {
     let Some(w) = Work::new(&["llvm-mc"]) else {
@@ -241,17 +219,8 @@ fn lld_why_live_does_not_blame_eh_frame() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (an object built without
-/// `-g`, e.g. a configure/CMake probe or an assembly-only tool, in a build
-/// whose LDFLAGS carry `-Wl,--gdb-index -Wl,--fatal-warnings`, as
-/// Chromium-style debug configurations do).
-///
 /// With `--gdb-index` and no `.debug_info` in the output, LLD 23 silently
-/// writes no `.gdb_index` and the link succeeds, also under
-/// `--fatal-warnings`. bald omits the section too but warns `--gdb-index:
-/// no .debug_info in the output, so no index was built`
-/// (bald-elf-post), which `--fatal-warnings` turns into a failed link, so
-/// feature probes fail and such targets do not build.
+/// writes no `.gdb_index` and the link succeeds, also under `--fatal-warnings`.
 #[test]
 fn lld_gdb_index_without_debug_info_links_under_fatal_warnings() {
     let Some(w) = Work::new(&["llvm-mc"]) else {

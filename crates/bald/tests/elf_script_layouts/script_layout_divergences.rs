@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Linker-script layouts (round 3) where bald's GNU or ld.lld personality
-//! diverges from GNU ld 2.44 or LLD 23.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout, sym_addr};
@@ -59,18 +57,12 @@ fn phdrs(image: &Path, kind: &str) -> Vec<(u64, u64, u64, u64)> {
 
 const NOTE: &str = ".section .note.ABI-tag,\"a\",@note\n.balign 4\n.long 4,16,1\n.asciz \"GNU\"\n.long 0,3,2,0\n";
 
-/// Severity: wrong-output.
-/// GNU ld places orphans as `ldelf_place_orphan` does: with a script that
-/// names only `.text`/`.data`/`.bss`, an orphan `.rodata` goes right after
-/// `.text`, ahead of an orphan `SHT_NOTE` section that an earlier input
-/// file (crt1.o's `.note.ABI-tag`, here a separate object linked first)
-/// already put there: GNU ld 2.44 lays out `.text .rodata .note.ABI-tag
-/// .data` on x86-64, i386, AArch64 and RISC-V. bald classifies the note as
-/// a code orphan unless a `.rodata` orphan was placed *before* it, so it
-/// writes `.text .note.ABI-tag .rodata .data`: every read-only datum (and
-/// the note) moves. Incomplete repair of ac6f233ae ("Preserve generated
-/// orphan ranks and GNU script insertion order"), which covered only a
-/// `.rodata` orphan seen before the note.
+/// GNU ld places orphans as `ldelf_place_orphan` does: with a script that names
+/// only `.text`/`.data`/`.bss`, an orphan `.rodata` goes right after `.text`,
+/// ahead of an orphan `SHT_NOTE` section that an earlier input file (crt1.o's
+/// `.note.ABI-tag`, here a separate object linked first) already put there: GNU
+/// ld 2.44 lays out `.text .rodata .note.ABI-tag .data` on x86-64, i386,
+/// AArch64 and RISC-V.
 #[test]
 fn gnu_orphan_rodata_goes_ahead_of_an_earlier_orphan_note() {
     if !elf_x86_64_host() {
@@ -94,16 +86,12 @@ fn gnu_orphan_rodata_goes_ahead_of_an_earlier_orphan_note() {
     assert_eq!(sym_addr(&image, "msg"), 0x1000e);
 }
 
-/// Severity: wrong-output.
 /// GNU ld gives a script output section the ELF type of its first input
 /// (F1119's rule), and `.eh_frame` is no exception: an `SHT_X86_64_UNWIND`
-/// `.eh_frame` input (what clang emits on x86-64) yields an
-/// `SHT_X86_64_UNWIND` output `.eh_frame`, whether a description
-/// (`.eh_frame : { *(.eh_frame) }`) or orphan placement puts it there.
-/// bald rebuilds `.eh_frame` and always types it `SHT_PROGBITS`, so section
-/// headers differ from GNU ld 2.44's for every clang-built program linked
-/// in the GNU personality. (LLD writes PROGBITS, as bald does under
-/// ld.lld.) Incomplete repair of F1119.
+/// `.eh_frame` input (what clang emits on x86-64) yields an `SHT_X86_64_UNWIND`
+/// output `.eh_frame`, whether a description (`.eh_frame : { *(.eh_frame) }`)
+/// or orphan placement puts it there. (LLD writes PROGBITS, as bald does under
+/// ld.lld.)
 #[test]
 fn gnu_script_eh_frame_keeps_its_unwind_section_type() {
     if !elf_x86_64_host() {
@@ -122,7 +110,6 @@ fn gnu_script_eh_frame_keeps_its_unwind_section_type() {
     }
 }
 
-/// Severity: wrong-output.
 /// LLD's `isRelroSection` puts an output section in PT_GNU_RELRO when it
 /// holds the synthetic GOT (`sec == in.got->getParent()`), whatever the
 /// script names it: with `.mygot : { *(.got) }` (or a `.relro : {
@@ -159,7 +146,6 @@ fn lld_relro_covers_a_renamed_got() {
     }
 }
 
-/// Severity: wrong-output.
 /// LLD's `createPhdrs` walks every output section it keeps, empty ones
 /// included, and opens a new PT_LOAD at each change of flags before
 /// `removeEmptyPTLoad` drops the LOADs that hold no bytes. So an empty
@@ -195,17 +181,12 @@ fn lld_empty_section_with_other_flags_ends_the_load() {
     }
 }
 
-/// Severity: wrong-output.
-/// GNU ld's `ldelf_place_orphan` seeds its `hold[]` anchors by name and
-/// copies the hold flags into a named statement that has none, so any
-/// empty hold-named description (`.text`, `.interp`, as well as the
-/// `.rodata`/`.sdata` F1736's repair handles) becomes the anchor GNU's
-/// NOBITS orphan search picks. With `.interp : { *(.interp) }` (or an empty
-/// `.text : { *(.nothing) }`) after the code, GNU ld 2.44 puts the orphan
-/// `.bss` at 0x400001 and `.data` at 0x400009 (x86-64; AArch64 likewise).
-/// bald keeps `.data` first and `.bss` after it, so both swap addresses.
-/// Incomplete repair of F1736 (its checklist names "other hold-named"
-/// descriptions too).
+/// GNU ld's `ldelf_place_orphan` seeds its `hold[]` anchors by name and copies
+/// the hold flags into a named statement that has none, so any empty hold-named
+/// description becomes the anchor GNU's NOBITS orphan search picks. With
+/// `.interp : { *(.interp) }` (or an empty `.text : { *(.nothing) }`) after the
+/// code, GNU ld 2.44 puts the orphan `.bss` at 0x400001 and `.data` at 0x400009
+/// (x86-64; AArch64 likewise).
 #[test]
 fn gnu_empty_hold_named_statement_anchors_orphan_bss() {
     if !elf_x86_64_host() {
@@ -223,20 +204,15 @@ fn gnu_empty_hold_named_statement_anchors_orphan_bss() {
     }
 }
 
-/// Severity: wrong-output.
 /// LLD keeps the LMA offset an `AT(...)` sets (`state->lmaOffset`) until a
-/// later `AT`, `AT>` or region change replaces it; an empty output section
-/// does not reset it. So after `.data 0x2000 : AT(0x4000)`, a `.data2`
-/// following an empty `.gap` (`{ gap = .; }`, `{ *(.gap) }` or one with no
-/// inputs) still loads at 0x4008 in LLD 23 (`LOADADDR(.data2)` = 0x4008,
-/// p_paddr 0x4008), as with no `.gap` at all and as in GNU ld. Run as
-/// `ld.lld`, bald clears its load tracking at every empty section (the
-/// exception 370da03d4 carved out covers only overlay members), so
-/// `.data2` loads at its VMA 0x2008: a ROM image built from p_paddr lacks
-/// it and a startup copy loop reading `LOADADDR(.data2)` copies the wrong
-/// bytes. On AArch64 the same script makes bald fail with "internal error:
-/// planned and emitted real program-header counts differ". Incomplete
-/// repair of 370da03d4.
+/// later `AT`, `AT>` or region change replaces it; an empty output section does
+/// not reset it. So after `.data 0x2000 : AT(0x4000)`, a `.data2` following an
+/// empty `.gap` (`{ gap = .; }`, `{ *(.gap) }` or one with no inputs) still
+/// loads at 0x4008 in LLD 23 (`LOADADDR(.data2)` = 0x4008, p_paddr 0x4008), as
+/// with no `.gap` at all and as in GNU ld. Run as `ld.lld`, bald clears its
+/// load tracking at every empty section, so `.data2` loads at its VMA 0x2008: a
+/// ROM image built from p_paddr lacks it and a startup copy loop reading
+/// `LOADADDR(.data2)` copies the wrong bytes.
 #[test]
 fn lld_empty_section_keeps_the_at_load_offset() {
     if !elf_x86_64_host() {
@@ -274,15 +250,9 @@ fn lld_empty_section_keeps_the_at_load_offset() {
     assert_eq!(sym_addr(&image, "lma2"), 0x4008);
 }
 
-/// Severity: rejection (internal error on a valid script).
 /// Run as `ld.lld`, bald sizes the program-header table from the LOADs it
-/// predicts the way lld counts them (by section flags). A script that puts
-/// `.bss` below `.text` with an orphan `.data` between them splits the RW
-/// sections into two LOADs, one more than predicted, and bald failed with
-/// "internal error: planned and emitted real program-header counts differ":
-/// the reserved table (sized for one entry less than the image has) no
-/// longer held PT_PHDR. The table is now sized for every header the image
-/// gets.
+/// predicts the way lld counts them (by section flags). The table is now sized
+/// for every header the image gets.
 #[test]
 fn lld_script_with_more_loads_than_predicted_sizes_the_header_table() {
     if !elf_x86_64_host() {
@@ -324,15 +294,12 @@ fn symtab_entries(image: &Path, names: &[&str]) -> Vec<(String, u64, String)> {
     found
 }
 
-/// Severity: wrong-output (a symbol's value is off by a whole section base).
 /// GNU ld keeps a symbol assigned from `.` outside every output section
 /// absolute while it evaluates the script (`update_definedness` records the
-/// section `ldexp_finalize_syms` moves it into only for the symbol table),
-/// so inside a later output section, where absolute symbols read as
-/// numbers, `s = s1;` is `.foo + s1`: GNU ld 2.42 gives `s` 0x400108 and
-/// `MAX(s1, .)` 0x400108, with `s1` itself in `.data` (0x200008). bald gave
-/// `s1` its final section while still evaluating, so `s` was 0x200008.
-/// Found by differential fuzzing of random `SECTIONS` scripts.
+/// section `ldexp_finalize_syms` moves it into only for the symbol table), so
+/// inside a later output section, where absolute symbols read as numbers, `s =
+/// s1;` is `.foo + s1`: GNU ld 2.42 gives `s` 0x400108 and `MAX(s1, .)`
+/// 0x400108, with `s1` itself in `.data` (0x200008).
 #[test]
 fn gnu_top_level_dot_symbol_reads_as_a_number_inside_a_later_section() {
     if !elf_x86_64_host() {
@@ -353,15 +320,12 @@ fn gnu_top_level_dot_symbol_reads_as_a_number_inside_a_later_section() {
     assert_eq!(sections, ["ABS", "2", "2", "1"], "{entries:?}");
 }
 
-/// Severity: wrong-output (layout).
-/// An output section left empty but for symbol assignments is removed, and
-/// GNU ld starts the next output section where the removed one began even
-/// when its `: ALIGN(n)` moved `.` for those assignments (a top-level
-/// statement in between sees the moved `.`), as bald already did for an
-/// addressed one. GNU ld 2.42: `a` = 0x8008, `.tail` at 0x8001; with
-/// `after = .;` in between, `after` = `.tail` = 0x8008. bald put `.tail` at
-/// 0x8008 in both. Found by differential fuzzing of random `SECTIONS`
-/// scripts.
+/// An output section left empty but for symbol assignments is removed, and GNU
+/// ld starts the next output section where the removed one began even when its
+/// `: ALIGN(n)` moved `.` for those assignments (a top-level statement in
+/// between sees the moved `.`), as bald already did for an addressed one. GNU
+/// ld 2.42: `a` = 0x8008, `.tail` at 0x8001; with `after = .;` in between,
+/// `after` = `.tail` = 0x8008.
 #[test]
 fn gnu_removed_aligned_empty_section_does_not_move_the_next_section() {
     if !elf_x86_64_host() {
@@ -382,13 +346,11 @@ fn gnu_removed_aligned_empty_section_does_not_move_the_next_section() {
     }
 }
 
-/// Severity: hang (the link never finishes).
-/// A guarded read (`DEFINED(s3) ? s5 : (s5 - s3)`) of a symbol a
-/// `PROVIDE` defines made archive-extraction planning loop forever: each
-/// pass dropped the read before crediting the provider and restored it
-/// after, so the fixed point always saw a change. GNU ld 2.42 reports the
-/// undefined `s4` in the address expression at once. Found by
-/// `scripts/fuzz-script-exact.py` (seed 12379).
+/// A guarded read (`DEFINED(s3) ? s5 : (s5 - s3)`) of a symbol a `PROVIDE`
+/// defines made archive-extraction planning loop forever: each pass dropped the
+/// read before crediting the provider and restored it after, so the fixed point
+/// always saw a change. GNU ld 2.42 reports the undefined `s4` in the address
+/// expression at once.
 #[test]
 fn gnu_guarded_read_of_a_provided_symbol_settles() {
     if !elf_x86_64_host() {

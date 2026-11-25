@@ -1,6 +1,4 @@
 //! ELF LTO: the GCC plugin and LLVMgold, native and IR mixing, LTO with scripts and versions, cross-architecture LTO.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod binding_across_lto;
 mod command_roots_replay;

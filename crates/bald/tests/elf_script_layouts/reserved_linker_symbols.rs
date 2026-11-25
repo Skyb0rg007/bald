@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-28 audit: linker-defined / reserved symbols (values, binding, visibility, export).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -14,7 +12,6 @@ fn have(tool: &str) -> bool {
     ok
 }
 
-/// A scratch directory holding `bin/ld` (and `bin/<triple>-ld`) pointing at bald.
 fn scratch(triple: &str) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("bin");
@@ -47,23 +44,14 @@ int main(void) {
 }
 "#;
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// GNU ld defines `__ehdr_start` as a forced-local symbol and the
 /// `__preinit_array_*`/`__init_array_*`/`__fini_array_*` markers with
-/// `PROVIDE_HIDDEN` in its default script (`_DYNAMIC` is local too), so none
-/// of them ever reaches `.dynsym`. On riscv64 and s390x, whose GNU backends
-/// export the definitions behind ordinary GOT references in an executable,
-/// GNU ld 2.44 (riscv64) / 2.42 (s390x) still leaves them out: a program that
-/// reads its own ELF header through `__ehdr_start` and walks
-/// `__init_array_start..__init_array_end` has none of these names in
-/// `.dynsym`. bald's GOT-reference export scan (`bald-layout-gnu-got-exports`)
-/// skips only symbols whose visibility is hidden/internal, and bald gives
-/// these GNU linker-defined symbols default visibility, so the PIE exports
-/// `__ehdr_start` (as a GLOBAL SHN_ABS symbol), `__init_array_start` and
-/// `__init_array_end` (and, without `-pie`, `__rela_iplt_start/end`): the
-/// executable's dynamic symbol table publishes image-internal markers that
-/// other modules can bind to and that ABI/symbol-table checkers report.
+/// `PROVIDE_HIDDEN` in its default script (`_DYNAMIC` is local too), so none of
+/// them ever reaches `.dynsym`. On riscv64 and s390x, whose GNU backends export
+/// the definitions behind ordinary GOT references in an executable, GNU ld 2.44
+/// (riscv64) / 2.42 (s390x) still leaves them out: a program that reads its own
+/// ELF header through `__ehdr_start` and walks
+/// `__init_array_start..__init_array_end` has none of these names in `.dynsym`.
 #[test]
 fn gnu_got_referenced_linker_markers_stay_out_of_the_riscv_and_s390x_dynamic_symbol_table() {
     let mut ran = false;

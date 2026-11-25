@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 repair sweep of the round-6/7 cross-architecture findings: the
-//! same rules checked on sibling architectures, ABIs and stub kinds, with
-//! programs cross-compiled by GCC, linked by bald's GNU and ld.lld
-//! personalities and compared with GNU ld (`<triple>-ld`) and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -39,7 +34,6 @@ fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str])
     obj
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -96,21 +90,13 @@ fn section_range(file: &Path, name: &str) -> Option<(u64, u64)> {
     })
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Incomplete repair of round 6's `ppc64_lazy_glink_resolver_has_an_unwind_fde`
-/// on the other PowerPC64 ABI. Any big-endian ELFv1 (Debian ppc64, older
-/// RHEL/SLES ppc64) shared library or program calling into a shared
-/// library. GNU ld (`powerpc64-linux-gnu-ld`, default
-/// `--ld-generated-unwind-info`) gives the ELFv1 lazy-binding resolver
-/// `__glink_PLTresolve` (`mflr r12; bcl 20,31,.+4; mflr r11; mtlr r12`,
-/// which clobbers LR) its own `.eh_frame` FDE ("r65 in r12"), exactly as on
-/// ELFv2. bald's repair (crates/bald-plt-unwind/src/lib.rs dispatches only
-/// `Arch::Ppc64 | Arch::Ppc64Be` to `ppc64::attach`) skips `Ppc64V1`, so
-/// bald's ELFv1 `.glink` has no FDE and no `.eh_frame_hdr` entry: a
-/// libgcc/gdb/perf unwinder sampling a PC inside the resolver finds no CFI
-/// (or uses the clobbered LR). Found comparing the FDE counts of ELFv1
-/// libraries linked by GNU ld and bald (one fewer per output).
+/// Any big-endian ELFv1 (Debian ppc64, older RHEL/SLES ppc64) shared library or
+/// program calling into a shared library. GNU ld (`powerpc64-linux-gnu-ld`,
+/// default `--ld-generated-unwind-info`) gives the ELFv1 lazy-binding resolver
+/// `__glink_PLTresolve` its own `.eh_frame` FDE, exactly as on ELFv2. A
+/// libgcc/gdb/perf unwinder sampling a PC inside the resolver finds no CFI (or
+/// uses the clobbered LR). Found comparing the FDE counts of ELFv1 libraries
+/// linked by GNU ld and bald (one fewer per output).
 #[test]
 fn ppc64_elfv1_lazy_glink_resolver_has_an_unwind_fde() {
     let Some(gcc) = elfv1_gcc() else {
@@ -184,13 +170,7 @@ const IFUNC_SOURCE: &str = "static int impl(int x) { return x + 1; }\n\
                             __attribute__((visibility(\"hidden\"))) int fast_op(int) __attribute__((ifunc(\"resolve\")));\n\
                             int call_op(int x) { return fast_op(x) + 1; }\n";
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Incomplete repair of round 7's `ppc64le_plt_call_stubs_are_labelled_with_their_own_imports`
-/// (and the sibling of round 7's AArch64 veneer-symbol repair): the new
-/// ppc64 stub symbols (crates/bald-arm-mapping/src/wide.rs, `ppc_symbols`)
-/// are generated only from the dynamic PLT's `plt_syms`, but bald writes
-/// two other kinds of ppc64 call stub that both references name:
+/// Both reference linkers name ppc64 call stubs other than PLT stubs:
 /// - range-extension (long-branch) stubs for a `bl` beyond ±32 MiB, which
 ///   every ppc64le program with more than 32 MiB of text gets: GNU ld names
 ///   them `<group>.long_branch.far_fn` / `.plt_branch.far_fn`, LLD 23
@@ -199,13 +179,6 @@ const IFUNC_SOURCE: &str = "static int impl(int x) { return x + 1; }\n\
 ///   IFUNC, and every call to glibc's IFUNC'd string functions in a
 ///   `-static` ppc64le program: GNU ld names them `<group>.plt_call.fast_op`,
 ///   LLD 23 `__plt_fast_op`.
-///
-/// bald (both personalities) leaves these stubs unnamed, so `objdump -d`
-/// and gdb attribute them to the preceding function: `caller`'s call is
-/// shown as `bl <_start+0x1c>` and `call_op`'s as `bl <call_op+0x70>`, and a
-/// backtrace or perf sample inside the stub names the wrong function.
-/// Found disassembling a `-static` ppc64le program (every `memcpy`/`strlen`
-/// call labelled `<__gcc_personality_v0+0x570>`-style) and a far-text layout.
 #[test]
 fn ppc64le_long_branch_and_ifunc_call_stubs_are_named_for_their_targets() {
     let (gcc, objdump) = ("powerpc64le-linux-gnu-gcc", "powerpc64le-linux-gnu-objdump");

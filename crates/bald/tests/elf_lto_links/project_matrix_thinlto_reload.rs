@@ -1,16 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-40 realistic project-build audit: the round-39 project matrix
-//! (cmake C++, autotools/libtool C and C++, system-library programs,
-//! hello-world matrix, aarch64/riscv64/ppc64le/s390x/arm cross builds under
-//! qemu, Python extensions, Rust, Go cgo) re-run after the big repair batch,
-//! the incremental cache edit/rebuild loop over multi-library projects now
-//! that shared libraries are re-placed, and a random multi-library project
-//! generator (`projgen2.py`: chains of static and shared libraries with
-//! constructors, weak definitions, names defined in several libraries,
-//! exported data, anonymous and named version scripts, per-library
-//! `--as-needed` and shuffled link order, under GCC LTO and Clang ThinLTO).
-//! These are its reductions.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,8 +16,6 @@ fn works(program: &str, args: &[&str]) -> bool {
 }
 
 impl Case {
-    /// A scratch directory with `bald/ld.bfd` and `gnu/ld.bfd` driver
-    /// directories; `None` (test skipped) when clang or llvm-ar is missing.
     fn new() -> Option<Self> {
         if !works("clang", &["--version"]) || !works("llvm-ar", &["--version"]) {
             eprintln!("skipping: clang or llvm-ar unavailable");
@@ -88,8 +74,8 @@ impl Case {
         format!("{}needed: {}\n", String::from_utf8_lossy(&run.stdout), needed.join(" "))
     }
 
-    /// Links with bald; when GNU ld 2.44 is installed, first checks that it
-    /// still gives `expected`. Returns bald's result.
+    /// Links with bald; when GNU ld 2.44 is installed, first checks that it still
+    /// gives `expected`.
     fn reference_then_bald(&self, out: &str, args: &[&str], expected: &str) -> String {
         if Path::new(GNU_LD).is_file() {
             let reference = self.link_and_run("gnu", &format!("{out}.gnu"), args);
@@ -99,16 +85,6 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output (a `DT_NEEDED` library GNU ld keeps is dropped:
-/// its constructors do not run, and the program does not export the name
-/// the library defines). Input: compiler-generated (a Clang ThinLTO program
-/// with an LTO static library holding a weak default `hook` and a caller of
-/// it, linked after a shared library that also defines `hook`, with
-/// Ubuntu's default `--as-needed`; `projgen2.py` seed 145 with clang
-/// `-flto=thin`, a chain `libl3.a libl0.so libl2.so libl1.so libl4.a` where
-/// `libl4.a`'s IR member defines a weak `dup2` that `libl1.so` also
-/// exports, reduced).
-///
 /// Rule (GNU ld 2.44 with LLVMgold): once the plugin has added its objects
 /// at the position of the first claimed file, GNU ld reloads the inputs
 /// after that file, so `--as-needed` libraries there are judged again
@@ -124,15 +100,6 @@ impl Case {
 /// object, `hook` internalized), a strong `hook`, a native `main.o` (the
 /// first claimed file is then after `libS.so`) or `-lS` after `-lA`, GNU ld
 /// leaves `libS.so` out and bald agrees; LLD 23 leaves it out as well.
-///
-/// bald's GNU personality drops `libS.so` for the ThinLTO link too: no
-/// `DT_NEEDED`, `hook` not exported, the constructor never runs (`api 4`
-/// alone).
-///
-/// Likely: crates/bald-lto-rescan / crates/bald-link-lto-plugin (the
-/// post-plugin reload's `--as-needed` demand does not count a generated
-/// object's reference to a name another generated object defines only
-/// weakly).
 #[test]
 fn gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default() {
     let Some(case) = Case::new() else { return };
@@ -184,15 +151,6 @@ fn gcc_link_and_run(dir: &Path, linker: &str, out: &str, args: &[&str]) -> Strin
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
-/// Severity: runtime (an archive member GNU ld never loads is linked in and
-/// its constructor runs). Input: compiler-generated (static libraries named
-/// in the wrong order, `-lA -lB` where only an unused function of `libB.a`
-/// calls into `libA.a`, built with `-ffunction-sections` and linked with
-/// `--gc-sections`; `projgen2.py` seed 182 (GCC, no LTO), a chain `main.o
-/// -ll2 libl3.a -ll4 -ll1 libl0.a` where `libl0.a`'s members call `libl3.a`
-/// functions only from functions the program never uses, reduced; the same
-/// with `-static` and on AArch64 against GNU ld 2.44 cross).
-///
 /// Rule (GNU ld 2.44): an archive is searched only at its position, so
 /// `gcc -ffunction-sections main.o -lA -lB -Wl,--gc-sections` with
 /// `main.o` calling `g`, `libB.a(b.o)` defining `g` and an unused `h` that
@@ -201,19 +159,6 @@ fn gcc_link_and_run(dir: &Path, linker: &str, out: &str, args: &[&str]) -> Strin
 /// section is garbage-collected no relocation reports it; the program
 /// prints `g 4` only. (Without `--gc-sections` GNU ld reports `f`
 /// undefined.)
-///
-/// bald's GNU personality falls back to lld's choice for the backward
-/// reference, documented "only where nothing does, and GNU ld would report
-/// the symbol undefined" (docs/compatibility.md), but decides that before
-/// garbage collection: it loads `a.o` for the dead `h`, and the program
-/// prints `ctor a` before `g 4`. (A member that also defines a name the
-/// program defines would make the link fail with a duplicate symbol.)
-///
-/// Likely: crates/bald-resolve-scan-order / crates/bald-resolve-extract
-/// (the lenient backward extraction does not wait for `--gc-sections` to
-/// show whether a reference survives; compare audit14's
-/// `lenient_backward_extraction_ignores_references_lto_removes` for the
-/// LTO-removed counterpart).
 #[test]
 fn gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing() {
     if !works("gcc", &["--version"]) || !works("ar", &["--version"]) {

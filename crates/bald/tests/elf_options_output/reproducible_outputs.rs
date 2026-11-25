@@ -1,11 +1,4 @@
-//! Round-28 audit of output determinism and reproducibility: repeated links
-//! of a generated C++ corpus (COMDAT templates, ICF twins, archives, GCC LTO,
-//! Clang LTO/ThinLTO, `--gdb-index`, split DWARF, maps, PDBs) at different
-//! thread counts, CPU masks, working directories and cache states, in every
-//! personality, compared byte for byte with what GNU ld 2.44, gold and LLD 23
-//! keep stable.
 #![cfg(target_os = "linux")]
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use std::path::{Path, PathBuf};
@@ -41,7 +34,6 @@ fn have(tool: &str) -> bool {
     found
 }
 
-/// A directory holding bald as `ld`, for `gcc -B`.
 fn gnu_ld_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -63,21 +55,12 @@ fn mingw_object(t: &TestDir, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
 /// `gcc -flto -g` links (and any link with an object that holds only debug
 /// sections, such as a header-only TU or GCC's LTO early-debug object
-/// `*.debug.temp.o`) with `--icf=all --gc-sections`, the combination
-/// projects use with gold and that bald's GNU personality documents. gold
-/// links the program and it runs. Bald fails with the internal consistency
-/// check `error[malformed-input]: merge inputs changed after ICF`: on the
-/// serial (small-link) binning path, the merge inputs the ICF/GC prescan
-/// deduplicated differ from those binning collects once the debug-only
-/// object's merge sections are seen, and the serial path turns that into an
-/// error where the parallel path only skips the prescanned GC result.
-/// Reproducible-build matrix: every GCC LTO + `--icf=all --gc-sections`
-/// configuration of the corpus failed the same way. Likely crate:
-/// bald-layout-bin-core (serial branch of the merge-preparation match).
+/// `*.debug.temp.o`) with `--icf=all --gc-sections`, the combination projects
+/// use with gold and that bald's GNU personality documents. gold links the
+/// program and it runs. Every GCC LTO + `--icf=all --gc-sections` configuration
+/// of the corpus failed the same way.
 #[test]
 fn gnu_icf_and_gc_sections_accept_gcc_lto_early_debug_objects() {
     if !have("gcc") || !have("ld.gold") {
@@ -123,19 +106,12 @@ fn pdb_bytes(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// Every MinGW gcc link passes collect2's `-plugin liblto_plugin.so
-/// -plugin-opt=-fresolution=/tmp/ccXXXXXX.res`, with a fresh random temp
-/// name each time. GNU ld 2.44's `--pdb` writes the `* Linker *` module's
-/// `S_ENVBLOCK` with `cwd`, `exe` and `pdb` only, and lld's MinGW driver
-/// drops the plugin options before lld-link records its `cmd`, so with
-/// both references two identical builds produce identical PDBs. Bald's GNU
-/// personality records the raw GNU command line as `cmd`, plugin options
-/// included, so every `x86_64-w64-mingw32-gcc ... -Wl,--pdb=` build writes
-/// a different PDB (reproducible-build checks and PDB caches see a change
-/// on every rebuild). Likely crate: bald-pe-driver-finish
-/// (`lld_options::pdb_environment`).
+/// -plugin-opt=-fresolution=/tmp/ccXXXXXX.res`, with a fresh random temp name
+/// each time. GNU ld 2.44's `--pdb` writes the `* Linker *` module's
+/// `S_ENVBLOCK` with `cwd`, `exe` and `pdb` only, and lld's MinGW driver drops
+/// the plugin options before lld-link records its `cmd`, so with both
+/// references two identical builds produce identical PDBs.
 #[test]
 fn gnu_pe_pdb_does_not_record_the_gcc_resolution_temp_file() {
     if !have("x86_64-w64-mingw32-gcc") || !gnu_pe_ld().exists() {
@@ -174,20 +150,10 @@ fn gnu_pe_pdb_does_not_record_the_gcc_resolution_temp_file() {
     assert!(bald.0 == bald.1, "bald's PDB changes with gcc's temporary -fresolution file name");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// With `--pdb=out.pdb` (a relative name, recorded as written in the
-/// CodeView record) GNU ld 2.44's image does not depend on the directory it
-/// links in: the GUID is a function of the link. Bald's is too, until the
-/// command line carries a `--defsym` (or a `-u`, which i686 MinGW gcc
-/// always passes as `-u ___register_frame_info -u
-/// ___deregister_frame_info`): then the CodeView GUID, and so the image
-/// and its checksum, change with the working directory, so the same build
-/// in two checkouts or build trees gives different executables. Found by
-/// the round-28 matrix: every i686 MinGW `-Wl,--pdb=` build differed across
-/// working directories. Likely crates: bald-pe-write-plan /
-/// bald-pe-image-metadata (GUID derivation when a synthetic `<command
-/// line>`/`<defsym>` object leads the inputs).
+/// With `--pdb=out.pdb` (a relative name, recorded as written in the CodeView
+/// record) GNU ld 2.44's image does not depend on the directory it links in:
+/// the GUID is a function of the link. Every i686 MinGW `-Wl,--pdb=` build
+/// differed across working directories.
 #[test]
 fn gnu_pe_pdb_guid_does_not_depend_on_the_working_directory_with_a_defsym() {
     if !have("x86_64-w64-mingw32-gcc") || !gnu_pe_ld().exists() {

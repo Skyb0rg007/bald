@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 audit findings for the big-endian forms of bald's little-endian
-//! targets (aarch64_be, armeb BE8) and for m68k, compared with LLD 23,
-//! aarch64-linux-gnu-ld 2.44 and the psABIs, with freestanding programs run
-//! under qemu.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -34,7 +29,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -54,23 +48,12 @@ fn clang(dir: &Path, target: &str, flags: &[&str], name: &str, source: &str) -> 
     obj
 }
 
-/// Severity: crash. Input: compiler-generated.
-///
-/// A relocatable link (`ld -r`, used by kernel-module, firmware and
-/// incremental builds) of aarch64_be objects built with
-/// `-mbranch-protection=bti` (or `=standard`, the default of hardened
-/// toolchains) must keep their merged `.note.gnu.property` (BTI/PAC/GCS)
-/// in the output, written big-endian, as LLD 23 and GNU ld 2.44
-/// (`aarch64-linux-gnu-ld -EB -r`) do. bald merges the property for the
-/// `-r` output but its big-endian table swap asserts that no big-endian
-/// target has program properties
-/// (`bald-output-rel/src/lib.rs`, `swap_tables`:
-/// `debug_assert!(bin.metadata.gnu_property.is_none())`), so both the
-/// ld.lld and the GNU personality panic on every such `-r` link in a build
-/// with debug assertions (the property writer in
-/// `bald-output-rel-metadata` already encodes big-endian, so the assertion
-/// is stale rather than the encoding wrong). The same objects link to
-/// executables and shared libraries fine.
+/// A relocatable link (`ld -r`, used by kernel-module, firmware and incremental
+/// builds) of aarch64_be objects built with `-mbranch-protection=bti` (or
+/// `=standard`, the default of hardened toolchains) must keep their merged
+/// `.note.gnu.property` (BTI/PAC/GCS) in the output, written big-endian, as LLD
+/// 23 and GNU ld 2.44 (`aarch64-linux-gnu-ld -EB -r`) do. The same objects link
+/// to executables and shared libraries fine.
 #[test]
 fn aarch64_be_relocatable_link_keeps_the_gnu_property_note() {
     if !tools(&["clang", "llvm-readelf"]) {

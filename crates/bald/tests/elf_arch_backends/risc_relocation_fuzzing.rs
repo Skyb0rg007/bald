@@ -1,9 +1,4 @@
-//! Round-15 relocation-level differential fuzzing for aarch64, riscv64,
-//! ppc64le and s390x: each relocation-producing operand form is linked by
-//! bald and by the reference linker in exe/PIE/shared/static outputs, and the
-//! value every relocated field resolves to is checked at run time.
 #![cfg(target_os = "linux")]
-
 use bald_test_support_base::cross::{Cross, Ld};
 
 const PPC_LIB: &str = "int ext_fn(void) { return 7; }\nint ext_obj = 9;\n";
@@ -25,25 +20,13 @@ int probe(void) {
 const PPC_MAIN: &str =
     "#include <stdio.h>\nint probe(void);\nint main(void) { printf(\"%d\\n\", probe()); return 0; }\n";
 
-/// Severity: rejection. Input: realistic-asm (a table of self-relative
-/// 64-bit pointers in `.data.rel.ro`, as hand-written assembly and
-/// relative-pointer metadata use; found by relocation fuzzing).
-///
-/// GNU ld's ppc64 backend (powerpc64le-linux-gnu-ld 2.42; no 2.44 ppc64
-/// cross ld is installed) gives a writable `R_PPC64_REL64` (and `REL32`)
-/// word naming a symbol the loader binds a dynamic `R_PPC64_REL64 sym`
-/// record in PIC output: in `-shared` for an imported function, an imported
-/// variable and an undefined weak symbol, and in `-pie` for an imported
-/// function and an undefined weak symbol, so the program prints `791`.
-/// bald's GNU personality refuses all of them ("R_PPC64_REL64 against
-/// `ext_fn` cannot bind to a preemptible symbol in a shared library" /
-/// "..., which a shared library defines, cannot be resolved at link time;
-/// recompile with -fPIC"), although it already gives the same word naming
-/// an imported *variable* in a PIE its dynamic record (the round-4 repair
-/// `audit4_neighbours::ppc64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic`
-/// covered only that case). The x86-64 counterparts are F2031/F2032.
-/// Likely in crates/bald-reloc-scan-ppc64 (the `REL32`/`REL64` arms for
-/// preemptible and loader-weak targets).
+/// GNU ld's ppc64 backend (powerpc64le-linux-gnu-ld 2.42; no 2.44 ppc64 cross
+/// ld is installed) gives a writable `R_PPC64_REL64` (and `REL32`) word naming
+/// a symbol the loader binds a dynamic `R_PPC64_REL64 sym` record in PIC
+/// output: in `-shared` for an imported function, an imported variable and an
+/// undefined weak symbol, and in `-pie` for an imported function and an
+/// undefined weak symbol, so the program prints `791`. The x86-64 counterparts
+/// are F2031/F2032.
 #[test]
 fn ppc64_gnu_writable_pc_relative_words_to_loader_bound_symbols_stay_dynamic() {
     let Some(mut cross) = Cross::glibc(

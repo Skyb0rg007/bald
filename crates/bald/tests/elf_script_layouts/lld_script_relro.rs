@@ -1,6 +1,4 @@
-//! Round-8 audit: linker scripts run as ld.lld, compared with LLD 23.
 #![cfg(target_os = "linux")]
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
@@ -29,7 +27,6 @@ fn link(t: &TestDir, lld: bool, args: &[&str], out: &str) -> PathBuf {
     image
 }
 
-/// Both images: (reference, bald).
 fn link_both(t: &TestDir, args: &[&str], stem: &str) -> (PathBuf, PathBuf) {
     (link(t, true, args, &format!("{stem}.lld")), link(t, false, args, &format!("{stem}.bald")))
 }
@@ -57,16 +54,11 @@ fn relro(image: &Path) -> Option<(u64, u64)> {
     })
 }
 
-/// Severity: wrong-output. Input: real-script:FreeBSD sys/conf/ldscript.amd64.
 /// LLD 23 makes every output section a script names between
-/// `DATA_SEGMENT_ALIGN` and `DATA_SEGMENT_RELRO_END` RELRO (its parser
-/// marks them), as GNU ld does: FreeBSD's kernel script (linked by ld.lld by
-/// default) has `.data.read_frequently`/`.data.read_mostly` there, and
-/// GNU-derived scripts often add custom "read-only after relocation" data
-/// sections there. bald run as ld.lld judges RELRO by section name alone,
-/// so such a section is left out of the PT_GNU_RELRO (and in this script
-/// the PT_GNU_RELRO shrinks to `.data.rel.ro`): the loader leaves it
-/// writable and the segments differ from lld's.
+/// `DATA_SEGMENT_ALIGN` and `DATA_SEGMENT_RELRO_END` RELRO (its parser marks
+/// them), as GNU ld does: FreeBSD's kernel script (linked by ld.lld by default)
+/// has `.data.read_frequently`/`.data.read_mostly` there, and GNU-derived
+/// scripts often add custom "read-only after relocation" data sections there.
 #[test]
 fn lld_sections_between_data_segment_align_and_relro_end_are_relro() {
     if !available("clang") {
@@ -101,15 +93,11 @@ fn lld_sections_between_data_segment_align_and_relro_end_are_relro() {
     );
 }
 
-/// Severity: wrong-output. Input: real-script:cortex-m-rt link.x with a memory.x `INSERT AFTER .uninit` fragment.
 /// LLD 23 (and GNU ld) give each input section to the first matching
-/// description in the order the scripts were read; INSERT moves output
-/// sections only afterwards. cortex-m-rt's link.x `INCLUDE`s memory.x
-/// first, so a memory.x section inserted after `.uninit` that takes
-/// `.uninit.sram2.*` (an SRAM2 DMA buffer) gets it ahead of link.x's
-/// `*(.uninit .uninit.*)`. bald matches in the post-INSERT order, so
-/// link.x's `.uninit` takes the buffer: it lands in main RAM, `.sram2` is
-/// empty, and DMA from a RAM bank the peripheral cannot reach fails.
+/// description in the order the scripts were read; INSERT moves output sections
+/// only afterwards. cortex-m-rt's link.x `INCLUDE`s memory.x first, so a
+/// memory.x section inserted after `.uninit` that takes `.uninit.sram2.*` (an
+/// SRAM2 DMA buffer) gets it ahead of link.x's `*(.uninit .uninit.*)`.
 #[test]
 fn lld_insert_sections_match_inputs_in_script_order() {
     if !available("clang") {
@@ -150,15 +138,10 @@ fn lld_insert_sections_match_inputs_in_script_order() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated.
 /// LLD 23 creates `.got.plt` only for PLT entries (or a reference to
-/// `_GLOBAL_OFFSET_TABLE_`); a GOT entry alone — here a weak undefined
-/// hook that clang's default `-fPIE` code tests through the GOT — makes
-/// `.got` and nothing else. bald run as ld.lld reserves GNU ld's three-word
-/// `.got.plt` whenever a script link has any GOT entry, so a script that
-/// names `.got` but not `.got.plt` gets a spurious orphan: an extra
-/// writable PT_LOAD, and under `--orphan-handling=error` (as kernels and
-/// firmware use) the link is refused, which lld accepts.
+/// `_GLOBAL_OFFSET_TABLE_`); a GOT entry alone — here a weak undefined hook
+/// that clang's default `-fPIE` code tests through the GOT — makes `.got` and
+/// nothing else.
 #[test]
 fn lld_script_got_entry_alone_makes_no_got_plt() {
     if !available("clang") {
@@ -194,17 +177,11 @@ fn section(image: &Path, name: &str) -> Option<(u64, u64)> {
     })
 }
 
-/// Severity: wrong-output. Input: compiler-generated with a GNU `ld --verbose`-style script.
-/// With every input marked IBT (Ubuntu's GCC defaults to
-/// `-fcf-protection`), LLD 23 splits the PLT into `.plt` and `.plt.sec` and
-/// puts each where the script's `.plt : { *(.plt) }` and
-/// `.plt.sec : { *(.plt.sec) }` descriptions are — GNU ld's default script
-/// names both ahead of `.text`, then sets `etext` after `.fini`. bald (as
-/// ld.lld, and as ld too) ignores the script's `.plt.sec` description and
-/// places the section like an orphan, after the last code section and past
-/// the script's `etext = .;`: the PLT stubs end up outside
-/// `[__executable_start, etext)` (the range gprof's `gcrt1.o` profiles),
-/// and here in an extra R+E PT_LOAD.
+/// With every input marked IBT (Ubuntu's GCC defaults to `-fcf-protection`),
+/// LLD 23 splits the PLT into `.plt` and `.plt.sec` and puts each where the
+/// script's `.plt : { *(.plt) }` and `.plt.sec : { *(.plt.sec) }` descriptions
+/// are — GNU ld's default script names both ahead of `.text`, then sets `etext`
+/// after `.fini`.
 #[test]
 fn lld_script_places_ibt_plt_sec_where_the_script_names_it() {
     if !available("clang") {

@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-21 audit of the ELF LTO plumbing rewrites (late COMDAT ownership,
-//! LTO provider scans, archive and shared-library binding across LTO) in
-//! the GNU personality, found by a C/C++ COMDAT-heavy differential fuzzer
-//! (GCC and LLVM full/thin LTO, fat objects, x86-64/AArch64/RISC-V,
-//! executables and `-shared`) against GNU ld 2.44.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -74,7 +68,7 @@ impl Case {
         );
     }
 
-    /// Run `program` (in the case directory, finding its libraries there).
+    /// Run `program`.
     fn run(&self, program: &str) -> String {
         let out = Command::new(self.dir.join(program))
             .env("LD_LIBRARY_PATH", &self.dir)
@@ -102,28 +96,14 @@ fn have_gcc_lto(dir: &Path) -> bool {
     ok
 }
 
-/// Severity: runtime. Input: compiler-generated (C with
-/// `__attribute__((weak))` default implementations in two static libraries,
-/// one of them built `-flto` (slim or `-ffat-lto-objects`, GCC or clang via
-/// LLVMgold), a program object overriding the function, and `-Wl,-u,<name>`
-/// forcing the name into the link; round-21 LTO fuzzer seed 21016, reduced).
-///
-/// GNU ld extracts an archive member only for a symbol that is still
-/// undefined. In `gcc -flto -Wl,-u,f1 main.o libir.a libnat.a over.o`,
-/// `-u f1` extracts `libir.a(ir.o)` (bitcode, weak `f1`), so `f1` is
-/// defined when `libnat.a` is read and its member (weak `f1` plus a
-/// constructor) stays out; `over.o`'s strong `f1` then overrides the IR
-/// default. GNU ld 2.44 runs no `ctor nat`. bald's GNU personality also
-/// loads `libnat.a(nat.o)`: once the strong `over.o` definition has
-/// preempted the IR one, the post-plugin replay treats the `-u` root as
-/// undefined again at `libnat.a`'s position and extracts the member, whose
-/// constructor runs (and whose other definitions join the program). With a
-/// reference from `main.o` instead of `-u`, without `over.o`, with a strong
-/// IR definition, with `over.o`'s definition weak, without `-flto`, or in
-/// the ld.lld personality (LLD 23), bald agrees.
-/// Likely: crates/bald-link-lto / crates/bald-resolve-extract-seeds (the
-/// `-u` seeds of the post-plugin rescan of 19106a08a count a name whose
-/// prevailing definition moved from IR to a later native object).
+/// GNU ld extracts an archive member only for a symbol that is still undefined.
+/// In `gcc -flto -Wl,-u,f1 main.o libir.a libnat.a over.o`, `-u f1` extracts
+/// `libir.a(ir.o)` (bitcode, weak `f1`), so `f1` is defined when `libnat.a` is
+/// read and its member (weak `f1` plus a constructor) stays out; `over.o`'s
+/// strong `f1` then overrides the IR default. GNU ld 2.44 runs no `ctor nat`.
+/// With a reference from `main.o` instead of `-u`, without `over.o`, with a
+/// strong IR definition, with `over.o`'s definition weak, without `-flto`, or
+/// in the ld.lld personality (LLD 23), bald agrees.
 #[test]
 fn gnu_undefined_root_satisfied_by_a_preempted_ir_member_extracts_no_later_member() {
     if !have(&["gcc", "ar"]) {
@@ -153,29 +133,16 @@ fn gnu_undefined_root_satisfied_by_a_preempted_ir_member_extracts_no_later_membe
     assert_eq!(case.run("bald.out"), "", "f1 is defined when libnat.a is read: nat.o must stay out");
 }
 
-/// Severity: runtime. Input: compiler-generated (a shared library built
-/// `gcc -flto -shared` from a bitcode object, a static helper library and
-/// a shared library that calls into the helper library, linked
-/// `--no-as-needed` as clang's driver and non-Ubuntu GCC do; round-21 LTO
-/// fuzzer seed 21032 (clang driver, ThinLTO member), reduced).
-///
-/// After the LTO plugin has added its objects GNU ld rescans the archives,
-/// and the rescan extracts members for every undefined symbol, including the
-/// non-weak references of the shared libraries already loaded: in
-/// `gcc -flto -shared plugin.o libhelp.a -lneeds -o libplugin.so`, where
-/// `libneeds.so` calls `helper` and `libhelp.a(help.o)` defines it, GNU ld
-/// 2.44 extracts `help.o` and `libplugin.so` defines and exports `helper`
-/// (without any IR input it does not, and the reference stays undefined).
-/// A program linked against `libplugin.so` and `libneeds.so` then prints
-/// `42`. bald's GNU personality does not extract the member for the shared
-/// library's reference when the output is `-shared` (it does for an
-/// executable), so `helper` is missing and the program fails to load
-/// ("undefined symbol: helper"). Any definition in the member that a
-/// shared library also provides is likewise left bound to the shared
-/// library instead of the member.
-/// Likely: crates/bald-link-lto / crates/bald-resolve-extract-demand (the
-/// post-plugin GNU archive rescan ignores shared-library references when
-/// undefined shared-library symbols are allowed).
+/// After the LTO plugin has added its objects GNU ld rescans the archives, and
+/// the rescan extracts members for every undefined symbol, including the
+/// non-weak references of the shared libraries already loaded: in `gcc -flto
+/// -shared plugin.o libhelp.a -lneeds -o libplugin.so`, where `libneeds.so`
+/// calls `helper` and `libhelp.a(help.o)` defines it, GNU ld 2.44 extracts
+/// `help.o` and `libplugin.so` defines and exports `helper` (without any IR
+/// input it does not, and the reference stays undefined). A program linked
+/// against `libplugin.so` and `libneeds.so` then prints `42`. Any definition in
+/// the member that a shared library also provides is likewise left bound to the
+/// shared library instead of the member.
 #[test]
 fn gnu_shared_post_plugin_rescan_extracts_a_member_for_a_shared_library_reference() {
     if !have(&["gcc", "ar"]) {
@@ -224,31 +191,16 @@ fn gnu_shared_post_plugin_rescan_extracts_a_member_for_a_shared_library_referenc
     assert_eq!(program("bald"), "42\n", "the post-plugin rescan must extract help.o for libneeds.so's helper");
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program that
-/// tests an optional shared-library function through a weak declaration,
-/// while another translation unit holds an unused external function calling
-/// it; round-21 LTO fuzzer seeds 51106 and 51115 (AArch64 `-shared`),
-/// reduced; GCC slim/fat and clang LTO through LLVMgold alike).
-///
-/// GNU ld writes an undefined dynamic symbol as `STB_WEAK` when every
-/// reference left in the real objects is weak; the IR symbol table's strong
-/// reference from code that LTO removed does not count. With `main.o`
-/// (`extern int opt(void) __attribute__((weak))`, called when non-null),
-/// `u.o` (an unused `unused_caller` calling `opt`) and `-ls` defining
-/// `opt`, GNU ld 2.44 imports `opt` as `WEAK UND`, so the program still
-/// starts against a `libs.so` without `opt` and prints `-1`. bald's GNU
-/// personality imports it as `GLOBAL UND` and the dynamic loader refuses
-/// to start the program ("symbol lookup error: undefined symbol: opt").
-/// Without `-flto` both write `GLOBAL` (the strong reference survives) and
-/// without `u.o` both write `WEAK`. LLD 23 takes the binding from the IR
-/// symbol table, and bald's ld.lld personality agrees with it. A regression
-/// of 19106a08a "Preserve archive and shared-library binding across ELF
-/// LTO", which passes the strong IR references to
-/// `integrate_generated` for the GNU personality too (before, only for
-/// ld.lld), so `strengthen_references` rewrites the generated object's weak
-/// reference to a global one.
-/// Likely: crates/bald-link-lto/src/lib.rs (`integrate_generated` call) /
-/// crates/bald-link-lto-generated/src/lib.rs.
+/// GNU ld writes an undefined dynamic symbol as `STB_WEAK` when every reference
+/// left in the real objects is weak; the IR symbol table's strong reference
+/// from code that LTO removed does not count. With `main.o` (`extern int
+/// opt(void) __attribute__((weak))`, called when non-null), `u.o` (an unused
+/// `unused_caller` calling `opt`) and `-ls` defining `opt`, GNU ld 2.44 imports
+/// `opt` as `WEAK UND`, so the program still starts against a `libs.so` without
+/// `opt` and prints `-1`. Without `-flto` both write `GLOBAL` (the strong
+/// reference survives) and without `u.o` both write `WEAK`. LLD 23 takes the
+/// binding from the IR symbol table, and bald's ld.lld personality agrees with
+/// it.
 #[test]
 fn gnu_weak_reference_left_after_lto_stays_a_weak_dynamic_import() {
     if !have(&["gcc", "ar"]) {
@@ -288,29 +240,16 @@ fn gnu_weak_reference_left_after_lto_stays_a_weak_dynamic_import() {
     assert_eq!(case.run("bald.out"), "-1\n", "opt has only a weak reference left after LTO");
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// using a variable that an `--as-needed` shared library and a later static
-/// library both define, while an earlier native object only tests it
-/// through a weak declaration; Ubuntu's gcc passes `--as-needed` by
-/// default; round-21 LTO fuzzer seeds 21065 (RISC-V) and 51218 (x86-64),
-/// reduced; also AArch64, `-ffat-lto-objects` and clang LTO through
-/// LLVMgold).
-///
-/// GNU ld counts an IR object's non-weak reference as `--as-needed` demand
-/// only while the IR file is the symbol's recorded referrer; a later weak
-/// reference from a regular object takes that place, so when the library
-/// is read the name has only a weak regular reference and the library does
-/// not satisfy it. In `gcc -flto main.o wref.o --as-needed -ls libL.a`
-/// (IR `main.o` reads `v1`, native `wref.o` takes `&v1` of a weak
-/// declaration, `libs.so` defines `v1 = 1`, `libL.a(l.o)` defines
-/// `v1 = 2`), `v1` is still undefined when `libL.a` is scanned, `l.o` is
-/// extracted and GNU ld 2.44 prints `v1=2`. bald binds `v1` to `libs.so`
-/// and prints `v1=1`. With `--no-as-needed`, with a strong reference in
-/// `wref.o`, with `wref.o` after `-ls`, or without `-flto`, both linkers
-/// print `v1=1`.
-/// Likely: crates/bald-resolve-demand-state / crates/bald-resolve-extract-
-/// demand (first-pass IR demand of an `--as-needed` library ignores the
-/// intervening native weak reference).
+/// GNU ld counts an IR object's non-weak reference as `--as-needed` demand only
+/// while the IR file is the symbol's recorded referrer; a later weak reference
+/// from a regular object takes that place, so when the library is read the name
+/// has only a weak regular reference and the library does not satisfy it. In
+/// `gcc -flto main.o wref.o --as-needed -ls libL.a` (IR `main.o` reads `v1`,
+/// native `wref.o` takes `&v1` of a weak declaration, `libs.so` defines `v1 =
+/// 1`, `libL.a(l.o)` defines `v1 = 2`), `v1` is still undefined when `libL.a`
+/// is scanned, `l.o` is extracted and GNU ld 2.44 prints `v1=2`. With
+/// `--no-as-needed`, with a strong reference in `wref.o`, with `wref.o` after
+/// `-ls`, or without `-flto`, both linkers print `v1=1`.
 #[test]
 fn gnu_native_weak_reference_after_ir_demand_leaves_an_as_needed_library_unneeded() {
     if !have(&["gcc", "ar"]) {

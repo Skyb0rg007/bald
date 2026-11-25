@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit: neighbours of the GNU INSERT/RELRO/data-bound and script
-//! assignment replay repairs (778703326, 521de4e24, 140f72ec5, 2b500df9c).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -11,7 +8,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A scratch directory holding `ld`, a symlink to bald (GNU personality).
 struct Case {
     _tmp: tempfile::TempDir,
     dir: PathBuf,
@@ -42,7 +38,6 @@ impl Case {
         obj
     }
 
-    /// Link with `linker` (bald's `ld` when `None`).
     fn link(&self, linker: Option<&Path>, args: &[&str]) {
         let program = linker.map_or_else(|| self.dir.join("ld"), Path::to_path_buf);
         let out = Command::new(&program).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap();
@@ -100,10 +95,6 @@ keep: .zero 16
 zero: .zero 64
 ";
 
-/// Severity: wrong-output. Input: real-script (a `.noinit`-style NOLOAD
-/// section an embedded-Linux project INSERTs before `.bss` so a
-/// `[__bss_start, _end)` clear leaves it alone).
-///
 /// Rule (GNU ld 2.44 aarch64-linux-gnu, 2.42 arm-linux-gnueabihf): the
 /// AArch64 and ARM default scripts end their data with `_edata = .;
 /// PROVIDE (edata = .); . = .; __bss_start = .; __bss_start__ = .; .bss :`,
@@ -112,17 +103,6 @@ zero: .zero 64
 /// `__bss_start`/`__bss_start__` to the end of `.keep` (0x4100d0 for a
 /// 16-byte `.keep` at 0x4100c0, `-static`; the same with `-no-pie`/`-pie`
 /// glibc programs).
-///
-/// bald: `__bss_start` = 0x4100c0, the start of `.keep`. 140f72ec5 moved
-/// the `__bss_start` cut-off to `.bss` for x86/x86-64 only
-/// (A34-FIXREGRESS11-02 covered x86-64); every other target whose script
-/// assigns `__bss_start` directly before `.bss` still takes the `.sbss`
-/// cut-off, so an output inserted before `.bss` falls after `__bss_start`.
-/// Consequence: start-up or GC code clearing/scanning `[__bss_start, _end)`
-/// wipes the section the script kept out of `.bss`.
-///
-/// Offender: `crates/bald-layout-insert-contract/src/bounds.rs` (`evaluate`
-/// and `replay_assignments`, the x86-only `bss_rank`).
 #[test]
 fn a34_script_01_insert_before_bss_stays_below_bss_start_on_aarch64_and_arm() {
     if !have("llvm-mc") || !have("llvm-nm") {
@@ -174,12 +154,6 @@ board_handler:
   ret
 ";
 
-/// Severity: wrong-output (run time: the program calls the default handler
-/// instead of the one the later statement selected). Input: real-script (a
-/// project `defaults.ld` given as an input file next to a `-T` script, an
-/// INSERT fragment or a full board script, and a build-system `--defsym`
-/// override).
-///
 /// Rule (GNU ld 2.44, x86-64): an implicit script's statements keep their
 /// command-line position among the `-T` scripts' and `--defsym`
 /// statements (GNU only carries statements in front of an INSERT script
@@ -190,17 +164,6 @@ board_handler:
 /// `appp.ld` (`PROVIDE(handler = default_handler);`), every link below
 /// binds `handler` to `board_handler`: the later plain assignment or
 /// `--defsym` wins, and the earlier PROVIDE wins over a later one.
-///
-/// bald: `handler` == `default_handler` in each case: the implicit script's
-/// assignments are replayed after the `--defsym`/`-T` statements that
-/// follow them (and its PROVIDE after the `-T` script's PROVIDE). Fuzzer
-/// seeds that matched GNU ld in round 29 now diverge this way (r29 qN
-/// 271042 aarch64 PIE, r25-native 1540/1662 shared-library programs, and
-/// most of a fresh sfz29 run); the INSERT forms are regressions from
-/// 2b500df9c, which moved each INSERT slice's source start past the
-/// CLI/implicit assignments in front of it.
-///
-/// Offender: `crates/bald-args-defsym-order/src/implicit.rs` (`finish`).
 #[test]
 fn a34_script_02_implicit_script_assignments_keep_their_position_against_t_scripts() {
     if !have("llvm-mc") || !have("llvm-nm") {
@@ -263,28 +226,13 @@ _start:
   syscall
 ";
 
-/// Severity: wrong-output (run time: the program runs the archive's
-/// `fallback` instead of the script's chosen `generic` handler). Input:
-/// real-script (an implicit script chaining defaults, `PROVIDE(handler =
-/// fallback); PROVIDE(fallback = generic);`, ahead of a support archive
-/// that also has a `fallback` member).
-///
 /// Rule (GNU ld 2.44, x86-64 and aarch64): `handler` is referenced and
 /// undefined, so its PROVIDE is active, and its expression references
 /// `fallback`; that reference activates the next PROVIDE, which defines
 /// `fallback = generic` before the archive is scanned, so `libsupport.a`'s
 /// `fallback.o` is never extracted (only `generic.o` is, for the script's
 /// reference): `handler` == `fallback` == `generic`, exit 0. Two separate
-/// implicit scripts in that order behave the same. Round-27 PROVIDE fuzzer
-/// seed 272007 (aarch64, `gcc -flto`), which matched GNU ld in round 29,
-/// reduced.
-///
-/// bald: extracts `fallback.o` and binds `handler` to its `fallback`
-/// (exit 1): the second PROVIDE is not activated by the first one's
-/// expression.
-///
-/// Likely: the GNU PROVIDE readiness replay (`bald-resolve-extract-expressions`
-/// / `bald-resolve-script-opening` / `bald-script-early`).
+/// implicit scripts in that order behave the same.
 #[test]
 fn a34_script_03_provide_activated_by_an_earlier_provide_expression_skips_the_archive_member() {
     if !have("llvm-mc") || !have("llvm-nm") || !have("ar") {
@@ -320,23 +268,10 @@ fn a34_script_03_provide_activated_by_an_earlier_provide_expression_skips_the_ar
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Severity: wrong-output. Input: real-script (a script feature test
-/// `have_puts = DEFINED(puts) ? 1 : 2;` in an implicit script of an
-/// ordinary dynamically linked glibc program).
-///
-/// Rule (GNU ld 2.44, x86-64 and aarch64): `DEFINED(sym)` is true for a
-/// symbol a linked shared library defines (here glibc's `puts`, which the
-/// program calls), whatever the script's position (before or after the
-/// objects and the library) and also through `--defsym`: `have_puts` = 1.
-/// Round-25 PROVIDE fuzzer seed 250140 (`PROVIDE(p1 = DEFINED(t2) ? t2 :
-/// t0)` with `t2` from a DSO), which matched GNU ld in round 29, reduced.
-///
-/// bald: `have_puts` = 2 for every placement (and the fuzzer's PROVIDE
-/// binds the program's call to the fallback): a dynamic definition no
-/// longer counts as defined in script expressions.
-///
-/// Likely: `crates/bald-script-early/src/lib.rs` `with_dso_definitions` /
-/// `crates/bald-layout-script-state` (DSO definitions in DEFINED facts).
+/// Rule (GNU ld 2.44, x86-64 and aarch64): `DEFINED(sym)` is true for a symbol
+/// a linked shared library defines (here glibc's `puts`, which the program
+/// calls), whatever the script's position (before or after the objects and the
+/// library) and also through `--defsym`: `have_puts` = 1.
 #[test]
 fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
     if !have("gcc") || !have("llvm-nm") {
@@ -387,10 +322,6 @@ fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Severity: crash. Input: real-script (two component INSERT fragments
-/// that each `PROVIDE` the same default, given before the project's own
-/// `-T` linker script).
-///
 /// Rule (GNU ld 2.44): `ld start.o -T a.ld -T b.ld -T main.ld`, with `a.ld`
 /// = `SECTIONS { PROVIDE(v = 1); } INSERT BEFORE .data;`, `b.ld` =
 /// `SECTIONS { PROVIDE(v = 2); } INSERT AFTER .data;` and `main.ld` a plain
@@ -400,10 +331,6 @@ fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
 /// PROVIDE(v = 2);`, or with two PROVIDEs of one name, before the main
 /// script does the same (sfz29 fuzzer seeds 3403, 3482, 3519, 3529, 3570,
 /// reduced; x86-64 and AArch64).
-///
-/// bald: panics, `range end index 5 out of range for slice of length 4` at
-/// `crates/bald-args-defsym-order/src/implicit.rs:392` (exit 101), in the
-/// INSERT source-slice replay that 2b500df9c changed.
 #[test]
 fn a34_script_05_insert_fragments_providing_one_name_before_the_main_script_link() {
     if !have("llvm-mc") || !have("llvm-nm") {
@@ -424,11 +351,6 @@ fn a34_script_05_insert_fragments_providing_one_name_before_the_main_script_link
     }
 }
 
-/// Severity: crash (hang). Input: real-script (the overridable-default
-/// idiom `__stack_size = DEFINED(__stack_size) ? __stack_size : N;` used by
-/// both a vendor INSERT fragment that reserves the stack and the project's
-/// implicit `defaults.ld`).
-///
 /// Rule (GNU ld 2.44, x86-64 and AArch64): `ld start.o -T stack.ld
 /// defaults.ld`, with `stack.ld` = `SECTIONS { __stack_size =
 /// DEFINED(__stack_size) ? __stack_size : 0x4000; .stack (NOLOAD) : { . =
@@ -440,15 +362,6 @@ fn a34_script_05_insert_fragments_providing_one_name_before_the_main_script_link
 /// `.stack` section GNU ld also gives `__stack_size` = 0x2000. Reduced from
 /// sfz29 fuzzer seeds 3493/3510/3560 (there a "symbols do not settle"
 /// rejection).
-///
-/// bald: never finishes (spins at 100% CPU; the test stops it after 20 s);
-/// without the `.stack` section it links but `__stack_size` = 0. A self
-/// `DEFINED` in the INSERT slice and the earlier top-level one each observe
-/// the other's value from the previous layout pass, so the values never
-/// settle.
-///
-/// Likely: `crates/bald-layout-script-state/src/lib.rs` (`DEFINED(self)`
-/// observing values "already written this pass", f2238889b/89fca9b4e).
 #[test]
 fn a34_script_06_two_self_defaults_across_an_insert_fragment_settle() {
     if !have("llvm-mc") || !have("llvm-nm") {

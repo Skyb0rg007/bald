@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-34 audit (round 11, strict criteria) of the fixes landed after
-//! FIXREGRESS7 (`0911b0fb0d`, `942812e555`, `7541a69b0b`): neighbouring
-//! inputs of each repaired rule, linked and run.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,7 +14,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A directory holding an `ld` symlink to bald, for `gcc -B`.
 fn driver_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -50,18 +45,6 @@ fn symbol(dir: &Path, image: &str, name: &str) -> Option<u64> {
     })
 }
 
-/// Severity: wrong-output (run time: `_end`/`end` lie a page past the end
-/// of `.bss`; a program that walks its data up to `_end` faults).
-///
-/// Category A. Reference: GNU ld 2.42 (`/usr/bin/ld`). An output section
-/// that is removed because it is empty does not move `.` for the top-level
-/// assignments that follow it, even when it has an address expression and
-/// the next removed section's body holds only `. = ALIGN(. != 0 ? 8 : 1);`.
-/// GNU's own x86-64 default script ends with exactly that pair
-/// (`.lrodata ALIGN(MAXPAGESIZE) + (. & (MAXPAGESIZE - 1))` with no
-/// contents, then `.ldata` with the same address and that `ALIGN`), so
-/// `_end = .;` is the end of `.bss`.
-///
 /// Repro (minimal): `SECTIONS { . = 0x4000; .data : { *(.data) } .bss : {
 /// *(.bss) } .lrodata ALIGN(0x1000) + (. & 0xfff) : { *(.lrodata) } .ldata
 /// ALIGN(0x1000) + (. & 0xfff) : { *(.ldata) . = ALIGN(. != 0 ? 8 : 1); }
@@ -75,14 +58,6 @@ fn symbol(dir: &Path, image: &str, name: &str) -> Option<u64> {
 /// `gcc -no-pie` (or `-pie`, or `-shared`) with `-Wl,-T,` GNU's own
 /// `ld --verbose` script; a program summing the bytes from `__bss_start` to
 /// `_end` runs under GNU ld and dies with SIGSEGV under bald.
-///
-/// Offending code: `crates/bald-layout-script-walk/src/walker.rs`
-/// `handle_command` (removed-output branch: `absent_dot` /
-/// `ignored_dot` / `section_resume` bookkeeping across consecutive removed
-/// sections) and `handle_event` (`ignored_dot` replay for assignments).
-/// Pre-existing as far as code reading shows (7541a69b0b's new
-/// `resumes_next` branch needs an output `ALIGN(n)`, absent here); found
-/// probing that commit's removed-empty-section neighbours.
 #[test]
 fn gnu_end_after_removed_large_data_sections_of_the_default_script() {
     if !have("gcc") || !have("ld") || !have("nm") {

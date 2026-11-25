@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-34 audit (round 12, strict criteria) of the source changes landed
-//! after FIXREGRESS8 (`7541a69b0b`..`11d4417d4f`): neighbouring inputs of
-//! each repaired rule, linked and run.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,7 +10,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under the name `ld.lld`, so it takes the LLD personality.
 fn lld_driver(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -45,25 +40,6 @@ _start:
 .section .note.GNU-stack,\"\",@progbits
 ";
 
-/// Severity: crash (the linker panics: `index out of bounds: the len is 0`
-/// at crates/bald-layout-symbol-range/src/lib.rs).
-///
-/// Category B. Reference: LLD 23.1.1 links each of these and the programs
-/// run (the minimal one exits 48, `__init_array_end - __init_array_start` +
-/// 40). ld.lld-mode `-s`/`--strip-all` writes no `.symtab`, so the
-/// output-section index table handed to `lld_end_section` is empty, and
-/// any reference to `__init_array_end` (`__fini_array_end`,
-/// `__preinit_array_end`) indexes it. glibc's static start-up names those
-/// symbols, so every `gcc/clang -fuse-ld=lld -static -s` (and
-/// `-static-pie -s`) program fails to link, x86-64 and AArch64 alike.
-/// Repro: `ld.lld -s a.o` (also `-pie -s`, `-shared -s`) where `a.o`
-/// reads `__init_array_end`; `gcc -fuse-ld=lld -static -s m.c`.
-/// Regression from `5859016e5e` (which added `lld_end_section`); a
-/// neighbour of A34-RELOCRUN-01 (`6d82d4b1cb` repaired the GNU-mode
-/// strip-all table indexing only).
-/// Offender: crates/bald-layout-symbol-range/src/lib.rs `lld_end_section`
-/// (`indices[id.index()]`), called from
-/// crates/bald-layout-assign-values/src/lib.rs `script_symbol_shndx`.
 #[test]
 fn lld_strip_all_with_an_init_array_end_reference_links_and_runs() {
     let dir = scratch("lld-strip-all");

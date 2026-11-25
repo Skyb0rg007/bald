@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, CROSSRAND (round 18, strict criteria): randomly generated
-//! multi-module C/C++ programs (an executable, two shared libraries, a
-//! `dlopen`ed plugin and an archive) built by the targets' GCC 13/14 cross
-//! compilers, linked by bald in both personalities, GNU ld 2.42 and LLD 23,
-//! as `-no-pie`, `-pie`, `-static-pie` and `-static`, and run under
-//! qemu-user with the glibc 2.39 cross sysroots. Each test here is a
-//! minimized divergence that needs only LLVM MC and qemu-user.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +7,6 @@ fn have(tool: &str, arg: &str) -> bool {
     Command::new(tool).arg(arg).output().is_ok_and(|o| o.status.success())
 }
 
-/// bald under `name` (`ld` or `ld.lld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -62,33 +53,13 @@ _start:
 \t.space 34<<20
 ";
 
-/// Severity: wrong-output (run time: crash, SIGILL). Category A.
-///
-/// Reference rule: the ppc64 `_savegpr0_N`/`_restgpr0_N` routines are
+/// The ppc64 `_savegpr0_N`/`_restgpr0_N` routines are
 /// provided by the linker and GCC calls them with `R_PPC64_REL24` even from
 /// Power10 PC-relative code, which keeps no TOC pointer in r2. GNU ld 2.42
 /// (and 2.44) places a copy of the routine in the caller's stub group
 /// (`0000021f._savegpr0_23`) when it is out of branch range, and LLD 23
 /// places the routines next to the code, so neither depends on r2; both
 /// programs run and exit 42 under `qemu-ppc64le -cpu power10`.
-///
-/// Repro: found by the CROSSRAND generator (ppc64le, `-Os`, some objects
-/// `-mcpu=power10`, 140 MiB of code between `main` and the end of `.text`):
-/// `main` crashed right after the static constructors in both bald
-/// personalities, GNU ld 2.42's program ran to the end. Minimized: the
-/// object above, linked `-static`. bald (both personalities) appends the
-/// routines after all input code and reaches them through a TOC-caller
-/// long-branch thunk (`00000000.long_branch._savegpr0_29`:
-/// `addis r12,r2,..; addi r12,r12,..; mtctr r12; bctr`), which computes
-/// the target from r2; with the caller's r2 not a TOC pointer the thunk
-/// jumps to a garbage address (SIGILL / SIGSEGV).
-///
-/// Offender: the thunk kind chosen for `R_PPC64_REL24` calls in
-/// crates/bald-ppc64-calls/src/lib.rs `section_calls` / `plan.thunk_key`
-/// (kind 0, r2-relative, written by crates/bald-output-plt-ppc64/src/lib.rs
-/// `thunk_code_with_policy_in`) for calls to the save/restore routines
-/// appended by crates/bald-ppc64-save-restore (placed after all input
-/// sections, so out of range of early callers).
 #[test]
 fn a34_crossrand_01_ppc64le_power10_far_savegpr_call_does_not_use_r2() {
     if !have("llvm-mc", "--version") {

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-4 audit of bald's GNU-ld personality on ELF, driven the way gcc
-//! drives it (`gcc -B<dir with an ld symlink>`), checked against GNU ld 2.44
-//! (x86-64 native, AArch64 and RISC-V cross builds). Expected values are
-//! GNU ld 2.44's, hard-coded.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -21,7 +16,6 @@ fn tools(cc: &str) -> bool {
     ok
 }
 
-/// A directory holding bald as `ld` (and as `<triple>-ld`), for `gcc -B`.
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
     if !dir.exists() {
@@ -33,7 +27,6 @@ fn driver_dir(t: &TestDir) -> PathBuf {
     dir
 }
 
-/// Compile `source` and link it with `cc -B<bald>`, adding `args`.
 fn gcc_link(t: &TestDir, cc: &str, name: &str, source: &str, args: &[&str]) -> (PathBuf, Output) {
     let src = t.path(&format!("{name}.c"));
     std::fs::write(&src, source).unwrap();
@@ -103,21 +96,11 @@ const CONST_DATA: &str = "#include <stdio.h>\n\
     static const char table[64] = \"read-only table\";\n\
     int main(int c, char **v) { (void)v; puts(table + (c > 5)); return 0; }\n";
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// GNU ld 2.43 added `--rosegment`/`--no-rosegment` with its own meaning:
-/// under `-z separate-code` (the x86-64 default) `--no-rosegment` asks for
-/// the two read-only segments GNU ld creates anyway ("create two read-only
-/// segments (default)"), so GNU ld 2.44 maps `.rodata`, `.eh_frame`,
-/// `.dynsym` and `.rela.dyn` exactly as without the option: R, R+X (code
-/// only), R, RW. bald gives the option lld's meaning in the GNU personality
-/// too and folds the dynamic tables, `.rodata` and `.eh_frame` into the R+X
-/// code segment, so a build that passes `-Wl,--no-rosegment` (kept from an
-/// lld configuration, which GNU ld 2.43+ accepts silently) gets executable
-/// read-only data — more ROP gadget surface and a different W^X/NX profile
-/// than the reference. docs/compatibility.md and
-/// tests/elf/layout_control.rs (`read_only_loads_without_code_stay_non_executable`)
-/// claim GNU ld merges here; GNU ld 2.44 does not.
+/// GNU ld 2.43 added `--rosegment`/`--no-rosegment` with its own meaning: under
+/// `-z separate-code` (the x86-64 default) `--no-rosegment` asks for the two
+/// read-only segments GNU ld creates anyway ("create two read-only segments
+/// (default)"), so GNU ld 2.44 maps `.rodata`, `.eh_frame`, `.dynsym` and
+/// `.rela.dyn` exactly as without the option: R, R+X (code only), R, RW.
 #[test]
 fn gnu_no_rosegment_keeps_read_only_data_out_of_the_code_segment() {
     if !tools("gcc") || !bald_test_support_base::elf_core::elf_x86_64_host() {
@@ -136,18 +119,13 @@ fn gnu_no_rosegment_keeps_read_only_data_out_of_the_code_segment() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// GNU ld (2.41+) decodes `%[comma]`, `%[lbrace]`, `%[rbrace]`, ... and
-/// `%XX` escapes in `--package-metadata` before validating the JSON. That
-/// encoding exists for compiler drivers: `-Wl,` splits its argument at
-/// commas, so a package-notes JSON object (systemd's `.note.package`
-/// spec, as distro build flags pass it) can only reach the linker as
-/// `-Wl,--package-metadata={"type":"deb"%[comma]"os":"debian"}`. GNU ld
-/// 2.44 writes `{"type":"deb","os":"debian"}` into `.note.package`. bald
-/// decodes escapes only in the ld.lld personality; in GNU mode it warns
-/// "not valid JSON; ignoring" and writes no note, so systemd-coredump and
-/// other consumers cannot identify the package that crashed.
+/// GNU ld (2.41+) decodes `%[comma]`, `%[lbrace]`, `%[rbrace]`, ... and `%XX`
+/// escapes in `--package-metadata` before validating the JSON. That encoding
+/// exists for compiler drivers: `-Wl,` splits its argument at commas, so a
+/// package-notes JSON object (systemd's `.note.package` spec, as distro build
+/// flags pass it) can only reach the linker as
+/// `-Wl,--package-metadata={"type":"deb"%[comma]"os":"debian"}`. GNU ld 2.44
+/// writes `{"type":"deb","os":"debian"}` into `.note.package`.
 #[test]
 fn gnu_package_metadata_decodes_driver_safe_escapes() {
     if !tools("gcc") || !bald_test_support_base::elf_core::elf_x86_64_host() {
@@ -167,14 +145,10 @@ fn gnu_package_metadata_decodes_driver_safe_escapes() {
     assert_eq!(json.trim_end_matches('\0'), r#"{"type":"deb","os":"debian","name":"{x}"}"#, "descriptor {json:?}");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// GNU ld 2.44 implements `-z memory-seal` for every ELF target: the output's
-/// `.note.gnu.property` carries GNU_PROPERTY_MEMORY_SEAL (pr_type 3, no
-/// data), which asks the loader to mseal() the object's mappings after
-/// relocation (`-z nomemory-seal` drops it). bald accepts the option with
-/// "warning: -z memory-seal ignored" and writes no such property, so the
-/// hardening request silently disappears from executables and libraries.
+/// `.note.gnu.property` carries GNU_PROPERTY_MEMORY_SEAL (pr_type 3, no data),
+/// which asks the loader to mseal() the object's mappings after relocation (`-z
+/// nomemory-seal` drops it).
 #[test]
 fn gnu_memory_seal_writes_the_memory_seal_property() {
     if !tools("gcc") || !bald_test_support_base::elf_core::elf_x86_64_host() {
@@ -200,21 +174,13 @@ fn gnu_memory_seal_writes_the_memory_seal_property() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// Ubuntu's gcc (and any gcc given `-fcf-protection`) marks objects IBT, so
-/// every x86-64 dynamic executable gets an IBT PLT. GNU ld 2.44 lays it out
-/// as `.plt` + `.plt.sec` (+ `.plt.got`), a format BFD's
-/// `get_synthetic_symtab` recognises: `objdump -d` names each stub
-/// `<puts@plt>` and labels every call, and gdb's minimal symbols contain
-/// `puts@plt`/`lib_work@plt`, so `break lib_work` before `run` resolves and
-/// stepping and `disassemble` name the stubs. bald writes a mold-style IBT
-/// PLT (one `.plt`, `endbr64; mov $n,%r11d; jmp *slot` entries) and, unlike
-/// mold, adds no `name$plt` symbols, so binutils sees anonymous code: no
-/// `@plt` labels at all and gdb answers `Function "lib_work" not defined`
-/// before the library is loaded. Without IBT (`-fcf-protection=none`)
-/// bald's classic PLT is recognised and objdump names all stubs, as it does
-/// for bald's AArch64 and RISC-V PLTs.
+/// every x86-64 dynamic executable gets an IBT PLT. GNU ld 2.44 lays it out as
+/// `.plt` + `.plt.sec` (+ `.plt.got`), a format BFD's `get_synthetic_symtab`
+/// recognises: `objdump -d` names each stub `<puts@plt>` and labels every call,
+/// and gdb's minimal symbols contain `puts@plt`/`lib_work@plt`, so `break
+/// lib_work` before `run` resolves and stepping and `disassemble` name the
+/// stubs.
 #[test]
 fn gnu_ibt_plt_stubs_are_recognised_by_binutils() {
     if !tools("gcc") || !have("objdump") || !bald_test_support_base::elf_core::elf_x86_64_host() {

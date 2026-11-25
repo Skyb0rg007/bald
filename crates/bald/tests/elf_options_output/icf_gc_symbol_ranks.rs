@@ -1,6 +1,4 @@
-//! Round-34 audit: ICF, GC, ordering and symbol-rank rewrites.
 #![cfg(target_os = "linux")]
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::Path;
@@ -46,26 +44,14 @@ fn link_and_run(dir: &Path, bald: bool) -> Option<i32> {
     Command::new(&exe).output().unwrap().status.code()
 }
 
-/// Severity: runtime. Input: compiler-generated (clang -fPIC C shared
-/// libraries; an imported GNU ifunc whose resolver calls back into the
-/// consumer library, the shape of
-/// `ifunc_order.rs::sysv_imported_ifunc_observes_initialized_export` and
-/// `audit34_fixregress::lld_imported_ifunc_keeps_lld_dynamic_relocation_order`).
-///
-/// Incomplete repair of the fdb8d052b regression (a8a44a63b). LLD 23 orders a
-/// SysV-hashed `.dynsym`, and with `-z combreloc` the `GLOB_DAT` records,
-/// by symbol insertion order, and it inserts an archive's (lazy) names when
-/// it reads the archive. `liba.so` = `libs.a` (`int sel=1; int cb(void)
-/// {return sel;}`) listed before `a1.o` (`int gif(void); extern int sel;
-/// int api(void){... gif ... sel ...}`) therefore gets `GLOB_DAT sel` before
-/// `GLOB_DAT gif`. Since a8a44a63b a link that defines no ifunc takes no
-/// LLD ranks; for SysV the import-ifunc-last rule is overridden by
-/// `bald_layout_import_flags::order::file_ranks`, which ignores archive
-/// insertion points and ranks `gif` (first mentioned by `a1.o`) before `sel`.
-/// glibc applies `GLOB_DAT gif` first, `libb.so`'s resolver calls `cb()`,
-/// which reads `sel` through the unrelocated slot: the program exits 0 with
-/// LLD and segfaults with bald (docs/output-order-policy.md promises imported
-/// IFUNCs bind after the rest of the output).
+/// LLD 23 orders a SysV-hashed `.dynsym`, and with `-z combreloc` the
+/// `GLOB_DAT` records, by symbol insertion order, and it inserts an archive's
+/// (lazy) names when it reads the archive. `liba.so` = `libs.a` (`int sel=1;
+/// int cb(void) {return sel;}`) listed before `a1.o` (`int gif(void); extern
+/// int sel; int api(void){... gif ... sel ...}`) therefore gets `GLOB_DAT sel`
+/// before `GLOB_DAT gif`. The program exits 0 with LLD and segfaults with bald
+/// (docs/output-order-policy.md promises imported IFUNCs bind after the rest of
+/// the output).
 #[test]
 fn lld_sysv_imported_ifunc_binds_after_archive_inserted_definitions() {
     if !cfg!(target_arch = "x86_64") || !have("clang") || !have("ar") {

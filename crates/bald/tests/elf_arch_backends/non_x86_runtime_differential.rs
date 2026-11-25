@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit: whole-program runtime differential testing on non-x86-64
-//! ELF targets (qemu-user runs of random multi-file programs linked by bald
-//! and by LLD 23 / GNU ld). Each test is the minimized form of a divergence.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -11,7 +7,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -68,29 +63,11 @@ fn check_alignment_after_thunks(triple: &str, source: &str) {
     }
 }
 
-/// Severity: wrong-output (input section alignment violated; on POWER10 a
-/// prefixed instruction then crosses a 64-byte boundary and the program dies
-/// with an alignment interrupt), medium.
-///
-/// Reference: every linker places each input section at an address that is a
+/// Every linker places each input section at an address that is a
 /// multiple of its `sh_addralign` (gABI). LLD 23 inserts thunk sections as
 /// ordinary input sections and reassigns addresses, so later sections stay
 /// aligned; GNU ld sizes stub sections and re-lays out. Both put `al` below
 /// at a multiple of 64.
-///
-/// Repro: ppc64le object with `_start: bl far; nop; bl far2; nop` in `.text`,
-/// a 32 MiB `.text.pad`, then `.text.far` / `.text.far2` each `.p2align 6`;
-/// `ld.lld -static -e _start` → LLD 23: `far` = 0x12010200, `far2` =
-/// 0x12010240. bald (both personalities): two 16-byte long-branch stubs after
-/// `_start` and `far` = 0x12010060 (32 mod 64). Found as a qemu-ppc64
-/// "Unknown exception 0x5" (alignment) in a `-mcpu=pwr10` function whose
-/// `pli` straddled a 64-byte line; the same shift misaligns Thumb sections
-/// after ARM veneers (`far` = 0x01120064).
-///
-/// Offending code: `bald-layout-veneer` `Islands::apply` shifts every
-/// following placement by the raw prefix sum of thunk group bytes
-/// (`bald-veneer-calls` `group_bytes`: slot count * stride, plus 4 for an odd
-/// phase) without rounding to the alignment of the input sections that follow.
 #[test]
 fn ppc64_sections_after_long_branch_stubs_keep_their_alignment() {
     check_alignment_after_thunks(
@@ -101,13 +78,6 @@ fn ppc64_sections_after_long_branch_stubs_keep_their_alignment() {
     );
 }
 
-/// Severity: wrong-output (input section alignment violated), medium. Same
-/// root cause as `ppc64_sections_after_long_branch_stubs_keep_their_alignment`
-/// (`bald-layout-veneer` `Islands::apply`), on ARM.
-///
-/// Repro: Thumb `_start: bl al; bx lr`, a 17 MiB `.text.pad`, then a
-/// `.p2align 6` `.text.al`; LLD 23 / GNU ld put `al` at a multiple of 64,
-/// bald at 4 mod 64 behind its Thumb/ARM veneer pair.
 #[test]
 fn arm_sections_after_veneers_keep_their_alignment() {
     check_alignment_after_thunks(

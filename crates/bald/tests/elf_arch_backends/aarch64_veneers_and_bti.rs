@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit findings for AArch64 ELF (both personalities), compared with
-//! aarch64-linux-gnu-ld 2.44 and LLD 23, with programs run under
-//! qemu-aarch64-static.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -38,7 +34,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -134,20 +129,17 @@ SECTIONS {
 }
 ";
 
-/// Severity: wrong-output. Input: realistic-asm.
-///
-/// Both references give every AArch64 range-extension veneer a `.symtab`
-/// entry and a `$x` mapping symbol: GNU ld 2.44 a FUNC `__<target>_veneer`
-/// with `$x` at its start, LLD 23 a FUNC `__AArch64AbsLongThunk_<target>`
-/// (or `ADRPThunk`) with `$x` (and `$d` for its literal). bald writes the
-/// veneer with no symbol at all, in either personality. Disassemblers and
-/// debuggers then attribute the veneer to the preceding function
-/// (`bl 400038 <caller+0x2c>`, so backtraces through a far call name the
-/// wrong function), and when the preceding input section ends in data, as a
-/// `-mcmodel=large` function's literal pool does, the veneer sits in that
-/// `$d` region: `objdump -d` and gdb decode its code as `.word`s. Found with
-/// a C program whose far-placed (`-Ttext`/script) code needed veneers; the
-/// reproducer is the caller as GCC writes it for `-mcmodel=large`.
+/// Both references give every AArch64 range-extension veneer a `.symtab` entry
+/// and a `$x` mapping symbol: GNU ld 2.44 a FUNC `__<target>_veneer` with `$x`
+/// at its start, LLD 23 a FUNC `__AArch64AbsLongThunk_<target>` (or
+/// `ADRPThunk`) with `$x` (and `$d` for its literal). Disassemblers and
+/// debuggers then attribute the veneer to the preceding function (`bl 400038
+/// <caller+0x2c>`, so backtraces through a far call name the wrong function),
+/// and when the preceding input section ends in data, as a `-mcmodel=large`
+/// function's literal pool does, the veneer sits in that `$d` region: `objdump
+/// -d` and gdb decode its code as `.word`s. Found with a C program whose
+/// far-placed (`-Ttext`/script) code needed veneers; the reproducer is the
+/// caller as GCC writes it for `-mcmodel=large`.
 #[test]
 fn aarch64_range_veneers_get_symbols_and_code_mapping_symbols() {
     if !tools(&["aarch64-linux-gnu-as", "aarch64-linux-gnu-objdump", "readelf"]) {
@@ -201,18 +193,13 @@ const BTI_NOTE: &str = "\t.section .note.gnu.property,\"a\"
 \t.word 0xc0000000, 4, 1, 0
 ";
 
-/// Severity: wrong-output. Input: realistic-asm.
-///
-/// GNU ld 2.44 gives a BTI shared library 16-byte PLT entries without
-/// `bti c` (only PLT0, which entries branch to indirectly, and executables'
-/// entries, whose addresses may be canonical, get landing pads); BFD's
-/// synthetic `@plt` symbols (objdump, gdb) assume exactly that layout for an
-/// `ET_DYN` image. bald's GNU personality writes 24-byte `bti c` entries in
-/// shared libraries too, so `objdump -d` and gdb name every entry after the
-/// first wrongly (`bl <libg@plt+0x8>`; `break libg@plt` stops inside the
-/// previous entry). Found with a library built with
-/// `-mbranch-protection=standard` (Debian/Fedora's default flags) whose
-/// calls through the PLT disassembled to the wrong import.
+/// GNU ld 2.44 gives a BTI shared library 16-byte PLT entries without `bti c`
+/// (only PLT0, which entries branch to indirectly, and executables' entries,
+/// whose addresses may be canonical, get landing pads); BFD's synthetic `@plt`
+/// symbols (objdump, gdb) assume exactly that layout for an `ET_DYN` image.
+/// Found with a library built with `-mbranch-protection=standard`
+/// (Debian/Fedora's default flags) whose calls through the PLT disassembled to
+/// the wrong import.
 #[test]
 fn aarch64_gnu_bti_shared_library_plt_entries_match_gnu_ld() {
     if !tools(&["aarch64-linux-gnu-as", "aarch64-linux-gnu-objdump", "readelf"]) {

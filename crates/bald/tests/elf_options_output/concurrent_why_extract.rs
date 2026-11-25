@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-35 audit of the concurrency rewrites (async archive-member
-//! recording, recorded merge scans, library-search miss notes, post-ICF
-//! link-order walk), compared with the pinned LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -41,27 +37,17 @@ fn why_extract_with(dir: &Path, linker: &Path, archives: &[&str]) -> String {
     String::from_utf8(out.stdout).expect("UTF-8 report")
 }
 
-/// Severity: wrong-output. Input: compiler-generated (reduced from a
-/// 3000-member archive project linked with `--why-extract`; 10 members
-/// were enough to show it).
-///
-/// LLD extracts archive members depth first: resolving an extracted
-/// member's undefined symbols (in symbol-table order) parses each member it
-/// extracts at once, and that member's own undefined symbols are resolved
-/// before the next symbol of the first. A row is recorded when its
-/// extraction completes. With `lib.a` = `p.o` (defines `p`, references
-/// `q`), `q.o` (defines `q`), `x.o` (defines `x`, references `p` then `q`)
-/// and `main.o` referencing `x`, ld.lld 23 reports
-/// `lib.a(p.o) lib.a(q.o) q`, `lib.a(x.o) lib.a(p.o) p`,
-/// `main.o lib.a(x.o) x`: `q.o` was pulled by `p.o`, which the recursion
-/// reached before `x.o`'s own reference to `q`. bald's ld.lld personality
-/// reports `lib.a(x.o) lib.a(q.o) q` (and the rows in pre-order), so the
-/// report names the wrong member as the reason `q.o` is linked: a
-/// dependency analysis that drops `p.o` because "nothing needs it but `x.o`"
-/// is misled. The member order in the output agrees (x, p, q), and bald's
-/// wasm-ld personality already reports LLD's `p.o -> q.o` attribution.
-/// Likely `crates/bald-resolve-extract/src/engine.rs` (the referrer it
-/// records for each `WhyExtract`).
+/// LLD extracts archive members depth first: resolving an extracted member's
+/// undefined symbols (in symbol-table order) parses each member it extracts at
+/// once, and that member's own undefined symbols are resolved before the next
+/// symbol of the first. A row is recorded when its extraction completes. With
+/// `lib.a` = `p.o` (defines `p`, references `q`), `q.o` (defines `q`), `x.o`
+/// (defines `x`, references `p` then `q`) and `main.o` referencing `x`, ld.lld
+/// 23 reports `lib.a(p.o) lib.a(q.o) q`, `lib.a(x.o) lib.a(p.o) p`, `main.o
+/// lib.a(x.o) x`: `q.o` was pulled by `p.o`, which the recursion reached before
+/// `x.o`'s own reference to `q`. The member order in the output agrees (x, p,
+/// q), and bald's wasm-ld personality already reports LLD's `p.o -> q.o`
+/// attribution.
 #[test]
 fn lld_why_extract_names_the_member_whose_recursive_extraction_pulled_a_shared_dependency() {
     let reference = reference_lld_path(Flavor::LdLld);

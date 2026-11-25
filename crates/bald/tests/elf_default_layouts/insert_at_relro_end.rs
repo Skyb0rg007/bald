@@ -1,15 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (round 15, strict criteria) of `INSERT` fragments, third
-//! pass (INSERTRUN3): the RELRO end of every GNU ld 2.44 back end's built-in
-//! script (lazy and `-z now`, static, non-PIE, PIE and shared) against
-//! bald's for a writable section `INSERT`ed BEFORE/AFTER every data-segment
-//! statement; acceptance of every statement as an anchor; and fragments with
-//! `(NOLOAD)`, `(READONLY)`, `(TYPE = ...)`, `ONLY_IF_RO`/`ONLY_IF_RW`,
-//! `__start_`/`__stop_` redefinitions, `:phdr` without `PHDRS`, combined with
-//! `--section-start`, `-Ttext`/`-Tdata`/`-Tbss`, `--image-base` and
-//! `-z max-page-size=65536`. Each bald personality is compared with its own
-//! reference (GNU ld 2.44, LLD 23.1.1).
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -117,10 +106,7 @@ fn protected(image: &Path, name: &str, pages: &[u64]) -> Option<String> {
 
 const WTAB: &str = "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT ";
 
-/// Severity: crash (category A: a store into an `INSERT`ed writable section
-/// faults once the loader applies RELRO).
-///
-/// Reference rule: GNU ld 2.44's SuperH scripts (`shlelf_linux`,
+/// GNU ld 2.44's SuperH scripts (`shlelf_linux`,
 /// `shelf_linux`; lazy and `-z now`, every output kind) end RELRO right
 /// after `.dynamic` and place `.got` (holding `.got.plt`) after `.data` and
 /// `.data1`: `.dynamic ... . = DATA_SEGMENT_RELRO_END (0, .); .data ...
@@ -128,21 +114,6 @@ const WTAB: &str = "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT ";
 /// *(.igot) }`. So `SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;`
 /// (or `BEFORE .got`) puts `.w` after `.data`, outside PT_GNU_RELRO, and a
 /// program may write into it.
-///
-/// Repro: bald as `ld` (any of `-static`, `-pie`, `-shared`, non-PIE; lazy
-/// or `-z now`) places `.w` between `.data.rel.ro`/`.dynamic` and `.data`
-/// and ends PT_GNU_RELRO after it (here `.w` at 0x41fff0, RELRO
-/// 0x41ffec..0x420000 for `-static`), so glibc's RELRO `mprotect` makes `.w`
-/// read-only and the first store into it segfaults. GNU ld 2.44 puts `.w` at
-/// 0x420004, after `.data`, and RELRO ends at 0x420000. The SuperH object is
-/// an i386 assembler object (no relocations) with `e_machine` set to EM_SH
-/// and `e_flags` to EF_SH4, which both linkers accept as SH-4 input; the
-/// test checks the loader-visible ranges.
-///
-/// Offender: GNU-mode INSERT RELRO end
-/// (`crates/bald-layout-builtin-segments/src/lib.rs` `insert_relro`), which
-/// ranks `.got` before `.data` for every target; SuperH's script has `.got`
-/// after `.data`, past the RELRO end.
 #[test]
 fn a34_insertrun3_01_gnu_sh4_insert_at_got_stays_writable() {
     if !have(&["llvm-mc", "readelf"]) {
@@ -176,32 +147,13 @@ fn a34_insertrun3_01_gnu_sh4_insert_at_got_stays_writable() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// Severity: crash (category A: a store into an `INSERT`ed writable section
-/// faults once the loader applies RELRO).
-///
-/// Reference rule: GNU ld 2.44's 64-bit PowerPC scripts (`elf64lppc`,
+/// GNU ld 2.44's 64-bit PowerPC scripts (`elf64lppc`,
 /// `elf64ppc`; ELFv2 little- and big-endian and ELFv1) end RELRO right
 /// after `.got`, followed by `.toc`, `.sdata`, `.tocbss`, `.sbss`, then (lazy
 /// binding) `.plt`, `.iplt` and `.data`. So `INSERT BEFORE .plt` (lazy) and
 /// `INSERT BEFORE/AFTER .tocbss` (lazy and `-z now`) put a section after the
 /// RELRO end: GNU places `.w` at 0x20000 / 0x10020000, past PT_GNU_RELRO, and
 /// a program may write into it.
-///
-/// Repro: bald as `ld`: (1) `-pie` against a shared library with one PLT
-/// call, `INSERT BEFORE .plt;` gives `.w` at 0x1fff0 between `.got` and
-/// `.plt` and ends PT_GNU_RELRO at 0x20000 after it (bald ranks ppc64's
-/// writable `.plt` as `.got.plt`, whose BEFORE side is RELRO in the x86
-/// scripts); (2) `-static`, `INSERT AFTER .tocbss;` (or BEFORE) puts `.w` at
-/// 0x10010000, the first data-segment address, ahead of `.data.rel.ro`, on
-/// the page PT_GNU_RELRO starts in (0x10010010). In both glibc's RELRO
-/// `mprotect` covers `.w` (4 KiB and 64 KiB pages) and the first store into
-/// it segfaults. Also non-PIE, `-shared`, and on ELFv1 and big-endian ELFv2.
-/// The test checks the loader-visible ranges on assembler-only programs.
-///
-/// Offender: GNU-mode INSERT RELRO end and anchor ranks for ppc64
-/// (`crates/bald-layout-builtin-segments/src/lib.rs` `insert_relro`,
-/// `crates/bald-gnu-default-order/src/lib.rs` `default_order`: `.plt` as
-/// `.got.plt`, `.tocbss` not in the statement list).
 #[test]
 fn a34_insertrun3_02_gnu_ppc64_insert_after_relro_end_stays_writable() {
     if !have(&["llvm-mc", "readelf"]) {
@@ -238,24 +190,13 @@ fn a34_insertrun3_02_gnu_ppc64_insert_after_relro_end_stays_writable() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// Severity: valid link refused (category D).
-///
-/// Reference rule: GNU ld 2.44's 32-bit PowerPC scripts (`elf32ppclinux`,
+/// GNU ld 2.44's 32-bit PowerPC scripts (`elf32ppclinux`,
 /// every output kind, lazy and `-z now`) have a `.branch_lt` statement
 /// (`.branch_lt : { *(.branch_lt) }` between `.dynamic` and `.got`), and an
 /// `INSERT BEFORE/AFTER` names any statement of the default script whether
 /// or not it collects input: GNU ld links `SECTIONS { .w : { KEEP(*(.wtab))
 /// } } INSERT AFTER .branch_lt;` and the freestanding program exits 7 under
 /// qemu-ppc.
-///
-/// Repro: bald as `ld -static` refuses the link ("cannot INSERT: section
-/// .branch_lt not found"); every other statement of the 2.44 scripts of
-/// i386, x86-64, AArch64, RISC-V, s390x, ARM, LoongArch, ppc64, SuperH, m68k
-/// and sparc64 is accepted. The case A34-INSERTRUN-03's repair (ARM
-/// `.rela.*`, LoongArch `.iplt`) did not list.
-///
-/// Offender: `crates/bald-layout-insert-contract/src/lib.rs` `default_anchor`
-/// (`.branch_lt` accepted only for 64-bit PowerPC).
 #[test]
 fn a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links() {
     if !have(&["llvm-mc", "qemu-ppc-static"]) {
@@ -286,9 +227,7 @@ fn a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: crash (category A: the program faults before `main`).
-///
-/// Reference rule: an `INSERT` script keeps LLD's default layout, which
+/// An `INSERT` script keeps LLD's default layout, which
 /// allocates the ELF and program headers at the image base in the first
 /// PT_LOAD (with PT_PHDR), where `__ehdr_start`, the kernel's `AT_PHDR`,
 /// static libcs (glibc `_dl_aux_init`, musl's TLS setup) and ld.so find
@@ -297,30 +236,6 @@ fn a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links() {
 /// section, and `--section-start=NAME=ADDR` overrides such an address.
 /// LLD 23.1.1 links each case below and the program, which reads the ELF
 /// magic through `__ehdr_start`, exits 0.
-///
-/// Repro: bald as `ld.lld`: (1) `-static`, `SECTIONS { .pl : { . =
-/// ALIGN(16); *(.pl) } } INSERT AFTER .data;` or `.pl ALIGN(64) : { *(.pl)
-/// }` (also `ALIGN(8)`, `.pl . :`, `.pl 0x5000000 :`, `INSERT BEFORE .bss`,
-/// with or without `-Ttext`/`-Tdata`/`-Tbss`/`-z max-page-size=0x10000`;
-/// x86-64 and AArch64): when the first section is code, the headers' own
-/// read-only PT_LOAD and PT_PHDR disappear (first PT_LOAD at file offset
-/// 0x1000), `__ehdr_start` (0x200000) is unmapped and the program segfaults;
-/// a header `.pl : ALIGN(64)` (no INSERT reflow) keeps them. (2) The same
-/// with `-pie` plus `-Tdata`/`-Ttext`/`--section-start`, and `.ro1
-/// 0x7000000 :` / `.ro1 ALIGN(16) :` `INSERT AFTER .text` with
-/// `--section-start=.ro1=0x7000000` (`-static`, `-pie`): the image starts at
-/// that address without headers; glibc C programs crash in `_dl_aux_init`
-/// (static) or in ld.so (`-pie`, non-PIE): seen as `.pl1 ALIGN(4096) : {
-/// ... } INSERT AFTER .data` with `--section-start=.pl1=0x6100000`, and
-/// `.pl0 ALIGN(64)` fragments with `-Tdata=0x2000000`. GNU mode is right.
-/// The output kinds A34-INSERTRUN-01's ld.lld-mode case (headers unmapped
-/// through the reflow; `-no-pie`/`-pie`, `INSERT BEFORE .interp`) did not
-/// list.
-///
-/// Offender: ld.lld-mode INSERT reflow header placement
-/// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign` /
-/// `split_addresses`; `crates/bald-layout-builtin-segments/src/lib.rs`
-/// `layout_reusing`, the header carrier once a placed address exists).
 #[test]
 fn a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped() {
     if !have(&["llvm-mc"]) {
@@ -361,21 +276,11 @@ fn a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: crash (category A); the m68k case of A34-INSERTRUN2-04 (not
-/// counted separately).
-///
-/// Reference rule: GNU ld 2.44's lazy-binding m68k scripts (`m68kelf`, every
-/// output kind) end RELRO before `.got` (`.dynamic ... . =
-/// DATA_SEGMENT_RELRO_END (0, .); .got : { *(.got.plt) *(.igot.plt) *(.got)
-/// *(.igot) } .data`), as ARM's (A34-INSERTRUN-07) and sparc64's
-/// (A34-INSERTRUN2-04) do, so `INSERT AFTER .got` puts `.w` after the RELRO
-/// end (GNU: `.w` at 0x80004000, RELRO ends 0x80004000, `-static`).
-///
-/// Repro: bald as `ld` ends PT_GNU_RELRO after `.w` (`.w` at 0x80003ff0,
-/// RELRO 0x80003fec..0x80004000; also `-pie`, non-PIE, `-shared`), so the
-/// loader's RELRO `mprotect` makes it read-only and a store faults. The
-/// `-z now` scripts agree. Same offender as A34-INSERTRUN2-04 (`insert_relro`
-/// excepts only ARM), listed so its repair covers m68k too.
+/// GNU ld 2.44's lazy-binding m68k scripts (`m68kelf`, every output kind) end
+/// RELRO before `.got` (`.dynamic ... . = DATA_SEGMENT_RELRO_END (0, .); .got :
+/// { *(.got.plt) *(.igot.plt) *(.got) *(.igot) } .data`), as ARM's and
+/// sparc64's do, so `INSERT AFTER .got` puts `.w` after the RELRO end (GNU:
+/// `.w` at 0x80004000, RELRO ends 0x80004000, `-static`).
 #[test]
 fn a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable() {
     if !have(&["llvm-mc", "readelf"]) {
@@ -401,9 +306,7 @@ fn a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// Severity: valid link refused (category D).
-///
-/// Reference rule: LLD 23 with `--eh-frame-hdr` creates its `.eh_frame_hdr`
+/// LLD 23 with `--eh-frame-hdr` creates its `.eh_frame_hdr`
 /// synthetic section before it processes `INSERT` commands, whether or not
 /// any input has an `.eh_frame` (it is dropped later if empty), so `SECTIONS
 /// { .xx : { LONG(1) } } INSERT AFTER .eh_frame_hdr;` (or BEFORE) links for
@@ -411,15 +314,6 @@ fn a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable() {
 /// exits 7 (x86-64, i386, AArch64, RISC-V, s390x, ARM, LoongArch, ppc64le,
 /// ppc32; static, non-PIE, PIE, shared). Without `--eh-frame-hdr` LLD
 /// refuses ("unable to insert .xx after .eh_frame_hdr").
-///
-/// Repro: bald as `ld.lld --eh-frame-hdr` refuses ("cannot INSERT: section
-/// .eh_frame_hdr not found"). A34-INSERTRUN-06's repair makes bald write the
-/// header when an `.eh_frame` exists without FDEs (its listed case); with no
-/// `.eh_frame` input at all the anchor is still missing.
-///
-/// Offender: ld.lld-mode `.eh_frame_hdr` creation (only with an `.eh_frame`
-/// output) and `crates/bald-layout-insert-contract/src/lib.rs`
-/// `lld_synthetic`.
 #[test]
 fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
     if !have(&["llvm-mc"]) {
@@ -449,10 +343,7 @@ fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: crash (category A: a store into an `INSERT`ed writable section
-/// faults once the loader applies RELRO).
-///
-/// Reference rule: GNU ld 2.44's lazy-binding scripts for RISC-V, s390x and
+/// GNU ld 2.44's lazy-binding scripts for RISC-V, s390x and
 /// LoongArch end RELRO before `.got.plt` (`.got ... . =
 /// DATA_SEGMENT_RELRO_END (...); .got.plt ... .data`), and ppc64's (lazy and
 /// `-z now`) right after `.got`, so `SECTIONS { .w : { . = ALIGN(16);
@@ -461,23 +352,6 @@ fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
 /// ends 0x1002000; ppc64le `-static`/`-pie`: `.w` at 0x10020000/0x20000);
 /// a glibc `-static` RISC-V program that stores into `.w` prints `1 13`
 /// under qemu-riscv64.
-///
-/// Repro: bald as `ld -static` (lazy) extends PT_GNU_RELRO over `.w` (s390x:
-/// `.w` 0x1002028, RELRO 0x1001ff8..0x1003000; RISC-V: likewise, `.data`
-/// pushed to the next page), so glibc's RELRO `mprotect` makes it read-only
-/// and the store segfaults. It needs a TLS NOBITS section (`.tbss`, present
-/// in every static glibc program) and an `ALIGN` in or on the inserted
-/// section (inner `. = ALIGN(n)`, header `ALIGN(16)`, NOBITS sections, and
-/// A34-SCRIPTRUN-05's `.alsec : { . = ALIGN(64); al_sym = .; LONG(0) }`,
-/// which on x86-64 PIE fails to settle instead). On ppc64 (ELFv2 and ELFv1)
-/// PIE, non-PIE and shared links too (`.w` 0x200e8, RELRO 0x1fff8..0x30000);
-/// on RISC-V/s390x/LoongArch only `-static`; without them, and on
-/// x86-64/AArch64, bald is right. The structural half needs only llvm-mc (s390x); the
-/// run-time half needs the Ubuntu riscv64 cross glibc and qemu-riscv64.
-///
-/// Offender: GNU-mode INSERT reflow RELRO end
-/// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign`, with
-/// `bald_layout_script_output::pass::insert_relro_region`).
 #[test]
 fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable() {
     if !have(&["llvm-mc", "readelf"]) {
@@ -565,9 +439,7 @@ fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable()
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// Severity: valid link refused (category D).
-///
-/// Reference rule: GNU ld 2.44 places a section moved below the image base
+/// GNU ld 2.44 places a section moved below the image base
 /// by `-Tbss=ADDR` (or `-Tdata`, `--section-start`) in a PT_LOAD of its own
 /// that also carries the ELF and program headers, with the rest of the
 /// built-in layout where it would be; an `INSERT` fragment whose section
@@ -576,19 +448,6 @@ fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable()
 /// KEEP(*(.wtab)) } } INSERT AFTER .data;` with `-Tbss=0x300000` both as a
 /// dynamic non-PIE (against libc.so.6, `--dynamic-linker`) and `-static`
 /// (the program reading `__ehdr_start`), and both programs exit 7.
-///
-/// Repro: bald as `ld` refuses the dynamic link ("PHDR segment not covered
-/// by LOAD segment: the script leaves no room for the program headers below
-/// its first section"; also i386, AArch64, RISC-V, s390x, ppc64le, ARM) and
-/// the static one ("hidden symbol `__ehdr_start` isn't defined"); without
-/// the `ALIGN` (no INSERT reflow), with `-Tdata`/`--section-start` instead,
-/// or with `-Tbss` above the image, it links them. glibc static C programs
-/// link, with the headers' LOAD left without file contents (`p_filesz` 0x0
-/// for an assembler program).
-///
-/// Offender: GNU-mode INSERT reflow header placement for a below-base
-/// `-Tbss` LOAD (`crates/bald-layout-assign-addresses/src/insert.rs`
-/// `assign`).
 #[test]
 fn a34_insertrun3_08_gnu_insert_reflow_with_tbss_below_base_links() {
     if !have(&["as"]) {

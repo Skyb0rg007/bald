@@ -1,16 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, MERGERUN (round 14, strict criteria): run-time correctness of
-//! `SHF_MERGE` strings and constants. Generated programs reference merged
-//! pieces through section symbols with addends (into the middle of strings,
-//! the byte before a piece), local and global symbols, the GOT and data
-//! words, with entry sizes 1/2/4/8/16/32, mixed alignments, embedded NULs,
-//! identically filled sections under different names, scripts placing them
-//! in different output sections, 256+ sections (whole-section dedup), `-r`
-//! outputs linked again by every linker, `--gc-sections`, `--icf=all`, `-O2`,
-//! RELR, the link cache and `--emit-relocs`; x86-64 natively and i386,
-//! AArch64, RISC-V 64, ARM, ppc64le and s390x under qemu-user, against GNU ld
-//! 2.44 and LLD 23.1.1. Each test is a minimized divergence.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -119,10 +107,7 @@ fn emitted_relocations(elf: &[u8]) -> Vec<(u64, u32, i64, i64)> {
     out
 }
 
-/// Severity: wrong-output (emitted relocation records name no symbol).
-/// Category C.
-///
-/// Reference: LLD 23.1.1 `--emit-relocs` keeps a relocation against a merged
+/// LLD 23.1.1 `--emit-relocs` keeps a relocation against a merged
 /// piece as `.rodata + offset` (or against the kept local symbol): its
 /// `addSectionSymbols` gives every output section holding a non-synthetic
 /// or a merge input section an `STT_SECTION` symbol, and the record's S + A
@@ -132,19 +117,6 @@ fn emitted_relocations(elf: &[u8]) -> Vec<(u64, u32, i64, i64)> {
 /// x86 `relocs` tool, which builds the KASLR relocation table from them and
 /// skips records whose symbol is `STN_UNDEF`, leaving such pointers
 /// unrelocated.
-///
-/// Repro: `.rodata` filled only by `SHF_MERGE` inputs (`.rodata.str1.1`,
-/// `.rodata.cst8`); `ld.lld --emit-relocs` writes every record into it with
-/// symbol 0 and the offset inside `.rodata` as addend (`R_X86_64_64 0 + 8`,
-/// `R_X86_64_PC32 0 + 2`), so S + A is a small absolute number, not the
-/// string's address. The test runs the program (it works: the bytes are
-/// right) and then checks each record's S + A against the field.
-///
-/// Offender: crates/bald-layout-assign-relocs/src/lib.rs `build`,
-/// `named_sec` (`!lld || osec.inputs.any()`): a merge-only output section
-/// has no hosted inputs, so in ld.lld mode it gets no section symbol and
-/// `section_sym[..]` stays 0 for the merged-piece records. Regression from
-/// 5859016e5e (the A34-SYMVAL-10 repair).
 #[test]
 fn a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section() {
     let case = Case::new();

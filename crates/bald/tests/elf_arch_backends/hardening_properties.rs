@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-13 audit of hardening/mitigation link features (CET, BTI/PAC/GCS,
-//! retpolines, RELRO/BIND_NOW, stack protector, kernel-style sites sections)
-//! against GNU ld 2.44 and the pinned LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -12,20 +8,10 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
 }
 
-/// Severity: wrong-output. Input: compiler-generated (any AArch64 object
-/// without a GCS property note, e.g. `clang --target=aarch64-linux-gnu -c`,
-/// linked with `-fuse-ld=lld -Wl,-z,gcs-report=error`, the guard a build uses
-/// to make sure every object is GCS-marked).
-///
 /// LLD 23 checks `-z gcs-report=` on every object whatever `-z gcs=` says
-/// (default `implicit`): an input lacking GNU_PROPERTY_AARCH64_FEATURE_1_GCS
-/// is reported ("-z gcs-report: file does not have
-/// GNU_PROPERTY_AARCH64_FEATURE_1_GCS property"), and `=error` fails the
-/// link. bald's ld.lld personality applies GNU ld's rule (objects are checked
-/// only under `-z gcs=always`, `crates/bald-gnu-properties/src/lib.rs`
-/// `if aarch64 { ... match cet.gcs ... }`), so it links silently and writes an
-/// output without GCS marking: the guard never fires (and `=warning` prints
-/// nothing).
+/// (default `implicit`): an input lacking GNU_PROPERTY_AARCH64_FEATURE_1_GCS is
+/// reported ("-z gcs-report: file does not have
+/// GNU_PROPERTY_AARCH64_FEATURE_1_GCS property"), and `=error` fails the link.
 #[test]
 fn lld_gcs_report_checks_objects_without_z_gcs_always() {
     if !have("llvm-mc") {

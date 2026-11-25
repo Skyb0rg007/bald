@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Linker-script layouts (round 2) where bald's output differs from GNU ld in
-//! ways that break or weaken the linked program.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
@@ -40,11 +38,8 @@ fn load_flags(image: &Path) -> Vec<String> {
 
 /// A `-T` script whose only commands are symbol assignments and an `INSERT`
 /// augments GNU ld's default layout, as any INSERT script does (ld's
-/// `lang_add_insert` restores the default script): the assignments are
-/// spliced in after the named section and every section keeps its default
-/// address. bald dropped the INSERT when the script had no `SECTIONS`
-/// command and laid the image out as a SECTIONS-less `-T` script, at address
-/// 0 in one RWE segment, so the x86-64 executable cannot even be loaded.
+/// `lang_add_insert` restores the default script): the assignments are spliced
+/// in after the named section and every section keeps its default address.
 #[test]
 fn insert_without_sections_keeps_the_default_layout() {
     if !elf_x86_64_host() {
@@ -71,17 +66,13 @@ fn insert_without_sections_keeps_the_default_layout() {
 }
 
 /// GNU ld evaluates the commands an INSERT splices into its default script
-/// where they land: `INSERT BEFORE .init_array` puts them after the
-/// script's `DATA_SEGMENT_ALIGN`, so a leading assignment (`. = ALIGN(16);`,
-/// `mark = .;`) and the writable section after it start in the data segment,
-/// whether or not the link has an `.init_array`. When the inserted commands
-/// began with an assignment, bald evaluated `.` at the end of the last
-/// section before the anchor (here `.text`), placing the writable section on
-/// the code page: the code segment became RWE (silently W^X-violating) and
-/// `mark` held a code address. An address expression on the inserted
+/// where they land: `INSERT BEFORE .init_array` puts them after the script's
+/// `DATA_SEGMENT_ALIGN`, so a leading assignment (`. = ALIGN(16);`, `mark =
+/// .;`) and the writable section after it start in the data segment, whether or
+/// not the link has an `.init_array`. An address expression on the inserted
 /// description (`.mytab ALIGN(64) :`, `INSERT AFTER .data.rel.ro`) was
-/// evaluated at that same cursor, putting the writable section on the
-/// read-only data page and making `.rodata` writable.
+/// evaluated at that same cursor, putting the writable section on the read-only
+/// data page and making `.rodata` writable.
 #[test]
 fn insert_with_leading_assignment_stays_in_the_data_segment() {
     if !elf_x86_64_host() {
@@ -153,19 +144,12 @@ fn segments_of(image: &Path, section: &str) -> Vec<String> {
         .collect()
 }
 
-/// An output section with no address takes GNU ld's "next free address" of
-/// its region (the default one here), which only allocated sections
-/// advance: non-allocated sections pinned at 0 (`.stab 0`, `.comment 0`,
-/// the DWARF sections of ld's default script) leave it alone. So a loadable
-/// section appended after the debug sections of a copied default script
-/// lands right after the image's last allocated section. When an empty
-/// `.stab 0` preceded a non-empty `.comment 0`, bald placed the appended
-/// section at address 0 instead: a PT_LOAD at virtual address 0 (which
-/// `vm.mmap_min_addr` normally forbids), the spurious "PHDR segment not
-/// covered by LOAD segment" error once an executable has program headers,
-/// or (a `.dynamic` moved to the end of `ld -shared --verbose`'s script) a
-/// shared library whose first LOAD no longer maps its ELF header, which
-/// ld.so rejects with "object file has no dynamic section".
+/// An output section with no address takes GNU ld's "next free address" of its
+/// region (the default one here), which only allocated sections advance:
+/// non-allocated sections pinned at 0 (`.stab 0`, `.comment 0`, the DWARF
+/// sections of ld's default script) leave it alone. So a loadable section
+/// appended after the debug sections of a copied default script lands right
+/// after the image's last allocated section.
 #[test]
 fn section_after_pinned_nonalloc_sections_continues_the_image() {
     if !elf_x86_64_host() {

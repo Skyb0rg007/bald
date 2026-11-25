@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-11 audit findings for program-header and segment layout without
-//! custom linker scripts (`-T*` placement options, page sizes, RELRO), in
-//! the GNU and ld.lld personalities, compared with GNU ld 2.44 and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -14,7 +10,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -37,23 +32,16 @@ fn symbol(file: &Path, name: &str) -> Option<u64> {
     })
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// The classic script-less firmware link `ld -Ttext=<flash> -Tdata=<RAM>`
 /// (Cortex-M/RISC-V/AArch64 tutorials and small boot programs; also any
 /// freestanding x86-64 program) for code whose only writable state is
 /// zero-initialised (`.bss`, no `.data`): GNU ld 2.44 (x86-64, and 2.44/2.42
-/// for aarch64, riscv64, arm) evaluates the default script's `.data`
-/// statement at the `-Tdata` address even though `.data` is empty and
-/// discarded, so `.bss` follows it in RAM (`buf` = 0x20000000, `counter` =
-/// 0x20000040, `_edata` inside the image). bald's GNU personality ignores
-/// `-Tdata` (and `--section-start=.data=`, and likewise
-/// `--section-start=.rodata=` for a following `.data`) when the named section
-/// has no input: `.bss` stays right after the read-only data in the flash
-/// region (`buf` = 0x8002000) and `_edata` becomes 0. On the target every
-/// store to a global faults or is lost, and the symbol map differs.
-/// (The ld.lld personality matches LLD 23, which applies `-Tdata` only to a
-/// non-empty `.data`.)
+/// for aarch64, riscv64, arm) evaluates the default script's `.data` statement
+/// at the `-Tdata` address even though `.data` is empty and discarded, so
+/// `.bss` follows it in RAM (`buf` = 0x20000000, `counter` = 0x20000040,
+/// `_edata` inside the image). On the target every store to a global faults or
+/// is lost, and the symbol map differs. (The ld.lld personality matches LLD 23,
+/// which applies `-Tdata` only to a non-empty `.data`.)
 #[test]
 fn gnu_tdata_without_data_input_still_places_following_bss() {
     if !available("gcc") || !available("nm") {

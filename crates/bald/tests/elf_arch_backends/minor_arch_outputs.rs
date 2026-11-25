@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit findings for ELF output on the less mainstream architectures
-//! (32-bit ARM M-profile, ppc, s390x, sparc64, LoongArch, ...).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -64,19 +61,14 @@ fn disassemble(path: &Path, triple: &str, section: &str) -> Vec<String> {
         .collect()
 }
 
-/// An ARMv6-M (Cortex-M0/M0+/M1) core executes only Thumb-1 plus BL, MRS,
-/// MSR and the barriers: no MOVW/MOVT and no 32-bit Thumb-2 loads. GNU ld
-/// builds Thumb-only PLT entries just for cores with Thumb-2 and refuses
-/// ("thumb-1 mode PLT generation not currently supported") when the
-/// attributes say Thumb-1 only. bald writes its Thumb-2 sequence
-/// (`movw`/`movt`/`add`/`ldr.w pc`, `ldr.w lr` in PLT0) for both the
-/// shared library's `.plt` and a static executable's IFUNC `.iplt` of
-/// ARMv6-M objects, though its range thunks for the same objects already
-/// use the ARMv6-M `push`/`ldr`/`pop {r0, pc}` form. Every call through
-/// such an entry faults with an undefined instruction on the core the code
-/// was built for (qemu `-cpu cortex-m0` stops with SIGILL in the PLT). The
-/// link must either be refused, as GNU ld does, or use only instructions
-/// ARMv6-M has.
+/// An ARMv6-M (Cortex-M0/M0+/M1) core executes only Thumb-1 plus BL, MRS, MSR
+/// and the barriers: no MOVW/MOVT and no 32-bit Thumb-2 loads. GNU ld builds
+/// Thumb-only PLT entries just for cores with Thumb-2 and refuses ("thumb-1
+/// mode PLT generation not currently supported") when the attributes say
+/// Thumb-1 only. Every call through such an entry faults with an undefined
+/// instruction on the core the code was built for (qemu `-cpu cortex-m0` stops
+/// with SIGILL in the PLT). The link must either be refused, as GNU ld does, or
+/// use only instructions ARMv6-M has.
 #[test]
 fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
     if !tools(&["clang", "llvm-objdump"]) {
@@ -155,15 +147,11 @@ fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// A branch encodes a word displacement: its two low bits are not stored.
-/// LLD checks that the target of every PowerPC branch relocation is
-/// 4-byte aligned (`improper alignment for relocation R_PPC64_REL14`), as
-/// bald itself does for `R_PPC64_REL24` and for 32-bit PowerPC's
-/// `R_PPC_REL14`. For the 64-bit conditional forms (`R_PPC64_REL14`,
-/// `_BRTAKEN`, `_BRNTAKEN`) bald instead clears the low bits of the target
-/// (`local_branch` masks with `& !3`) and links, so `beq` to an address
-/// two bytes into a word silently branches to the start of that word.
-/// Under the ld.lld personality the link must fail as LLD's does.
+/// A branch encodes a word displacement: its two low bits are not stored. LLD
+/// checks that the target of every PowerPC branch relocation is 4-byte aligned
+/// (`improper alignment for relocation R_PPC64_REL14`), as bald itself does for
+/// `R_PPC64_REL24` and for 32-bit PowerPC's `R_PPC_REL14`. Under the ld.lld
+/// personality the link must fail as LLD's does.
 #[test]
 fn ppc64_conditional_branch_to_misaligned_target_is_refused() {
     if !tools(&["clang"]) {

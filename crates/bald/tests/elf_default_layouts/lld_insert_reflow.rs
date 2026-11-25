@@ -1,17 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (round 16, strict criteria) of ld.lld-mode `INSERT` and
-//! `OVERWRITE_SECTIONS` reflow (LLDINSERT): random fragments of code,
-//! read-only and writable tables, NOBITS buffers, TLS and data commands
-//! with header `ALIGN`/`SUBALIGN`, inner `ALIGN`, `. += N`,
-//! `ALIGN(CONSTANT(MAXPAGESIZE))`, address expressions, `AT()`, symbol
-//! assignments in and between sections, several fragments on the same or
-//! adjacent anchors, and `OVERWRITE_SECTIONS` replacements of the built-in
-//! sections, combined with `-z separate-code` / `noseparate-code` /
-//! `separate-loadable-segments`, `--no-rosegment`, `--image-base`, `-T*`,
-//! `--section-start` and `-z max-page-size`, linked by LLD 23.1.1 and by
-//! bald as `ld.lld` and run on eight targets. Every test below runs the
-//! program it links.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -74,9 +61,7 @@ fn exit_code(exe: &Path) -> Option<i32> {
     Command::new(exe).output().unwrap().status.code()
 }
 
-/// Severity: wrong-output (category A: wrong run-time value).
-///
-/// Reference rule: LLD defines `etext`/`_etext` as the end of the last
+/// LLD defines `etext`/`_etext` as the end of the last
 /// section of the last read-only (non-writable) PT_LOAD
 /// (`Writer::setReservedSymbolSections`: "_etext is the first location after
 /// the last read-only loadable segment"), and a symbol has one value: the
@@ -87,25 +72,6 @@ fn exit_code(exe: &Path) -> Option<i32> {
 /// holds and `dcw == etext`; the program below exits 3 (`-static`), and
 /// with `-pie` (where the stored word is the unrelocated link-time value)
 /// bit 0 alone, 1.
-///
-/// Repro: bald as `ld.lld` gives the symbol `etext` the end of the first
-/// run of code sections (`.text`), so code placed by `INSERT` lies above
-/// `etext` (`-static` and `-pie` exit 0, bit 0 clear), while the script's
-/// own evaluation of `etext` (the data command) uses the highest executable
-/// section, so in the same image `QUAD(etext)` and the symbol disagree (bit
-/// 1 clear). Seen first in random C programs as `QUAD(_etext - S1)` not
-/// equal to `_etext - S1` read at run time (x86-64 static, PIE, shared
-/// library), and in ~100 programs comparing `_etext` with inserted
-/// sections' bounds (x86-64, AArch64, RISC-V; `INSERT AFTER .rodata`, `AFTER
-/// .data`, `BEFORE .bss`, ...; glibc C programs report `(char *)ins_fn <
-/// etext` as 0 where LLD reports 1).
-///
-/// Offender: `crates/bald-layout-assign-symbols/src/prep.rs` `exec_end`
-/// ("the last of the first run of code sections", used for ld.lld mode too)
-/// and `crates/bald-layout-script-bounds/src/lib.rs` `Bound::ExecEnd` (the
-/// highest-ending executable section): neither is LLD's last read-only
-/// PT_LOAD end, and they disagree with each other once `INSERT` places code
-/// after a writable segment.
 #[test]
 fn a34_lldinsert_01_etext_ends_last_readonly_load_after_insert() {
     if !have(&["as"]) {
@@ -171,9 +137,7 @@ fn pt_tls(image: &Path) -> (u64, u64) {
     (hex(&fields[2]), hex(&fields[fields.len() - 1]))
 }
 
-/// Severity: crash (category A: the program segfaults during start-up).
-///
-/// Reference rule: LLD aligns the start of PT_TLS to its `p_align` (the
+/// LLD aligns the start of PT_TLS to its `p_align` (the
 /// largest TLS input alignment) whatever the script, and static glibc's
 /// `__libc_setup_tls` relies on it: it places the TLS image in a
 /// `p_align`-aligned block without a first-byte offset. `gcc -O1
@@ -182,22 +146,6 @@ fn pt_tls(image: &Path) -> (u64, u64) {
 /// .init_array.*))) KEEP(*(.init_array)) } }` (no `ALIGN` anywhere) and the
 /// program below (a 32-aligned `.tdata`, a 64-aligned `.tbss`): LLD 23.1.1
 /// starts PT_TLS at 0xaef80 (`p_align` 0x40) and the program prints `5 6 3`.
-///
-/// Repro: the same with bald as `ld.lld`: PT_TLS starts at 0xaf0a0, only
-/// 32-aligned (`.tdata`'s own alignment), so bald's TP offsets disagree
-/// with glibc's TLS block and the program segfaults. Also with
-/// `OVERWRITE_SECTIONS { .data : { *(.data .data.*) } }`, `.fini_array`,
-/// `.data.rel.ro`; `-z separate-code`, `-z separate-loadable-segments`, the
-/// default, an `INSERT` fragment instead of `OVERWRITE_SECTIONS`, and the
-/// same program without a script are all aligned. The A34-SCRIPTRUN-02
-/// symptom (PT_TLS at `.tdata`'s own alignment in static links), whose
-/// repair covers the scriptless and `INSERT` layouts with `-z
-/// noseparate-code` but not the `OVERWRITE_SECTIONS` one.
-///
-/// Offender: ld.lld-mode `OVERWRITE_SECTIONS` layout
-/// (`crates/bald-layout-script-orphans/src/overwrite.rs` and the address
-/// assignment after it) with `-z noseparate-code`: the first TLS section is
-/// not aligned to the PT_TLS alignment.
 #[test]
 fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
     if !have(&["gcc", "readelf"]) || !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
@@ -233,9 +181,7 @@ fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
     }
 }
 
-/// Severity: valid link refused (category D).
-///
-/// Reference rule: LLD applies `INSERT` commands one after another in
+/// LLD applies `INSERT` commands one after another in
 /// script order (`LinkerScript::processInsertCommands`): each moves its
 /// descriptions next to wherever the anchor stands at that point, so two
 /// fragments may name each other's sections. LLD 23.1.1 links
@@ -243,15 +189,6 @@ fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
 /// { *(.bss) } } INSERT AFTER .data;` (also `.data` AFTER `.bss` with `.bss`
 /// BEFORE `.data`, or `.a` AFTER `.data` with `.data` AFTER `.a`) and the
 /// program below exits 42 (`-static`, `-pie`).
-///
-/// Repro: bald as `ld.lld` refuses every such pair: "error[malformed-input]:
-/// cyclic INSERT section anchors" (x86-64, RISC-V, i386, s390x; static, PIE,
-/// shared). Seen first as random fragments moving `.tdata` before `.tbss`
-/// and `.tbss` before `.tdata`.
-///
-/// Offender: `crates/bald-layout-insert-contract/src/lib.rs` `group_order`,
-/// whose anchor-cycle check also runs in the ld.lld personality, where the
-/// order it computes is not used (document order is).
 #[test]
 fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
     if !have(&["as"]) {
@@ -293,26 +230,13 @@ fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
     assert!(failures.is_empty(), "LLD 23 links and runs each: {failures:#?}");
 }
 
-/// Severity: wrong-output (category A: wrong run-time value).
-///
-/// Reference rule: a script expression reads a linker-defined name at the
+/// A script expression reads a linker-defined name at the
 /// value the finished image gives it. On RISC-V LLD's `__bss_start` is the
 /// start of `.sbss`, which precedes `.bss`; LLD 23.1.1 links the program
 /// below (`-static`, `SECTIONS { .dc : { dcw = .; QUAD(__bss_start) } }
 /// INSERT AFTER .data;`, `--defsym=bs=__bss_start`) with `dcw[0]`, `bs` and
 /// `__bss_start` all 0x12010 (`.sbss`) and the program exits 3 under
 /// qemu-riscv64.
-///
-/// Repro: bald as `ld.lld` gives the symbol `__bss_start` the start of
-/// `.sbss` too, but in the `INSERT` link both the data command and the
-/// `--defsym` read it as the start of `.bss` (4 bytes later): the program
-/// exits 0. Seen first in random glibc C programs comparing `QUAD(__bss_start
-/// - S)` with `__bss_start - S` read at run time (RISC-V 64, static and
-/// PIE). Without the `INSERT` script the `--defsym` alias is right.
-///
-/// Offender: `crates/bald-layout-script-bounds/src/lib.rs` `Bound::BssStart`
-/// (the output section named `.bss`), which the `INSERT` replay uses for
-/// script expressions, while the final symbol follows LLD's `.sbss` start.
 #[test]
 fn a34_lldinsert_04_riscv_insert_expression_reads_bss_start_as_symbol() {
     if !have(&["llvm-mc", "qemu-riscv64-static"]) {

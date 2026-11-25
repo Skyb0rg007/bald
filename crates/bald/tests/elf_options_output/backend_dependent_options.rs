@@ -1,18 +1,5 @@
 #![cfg(target_os = "linux")]
-//! Audit 34 (round 15), BACKENDOPTS: GNU options and defaults whose effect
-//! depends on the back end, compared per target with GNU ld 2.44 (Debian
-//! cross binutils, checked against the binutils-2.44 `bfd/elf*-<arch>.c`
-//! sources) by running the programs under qemu-user with glibc 2.39 cross
-//! sysroots.
-//!
-//! The tests are freestanding (`_start`, raw exit system calls) and need
-//! only `llvm-mc`, `readelf` and, for the run-time half, `qemu-<arch>-static`
-//! plus a glibc sysroot for the dynamic loader: `/usr/<triplet>` or the
-//! directory named by `BALD_A34_SYSROOT_<ARCH>` (e.g.
-//! `BALD_A34_SYSROOT_ARM=/path/to/usr/arm-linux-gnueabihf`). Each test also
-//! checks the loader-visible records that decide the run-time value, so it
-//! fails without a sysroot; with one it also runs the program and checks the
-//! exit status.
+//! The run-time checks need a glibc sysroot: `/usr/<triplet>` or `BALD_A34_SYSROOT_<ARCH>`.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -51,7 +38,6 @@ impl Case {
         obj
     }
 
-    /// bald as GNU ld.
     fn link(&self, args: &[&str]) {
         let out =
             Command::new(self.path("ld")).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap();
@@ -234,11 +220,7 @@ pf:\t.long wf
     },
 ];
 
-/// Severity: wrong-output (run time: a data word naming an undefined weak
-/// function is bound by a later-loaded definition although the program's
-/// code sees the function as absent). Category A.
-///
-/// Reference rule: in a position-dependent executable GNU ld 2.44 resolves
+/// In a position-dependent executable GNU ld 2.44 resolves
 /// a data word naming an undefined weak symbol to 0 at link time on ARM,
 /// s390x and SPARC64 even when the symbol is dynamic because it is also
 /// called through the PLT: `allocate_dynrelocs` (`elf32-arm.c`,
@@ -250,23 +232,6 @@ pf:\t.long wf
 /// it is 0 and stays 0 when a library loaded later (`LD_PRELOAD`) defines
 /// it. GNU's programs exit 1 with and without the preload (qemu-user,
 /// glibc 2.39).
-///
-/// Repro: `_start` holds a (skipped) `bl wf` / `brasl wf@PLT` / `call wf`
-/// / `bl wf@plt` and a `.data` word `pf: .word wf`; `ld a.o libo.so`
-/// (no `-pie`), run with `LD_PRELOAD=libp.so` (defines `wf`). bald keeps
-/// the PLT import and writes a symbolic `R_ARM_ABS32` / `R_390_64` /
-/// `R_SPARC_64` / `R_PPC_ADDR32` record for `pf`, so the loader stores the
-/// preloaded `wf` in `pf` while the code's own `wf` stays 0: exit 5. The
-/// A34-ARCHDYN-09 / A34-FIXREGRESS-05 repair settles data-only weak words;
-/// a weak symbol that also has a PLT call (or, on ppc32, any undefined weak
-/// at all) still gets the symbolic word. x86, AArch64, RISC-V, LoongArch,
-/// m68k and SH-4 agree with GNU.
-///
-/// Offender: `crates/bald-layout-dyn-inputs/src/weak.rs` `direct_zero`
-/// (keeps the whole import when `plt_call()`/`got()` is set, instead of
-/// settling only the data words) and its gate in
-/// `crates/bald-layout-dyn-inputs/src/inputs.rs` `collect` (`Ppc32`
-/// excluded).
 #[test]
 fn a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero() {
     if !have("llvm-mc") || !have("readelf") {
@@ -314,11 +279,7 @@ fn a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Severity: wrong-output (run time: an undefined weak object that a
-/// later-loaded library defines stays null under `-z
-/// dynamic-undefined-weak`). Category A.
-///
-/// Reference rule: `-z dynamic-undefined-weak` exists in GNU ld's x86 and
+/// `-z dynamic-undefined-weak` exists in GNU ld's x86 and
 /// PowerPC emulations. For ppc32 executables (`elf32-ppc.c`
 /// `allocate_dynrelocs`, non-PIC branch: `info->dynamic_undefined_weak >
 /// 0` keeps the dynamic relocations of an undefined weak even in
@@ -327,17 +288,6 @@ fn a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero() {
 /// / `R_PPC_ADDR16_LO wd`, `DT_TEXTREL`), so a definition loaded later
 /// binds it: GNU's program exits 7 with `LD_PRELOAD` of a library that
 /// defines `wd = 7` (qemu-ppc, glibc 2.39), and 1 without the option.
-///
-/// Repro: `ld -z dynamic-undefined-weak a.o libo.so` (no `-pie`) with the
-/// program below. bald writes no record against `wd` (it settles the code
-/// reference to 0), so the preloaded `wd` is never seen: exit 1. x86
-/// (i386, x86-64) and ppc64 executables agree with GNU.
-///
-/// Offender: GNU-mode ppc32 undefined-weak import decision —
-/// `crates/bald-layout-dyn-inputs/src/inputs.rs` `collect` (the
-/// `dynamic_undefined_weak == Some(true)` import of directly referenced
-/// weak symbols is x86-only) with the ppc32 scan of `R_PPC_ADDR16_*`
-/// against an undefined weak (`crates/bald-reloc-scan-ppc32`).
 #[test]
 fn a34_backendopts_02_ppc32_dynamic_undefined_weak_binds_absolute_code_references() {
     if !have("llvm-mc") || !have("readelf") {
@@ -424,9 +374,7 @@ const SH4_MRELAX_OBJECT: [&str; 20] = [
     "0000000000000000d40100004a00000000000000000000000100000000000000",
 ];
 
-/// Severity: rejection (valid link refused). Category D.
-///
-/// Reference rule: GNU ld 2.44 for SH (`elf32-sh.c`) links objects
+/// GNU ld 2.44 for SH (`elf32-sh.c`) links objects
 /// assembled for relaxation (`gcc -mrelax`, `as --relax`): without
 /// `--relax` it ignores the marker relocations `R_SH_CODE`, `R_SH_DATA`,
 /// `R_SH_LABEL`, `R_SH_ALIGN`, `R_SH_USES`, `R_SH_COUNT` and resolves the
@@ -435,15 +383,6 @@ const SH4_MRELAX_OBJECT: [&str; 20] = [
 /// shortens `jsr` sequences. Both `sh4-linux-gnu-ld a.o` and
 /// `sh4-linux-gnu-ld --relax a.o` give a program that exits 5 under
 /// qemu-sh4.
-///
-/// Repro: the object above, `ld a.o -o a.out`. bald refuses it: "a.o:
-/// R_SH_CODE is not supported on sh4" (the same for any `-mrelax` C
-/// object, executable or `-shared`, with or without `--relax`).
-///
-/// Offender: `crates/bald-reloc-scan-sh4/src/lib.rs` `scan` (falls through
-/// to "is not supported on sh4" for the marker and short PC-relative
-/// types) and `crates/bald-output-apply-sh4` (no `R_SH_DIR8WPL` /
-/// `R_SH_IND12W` application).
 #[test]
 fn a34_backendopts_03_sh4_mrelax_objects_link_and_run() {
     let case = Case::new();

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-5 audit of bald's GNU-ld personality on ELF (x86-64), driven the way
-//! gcc drives it (`gcc -B<dir with an ld symlink>`) with linker scripts that
-//! real builds use: GNU ld 2.44's own default script and the script
-//! `ld --verbose` prints. Expected behaviour is GNU ld 2.44's.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -21,7 +16,6 @@ fn x86_64_tools() -> bool {
     ok
 }
 
-/// A directory holding bald as `ld`, for `gcc -B`.
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
     if !dir.exists() {
@@ -100,26 +94,14 @@ fn verbose_script(t: &TestDir, args: &[&str]) -> String {
     script
 }
 
-/// Severity: wrong-output. Input: real-project:`ld --verbose | sed` script
-/// generation (glibc's historical `ld.so.lds` rule, custom-layout projects
-/// that start from the default script), compiler-generated objects.
-///
 /// GNU ld's `--verbose` prints the default script it links with, and a link
 /// that passes that script back with `-T` gets the default layout: its notes
 /// stay in separately named output sections (`.note.gnu.property`,
-/// `.note.gnu.build-id`, `.note.ABI-tag`), so each 8-byte-aligned
-/// property note and 4-byte-aligned note gets a PT_NOTE of matching
-/// alignment, and `.note.gnu.property` gets PT_GNU_PROPERTY. bald prints
-/// "Bald's default section collection, expressed as an editable GNU script"
-/// (docs: programs linked with that script run), but its script has
-/// `.note : { *(.note.*) }`, which under GNU script semantics, applied by
-/// bald itself, folds every note into one 8-aligned `.note` section: the
-/// build-id note that follows the property note is unreadable (`readelf -n`:
-/// "note with invalid namesz and/or descsz", no Build ID shown), and the
-/// image loses PT_GNU_PROPERTY, so the CET (IBT/SHSTK) marking the default
-/// link carries is gone. The same script also merges `.plt.*` into `.plt`,
-/// which GNU ld 2.44 itself refuses (".eh_frame_hdr refers to overlapping
-/// FDEs").
+/// `.note.gnu.build-id`, `.note.ABI-tag`), so each 8-byte-aligned property note
+/// and 4-byte-aligned note gets a PT_NOTE of matching alignment, and
+/// `.note.gnu.property` gets PT_GNU_PROPERTY. The same script also merges
+/// `.plt.*` into `.plt`, which GNU ld 2.44 itself refuses (".eh_frame_hdr
+/// refers to overlapping FDEs").
 #[test]
 fn gnu_verbose_script_keeps_the_default_note_layout() {
     if !x86_64_tools() {
@@ -189,10 +171,6 @@ const RELRO_SCRIPT: &str = r#"SECTIONS
 }
 "#;
 
-/// Severity: wrong-output. Input: compiler-generated (non-PIE C program
-/// reading a library's `const` table; the same happens to C++ `typeinfo`
-/// copied for a non-PIE `catch`) with a GNU default-script `-T` script.
-///
 /// GNU ld 2.44 gives a copy relocation of a read-only library object space
 /// in its `.data.rel.ro` (dynrelro) input section, which a script's
 /// `.data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }` statement places, so

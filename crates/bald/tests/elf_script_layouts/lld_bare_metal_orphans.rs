@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-27 audit findings for bare-metal and embedded linker scripts in the
-//! ld.lld personality, compared with LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -66,21 +63,14 @@ fn elf32_section(file: &Path, name: &str) -> Option<(u32, u32)> {
     })
 }
 
-/// Severity: runtime. Input: real-script:Cortex-M MCU-SDK style
-/// `MEMORY`/`SECTIONS` script with an optional `.ramfunc` section
-/// (STM32/NXP/Nordic-style projects), compiler-generated C.
-///
 /// LLD 23 removes an output description that matched no input and assigns
-/// nothing (`.ramfunc : { *(.ramfunc*) } > RAM AT> FLASH` in a program with
-/// no RAM functions) before it places orphans, so a read-only orphan such as
-/// a firmware-version record (`.fw_version`) follows `.rodata` and continues
-/// its region: it lands in FLASH, after the lookup tables. bald, run as
-/// `ld.lld`, also drops the empty `.ramfunc` and puts the orphan after
-/// `.rodata` in the script order, but gives it the dropped description's
-/// region: `.fw_version` gets RAM addresses (VMA = LMA = 0x20000000), ahead of
-/// `.data`. The constant is then not in the flash image at all (and an
-/// `objcopy -O binary` image would span both memories): on a device it reads
-/// whatever is in RAM at reset. GNU mode places it in FLASH, as GNU ld does.
+/// nothing (`.ramfunc : { *(.ramfunc*) } > RAM AT> FLASH` in a program with no
+/// RAM functions) before it places orphans, so a read-only orphan such as a
+/// firmware-version record (`.fw_version`) follows `.rodata` and continues its
+/// region: it lands in FLASH, after the lookup tables. The constant is then not
+/// in the flash image at all (and an `objcopy -O binary` image would span both
+/// memories): on a device it reads whatever is in RAM at reset. GNU mode places
+/// it in FLASH, as GNU ld does.
 #[test]
 fn lld_orphan_after_rodata_does_not_take_a_dropped_empty_sections_region() {
     let t = TestDir::new();

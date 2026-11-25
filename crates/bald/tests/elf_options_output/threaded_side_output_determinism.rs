@@ -1,8 +1,4 @@
-//! Round-12 audit of output determinism: side outputs that record the link's
-//! inputs must not depend on how worker threads happened to schedule the
-//! reads (reproducible builds compare them byte for byte).
 #![cfg(target_os = "linux")]
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has};
@@ -32,8 +28,6 @@ fn run(command: &mut Command) {
     );
 }
 
-/// bald run under `name` (a symlink in the test directory), with a fixed
-/// four-worker pool so the inputs are read in parallel.
 fn bald_as(t: &P, name: &str) -> Command {
     let link = t.path(name);
     if !link.exists() {
@@ -130,21 +124,13 @@ fn assert_stable(what: &str, expected: &[String], results: &[(Vec<String>, Vec<u
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Rule: lld-link writes `/reproduce:` tarballs with the inputs in the order
-/// its driver reads them, which is command-line order on every run, and GNU
-/// ld 2.44 (`x86_64-w64-mingw32-ld --dependency-file`) lists prerequisites
-/// in input order: both side outputs are reproducible. bald's PE loader reads
-/// the inputs on the worker pool (`bald-pe-driver-load`), and the dependency
-/// ledger (`bald-input-cache-notes` `Ledger::snapshot`) keeps non-ELF formats
-/// in "serial open order", which for PE is the threads' completion order.
-/// Two identical links of 25 objects therefore write differently ordered
-/// tarballs and depfiles (seen with any default-width pool, e.g. a
-/// 40-object lld-link /debug link of a generated C project). Consequence:
-/// the reproduction tarball and the build system's depfile change from run
-/// to run, defeating byte-for-byte comparison of build artifacts (Debian
-/// reproducible-builds, Bazel/Nix output hashing).
+/// Lld-link writes `/reproduce:` tarballs with the inputs in the order its
+/// driver reads them, which is command-line order on every run, and GNU ld 2.44
+/// (`x86_64-w64-mingw32-ld --dependency-file`) lists prerequisites in input
+/// order: both side outputs are reproducible. Two identical links of 25 objects
+/// therefore write differently ordered tarballs and depfiles (seen with any
+/// default-width pool, e.g. a 40-object lld-link /debug link of a generated C
+/// project).
 #[test]
 fn pe_inputs_are_recorded_in_command_line_order() {
     if !tools(&[]) {
@@ -197,17 +183,9 @@ fn pe_inputs_are_recorded_in_command_line_order() {
     assert_stable("GNU-style PE --dependency-file", &names, &results);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Rule: ld64.lld 23 stores `--reproduce` inputs in the order its driver
-/// loads them (command-line order) on every run. bald's Mach-O loader
-/// (`bald-macho-driver-load`, a `par_iter` over the input paths) opens them
-/// on the worker pool, and the dependency ledger keeps non-ELF formats in
-/// open order, so the tarball's members come out in the threads' completion
-/// order and two identical links of 25 objects write different tarballs.
-/// This is a separate loader from the PE one (ELF's loader numbers its
-/// inputs and stays ordered). Consequence: the reproduction archive of an
-/// Xcode-style multi-object link is not reproducible.
+/// Ld64.lld 23 stores `--reproduce` inputs in the order its driver loads them
+/// (command-line order) on every run. This is a separate loader from the PE one
+/// (ELF's loader numbers its inputs and stays ordered).
 #[test]
 fn macho_reproduce_tarball_keeps_command_line_order() {
     if !tools(&[]) {

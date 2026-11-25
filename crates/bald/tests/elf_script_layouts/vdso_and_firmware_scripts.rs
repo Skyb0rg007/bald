@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Linker scripts modelled on real projects (Linux arm64 vDSO and kernel,
-//! STM32/Mbed firmware link maps) where bald's GNU or ld.lld personality
-//! diverges from GNU ld 2.44 or LLD 23 (round 6).
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
@@ -86,20 +83,12 @@ VERSION
 }
 "#;
 
-/// Severity: wrong-output. Input: real-script:Linux arm64 vDSO `vdso.lds.S`
-/// (`LLVM=1` build of a BTI kernel), compiler-generated object.
-///
 /// LLD 23 synthesizes the merged `.note.gnu.property` after its
-/// `.note.gnu.build-id`, so when a script gathers both with
-/// `.note : { *(.note.*) }` the 4-aligned, 36-byte build-id note comes
-/// first and the 8-aligned property note after it, padded to 8: every note
-/// of the 8-aligned PT_NOTE parses. bald run as `ld.lld` puts the property
-/// note (where the object's input stood) first and the build-id after it at
-/// offset 0x20, so the section ends 4 bytes short of the build-id note's
-/// 8-aligned size: `readelf -n` reports "ELF note overflows container" and
-/// shows no Build ID, so perf, gdb and the kernel's own vDSO build-id lookup
-/// cannot identify the vDSO. (GNU ld puts the build-id last too, and bald's
-/// GNU personality matches it.)
+/// `.note.gnu.build-id`, so when a script gathers both with `.note : {
+/// *(.note.*) }` the 4-aligned, 36-byte build-id note comes first and the
+/// 8-aligned property note after it, padded to 8: every note of the 8-aligned
+/// PT_NOTE parses. (GNU ld puts the build-id last too, and bald's GNU
+/// personality matches it.)
 #[test]
 fn lld_script_gathered_notes_keep_the_build_id_first() {
     if !available("clang") || !available("llvm-readelf") {
@@ -195,18 +184,14 @@ const ARM64_HEAD: &str = "\t.section \".head.text\",\"ax\"\n\tb primary_entry\n\
      \t.text\n\t.globl primary_entry\nprimary_entry:\n\tadrp x0, ptrs\n\tret\n\
      \t.data\n\t.globl ptrs\nptrs:\t.byte 1\n\t.quad primary_entry\n\t.quad _text\n";
 
-/// Severity: wrong-output. Input: real-script:Linux arm64 `vmlinux.lds.S`
-/// (`CONFIG_RELOCATABLE`, linked `-shared -Bsymbolic`), realistic-asm.
-///
-/// When a script discards `.dynsym` (the arm64 kernel, and U-Boot's
-/// `/DISCARD/ : { *(.dynsym) }`), GNU ld 2.44 and LLD 23 keep `.rela.dyn`
-/// with `sh_link` 0: there is no dynamic symbol table and its RELATIVE
-/// entries name no symbol. bald, in both personalities, points `sh_link` at
-/// the static `.symtab` instead. `llvm-objcopy`/`llvm-strip` refuse such a
-/// file ("Link field value N in section .rela.dyn is not a symbol table"),
-/// so `make LLVM=1`'s `llvm-objcopy -O binary vmlinux Image` step (and
-/// U-Boot's `u-boot.bin`) fails. (A `.dynsym` placed under another name
-/// was fixed by F2171; discarding it is the remaining case.)
+/// When a script discards `.dynsym` (the arm64 kernel, and U-Boot's `/DISCARD/
+/// : { *(.dynsym) }`), GNU ld 2.44 and LLD 23 keep `.rela.dyn` with `sh_link`
+/// 0: there is no dynamic symbol table and its RELATIVE entries name no symbol.
+/// `llvm-objcopy`/`llvm-strip` refuse such a file ("Link field value N in
+/// section .rela.dyn is not a symbol table"), so `make LLVM=1`'s `llvm-objcopy
+/// -O binary vmlinux Image` step (and U-Boot's `u-boot.bin`) fails. (A
+/// `.dynsym` placed under another name was fixed by F2171; discarding it is the
+/// remaining case.)
 #[test]
 fn discarded_dynsym_leaves_rela_dyn_unlinked() {
     if !available("clang") || !available("llvm-readelf") || !available("llvm-objcopy") {
@@ -263,19 +248,10 @@ const FIRMWARE_C: &str = "extern unsigned _estack;\nint counter = 3;\nint zeroed
      void Reset_Handler(void) { zeroed[1] = counter + banner[0]; for (;;) {} }\n\
      __attribute__((section(\".isr_vector\"), used)) static void *const vectors[] = { &_estack, Reset_Handler };\n";
 
-/// Severity: wrong-output. Input: real-script:STM32CubeIDE `STM32F407VGTX_FLASH.ld`
-/// (trimmed), compiler-generated objects; map consumers: Mbed OS
-/// `tools/memap.py`, ESP-IDF `idf_size.py`, STM32CubeIDE's Build Analyzer.
-///
 /// GNU ld's `-Map` opens with "Memory Configuration" (one row per `MEMORY`
-/// region) and "Linker script and memory map" (output sections, then each
-/// input section as ` .text.f  0xADDR  0xSIZE file.o`), which firmware size
-/// tools parse (Mbed memap.py, ESP-IDF idf_size.py, CubeIDE Build Analyzer).
-/// bald as `ld` writes a format of its own (an archive-member table, then a
-/// `SECTION VMA SIZE` table and a symbol list) without those headings, so
-/// memap.py stops at the missing "Linker script and memory map" line and
-/// reports no sizes. (The ld.lld-format map is covered by
-/// audit6_lld::lld_map_file_uses_lld_format.)
+/// region) and "Linker script and memory map" (output sections, then each input
+/// section as ` .text.f  0xADDR  0xSIZE file.o`), which firmware size tools
+/// parse (Mbed memap.py, ESP-IDF idf_size.py, CubeIDE Build Analyzer).
 #[test]
 fn gnu_link_map_uses_gnu_format() {
     if !available("clang") {
@@ -384,19 +360,14 @@ fn riscv_attributes(image: &Path) -> ((u64, u64), (u64, u64)) {
     ((hex(header[1]), hex(header[4])), (hex(fields[3]), hex(fields[4])))
 }
 
-/// Severity: wrong-output. Input: real-script:picolibc `picolibc.ld`
-/// (RISC-V, `PHDRS` command), realistic-asm.
-///
-/// With a `PHDRS` command GNU ld 2.44 and LLD 23 still add
-/// PT_RISCV_ATTRIBUTES (F776's rule), and it describes the
-/// `.riscv.attributes` section: `p_offset`/`p_filesz` are that section's
-/// file offset and size. F776's repair made bald add the header in both
-/// personalities, but with `p_offset` 0: the segment covers the ELF header
-/// (`7f 45 4c 46 ...`) instead of the attributes (`'A'`, then the
-/// `riscv` vendor block), so a reader of the program header, the psABI's
-/// way to find the attributes once sections are stripped, reads garbage,
-/// and `readelf -l` maps no section to it; `strip`/`objcopy` carry the bad
-/// header along. Without `PHDRS` bald writes the right offset.
+/// With a `PHDRS` command GNU ld 2.44 and LLD 23 still add PT_RISCV_ATTRIBUTES
+/// (F776's rule), and it describes the `.riscv.attributes` section:
+/// `p_offset`/`p_filesz` are that section's file offset and size. The segment
+/// covers the ELF header (`7f 45 4c 46 ...`) instead of the attributes (`'A'`,
+/// then the `riscv` vendor block), so a reader of the program header, the
+/// psABI's way to find the attributes once sections are stripped, reads
+/// garbage, and `readelf -l` maps no section to it; `strip`/`objcopy` carry the
+/// bad header along.
 #[test]
 fn phdrs_riscv_attributes_header_covers_the_attributes_section() {
     if !available("clang") || !available("llvm-readelf") {

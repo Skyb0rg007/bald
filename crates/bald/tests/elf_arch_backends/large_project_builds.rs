@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 audit findings from large realistic C/C++/Go builds (a C++ project
-//! matrix over exe/pie/shared/static, LTO, --gc-sections and --icf on x86-64,
-//! AArch64, RISC-V, ARM, ppc64le and s390x; the Go cgo test suites; mimalloc;
-//! a mypyc extension; a Ruby C extension), reduced to small reproducers and
-//! compared with GNU ld and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +21,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -55,8 +48,6 @@ fn readelf(args: &[&str], file: &Path) -> String {
     String::from_utf8_lossy(&run_ok(Command::new("readelf").args(args).arg(file), "readelf").stdout).into_owned()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// ARM EHABI unwind tables name their compact personality routine only through
 /// an `R_ARM_NONE` relocation from `.ARM.exidx` against
 /// `__aeabi_unwind_cpp_pr0` (every `clang`/`gcc -funwind-tables` object has
@@ -151,18 +142,7 @@ notoc_func:
 	.section .note.GNU-stack,\"\",@progbits
 ";
 
-/// Severity: rejection. Input: real-project:go (cmd/cgo/internal/test,
-/// `stubtest_linux_ppc64le.S`, built by `GOARCH=ppc64le go test
-/// -ldflags=-linkmode=external`).
-///
-/// GNU ld (2.40+; 2.42 here) links `R_PPC64_REL24_P9NOTOC` like
-/// `R_PPC64_REL24_NOTOC`, with call stubs that use no Power10 instructions:
-/// a NOTOC call to a TOC function enters its global entry with r12 set, and
-/// a NOTOC call to an import goes through a Power9-compatible PLT stub. bald's
-/// GNU personality refuses the object ("ppc64 relocation type 124 against
-/// `toc_func` is not supported"), so the Go cgo test binary for ppc64le
-/// cannot be linked at all. (LLD 23 also refuses type 124, so only the GNU
-/// personality is affected.)
+/// (LLD 23 also refuses type 124, so only the GNU personality is affected.)
 #[test]
 fn ppc64le_rel24_p9notoc_calls_link_and_run() {
     let Some(mut cross) = Cross::glibc(

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 sweep of the round-9 repairs (GNU `-n` compact segments, orphan
-//! diagnostics for linker-made sections, wasm `--emit-relocs` ABI symbols and
-//! GNU `--help` probes): the same rules on other arches, output kinds and
-//! neighbouring options, compared with GNU ld and the pinned LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
@@ -13,7 +8,6 @@ use std::process::{Command, Output};
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
-/// Run bald's GNU personality (an `ld` symlink in `t`) with `args`.
 fn bald(t: &TestDir, args: &[&str]) -> Output {
     let linker = t.path("ld");
     if !linker.exists() {
@@ -42,19 +36,12 @@ fn loads(image: &Path) -> Vec<(u64, u64, String)> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a freestanding x86
-/// boot stub whose only writable data is its `.bss` stack, linked
-/// `-n -Ttext=0x100000` as multiboot/bootloader images are).
-/// Under `-n` GNU ld moves `.bss` to the next page, but the gap before a
-/// NOBITS section is not file contents: the single LOAD's `p_filesz` ends
-/// at the last PROGBITS byte (0x50 here) and `p_memsz` covers the stack.
-/// The round-9 repair stopped bald padding an image with no writable data,
-/// but with a writable `.bss` bald still writes the page gap into the file:
-/// `p_filesz` 0x1050 (a page of zeros; 64 KiB on AArch64/ARM/ppc64, also
-/// seen on i386, riscv64 and s390x) and a 4 KiB larger image. Loaders that
-/// copy `p_filesz` bytes (GRUB, QEMU `-kernel`, OpenOCD `load_image`) write
-/// that padding out. Likely crate: bald-layout-builtin-step (`place`'s
-/// NMagic data transition) / the segment file-size computation.
+/// Under `-n` GNU ld moves `.bss` to the next page, but the gap before a NOBITS
+/// section is not file contents: the single LOAD's `p_filesz` ends at the last
+/// PROGBITS byte (0x50 here) and `p_memsz` covers the stack. `p_filesz` 0x1050
+/// (a page of zeros; 64 KiB on AArch64/ARM/ppc64, also seen on i386, riscv64
+/// and s390x) and a 4 KiB larger image. Loaders that copy `p_filesz` bytes
+/// (GRUB, QEMU `-kernel`, OpenOCD `load_image`) write that padding out.
 #[test]
 fn nmagic_bss_only_image_keeps_the_page_gap_out_of_the_file() {
     if !available("gcc") || !available("readelf") {
@@ -94,19 +81,10 @@ fn nmagic_bss_only_image_keeps_the_page_gap_out_of_the_file() {
     );
 }
 
-/// Severity: wrong-output. Input: realistic-asm (a data-less `_start` that
-/// writes a `.rodata` message and exits, as assembly tutorials, syscall test
-/// programs and tiny freestanding tools are).
 /// GNU ld 2.44 emits no LOAD for a writable segment that holds nothing: a
-/// static x86-64 executable without `.data`/`.bss` gets its three read-only
-/// and code LOADs only. bald adds a fourth, empty `RW` PT_LOAD (`p_filesz` =
-/// `p_memsz` = 0 at the next page; with `-z noseparate-code` likewise, and on
-/// AArch64, ARM, i386 and s390x; riscv64 even splits its read-only `.sdata`
-/// between two empty RW LOADs). The round-9 repair skipped empty writable
-/// sections only under `-n`. Tools and loaders that read the program headers
-/// see an extra writable segment and the program break moves past it.
-/// Likely crate: bald-layout-segments (`build_load_segments` keeps empty
-/// writable sections outside NMagic).
+/// static x86-64 executable without `.data`/`.bss` gets its three read-only and
+/// code LOADs only. Tools and loaders that read the program headers see an
+/// extra writable segment and the program break moves past it.
 #[test]
 fn dataless_static_executable_has_no_empty_writable_load() {
     if !available("as") || !available("readelf") {
@@ -196,19 +174,11 @@ SECTIONS
 }
 "#;
 
-/// Severity: rejection. Input: real-script:linux-arch-powerpc-vmlinux.lds
-/// (trimmed) and a kernel-style s390x boot script.
-/// GNU ld's s390x and ppc64 backends make `.got`/`.got.plt`/`.igot.plt` only
-/// on demand (ppc64 has no `.got.plt`/`.igot.plt` at all), so a non-PIC
-/// kernel object linked with `--orphan-handling=error` (Linux's
+/// GNU ld's s390x and ppc64 backends make `.got`/`.got.plt`/`.igot.plt` only on
+/// demand (ppc64 has no `.got.plt`/`.igot.plt` at all), so a non-PIC kernel
+/// object linked with `--orphan-handling=error` (Linux's
 /// `CONFIG_LD_ORPHAN_WARN_LEVEL=error` under `CONFIG_WERROR`; powerpc selects
 /// `ARCH_WANT_LD_ORPHAN_WARN`) passes once the script names what GNU reports.
-/// The round-9 repair excused only ARM: bald's orphan report still adds
-/// x86's unconditional backend inputs for every other non-AArch64/RISC-V
-/// target, so it refuses the s390x link (`.got`, `.got.plt`) and the ppc64
-/// kernel link (`.got.plt`, `.igot.plt`), and the default warn level prints
-/// the same spurious orphans. Likely crate: bald-layout-orphan-diagnostics
-/// (`report`'s `pic_only` / `opts.arch != Arch::Arm` list).
 #[test]
 fn orphan_error_ignores_got_sections_s390x_and_ppc64_never_make() {
     let cases = [
@@ -265,20 +235,11 @@ fn wasm_symbol_names(module: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a wasm32 module with a
-/// constructor and an address-taken function, linked `--emit-relocs` with
-/// `--export-all` or `--export-dynamic`, as Emscripten-style main modules
-/// and post-link profilers' builds are).
 /// wasm-ld 23 lists its own hidden ABI definitions (`__wasm_call_ctors`,
-/// `__stack_pointer`) in the retained symbol table only when an input refers
-/// to them or `--export=NAME` names them; `--export-all`/`--export-dynamic`
-/// export them without making them used. The round-9 repair takes every
-/// planned export row as such a request, so bald now adds
-/// `__wasm_call_ctors` and `__stack_pointer` (`--export-all`) or
-/// `__stack_pointer` (`--export-dynamic`) at the front of the table: the
-/// exports agree but the symbol set and numbering differ from wasm-ld's.
-/// Likely crate: bald-wasm-image-sections (`abi_exports` from all export
-/// rows) / bald-wasm-emit (`Final::append`).
+/// `__stack_pointer`) in the retained symbol table only when an input refers to
+/// them or `--export=NAME` names them; `--export-all`/`--export-dynamic` export
+/// them without making them used. The exports agree but the symbol set and
+/// numbering differ from wasm-ld's.
 #[test]
 fn emit_relocs_export_all_lists_no_unused_abi_symbols() {
     if !available("clang") || !available("llvm-readobj") || !reference_lld_path(Flavor::WasmLd).exists() {
@@ -332,17 +293,9 @@ fn help(ld: &Path) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// Severity: wrong-output. Input: real-project:gcc (gcc/configure.ac's
-/// "linker --demangle support" check).
-/// GCC's configure defines HAVE_LD_DEMANGLE only if
-/// `$gcc_cv_ld --help 2>&1 | grep no-demangle` matches; GNU ld 2.44 prints
-/// `--no-demangle  Do not demangle symbol names`. The round-9 `--help`
-/// repair added the compression formats and `-z` keywords, but bald's list
-/// still spells only `--demangle` (it accepts `--no-demangle`), and it is
-/// the only GNU 2.44 `--help` option missing. A GCC configured with bald
-/// therefore lacks HAVE_LD_DEMANGLE, so its collect2 removes
-/// `-Wl,--demangle[=style]`/`-Wl,--no-demangle` from the link line instead
-/// of passing them to the linker.
+/// GCC's configure defines HAVE_LD_DEMANGLE only if `$gcc_cv_ld --help 2>&1 |
+/// grep no-demangle` matches; GNU ld 2.44 prints `--no-demangle  Do not
+/// demangle symbol names`.
 #[test]
 fn gnu_help_lists_no_demangle_for_gcc_configure() {
     let t = TestDir::new();

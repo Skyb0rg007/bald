@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit of bald's GNU-ld personality on x86-64 ELF, part 2
-//! (section-level semantics: RELRO coverage of linker-made tables, ...),
-//! driven the way gcc drives it (`gcc -B<dir with an ld symlink>`). Expected
-//! behaviour is GNU ld 2.44's.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -21,7 +16,6 @@ fn x86_64_tools() -> bool {
     ok
 }
 
-/// A directory holding bald as `ld`, for `gcc -B`.
 fn bald_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bin");
     if !dir.exists() {
@@ -77,27 +71,11 @@ fn reloc_offsets(image: &Path, kind: &str) -> Vec<u64> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (any PIE with a local
-/// IFUNC — `__attribute__((ifunc))`, or gcc's `target_clones` /
-/// function-multiversioning dispatchers — linked the way Ubuntu/Fedora gcc
-/// link every PIE, `-z relro -z now`; `-static-pie` and `-static -z now`
-/// put glibc's own IFUNCs (memcpy, strlen, ...) in the same place).
-///
-/// With `-z now`, GNU ld 2.44 lays the IRELATIVE slots of locally bound
-/// IFUNCs out inside the RELRO region (`.got : { *(.got.plt) *(.igot.plt)
-/// *(.got) *(.igot) }` before `DATA_SEGMENT_RELRO_END`), so once ld.so (or
-/// the static startup code) has applied the IRELATIVEs, the resolved
-/// function pointers are read-only. Bald writes the slots to an `.igot`
-/// output section placed after `.data`, outside PT_GNU_RELRO, so the
-/// pointers every call to the IFUNC jumps through stay writable for the
-/// life of the process: a stray or malicious write that faults under the
-/// GNU-linked program (the point of full RELRO) silently redirects control
-/// flow under bald. Same in `-static-pie` and `-static -z now` (all of
-/// libc.a's IRELATIVE slots, GNU: inside RELRO), in `-no-pie -z now` and
-/// `-shared -z now` (a hidden/static IFUNC), and on AArch64 too
-/// (aarch64-linux-gnu-ld 2.44: inside RELRO; bald: outside). Likely: GNU-mode default
-/// layout of the `.igot` payload (crates/bald-layout-* default section
-/// ranking / bald-output-dyn-tables).
+/// With `-z now`, GNU ld 2.44 lays the IRELATIVE slots of locally bound IFUNCs
+/// out inside the RELRO region (`.got : { *(.got.plt) *(.igot.plt) *(.got)
+/// *(.igot) }` before `DATA_SEGMENT_RELRO_END`), so once ld.so (or the static
+/// startup code) has applied the IRELATIVEs, the resolved function pointers are
+/// read-only.
 #[test]
 fn gnu_z_now_keeps_irelative_slots_inside_relro() {
     if !x86_64_tools() {
@@ -141,24 +119,14 @@ fn section(image: &Path, name: &str) -> Option<(u64, u64)> {
     })
 }
 
-/// Severity: wrong-output. Input: compiler-generated (any lazily bound
-/// dynamic executable or shared library: `-z relro` without `-z now`, the
-/// default of Debian's and upstream gcc, or `-Wl,-z,lazy`).
-///
-/// GNU ld 2.44's x86-64 default script ends the RELRO region with
-/// `. = DATA_SEGMENT_RELRO_END (SIZEOF (.got.plt) >= 24 ? 24 : 0, .);` just
-/// before `.got.plt`, so the three reserved `.got.plt` words (`_DYNAMIC`,
-/// the link map and `_dl_runtime_resolve`, which ld.so fills before it
-/// applies RELRO) are the last bytes of PT_GNU_RELRO and become read-only;
-/// only the lazy JUMP_SLOT words stay writable. Bald starts `.got.plt` after
-/// the RELRO end, so the header — including the resolver pointer every
-/// lazy PLT0 jumps through, the classic target of GOT-overwrite and
-/// ret2dlresolve attacks — stays writable for the life of the process: a
-/// write to `GOT[2]` that faults in the GNU-linked program succeeds in
-/// bald's. Same for `-shared` and `-no-pie` lazy links, and on AArch64
-/// (aarch64-linux-gnu-ld 2.44 also ends RELRO 24 bytes into `.got.plt`). Likely: the GNU
-/// default layout's RELRO end placement (crates/bald-layout-* RELRO
-/// boundary / `.got.plt` ranking).
+/// GNU ld 2.44's x86-64 default script ends the RELRO region with `. =
+/// DATA_SEGMENT_RELRO_END (SIZEOF (.got.plt) >= 24 ? 24 : 0, .);` just before
+/// `.got.plt`, so the three reserved `.got.plt` words (`_DYNAMIC`, the link map
+/// and `_dl_runtime_resolve`, which ld.so fills before it applies RELRO) are
+/// the last bytes of PT_GNU_RELRO and become read-only; only the lazy JUMP_SLOT
+/// words stay writable. Same for `-shared` and `-no-pie` lazy links, and on
+/// AArch64 (aarch64-linux-gnu-ld 2.44 also ends RELRO 24 bytes into
+/// `.got.plt`).
 #[test]
 fn gnu_lazy_relro_covers_got_plt_header() {
     if !x86_64_tools() {

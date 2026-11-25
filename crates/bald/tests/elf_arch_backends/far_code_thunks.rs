@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (FARRUN, round 12 strict criteria): programs whose code is
-//! far apart so the linker must insert range-extension thunks, linked by bald
-//! and run under qemu-user.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,7 +7,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -38,23 +33,10 @@ fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 const BTI_NOTE: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.word 4, 16, 5\n.asciz \"GNU\"\n\
                         .word 0xc0000000, 4, 1, 0\n";
 
-/// Severity: crash (debug-build arithmetic overflow panic), category B.
-///
-/// Reference: GNU ld 2.44 and LLD 23 link this BTI program (a call from
+/// GNU ld 2.44 and LLD 23 link this BTI program (a call from
 /// code 132 MiB past `.plt` to a shared library function, so it needs a
 /// range-extension veneer to the PLT entry, with `-z force-bti`); the result
 /// runs and exits 42 under `qemu-aarch64 -cpu max`.
-///
-/// Repro: `lib.so` = `ext: bti c; mov x0,#42; ret` plus a BTI property note,
-/// linked `-shared`. Main: `_start: bti c; bl farfn; exit(x0)`, a 132 MiB
-/// NOBITS `.text.pad`, then `farfn: b ext`, plus the BTI note; linked
-/// `main.o lib.so -z force-bti`. Both bald personalities panic with
-/// "attempt to subtract with overflow" at `crates/bald-veneer-pads/src/lib.rs`
-/// `Pads::plan`: for a veneer target in `.plt` (no input sections), the
-/// partition point lands on the last input section of another output section,
-/// and `target - start` is computed before the `o == output` check that would
-/// reject it. Suggested fix: return `Ok(None)` when `o != output` before
-/// computing `target - start`.
 #[test]
 fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
     if !have("llvm-mc") {
@@ -116,22 +98,8 @@ fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
     }
 }
 
-/// Severity: crash (index out of bounds, also in release builds), category B.
-///
-/// Reference: LLD 23 (and GNU ld 2.44) link this static program and it runs,
+/// LLD 23 (and GNU ld 2.44) link this static program and it runs,
 /// exiting 42 under qemu-aarch64.
-///
-/// Repro: AArch64 `_start` calls `farfn` placed behind a 132 MiB NOBITS
-/// `.text.pad` (so a range-extension veneer is needed) and takes
-/// `__init_array_end - __init_array_start` (one 8-byte `.init_array` entry);
-/// `ld.lld -static -e _start`. bald's ld.lld personality panics with "index
-/// out of bounds: the len is 0 but the index is 1" at
-/// `crates/bald-layout-symbol-range/src/lib.rs` `lld_end_section`, called
-/// from `bald-layout-assign-values` `script_symbol_shndx` with an empty
-/// `prep.sec_shndx` (the symbol-less sizing pass a large output with veneers
-/// goes through; the other uses of `sec_shndx` there use `.get()`). Found
-/// as a crash linking a static glibc C++ program (crt1 references
-/// `__init_array_end`) with far code. GNU mode and `-s` are not affected.
 #[test]
 fn lld_static_far_call_with_init_array_end_links_and_runs() {
     if !have("llvm-mc") {

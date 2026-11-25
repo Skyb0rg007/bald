@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-9 audit findings for RISC-V (riscv32/riscv64) ELF links in the GNU
-//! and ld.lld personalities, compared with riscv64-linux-gnu-ld 2.44 and
-//! LLD 23, run under qemu-user where a runtime check is needed.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -24,8 +20,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality
-/// (and, for a `<triple>-ld` name, the default emulation).
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -77,21 +71,12 @@ SECTIONS
 }
 ";
 
-/// Severity: rejection. Input: real-script:RV32 SDK script with
-/// `OUTPUT_FORMAT("elf32-littleriscv")` (NEORV32-style), linked by the
-/// multilib `riscv64-*-ld` without `-m`.
-///
 /// GNU ld takes the output target from the script's `OUTPUT_FORMAT`: the
-/// program name only supplies the *default* emulation (`elf64lriscv`), and
-/// once the script names `elf32-littleriscv` the RV32 inputs match the output
+/// program name only supplies the *default* emulation (`elf64lriscv`), and once
+/// the script names `elf32-littleriscv` the RV32 inputs match the output
 /// target, so riscv64-linux-gnu-ld 2.44 (and 2.42) links an ELF32 image that
-/// runs (exit 42 under qemu-riscv32). bald treats the `riscv64-linux-gnu-ld`
-/// name as an explicit `-m elf64lriscv` and refuses "the -m emulation names
-/// Riscv64, but the inputs are Riscv32", although no `-m` was given and the
-/// script agrees with the inputs. (bald invoked as plain `ld` links the same
-/// input; the x86-64 analogue `x86_64-linux-gnu-ld` + `OUTPUT_FORMAT(elf32-i386)`
-/// is refused the same way.) Bare-metal projects that call the multilib
-/// `riscv64-unknown-elf-ld` directly with such a script cannot link.
+/// runs (exit 42 under qemu-riscv32). Bare-metal projects that call the
+/// multilib `riscv64-unknown-elf-ld` directly with such a script cannot link.
 #[test]
 fn gnu_triple_default_emulation_yields_to_script_output_format() {
     if !tools(&["clang"]) {

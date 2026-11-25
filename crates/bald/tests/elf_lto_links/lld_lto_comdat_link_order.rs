@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-5 audit findings from a configuration matrix of realistic C/C++
-//! programs cross-compiled for 32-bit ARM, ppc64le, s390x, aarch64 and riscv64
-//! glibc targets, linked by bald's GNU and ld.lld personalities and compared
-//! with GNU ld and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -38,7 +33,6 @@ fn clangxx_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&
     obj
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -56,22 +50,16 @@ fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
         .expect("run bald")
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
 /// When an LTO (bitcode) input wins a COMDAT group, LLD discards the losing
-/// native copy of the group as a whole, including its `SHF_LINK_ORDER`
-/// members (`.ARM.exidx.text.<fn>` on 32-bit ARM, `__patchable_function_entries`
-/// from `-fpatchable-function-entry`, ...). bald's ld.lld personality marks
-/// the group's `.text.<fn>` excluded but still classifies the link-order
-/// section and rejects the link ("SHF_LINK_ORDER section
-/// .ARM.exidx.text._Z13shared_inlinei refers to excluded section
-/// .text._Z13shared_inlinei", `bald-layout-bin-classify::excluded_link_order`).
-/// On ARM every C++ inline function emitted out of line carries such an
-/// unwind-index member, so any `-flto` C++ program sharing an inline function
-/// with a native object or archive member fails: found as every
-/// `arm-linux-gnueabihf-g++ -flto -static -fuse-ld=lld` link (libstdc++.a's
-/// `eh_alloc.o` group `__concurrence_lock_error::what`) and reduced to
-/// `clang++ -flto` here. LLD 23 links it; bald's GNU personality does too.
+/// native copy of the group as a whole, including its `SHF_LINK_ORDER` members
+/// (`.ARM.exidx.text.<fn>` on 32-bit ARM, `__patchable_function_entries` from
+/// `-fpatchable-function-entry`, ...). On ARM every C++ inline function emitted
+/// out of line carries such an unwind-index member, so any `-flto` C++ program
+/// sharing an inline function with a native object or archive member fails:
+/// found as every `arm-linux-gnueabihf-g++ -flto -static -fuse-ld=lld` link
+/// (libstdc++.a's `eh_alloc.o` group `__concurrence_lock_error::what`) and
+/// reduced to `clang++ -flto` here. LLD 23 links it; bald's GNU personality
+/// does too.
 #[test]
 fn lld_lto_winning_comdat_discards_native_link_order_members() {
     if !tools(&["clang++"]) {

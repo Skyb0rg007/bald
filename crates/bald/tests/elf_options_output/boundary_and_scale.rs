@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of boundary and scale behaviour (SCALE): many sections,
-//! large objects and address-space edges, generated deterministically and
-//! compared with GNU ld 2.42/2.44 and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::fmt::Write as _;
@@ -48,7 +44,6 @@ fn scratch(name: &str) -> Scratch {
     Scratch { dir, _turn: turn }
 }
 
-/// bald under `name` (`ld`, `ld.lld`, `ld64.lld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -100,8 +95,6 @@ fn many_sections_source(count: usize) -> String {
     s
 }
 
-/// The fastest of three timed runs of `bald` as `personality`, each into a
-/// fresh output so no incremental cache from an earlier run is reused.
 fn fastest(dir: &Path, personality: &str, envs: &[(&str, &str)], args: &[&str], tag: &str) -> Duration {
     let mut best = Duration::MAX;
     for round in 0..3 {
@@ -127,19 +120,9 @@ fn fastest(dir: &Path, personality: &str, envs: &[(&str, &str)], args: &[&str], 
     best
 }
 
-/// Severity: quadratic slowdown (link time). Input: assembler-generated.
-///
-/// GNU ld 2.42 links an object whose 2N `.text.fN`/`.data.dN` sections
-/// each become their own output section (`--unique=*`) in time linear in N
-/// (40,000 functions: 0.8 s; 160,000: 4.3 s). bald, with its default
-/// incremental cache, takes 0.24 s for 5,000 functions and 4.5 s for
-/// 40,000 (19x for 8x the input; 60 s for 160,000, 14x GNU ld); with
-/// `BALD_CACHE=0` the same links take 0.08 s and 0.59 s. The cached link
-/// records the gaps between each file's executable contributions in
-/// `crates/bald-output-code-fill/src/lib.rs` `FileFill::add`, which looks up
-/// the output section's extent with a linear `extents.iter_mut().find`
-/// ("a file contributes to very few executable output sections"), so a file
-/// feeding N executable output sections costs O(N^2).
+/// GNU ld 2.42 links an object whose 2N `.text.fN`/`.data.dN` sections each
+/// become their own output section (`--unique=*`) in time linear in N (40,000
+/// functions: 0.8 s; 160,000: 4.3 s).
 #[test]
 fn a34_scale_01_unique_output_sections_code_fill_is_linear() {
     if !have("as") {
@@ -160,19 +143,9 @@ fn a34_scale_01_unique_output_sections_code_fill_is_linear() {
     );
 }
 
-/// Severity: quadratic slowdown (link time). Input: assembler-generated,
-/// with a generated linker script.
-///
-/// A `SECTIONS` script naming N output sections (`.text.fN : {
-/// *(.text.fN) }`) links in time linear in N under GNU ld 2.42 (10,000:
-/// 0.25 s, 40,000: 0.61 s). bald, in both personalities, takes 0.41 s for
-/// 2,500 and 4.4 s for 10,000 (11x for 4x the script; 17 s for 20,000,
-/// 55x GNU ld). `crates/bald-script-sections/src/lib.rs`
-/// `Sections::output(name)` finds a description by scanning every command,
-/// and per-output-section passes call it for each section
-/// (`bald-elf-finish-resolution` `resolution::run`,
-/// `bald-layout-segments` `validate_section_addresses`, ...), so the link
-/// is O(N^2) in the number of script output sections.
+/// A `SECTIONS` script naming N output sections (`.text.fN : { *(.text.fN) }`)
+/// links in time linear in N under GNU ld 2.42 (10,000: 0.25 s, 40,000: 0.61
+/// s).
 #[test]
 fn a34_scale_02_script_output_section_lookup_is_linear() {
     if !have("as") {
@@ -283,18 +256,11 @@ fn a34_scale_03_macho_section_order_keeps_symbols_below_256() {
     }
 }
 
-/// Severity: wrong-decision (out-of-range branch accepted). Input:
-/// assembler-generated.
-///
 /// riscv32: `_start` at 0xfffff000 jumps (`jal`, `R_RISCV_JAL`) to `lo` at
 /// 0x1000. The displacement is 0x2000 only modulo 2^32; GNU ld 2.44
 /// (`relocation truncated to fit: R_RISCV_JAL`) and LLD 23 (`relocation
-/// R_RISCV_JAL out of range: -4294959104 is not in [-1048576, 1048575]`)
-/// both reject the link. bald links it in both personalities and writes
-/// `jal 0x2000`: `crates/bald-output-apply-riscv64/src/lib.rs`
-/// `relative_branch` truncates the RV32 displacement to `i32` before the
-/// range check (`if rv64 { value } else { i64::from(value as i32) }`), so a
-/// branch across the top of the address space always fits.
+/// R_RISCV_JAL out of range: -4294959104 is not in [-1048576, 1048575]`) both
+/// reject the link.
 #[test]
 fn a34_scale_04_riscv32_jal_across_the_address_space_top_is_out_of_range() {
     if !have("llvm-mc") {
@@ -329,17 +295,10 @@ fn a34_scale_04_riscv32_jal_across_the_address_space_top_is_out_of_range() {
     }
 }
 
-/// Severity: wrong-decision (valid link refused). Input: assembler output
-/// with its contents moved past 4 GiB (a sparse file).
-///
-/// A relocatable object whose section contents and section header table
-/// lie past file offset 4 GiB (file size 4,294,968,144 bytes; ELF64 offsets
-/// are 64-bit). GNU ld 2.42 and LLD 23 link it (`lea dv(%rip)` resolves to
-/// `.data`). bald refuses it in both personalities: "ELF object exceeds the
-/// supported 4294967294-byte size limit"
-/// (`crates/bald-input-parse/src/lib.rs` `parse_headers`, and the same
-/// bound in `crates/bald-input-scan/src/lib.rs`), because its parser IDs
-/// are `u32` offsets into the object.
+/// A relocatable object whose section contents and section header table lie
+/// past file offset 4 GiB (file size 4,294,968,144 bytes; ELF64 offsets are
+/// 64-bit). GNU ld 2.42 and LLD 23 link it (`lea dv(%rip)` resolves to
+/// `.data`).
 #[test]
 fn a34_scale_05_elf_object_larger_than_4_gib_links() {
     if !have("as") {
@@ -396,21 +355,13 @@ fn move_past_4_gib(object: &[u8], to: &Path) {
     file.write_all(&table).unwrap();
 }
 
-/// Severity: wrong-decision / malformed output (GNU personality). Input:
-/// assembler-generated.
-///
 /// `-shared --unique=*` over 33,000 functions gives more than 65,279 output
-/// sections, so exported symbols such as `d32999` live in sections whose
-/// index needs `SHN_XINDEX`. `.dynsym` has no extended-index table, so GNU
-/// ld 2.42 refuses the link ("too many sections: 120011 (>= 65280)",
-/// "nonrepresentable section on output"). bald's GNU personality writes it,
-/// with `d32999`'s `.dynsym` `st_shndx` = `SHN_XINDEX` (readelf:
-/// `RSV[0xffff]`) and no `SHT_SYMTAB_SHNDX` section linked to `.dynsym`,
-/// which the gABI does not allow (only `.symtab` gets `.symtab_shndx`).
-/// LLD 23 writes the same malformed `.dynsym` from an equivalent script, so
-/// only the GNU decision is asserted: refuse, or give `.dynsym` its table.
-/// Dynamic symbol writer: `crates/bald-output-dynsym` (section index taken
-/// through the `.symtab` escape without a `.dynsym` counterpart).
+/// sections, so exported symbols such as `d32999` live in sections whose index
+/// needs `SHN_XINDEX`. `.dynsym` has no extended-index table, so GNU ld 2.42
+/// refuses the link ("too many sections: 120011 (>= 65280)", "nonrepresentable
+/// section on output"). LLD 23 writes the same malformed `.dynsym` from an
+/// equivalent script, so only the GNU decision is asserted: refuse, or give
+/// `.dynsym` its table.
 #[test]
 fn a34_scale_06_gnu_shared_output_with_xindex_dynamic_symbols() {
     if !have("as") || !have("readelf") {

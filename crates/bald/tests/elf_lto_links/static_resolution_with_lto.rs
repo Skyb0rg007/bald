@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of LTO and static symbol resolution in ELF (GNU and
-//! ld.lld personalities), against GNU ld 2.44 (with GCC's `liblto_plugin`)
-//! and LLD. Found with a random generator of objects carrying weak, strong,
-//! COMMON and undefined symbols spread over objects, archives, groups,
-//! `--whole-archive` and shared libraries, compared by program output.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -66,27 +60,15 @@ fn gcc_link_run(dir: &Path, linker: &str, args: &[&str]) -> (Output, Option<i32>
     (link, code)
 }
 
-/// Severity: wrong-output (and wrong rejection). Input: compiler-generated
-/// (`gcc -fcommon` native object with a COMMON `s3` and a weak `s0`, then a
-/// `gcc -flto` archive member with a weak definition of `s3` and a strong
-/// one of `s0`; round-34 resolution fuzzer, GNU LTO seed 1003, reduced).
-///
 /// GNU ld (`elf_link_add_archive_symbols`) extracts an archive member for a
 /// COMMON only if `elf_link_is_defined_archive_symbol` finds a global,
-/// non-weak, non-common data definition of the name. For a GCC IR member
-/// that check asks the plugin to claim the file, so the plugin sees the
-/// member, but a weak definition fails the check and the member is never
-/// added to the link: its symbols do not enter ld's table (no `-y`
-/// "definition" line, no map entry) and its strong `s0` neither replaces
-/// the object's weak `s0` nor clashes with a strong one. GNU ld 2.44 exits
-/// 7 (`s3` = 0 + the object's `s0` = 7). bald's GNU personality treats any
-/// plugin IR definition as a COMMON upgrade (F1442) and loads the member
-/// for real: its strong `s0 = 1` overrides the weak `s0` (exit 1), and with
-/// a strong `s0` in the object bald refuses "duplicate symbol: s0" where
-/// GNU ld links (exit 7).
-/// Offending: crates/bald-resolve-lazy-table/src/lib.rs (`real || ...
-/// PLUGIN_IR_DEFINITION`: weak/common IR definitions are upgrades) /
-/// crates/bald-resolve-extract-seeds/src/lib.rs (`upgrade_common`).
+/// non-weak, non-common data definition of the name. For a GCC IR member that
+/// check asks the plugin to claim the file, so the plugin sees the member, but
+/// a weak definition fails the check and the member is never added to the link:
+/// its symbols do not enter ld's table (no `-y` "definition" line, no map
+/// entry) and its strong `s0` neither replaces the object's weak `s0` nor
+/// clashes with a strong one. GNU ld 2.44 exits 7 (`s3` = 0 + the object's `s0`
+/// = 7).
 #[test]
 fn gnu_gcc_ir_member_with_weak_definition_of_a_common_is_not_loaded() {
     if !gnu_ld().is_file() {
@@ -151,7 +133,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `ld.lld`.
 fn bald_lld(dir: &Path) -> PathBuf {
     let link = dir.join("ld.lld");
     if !link.exists() {
@@ -190,20 +171,10 @@ fn dynsym_names(dir: &Path, exe: &str) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output (low: `.dynsym` content). Input: hand-written
-/// (`--undefined-glob` naming a function that only an `--as-needed` shared
-/// library defines).
-///
 /// LLD's `handleUndefinedGlob` calls `handleUndefined` for every matching
-/// symbol, which sets `isUsedInRegularObj` before it checks for a lazy
-/// symbol; a matching shared-library symbol is therefore kept and imported:
-/// LLD 23 (and 18) list `U qq_fn` in `.dynsym` and add `NEEDED libq.so`.
-/// bald's ld.lld personality makes the library needed
-/// (`force_glob_providers`) but never imports the symbol, so `qq_fn` is
-/// missing from `.dynsym` (and from `dlsym(RTLD_DEFAULT)`-style lookups of
-/// the executable's own imports).
-/// Offending: crates/bald-dso-selection-policy (`force_glob_providers` only
-/// marks the provider used) / crates/bald-layout-dyn-select/src/selection.rs.
+/// symbol, which sets `isUsedInRegularObj` before it checks for a lazy symbol;
+/// a matching shared-library symbol is therefore kept and imported: LLD 23 (and
+/// 18) list `U qq_fn` in `.dynsym` and add `NEEDED libq.so`.
 #[test]
 fn lld_undefined_glob_imports_a_matching_shared_library_symbol() {
     let lld = reference_lld_path(Flavor::LdLld);
@@ -304,19 +275,10 @@ fn lto_side_files(linker: &Path, dir: &Path, mode: &str, extra: &[&str]) -> Vec<
     files
 }
 
-/// Severity: wrong-output (low: side outputs). Input: hand-written
-/// (`ld.lld --save-temps=resolution` / `--save-temps=prelink` on two full-LTO
-/// bitcode files).
-///
 /// LLD's `--save-temps=<stage>` saves only the named stages (LLVM's
 /// `Config::addSaveTemps(path, ..., SaveTempsArgs)`; `prelink` is LLD's own
-/// native `o.lto.o`): LLD 23 leaves only `o.resolution.txt` for
-/// `resolution`, only `o.0.4.opt.bc` for `opt` and only `o.lto.o` for
-/// `prelink`. bald validates the stage name and then sets the plain
-/// `save_temps` flag, so every stage (`o.0.0.preopt.bc` ... `o.lto.o`,
-/// `o.resolution.txt`) is written for any selector.
-/// Offending: crates/bald-args-parse-b/src/layout.rs (`--save-temps=` arm
-/// drops `stage`).
+/// native `o.lto.o`): LLD 23 leaves only `o.resolution.txt` for `resolution`,
+/// only `o.0.4.opt.bc` for `opt` and only `o.lto.o` for `prelink`.
 #[test]
 fn lld_save_temps_stage_selector_limits_the_saved_stages() {
     let lld = reference_lld_path(Flavor::LdLld);
@@ -339,17 +301,8 @@ fn lld_save_temps_stage_selector_limits_the_saved_stages() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Severity: wrong-output (low: stray side outputs). Input: hand-written
-/// (`ld.lld --save-temps` on two ThinLTO bitcode files, and on full LTO with
-/// `--lto-partitions=2`).
-///
-/// LLD 23 (and 18) save the full-LTO partitions as `o.lto.o` and
-/// `o.lto.1.o` and nothing per ThinLTO task. bald, which forwards
-/// `save-temps` to the LLVM gold plugin, additionally leaves the plugin's
-/// own task objects `o.lto.o1`, `o.lto.o2` (names LLD never writes) beside
-/// the output.
-/// Offending: crates/bald-link-lto-plugin/src/lib.rs (`save-temps` pushed
-/// for the ld.lld personality) / crates/bald-llvm-lto-adapter.
+/// LLD 23 (and 18) save the full-LTO partitions as `o.lto.o` and `o.lto.1.o`
+/// and nothing per ThinLTO task.
 #[test]
 fn lld_save_temps_writes_no_gold_named_task_objects() {
     let lld = reference_lld_path(Flavor::LdLld);
@@ -396,18 +349,9 @@ fn symtab_globals(dir: &Path, file: &str) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output (low: `.symtab`). Input: hand-written (`m.o`
-/// calls `foo`; `f.o` defines `foo_impl` with `.symver foo_impl, foo@@V1`;
-/// `-shared --version-script` with `V1 { global: *; };`).
-///
-/// A plain-name reference binds to the default-version definition `foo@@V1`
-/// and both linkers write that one global once: LLD 23 lists `.symtab`
-/// globals `_start foo foo_impl`, GNU ld 2.44 `foo@@V1` with no plain `foo`. bald writes
-/// the referencing plain symbol as a second defined global: `foo` twice in
-/// the ld.lld personality, an extra `foo` beside `foo@@V1` in the GNU
-/// personality. Without `m.o`'s reference bald matches both.
-/// Offending: the plain/default-version twin folding for `.symtab`
-/// (crates/bald-resolve-symver, the version-twin merge after resolution).
+/// A plain-name reference binds to the default-version definition `foo@@V1` and
+/// both linkers write that one global once: LLD 23 lists `.symtab` globals
+/// `_start foo foo_impl`, GNU ld 2.44 `foo@@V1` with no plain `foo`.
 #[test]
 fn plain_reference_to_a_default_version_definition_is_one_symtab_global() {
     let lld = reference_lld_path(Flavor::LdLld);
@@ -452,24 +396,14 @@ fn dynsym_versions(dir: &Path, file: &str, prefix: &str) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output (exported symbol version). Input: hand-written
-/// (`p.o` defines plain `foo`; `x.a(x.o)` defines `foo_1` with
-/// `.symver foo_1, foo@@V1` and is never extracted; `-shared` with
-/// `V1 { }; V2 { global: *; } V1;`; round-34 symbol-version fuzzer, lld
-/// seeds 0, 56 and 120, reduced).
-///
 /// LLD's `SymbolTable::insert` keys `foo@@V1` under its stem `foo` and, when
-/// the stem is already present (or arrives later), renames the one `foo`
-/// symbol to `foo@@V1` (`sym->setName(name)`); it does so for every symbol
-/// table entry, including the lazy ones of an archive member that is never
-/// extracted. The plain definition from `p.o` then carries the `@@V1`
-/// suffix and `parseSymbolVersion` gives it version V1 ahead of the version
-/// script: LLD 23 (and 18) export `foo@@V1`, in either input order. The same
-/// rename lets an undefined `foo@V1` resolve to a plain `foo` (seed 56).
-/// bald's ld.lld personality ignores the unextracted member's spelling and
-/// exports `foo@@V2` from the version script.
-/// Offending: crates/bald-resolve-symver (plain/default-version folding
-/// considers only loaded definitions).
+/// the stem is already present (or arrives later), renames the one `foo` symbol
+/// to `foo@@V1` (`sym->setName(name)`); it does so for every symbol table
+/// entry, including the lazy ones of an archive member that is never extracted.
+/// The plain definition from `p.o` then carries the `@@V1` suffix and
+/// `parseSymbolVersion` gives it version V1 ahead of the version script: LLD 23
+/// (and 18) export `foo@@V1`, in either input order. The same rename lets an
+/// undefined `foo@V1` resolve to a plain `foo`.
 #[test]
 fn lld_lazy_default_version_spelling_versions_the_plain_definition() {
     let lld = reference_lld_path(Flavor::LdLld);
@@ -502,21 +436,12 @@ fn lld_lazy_default_version_spelling_versions_the_plain_definition() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection. Input: hand-written (one object defining a plain
-/// `bar` and `bi` with `.symver bi, bar@@V2`; `-shared` with
-/// `V1 { global: *; }; V2 { } V1;`; round-34 symbol-version fuzzer, lld
-/// seed 115, reduced).
-///
 /// In LLD both definitions land on the one symbol `bar`, and LLD reports a
 /// duplicate only when the prevailing definition comes from another file
-/// (`ObjFile::postParse` skips symbols whose `file == this`): LLD 23 (and
-/// 18) link, the first definition (plain `bar`) prevails and is exported as
+/// (`ObjFile::postParse` skips symbols whose `file == this`): LLD 23 (and 18)
+/// link, the first definition (plain `bar`) prevails and is exported as
 /// `bar@@V2`. With the two definitions in separate objects LLD reports the
-/// duplicate, and so does bald. bald's ld.lld personality also refuses the
-/// single-object case: "duplicate symbol: bar@@V2 defined in both d2.o and
-/// d2.o".
-/// Offending: crates/bald-resolve-symver (default-version merge reports any
-/// strong pair, without LLD's same-file exemption).
+/// duplicate, and so does bald.
 #[test]
 fn lld_plain_and_default_version_definitions_in_one_object_are_not_duplicates() {
     let lld = reference_lld_path(Flavor::LdLld);
@@ -567,21 +492,11 @@ fn gnu_shared_pair(dir: &Path, inputs: &[&str], prefix: &str) -> [Result<Vec<Str
     })
 }
 
-/// Severity: rejection. Input: hand-written (`w.o`: weak plain `bar`;
-/// `v.o`: `bi` with `.symver bi, bar@@V2`; `s.o`: strong plain `bar`;
-/// `-shared` with `V1 { global: bar; local: *; }; V2 { } V1;`; round-34
-/// symbol-version fuzzer, gnu seed 38, reduced). Incomplete repair of F2134.
-///
-/// GNU ld's `_bfd_elf_add_default_symbol` does not tie `bar@@V2` to the
-/// plain `bar` when `bar` already has a regular definition that the version
-/// script versions differently (here `w.o`'s weak `bar`, V1). The two stay
-/// separate symbols, so `s.o`'s strong `bar` simply overrides the weak plain
-/// one: GNU ld 2.44 links and exports `bar@@V1` (s.o) and `bar@@V2` (v.o).
-/// bald keeps `bar@@V2` apart from the weak definition (F2134; `w.o v.o`
-/// alone links) but then merges the later strong plain `bar` into `bar@@V2`
-/// and refuses "duplicate symbol: bar@@V2 defined in both v.o and s.o".
-/// Offending: GNU default-version folding (crates/bald-resolve-symver /
-/// crates/bald-resolve-dso-types/src/versions.rs, F2134 repair).
+/// GNU ld's `_bfd_elf_add_default_symbol` does not tie `bar@@V2` to the plain
+/// `bar` when `bar` already has a regular definition that the version script
+/// versions differently (here `w.o`'s weak `bar`, V1). The two stay separate
+/// symbols, so `s.o`'s strong `bar` simply overrides the weak plain one: GNU ld
+/// 2.44 links and exports `bar@@V1` (s.o) and `bar@@V2` (v.o).
 #[test]
 fn gnu_strong_plain_definition_after_a_split_default_version_overrides_the_weak_plain_one() {
     if !gnu_ld().is_file() {
@@ -599,22 +514,11 @@ fn gnu_strong_plain_definition_after_a_split_default_version_overrides_the_weak_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection (wrong archive extraction). Input: hand-written
-/// (`o0.o` calls `foo` and defines `foo_old` with `.symver foo_old,
-/// foo@V1`; `o1.a(o1.o)` defines `foo_new` with `.symver foo_new,
-/// foo@@V1`; `-shared` with `V1 { global: foo; local: *; };`; round-34
-/// symbol-version fuzzer, gnu seed 253, reduced).
-///
-/// For an armap entry `foo@@V1`, GNU ld's `elf_link_add_archive_symbols`
-/// looks up `foo@@V1`, then `foo@V1`, and only when neither exists the
-/// plain `foo`; the first entry found decides. `foo@V1` is already defined
-/// by `o0.o`, so the member is not extracted for the plain `foo` reference:
-/// GNU ld 2.44 links, exporting `foo@V1` and leaving `foo` undefined. bald
-/// matches the armap entry to the undefined plain `foo`, extracts `o1.o` and
-/// then refuses "duplicate symbol: foo@@V1 defined in both o1.a(o1.o) and
-/// o0.o" (the same objects given directly are a duplicate in both linkers).
-/// Offending: GNU archive lookup of default-version armap names
-/// (crates/bald-resolve-lazy-table / crates/bald-resolve-extract-members).
+/// For an armap entry `foo@@V1`, GNU ld's `elf_link_add_archive_symbols` looks
+/// up `foo@@V1`, then `foo@V1`, and only when neither exists the plain `foo`;
+/// the first entry found decides. `foo@V1` is already defined by `o0.o`, so the
+/// member is not extracted for the plain `foo` reference: GNU ld 2.44 links,
+/// exporting `foo@V1` and leaving `foo` undefined.
 #[test]
 fn gnu_default_version_archive_entry_stops_at_a_defined_nondefault_version() {
     if !gnu_ld().is_file() {
@@ -636,22 +540,12 @@ fn gnu_default_version_archive_entry_stops_at_a_defined_nondefault_version() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: wrong-output (exports and binding). Input: hand-written (one
-/// object defining a plain `foo`, `fi` with `.symver fi, foo@V2`, and `use`
-/// calling `foo@PLT`; `-shared` with `V1 { }; V2 { global: *; } V1;`;
-/// round-34 symbol-version fuzzer, lld seeds 1032, 1057, 1092, 1205, 1257,
-/// 1270, 1309, 1334, 1353, 1665, reduced).
-///
-/// After parsing, LLD's `redirectSymbols` combines each non-default
-/// `foo@v1` with a defined plain `foo` that the version script assigns the
-/// same version `v1`: the plain symbol is redirected to `foo@v1`. LLD 23
-/// (and 18) export only `fi@@V2` and `foo@V2` (no `foo@@V2`), and the
-/// library's own call to `foo` binds to `foo@V2` (`R_X86_64_JUMP_SLOT
-/// foo@V2`, i.e. `fi`); the same with a weak plain `foo` or with the two in
-/// separate objects. bald's ld.lld personality keeps the plain `foo` as a
-/// separate default-version export `foo@@V2` and binds the call to it.
-/// Offending: crates/bald-resolve-symver (LLD `foo@v1`/`foo@@v1` combining
-/// covers the `@@` twin but not the script-versioned plain twin).
+/// After parsing, LLD's `redirectSymbols` combines each non-default `foo@v1`
+/// with a defined plain `foo` that the version script assigns the same version
+/// `v1`: the plain symbol is redirected to `foo@v1`. LLD 23 (and 18) export
+/// only `fi@@V2` and `foo@V2` (no `foo@@V2`), and the library's own call to
+/// `foo` binds to `foo@V2` (`R_X86_64_JUMP_SLOT foo@V2`, i.e. `fi`); the same
+/// with a weak plain `foo` or with the two in separate objects.
 #[test]
 fn lld_nondefault_version_absorbs_the_plain_definition_the_script_gives_that_version() {
     let lld = reference_lld_path(Flavor::LdLld);
@@ -686,20 +580,11 @@ fn lld_nondefault_version_absorbs_the_plain_definition_the_script_gives_that_ver
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection. Input: hand-written (`wp.o`: weak plain `foo`;
-/// `a1.o`: `f1` with `.symver f1, foo@@V1`; `a2.o`: `f2` with `.symver f2,
-/// foo@@V2`; `-shared` with `V1 { global: foo; local: *; }; V2 { } V1;`;
-/// round-34 symbol-version fuzzer, gnu seeds 1231 and 1550, reduced).
-///
 /// GNU ld ties `foo@@V1` to the plain `foo` (the script gives it V1 too) but
 /// keeps `foo@@V2` separate, because the plain `foo` is a regular definition
 /// the script versions differently (`_bfd_elf_add_default_symbol`, the F2134
 /// rule): GNU ld 2.44 links and exports `foo@@V1` and `foo@@V2`. (Without
 /// `wp.o`, or with `a1.o` first, GNU reports the multiple definition too.)
-/// bald refuses every order with "multiple definition of `foo': foo@@V1 and
-/// foo@@V2 are both default versions".
-/// Offending: crates/bald-resolve-symver/src/lib.rs (the "both default
-/// versions" check ignores the F2134 split).
 #[test]
 fn gnu_two_default_versions_are_allowed_when_the_plain_definition_splits_them() {
     if !gnu_ld().is_file() {
@@ -717,21 +602,10 @@ fn gnu_two_default_versions_are_allowed_when_the_plain_definition_splits_them() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: wrong-output (missing export). Input: hand-written (`nv.o`:
-/// `b2` with `.symver b2, bar@V2`; `pl.o`: strong plain `bar`; `d1.o`: `b1`
-/// with `.symver b1, bar@@V1`; `-shared` with `V1 { global: *; }; V2 {
-/// global: bar; } V1;`; round-34 symbol-version fuzzer, gnu seed 1222,
-/// reduced).
-///
-/// GNU ld 2.44 exports `bar@V2` (nv.o), `bar@@V1` (d1.o) and the plain
-/// `bar` as `bar@@V2` (the script's version), in the orders `nv pl d1`, `pl
-/// d1 nv` and `pl nv d1`; without `d1.o` it hides the plain `bar` behind
-/// the explicit `bar@V2`, and bald agrees there. With `d1.o` read after the
-/// plain definition bald still demotes the plain `bar` to a local hidden
-/// symbol: no `bar@@V2` in `.dynsym`, and the library's own calls to `bar`
-/// bind locally instead of through `bar@@V2`.
-/// Offending: GNU version assignment for a plain definition split from a
-/// later `@@` twin (crates/bald-resolve-symver, F2134 repair).
+/// GNU ld 2.44 exports `bar@V2` (nv.o), `bar@@V1` (d1.o) and the plain `bar` as
+/// `bar@@V2` (the script's version), in the orders `nv pl d1`, `pl d1 nv` and
+/// `pl nv d1`; without `d1.o` it hides the plain `bar` behind the explicit
+/// `bar@V2`, and bald agrees there.
 #[test]
 fn gnu_split_plain_definition_keeps_its_script_version_beside_a_nondefault_twin() {
     if !gnu_ld().is_file() {
@@ -749,21 +623,12 @@ fn gnu_split_plain_definition_keeps_its_script_version_beside_a_nondefault_twin(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection. Input: hand-written (`n1.o`: `x1` with `.symver x1,
-/// bar@V1`; `dd1.o`: `x2` with `.symver x2, bar@@V1`; `-shared` with
-/// `V1 { local: *; };`; round-34 symbol-version fuzzer, lld seed 5276,
-/// reduced). Over-reach of the F661 repair.
-///
-/// LLD combines a defined `bar@V1` with `bar@@V1` and reports a duplicate
-/// when both are strong (F661), but a `local:` pattern that matches the
-/// non-default `bar@V1` makes it local first, and a local `bar@V1` takes no
-/// part: LLD 23 (and 18) link and export `bar@@V1` (x2), in either input
-/// order. With `V1 { };`, `V1 { global: bar; };` or `V1 { global: *; };` LLD
-/// reports the duplicate, as bald does. bald also hides `bar@V1` under
-/// `local: *` (n1.o alone exports nothing) but still refuses "duplicate
-/// symbol: bar@@V1 defined in both dd1.o and n1.o".
-/// Offending: crates/bald-resolve-symver (the F661 `@V`/`@@V` combine runs
-/// before, or regardless of, version-script localization).
+/// LLD combines a defined `bar@V1` with `bar@@V1` and reports a duplicate when
+/// both are strong (F661), but a `local:` pattern that matches the non-default
+/// `bar@V1` makes it local first, and a local `bar@V1` takes no part: LLD 23
+/// (and 18) link and export `bar@@V1` (x2), in either input order. With `V1 {
+/// };`, `V1 { global: bar; };` or `V1 { global: *; };` LLD reports the
+/// duplicate, as bald does.
 #[test]
 fn lld_localized_nondefault_version_does_not_collide_with_the_default() {
     let lld = reference_lld_path(Flavor::LdLld);

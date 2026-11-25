@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-30 audit of the LTO common-symbol repairs (largest IR common
-//! before code generation, IR commons as dynamic-list data, LLD Fortran
-//! common upgrades) against GNU ld 2.44 and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -25,30 +21,14 @@ fn have_clang_thin_lto(dir: &Path) -> bool {
     true
 }
 
-/// Severity: runtime. Input: compiler-generated (`-fcommon` C built with
-/// `clang -flto=thin`: `int table[2];` in the first unit and
-/// `int table[64];` in the second, which writes all 64 elements; linked
-/// with `clang -fuse-ld=lld`).
-///
-/// LLD 23 resolves bitcode commons like native ones: the larger COMMON
-/// prevails (`CommonSymbol` keeps the bigger size), so the second module
-/// is prevailing for `table`, ThinLTO emits it as the 256-byte COMMON and
-/// the program prints `guard=0 table=1`. bald's ld.lld personality keeps
-/// the first (smaller) IR common as prevailing: the second module's copy
-/// becomes a declaration, `table` is 8 bytes (`nm -S`), and the loop in
-/// the second unit overwrites the next `.bss` object (`guard=16`). Same
-/// with a full-LTO first unit and a ThinLTO second one, with three units,
-/// `-pie`/`-no-pie`/`-rdynamic` (the exported `.dynsym` entry is 8 bytes
-/// too) and on AArch64. Full LTO alone is unaffected (LLVM merges regular
-/// LTO commons itself). The 537720ce4 repair ("largest IR common") covers
-/// the GNU/GCC path only; under GNU ld the LLVMgold plugin passes no
-/// common size, so GNU ld 2.44 itself keeps 8 bytes there (not counted).
-/// `ld.lld -r` of such bitcode also keeps the first copy's COMMON size.
-/// Likely: crates/bald-lto-resolution/src/lib.rs (`settle` compares
-/// `PluginSym::size`, which the LLVM plugin claim leaves 0 for bitcode
-/// commons, so the first IR common wins) together with the ld.lld LTO
-/// claim path (crates/bald-link-lto-plugin), which needs the irsymtab
-/// common size.
+/// LLD 23 resolves bitcode commons like native ones: the larger COMMON prevails
+/// (`CommonSymbol` keeps the bigger size), so the second module is prevailing
+/// for `table`, ThinLTO emits it as the 256-byte COMMON and the program prints
+/// `guard=0 table=1`. Same with a full-LTO first unit and a ThinLTO second one,
+/// with three units, `-pie`/`-no-pie`/`-rdynamic` (the exported `.dynsym` entry
+/// is 8 bytes too) and on AArch64. Full LTO alone is unaffected (LLVM merges
+/// regular LTO commons itself). `ld.lld -r` of such bitcode also keeps the
+/// first copy's COMMON size.
 #[test]
 fn lld_thin_lto_larger_ir_common_prevails_over_an_earlier_smaller_one() {
     let tmp = tempfile::tempdir().unwrap();

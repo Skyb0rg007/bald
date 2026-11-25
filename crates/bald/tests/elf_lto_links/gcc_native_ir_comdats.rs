@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-33 audit: GNU personality with GCC LTO mixing native and IR C++
-//! COMDAT definitions (inline functions and variables, guard variables,
-//! vtables/typeinfo, STB_GNU_UNIQUE, thread_local, C5/D5, lambdas) across
-//! link orders, `-r` partial links and shared libraries, against GNU ld 2.44
-//! with GCC's `liblto_plugin`.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -60,31 +54,13 @@ fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Severity: rejection. Input: compiler-generated (a `gcc -flto` program
-/// linked with Ubuntu's default `--as-needed` against the project's own
-/// shared library, built with a version script, that calls back into the
-/// program; round-33 GCC LTO COMDAT-mixing fuzzer seeds 20, 45, 54, 58 and
-/// 59, where a C++ `libx.so` with `V1 { ... }` references the program's
-/// `reg`/`idn` registry, reduced to C).
-///
 /// GNU ld reads the `--as-needed` library while the IR's reference to its
 /// default-version definition `use@@V1` is pending, so the library's own
-/// undefined reference to `idn` is visible to the plugin: GNU ld 2.44
-/// answers `PREVAILING_DEF_IRONLY_EXP idn` for the IR `main.o`, GCC keeps
-/// and exports `idn`, the library becomes needed after LTO and the program
-/// prints `idn lib`. bald's GNU personality does not count the library's
-/// references in the first pass and answers `PREVAILING_DEF_IRONLY`, so
-/// GCC localizes `idn` and bald then refuses the link: `libl.so: undefined
-/// reference to 'idn'`. With an unversioned library, `--no-as-needed` or a
-/// native `main.o` bald links and agrees. Probably an over-reach of the
-/// round-21 rule that an IR reference to a default-version definition is
-/// not first-pass `--as-needed` demand (audit21_gnudemand::
-/// ir_reference_to_a_default_version_is_not_first_pass_as_needed_demand):
-/// that rule decides DT_NEEDED, but the library's references still take
+/// undefined reference to `idn` is visible to the plugin: GNU ld 2.44 answers
+/// `PREVAILING_DEF_IRONLY_EXP idn` for the IR `main.o`, GCC keeps and exports
+/// `idn`, the library becomes needed after LTO and the program prints `idn
+/// lib`. That rule decides DT_NEEDED, but the library's references still take
 /// part in the plugin's resolution.
-/// Likely: crates/bald-link-lto/src/lib.rs (`symbol_options.needed` omits
-/// the deferred versioned library, so `dso_references` never reaches
-/// `native.references`) / crates/bald-resolve-demand-state.
 #[test]
 fn gnu_deferred_versioned_as_needed_library_reference_exports_the_ir_definition() {
     if !gnu_ld().is_file() {
@@ -133,33 +109,13 @@ fn gnu_deferred_versioned_as_needed_library_reference_exports_the_ir_definition(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: runtime. Input: compiler-generated (a `g++ -flto` program and a
-/// symbol-versioned shared library that both instantiate the same header
-/// inline function, linked with Ubuntu's default `--as-needed`; round-33
-/// GCC LTO COMDAT-mixing fuzzer seed 814 (AArch64, `-O0` IR exporting
-/// `std::type_info::name`), reduced. Every Ubuntu `g++ -flto` program using
-/// `std::string(const char *)` shows it too: bald exports
-/// `basic_string::_M_construct<char const*>`, which `libstdc++.so.6` defines
-/// at `@@GLIBCXX_3.4.21`, and GNU ld 2.44 does not).
-///
 /// For an IR definition whose name an `--as-needed` shared library also
 /// defines, GNU ld 2.44 answers `PREVAILING_DEF_IRONLY_EXP`, so GCC may
 /// localize an omittable COMDAT copy and the library keeps calling its own:
 /// with `libL.so` (`L_1 { global: *; };`) defining the inline `which()` and
 /// `g()` returning `which()`, and IR `m.o` defining its own `which()` and
 /// printing `which()` and `g()`, GNU ld 2.44 prints `prog lib` and exports no
-/// `which`. bald's GNU personality answers `PREVAILING_DEF` (the deferred
-/// library's definitions are added to the plugin's regular references), so
-/// GCC keeps `_Z5whichv` global, bald exports it and the library's call is
-/// interposed: `prog prog`. With `--no-as-needed` bald answers
-/// `PREVAILING_DEF_IRONLY_EXP` and agrees. Over-reach of the repair for
-/// audit22_gnulto::gnu_lto_definition_shadowing_a_deferred_versioned_library_is_exported
-/// (GNU answers `PREVAILING_DEF_IRONLY_EXP` there as well; a strong `f4`
-/// stays global with that answer) and an incomplete F1105.
-/// Likely: crates/bald-lto-symbols/src/initial_bindings.rs
-/// (`preserve_definitions` extends `native.references` rather than the
-/// dynamic definitions that give IRONLY_EXP in
-/// crates/bald-lto-resolution/src/lib.rs).
+/// `which`.
 #[test]
 fn gnu_ir_comdat_also_defined_by_an_as_needed_library_is_not_forced_global() {
     if !gnu_ld().is_file() {

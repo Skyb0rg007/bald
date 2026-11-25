@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-17 sweep of the architecture-specific repairs (ARM execute-only
-//! thunk names, LoongArch CALL30, ppc64 writable PC-relative words) and
-//! their neighbours: LoongArch32 TLS descriptors, ARM position-independent
-//! thunk names, and PC-relative data words naming a shared library's symbol
-//! on ppc64 and s390x executables.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,7 +9,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -100,22 +93,11 @@ module asm "  li.w $a7, 93"
 module asm "  syscall 0"
 "#;
 
-/// Severity: rejection. Input: compiler-generated (LLVM 23 LoongArch32
-/// code with TLS descriptors: `llc -relocation-model=pic -enable-tlsdesc`
-/// for any `__thread` access, the same relocations `la.tls.desc` gives).
-///
 /// On LA32 LLVM 23 builds a descriptor call from `pcaddu12i` + `addi.w`,
 /// relocated by `R_LARCH_TLS_DESC_PCADD_HI20` (138) and
 /// `R_LARCH_TLS_DESC_PCADD_LO12` (139, naming the `pcaddu12i`'s label), then
-/// `TLS_DESC_LD`/`TLS_DESC_CALL`. LLD 23 links it — relaxing an
-/// executable's sequence to local-exec — and the program exits 42. bald
-/// refuses the object in both personalities ("an unknown LoongArch
-/// relocation is not supported"): `bald-elf-loongarch` stops at
-/// `R_LARCH_TLS_GD_PCADD_LO12` (137), so no LA32 code using TLS descriptors
-/// links, executable or shared library. The CALL30 repair (e716f0610) added
-/// type 127 but left the descriptor pair of the same PCADD family out.
-/// Likely in crates/bald-elf-loongarch, bald-reloc-scan-loongarch64 and
-/// bald-output-apply-loongarch64.
+/// `TLS_DESC_LD`/`TLS_DESC_CALL`. LLD 23 links it — relaxing an executable's
+/// sequence to local-exec — and the program exits 42.
 #[test]
 fn la32_tls_descriptor_pcadd_relocations_link() {
     let Some(llc) = llc() else {
@@ -176,20 +158,9 @@ fn la32_tls_descriptor_pcadd_relocations_link() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang
-/// `--target=thumbv7m-none-eabi -fPIC` Cortex-M code, linked `-pie`,
-/// `-shared` or with `--pic-veneer`, calling a function 64 MiB away — the
-/// position-independent firmware/app layouts of Cortex-M loaders).
-///
 /// LLD 23 names its position-independent ARMv7 long thunks
-/// `__ThumbV7PILongThunk_<target>` and `__ARMV7PILongThunk_<target>`
-/// (capital `V`, unlike the ABS forms `__Thumbv7ABSLongThunk_`). bald's
-/// ld.lld personality builds the very same `movw`/`movt`/`add ip, pc`/`bx ip`
-/// thunk at the same address but names it `__Thumbv7PILongThunk_<target>`
-/// (`lld_prefix` in crates/bald-arm-mapping/src/thunks.rs spells both PI
-/// prefixes with a lower-case `v`), so `.symtab`, `nm`, gdb backtraces and
-/// map consumers see a symbol LLD never writes. The execute-only repair
-/// (e716f0610) fixed only the `__Thumbv6MABSXOLongThunk_` name next to it.
+/// `__ThumbV7PILongThunk_<target>` and `__ARMV7PILongThunk_<target>` (capital
+/// `V`, unlike the ABS forms `__Thumbv7ABSLongThunk_`).
 #[test]
 fn lld_armv7_position_independent_thunks_are_named_like_lld() {
     if !have("clang") || !have("readelf") {
@@ -285,25 +256,12 @@ fn cross_link(cross: &Cross, ld: Ld, lld: bool, args: &[&str]) -> std::process::
     cross.driver("gcc", ld, &refs)
 }
 
-/// Severity: rejection. Input: realistic-asm (a table of self-relative
-/// pointers to functions — hand-written dispatch tables, relative-pointer
-/// metadata — in a position-dependent ppc64le executable; found by
-/// relocation fuzzing).
-///
 /// GNU ld (powerpc64le-linux-gnu-ld 2.42) and LLD 23 both link a
 /// `R_PPC64_REL64` word in `.rodata` or `.data` naming a shared library's
 /// function in a `-no-pie` executable: they give the function a canonical
 /// address (a global entry stub / canonical PLT entry, `st_value` set on the
-/// undefined `.dynsym` entry) and resolve the word against it, so the
-/// program prints `7 7 1`. GNU ld also links the `.rodata` word in a `-pie`.
-/// bald refuses all of these in both personalities ("R_PPC64_REL64 against
-/// `ext_fn`, which a shared library defines, cannot be resolved at link time;
-/// recompile with -fPIC"): `crates/bald-reloc-scan-ppc64` (`if shared ||
-/// function { return Err(...) }` in the address-form arm) never makes a
-/// canonical entry for a PC-relative word, although it does for the
-/// `R_PPC64_ADDR64` word. aarch64, s390x, riscv64 and x86-64 link the same
-/// table. The round-16 repair (53461258b) covered only writable words in
-/// GNU-mode PIC output.
+/// undefined `.dynsym` entry) and resolve the word against it, so the program
+/// prints `7 7 1`. GNU ld also links the `.rodata` word in a `-pie`.
 #[test]
 fn ppc64_pc_relative_words_to_a_shared_library_function_link_in_executables() {
     let Some(mut cross) = Cross::glibc(
@@ -365,22 +323,10 @@ int main(void) {
 }
 "#;
 
-/// Severity: rejection. Input: realistic-asm (self-relative pointers in
-/// `.rodata` to a shared library's variable and function in an s390x PIE,
-/// as relative-pointer tables in hand-written assembly use; found by
-/// relocation fuzzing).
-///
 /// LLD 23 links an `R_390_PC64` word in read-only data naming a shared
 /// library's symbol in a `-pie`: the variable gets a copy relocation and the
 /// function a canonical PLT entry, both in the executable, and the word is
 /// resolved against them at link time (the program prints `9 1 7 1`).
-/// bald's ld.lld personality asks for a dynamic `R_390_PC64` instead
-/// (`R_390_PC64 if pic && ... => out.loader_word` in
-/// crates/bald-reloc-scan-s390x), which cannot be written to read-only data,
-/// and refuses the link ("relocation R_390_PC64 cannot be used against symbol
-/// `ext_obj' in read-only section; recompile with -fPIC, or pass -z notext").
-/// The same table links in bald's ld.lld mode on x86-64, aarch64 and ppc64,
-/// and in its GNU mode on s390x.
 #[test]
 fn s390x_lld_pie_read_only_pc64_words_to_shared_library_symbols_link() {
     let Some(mut cross) = Cross::glibc(

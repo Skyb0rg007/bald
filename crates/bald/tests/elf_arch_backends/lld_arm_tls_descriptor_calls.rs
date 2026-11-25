@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-4 audit of bald's `ld.lld` personality against the pinned LLD 23,
-//! driven by real compiler output (clang/gcc, ordinary flags) on x86-64 and
-//! the cross targets with glibc sysroots (armhf, ppc64le, s390x, ...).
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -66,21 +62,15 @@ impl Work {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// gcc's ARM TLS descriptor dialect (`arm-linux-gnueabihf-gcc -fPIC
 /// -mtls-dialect=gnu2`) calls the descriptor through `bl/blx sym` carrying
-/// `R_ARM_THM_TLS_CALL` (or `R_ARM_TLS_CALL` in ARM state). In a shared
-/// library the call must reach a descriptor trampoline (`add r0, lr, r0;
-/// ldr r1, [r0, #4]; bx r1`), as bald's GNU personality and GNU ld write it.
-/// LLD 23 refuses these relocations outright ("unknown relocation (93)"). bald's
-/// ld.lld personality instead links the call as an ordinary branch to the
-/// thread-local symbol through a Thumb-to-ARM interworking veneer (`bx pc;
-/// mov r8, r8; ldr ip, [pc]; add pc, ip, pc`) that `blx` enters in ARM state:
-/// the library crashes (SIGSEGV) on its first TLS access. Found linking
+/// `R_ARM_THM_TLS_CALL` (or `R_ARM_TLS_CALL` in ARM state). In a shared library
+/// the call must reach a descriptor trampoline (`add r0, lr, r0; ldr r1, [r0,
+/// #4]; bx r1`), as bald's GNU personality and GNU ld write it. LLD 23 refuses
+/// these relocations outright ("unknown relocation (93)"). Found linking
 /// gcc-built libraries for armhf with `-fuse-ld=lld`. Either refusal (as LLD)
-/// or a working trampoline is acceptable; this test asserts the link is not
-/// a silently broken library.
+/// or a working trampoline is acceptable; this test asserts the link is not a
+/// silently broken library.
 #[test]
 fn lld_arm_tls_descriptor_call_in_shared_library_is_not_a_plain_branch() {
     let gcc = "arm-linux-gnueabihf-gcc";
@@ -110,15 +100,10 @@ fn lld_arm_tls_descriptor_call_in_shared_library_is_not_a_plain_branch() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
-/// With full-LTO bitcode (`clang -flto`), LLD 23's `--lto-emit-asm` writes
-/// the LTO module's assembly to `<out>.lto.s` and `--lto-emit-llvm`
-/// (`-plugin-opt=emit-llvm`) writes the optimized bitcode to `<out>`, and
-/// both links succeed (exit 0). bald's ld.lld personality writes the file but
-/// then fails with "reading isolated LTO session: failed to fill whole
-/// buffer" and exits 1, so a build rule using either option (common for
-/// inspecting LTO codegen) breaks. ThinLTO objects link fine.
+/// With full-LTO bitcode (`clang -flto`), LLD 23's `--lto-emit-asm` writes the
+/// LTO module's assembly to `<out>.lto.s` and `--lto-emit-llvm`
+/// (`-plugin-opt=emit-llvm`) writes the optimized bitcode to `<out>`, and both
+/// links succeed (exit 0). ThinLTO objects link fine.
 #[test]
 fn lld_full_lto_emit_asm_and_emit_llvm_links_succeed() {
     let Some(w) = Work::new(&["clang"]) else {

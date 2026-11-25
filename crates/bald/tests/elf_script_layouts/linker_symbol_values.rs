@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of output symbol values and attributes (SYMVAL): how
-//! linker-defined symbols, `--defsym` symbols, absolute symbols and demoted
-//! hidden symbols get their `st_value`, `st_shndx`, `st_info` and `st_other`,
-//! against GNU ld 2.44 (x86-64 cross build; 2.42 agrees on every case here)
-//! and LLD 23.1.1 (`target/reference-lld/*/ld.lld`).
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,7 +10,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -103,18 +96,9 @@ fn entry(image: &Path, dynamic: bool, name: &str) -> Entry {
 
 const START: &str = ".text\n.globl _start\n_start: ret\n";
 
-/// Severity: wrong-output (low, `.symtab` metadata); regression from
-/// 3e1eb466e3 (the A34-ELFIN-04 repair).
-/// Reference: LLD 23 demotes hidden and internal definitions to `STB_LOCAL`
+/// LLD 23 demotes hidden and internal definitions to `STB_LOCAL`
 /// in `.symtab` and keeps their `st_other` visibility (`LOCAL HIDDEN`,
 /// `LOCAL INTERNAL`); only GNU ld clears it.
-/// Repro: `.hidden hf; .internal inf; .globl hf, inf` (and a hidden
-/// absolute), `ld.lld -pie`. LLD writes `LOCAL HIDDEN`/`LOCAL INTERNAL`;
-/// bald writes `LOCAL DEFAULT` unless some input has versioned globals.
-/// Offending function: crates/bald-layout-assign/src/lib.rs (the `.symtab`
-/// compaction passes `versions`, or `false` on the fast path, as the `lld`
-/// argument of `symtab_record_unless`, which clears visibility unless
-/// `lld`).
 #[test]
 fn a34_symval_01_lld_demoted_hidden_symbols_keep_visibility() {
     let t = scratch("01");
@@ -134,17 +118,9 @@ fn a34_symval_01_lld_demoted_hidden_symbols_keep_visibility() {
     }
 }
 
-/// Severity: wrong-output (low; `.dynsym` `st_shndx` is loader-visible:
-/// glibc's `SYMBOL_ADDRESS` adds no load bias to an `SHN_ABS` symbol).
-/// Reference: GNU ld 2.42/2.44 define `__executable_start` relative to the
+/// GNU ld 2.42/2.44 define `__executable_start` relative to the
 /// image (the first output section's index, as for `__ehdr_start`), in
 /// `.symtab` and, under `-pie -E`, in `.dynsym`.
-/// Repro: an object naming `__executable_start`; `ld -pie -E` (and plain
-/// `ld`). GNU: `GLOBAL DEFAULT 1`; bald: `GLOBAL DEFAULT ABS` in both tables.
-/// Offending function: crates/bald-layout-assign-values/src/lib.rs
-/// `resolve_general` (`Definition::LinkerDefined`: only `__ehdr_start` takes
-/// the first allocated section; `__executable_start` falls to
-/// `script_symbol_shndx`, which finds no section at the image base).
 #[test]
 fn a34_symval_02_gnu_executable_start_is_image_relative() {
     let t = scratch("02");
@@ -161,18 +137,12 @@ fn a34_symval_02_gnu_executable_start_is_image_relative() {
     }
 }
 
-/// Severity: wrong-output (low, `.symtab` metadata).
-/// Reference: LLD 23 `addOptionalRegular` defines `__executable_start`,
+/// LLD 23 `addOptionalRegular` defines `__executable_start`,
 /// `__dso_handle`, the `__preinit_array_*`/`__init_array_*`/`__fini_array_*`
 /// bounds and `__rela_iplt_*` as `STV_HIDDEN`, so `.symtab` holds them as
 /// `LOCAL HIDDEN`; an absent array's bounds (like `__executable_start`) are
 /// relative to the ELF header (section index of the first section), never
 /// `SHN_ABS`.
-/// Repro: an object naming them, `ld.lld -pie`. LLD: `LOCAL HIDDEN` and a
-/// section index; bald: `GLOBAL DEFAULT`, `ABS` for the header-relative ones.
-/// Offending function: crates/bald-layout-assign-values/src/lib.rs
-/// `resolve_general` (`Definition::LinkerDefined` binding is `STB_LOCAL` in
-/// ld.lld mode only for `__ehdr_start`/`_TLS_MODULE_BASE_`/`.TOC.`).
 #[test]
 fn a34_symval_03_lld_reserved_symbols_are_local_hidden_and_relative() {
     let t = scratch("03");
@@ -198,16 +168,10 @@ fn a34_symval_03_lld_reserved_symbols_are_local_hidden_and_relative() {
     }
 }
 
-/// Severity: wrong-output (low; equal bounds, so glibc's loop is empty
-/// either way).
-/// Reference: LLD 23 defines `__rela_iplt_start`/`__rela_iplt_end` in a
+/// LLD 23 defines `__rela_iplt_start`/`__rela_iplt_end` in a
 /// non-PIC link relative to the ELF header (`addOptionalRegular(...,
 /// Out::elfHeader, 0)`) and moves them only when `.rela.iplt` exists, so
 /// without IRELATIVE records both are the image base (0x200000).
-/// Repro: a static `ld.lld` link naming both with no IFUNC. LLD: both
-/// 0x200000; bald: both 0 (`ABS`).
-/// Offending function: crates/bald-layout-assign-values/src/lib.rs
-/// `linker_value` (`rela_iplt_bounds` is `(0, 0)` without `.rela.iplt`).
 #[test]
 fn a34_symval_04_lld_empty_rela_iplt_bounds_are_the_image_base() {
     let t = scratch("04");
@@ -222,17 +186,10 @@ fn a34_symval_04_lld_empty_rela_iplt_bounds_are_the_image_base() {
     }
 }
 
-/// Severity: wrong-output (low, `st_shndx` of exported symbols).
-/// Reference: GNU ld 2.42/2.44 attribute a symbol that ends a section to
+/// GNU ld 2.42/2.44 attribute a symbol that ends a section to
 /// that section: `_edata`/`edata` to the last data section (the orphan `foo`
 /// after `.data`, value at its end), `__init_array_end` (assigned inside the
 /// `.init_array` statement) to `.init_array`.
-/// Repro: `.data`, `.bss`, an `.init_array` entry and a writable orphan
-/// `foo`, `ld`. GNU: `_edata` in `foo`, `__init_array_end` in `.init_array`;
-/// bald: `.bss` and `.got.plt` (the sections starting there).
-/// Offending function: crates/bald-layout-symbol-range/src/lib.rs
-/// `section_of_value` (a section that contains the address wins over one
-/// that ends there), via `script_symbol_shndx`.
 #[test]
 fn a34_symval_05_gnu_end_symbols_name_the_section_they_end() {
     let t = scratch("05");
@@ -251,16 +208,10 @@ fn a34_symval_05_gnu_end_symbols_name_the_section_they_end() {
     }
 }
 
-/// Severity: wrong-output (low, `st_shndx` of exported symbols).
-/// Reference: LLD 23 defines `_edata`/`edata` at the end of the last
+/// LLD 23 defines `_edata`/`edata` at the end of the last
 /// non-`SHT_NOBITS` output section (`ElfSym::edata*->section = last`,
 /// value its size) and `__init_array_end` as `addOptionalRegular(end, os,
 /// -1)` of `.init_array` itself.
-/// Repro: as A34-SYMVAL-05 under `ld.lld -pie`. LLD: `_edata` at the end of
-/// its last PROGBITS section and `__init_array_end` in `.init_array`; bald:
-/// `.bss` and `.dynamic` (the sections starting there).
-/// Offending function: crates/bald-layout-symbol-range/src/lib.rs
-/// `section_of_value`, via `script_symbol_shndx`.
 #[test]
 fn a34_symval_06_lld_end_symbols_name_the_section_they_end() {
     let t = scratch("06");
@@ -281,18 +232,10 @@ fn a34_symval_06_lld_end_symbols_name_the_section_they_end() {
     assert_eq!(e.section, ".init_array", "{e:?}");
 }
 
-/// Severity: wrong-output (low, `.symtab` type).
-/// Reference: GNU ld 2.42/2.44 always type `_DYNAMIC` and
+/// GNU ld 2.42/2.44 always type `_DYNAMIC` and
 /// `_GLOBAL_OFFSET_TABLE_` `STT_OBJECT` (elflink.c
 /// `_bfd_elf_define_linkage_sym`), referenced or not, and force them local
 /// (`LOCAL DEFAULT` in `.symtab`).
-/// Repro: an object whose data names both, `ld -shared` and `ld -pie`. GNU:
-/// `OBJECT LOCAL DEFAULT`; bald: `NOTYPE` (an unreferenced one is `OBJECT`),
-/// and under `-pie` `_DYNAMIC` is `GLOBAL HIDDEN`.
-/// Offending function: crates/bald-layout-assign-values/src/lib.rs
-/// `resolve_general` (`Definition::LinkerDefined` takes `STT_NOTYPE`; only
-/// `bald-layout-assign-records` `metadata_locals`, for unreferenced
-/// anchors, writes `STT_OBJECT`).
 #[test]
 fn a34_symval_07_gnu_referenced_dynamic_and_got_are_objects() {
     let t = scratch("07");
@@ -311,16 +254,9 @@ fn a34_symval_07_gnu_referenced_dynamic_and_got_are_objects() {
     }
 }
 
-/// Severity: wrong-output (low, `.symtab` type and visibility).
-/// Reference: LLD 23 defines `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_` as
+/// LLD 23 defines `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_` as
 /// `STT_NOTYPE`, `STV_HIDDEN` (`LOCAL HIDDEN` in `.symtab`), referenced or
 /// not.
-/// Repro: `ld.lld -shared` of an object naming both, and of one naming
-/// neither. LLD: `NOTYPE LOCAL HIDDEN` in both links; bald: `NOTYPE LOCAL
-/// DEFAULT` when referenced, `OBJECT LOCAL HIDDEN` when not.
-/// Offending function: crates/bald-layout-assign-values/src/lib.rs
-/// `resolve_general` (visibility) and crates/bald-layout-assign-records
-/// `metadata_locals` (`STT_OBJECT` in ld.lld mode).
 #[test]
 fn a34_symval_08_lld_dynamic_and_got_are_notype_hidden() {
     let t = scratch("08");
@@ -362,15 +298,9 @@ fn section_symbols(image: &Path) -> Vec<(u32, u16)> {
     out
 }
 
-/// Severity: wrong-output (low, `.symtab`/`.strtab` bytes).
-/// Reference: GNU ld 2.42/2.44 and LLD 18/23 write the `STT_SECTION`
+/// GNU ld 2.42/2.44 and LLD 18/23 write the `STT_SECTION`
 /// symbols of an `--emit-relocs` output with `st_name` 0 (readers print the
 /// section's name from `st_shndx`).
-/// Repro: `ld -q` / `ld.lld -q` of any object. References: every section
-/// symbol has `st_name` 0; bald points each at a copy of the section name in
-/// `.strtab`.
-/// Offending function: crates/bald-layout-assign-relocs/src/lib.rs `build`
-/// (`section_syms`: "Named, as ld names them").
 #[test]
 fn a34_symval_09_emit_relocs_section_symbols_are_unnamed() {
     let t = scratch("09");
@@ -383,18 +313,11 @@ fn a34_symval_09_emit_relocs_section_symbols_are_unnamed() {
     }
 }
 
-/// Severity: wrong-output (low, `.symtab` contents).
-/// Reference: LLD 23 `Writer::addSectionSymbols` (under `--emit-relocs`)
+/// LLD 23 `Writer::addSectionSymbols` (under `--emit-relocs`)
 /// adds an `STT_SECTION` symbol only for an output section holding an input
 /// section that is not synthetic (or is a merge section); `.dynsym`,
 /// `.dynstr`, `.hash`/`.gnu.hash`, `.rela.dyn`, `.dynamic` and `.got.plt`
 /// get none.
-/// Repro: an object with `.text` and `.data` naming `_GLOBAL_OFFSET_TABLE_`,
-/// `ld.lld -q -pie`. LLD: section symbols for `.text` and `.data` (and
-/// `.comment`) only; bald: one per output section, the synthetic ones too
-/// (GNU ld's rule).
-/// Offending function: crates/bald-layout-assign-relocs/src/lib.rs `build`
-/// (`named_sec` keeps every output section but the new relocation sections).
 #[test]
 fn a34_symval_10_lld_emit_relocs_has_no_synthetic_section_symbols() {
     let t = scratch("10");
@@ -412,15 +335,9 @@ fn a34_symval_10_lld_emit_relocs_has_no_synthetic_section_symbols() {
     assert!(named.iter().any(|n| n == ".text"), "{named:?}");
 }
 
-/// Severity: wrong-output (low, `.dynsym`/`.symtab` type).
-/// Reference: GNU ld 2.42/2.44 `-shared --no-define-common` leave each
+/// GNU ld 2.42/2.44 `-shared --no-define-common` leave each
 /// common symbol undefined but keep it `STT_OBJECT` in `.dynsym` and
 /// `.symtab` (`UND OBJECT`), as the common it was.
-/// Repro: `.comm cm,8,8` naming data, `ld -shared --no-define-common`.
-/// GNU: `cm` `OBJECT UND`; bald: `NOTYPE UND`.
-/// Offending function: crates/bald-elf-finish-resolution/src/post_resolution.rs
-/// `apply` sets `Definition::Dynamic { sym_type: STT_OBJECT, .. }`, but the
-/// import records take the reference's `undef_type` (`NOTYPE`).
 #[test]
 fn a34_symval_11_gnu_no_define_common_imports_stay_objects() {
     let t = scratch("11");
@@ -433,18 +350,11 @@ fn a34_symval_11_gnu_no_define_common_imports_stay_objects() {
     }
 }
 
-/// Severity: wrong-output (low, `.symtab` binding).
-/// Reference: GNU ld 2.42/2.44 apply a version script's `local:` only to
+/// GNU ld 2.42/2.44 apply a version script's `local:` only to
 /// symbols that could be dynamic; a static non-PIE executable (no dynamic
 /// sections) keeps every global `GLOBAL` in `.symtab`. (With a shared
 /// library on the line, or `-pie`/`-shared`, GNU localizes them, as bald
 /// does; LLD 23 localizes them in every link.)
-/// Repro: `{ global: keep; local: *; };`, `ld --version-script=v.map` of an
-/// object defining `_start`, `keep`, `hide`. GNU: all three `GLOBAL`; bald:
-/// `_start` and `hide` `LOCAL`. (Lead from FIXREGRESS3.)
-/// Offending function: crates/bald-layout-assign/src/lib.rs (calls
-/// `bald-layout-assign-records` `localize_script_records` whenever a version
-/// script is given, without GNU's dynamic-output condition).
 #[test]
 fn a34_symval_12_gnu_static_executable_ignores_version_script_locals() {
     let t = scratch("12");

@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 audit findings for LoongArch64 ELF links (ld.lld personality),
-//! compared with LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -23,7 +20,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -91,19 +87,10 @@ lib_fn:
   ret
 ";
 
-/// Severity: rejection. Input: compiler-generated (an asset embedded with
-/// `llvm-objcopy -I binary -O elf64-loongarch`, and a system library built
-/// by binutils 2.38/2.39, the first upstream LoongArch toolchains, whose
-/// outputs carry object ABI v0 in `e_flags`).
-///
-/// LLD 23 checks the object ABI version (and float ABI) of relocatable
-/// objects only, and only of those that contain code: an objcopy'd binary
-/// blob (`e_flags` 0, a lone `.data`) links into a LP64D program, and so does
-/// any shared library whatever its `e_flags`. bald's ld.lld personality runs
-/// its `OBJ-v1` check over every input object and every DSO, so both links
-/// fail with "unsupported object file ABI version": the blob, and a program
-/// against a `libfoo.so` whose `e_flags` is `0x3` (LP64D, OBJ-v0). GNU mode
-/// links both, as LLD does.
+/// LLD 23 checks the object ABI version (and float ABI) of relocatable objects
+/// only, and only of those that contain code: an objcopy'd binary blob
+/// (`e_flags` 0, a lone `.data`) links into a LP64D program, and so does any
+/// shared library whatever its `e_flags`. GNU mode links both, as LLD does.
 #[test]
 fn lld_object_abi_check_skips_dsos_and_objects_without_code() {
     if !tools(&["llvm-mc", "llvm-objcopy"]) {

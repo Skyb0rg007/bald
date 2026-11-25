@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-46 audit: linker-script layout, found by the persistent script-layout
-//! harness (INSERT fragments, full default-script copies, attributes, output
-//! kinds, orphans and bare-metal MEMORY scripts, each compared against a
-//! no-content control link per linker). GNU personality against GNU ld 2.44,
-//! ld.lld personality against LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,8 +82,6 @@ fn run(target: &Target, image: &Path) -> String {
     format!("rc={:?} {}", run.status.code(), String::from_utf8_lossy(&run.stdout).trim())
 }
 
-/// Links with the reference (when installed) and bald for `targets`, runs each
-/// image and hands (cc, reference, bald) results to `check`.
 fn each_target(
     targets: &[Target],
     personality: Personality,
@@ -210,25 +202,12 @@ fn check_static_aligned_insert_after_rodata(body: &str, expected_flags: (String,
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER
-/// .data.rel.ro` fragment collecting a const pointer table) with
-/// compiler-generated C; found by the round-46 script-layout harness (space
-/// I.gnu, 12 configs: labels or PROVIDE, `-pie`/`-no-pie`, and
-/// `INSERT AFTER .dynamic` in `-static`).
-/// Rule: when the program has no `.data.rel.ro` input at all (most small C
-/// programs) and no object feeds the table, GNU ld 2.44 removes the empty
-/// `.tbl` description but keeps its symbol assignments at the location
-/// counter of the anchor statement: `__tbl_start`/`__tbl_end` sit between
-/// `.fini_array` and `.dynamic`, below `.data`, so the program prints
-/// `below_data=1 empty=1` (x86-64, AArch64, RISC-V 64). bald moves both
-/// labels to the end of the image (`_end`, after `.bss`): `below_data=0`.
-/// With a table entry, with `INSERT BEFORE`, and with an anchor that has
-/// output, bald matches.
-/// Consequence: start/end symbols of an empty table point past the image,
-/// past every object of the program (address comparisons, `_end`-relative
-/// heap or bounds checks on the table see a bogus range).
-/// Likely crate: INSERT position of an anchor without output
-/// (`crates/bald-layout-assign-addresses/src/insert.rs`).
+/// When the program has no `.data.rel.ro` input at all (most small C programs)
+/// and no object feeds the table, GNU ld 2.44 removes the empty `.tbl`
+/// description but keeps its symbol assignments at the location counter of the
+/// anchor statement: `__tbl_start`/`__tbl_end` sit between `.fini_array` and
+/// `.dynamic`, below `.data`, so the program prints `below_data=1 empty=1`
+/// (x86-64, AArch64, RISC-V 64).
 #[test]
 fn gnu_labels_of_an_empty_insert_after_an_absent_anchor_stay_at_the_anchor() {
     let main = "#include <stdio.h>\n#include <stdint.h>\nextern char __tbl_start[], __tbl_end[];\nint counter = 1;\n\
@@ -259,24 +238,10 @@ fn gnu_labels_of_an_empty_insert_after_an_absent_anchor_stay_at_the_anchor() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER .bss`
-/// fragment defining an end-of-image marker by assignment only) with
-/// compiler-generated C, linked by gcc `-fuse-ld=lld`; found by the round-46
-/// script-layout harness (space I.lld, 6 configs: label or PROVIDE, `-pie`,
-/// `-no-pie`, `-static`).
-/// Rule: LLD 23 keeps an output section that holds only symbol assignments
+/// LLD 23 keeps an output section that holds only symbol assignments
 /// (`.image_end : { image_end = .; }`) as an empty PROGBITS section after
 /// `.bss`, so `_end` and `_edata` are the marker: the program prints
-/// `end_minus_marker=0` (x86-64, AArch64, RISC-V 64). bald's ld.lld
-/// personality places `image_end` a page on but leaves `_end` at the end of
-/// `.bss`: `end_minus_marker` is negative. The input-section form of this
-/// case (`char image_end[0]` in its own section) was repaired for
-/// audit42_script::lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker;
-/// the assignment-only form was not.
-/// Consequence: code that uses the marker or `_end` as the end of the loaded
-/// image (heap start, image size) disagrees by up to a page.
-/// Likely crate: ld.lld `_end`/`_edata` over trailing symbol-only sections
-/// (`crates/bald-layout-assign-values`, linker-made image bounds).
+/// `end_minus_marker=0` (x86-64, AArch64, RISC-V 64).
 #[test]
 fn lld_insert_after_bss_of_an_assignment_only_section_ends_the_image_at_the_marker() {
     let main = "#include <stdio.h>\nextern char image_end[], _end[];\nchar buffer[300];\n\
@@ -306,26 +271,11 @@ fn lld_insert_after_bss_of_an_assignment_only_section_ends_the_image_at_the_mark
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER .bss`
-/// fragment for a page-aligned end-of-image marker) with compiler-generated
-/// C; found by the round-46 script-layout harness (spaces A.gnu and B.gnu,
-/// 12 configs: `ALIGN(4096)` before or after the colon, `AFTER .bss` and
-/// `AFTER .data`, `-pie`/`-no-pie`/`-static`).
-/// Rule: GNU ld 2.44 evaluates the address expression of an output section
-/// it then removes as empty, so
-/// `.image_end ALIGN(0x1000) : { image_end = .; }` after `.bss` advances
-/// the location counter to the next page and `_end` (assigned after it in
-/// the default script) equals `image_end`: the program prints
-/// `end_minus_marker=0` (x86-64, AArch64, RISC-V 64). bald gives
-/// `image_end` the page-aligned address but leaves `_end` at the end of
-/// `.bss` (`end_minus_marker` negative); `INSERT AFTER .data` likewise
-/// leaves `.bss` on the old page while the labels move past `_end`. Without
-/// the `ALIGN` the marker case was repaired in 9f7ca78de
-/// (audit38_script::gnu_insert_after_bss_of_an_empty_marker_section_keeps_the_marker_at_the_end_of_bss).
-/// Consequence: `_end`-based heap/image-size code and the marker disagree by
-/// up to a page.
-/// Likely crate: location counter after a removed empty output section with
-/// an address expression (`crates/bald-layout-assign-addresses`).
+/// GNU ld 2.44 evaluates the address expression of an output section it then
+/// removes as empty, so `.image_end ALIGN(0x1000) : { image_end = .; }` after
+/// `.bss` advances the location counter to the next page and `_end` (assigned
+/// after it in the default script) equals `image_end`: the program prints
+/// `end_minus_marker=0` (x86-64, AArch64, RISC-V 64).
 #[test]
 fn gnu_removed_empty_section_with_an_aligned_address_still_advances_the_location_counter() {
     let main = "#include <stdio.h>\nextern char image_end[], _end[];\nchar buffer[300];\n\
@@ -355,21 +305,9 @@ fn gnu_removed_empty_section_with_an_aligned_address_still_advances_the_location
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER
-/// .init_array` fragment placing a page-aligned constant table in the RELRO
-/// region) with compiler-generated C; found by the round-46 script-layout
-/// harness (spaces A.gnu and B.gnu, 8 configs: `AFTER .init_array` and
-/// `AFTER .data.rel.ro`, `-pie`/`-no-pie`, x86-64 and AArch64).
-/// Rule: GNU ld 2.44 keeps
-/// `.tbl ALIGN(0x1000) : { KEEP(*(.tbl)) }` (one `const` entry) inside
-/// PT_GNU_RELRO together with `.fini_array`, `.dynamic` and `.got`, which
-/// follow it. bald ends PT_GNU_RELRO at `.init_array`, before the table:
-/// the table, `.dynamic` and `.got` stay writable after relocation. With
-/// `ALIGN(16)` bald matches.
-/// Consequence: RELRO no longer protects the GOT or the dynamic section of
-/// the program (and the table meant to be read-only after start-up).
-/// Likely crate: RELRO range over a page-aligned output section inside it
-/// (`crates/bald-layout-segments`, RELRO end computation).
+/// GNU ld 2.44 keeps `.tbl ALIGN(0x1000) : { KEEP(*(.tbl)) }` (one `const`
+/// entry) inside PT_GNU_RELRO together with `.fini_array`, `.dynamic` and
+/// `.got`, which follow it.
 #[test]
 fn gnu_page_aligned_insert_inside_relro_keeps_the_got_in_relro() {
     let main = "#include <stdio.h>\nextern const int __tbl_start[] __attribute__((weak));\n\
@@ -420,25 +358,9 @@ fn relro_holds(image: &Path, section: &str) -> bool {
     })
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER
-/// .data` fragment reserving a heap area by `. +=`) with compiler-generated
-/// C, linked by gcc `-fuse-ld=lld`; found by the round-46 script-layout
-/// harness (space B.lld, 4 configs: `AFTER`/`BEFORE .rodata`, `.data`,
-/// `-pie`/`-no-pie`; also `BEFORE .bss`).
-/// Rule: LLD 23 writes `.heap : { heap_start = .; . += 0x3000; heap_end = .; }`
-/// as a PROGBITS section whose zero bytes are in the file, inside the RW
-/// PT_LOAD; `strip` and `objcopy` accept the output. bald's ld.lld
-/// personality gives `.heap` PROGBITS type and a 0x3000-byte file range but
-/// ends the file image before it (the PT_LOAD covers it only as memsz), so
-/// the section extends past the end of the file: GNU strip reports "has a
-/// section extending past end of file" / "allocated section `.heap' not in
-/// segment" and refuses to write the output. The GNU personality matches GNU
-/// ld.
-/// Consequence: packaging steps (strip, objcopy --only-keep-debug) fail on
-/// every such program.
-/// Likely crate: ld.lld section type/file placement of a gap-only output
-/// section (`crates/bald-layout-segments`, file offsets of trailing
-/// zero-fill sections).
+/// LLD 23 writes `.heap : { heap_start = .; . += 0x3000; heap_end = .; }` as a
+/// PROGBITS section whose zero bytes are in the file, inside the RW PT_LOAD;
+/// `strip` and `objcopy` accept the output.
 #[test]
 fn lld_reservation_only_insert_section_lies_inside_the_file_image() {
     if !have("strip") {
@@ -476,25 +398,10 @@ fn lld_reservation_only_insert_section_lies_inside_the_file_image() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (a C-preprocessed `INSERT
-/// AFTER .text` fragment reserving `CONFIG_RESERVE_SIZE` bytes, configured
-/// to 0, so the script reads `. += 0;`) with compiler-generated C; found by
-/// the round-46 script-layout harness (space B.gnu: `BEFORE .rodata`,
-/// `-pie`/`-no-pie`; also `AFTER .text`, `-static`, AArch64, RISC-V 64).
-/// Rule: GNU ld 2.44 removes
-/// `.reserve : { __reserve_start = .; . += 0; __reserve_end = .; }` as
-/// empty and keeps the code PT_LOAD `R E` (x86-64, AArch64, RISC-V 64).
-/// bald keeps it as a writable section inside the code segment and makes
-/// that PT_LOAD `RWE` (it warns "LOAD segment ... has RWX permissions").
-/// `. = . + 0;` does the same; `. = .;`, a size from a symbol and an omitted
-/// statement match GNU ld. The repaired
-/// audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable
-/// covers the label-only body; the zero-size `. +=` form still widens the
-/// segment.
-/// Consequence: the program's code is writable (and executable data
-/// mappings appear) for every build whose reservation is configured to 0.
-/// Likely crate: empty-section removal treating a zero `. +=` as content
-/// (`crates/bald-layout-segments/src/lib.rs` `drop_empty_sections`).
+/// GNU ld 2.44 removes `.reserve : { __reserve_start = .; . += 0; __reserve_end
+/// = .; }` as empty and keeps the code PT_LOAD `R E` (x86-64, AArch64, RISC-V
+/// 64). `. = . + 0;` does the same; `. = .;`, a size from a symbol and an
+/// omitted statement match GNU ld.
 #[test]
 fn gnu_zero_size_dot_advance_in_an_insert_section_does_not_make_code_writable() {
     let main = "#include <stdio.h>\nint main(void) { puts(\"ok\"); return 0; }\n";
@@ -525,23 +432,9 @@ fn gnu_zero_size_dot_advance_in_an_insert_section_does_not_make_code_writable() 
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: runtime. Input: real-script (a project `INSERT AFTER .tdata`
-/// fragment for an aligned table, linked with LLD - GNU ld rejects the TLS
-/// gap) with compiler-generated C, linked by `aarch64-linux-gnu-gcc
-/// -fuse-ld=lld`; found by the round-46 script-layout harness (space
-/// I.lld on AArch64, 36 configs: `AFTER .tdata` / `BEFORE .tbss`, leading or
-/// trailing `ALIGN`, empty or with a const or code entry, `-pie`,
-/// `-no-pie`, `-static`).
-/// Rule: LLD 23 links
-/// `.tbl : { . = ALIGN(64); __tbl_start = .; KEEP(*(.tbl)) __tbl_end = .; }`
-/// between `.tdata` and `.tbss` and the program reads and writes its TLS
-/// variables normally (`3 4`). bald's ld.lld personality links it too, but
-/// its AArch64 program dies with SIGSEGV before printing (its PT_TLS grows
-/// to a 64 KiB file image spanning the table; x86-64 and RISC-V 64 run).
-/// Consequence: the program crashes at start-up.
-/// Likely crate: ld.lld TLS segment / TP offsets with a non-TLS section
-/// between `.tdata` and `.tbss` on AArch64 (`crates/bald-layout-segments`,
-/// TLS template bounds).
+/// LLD 23 links `.tbl : { . = ALIGN(64); __tbl_start = .; KEEP(*(.tbl))
+/// __tbl_end = .; }` between `.tdata` and `.tbss` and the program reads and
+/// writes its TLS variables normally (`3 4`).
 #[test]
 fn lld_aarch64_aligned_insert_between_tdata_and_tbss_keeps_tls_working() {
     let main = "#include <stdio.h>\n__thread int tv = 3;\n__thread int tb;\n\

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit of bald's s390x and PowerPC64 (ELFv2 little-endian, ELFv1
-//! big-endian) ELF backends: realistic C/C++ programs cross-compiled with
-//! GCC and Clang, linked by bald's GNU and ld.lld personalities, compared
-//! with GNU ld 2.42 (`<triple>-ld`) and LLD 23, and run under qemu.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -39,7 +34,6 @@ fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str])
     obj
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -74,22 +68,15 @@ fn exported(file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Every ELFv1 (big-endian ppc64, e.g. Debian ppc64) shared library built
-/// from ordinary C. GNU ld 2.42 (`powerpc64-linux-gnu-ld`) exports each
-/// function once, under its descriptor name (`api`, in `.opd`); with its
-/// default `--dotsyms` it only ever *defines* a `.api` code-entry symbol on
-/// demand, for an old-style `bl .api` reference, and never exports one.
-/// bald's new ELFv1 dot-entry aliases (`bald-input-ppc64-opd`
-/// `dot_entries`) synthesise a global `.api` for every global descriptor of
-/// every input object, whether or not anything names it, and they become
-/// ordinary exports: the library's `.dynsym` (and `nm -D`) lists `.api`,
-/// `.api2` next to `api`, `api2`, doubling the exported ABI. Debian's
+/// Every ELFv1 (big-endian ppc64, e.g. Debian ppc64) shared library built from
+/// ordinary C. GNU ld 2.42 (`powerpc64-linux-gnu-ld`) exports each function
+/// once, under its descriptor name (`api`, in `.opd`); with its default
+/// `--dotsyms` it only ever *defines* a `.api` code-entry symbol on demand, for
+/// an old-style `bl .api` reference, and never exports one. Debian's
 /// `dpkg-gensymbols` then reports new `.api@Base` symbols for every package
-/// (fatal at `-c4`), and the same aliases appear as new global definitions
-/// in `ld -r` output. Found linking a C++ library for ELFv1, whose `.dynsym`
-/// grew from 2 to 12 names compared with the GNU-linked one.
+/// (fatal at `-c4`), and the same aliases appear as new global definitions in
+/// `ld -r` output. Found linking a C++ library for ELFv1, whose `.dynsym` grew
+/// from 2 to 12 names compared with the GNU-linked one.
 #[test]
 fn ppc64_elfv1_shared_library_does_not_export_dot_code_entry_aliases() {
     let Some(gcc) = elfv1_gcc() else {
@@ -143,21 +130,13 @@ fn call_labels(objdump: &str, file: &Path) -> Vec<(String, String)> {
     calls
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// The ppc64 counterpart of round 6's s390x PLT-label finding, in a
-/// separate backend: any ppc64le library or program calling into another
-/// shared library. GNU ld 2.42 names every PLT call stub with a local
-/// `.symtab` symbol (`0000001a.plt_call.lib_add`, its default
-/// `--emit-stub-syms`) and LLD 23 names its stubs `__plt_lib_add`, so
-/// `objdump -d` (and gdb, which reads the same symbols) shows each call as
-/// `bl <...plt_call.lib_add>` / `bl <__plt_lib_add>`. bald (both the `ld`
-/// and `ld.lld` personalities) emits no stub symbols, so binutils falls
-/// back to its synthetic `@plt` names for the lazy glink entries, which
-/// lie before the stubs: `call_add`'s call is shown as
-/// `bl <lib_sub@plt+0x10>` and `call_sub`'s as `<lib_sub@plt+0x20>`,
-/// naming the wrong import for every call. ELFv1 output has the same
-/// labels (`lib_weak@plt+0x5c` for a `printf` call).
+/// Any ppc64le library or program calling into another shared library. GNU ld
+/// 2.42 names every PLT call stub with a local `.symtab` symbol
+/// (`0000001a.plt_call.lib_add`, its default `--emit-stub-syms`) and LLD 23
+/// names its stubs `__plt_lib_add`, so `objdump -d` (and gdb, which reads the
+/// same symbols) shows each call as `bl <...plt_call.lib_add>` / `bl
+/// <__plt_lib_add>`. ELFv1 output has the same labels (`lib_weak@plt+0x5c` for
+/// a `printf` call).
 #[test]
 fn ppc64le_plt_call_stubs_are_labelled_with_their_own_imports() {
     let (gcc, objdump) = ("powerpc64le-linux-gnu-gcc", "powerpc64le-linux-gnu-objdump");
@@ -249,22 +228,13 @@ _start:
 
 const ELFV1_SYSROOT: &str = "/usr/powerpc64-linux-gnu";
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// An ELFv1 program defining an IFUNC and taking its address both in code
-/// and in an initialised pointer, compiled by clang (non-PIE or PIE). Clang
-/// materialises the code-side address TOC-relatively
-/// (`addis r3,r2,my_ifn@toc@ha; addi r3,r3,my_ifn@toc@l`), and the data
-/// word is `R_PPC64_ADDR64 my_ifn`. C requires both to compare equal. bald
-/// documents an ELFv1 IFUNC's address as its `.igot` descriptor slot and
-/// resolves the TOC-relative pair there, but gives the data word an
-/// `R_PPC64_IRELATIVE`, i.e. the resolver's result (the implementation's
-/// own descriptor), so `from_code == from_data` is false (`300 300 0`).
-/// The same program on ppc64le (ELFv2) prints `300 300 1` with bald, and
-/// with gcc (which loads the address from a `.toc` word) both are equal;
-/// only clang's ELFv1 direct form diverges. GNU ld 2.42 is no reference
-/// here: it refuses the non-PIE link ("R_PPC64_TOC16_HA for indirect
-/// function `my_ifn' unsupported") and its PIE output calls garbage.
+/// An ELFv1 program defining an IFUNC and taking its address both in code and
+/// in an initialised pointer, compiled by clang (non-PIE or PIE). Clang
+/// materialises the code-side address TOC-relatively (`addis
+/// r3,r2,my_ifn@toc@ha; addi r3,r3,my_ifn@toc@l`), and the data word is
+/// `R_PPC64_ADDR64 my_ifn`. GNU ld 2.42 is no reference here: it refuses the
+/// non-PIE link ("R_PPC64_TOC16_HA for indirect function `my_ifn' unsupported")
+/// and its PIE output calls garbage.
 #[test]
 fn ppc64_elfv1_ifunc_address_is_the_same_from_code_and_data() {
     let qemu = "qemu-ppc64-static";
@@ -351,19 +321,12 @@ fn tls_symbol_offsets(file: &Path) -> Vec<(String, u64)> {
     found
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Any ppc64 shared library with exported `__thread` variables built with
-/// `-g`. GCC describes each variable's location as `DW_OP_const8u <offset>;
+/// Any ppc64 shared library with exported `__thread` variables built with `-g`.
+/// GCC describes each variable's location as `DW_OP_const8u <offset>;
 /// DW_OP_form_tls_address`, the offset filled by `R_PPC64_DTPREL64 var +
 /// 0x8000` in `.debug_info`. GNU ld 2.42 (`powerpc64le-linux-gnu-ld`, and
-/// `powerpc64-linux-gnu-ld` for ELFv1) and LLD 23 write the variable's
-/// offset in the module's TLS block (its `st_value`). bald's GNU
-/// personality writes 0 for every *exported* (preemptible) variable — the
-/// value it uses when a loadable `DTPREL64` gets a dynamic record — while
-/// local ones are right, and its ld.lld personality matches LLD. gdb then
-/// shows `b` and `c` with the value of `a` whenever it prints them from a
-/// program using the library. Same on ELFv1 (shared applier).
+/// `powerpc64-linux-gnu-ld` for ELFv1) and LLD 23 write the variable's offset
+/// in the module's TLS block (its `st_value`). Same on ELFv1 (shared applier).
 #[test]
 fn ppc64le_gnu_debug_info_dtprel_of_exported_tls_is_its_offset() {
     let (gcc, objdump) = ("powerpc64le-linux-gnu-gcc", "powerpc64le-linux-gnu-objdump");
@@ -400,20 +363,15 @@ fn ppc64le_gnu_debug_info_dtprel_of_exported_tls_is_its_offset() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// A shared library exporting an IFUNC, linked with `-Bsymbolic-functions`
-/// (Ubuntu's `dpkg-buildflags` default LDFLAGS), used by a non-PIE program
-/// that takes the function's address. s390x-linux-gnu-ld 2.42 does not
-/// treat an `STT_GNU_IFUNC` as a function for `-Bsymbolic-functions`: the
-/// IFUNC stays preemptible, so the library's GOT slot
-/// gets `R_390_GLOB_DAT ifn` and binds to the program's canonical PLT
-/// entry, keeping `ifn == lib_get()` true. bald's GNU personality binds the
-/// IFUNC locally (`R_390_IRELATIVE`, the resolver's result), so the library
-/// and the program disagree about the function's address and the program
-/// prints `1 0`. (The other GNU ld backends do bind IFUNCs locally here —
-/// x86-64, AArch64, RISC-V and ppc64le all write `IRELATIVE`, and bald
-/// matches them — so this is the s390x backend's rule.)
+/// (Ubuntu's `dpkg-buildflags` default LDFLAGS), used by a non-PIE program that
+/// takes the function's address. s390x-linux-gnu-ld 2.42 does not treat an
+/// `STT_GNU_IFUNC` as a function for `-Bsymbolic-functions`: the IFUNC stays
+/// preemptible, so the library's GOT slot gets `R_390_GLOB_DAT ifn` and binds
+/// to the program's canonical PLT entry, keeping `ifn == lib_get()` true. (The
+/// other GNU ld backends do bind IFUNCs locally here — x86-64, AArch64, RISC-V
+/// and ppc64le all write `IRELATIVE`, and bald matches them — so this is the
+/// s390x backend's rule.)
 #[test]
 fn s390x_gnu_bsymbolic_functions_keeps_exported_ifunc_preemptible() {
     let (gcc, qemu, sysroot) = ("s390x-linux-gnu-gcc", "qemu-s390x-static", "/usr/s390x-linux-gnu");

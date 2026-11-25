@@ -1,6 +1,4 @@
 //! Per-architecture ELF back ends: relocations, thunks and veneers, e_flags, relaxation and cross-architecture runs.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod aarch64_arm32_lld;
 mod aarch64_backend;

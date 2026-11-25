@@ -1,6 +1,4 @@
 //! Built-in layouts and default scripts: INSERT and OVERWRITE_SECTIONS, RELRO extents, empty-section bounds.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod compact_segments_and_orphans;
 mod default_script_insert;

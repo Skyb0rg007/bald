@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit findings for riscv64 and 32-bit ARM ELF links (GNU and
-//! ld.lld personalities), compared with GNU ld 2.44 / arm-linux-gnueabihf-ld
-//! 2.42 and LLD 23, run under qemu where a runtime check is needed.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -24,7 +20,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -107,24 +102,17 @@ SECTIONS
 }
 ";
 
-/// Severity: rejection. Input: real-script:U-Boot `arch/arm/cpu/u-boot.lds`.
-///
-/// GNU ld lets an output section with its own address expression set `.`
-/// for everything after it: in U-Boot's ARM script, `.dynsym
-/// _image_binary_end : {…}` follows the `(OVERLAY)` `.bss_start`/`.bss`/
-/// `.bss_end` descriptions (which leave `.` alone, F1450), and `.dynstr`,
-/// `.dynamic` and `.hash` are laid out right after `.dynsym`
-/// (arm-linux-gnueabihf-ld 2.42 and x86 GNU ld 2.44 alike). bald keeps the
-/// "resume at the old `.`" point the non-allocated or removed description
-/// left pending (the F1501/F2128 walker state) across the *placed*
-/// addressed `.dynsym`, and hands it to the next address-less section, so
-/// `.dynstr` lands back at the `.` before the overlays. With this script
-/// that LMA overlaps `.rel.dyn` and the link is refused; with the full
-/// U-Boot script (`-Ttext 0x87800000`, gc-sections) it links but puts
-/// `.dynstr`/`.dynamic`/`.gnu.hash` in a second LOAD at VMA 0x4. The same
-/// happens after any removed addressed section (`.q 0 : { *(.none) } .data
-/// 0x2000 : {…} .rodata : {…}` puts `.rodata` back after `.text`, on x86-64
-/// too). Found linking a U-Boot-style ARM board image (`-pie -Bstatic
+/// GNU ld lets an output section with its own address expression set `.` for
+/// everything after it: in U-Boot's ARM script, `.dynsym _image_binary_end :
+/// {…}` follows the `(OVERLAY)` `.bss_start`/`.bss`/ `.bss_end` descriptions
+/// (which leave `.` alone, F1450), and `.dynstr`, `.dynamic` and `.hash` are
+/// laid out right after `.dynsym` (arm-linux-gnueabihf-ld 2.42 and x86 GNU ld
+/// 2.44 alike). With this script that LMA overlaps `.rel.dyn` and the link is
+/// refused; with the full U-Boot script (`-Ttext 0x87800000`, gc-sections) it
+/// links but puts `.dynstr`/`.dynamic`/`.gnu.hash` in a second LOAD at VMA 0x4.
+/// The same happens after any removed addressed section (`.q 0 : { *(.none) }
+/// .data 0x2000 : {…} .rodata : {…}` puts `.rodata` back after `.text`, on
+/// x86-64 too). Found linking a U-Boot-style ARM board image (`-pie -Bstatic
 /// --no-dynamic-linker -T u-boot.lds`).
 #[test]
 fn gnu_section_after_addressed_successor_of_overlay_resumes_after_it() {

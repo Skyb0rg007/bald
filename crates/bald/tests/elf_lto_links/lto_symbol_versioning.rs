@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-18 differential fuzzing of LTO combined with symbol versioning:
-//! shared libraries and executables mixing native and bitcode objects
-//! (GCC LTO plugin, LLVMgold, clang full/thin LTO) with version scripts,
-//! `.symver` definitions in objects and archive members, `--exclude-libs`,
-//! `-Bsymbolic`, `--default-symver` and `--no-undefined-version`, compared by
-//! `.dynsym` versions, verdef/verneed and `dlvsym` binding at run time.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -76,24 +69,12 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-flto` or
-/// `-flto=thin` static library carrying glibc-style compatibility symbols,
-/// `__asm__(".symver fn_o, fn@V1")` / `.symver dat_o, dat@V1`, bundled into a
-/// shared library with `--exclude-libs=ALL` and a version script that exports
-/// only the library's own API; found by LTO + versioning differential fuzzing,
-/// x86-64 and aarch64 lld seeds).
-///
 /// LLD 23 localizes every definition of an excluded archive member
 /// (`excludeLibs` sets `versionId = VER_NDX_LOCAL`, and
 /// `Symbol::parseSymbolVersion` returns early for a localized symbol), so
 /// neither a non-default `fn@V1` nor a default `fd@@V1` from the member is
 /// exported, even when the script lists `fd` and the library calls it; with
-/// native members bald agrees. With bitcode members (full or thin LTO) bald
-/// exports `dat@V1`, `fn@V1` and `fd@@V1` (and `@@@` definitions): the
-/// versioned definitions that come back from LTO no longer count as the
-/// excluded member's, so the bundled static library's versions leak into the
-/// shared library's ABI and consumers or `dlvsym(h, "fn", "V1")` bind to them.
-/// GNU mode hides them as GNU ld does.
+/// native members bald agrees. GNU mode hides them as GNU ld does.
 #[test]
 fn lld_exclude_libs_hides_versioned_definitions_from_bitcode_members() {
     if !have_llvm_lto() {
@@ -184,22 +165,11 @@ impl Gnu {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (`gcc -O2 -flto` shared
-/// library whose version script still lists a function the code later made
-/// `__attribute__((visibility("hidden")))`, linked with
-/// `--no-undefined-version`; also an `-flto` executable whose version script
-/// lists an unexported function, and a `--whole-archive` bitcode member hidden
-/// by `--exclude-libs=ALL`; found by LTO + versioning differential fuzzing,
-/// GNU x86-64 seed 4312, and the same with LLVMgold and on aarch64).
-///
 /// GNU ld 2.44 checks `--no-undefined-version` against the symbol table that
 /// holds the plugin's IR definitions, so a listed name defined by claimed IR
 /// counts as defined even when LTO then internalizes and deletes it (hidden,
 /// excluded, or not exported from an executable); it links all three, as bald
-/// does for the same objects built without `-flto`. bald (GNU personality)
-/// checks after LTO, finds no definition and refuses: "version script assigns
-/// version to undefined symbol `hid` (--no-undefined-version)". The ld.lld
-/// personality was repaired for this (F611); the GNU path still has it.
+/// does for the same objects built without `-flto`.
 #[test]
 fn gnu_no_undefined_version_counts_internalized_ir_definitions() {
     if !have_gcc_lto() {
@@ -237,23 +207,12 @@ fn gnu_no_undefined_version_counts_internalized_ir_definitions() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`gcc -O2 -flto` static
-/// library whose source versions an entry point with the assembler form
-/// `__asm__(".symver f, f@@@V2")`, bundled into a shared library with
-/// `--exclude-libs=ALL` and a version script that also names `f`; found by
-/// LTO + versioning differential fuzzing, GNU x86-64 seed 7331 with an
-/// IFUNC `f`).
-///
 /// GNU ld 2.44 hides every definition of an excluded archive member, versioned
 /// ones included, whatever the version script lists: with the member built
 /// natively or with `-flto` it exports only the library's own `callall@@V1`
-/// (the member's `p` stays hidden too), and bald agrees for the native
-/// member. For the GCC bitcode member bald exports `f@@V2`: the GNU path
-/// records the member's excluded names from the plugin's symbol table (`f`),
-/// while the object LTO returns defines `f@@V2`, which no longer matches, so
-/// the bundled library's entry point becomes part of the shared library's
-/// ABI. (The ld.lld path
-/// computes exclusion separately and leaks `name@VER` definitions instead.)
+/// (the member's `p` stays hidden too), and bald agrees for the native member.
+/// (The ld.lld path computes exclusion separately and leaks `name@VER`
+/// definitions instead.)
 #[test]
 fn gnu_exclude_libs_hides_triple_at_versions_from_gcc_bitcode_members() {
     if !have_gcc_lto() || !have("gcc-ar") {

@@ -1,5 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Neighbor coverage for GNU script ownership and empty input descriptions.
 use bald_test_support_base::elf_core::TestDir;
 use std::path::Path;
 use std::process::{Command, Output};

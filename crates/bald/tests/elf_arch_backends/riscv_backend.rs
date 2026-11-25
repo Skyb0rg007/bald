@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of the RISC-V back end (rv64 and rv32, no relaxation or
-//! attribute merging) against GNU ld 2.44 (riscv64 cross) and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -23,7 +20,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -74,18 +70,11 @@ fn section(image: &Path, name: &str) -> (u64, u64) {
     (u64::from_str_radix(fields[2], 16).unwrap(), u64::from_str_radix(fields[4], 16).unwrap())
 }
 
-/// Severity: wrong-output (accepts a link LLD refuses; rewrites the
-/// instruction).
-///
-/// A34-RISCV-01. GNU ld rewrites an `auipc` (`R_RISCV_PCREL_HI20`) whose
-/// target is beyond its ±2 GiB reach but within a `lui`'s into `lui` in a
-/// position-dependent rv64 image (`riscv_zero_pcrel_hi_reloc`). LLD 23 has no
-/// such rewrite: it reports "relocation R_RISCV_PCREL_HI20 out of range:
-/// -1048575 is not in [-524288, 524287]". bald applies GNU's rewrite in
-/// ld.lld mode too and links. Repro: `1: auipc a0, %pcrel_hi(t); addi a0,
-/// a0, %pcrel_lo(1b)` linked with `-Ttext=0x100000000 --defsym t=0x1234`.
-/// Offending code: `crates/bald-output-apply-riscv64/src/lib.rs`
-/// `apply_section` (`lui_instead` is not gated on `!layout.lld`).
+/// GNU ld rewrites an `auipc` (`R_RISCV_PCREL_HI20`) whose target is beyond its
+/// ±2 GiB reach but within a `lui`'s into `lui` in a position-dependent rv64
+/// image (`riscv_zero_pcrel_hi_reloc`). LLD 23 has no such rewrite: it reports
+/// "relocation R_RISCV_PCREL_HI20 out of range: -1048575 is not in [-524288,
+/// 524287]".
 #[test]
 fn a34_riscv_01_lld_mode_does_not_rewrite_an_out_of_reach_auipc_to_lui() {
     if !tools() {
@@ -103,20 +92,10 @@ fn a34_riscv_01_lld_mode_does_not_rewrite_an_out_of_reach_auipc_to_lui() {
     assert!(!out.status.success() && stderr.contains("out of range"), "LLD 23 refuses the auipc: {stderr}");
 }
 
-/// Severity: wrong-output (accepts an invalid link; the code computes the
-/// load address plus a constant).
-///
-/// A34-RISCV-02. GNU mode `-shared`: an `auipc`/`addi` (`R_RISCV_PCREL_HI20`)
-/// naming a default-visibility absolute symbol (`.set abs1, 0x100100` and
-/// `.globl abs1` in another object) links, writing `abs1 - P`, which is wrong once the library
-/// is loaded anywhere but 0. GNU ld 2.44 refuses ("relocation
-/// R_RISCV_PCREL_HI20 against absolute symbol `abs1' can not be used when
-/// making a shared object"), as bald already does for a hidden absolute
-/// symbol and in a PIE. Offending code:
-/// `crates/bald-reloc-scan-riscv64/src/lib.rs` `check_direct_binding`: the
-/// GNU-local PCREL_HI20 path (`gnu_local_direct`) lets a preemptible
-/// symbol through, and `absolute_global` only recognises non-preemptible
-/// absolute symbols.
+/// GNU mode `-shared`: an `auipc`/`addi` (`R_RISCV_PCREL_HI20`) naming a
+/// default-visibility absolute symbol (`.set abs1, 0x100100` and `.globl abs1`
+/// in another object) links, writing `abs1 - P`, which is wrong once the
+/// library is loaded anywhere but 0.
 #[test]
 fn a34_riscv_02_gnu_shared_pcrel_to_a_preemptible_absolute_symbol_is_refused() {
     if !tools() {
@@ -131,18 +110,13 @@ fn a34_riscv_02_gnu_shared_pcrel_to_a_preemptible_absolute_symbol_is_refused() {
     assert!(!out.status.success() && stderr.contains("abs1"), "GNU ld 2.44 refuses the link: {stderr}");
 }
 
-/// Severity: wrong-decision (valid link refused).
-///
-/// A34-RISCV-03. GNU mode `-pie`/`-shared`: a lone `%lo` (`R_RISCV_LO12_I`
-/// `addi a0, a0, %lo(loc)`, `R_RISCV_LO12_S` `sw a0, %lo(gd)(a1)`) naming a
-/// local or global data symbol is refused ("cannot be used in a
-/// position-independent output"). GNU ld 2.44 (and 2.42) only refuse the
-/// `%hi` half (`R_RISCV_HI20`); they link these, writing the link-time low
-/// 12 bits (which a page-aligned load bias leaves unchanged), with no
-/// dynamic relocation. (LLD 23 refuses, as ld.lld mode does.) Offending
-/// code: `crates/bald-reloc-scan-riscv64/src/lib.rs` `scan` (the `HI20 |
-/// LO12_I | LO12_S | ...` arm calls `Demands::absolute_field`, whose
-/// `pic && moves()` refusal also applies to GNU mode's LO12).
+/// GNU mode `-pie`/`-shared`: a lone `%lo` (`R_RISCV_LO12_I` `addi a0, a0,
+/// %lo(loc)`, `R_RISCV_LO12_S` `sw a0, %lo(gd)(a1)`) naming a local or global
+/// data symbol is refused ("cannot be used in a position-independent output").
+/// GNU ld 2.44 (and 2.42) only refuse the `%hi` half (`R_RISCV_HI20`); they
+/// link these, writing the link-time low 12 bits (which a page-aligned load
+/// bias leaves unchanged), with no dynamic relocation. (LLD 23 refuses, as
+/// ld.lld mode does.)
 #[test]
 fn a34_riscv_03_gnu_pic_lone_lo12_links_with_link_time_low_bits() {
     if !tools() {
@@ -163,17 +137,12 @@ fn a34_riscv_03_gnu_pic_lone_lo12_links_with_link_time_low_bits() {
     }
 }
 
-/// Severity: accepts-invalid (wrong-output).
-///
-/// A34-RISCV-04. GNU mode: an `R_RISCV_PCREL_LO12_I` whose symbol is a
-/// section symbol with a non-zero addend (`.reloc ., R_RISCV_PCREL_LO12_I,
-/// .text+4`) is resolved by looking up the HI20 at the section symbol's own
-/// value and adding the addend to the value, silently pairing it with an
-/// unrelated `auipc` at the section start. GNU ld 2.44 refuses it
-/// ("dangerous relocation: %pcrel_lo section symbol with an addend").
-/// Offending code: `crates/bald-output-apply-riscv64/src/lib.rs`
-/// `apply_section` (`lo_value`), which never checks `STT_SECTION` in GNU
-/// mode.
+/// GNU mode: an `R_RISCV_PCREL_LO12_I` whose symbol is a section symbol with a
+/// non-zero addend (`.reloc ., R_RISCV_PCREL_LO12_I, .text+4`) is resolved by
+/// looking up the HI20 at the section symbol's own value and adding the addend
+/// to the value, silently pairing it with an unrelated `auipc` at the section
+/// start. GNU ld 2.44 refuses it ("dangerous relocation: %pcrel_lo section
+/// symbol with an addend").
 #[test]
 fn a34_riscv_04_gnu_pcrel_lo12_against_a_section_symbol_with_an_addend_is_refused() {
     if !tools() {
@@ -203,19 +172,10 @@ fn feature_note(value: u32) -> String {
     )
 }
 
-/// Severity: wrong-output (property note) and accepts-invalid.
-///
-/// A34-RISCV-05. ld.lld mode ignores LLD 23's RISC-V CFI options with a
-/// "-z ... ignored" warning: `-z zicfiss=always` (LLD 23 sets
-/// `GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS` in the merged
-/// `GNU_PROPERTY_RISCV_FEATURE_1_AND`, 1 -> 3) and `-z zicfiss-report=error`
-/// / `-z zicfilp-unlabeled-report=error` (LLD 23 fails: "file does not have
-/// GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS property"). bald writes 1 and links.
-/// Repro: two objects with a `.note.gnu.property` FEATURE_1_AND of 1
-/// (CFI_LP_UNLABELED). Offending code: `crates/bald-args-parse-b/src/core.rs`
-/// `-z` handling (these keywords fall through to `handle_z`'s "ignored")
-/// and `crates/bald-gnu-properties/src/lib.rs` `merge` (no RISC-V report or
-/// force options).
+/// `-z zicfiss=always` (LLD 23 sets `GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS` in
+/// the merged `GNU_PROPERTY_RISCV_FEATURE_1_AND`, 1 -> 3) and `-z
+/// zicfiss-report=error` / `-z zicfilp-unlabeled-report=error` (LLD 23 fails:
+/// "file does not have GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS property").
 #[test]
 fn a34_riscv_05_lld_mode_riscv_cfi_options_act_like_lld() {
     if !tools() {
@@ -242,21 +202,15 @@ fn a34_riscv_05_lld_mode_riscv_cfi_options_act_like_lld() {
     }
 }
 
-/// Severity: wrong-output (layout and symbol values, low).
-///
-/// A34-RISCV-06. GNU mode built-in layout without `-z separate-code` (the
-/// RISC-V and AArch64 default; `-z noseparate-code` on x86): GNU ld's
-/// `DATA_SEGMENT_END` re-runs `DATA_SEGMENT_ALIGN` without the
-/// page-offset skew when that saves a common page (`lang_size_segment`:
-/// `first = -base & (page-1)`, `last = end & (page-1)`, both non-zero, base
-/// and end on different pages, `first + last <= page`). For a riscv64
-/// static link of a 2-byte `.text`, 0x2000 bytes of `.data` and 0xf60 of
-/// `.bss`, GNU ld 2.44 (and 2.42) put `.data` at 0x11000; bald keeps
-/// 0x110b2, which also moves `__DATA_BEGIN__`, `__global_pointer$` and
-/// `_end`. (bald does this re-run only for headerless x86 output,
-/// A34-RAWFMT-14.) Offending code:
-/// `crates/bald-layout-builtin-segments/src/lib.rs` (the
-/// `page_saving_start` call is gated on `headerless` and x86).
+/// GNU mode built-in layout without `-z separate-code` (the RISC-V and AArch64
+/// default; `-z noseparate-code` on x86): GNU ld's `DATA_SEGMENT_END` re-runs
+/// `DATA_SEGMENT_ALIGN` without the page-offset skew when that saves a common
+/// page (`lang_size_segment`: `first = -base & (page-1)`, `last = end &
+/// (page-1)`, both non-zero, base and end on different pages, `first + last <=
+/// page`). For a riscv64 static link of a 2-byte `.text`, 0x2000 bytes of
+/// `.data` and 0xf60 of `.bss`, GNU ld 2.44 (and 2.42) put `.data` at 0x11000;
+/// bald keeps 0x110b2, which also moves `__DATA_BEGIN__`, `__global_pointer$`
+/// and `_end`.
 #[test]
 fn a34_riscv_06_gnu_data_segment_saves_a_page_like_lang_size_segment() {
     if !tools() {
@@ -272,18 +226,13 @@ fn a34_riscv_06_gnu_data_segment_saves_a_page_like_lang_size_segment() {
     assert_eq!(data, 0x11000, "GNU ld 2.44 drops the skew to save a page");
 }
 
-/// Severity: wrong-decision (valid link refused).
-///
-/// A34-RISCV-07. ld.lld mode `-pie`: a `.quad` in `.rodata` naming a shared
-/// library's data object or function is refused ("relocation R_RISCV_64
-/// cannot be used against symbol `dv' in read-only section"). LLD 23 links
-/// it as in a non-PIE: the object gets a copy relocation (`R_RISCV_COPY`)
-/// and the function a canonical PLT entry, so no dynamic relocation touches
-/// the read-only word. (The same refusal happens on x86-64 and AArch64;
-/// LLD 23 links all three.) Offending code: the ld.lld-mode read-only word
-/// path (`readonly_word_import` in `crates/bald-reloc-scan/src/lib.rs`,
-/// used by `bald-reloc-scan-riscv64`'s `kind == Self::WORD` arm only when
-/// not `shared`), which does not offer the import an address in a PIE.
+/// A `.quad` in `.rodata` naming a shared library's data object or function is
+/// refused ("relocation R_RISCV_64 cannot be used against symbol `dv' in
+/// read-only section"). LLD 23 links it as in a non-PIE: the object gets a copy
+/// relocation (`R_RISCV_COPY`) and the function a canonical PLT entry, so no
+/// dynamic relocation touches the read-only word. (The same refusal happens on
+/// x86-64 and AArch64; LLD 23 links all three.) Offending code: the ld.lld-mode
+/// read-only word path, which does not offer the import an address in a PIE.
 #[test]
 fn a34_riscv_07_lld_pie_readonly_word_to_a_library_symbol_uses_copy_and_canonical_plt() {
     if !tools() {
@@ -352,24 +301,14 @@ fn dynamic_slot(image: &Path, rtype: &str, symbol: &str) -> u64 {
     u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
 }
 
-/// Severity: wrong-output (GNU mode: run-time crash; ld.lld mode: a
-/// different GOT load than LLD's).
-///
-/// A34-RISCV-08. The addend of an `R_RISCV_TLSDESC_HI20`
-/// (`%tlsdesc_hi(lv+8)`) is always added to the descriptor's GOT address,
-/// and never to the TP-offset slot of a descriptor relaxed to initial-exec,
-/// whatever the personality. bald's other TLS GOT high parts
-/// (`TLS_GOT_HI20`, `TLS_GD_HI20`, `GOT_HI20`) follow each reference:
-/// GNU ld drops the addend, LLD adds it (`G + A - P`). GNU ld 2.44 `-shared`
-/// points the `auipc`/`ld` at `lv`'s descriptor itself; bald GNU mode points
-/// 8 bytes into it, so the `ld a1` reads the descriptor's argument word and
-/// the `jalr` jumps to it. LLD 23 relaxing `%tlsdesc_hi(ext+4)` of an
+/// The addend of an `R_RISCV_TLSDESC_HI20` (`%tlsdesc_hi(lv+8)`) is always
+/// added to the descriptor's GOT address, and never to the TP-offset slot of a
+/// descriptor relaxed to initial-exec, whatever the personality. GNU ld 2.44
+/// `-shared` points the `auipc`/`ld` at `lv`'s descriptor itself; bald GNU mode
+/// points 8 bytes into it, so the `ld a1` reads the descriptor's argument word
+/// and the `jalr` jumps to it. LLD 23 relaxing `%tlsdesc_hi(ext+4)` of an
 /// imported thread-local to initial-exec loads from `ext`'s
 /// `R_RISCV_TLS_TPREL64` slot + 4; bald ld.lld mode loads from the slot.
-/// Offending code: `crates/bald-output-apply-riscv64/src/lib.rs`
-/// `apply_section`, the `TlsDescForm` computation before the first pass
-/// (`Descriptor(slot + r_addend - p)` in both modes; `InitialExec(slot)`
-/// without the addend).
 #[test]
 fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
     if !tools() {

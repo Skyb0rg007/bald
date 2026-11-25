@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 audit of LTO in the GNU and ld.lld personalities (GCC's
-//! liblto_plugin through collect2, clang full/ThinLTO through LLVMgold),
-//! compared with GNU ld 2.44 and the pinned LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -46,7 +42,6 @@ impl Work {
         out
     }
 
-    /// A directory holding `name` as a symlink to bald, for compiler drivers.
     fn bald_dir(&self, name: &str) -> PathBuf {
         let dir = self.path("bald-bin");
         std::fs::create_dir_all(&dir).expect("create bin dir");
@@ -71,23 +66,16 @@ fn dynsym(work: &Work, file: &str, symbol: &str) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A program built with clang ThinLTO and `--wrap=compute`, where `compute`
-/// is defined in the program's own bitcode and the replacement
-/// `__wrap_compute` comes from a shared library (a hook/mock library linked
-/// `--as-needed`). LLD's `wrapSymbols` creates the `__wrap_compute` reference
-/// with the binding the original symbol had when wrapping happened, before
-/// LTO: the bitcode definition is GLOBAL, so the import is a strong
-/// `GLOBAL UND __wrap_compute`, `libhooks.so` stays DT_NEEDED and the program
-/// prints 1004. bald binds the wrapper reference after code generation, when
-/// the ThinLTO backend has turned the wrapped (LinkerRedefined) `compute` into
-/// a WEAK definition (`bald-resolve-wrappers::intern` copies the post-LTO
-/// rank), so `__wrap_compute` becomes a WEAK import: `--as-needed` then drops
-/// `libhooks.so` (only weak references) and the call through the null import
-/// crashes. Without `--as-needed` the library stays but the import is still
-/// weak, so a missing hook library is not reported at link or load time.
-/// Full LTO is not affected (bald and LLD both import it GLOBAL).
+/// A program built with clang ThinLTO and `--wrap=compute`, where `compute` is
+/// defined in the program's own bitcode and the replacement `__wrap_compute`
+/// comes from a shared library (a hook/mock library linked `--as-needed`).
+/// LLD's `wrapSymbols` creates the `__wrap_compute` reference with the binding
+/// the original symbol had when wrapping happened, before LTO: the bitcode
+/// definition is GLOBAL, so the import is a strong `GLOBAL UND __wrap_compute`,
+/// `libhooks.so` stays DT_NEEDED and the program prints 1004. Without
+/// `--as-needed` the library stays but the import is still weak, so a missing
+/// hook library is not reported at link or load time. Full LTO is not affected
+/// (bald and LLD both import it GLOBAL).
 #[test]
 fn lld_thinlto_wrapped_bitcode_definition_keeps_a_strong_wrapper_import() {
     let Some(work) = Work::new(&["clang", "readelf"]) else {

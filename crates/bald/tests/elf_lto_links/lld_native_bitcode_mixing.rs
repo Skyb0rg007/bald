@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-33 audit: the ld.lld personality mixing native and bitcode
-//! definitions (COMDAT, weak, alias, template static data, TLS) across
-//! objects, archives and DSOs, compared with the pinned LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -26,7 +22,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `ld.lld`.
 fn bald_lld(dir: &Path) -> PathBuf {
     let link = dir.join("ld.lld");
     if !link.exists() {
@@ -87,22 +82,12 @@ fn run(dir: &Path, exe: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated (a program linked with
-/// `--exclude-libs=ALL` and an export version script, against a DSO and a
-/// `-flto` static archive that both carry a header-only template's static
-/// data member; found by the round-33 native+bitcode mixing fuzzer, seed 384,
-/// reduced to C).
-///
 /// LLD 23 marks every definition from an excluded archive member local
 /// (`excludeLibs`) whether the member is native or bitcode, so an executable
 /// does not export `shared_v` even though `libd.so` also defines it and the
-/// version script says `global: *`: the DSO keeps its own copy and the
-/// program prints "7 3" (native or bitcode member alike, and bald agrees for
-/// the native member and for the bitcode member without the version script).
-/// With a bitcode member and the version script, bald exports the
-/// executable's `shared_v`, the DSO's references bind to it and the program
-/// prints "7 7" (the C++ form: the DSO's template static data member and its
-/// guard are preempted, so the DSO's own dynamic initializer is skipped).
+/// version script says `global: *`: the DSO keeps its own copy and the program
+/// prints "7 3" (native or bitcode member alike, and bald agrees for the native
+/// member and for the bitcode member without the version script).
 #[test]
 fn lld_exclude_libs_keeps_a_bitcode_member_definition_local_under_an_executable_version_script() {
     if !tools(&["clang", "clang++", "llvm-ar"]) {
@@ -136,20 +121,10 @@ fn lld_exclude_libs_keeps_a_bitcode_member_definition_local_under_an_executable_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: runtime. Input: compiler-generated (clang -O1 C: a shared
-/// library with a weak default-version definition `.symver foo_impl,
-/// foo@@V2` in one file and a weak plain `foo` in a `-flto` file, both
-/// overridable defaults, exported through a version script; found by the
-/// round-33 symbol-version probes of native+bitcode mixing, reduced).
-///
 /// LLD 23 inserts `foo@@V2` under its stem `foo` (`SymbolTable::insert`), so
 /// the two weak definitions are one symbol resolved in command-line order
 /// whether the files are native or bitcode: with `e.o` (bitcode) first the
-/// library's `foo@@V2` is "foo E", with `c.o` first it is "foo C". bald
-/// agrees when both files are native or both are ThinLTO, but with one
-/// native and one bitcode file it keeps the native definition in either
-/// order (and between a full-LTO and a ThinLTO file, the full-LTO one), so
-/// programs calling `foo` get the other body: "foo C" for `e.o c.o`.
+/// library's `foo@@V2` is "foo E", with `c.o` first it is "foo C".
 #[test]
 fn lld_default_version_definition_and_its_plain_name_resolve_in_input_order_across_bitcode() {
     if !tools(&["clang", "clang++"]) {

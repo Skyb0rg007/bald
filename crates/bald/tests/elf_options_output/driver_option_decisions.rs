@@ -1,16 +1,9 @@
-//! Audit 34 (ARGS): whole-driver option decisions that differ from the
-//! reference linkers.
 use bald_test_support_base::bald_executable;
 use std::process::Command;
 
-/// Severity: wrong-output (an invalid ld64.lld command line is accepted).
-/// Reference: ld64.lld 23 rejects unbalanced lazy-object brackets exactly as
+/// Ld64.lld 23 rejects unbalanced lazy-object brackets exactly as
 /// ld.lld does: `ld64.lld ... m.o --end-lib` fails with "stray --end-lib" and
 /// `--start-lib --start-lib` with "nested --start-lib".
-/// Repro: `bald -flavor darwin -arch arm64 -platform_version macos 11.0 11.0
-/// -dylib m.o --end-lib -o x` links (exit 0).
-/// Offender: bald-native-runtime/src/lib.rs run() reports
-/// `lld_bracket_error` only when the program is ld.lld.
 #[test]
 fn a34_args_08_ld64_lld_rejects_unbalanced_lib_brackets() {
     let dir = tempfile::tempdir().unwrap();
@@ -31,17 +24,12 @@ fn a34_args_08_ld64_lld_rejects_unbalanced_lib_brackets() {
     }
 }
 
-/// Severity: wrong-output (an LC_MAIN stack size no reference writes).
-/// Reference: ld64's Options::checkIllegalOptionCombinations (ld64
+/// Ld64's Options::checkIllegalOptionCombinations (ld64
 /// Options.cpp) refuses a `-stack_size` that is not a multiple of the
 /// segment alignment ("-stack_size must be multiple of segment alignment
 /// (16KB)" on arm64), one above 512MB on arm64, and any `-stack_size` for a
 /// dylib; ld64.lld 23 does not implement the option and ignores it ("not yet
 /// implemented") rather than write it.
-/// Repro: `bald -flavor darwin -arch arm64 ... me.o -stack_size 0x100001`
-/// links and writes LC_MAIN stacksize 1048577.
-/// Offender: bald-args-parse-macho/src/lib.rs (`-stack_size`) and
-/// bald-macho-driver/src/lib.rs, which pass the value through unchecked.
 #[test]
 fn a34_args_24_macho_stack_size_is_validated_like_ld64() {
     if !bald_test_support_macho::macho::have_arm64_clang() {

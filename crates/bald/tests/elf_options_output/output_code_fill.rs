@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-21 audit of output post-processing and code fill (the
-//! placement-candidate code fill of bfd4177d6 and the in-place `.gdb_index`
-//! writer of 866402ba4). Expected bytes are GNU ld 2.44's for the GNU
-//! personality and LLD 23's for the ld.lld personality.
-
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -18,7 +13,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding bald under `name` (personality by program name).
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -46,7 +40,6 @@ fn compile(t: &TestDir, compiler: &str, flags: &[&str], name: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Link with bald under `personality` and return the `.text` bytes.
 fn text_of(t: &TestDir, personality: &str, args: &[&str]) -> Vec<u8> {
     let ld = bald_as(t, personality);
     run_ok(Command::new(&ld).env("BALD_CACHE", "0").current_dir(t.path("")).args(args), "bald");
@@ -68,18 +61,11 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang
-/// --target=powerpc64le-linux-gnu` and `--target=armv7a-linux-gnueabihf`,
-/// `-O2 -ffunction-sections`, a 32-byte aligned function after another).
-///
-/// LLD fills the gaps between input sections of an executable output
-/// section with the target's trap instruction (`TargetInfo::trapInstr`):
-/// `tw 31,0,0` (`7fe00008`) on ppc64, `d4d4d4d4` on ARM (and `break 0` on
-/// LoongArch, `07 07` on s390x). Bald's ld.lld personality uses trap fill
-/// only for x86 and otherwise writes GNU's padding: ppc64 `nop`s
-/// (`60000000`) and ARM zeros (`andeq r0, r0, r0`, which executes as a
-/// no-op). Code that runs into the padding keeps going instead of trapping
-/// at once, and the bytes differ from LLD 23's output.
+/// LLD fills the gaps between input sections of an executable output section
+/// with the target's trap instruction (`TargetInfo::trapInstr`): `tw 31,0,0`
+/// (`7fe00008`) on ppc64, `d4d4d4d4` on ARM (and `break 0` on LoongArch, `07
+/// 07` on s390x). Code that runs into the padding keeps going instead of
+/// trapping at once, and the bytes differ from LLD 23's output.
 #[test]
 fn lld_non_x86_code_padding_is_the_target_trap() {
     if !have("clang") || !have("llvm-objcopy") {

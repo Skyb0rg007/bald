@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-32 audit: unusual-but-real ELF input features (compressed sections,
-//! `-b binary`, split-stack, LLVM-specific section types, extended numbering).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -37,19 +34,14 @@ fn link_dir(dir: &Path, name: &str, target: &Path) -> PathBuf {
     sub
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// GNU ld 2.44 never garbage-collects sections of non-ELF inputs: BFD's
-/// `elf_gc_sweep` skips every input bfd whose flavour is not ELF, so a
-/// `-b binary` blob given directly to a `--gc-sections` link stays in the
-/// image (its `.data` and the `_binary_<name>_start/_end/_size` symbols)
-/// even when no code references it — the usual way to embed a payload,
-/// licence text or resource that is located at run time by scanning the
-/// executable for a marker. bald's GNU personality turns the blob into a
-/// synthetic ELF object and collects it like any unreferenced `.data`, so
-/// the payload bytes and its symbols are gone: the program below that looks
-/// for its payload in `/proc/self/exe` prints `found` with GNU ld and
-/// `missing` with bald. (ld.lld collects such blobs, and bald's ld.lld
-/// personality matches it; only the GNU personality is affected.)
+/// `elf_gc_sweep` skips every input bfd whose flavour is not ELF, so a `-b
+/// binary` blob given directly to a `--gc-sections` link stays in the image
+/// (its `.data` and the `_binary_<name>_start/_end/_size` symbols) even when no
+/// code references it — the usual way to embed a payload, licence text or
+/// resource that is located at run time by scanning the executable for a
+/// marker. (ld.lld collects such blobs, and bald's ld.lld personality matches
+/// it; only the GNU personality is affected.)
 #[test]
 fn gnu_gc_sections_keeps_unreferenced_binary_format_inputs() {
     if !tools(&["gcc", "nm"]) {

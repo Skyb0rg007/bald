@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-37 audit: empty allocated sections holding only labels (after
-//! 87264fe31), i386 TLS text fixups (e33b07e97) and INSERT alignment
-//! (e84864302).
-
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -28,27 +24,14 @@ fn symbol(dir: &Path, image: &str, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} missing from {image}"))
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a C table whose
-/// start marker is a zero-length array in its own section, placed by an
-/// `INSERT AFTER .data` script, as projects add custom tables to the
-/// default layout).
-/// Rule: GNU ld 2.44 removes an output section that ends up empty (no
-/// bytes, no `KEEP`, no assignment) without moving `.`, also when the
-/// section came from an `INSERT` script and has an output `ALIGN`: with
-/// `SECTIONS { .hooks : ALIGN(0x10000) { *(.hooks) } } INSERT AFTER .data;`
-/// and an empty `.hooks` input, `.bss` stays right after `.data`
-/// (`buffer` = 0x402020, one RW LOAD with filesz 4) and only the label
-/// `hooks_start` reads 0x410000. bald's GNU personality follows that rule
-/// for the same layout written as a full `-T` script (and documents it in
-/// docs/compatibility.md), but under `INSERT` it advances `.` to the
-/// removed section's alignment: `.bss` moves to 0x410000 (`buffer` =
-/// 0x410000) and the RW LOAD gets `p_align` 0x10000 with ~56 KiB of file
-/// padding. The same happens on ARM (`arm-linux-gnueabihf` glibc static:
-/// `.bss` at 0x80000 instead of right after `.data`). With no `.hooks`
-/// input at all bald keeps `.bss` in place; with `KEEP` both linkers move it.
-/// Likely crate: the INSERT replay of removed outputs
-/// (`crates/bald-layout-script-regions/src/lib.rs` `insert_dot` /
-/// `crates/bald-layout-script-walk`).
+/// GNU ld 2.44 removes an output section that ends up empty (no bytes, no
+/// `KEEP`, no assignment) without moving `.`, also when the section came from
+/// an `INSERT` script and has an output `ALIGN`: with `SECTIONS { .hooks :
+/// ALIGN(0x10000) { *(.hooks) } } INSERT AFTER .data;` and an empty `.hooks`
+/// input, `.bss` stays right after `.data` (`buffer` = 0x402020, one RW LOAD
+/// with filesz 4) and only the label `hooks_start` reads 0x410000. The same
+/// happens on ARM (`arm-linux-gnueabihf` glibc static: `.bss` at 0x80000
+/// instead of right after `.data`).
 #[test]
 fn gnu_insert_of_an_empty_aligned_label_section_does_not_move_bss() {
     for tool in ["gcc", "nm"] {

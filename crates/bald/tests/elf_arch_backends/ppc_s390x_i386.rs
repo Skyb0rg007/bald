@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-9 audit of ppc64le/ppc64 (ELFv1), s390x and i386 in bald's GNU and
-//! ld.lld personalities.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,7 +13,6 @@ fn run_ok(command: &mut Command, what: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// A directory holding an `ld` symlink to bald, for `gcc -B`.
 fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -85,22 +81,14 @@ int main(void) {
 }
 "#;
 
-/// Severity: rejection. Input: real-project:go (cgo, `GOARCH=386
-/// go build -buildmode=c-shared -ldflags=-linkmode=external`).
-///
 /// For a 386 shared object Go's linker reaches its TLS slot `runtime.tlsg`
-/// through the GOT with two relocations at one 32-bit field: `R_386_GOTPC`
-/// (GOT + A - P) followed by `R_386_TLS_GOTIE` (the slot's GOT offset + A),
-/// with in-place addend 2. As REL relocations at one offset, GNU ld 2.44
-/// applies them in order, the second taking the first's result as its
-/// addend, so the field becomes the slot's address relative to the PC thunk
-/// and the library works (`go build` with gcc + GNU ld produces a c-shared
-/// library whose exported functions run; this reduced form prints `42 7`).
-/// bald refuses the `-shared` link: "TLS GOT relocation with a nonzero
-/// symbol addend is not supported" (the same objects link as PIE or
-/// position-dependent executables, where the access is relaxed to
-/// local-exec), so no Go c-shared library or plugin can be built for 386
-/// with bald.
+/// through the GOT with two relocations at one 32-bit field: `R_386_GOTPC` (GOT
+/// + A - P) followed by `R_386_TLS_GOTIE` (the slot's GOT offset + A), with
+/// in-place addend 2. As REL relocations at one offset, GNU ld 2.44 applies
+/// them in order, the second taking the first's result as its addend, so the
+/// field becomes the slot's address relative to the PC thunk and the library
+/// works (`go build` with gcc + GNU ld produces a c-shared library whose
+/// exported functions run; this reduced form prints `42 7`).
 #[test]
 fn i386_gnu_shared_go_tls_gotie_with_stacked_gotpc_links() {
     if !have("gcc", &["-m32", "-print-file-name=libc.so"]) {

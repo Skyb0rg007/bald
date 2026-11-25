@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-9 sweep of the round-8 repairs: each repaired rule checked on the
-//! architectures, personalities, stub kinds and output kinds the repair did
-//! not touch, against GNU ld and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
@@ -21,7 +17,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// A symlink to bald named `name` (which selects the personality) in `t`.
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let link = t.path(name);
     if !link.exists() {
@@ -52,26 +47,15 @@ const PLT_SEC_SCRIPT: &str = "SECTIONS {\n  . = SIZEOF_HEADERS;\n  .rela.plt : {
                               etext = .;\n  .rodata : { *(.rodata .rodata.*) }\n  . = ALIGN(0x1000);\n\
                               .data : { *(.data .data.*) }\n}\n";
 
-/// Severity: wrong-output. Input: compiler-generated with a GNU `ld
-/// --verbose`-style script (x86-64's default script names `.plt.sec`).
-///
-/// Exposed by round 8's repair of
-/// `audit8_lld_scripts::lld_script_places_ibt_plt_sec_where_the_script_names_it`,
-/// which made `.plt.sec` a linker-made input
-/// (crates/bald-script-linker-made/src/lib.rs). Without IBT (the common
-/// case: any object not built with `-fcf-protection`) there is no
-/// `.plt.sec`; LLD 23 drops the script's empty `.plt.sec` description, and
-/// `.plt` and `.text` share one R+E PT_LOAD. bald run as ld.lld splits the
-/// code at the empty description into two R+E PT_LOADs (`.init .plt` |
-/// `.text .fini`), for executables, PIEs and shared libraries alike;
-/// deleting the `.plt.sec` line, or building with `-fcf-protection=full`,
-/// gives lld's single segment. Any empty description of a linker-made code
-/// input does the same (a separate `.iplt : { *(.iplt) }` or
-/// `.glink : { *(.glink) }`), but `.plt.sec` is in GNU ld's default x86-64
-/// scripts, so every such script link is now affected. The program headers
-/// differ from lld's (one more mapping per image). Found linking a clang PIE
-/// with GNU ld 2.44's `ld --verbose -pie` script through `-fuse-ld=lld`.
-/// Likely crates/bald-layout-script-segments (`lld::header_loads`).
+/// Without IBT (the common case: any object not built with `-fcf-protection`)
+/// there is no `.plt.sec`; LLD 23 drops the script's empty `.plt.sec`
+/// description, and `.plt` and `.text` share one R+E PT_LOAD. Any empty
+/// description of a linker-made code input does the same (a separate `.iplt : {
+/// *(.iplt) }` or `.glink : { *(.glink) }`), but `.plt.sec` is in GNU ld's
+/// default x86-64 scripts, so every such script link is now affected. The
+/// program headers differ from lld's (one more mapping per image). Found
+/// linking a clang PIE with GNU ld 2.44's `ld --verbose -pie` script through
+/// `-fuse-ld=lld`.
 #[test]
 fn lld_script_empty_plt_sec_description_does_not_split_the_code_segment() {
     if !available("clang") {
@@ -129,8 +113,8 @@ fn symbols_containing(readelf: &str, file: &Path, needle: &str) -> Vec<(u64, Str
         .collect()
 }
 
-/// The Go cgo test suite's `stubtest_linux_ppc64le.S`, reduced (as in
-/// `audit8_projects`): `bl sym@notoc` from a function that clobbers r2.
+/// The Go cgo test suite's `stubtest_linux_ppc64le.S`, reduced: `bl sym@notoc`
+/// from a function that clobbers r2.
 const PPC64_P9NOTOC_CALLS: &str = "\
 	.abiversion 2
 	.text
@@ -163,26 +147,15 @@ notoc_func:
 	.section .note.GNU-stack,\"\",@progbits
 ";
 
-/// Severity: wrong-output. Input: real-project:go (cmd/cgo/internal/test,
-/// `stubtest_linux_ppc64le.S`, `GOARCH=ppc64le go test
-/// -ldflags=-linkmode=external`).
-///
-/// Incomplete repair of round 8's PowerPC stub-unwind findings
-/// (`audit8_sweep_cross::ppc64_elfv1_lazy_glink_resolver_has_an_unwind_fde`,
-/// `audit8_ppc32_sparc::ppc32_glink_has_an_unwind_fde`), which describe only
-/// the lazy resolver at the start of `.glink`. A `R_PPC64_REL24_P9NOTOC`
-/// call (round 8's other repair) cannot use Power10 pc-relative loads, so
-/// both linkers write stubs that find their own address with `bl`/`bcl`,
-/// clobbering LR: GNU ld's `<grp>.long_branch.toc_func` and
-/// `<grp>.plt_call.random` (`mflr r12; bcl 20,31,.+4; mflr r11; mtlr r12`),
-/// bald's `long_branch.toc_func` (`mflr r0; bcl; mflr r11; mtlr r0`) and
-/// `plt_call.random.notoc` (`mflr r0; bl <tail>; ...; mtlr r0`). GNU ld's
-/// default `--ld-generated-unwind-info` covers its stubs with an FDE ("r65
-/// in r12" across each sequence); bald's FDEs cover neither of its stubs
-/// (only the resolver's 0x50 bytes of `.glink` and the functions), so
-/// libgcc's `_Unwind_Backtrace`, gdb and perf interrupting a PC inside a
-/// stub find no CFI, or take the clobbered LR as the return address. Likely
-/// crates/bald-plt-unwind/src/ppc64.rs (only the resolver is attached).
+/// A `R_PPC64_REL24_P9NOTOC` call cannot use Power10 pc-relative loads, so both
+/// linkers write stubs that find their own address with `bl`/`bcl`, clobbering
+/// LR: GNU ld's `<grp>.long_branch.toc_func` and `<grp>.plt_call.random`,
+/// bald's `long_branch.toc_func` and `plt_call.random.notoc` (`mflr r0; bl
+/// <tail>; ...; mtlr r0`). GNU ld's default `--ld-generated-unwind-info` covers
+/// its stubs with an FDE; bald's FDEs cover neither of its stubs (only the
+/// resolver's 0x50 bytes of `.glink` and the functions), so libgcc's
+/// `_Unwind_Backtrace`, gdb and perf interrupting a PC inside a stub find no
+/// CFI, or take the clobbered LR as the return address.
 #[test]
 fn ppc64le_p9notoc_call_stubs_have_unwind_fdes() {
     let (gcc, readelf) = ("powerpc64le-linux-gnu-gcc", "powerpc64le-linux-gnu-readelf");
@@ -254,25 +227,9 @@ fn function_order(image: &Path, functions: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang
-/// --target=arm64-apple-macos13 -O2 -fprofile-instr-use=…`, whose
-/// `__LLVM,__cg_profile` is shown as `.cg_profile` lines, linked with an
-/// `-order_file` of startup symbols, as Chromium-style macOS builds pass).
-///
-/// Incomplete repair of round 8's
-/// `audit8_sweep_lld::ld64_lld_sorts_sections_by_call_graph_profile`.
-/// ld64.lld 23 combines the two orderings (`PriorityBuilder::
-/// buildInputSectionPriorities`): the order file's symbols come first, and
-/// the call-graph clustering still orders the rest (`_cold3 _cold2` then
-/// `_main _hot_mid _hot_leaf` then `_cold1`); only
-/// `--no-call-graph-profile-sort` turns it off. bald's ld64.lld personality
-/// drops the profile sort whenever `-order_file` is given, leaving the
-/// remaining functions in input order (`_cold3 _cold2 _cold1 _hot_leaf
-/// _hot_mid _main`), the lld-link `/order:` rule (where lld-link does
-/// disable it) applied to Mach-O. ld.lld's `--symbol-ordering-file` also
-/// keeps the profile sort, and bald's ELF personality matches it.
-/// crates/bald-macho-prepare/src/sections.rs runs `call_graph::order` only
-/// when `order_file.is_none()`.
+/// The order file's symbols come first, and the call-graph clustering still
+/// orders the rest (`_cold3 _cold2` then `_main _hot_mid _hot_leaf` then
+/// `_cold1`); only `--no-call-graph-profile-sort` turns it off.
 #[test]
 fn ld64_lld_order_file_keeps_call_graph_profile_sort_for_the_rest() {
     if !available("llvm-mc") || !available("llvm-nm") {
@@ -355,24 +312,12 @@ fn ld64_lld_order_file_keeps_call_graph_profile_sort_for_the_rest() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang
-/// --target=arm64-apple-macos13 -flto=thin` objects, one in a static
-/// library, linked for distributed ThinLTO as Bazel/Buck/Chromium do).
-///
-/// Incomplete repair of round 8's
-/// `audit8_sweep_lld::lld_link_thinlto_index_only_names_archive_members_like_lld_link`
-/// (and audit6's ELF `lld_thinlto_index_only_suffix_replace_renames_archive_members`):
-/// the third LLD driver was left out. ld64.lld 23 applies
-/// `--thinlto-object-suffix-replace=OLD;NEW` to an archive member's path
-/// before naming its module, so `member.o` of `libm.a` becomes
+/// The third LLD driver was left out. ld64.lld 23 applies
+/// `--thinlto-object-suffix-replace=OLD;NEW` to an archive member's path before
+/// naming its module, so `member.o` of `libm.a` becomes
 /// `libm.a(member.native.o)104` in the index-only list, in
 /// `main.native.o.imports` and in the per-module
-/// `<module>.thinlto.bc`/`.imports` file names. bald's ld64.lld
-/// personality replaces the suffix of plain objects only and writes
-/// `libm.a(member.o)104` everywhere, so a distributed build looking for the
-/// backend inputs/outputs lld names (the `.native.o` spelling its rules
-/// declared) does not find them. bald's ELF and COFF personalities match
-/// their references.
+/// `<module>.thinlto.bc`/`.imports` file names.
 #[test]
 fn ld64_lld_thinlto_index_only_suffix_replace_renames_archive_members() {
     if !available("clang") || !available("llvm-ar") {
@@ -451,22 +396,10 @@ fn ld64_lld_thinlto_index_only_suffix_replace_renames_archive_members() {
     assert_eq!(bald.2, reference.2, "per-module index/imports file names differ from ld64.lld 23");
 }
 
-/// Severity: rejection. Input: compiler-generated (an asset embedded with
-/// `objcopy -I binary -O elf32-littlearm`, `llvm-objcopy -I binary -O
-/// elf32-littlearm` or `ld -r -b binary`, as firmware and embedded Linux
-/// projects embed fonts, certificates and web assets).
-///
-/// The ARM counterpart of round 8's LoongArch repair
-/// (`audit8_loongarch::lld_object_abi_check_skips_dsos_and_objects_without_code`):
-/// an object made from a binary blob has `e_flags` 0 (no EABI version, no
-/// float ABI) and a lone `.data`. LLD 23 does not check ARM `e_flags` at
-/// all, and GNU ld merges flags only from objects that contain code, so both
-/// link the blob into an EABI5 hard-float program (which prints the blob
-/// under qemu). bald refuses the link in both its ld.lld and GNU
-/// personalities: "blob.o: ARM EABI version 0 is not supported (only
-/// version 5)" (crates/bald-elf-arm/src/lib.rs, `merge_eflags`, checks every
-/// input object). bald's own `-b binary` input is accepted, but the same blob
-/// made by GNU `ld -r -b binary` is refused.
+/// An object made from a binary blob has `e_flags` 0 (no EABI version, no float
+/// ABI) and a lone `.data`. LLD 23 does not check ARM `e_flags` at all, and GNU
+/// ld merges flags only from objects that contain code, so both link the blob
+/// into an EABI5 hard-float program (which prints the blob under qemu).
 #[test]
 fn arm_binary_blob_object_without_eabi_flags_links() {
     if !available("clang") || !available("llvm-objcopy") {

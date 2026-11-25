@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-29 audit of the GC, ICF/ordering and code-fill repairs (3cafbcbbc
-//! call-graph/symbol ordering through ICF survivors, f4dd21fa4 ungrouped
-//! LSDA roots in the LLD GC personality, f72af3b10 code-fill contributions)
-//! against LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use std::path::PathBuf;
@@ -17,7 +12,6 @@ fn have(tool: &str, args: &[&str]) -> bool {
     found
 }
 
-/// bald run as `ld.lld`.
 fn bald_lld(t: &TestDir) -> PathBuf {
     let path = t.path("ld.lld");
     if !path.exists() {
@@ -34,19 +28,9 @@ fn compile(t: &TestDir, compiler: &[&str], name: &str, source: &str, object: &st
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang -O2
-/// -ffunction-sections, two C files) with a real-script style
-/// `.text : { *(.text.*) }` (the shape of the Linux kernel's `vmlinux.lds`,
-/// which kernel Propeller/AutoFDO builds link with ld.lld and
-/// `--symbol-ordering-file`).
-///
-/// LLD sorts every input-section description of a SECTIONS script by the
-/// order file (`sortISDBySectionOrder`): the listed sections of all files
-/// go first, in file order, then the rest. Bald's ld.lld personality sorts
-/// the description file by file, so a listed function of a later object
-/// stays behind every section of the earlier ones: with order `tc tb` it
-/// lays out `tb ta tc` where LLD 23 lays out `tc tb ta` (without a script
-/// both give `tc tb ta`).
+/// LLD sorts every input-section description of a SECTIONS script by the order
+/// file (`sortISDBySectionOrder`): the listed sections of all files go first,
+/// in file order, then the rest.
 #[test]
 fn lld_script_symbol_order_moves_sections_across_input_files() {
     if !have("clang", &["--version"]) {
@@ -81,21 +65,14 @@ fn lld_script_symbol_order_moves_sections_across_input_files() {
     assert_eq!(order, ["tc", "tb", "ta"], "LLD 23 places the listed sections of every file first");
 }
 
-/// Severity: rejection. Input: compiler-generated (riscv64-linux-gnu-gcc
-/// or clang --target=riscv64-linux-gnu, -O2 -ffunction-sections; an
-/// optional feature whose backend this link does not provide, dropped by
-/// `--gc-sections`).
-///
-/// LLD scans every FDE's relocations when it roots `.eh_frame`, but keeps
-/// only the LSDA-like targets: a target in an executable section, a section
-/// group or an SHF_LINK_ORDER section is ignored (MarkLive `resolveReloc`
-/// with `fromFDE`). Repair f4dd21fa4 roots every FDE relocation target
-/// after the first that is neither grouped nor link-order, without the
-/// executable check. RISC-V FDEs carry R_RISCV_ADD32/SUB32 pairs for the
-/// address range (and SET6/SUB6 for advance_loc) against the function's
-/// own text section, so every function with unwind info becomes a GC root:
-/// the unused function survives and its undefined reference fails the link
-/// ("undefined symbol: missing_backend"), where LLD 23 links.
+/// LLD scans every FDE's relocations when it roots `.eh_frame`, but keeps only
+/// the LSDA-like targets: a target in an executable section, a section group or
+/// an SHF_LINK_ORDER section is ignored (MarkLive `resolveReloc` with
+/// `fromFDE`). RISC-V FDEs carry R_RISCV_ADD32/SUB32 pairs for the address
+/// range (and SET6/SUB6 for advance_loc) against the function's own text
+/// section, so every function with unwind info becomes a GC root: the unused
+/// function survives and its undefined reference fails the link ("undefined
+/// symbol: missing_backend"), where LLD 23 links.
 #[test]
 fn lld_riscv_gc_does_not_root_functions_through_their_fde_range_relocations() {
     let compiler: &[&str] = if have("riscv64-linux-gnu-gcc", &["--version"]) {

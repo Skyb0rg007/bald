@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of ELF input and library discovery (LIBSEARCH), against GNU
-//! ld 2.42 (native `/usr/bin/ld`), GNU ld 2.44 (`x86_64-linux-gnu-ld.bfd`) and
-//! ld.lld 23.1.1.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -14,7 +10,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -54,22 +49,13 @@ fn link(dir: &Path, personality: &str, args: &[&str]) -> Output {
     Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
-/// Severity: accepts-invalid.
-///
-/// Reference rule: GNU ld 2.42 and 2.44 (`elf_link_add_archive_symbols`)
+/// GNU ld 2.42 and 2.44 (`elf_link_add_archive_symbols`)
 /// refuse an archive that has members but no archive symbol table: "error
 /// adding symbols: archive has no index; run ranlib to add one" (an empty
 /// archive is accepted). GNU also extracts by that index, so a stale index
 /// naming the wrong member leaves the symbol undefined; bald reads member
 /// symbols instead. ld.lld 23 ignores the index and links (bald's ld.lld
 /// personality matches).
-///
-/// Repro: `ar rcS libfoo.a foo.o; ld start.o libfoo.a` fails with GNU ld;
-/// bald (GNU personality) links.
-///
-/// Offending code: GNU-mode archive expansion
-/// (`crates/bald-input-expansion-units/src/archive.rs` `expand`,
-/// `crates/bald-input-archive`), which never consults the armap.
 #[test]
 fn a34_libsearch_02_gnu_refuses_an_archive_without_an_index() {
     let dir = scratch("noindex");
@@ -81,9 +67,7 @@ fn a34_libsearch_02_gnu_refuses_an_archive_without_an_index() {
     assert!(stderr.contains("archive has no index"), "{stderr}");
 }
 
-/// Severity: wrong-output (wrong library / accepts-invalid).
-///
-/// Reference rule: `-nostdlib` makes both GNU ld ("Only search library
+/// `-nostdlib` makes both GNU ld ("Only search library
 /// directories explicitly specified on the command line. Library directories
 /// specified in linker scripts (including linker scripts specified on the
 /// command line) are ignored"; `ldfile_add_library_path` drops non-cmdline
@@ -91,14 +75,6 @@ fn a34_libsearch_02_gnu_refuses_an_archive_without_an_index() {
 /// the push when `ctx.arg.nostdlib`) ignore `SEARCH_DIR`, from `-T` scripts and
 /// from positional scripts. GNU ld 2.42/2.44: "cannot find -lfoo"; ld.lld 23:
 /// "unable to find library -lfoo".
-///
-/// Repro: `echo 'SEARCH_DIR(d)' > sd.ld; ld -nostdlib start.o sd.ld -lfoo`
-/// with `d/libfoo.a`; bald links `d/libfoo.a` in both personalities.
-///
-/// Offending code: `crates/bald-args-script/src/lib.rs` (script
-/// `search_dirs` pushed into `lib_dirs`/`search_dirs` regardless of
-/// `-nostdlib`) and `crates/bald-input-load/src/lib.rs` `note_search_dirs`
-/// for positional scripts.
 #[test]
 fn a34_libsearch_03_nostdlib_ignores_script_search_dirs() {
     let dir = scratch("nostdlib");
@@ -121,20 +97,11 @@ fn a34_libsearch_03_nostdlib_ignores_script_search_dirs() {
     }
 }
 
-/// Severity: rejection.
-///
-/// Reference rule: GNU ld 2.42/2.44 open thin-archive members only when the
+/// GNU ld 2.42/2.44 open thin-archive members only when the
 /// archive index makes them needed, so a thin archive whose unneeded member
 /// file was deleted links; only a needed missing member is an error
 /// ("error opening thin archive member"). ld.lld 23 opens every member up
 /// front and errors (bald's ld.lld personality matches).
-///
-/// Repro: `ar rcsT libm.a foo.o baz.o; rm baz.o; ld start.o libm.a` links
-/// with GNU ld; bald (GNU personality) fails "thin archive member: cannot open
-/// baz.o".
-///
-/// Offending code: `crates/bald-input-archive` (thin member loading during
-/// archive expansion, before any member is selected).
 #[test]
 fn a34_libsearch_05_gnu_thin_archive_tolerates_a_missing_unneeded_member() {
     let dir = scratch("thinmissing");
@@ -145,19 +112,10 @@ fn a34_libsearch_05_gnu_thin_archive_tolerates_a_missing_unneeded_member() {
     assert!(out.status.success(), "GNU ld links; bald: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Severity: missing-diagnostic (fatal under `--fatal-warnings`).
-///
-/// Reference rule: ld.lld 23 `LinkerDriver::addFile` (archive case, lazy
-/// members) warns "<archive>: archive member '<name>' is neither ET_REL nor
-/// LLVM bitcode" for every member that is not a relocatable ELF object or
-/// bitcode: text files, zero-length members, nested archives. bald warns only
-/// for non-relocatable ELF members.
-///
-/// Repro: `ar rcs libj.a junk.txt foo.o; ld.lld --fatal-warnings start.o
-/// libj.a` fails with LLD 23; bald (ld.lld personality) links silently.
-///
-/// Offending code: `crates/bald-input-expansion-units/src/archive.rs` `expand`
-/// (`foreign` members become silent empty `MemberUnit`s).
+/// Ld.lld 23 `LinkerDriver::addFile` (archive case, lazy members) warns
+/// "<archive>: archive member '<name>' is neither ET_REL nor LLVM bitcode" for
+/// every member that is not a relocatable ELF object or bitcode: text files,
+/// zero-length members, nested archives.
 #[test]
 fn a34_libsearch_06_lld_warns_for_non_object_archive_members() {
     let dir = scratch("junkmember");
@@ -178,20 +136,9 @@ fn a34_libsearch_06_lld_warns_for_non_object_archive_members() {
     assert!(!out.status.success(), "LLD 23 fails under --fatal-warnings");
 }
 
-/// Severity: acceptance under `--fatal-warnings`.
-///
-/// Reference rule: ld.lld 23 reports "archive member 'x' is neither ET_REL
-/// nor LLVM bitcode" through `Warn(ctx)`, so `--fatal-warnings` turns it into
-/// an error and the link fails. bald prints the same warning for an ELF
-/// executable member, but with a bare `eprintln!` that the warning counter
-/// never sees, so `--fatal-warnings` still links (exit 0).
-///
-/// Repro: `ld -o exe baz.o -e baz; cp exe exe.o; ar rcs libexe.a exe.o;
-/// ld.lld --fatal-warnings start.o foo.o libexe.a` fails with LLD 23; bald
-/// (ld.lld personality) warns and exits 0.
-///
-/// Offending code: `crates/bald-input-expansion-units/src/archive.rs` `expand`
-/// (`eprintln!("bald: warning: archive member ...")`).
+/// Ld.lld 23 reports "archive member 'x' is neither ET_REL nor LLVM bitcode"
+/// through `Warn(ctx)`, so `--fatal-warnings` turns it into an error and the
+/// link fails.
 #[test]
 fn a34_libsearch_07_lld_fatal_warnings_covers_non_relocatable_archive_member() {
     let dir = scratch("execmember");

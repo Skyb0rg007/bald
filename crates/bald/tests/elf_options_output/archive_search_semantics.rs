@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 audit: archive and library search semantics (`-l` search,
-//! incompatible-library skipping, MinGW library name order) where bald
-//! differs from GNU ld 2.44 or the pinned LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -18,7 +14,6 @@ fn have(tools: &[&str]) -> bool {
     true
 }
 
-/// bald run as `name` (a symlink in `dir`), with the cache off.
 fn bald_as(dir: &Path, name: &str) -> Command {
     let link = dir.join(name);
     if !link.exists() {
@@ -72,19 +67,15 @@ fn i386_program(dir: &Path) -> Option<PathBuf> {
     Some(main)
 }
 
-/// Severity: rejection. Input: real-script:glibc libm.so/libc.so.
 /// GNU ld (ldfile.c `ldfile_try_open_bfd`) reads the `OUTPUT_FORMAT` of a
-/// linker script it finds while searching for `-l<name>` and, when the
-/// format is not the output's, says "skipping incompatible ... when
-/// searching for -l<name>" and keeps searching, exactly as for an
-/// incompatible object or archive. Every x86-64 glibc ships `libm.so`,
-/// `libc.so` and `libm.a` as such scripts (`OUTPUT_FORMAT(elf64-x86-64)
-/// GROUP(...)`), so `gcc -m32 ... -L/usr/lib/x86_64-linux-gnu -lm` (a stray
-/// host `-L` from pkg-config in a 32-bit or cross build) links with GNU ld,
-/// which skips the 64-bit scripts and finds the 32-bit libraries later.
-/// bald takes the first script it finds and fails the link: "incompatible
-/// input script: OUTPUT_FORMAT "elf64-x86-64" is incompatible with input
-/// target "elf32-i386"".
+/// linker script it finds while searching for `-l<name>` and, when the format
+/// is not the output's, says "skipping incompatible ... when searching for
+/// -l<name>" and keeps searching, exactly as for an incompatible object or
+/// archive. Every x86-64 glibc ships `libm.so`, `libc.so` and `libm.a` as such
+/// scripts (`OUTPUT_FORMAT(elf64-x86-64) GROUP(...)`), so `gcc -m32 ...
+/// -L/usr/lib/x86_64-linux-gnu -lm` (a stray host `-L` from pkg-config in a
+/// 32-bit or cross build) links with GNU ld, which skips the 64-bit scripts and
+/// finds the 32-bit libraries later.
 #[test]
 fn gnu_library_search_skips_a_linker_script_for_another_target() {
     let dir = tempfile::tempdir().unwrap();
@@ -108,16 +99,10 @@ fn gnu_library_search_skips_a_linker_script_for_another_target() {
     );
 }
 
-/// Severity: rejection. Input: real-project:thin-archive multilib build.
-/// GNU ld checks the first member of an archive it finds for `-l<name>`
-/// and skips the archive when that member is for another target; for a
-/// thin archive (`ar T`, the default of GN/Chromium and kernel builds) it
-/// opens the first member file the archive names. bald's search reads only
-/// a regular archive's first member and takes any thin archive as
-/// compatible, so a 32-bit link with the 64-bit build's thin `libfoo.a`
-/// earlier on the `-L` path fails ("object machine 62 (ELFCLASS64) does not
-/// match the link's architecture X86") where GNU ld skips it and links the
-/// 32-bit archive found later.
+/// GNU ld checks the first member of an archive it finds for `-l<name>` and
+/// skips the archive when that member is for another target; for a thin archive
+/// (`ar T`, the default of GN/Chromium and kernel builds) it opens the first
+/// member file the archive names.
 #[test]
 fn gnu_library_search_skips_a_thin_archive_for_another_target() {
     let dir = tempfile::tempdir().unwrap();
@@ -147,16 +132,10 @@ fn implib(dir: &Path, path: &str, dll: &str) {
     ok(Command::new("llvm-dlltool").args(["-m", "i386:x86-64", "-d"]).arg(&def).arg("-l").arg(&path), "llvm-dlltool");
 }
 
-/// Severity: wrong-output. Input: real-project:MinGW `-static` build with
-/// an MSVC library directory on the `-L` path.
-/// Under `-Bstatic` (what `x86_64-w64-mingw32-gcc -static` passes), GNU
-/// ld's PE emulation searches every `-L` directory for `lib<name>.a` first
-/// and only then, through `find_potential_libraries`, every directory for
-/// `<name>.lib` (ldfile.c `ldfile_open_file`: one full directory walk per
-/// spelling). bald tries both spellings in each directory in turn, so an
-/// MSVC-style `foo.lib` in an earlier directory (an SDK's `lib/x64`) beats
-/// the MinGW `libfoo.a` in a later one, and the image imports from the
-/// wrong DLL (here `MSVC.dll` instead of `MINGW.dll`).
+/// Under `-Bstatic` (what `x86_64-w64-mingw32-gcc -static` passes), GNU ld's PE
+/// emulation searches every `-L` directory for `lib<name>.a` first and only
+/// then, through `find_potential_libraries`, every directory for `<name>.lib`
+/// (ldfile.c `ldfile_open_file`: one full directory walk per spelling).
 #[test]
 fn gnu_mingw_static_search_tries_lib_a_in_every_directory_before_dot_lib() {
     if !have(&["x86_64-w64-mingw32-gcc", "llvm-dlltool", "llvm-readobj"]) {
@@ -221,17 +200,13 @@ fn ctor_order(dir: &Path, compiler: &str, flags: &[&str], ar_tool: &str, link: &
     Some(String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
-/// Severity: runtime. Input: compiler-generated (`-flto` static library
-/// whose members have constructors).
-/// IR archive members reach LTO in the order the reference extracts them,
-/// as native members reach the output (F1179's repair): `m.o` calls `fb`
-/// from `lib.a`'s second member `b.o`, whose `fb` calls `fa` from the first
-/// member `a.o`. GNU ld hands the GCC plugin `b.o` before `a.o` (the `.res`
-/// file lists `lib.a@<b> ` first), and ld.lld adds `b.o`'s module to LTO
-/// before `a.o`'s, so their programs print `ctor a, ctor b` (GCC) and
-/// `ctor b, ctor a` (LLVM, the same order as without LTO). bald claims the
-/// IR members in archive position order (`a.o` first) in both
-/// personalities, so the constructors run the other way round.
+/// IR archive members reach LTO in the order the reference extracts them, as
+/// native members reach the output: `m.o` calls `fb` from `lib.a`'s second
+/// member `b.o`, whose `fb` calls `fa` from the first member `a.o`. GNU ld
+/// hands the GCC plugin `b.o` before `a.o` (the `.res` file lists `lib.a@<b> `
+/// first), and ld.lld adds `b.o`'s module to LTO before `a.o`'s, so their
+/// programs print `ctor a, ctor b` (GCC) and `ctor b, ctor a` (LLVM, the same
+/// order as without LTO).
 #[test]
 fn lto_archive_members_are_claimed_in_extraction_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -296,17 +271,11 @@ fn macho_initializers(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (C/C++ static library with
-/// constructors in several members).
-/// ld64.lld (like ld64) loads archive members in the order it fetches them
-/// and lays out sections and the initializer table in that load order:
-/// `lib.a` = [d.o, b.o, c.o], `m.o` calls `fb` (b.o), b.o calls `fc`
-/// (c.o, whose lazy symbol is added after b.o is fetched) and c.o calls
-/// `fd` (d.o, fetched while c.o loads), so ld64.lld 23 runs the
-/// constructors b, d, c. bald's Mach-O link orders the extracted members by
-/// archive position (d, b, c), so its initializers run d, b, c: a static
-/// library's constructors run in a different order than with ld64.lld (the
-/// ELF personalities follow extraction order since F1179's repair).
+/// ld64.lld (like ld64) loads archive members in the order it fetches them and
+/// lays out sections and the initializer table in that load order: `lib.a` =
+/// [d.o, b.o, c.o], `m.o` calls `fb` (b.o), b.o calls `fc` (c.o, whose lazy
+/// symbol is added after b.o is fetched) and c.o calls `fd` (d.o, fetched while
+/// c.o loads), so ld64.lld 23 runs the constructors b, d, c.
 #[test]
 fn macho_archive_members_are_laid_out_in_load_order() {
     if !bald_test_support_macho::macho::have_tools() || !have(&["llvm-ar"]) {
@@ -353,19 +322,15 @@ fn macho_archive_members_are_laid_out_in_load_order() {
     assert_eq!(bald, expected, "initializers run in ld64.lld's member load order");
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW static library whose
-/// members have constructors).
 /// GNU ld walks an archive's symbol map in member order and extracts each
 /// member whose name is undefined *at that moment*, so a name that a member
 /// extracted earlier in the same walk made undefined extracts its member in
 /// that walk too (ELF and PE alike; bald's ELF GNU personality does this).
-/// `lib.a` = [b.o, c.o, a.o], `m.o` calls `fa` and `fb`, b.o's `fb` calls
-/// `fc`: GNU ld extracts b, c, a and lays them out (and their `.ctors`) in
-/// that order, so MinGW's CRT runs the constructors a, c, b (it walks
-/// `.ctors` backwards). bald as `x86_64-w64-mingw32-ld` extracts b, a, c,
-/// deferring c.o to a later walk as if the map were checked against the
-/// names undefined when the walk began, and the program runs c, a, b.
-/// (ld.lld's MinGW driver and lld-link load b, a, c, and bald matches them.)
+/// `lib.a` = [b.o, c.o, a.o], `m.o` calls `fa` and `fb`, b.o's `fb` calls `fc`:
+/// GNU ld extracts b, c, a and lays them out (and their `.ctors`) in that
+/// order, so MinGW's CRT runs the constructors a, c, b (it walks `.ctors`
+/// backwards). (ld.lld's MinGW driver and lld-link load b, a, c, and bald
+/// matches them.)
 #[test]
 fn gnu_mingw_archive_walk_extracts_names_made_undefined_during_the_walk() {
     if !have(&["x86_64-w64-mingw32-gcc", "llvm-nm"]) {

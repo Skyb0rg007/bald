@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-19 sweep of the IFUNC binding, per-architecture relocation, thunk
-//! and cross-arch LTO repairs (94ab580db, 8e7ce9645, acf0416d3, df1bc9e7a,
-//! 48aac4c98, 815ae057d, d20182758, ...): the round-15/17 IFUNC, relocation
-//! and LoongArch fuzzers and the round-18 cross-arch LTO fuzzer re-run on
-//! x86-64, i386, AArch64, ARM, RISC-V, ppc64le and s390x (qemu), in bald's
-//! GNU and ld.lld personalities, against GNU ld and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -62,7 +55,6 @@ impl Target {
         true
     }
 
-    /// `gcc` with bald as the linker (through `-B`).
     fn gcc(&self, dir: &Path, bin: &Path) -> Command {
         let mut command = Command::new(self.gcc);
         command.current_dir(dir).env("BALD_CACHE", "0").arg(format!("-B{}/", bin.display()));
@@ -115,22 +107,10 @@ fn ifunc_word_and_got(target: &Target, flags: &[&str]) -> (String, bool) {
     target.run(dir.path(), "prog")
 }
 
-/// Severity: runtime. Input: compiler-generated (armhf gcc `-O1 -fPIC`
-/// program linked `-fuse-ld=lld -no-pie` (or `-static`), with a GNU
-/// `ifunc` it keeps in a function-pointer table and takes the address of
-/// in code; found by the IFUNC fuzzer re-run, ARM seeds 40008/40078/40092/
-/// 40127, reduced).
-///
 /// In a fixed-address ARM executable LLD 23 makes an IFUNC that a data word
 /// (`R_ARM_ABS32 f`) names canonical: the word and the `R_ARM_GOT_BREL` GOT
 /// slot both hold the `.iplt` entry, so `p == tab[0]` and the program prints
-/// `eq=1`. bald's ld.lld personality still writes the canonical `.iplt`
-/// address into the data word but fills the GOT slot with the resolver's
-/// answer (`R_ARM_IRELATIVE`), so the two addresses of one function differ
-/// and the program prints `eq=0`. Round 17 only saw the reference's missing
-/// output for seed 40008; the split is new with the ARM IFUNC GOT repairs
-/// (`bald_layout_ifunc_aliases::resolver_got` / the ARM GOT application
-/// path). bald's GNU personality, and ld.lld PIEs, agree with the reference.
+/// `eq=1`.
 #[test]
 fn arm_lld_fixed_executable_ifunc_got_slot_matches_its_canonical_data_word() {
     if !ARM.usable() {
@@ -146,21 +126,12 @@ fn arm_lld_fixed_executable_ifunc_got_slot_matches_its_canonical_data_word() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (x86-64 gcc `-O1 -fPIC`
-/// program linked `-static` with GNU ld semantics, with a GNU `ifunc` kept
-/// in a function-pointer table and compared with its GOT-loaded address;
-/// found by the IFUNC fuzzer re-run, seed 30051, reduced).
-///
 /// GNU ld 2.44 does not make an IFUNC canonical when only GOT loads
-/// (`R_X86_64_REX_GOTPCRELX`) and 64-bit data words reference it: in a
-/// static executable both the `.got` slot and the `.data` word get an
+/// (`R_X86_64_REX_GOTPCRELX`) and 64-bit data words reference it: in a static
+/// executable both the `.got` slot and the `.data` word get an
 /// `R_X86_64_IRELATIVE` record and hold the implementation, so the program
-/// prints `eq=1`. Since acf0416d3 bald does the same for a dynamically
-/// linked `-no-pie` program (its `fixed_ifunc64` rule in
-/// `bald-output-dyn-relocs` / `bald-layout-dyn-inputs`), but a static
-/// executable never reaches that dynamic-relocation path: the GOT slot holds
-/// the resolver's answer while the data word holds the `.iplt` stub, so
-/// `p != tab[0]` and the program prints `eq=0`.
+/// prints `eq=1`. The GOT slot holds the resolver's answer while the data word
+/// holds the `.iplt` stub, so `p != tab[0]` and the program prints `eq=0`.
 #[test]
 fn x86_64_gnu_static_ifunc_data_word_matches_its_got_slot() {
     if !X86_64.usable() {
@@ -174,22 +145,13 @@ fn x86_64_gnu_static_ifunc_data_word_matches_its_got_slot() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (powerpc64le gcc or clang
-/// `-O1 -mcpu=power10 -fPIE` program linked `-fuse-ld=lld -pie`, with a
-/// GNU `ifunc` defined in another file, kept in a function-pointer table
-/// and compared with its own address; found by the relocation fuzzer
-/// re-run, ppc64le seed 19600, reduced).
-///
-/// With `-mcpu=power10` the code's `&ifn` is an `R_PPC64_GOT_PCREL34` GOT
-/// load and the table holds an `R_PPC64_ADDR64 ifn` word. A function has one
+/// With `-mcpu=power10` the code's `&ifn` is an `R_PPC64_GOT_PCREL34` GOT load
+/// and the table holds an `R_PPC64_ADDR64 ifn` word. A function has one
 /// address: GNU ld (and bald's GNU personality) give both the resolver's
-/// answer, and LLD 23 gives both the canonical PLT entry (`R_PPC64_RELATIVE`
-/// to it in the GOT and in the word). bald's ld.lld personality writes the
-/// word as `R_PPC64_IRELATIVE` (the implementation) but the GOT slot as
-/// `R_PPC64_RELATIVE` to its `.iplt` stub, so `p == tab[0]` is false and the
-/// program prints `eq=0`. The TOC-based (`-mcpu=power9`) GOT load and
-/// non-PIE outputs agree; only the PC-relative GOT form misses the IFUNC
-/// word rule (`bald-output-apply-routing` / ppc64 IFUNC geometry, 48aac4c98).
+/// answer, and LLD 23 gives both the canonical PLT entry (`R_PPC64_RELATIVE` to
+/// it in the GOT and in the word). The TOC-based (`-mcpu=power9`) GOT load and
+/// non-PIE outputs agree; only the PC-relative GOT form misses the IFUNC word
+/// rule.
 #[test]
 fn ppc64le_lld_pie_pcrel_got_load_of_ifunc_matches_its_data_word() {
     const PPC64LE: Target =
@@ -247,25 +209,12 @@ fn ppc64le_lld_pie_pcrel_got_load_of_ifunc_matches_its_data_word() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (`clang++
-/// --target=aarch64-linux-gnu -O0 -flto -static` (or `-static-libstdc++`)
-/// `-fuse-ld=lld` of a one-line `std::string` program against the cross
-/// toolchain's GCC-built `libstdc++.a`; found by the cross-arch LTO fuzzer
-/// re-run, seed 19046 (a C++ unit with a global `std::string`), reduced).
-///
 /// The bitcode defines (prevailing, `plx`) the linkonce_odr helpers
 /// `std::char_traits<char>::length` and `basic_string::_M_construct<const
-/// char*>`; libstdc++.a's `string-inst.o` defines the same COMDAT groups.
-/// LLD 23 extracts 32 libstdc++ members, keeps the LTO object's groups and
-/// the program returns `s.size()`, 1. bald's ld.lld personality extracts 96
-/// members (e.g. `tzdb.o` for `random.o`'s `basic_string::c_str`, which the
-/// already-extracted `string-inst.o` defines, then the whole locale/iostream
-/// closure) and ends with both helpers *undefined weak* in the output: the
-/// LTO object's COMDAT copies are discarded and the archive copies are not
-/// kept either, so the calls from the string constructor become `nop`s.
-/// The string is left uninitialised: the program exits with 24 (`-static`)
-/// or crashes (`-static-libstdc++`). The same objects link correctly
-/// without LTO, with `-O1` LTO codegen, and in bald's GNU personality.
+/// char*>`; libstdc++.a's `string-inst.o` defines the same COMDAT groups. LLD
+/// 23 extracts 32 libstdc++ members, keeps the LTO object's groups and the
+/// program returns `s.size()`, 1. The string is left uninitialised: the program
+/// exits with 24 (`-static`) or crashes (`-static-libstdc++`).
 #[test]
 fn aarch64_lld_static_lto_keeps_linkonce_helpers_shared_with_libstdcxx_archive() {
     if !tools(&["clang++", "qemu-aarch64-static", "aarch64-linux-gnu-g++"]) {

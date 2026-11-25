@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 sweep of GNU ld 2.44's x86-64 ELF `--help` options: options a
-//! real build passes, compared with `/opt/bald-test/binutils-2.44/bin/ld`.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -11,7 +8,6 @@ fn have(tool: &str, probe: &str) -> bool {
     Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
 }
 
-/// bald run as GNU ld (an `ld` symlink in `dir`).
 fn gnu_ld(dir: &Path) -> PathBuf {
     let link = dir.join("ld");
     if !link.exists() {
@@ -52,18 +48,11 @@ fn addresses(exe: &Path, names: &[&str]) -> Vec<u64> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: realistic-asm (a `-ffunction-sections`
-/// C file and a GNU ld 2.44 `--section-ordering-file`, the hot/cold code
-/// layout file binutils 2.44 introduced for bfd).
 /// GNU ld 2.44 reads `--section-ordering-file` as a linker-script fragment
 /// (`.text : { *(.text.c_fn) *(.text.a_fn) }`) that it places ahead of the
-/// default script's own input-section statements, so `c_fn` and `a_fn` go
-/// first in `.text`, in that order (it refuses gold's one-name-per-line
-/// format with "syntax error in section-ordering-file script"). bald run as
-/// `ld` reads the file in gold's format only: the GNU-format lines match no
-/// section, nothing is reordered and no diagnostic is printed, so the code
-/// layout the build asked for (hot functions packed together) silently
-/// does not happen.
+/// default script's own input-section statements, so `c_fn` and `a_fn` go first
+/// in `.text`, in that order (it refuses gold's one-name-per-line format with
+/// "syntax error in section-ordering-file script").
 #[test]
 fn gnu_section_ordering_file_is_a_script_fragment() {
     if !have("gcc", "--version") || !have("nm", "--version") {
@@ -97,16 +86,10 @@ fn gnu_section_ordering_file_is_a_script_fragment() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`gcc -gctf -c` of
-/// two C files that share a struct).
 /// GNU ld 2.44 (built with libctf, as binutils is by default) merges the
-/// inputs' `.ctf` sections into one deduplicated CTF dictionary, so
-/// `objdump --ctf` (libctf) of the executable lists the types of every
-/// translation unit: `struct s` once, and `struct t` from the second
-/// file. bald concatenates the input sections byte for byte; libctf reads
-/// the first dictionary only, so every type, variable and function of the
-/// second translation unit is missing for CTF consumers (DTrace, libctf
-/// users, `objdump --ctf`).
+/// inputs' `.ctf` sections into one deduplicated CTF dictionary, so `objdump
+/// --ctf` (libctf) of the executable lists the types of every translation unit:
+/// `struct s` once, and `struct t` from the second file.
 #[test]
 fn ctf_sections_are_merged_into_one_dictionary() {
     if !have("gcc", "--version") || !have("objdump", "--version") {

@@ -1,16 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (round 12, strict criteria) of linker scripts the program
-//! reads at run time, second pass (SCRIPTRUN2): scripted shared libraries
-//! (full `-T` scripts built from the GNU 2.44 built-in script, and `INSERT`
-//! fragments) loaded through `DT_NEEDED` or `dlopen`, scripted PIE / static
-//! programs on x86-64, i386, ARM/Thumb, ppc64le, s390x and LoongArch, and the
-//! script features round 11 saw only lightly (OVERLAY load images,
-//! `REGION_ALIAS`, exact-fit `MEMORY`, `.ctors`/`.init_array` priority mixes,
-//! forward `ASSERT`s, page-aligned sections, symbols between output sections,
-//! `PROVIDE` against a library definition, `-z separate-code`,
-//! `--gc-sections` with `-shared`). Each personality is compared with its
-//! own reference (GNU ld 2.44, LLD 23.1.1) by running the program.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,25 +54,10 @@ fn run(dir: &Path, exe: &str) -> (Option<i32>, String) {
     (result.status.code(), String::from_utf8_lossy(&result.stdout).into_owned())
 }
 
-/// Severity: wrong-output (category A: the program reads the wrong memory).
-/// Reference: LLD 23 lays an `INSERT`ed output section that carries
+/// LLD 23 lays an `INSERT`ed output section that carries
 /// `SUBALIGN` like any other: its address follows `.` and its PT_LOAD
 /// starts at that address, so `S_start` (the section start) reads the table:
 /// the program below prints `22`.
-/// Repro: `gcc -pie -fuse-ld=lld -Wl,-T,ins.ld` with
-/// `SECTIONS { .tb : SUBALIGN(64) { S_start = .; KEEP(*(.tb.*)) } } INSERT AFTER .text;`
-/// (also `INSERT BEFORE .rodata`, `BEFORE .init_array`, `AFTER .bss`, with
-/// `SUBALIGN(8)` too, PIE and non-PIE): bald as `ld.lld` gives `.tb` a
-/// PT_LOAD at vaddr 0x2000 / offset 0x2000 but section address 0x2180 (the
-/// old `.` plus a page, aligned), so `S_start` points 0x180 past the loaded
-/// table and the program prints `0` (other layouts fault). Without
-/// `SUBALIGN`, or with `ALIGN(64)`, the section and its PT_LOAD agree.
-/// Found by random scripted-DSO generation (seed 36 and others), x86-64,
-/// ARM, i386.
-/// Offender: ld.lld-mode INSERT replay of SUBALIGN output sections
-/// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign`, entered via
-/// `reflow_needed`'s SUBALIGN arm; section address and segment start are
-/// computed separately and not reconciled).
 #[test]
 fn a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment() {
     if !have("gcc") {
@@ -128,23 +101,12 @@ fn builtin_script_with(args: &[&str], before: &str, insert: &str) -> Option<Stri
     placed.then_some(script)
 }
 
-/// Severity: crash (category A: the program faults before `main`).
-/// Reference: LLD 23 with `-z separate-code` and a full script whose
+/// LLD 23 with `-z separate-code` and a full script whose
 /// read-only `.tb` sits between `.text` and `.fini` (the GNU built-in PIE
 /// script with one extra statement) emits three PT_LOADs (R E / R / R E)
 /// that share one virtual page *and* the same file page (offsets equal to
 /// addresses), so whichever mapping wins holds the right bytes: the program
 /// prints `22`.
-/// Repro: `gcc -pie -fuse-ld=lld -Wl,-T,full.ld,-z,separate-code`: bald as
-/// `ld.lld` keeps the three segments on virtual page 0x1000 (0x1000 R E,
-/// 0x1190 R, 0x11a0 R E) but moves the file offsets of the last two a page
-/// on (0x2190, 0x21a0), so the loader maps file page 0x2000 over the code at
-/// 0x1000: SIGSEGV. Without `-z separate-code`, and in GNU mode (GNU ld 2.44
-/// links and runs it), the program prints `22`. Also seen in scripted
-/// shared libraries (`dlopen` segfaults).
-/// Offender: ld.lld-mode `-z separate-code` file-offset padding for
-/// script-placed segments (`crates/bald-layout-script-segments`): pads the
-/// file offset of a segment that does not start a new virtual page.
 #[test]
 fn a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page() {
     if !have("gcc") || !have("ld") {
@@ -163,20 +125,12 @@ fn a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_pa
     assert_eq!(run(&dir, "prog"), (Some(0), "22\n".to_owned()));
 }
 
-/// Severity: wrong-output (category A: constructors run in the wrong order).
-/// Reference: LLD 23 copies `.ctors` input sections that a script collects
+/// LLD 23 copies `.ctors` input sections that a script collects
 /// into `.init_array` unchanged (it reverses nothing), so entries run in
 /// address order. GCC emits the three pointers below as `c, b, a`, and with
 /// `SECTIONS { .init_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
 /// KEEP(*(.init_array .ctors)) } } INSERT BEFORE .fini_array;` the LLD 23
 /// program prints `cba` (also with the full GNU built-in script).
-/// Repro: bald as `ld.lld` reverses each `.ctors` contribution the way GNU
-/// ld does (GNU ld 2.44 prints `abc`, which bald's GNU mode matches), so the
-/// constructors run `abc`. Seen in executables and scripted shared libraries
-/// on x86-64, i386 and LoongArch (random seed 112: `bedca` vs LLD's `beacd`).
-/// Offender: `crates/bald-layout-placement/src/legacy.rs`
-/// `Array::for_section` (applies GNU's `.ctors`/`.dtors` reversal in every
-/// personality).
 #[test]
 fn a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order() {
     if !have("gcc") {
@@ -235,23 +189,11 @@ fn relro_and_section(exe: &Path, name: &str) -> (Option<(u64, u64)>, Option<u64>
     (relro, addr)
 }
 
-/// Severity: crash (category A: a store into a writable section faults).
-/// Reference: GNU ld 2.44 for ppc64le with `-z now` and
+/// GNU ld 2.44 for ppc64le with `-z now` and
 /// `SECTIONS { .tb : { KEEP(*(.tb.*)) } } INSERT BEFORE .data;` places `.tb`
 /// after the RELRO end (its `-z now` built-in script ends RELRO after `.got`,
 /// which also holds `.toc`): a glibc 2.39 PIE / non-PIE / static program that
 /// stores into the table prints `122`.
-/// Repro: bald as `ld` keeps `.toc` and `.plt` as their own sections ahead
-/// of the inserted `.tb` and extends PT_GNU_RELRO over all three (here
-/// 0x1001ffe8..0x10020000 with `.tb` at 0x1001fff8), so once the loader (or
-/// static glibc's start-up) makes RELRO read-only the store faults: the
-/// glibc programs die with SIGSEGV under qemu-ppc64le (`-z lazy`, and the
-/// same objects on x86-64 / AArch64 / RISC-V, agree with GNU). The test
-/// links an assembler-only static program and checks the loader-visible
-/// consequence: `.tb` must lie outside PT_GNU_RELRO.
-/// Offender: GNU-mode ppc64 `-z now` RELRO end with INSERT
-/// (`crates/bald-layout-assign-addresses/src/insert.rs` RELRO region /
-/// `crates/bald-layout-builtin-segments` `has_insert_relro`).
 #[test]
 fn a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable() {
     if !have("llvm-mc") || !have("readelf") {

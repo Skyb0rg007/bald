@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Linker scripts modelled on real projects (gnu-efi, Linux vDSO,
-//! cortex-m-rt, riscv-rt, STM32CubeMX, U-Boot, ...) where bald's GNU or
-//! ld.lld personality diverges from GNU ld 2.44 or LLD 23 (round 4).
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
@@ -127,18 +124,12 @@ _relocate:
 	.section .note.GNU-stack,\"\",@progbits
 ";
 
-/// Severity: wrong-output. Input: real-script:gnu-efi elf_x86_64_efi.lds.
 /// `_DYNAMIC` is a linker-reserved symbol: GNU ld defines it as a hidden
-/// linkage symbol when it creates `.dynamic`
-/// (`_bfd_elf_define_linkage_sym`), and LLD adds it as a hidden reserved
-/// symbol; a script assignment (`_DYNAMIC = .;`, which gnu-efi's EFI scripts
-/// make right before `.dynamic`) only sets its value. Both GNU ld 2.44 and
-/// LLD 23 keep it out of `.dynsym` (and local in `.symtab`). bald turns
-/// the assigned `_DYNAMIC` into an ordinary global, exported from every
-/// EFI application's `.so` stage; without `-Bsymbolic` the startup code's
-/// `lea _DYNAMIC(%rip)` then binds to a preemptible symbol and bald refuses
-/// the link ("R_X86_64_PC32 against `_DYNAMIC` cannot bind to a preemptible
-/// symbol") that both reference linkers accept.
+/// linkage symbol when it creates `.dynamic` (`_bfd_elf_define_linkage_sym`),
+/// and LLD adds it as a hidden reserved symbol; a script assignment (`_DYNAMIC
+/// = .;`, which gnu-efi's EFI scripts make right before `.dynamic`) only sets
+/// its value. Both GNU ld 2.44 and LLD 23 keep it out of `.dynsym` (and local
+/// in `.symtab`).
 #[test]
 fn script_assigned_dynamic_symbol_stays_hidden() {
     if !elf_x86_64_host() {
@@ -254,7 +245,6 @@ table:
 	.word 1
 ";
 
-/// Severity: wrong-output. Input: real-script:cortex-m-rt link.x.
 /// LLD's `createPhdrs` opens a new PT_LOAD whenever an output section's
 /// segment flags change (with the default `--rosegment`), whether or not
 /// the sections share a page, and docs/compatibility.md says bald's ld.lld
@@ -339,7 +329,6 @@ SECTIONS
 }
 ";
 
-/// Severity: rejection. Input: real-script:rp235x-hal memory.x with cortex-m-rt link.x.
 /// A script assignment defines its symbol, so a later `PROVIDE` of the same
 /// name does nothing, and `SECTIONS { ... } INSERT AFTER .text;` only adds
 /// sections: LLD 23 (and GNU ld 2.44) give `_stext` the memory.x value, the
@@ -439,18 +428,13 @@ SECTIONS
 INCLUDE \"nrf_common.ld\"
 ";
 
-/// Severity: rejection. Input: real-script:nRF5 SDK nrf52832_xxaa.ld + nrf_common.ld.
 /// When a `-T` script holds a full `SECTIONS` layout as well as an `INSERT`
 /// fragment, GNU ld uses the full layout in place of its default script and
 /// splices the fragment into it; assignments between the layout's output
-/// sections (`__etext = .;`) are evaluated where they stand. GNU ld 2.44
-/// gives `__etext` 0x18 (after `.text` and the inserted
-/// `.sdh_soc_observers`) and loads `.data` there. bald's GNU personality
-/// evaluates such an assignment as 0 once the script also has an INSERT
-/// fragment (`AT (__etext)` included), so `.data`'s load address lands on
-/// `.text` and the link fails with "section .data LMA [0, 7] overlaps
-/// section .text LMA"; every nRF5 SDK application script has this shape.
-/// (Without the INSERT fragment bald matches GNU; ld.lld mode is right.)
+/// sections (`__etext = .;`) are evaluated where they stand. GNU ld 2.44 gives
+/// `__etext` 0x18 (after `.text` and the inserted `.sdh_soc_observers`) and
+/// loads `.data` there. (Without the INSERT fragment bald matches GNU; ld.lld
+/// mode is right.)
 #[test]
 fn gnu_assignment_between_sections_survives_an_insert_fragment() {
     if !elf_x86_64_host() {

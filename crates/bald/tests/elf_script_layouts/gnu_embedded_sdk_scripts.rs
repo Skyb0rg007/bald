@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-20 audit of embedded and bare-metal linker scripts (STM32CubeMX,
-//! cortex-m-rt, Pico SDK, U-Boot, OpenSBI and TF-A style layouts) in the GNU
-//! and ld.lld personalities. Expected behaviour is GNU ld's (2.44, or 2.42
-//! for 32-bit ARM) or LLD 23's for the ld.lld personality.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -14,7 +9,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding bald under `name` (personality by program name).
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -131,18 +125,13 @@ SECTIONS
 }
 ";
 
-/// Severity: runtime. Input: real-script:STM32CubeMX `STM32xxxx_FLASH.ld`
-/// (compiler-generated Cortex-M object without zero-initialised data).
-///
 /// LLD's `*(.bss)` also matches its own (empty) copy-relocation `.bss`
-/// synthetic section, so the script's `.bss` counts as a section with
-/// inputs, and the inputless `._user_heap_stack` after it inherits its
-/// `SHF_WRITE|SHF_ALLOC` (`adjustOutputSections`): LLD 23 makes the heap
-/// and stack reservation PROGBITS "WA" in an RW PT_LOAD. bald takes the
-/// flags of the last section with ordinary inputs (`.rodata`), so the heap
-/// and stack become read-only "A" in an R PT_LOAD. A firmware that does not
-/// happen to have any `.bss`/`.data` (all state on the stack or heap) gets
-/// a read-only RAM segment: run as an ELF (qemu-user, simulators, loaders
+/// synthetic section, so the script's `.bss` counts as a section with inputs,
+/// and the inputless `._user_heap_stack` after it inherits its
+/// `SHF_WRITE|SHF_ALLOC` (`adjustOutputSections`): LLD 23 makes the heap and
+/// stack reservation PROGBITS "WA" in an RW PT_LOAD. A firmware that does not
+/// happen to have any `.bss`/`.data` (all state on the stack or heap) gets a
+/// read-only RAM segment: run as an ELF (qemu-user, simulators, loaders
 /// honouring p_flags) its first heap write (newlib's `_sbrk` from `end`)
 /// faults; LLD's image works.
 #[test]
@@ -171,20 +160,13 @@ fn lld_heap_after_a_bss_holding_only_the_linker_bss_stays_writable() {
     assert!(!ram.is_empty() && ram.iter().all(|load| load.2 == "RW"), "RAM loads must be RW: {ram:x?}");
 }
 
-/// Severity: wrong-output. Input: real-script:STM32CubeMX `STM32xxxx_FLASH.ld`
-/// (compiler-generated Cortex-M object with `.data` but no `.bss`).
-///
-/// LLD's `assignOffsets` keeps the previous LMA offset for a section
-/// without `AT`/`AT>` only while it stays in the same memory region and the
-/// previous section had no LMA region; after `.data >RAM AT> FLASH` the
-/// next RAM section (here the empty `.bss`, kept for its symbols) resets it
-/// to zero, so the PROGBITS `._user_heap_stack` that follows loads at its
-/// VMA (LLD 23: its PT_LOAD has p_paddr 0x20000004 = p_vaddr). bald lets
-/// the empty `.bss` pass `.data`'s FLASH offset on, so the heap/stack
-/// segment gets p_paddr 0x0800002c in FLASH: a programmer flashing the
-/// ELF by physical address writes 0x600 bytes of zeros into flash after the
-/// `.data` image, and `objcopy -O binary` puts them into the ROM image.
-/// Without the empty `.bss` (or with a non-empty one) bald matches LLD.
+/// LLD's `assignOffsets` keeps the previous LMA offset for a section without
+/// `AT`/`AT>` only while it stays in the same memory region and the previous
+/// section had no LMA region; after `.data >RAM AT> FLASH` the next RAM section
+/// (here the empty `.bss`, kept for its symbols) resets it to zero, so the
+/// PROGBITS `._user_heap_stack` that follows loads at its VMA (LLD 23: its
+/// PT_LOAD has p_paddr 0x20000004 = p_vaddr). Without the empty `.bss` (or with
+/// a non-empty one) bald matches LLD.
 #[test]
 fn lld_section_after_an_empty_bss_loads_at_its_vma_not_the_data_lma() {
     if !have("clang") || !have("readelf") {
@@ -212,10 +194,6 @@ fn lld_section_after_an_empty_bss_loads_at_its_vma_not_the_data_lma() {
     assert_eq!(heap.1, heap.0, "heap/stack PT_LOAD p_paddr: {all:x?}");
 }
 
-/// Severity: crash. Input: realistic-asm (an overlay layout in the style of
-/// the GNU ld manual's `OVERLAY ... : AT (...)` example, started at
-/// `. = BASE + SIZEOF_HEADERS`, assembled by clang's integrated assembler).
-///
 /// LLD 23 links it: the headers get their own R PT_LOAD below `.text`, and
 /// each overlay member its own R E PT_LOAD (PHDR, four LOADs, GNU_STACK).
 /// Run as `ld.lld`, bald aborts with "internal error: planned and emitted
@@ -254,18 +232,13 @@ fn lld_overlay_after_text_at_sizeof_headers_links() {
     assert_eq!(members, [0x90_0000, 0x90_0001], "{all:x?}");
 }
 
-/// Severity: rejection. Input: real-script:cortex-m-rt style `link.x` with
-/// a `memory.x` that `PROVIDE`s its own `_stack_start` (INCLUDEd first).
-///
 /// GNU ld evaluates `PROVIDE(sym = expr)` in statement order and only when
 /// `sym` is referenced and still undefined; the first `PROVIDE` of
 /// `_stack_start` (from memory.x) defines it, so `link.x`'s later
 /// `PROVIDE(_stack_start = _ram_end)` is skipped, its expression is never
-/// evaluated and `_ram_end` stays unreferenced (and unprovided). GNU ld
-/// 2.44 links with `_stack_start` = 0x10002000 (as does LLD 23 and bald's
-/// ld.lld mode). bald's GNU mode refuses the link: "undefined or cyclic
-/// linker alias `_ram_end`". With a plain assignment in memory.x, or a
-/// skipped PROVIDE whose operand is not itself a PROVIDE, bald links.
+/// evaluated and `_ram_end` stays unreferenced (and unprovided). GNU ld 2.44
+/// links with `_stack_start` = 0x10002000 (as does LLD 23 and bald's ld.lld
+/// mode).
 #[test]
 fn gnu_skipped_provide_does_not_need_its_provided_operand() {
     if !have("as") || !have("nm") {

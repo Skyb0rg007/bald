@@ -1,13 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-47 findings of the relocation / arch-backend differential harness
-//! (scratchpad `harness/reloc`). Round 47 added an expected-value oracle (each
-//! atom's run line is fixed by its C source, so a value both linkers agree on
-//! is checked too, and bald's output is validated when the reference crashes
-//! or refuses), freestanding riscv32 / loongarch64 / loongarch32 spaces with a
-//! self-relocating runtime, full/thin LTO models and a C++ atom (key-function
-//! vtables, typeinfo, vague-linkage data, exceptions) on every arch. Each test
-//! is the reduced config of one new bucket.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,8 +14,6 @@ fn works(program: &str, args: &[&str]) -> bool {
 }
 
 impl Case {
-    /// A scratch directory with `bald/` and `ref/` linker directories
-    /// (`ld` and `ld.bfd` symlinks) for `reference`.
     fn new(reference: &Path) -> Self {
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
@@ -78,24 +67,17 @@ impl Case {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated.
 /// C++ gives an inline function's static local (and a template's static data
 /// member) one address in the whole program; GCC emits it as an
 /// `STB_GNU_UNIQUE` object and glibc's loader keeps one copy per process by
 /// resolving every dynamic reference to a unique symbol through its unique
-/// table. A non-PIE program compiled with `-fPIC` reaches its own copy
-/// through a GOT slot; GNU ld 2.44 leaves a symbolic `R_AARCH64_GLOB_DAT` /
+/// table. A non-PIE program compiled with `-fPIC` reaches its own copy through
+/// a GOT slot; GNU ld 2.44 leaves a symbolic `R_AARCH64_GLOB_DAT` /
 /// `R_RISCV_64` / `R_X86_64_GLOB_DAT` for that slot (aarch64 and riscv64
-/// always, x86-64 when the GOT load is not relaxed, e.g. `--no-relax`; also
-/// GNU ld 2.42 s390x), so with a `-Bsymbolic` library defining the same
-/// inline function the program and the library share one object and the
-/// program prints `1`. bald's GNU personality binds the slot at link time, so
-/// the program and the library use two different objects and it prints `0`
-/// (two instances of a singleton, a counter or a guard variable: a C++17
-/// inline variable is constructed twice). The library is linked by GNU ld in
-/// every case. Harness bucket: `RUN cxx ... n=7 1 1 i=9 1 1 ... bald= ...
-/// n=7 0 0 i=9 0 1` (and `RUN cxt ... g=1 1 1 c=1 bald= ... g=2 0 1 c=2`) for
-/// `gnu|{aarch64,riscv64,s390x}|pic|dso|nopie|bsym|{cxx,cxt}`.
+/// always, x86-64 when the GOT load is not relaxed, e.g. `--no-relax`; also GNU
+/// ld 2.42 s390x), so with a `-Bsymbolic` library defining the same inline
+/// function the program and the library share one object and the program prints
+/// `1`. The library is linked by GNU ld in every case.
 #[test]
 fn gnu_non_pie_got_slot_of_a_unique_object_stays_dynamic() {
     // (arch, C++ compiler, GNU ld, QEMU runner command, extra flags)
@@ -154,21 +136,14 @@ fn gnu_non_pie_got_slot_of_a_unique_object_stays_dynamic() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated.
-/// The rule of `audit10_cxx::s390x_gnu_exported_executable_tls_keeps_symbolic_tpoff`
-/// on 32-bit ARM: g++ emits an `inline thread_local` as an `STB_GNU_UNIQUE`
-/// TLS object; a non-PIE program compiled with `-fPIC` reaches it with a
-/// general-dynamic sequence, and because the needed `-Bsymbolic` library
-/// also defines the unique symbol the program exports it. GNU ld (the system
-/// arm-linux-gnueabihf ld 2.42, the only ARM GNU ld installed) keeps the
-/// `tls_index` GOT pair dynamic (`R_ARM_TLS_DTPMOD32` / `R_ARM_TLS_DTPOFF32
-/// tl0`), so the loader binds the program's accesses to the one unique
-/// instance and it prints `500 501 502`. bald's ARM backend resolves the pair
-/// at link time to the program's own copy, so the program and the library
-/// keep two variables and it prints `500 500 501` (the x86-64, i386 and
-/// s390x repairs were not carried over to ARM). Harness bucket: `RUN cxt
-/// ref=cxt t=40 1 1 ... bald=cxt t=40 0 1 ...` for
-/// `gnu|arm|pic|dso|nopie|bsym|cxt`.
+/// G++ emits an `inline thread_local` as an `STB_GNU_UNIQUE` TLS object; a
+/// non-PIE program compiled with `-fPIC` reaches it with a general-dynamic
+/// sequence, and because the needed `-Bsymbolic` library also defines the
+/// unique symbol the program exports it. GNU ld (the system arm-linux-gnueabihf
+/// ld 2.42, the only ARM GNU ld installed) keeps the `tls_index` GOT pair
+/// dynamic (`R_ARM_TLS_DTPMOD32` / `R_ARM_TLS_DTPOFF32 tl0`), so the loader
+/// binds the program's accesses to the one unique instance and it prints `500
+/// 501 502`.
 #[test]
 fn gnu_arm_exported_executable_unique_tls_keeps_a_dynamic_tls_index() {
     let gnu = Path::new("/usr/bin/arm-linux-gnueabihf-ld.bfd");

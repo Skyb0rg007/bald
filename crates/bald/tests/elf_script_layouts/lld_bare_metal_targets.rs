@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 audit findings for bare-metal and embedded links (Cortex-M,
-//! ARMv7-A/R, AArch64 and RISC-V `*-none-*` targets) in the ld.lld
-//! personality, compared with LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -31,7 +27,6 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -103,20 +98,12 @@ fn elf32_moved(from: &Path, to: &Path, delta: u32) {
     std::fs::set_permissions(to, permissions).expect("chmod moved copy");
 }
 
-/// Severity: wrong-output. Input: real-script:Cortex-M SDK script with a
-/// `PHDRS` command (picolibc's `picolibc.ld` style).
-///
-/// When a script's `PHDRS` lists the headers, LLD 23 still appends the
-/// implicit processor headers of the target: PT_ARM_EXIDX for ARM's unwind
-/// table and, on RISC-V only, PT_RISCV_ATTRIBUTES (0x70000003) for the
-/// SHT_RISCV_ATTRIBUTES section. bald's implicit-header pass (the F776
-/// repair) matches the section type 0x70000003 without checking the machine,
-/// and SHT_ARM_ATTRIBUTES has that same value, so every ARM image linked
-/// with `PHDRS` gets an extra program header of type 0x70000003 (readelf:
-/// `LOPROC+0x3`, an undefined type for EM_ARM) covering the non-allocated
-/// `.ARM.attributes` section. LLD and GNU ld write only the declared LOADs
-/// plus PT_ARM_EXIDX; bald's header table has one more entry, and
-/// SIZEOF_HEADERS-based layouts move by one header. GNU mode does the same.
+/// When a script's `PHDRS` lists the headers, LLD 23 still appends the implicit
+/// processor headers of the target: PT_ARM_EXIDX for ARM's unwind table and, on
+/// RISC-V only, PT_RISCV_ATTRIBUTES (0x70000003) for the SHT_RISCV_ATTRIBUTES
+/// section. LLD and GNU ld write only the declared LOADs plus PT_ARM_EXIDX;
+/// bald's header table has one more entry, and SIZEOF_HEADERS-based layouts
+/// move by one header. GNU mode does the same.
 #[test]
 fn arm_phdrs_script_gets_no_riscv_attributes_header() {
     if !tools(&["clang"]) {
@@ -154,22 +141,13 @@ fn arm_phdrs_script_gets_no_riscv_attributes_header() {
     assert_eq!(bald, reference, "bald's program headers must be the script's LOADs plus PT_ARM_EXIDX, as LLD's");
 }
 
-/// Severity: runtime. Input: compiler-generated (Cortex-M firmware that
-/// runs from a slot other than its link address, linked with
-/// `--pic-veneer`, as A/B-slot bootloader images and relocatable
-/// application loaders do).
-///
-/// `--pic-veneer` asks for position-independent long-branch thunks even in
-/// a position-dependent image. LLD 23 then gives Thumb-2 M-profile callers
-/// `__ThumbV7PILongThunk_*` (`movw/movt r12, #offset; add r12, pc; bx r12`),
-/// so a call from flash to a RAM function (or back) reaches the same
-/// relative target wherever the image runs. bald accepts the flag as a no-op
-/// ("bald's thunks are position-independent already"), but its M-profile
-/// thunk style only becomes PIC under `-pie`/`-shared`, so it writes
-/// `__Thumbv7ABSLongThunk_*` (`movw/movt r12, #absolute; bx r12`). Run 1 MiB
-/// above its link address, LLD's image exits 32; bald's branches to the
-/// link-time address and crashes. GNU mode ignores the flag the same way
-/// (GNU ld writes PIC veneers for v6-M and v7-M there).
+/// `--pic-veneer` asks for position-independent long-branch thunks even in a
+/// position-dependent image. LLD 23 then gives Thumb-2 M-profile callers
+/// `__ThumbV7PILongThunk_*`, so a call from flash to a RAM function (or back)
+/// reaches the same relative target wherever the image runs. Run 1 MiB above
+/// its link address, LLD's image exits 32; bald's branches to the link-time
+/// address and crashes. GNU mode ignores the flag the same way (GNU ld writes
+/// PIC veneers for v6-M and v7-M there).
 #[test]
 fn thumb_pic_veneer_thunks_are_position_independent() {
     if !tools(&["clang", "qemu-arm-static"]) {
@@ -232,20 +210,12 @@ fn thumb_pic_veneer_thunks_are_position_independent() {
     assert_eq!(run_moved("bald.elf"), Some(32), "bald's --pic-veneer thunks must branch PC-relatively, as LLD's do");
 }
 
-/// Severity: rejection. Input: realistic-asm (bare-metal AArch64 start-up
-/// code linked without a script, `ld.lld --image-base=ADDR -Ttext=ADDR`).
-///
 /// LLD 23 refuses `-Ttext` below the image base ("specify --image-base"), so
 /// bare-metal builds that place their code at the load address with `-Ttext`
-/// pass the same address as `--image-base`. LLD then links: the header
-/// LOAD and the text LOAD both start at that address (the text mapped last
-/// over the headers, which nothing reads), and the program runs (exit 42
-/// under qemu-aarch64). bald refuses "the LOAD segment of ELF headers
-/// [0x40000000, 0x40000158) and the one of .text [0x40000000, ...) share a
-/// 0x10000-byte page". The F1890 repair (congruent offsets for a section
-/// placed on the header page) covers sections above the headers; a section
-/// whose address falls inside the header range, including `-Ttext` equal to
-/// the image base, is still refused (ARM and RISC-V likewise).
+/// pass the same address as `--image-base`. LLD then links: the header LOAD and
+/// the text LOAD both start at that address (the text mapped last over the
+/// headers, which nothing reads), and the program runs (exit 42 under
+/// qemu-aarch64).
 #[test]
 fn text_at_the_image_base_links_as_lld_does() {
     if !tools(&["clang", "qemu-aarch64-static"]) {
@@ -298,16 +268,8 @@ fn elf64_load_flags(file: &Path) -> Vec<u32> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (AArch64 code built
-/// with `-mexecute-only`, linked with a kernel/firmware `SECTIONS` script and
-/// `--execute-only`).
-///
 /// LLD 23's `--execute-only` maps executable sections execute-only: with or
-/// without a linker script, the text PT_LOAD has `p_flags == PF_X`. bald
-/// honours the flag in its built-in layout (text LOAD `  E`), but under a
-/// `SECTIONS` script it writes the text LOAD `R E`, so the code the build
-/// asked to keep unreadable is mapped readable: the execute-only protection
-/// is silently lost.
+/// without a linker script, the text PT_LOAD has `p_flags == PF_X`.
 #[test]
 fn aarch64_execute_only_text_stays_unreadable_under_a_script() {
     if !tools(&["clang"]) {

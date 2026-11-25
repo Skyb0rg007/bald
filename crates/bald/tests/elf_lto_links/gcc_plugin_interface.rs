@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-28 audit of bald's GCC linker-plugin interface (GNU personality)
-//! against GNU ld 2.44 driving GCC 13's `liblto_plugin`: the symbol
-//! resolutions bald hands the plugin, compared through `-save-temps` `.res`
-//! files and the linked programs.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -54,23 +49,12 @@ fn link_and_run(dir: &Path, linker: &Path, tag: &str, flags: &[&str], sources: &
     String::from_utf8_lossy(&ok(&mut Command::new(&exe), &format!("{tag} run")).stdout).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// Two GCC IR objects declare the same tentative definition (`-fcommon`)
-/// with different sizes: `int table[2];` in the first and `int table[64];`
-/// in the second, which writes all 64 elements. GNU ld merges commons by
-/// size, so it tells the plugin that the larger one prevails
-/// (`PREVAILING_DEF_IRONLY` in the second object, `RESOLVED_IR` in the first)
-/// and GCC allocates 256 bytes. bald ranks the two commons as equals and
-/// picks the first input (`PREVAILING_DEF_IRONLY` for `table[2]`,
-/// `PREEMPTED_IR` for `table[64]`), so GCC emits an 8-byte `table` and the
-/// second object's loop overruns into the next `.bss` object (`guard=112`
-/// here; AddressSanitizer reports a global-buffer-overflow). Same on
-/// x86-64, AArch64 and RISC-V, and in `-shared` links. Found by comparing
-/// `-save-temps` resolution files; legacy C code built with `-fcommon -flto`
-/// (header-declared globals sized differently per unit) hits it.
-/// Likely in `crates/bald-lto-resolution/src/lib.rs` (`settle`: equal-rank
-/// IR definitions go to the first input without comparing common sizes).
+/// Two GCC IR objects declare the same tentative definition (`-fcommon`) with
+/// different sizes: `int table[2];` in the first and `int table[64];` in the
+/// second, which writes all 64 elements. GNU ld merges commons by size, so it
+/// tells the plugin that the larger one prevails (`PREVAILING_DEF_IRONLY` in
+/// the second object, `RESOLVED_IR` in the first) and GCC allocates 256 bytes.
+/// Same on x86-64, AArch64 and RISC-V, and in `-shared` links.
 #[test]
 fn gnu_lto_larger_ir_common_prevails_over_an_earlier_smaller_one() {
     let tmp = tempfile::tempdir().unwrap();
@@ -130,20 +114,12 @@ fn link_dynsyms(dir: &Path, linker: &Path, tag: &str, flags: &[&str], sources: &
     names
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// `--dynamic-list-data` exports an executable's data symbols. For GCC IR,
-/// the only definitions the linker knows to be data are commons
-/// (`LDPK_COMMON`), so GNU ld tells the plugin a prevailing IR common is
-/// `PREVAILING_DEF_IRONLY_EXP` and the common ends up in `.dynsym` (as it
-/// does without LTO), where a `dlopen`ed plugin or `dlsym(RTLD_DEFAULT, ...)`
-/// finds it. bald matches the dynamic list against IR definitions as
-/// functions only (`list.matches(name, false)`), answers
-/// `PREVAILING_DEF_IRONLY`, GCC internalizes the common, and `.dynsym` has
-/// no `com_data`. Found by comparing `-save-temps` resolution files for
-/// `gcc -flto -fcommon -Wl,--dynamic-list-data` (PIE and non-PIE).
-/// Likely in `crates/bald-lto-resolution/src/lib.rs` (the IR prevailing-def
-/// export decision ignores the data-ness of `LDPK_COMMON`).
+/// `--dynamic-list-data` exports an executable's data symbols. For GCC IR, the
+/// only definitions the linker knows to be data are commons (`LDPK_COMMON`), so
+/// GNU ld tells the plugin a prevailing IR common is
+/// `PREVAILING_DEF_IRONLY_EXP` and the common ends up in `.dynsym` (as it does
+/// without LTO), where a `dlopen`ed plugin or `dlsym(RTLD_DEFAULT, ...)` finds
+/// it.
 #[test]
 fn gnu_lto_dynamic_list_data_exports_an_ir_common() {
     let tmp = tempfile::tempdir().unwrap();

@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-3 audit findings for ELF output on the less mainstream
-//! architectures, compared with LLD 23 under the ld.lld personality.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -33,7 +30,6 @@ fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// bald invoked through an `ld.lld` symlink, so the LLD personality applies.
 fn ld_lld(dir: &Path) -> PathBuf {
     let lld = dir.join("ld.lld");
     if !lld.exists() {
@@ -78,16 +74,14 @@ fn branch_target(insn: &str) -> Option<u64> {
 }
 
 /// A branch to an undefined weak function that nothing defines has no
-/// destination; the code guards it and never takes it. LLD 23 resolves
-/// every 64-bit PowerPC branch to such a symbol, the conditional
-/// `R_PPC64_REL14` included, to the branch itself (`bf 2, .`), as bald
-/// does for `bl`/`b` (`R_PPC64_REL24`). For the conditional form bald
-/// (static, `-no-pie` and `-pie`; little- and big-endian ELFv2) instead
-/// branches to a long-branch thunk it plans for the unreachable address 0
-/// (`addis 12, 2, ..; addi 12, 12, ..; mtctr 12; bctr`), so the output
-/// gains code LLD does not write and a taken branch jumps to address 0
-/// rather than spinning in place. Incomplete repair of F1683, which only
-/// stopped refusing the link.
+/// destination; the code guards it and never takes it. LLD 23 resolves every
+/// 64-bit PowerPC branch to such a symbol, the conditional `R_PPC64_REL14`
+/// included, to the branch itself (`bf 2, .`), as bald does for `bl`/`b`
+/// (`R_PPC64_REL24`). For the conditional form bald (static, `-no-pie` and
+/// `-pie`; little- and big-endian ELFv2) instead branches to a long-branch
+/// thunk it plans for the unreachable address 0 (`addis 12, 2, ..; addi 12, 12,
+/// ..; mtctr 12; bctr`), so the output gains code LLD does not write and a
+/// taken branch jumps to address 0 rather than spinning in place.
 #[test]
 fn ppc64_conditional_branch_to_unresolved_weak_branches_to_itself() {
     if !tools(&["clang", "llvm-objdump"]) {
@@ -114,14 +108,9 @@ fn ppc64_conditional_branch_to_unresolved_weak_branches_to_itself() {
     }
 }
 
-/// The same rule on 32-bit PowerPC: LLD 23 resolves a branch to an
-/// unresolved undefined weak function to the branch itself (its
-/// `getRelocTargetVA` uses the place for EM_PPC), conditional `R_PPC_REL14`
-/// forms included. bald does so for `R_PPC_REL24`, but its `R_PPC_REL14`
-/// path computes `0 - P` and skips the range check when the callee is
-/// absent, so the 16-bit field silently keeps the low bits of an
-/// out-of-range displacement: `beq wk` at 0x10010008 becomes `bt 2,
-/// 0x10010000`, a branch into unrelated code (here the start of `.text`).
+/// The same rule on 32-bit PowerPC: LLD 23 resolves a branch to an unresolved
+/// undefined weak function to the branch itself (its `getRelocTargetVA` uses
+/// the place for EM_PPC), conditional `R_PPC_REL14` forms included.
 #[test]
 fn ppc32_conditional_branch_to_unresolved_weak_branches_to_itself() {
     if !tools(&["clang", "llvm-objdump"]) {
@@ -163,9 +152,6 @@ fn ppc32_conditional_branch_to_unresolved_weak_branches_to_itself() {
 /// - a branch with no `nop` after it to a function imported from a shared
 ///   library is linked through the PLT stub with nothing to restore r2,
 ///   which LLD refuses.
-///
-/// Over-reach of 749b4bf30 ("Check PPC64 cross-object TOC branches") and
-/// incomplete repair of F872, whose rule bald applies to `R_PPC64_REL24`.
 #[test]
 fn ppc64_conditional_branch_through_plt_stub_follows_the_nop_rule() {
     if !tools(&["clang"]) {
@@ -222,15 +208,11 @@ fn ppc64_conditional_branch_through_plt_stub_follows_the_nop_rule() {
     }
 }
 
-/// LLD 23 lets a 64-bit PowerPC call through a PLT stub omit the `nop`
-/// after it when the callee is defined in the calling file
-/// (`rel.sym->file == file`: "gcc/gfortran 5.4, 6.3 and earlier versions do
-/// not add nop for recursive calls even if the function is preemptible"),
-/// so a `-shared` library whose `g` calls its own preemptible `f` with a
-/// bare `bl f` links. bald (F872's repair) accepts only a call whose site
-/// lies inside the callee's own sized body and refuses the rest of the
-/// same file with "lacks a `nop` after it", including a recursive call in
-/// a function without `.size`.
+/// LLD 23 lets a 64-bit PowerPC call through a PLT stub omit the `nop` after it
+/// when the callee is defined in the calling file (`rel.sym->file == file`:
+/// "gcc/gfortran 5.4, 6.3 and earlier versions do not add nop for recursive
+/// calls even if the function is preemptible"), so a `-shared` library whose
+/// `g` calls its own preemptible `f` with a bare `bl f` links.
 #[test]
 fn ppc64_nopless_call_to_same_file_preemptible_function_links() {
     if !tools(&["clang"]) {
@@ -251,19 +233,15 @@ fn ppc64_nopless_call_to_same_file_preemptible_function_links() {
     );
 }
 
-/// An `STT_TLS` symbol's value is its offset from the start of the TLS
-/// segment, which is negative for a thread-local label placed before it;
-/// in ELF32 output it is that offset wrapped to 32 bits. Clang's RISC-V
-/// TLS descriptor sequences (`-mtls-dialect=desc`) label their `auipc`
-/// with a local `STT_TLS` `.Ltlsdesc_hi0` in `.text`, which LLD 23 keeps in
-/// `.symtab` (riscv32: `0xffffefe8`). bald fails every riscv32 link of
-/// such code under the ld.lld personality (`-shared`, `-pie`, `-static`)
-/// with "internal-invariant: symbol value does not fit the ELF32
-/// representation", while the same riscv64 link works. The symbol-table
-/// writer refuses any negative TLS offset in ELF32 output, so a
-/// hand-written thread-local label in `.text` fails the same way on every
-/// 32-bit target and in GNU mode too (GNU ld 2.44 `-m elf_i386` writes
-/// the wrapped value).
+/// An `STT_TLS` symbol's value is its offset from the start of the TLS segment,
+/// which is negative for a thread-local label placed before it; in ELF32 output
+/// it is that offset wrapped to 32 bits. Clang's RISC-V TLS descriptor
+/// sequences (`-mtls-dialect=desc`) label their `auipc` with a local `STT_TLS`
+/// `.Ltlsdesc_hi0` in `.text`, which LLD 23 keeps in `.symtab` (riscv32:
+/// `0xffffefe8`). The symbol-table writer refuses any negative TLS offset in
+/// ELF32 output, so a hand-written thread-local label in `.text` fails the same
+/// way on every 32-bit target and in GNU mode too (GNU ld 2.44 `-m elf_i386`
+/// writes the wrapped value).
 #[test]
 fn elf32_thread_local_label_below_the_tls_segment_is_written_wrapped() {
     if !tools(&["clang", "llvm-readelf"]) {

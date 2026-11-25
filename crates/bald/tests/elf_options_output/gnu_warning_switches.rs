@@ -1,16 +1,10 @@
 #![cfg(target_os = "linux")]
-//! Round-11 sweep of GNU ld command-line options that real builds pass
-//! (warning switches under `--fatal-warnings`, `--no-warn-mismatch`, ...),
-//! comparing bald's GNU personality with GNU ld on x86-64 and the cross
-//! arches.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::{Command, Output};
 
-/// Run bald's GNU personality for `triple` (a `<triple>-ld` symlink in `t`).
 fn bald(t: &TestDir, triple: &str, args: &[&str]) -> Output {
     let linker = t.path(&format!("{triple}-ld"));
     if !linker.exists() {
@@ -33,20 +27,11 @@ fn cc(t: &TestDir, triple: &str, name: &str, source: &str, flags: &[&str]) -> St
     object
 }
 
-/// Severity: rejection. Input: compiler-generated (a data-only C file with a
-/// table of pointers, compiled without `-fPIC` and linked into a shared
-/// library with `--fatal-warnings`, as `-Werror` library builds on arm64 and
-/// RISC-V distros do).
-///
-/// GNU ld reports text relocations by default only on x86 (its x86
-/// emulations default `--warn-textrel` on: "creating DT_TEXTREL in a shared
-/// object"); aarch64-linux-gnu-ld and riscv64-linux-gnu-ld 2.44 (and the
-/// 2.42 arm, ppc64le and s390x linkers) link the same library silently, so
-/// `--fatal-warnings` succeeds. bald's GNU personality turns the warning on
-/// for every architecture (`bald-args-state` `finish_options`:
-/// `warn_textrel.get_or_insert(!lld && notext != Some(true))`), prints
-/// "creating a DT_TEXTREL in an output file" and, under `--fatal-warnings`,
-/// fails the link that GNU ld accepts.
+/// GNU ld reports text relocations by default only on x86 (its x86 emulations
+/// default `--warn-textrel` on: "creating DT_TEXTREL in a shared object");
+/// aarch64-linux-gnu-ld and riscv64-linux-gnu-ld 2.44 (and the 2.42 arm,
+/// ppc64le and s390x linkers) link the same library silently, so
+/// `--fatal-warnings` succeeds.
 #[test]
 fn default_textrel_warning_is_x86_only() {
     let t = TestDir::new();
@@ -73,23 +58,13 @@ fn default_textrel_warning_is_x86_only() {
     assert!(bad.is_empty(), "bald refuses what GNU ld links silently:\n{}", bad.join("\n"));
 }
 
-/// Severity: rejection. Input: compiler-generated (a hard-float
-/// `arm-linux-gnueabihf` program linked with an integer-only helper object
-/// built `-mfloat-abi=softfp`, e.g. a prebuilt vendor/library object, with
-/// `-Wl,--no-warn-mismatch` — the documented GNU switch for exactly this).
-///
 /// GNU ld (elf32-arm `elf32_arm_merge_private_bfd_data` reports "uses VFP
-/// register arguments, ... does not" and returns false; `lang_check` only
-/// makes that fatal while `warn_mismatch` is set) links the program under
-/// `--no-warn-mismatch`, keeping the first input's flags (the same objects
-/// with a `printf` main, linked by `arm-linux-gnueabihf-gcc
-/// -Wl,--no-warn-mismatch`, print 96354 under qemu-arm). bald still refuses: "helper.o does not use VFP
-/// register arguments and earlier inputs does; hard-float and soft-float
-/// code cannot be linked together". The X19-5 repair honoured
-/// `--no-warn-mismatch` for RISC-V float ABIs only
-/// (`bald-elf-link-options`), ARM's check in `bald-arm-attributes` ignores
-/// it. Reference: the system arm-linux-gnueabihf-ld 2.42 (2.44's elf32-arm
-/// and ldlang code paths are the same).
+/// register arguments, ... does not" and returns false; `lang_check` only makes
+/// that fatal while `warn_mismatch` is set) links the program under
+/// `--no-warn-mismatch`, keeping the first input's flags (the same objects with
+/// a `printf` main, linked by `arm-linux-gnueabihf-gcc -Wl,--no-warn-mismatch`,
+/// print 96354 under qemu-arm). Reference: the system arm-linux-gnueabihf-ld
+/// 2.42 (2.44's elf32-arm and ldlang code paths are the same).
 #[test]
 fn arm_no_warn_mismatch_links_mixed_vfp_abi_objects() {
     let triple = "arm-linux-gnueabihf";

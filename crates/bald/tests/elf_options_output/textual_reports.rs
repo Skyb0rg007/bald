@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34 (round 2): the linker's textual reports (`-Map`, `-t`,
-//! `--print-gc-sections`, `--why-live`), checked against GNU ld 2.42 and
-//! LLD 23 and against the binary bald actually wrote.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -83,20 +79,10 @@ fn lld_row<'a>(map: &'a str, name: &str) -> Option<Vec<&'a str>> {
     map.lines().map(|line| line.split_whitespace().collect::<Vec<_>>()).find(|fields| fields.last() == Some(&name))
 }
 
-/// Severity: wrong-output (GNU `-Map` omits entries).
-/// Reference: GNU ld 2.42's map lists every input section placed in an
+/// GNU ld 2.42's map lists every input section placed in an
 /// output section, SHF_MERGE sections (` .rodata.cst8  0x402000  0x10 ms.o`
 /// followed by the symbols they define, `k1`, `k2`) and `.eh_frame` inputs
 /// (` .eh_frame  0x402010  0x38 ms.o`) included.
-/// Repro: `ld -o a.out ms.o -Map a.map` where `ms.o` defines globals `k1`
-/// and `k2` in `.rodata.cst8` (`"aM",@progbits,8`) and has a CFI frame. bald
-/// prints the `.rodata` and `.eh_frame` output sections with no input rows,
-/// and `k1`/`k2` (which `.symtab` defines at 0x402000/0x402008) are not in
-/// the map at all.
-/// Offending function: `bald_elf_map::gnu::render`
-/// (crates/bald-elf-map/src/gnu.rs): input rows and symbols are collected
-/// only for placements whose `out_sec.output_section()` is a real section,
-/// so the `MERGE_SEC` and `EH_FRAME_SEC` placement markers are skipped.
 #[test]
 fn gnu_map_lists_merged_and_eh_frame_inputs_and_their_symbols() {
     if !tools() {
@@ -124,17 +110,9 @@ fn gnu_map_lists_merged_and_eh_frame_inputs_and_their_symbols() {
     );
 }
 
-/// Severity: wrong-output (ld.lld `-Map` omits entries).
-/// Reference: LLD 23's map gives common symbols an input row
+/// LLD 23's map gives common symbols an input row
 /// (`c.o:(COMMON)`) in `.bss` and lists each symbol under it, as the
 /// symbols `.symtab` places there.
-/// Repro: `ld.lld -o a.out c.o -Map a.map` where `c.o` has
-/// `.comm cvar, 400, 32`. bald's `.bss` has size 0x190 but no `(COMMON)` row
-/// and no `cvar`, although `nm` shows `cvar` at the start of `.bss`.
-/// Offending function: `bald_elf_map::lld::render` / `symbols`
-/// (crates/bald-elf-map/src/lld.rs): rows come only from input-section
-/// placements and symbols only from `Definition::Section`, so
-/// `Definition::Common` is dropped.
 #[test]
 fn lld_map_lists_common_symbols() {
     if !tools() {
@@ -148,19 +126,9 @@ fn lld_map_lists_common_symbols() {
     assert!(lld_row(&map, "cvar").is_some(), "cvar missing:\n{map}");
 }
 
-/// Severity: wrong-output (`-Map` omits entries, both personalities).
-/// Reference: a copy-relocated symbol gets space in the executable's `.bss`
+/// A copy-relocated symbol gets space in the executable's `.bss`
 /// and both maps say so: GNU ld 2.42 prints ` .dynbss  0x...  0x8 m.o`
 /// followed by `cvar`; LLD 23 prints `<internal>:(.bss)` followed by `cvar`.
-/// Repro: `libl.so` defines an 8-byte object `cvar`; `m.o` reads it with an
-/// absolute (`R_X86_64_32S`) access; `ld -o a.out m.o libl.so -Map a.map`
-/// (and the same with ld.lld). bald gives `cvar` a `.bss` copy (`nm`:
-/// `B cvar`, `R_X86_64_COPY`), and the map's `.bss` has the size, but
-/// neither map names `cvar` or the space it occupies.
-/// Offending functions: `bald_elf_map::gnu::render` and
-/// `bald_elf_map::lld::symbols` (crates/bald-elf-map/src): only
-/// `Definition::Section` symbols are listed; a copy-relocated
-/// `Definition::Dynamic` is skipped, and the copy space has no row.
 #[test]
 fn maps_list_copy_relocated_symbols() {
     if !tools() {
@@ -181,18 +149,9 @@ fn maps_list_copy_relocated_symbols() {
     assert!(lld_row(&lld, "cvar").is_some(), "ld.lld map does not list the copy-relocated cvar:\n{lld}");
 }
 
-/// Severity: wrong-output (ld.lld `-Map` invents placements).
-/// Reference: LLD 23's map lists only the section ICF kept; the folded
+/// LLD 23's map lists only the section ICF kept; the folded
 /// sections are not placed, and their symbols are printed under the kept
 /// section (`icf.o:(.text.f1)` then `f1`, `f2`, `f3`).
-/// Repro: `ld.lld --icf=all -Map a.map icf.o` with three identical
-/// functions `f1`..`f3`. bald prints `icf.o:(.text.f2)` and
-/// `icf.o:(.text.f3)` as 6-byte rows at the kept copy's address, so the
-/// rows of `.text` add up to more than its size and claim bytes that were
-/// never written.
-/// Offending function: `bald_elf_map::lld::render`
-/// (crates/bald-elf-map/src/lld.rs), which takes every placement with an
-/// output section, folded ones included (the GNU renderer does the same).
 #[test]
 fn lld_map_does_not_place_icf_folded_sections() {
     if !tools() {
@@ -214,16 +173,9 @@ fn lld_map_does_not_place_icf_folded_sections() {
     );
 }
 
-/// Severity: wrong-output (ld.lld `-Map` symbol value).
-/// Reference: LLD 23's map prints a symbol's `getVA()`, which for a TLS
+/// LLD 23's map prints a symbol's `getVA()`, which for a TLS
 /// symbol is its offset in the TLS segment, i.e. the `st_value` written to
 /// `.symtab` (`0 0 0 1 t1`, `8 8 0 1 t2`).
-/// Repro: `ld.lld -o a.out t.o -Map a.map` with `t1`, `t2` defined in
-/// `.tdata`. bald prints the virtual addresses (`203000`, `203008`) while
-/// the output's own `.symtab` has 0 and 8.
-/// Offending function: `bald_elf_map::lld::symbols`
-/// (crates/bald-elf-map/src/lld.rs), which uses the section address plus
-/// offset for every symbol instead of the TLS-relative value.
 #[test]
 fn lld_map_prints_tls_symbols_as_tls_offsets() {
     if !tools() {
@@ -240,17 +192,9 @@ fn lld_map_prints_tls_symbols_as_tls_offsets() {
     assert_eq!(row[0], "8", "t2's VMA should be its TLS offset:\n{map}");
 }
 
-/// Severity: wrong-output (ld.lld `-Map` omits entries).
-/// Reference: LLD 23's map prints each linker-script symbol assignment at
+/// LLD 23's map prints each linker-script symbol assignment at
 /// its place in the section list (`1000f 1000f 0 1   _etext = .`), so the
 /// values a script defines can be read from the map.
-/// Repro: `ld.lld -T s.ld -o a.out s.o -Map a.map` with
-/// `.text : { *(.text) _etext = .; }`. bald's map has no assignment rows
-/// and no `_etext` anywhere, although `.symtab` defines it.
-/// Offending function: `bald_elf_map::lld::render`
-/// (crates/bald-elf-map/src/lld.rs): only input sections and section
-/// symbols are rendered; script assignments (`Definition::LinkerDefined` /
-/// `Absolute`) are never listed, unlike in the GNU renderer.
 #[test]
 fn lld_map_lists_script_symbol_assignments() {
     if !tools() {
@@ -264,16 +208,9 @@ fn lld_map_lists_script_symbol_assignments() {
     assert!(map.contains("_etext"), "script symbol `_etext` missing:\n{map}");
 }
 
-/// Severity: wrong-output (ld.lld `-Map` omits entries).
-/// Reference: LLD 23's map lists each object's `.eh_frame` contribution
+/// LLD 23's map lists each object's `.eh_frame` contribution
 /// under the output `.eh_frame` (`a.o:(.eh_frame+0x0)`), not a single
 /// synthetic row.
-/// Repro: `ld.lld -o a.out a.o -Map a.map` with one CFI frame in `a.o`.
-/// bald prints only `<internal>:(.eh_frame)` and never says which objects
-/// the unwind tables come from.
-/// Offending function: `bald_elf_map::lld::render`
-/// (crates/bald-elf-map/src/lld.rs): `EH_FRAME_SEC` placements are not
-/// output sections, so the output gets the `<internal>` fallback row.
 #[test]
 fn lld_map_lists_eh_frame_contributions() {
     if !tools() {
@@ -286,17 +223,9 @@ fn lld_map_lists_eh_frame_contributions() {
     assert!(map.contains("a.o:(.eh_frame"), "no a.o .eh_frame row:\n{map}");
 }
 
-/// Severity: wrong-output (`--print-gc-sections` omits entries).
-/// Reference: GNU ld 2.42 reports a collected common symbol as
+/// GNU ld 2.42 reports a collected common symbol as
 /// `removing unused section 'COMMON' in file 'c.o'`; LLD 23 as
 /// `removing unused section c.o:(COMMON)` (one line per symbol).
-/// Repro: `ld --gc-sections --print-gc-sections -o a.out c.o` (and ld.lld)
-/// where `c.o` has an unreferenced `.comm unused, 400, 32`. bald drops the
-/// common from the output (`nm` shows no `unused`) but reports nothing.
-/// Offending function: `bald_gc_state::report::collected_sections`
-/// (crates/bald-gc-state/src/report.rs; an unused copy lives in
-/// crates/bald-elf-reports/src/lib.rs): it walks only input section
-/// headers, and commons have none.
 #[test]
 fn print_gc_sections_reports_collected_commons() {
     if !tools() {
@@ -312,18 +241,11 @@ fn print_gc_sections_reports_collected_commons() {
     }
 }
 
-/// Severity: wrong-output (GNU `--print-gc-sections` invents entries).
-/// Reference: GNU ld 2.42 (`elf_gc_sweep`) reports a collected section only
+/// GNU ld 2.42 (`elf_gc_sweep`) reports a collected section only
 /// when its size is nonzero: `_bfd_error_handler ("removing unused section
 /// ...")` is guarded by `o->size != 0`. For an object whose only dead
 /// section is `.text.dead`, GNU prints that one line, not the empty `.text`,
 /// `.data` and `.bss` every assembler output carries.
-/// Repro: `ld --gc-sections --print-gc-sections -o a.out a.o`. bald also
-/// prints `removing unused section '.text'`/`'.data'`/`'.bss'`.
-/// Offending function: `bald_gc_state::report::collected_sections`
-/// (crates/bald-gc-state/src/report.rs), which had no size test in the GNU
-/// personality (LLD 23 does list empty sections, so this is GNU only).
-/// Status: fixed (unit test crates/bald-gc-state/tests/audit34.rs).
 #[test]
 fn gnu_print_gc_sections_skips_empty_sections() {
     if !tools() {
@@ -341,15 +263,9 @@ fn gnu_print_gc_sections_skips_empty_sections() {
     }
 }
 
-/// Severity: wrong-output (`--why-live` omits entries).
-/// Reference: LLD 23 matches `--why-live=<glob>` against local symbols too:
+/// LLD 23 matches `--why-live=<glob>` against local symbols too:
 /// `--why-live=loc` prints `live symbol: wl.o:(loc)` and the chain that
 /// keeps its section.
-/// Repro: `ld.lld --gc-sections --why-live=loc -o a.out wl.o` where `loc`
-/// is a local label in a section reached from `_start`. bald prints nothing.
-/// Offending function: `bald_gc_why_live::why_live`
-/// (crates/bald-gc-why-live/src/lib.rs), which iterates only
-/// `resolution.globals`.
 #[test]
 fn lld_why_live_matches_local_symbols() {
     if !tools() {
@@ -365,16 +281,9 @@ fn lld_why_live_matches_local_symbols() {
     assert!(report.contains("loc"), "no why-live chain for the local `loc`:\n{report}");
 }
 
-/// Severity: wrong-output (`-t` omits entries).
-/// Reference: GNU ld 2.42 and LLD 23 trace every input as it is opened,
+/// GNU ld 2.42 and LLD 23 trace every input as it is opened,
 /// even when it is the same file as an earlier one: `ld -t m.o liby.so
 /// -L. -ly` prints `m.o`, `liby.so` and `./liby.so` (what `-ly` found).
-/// Repro: as above. bald prints `m.o` and `liby.so` only, so the trace does
-/// not say what `-ly` resolved to (with `-ly` alone it does print
-/// `./liby.so`).
-/// Offending code: the `-t` trace (crates/bald-elf-reports / input
-/// loading), which drops a `-l` result already loaded under another
-/// spelling.
 #[test]
 fn trace_names_a_dash_l_library_already_given_by_path() {
     if !tools() {
@@ -390,14 +299,8 @@ fn trace_names_a_dash_l_library_already_given_by_path() {
     }
 }
 
-/// Severity: wrong-output (`-Map` symbol names, both personalities).
-/// Reference: GNU ld 2.42 and LLD 23 demangle by default, and their maps
-/// print symbols demangled (`bar(int)`); `--no-demangle` keeps `_Z3bari`.
-/// bald's own diagnostics and `--cref` demangle by default too.
-/// Repro: `ld -shared -o a.so v.o -Map a.map` (and ld.lld) where `v.o`
-/// defines `_Z3bari`. Both bald maps print `_Z3bari`.
-/// Offending code: `bald_elf_map::render_map` (crates/bald-elf-map/src),
-/// which writes `global.name` raw and is not told the demangle setting.
+/// GNU ld 2.42 and LLD 23 demangle by default, and their maps print symbols
+/// demangled (`bar(int)`); `--no-demangle` keeps `_Z3bari`.
 #[test]
 fn maps_demangle_symbol_names_by_default() {
     if !tools() {
@@ -415,17 +318,9 @@ fn maps_demangle_symbol_names_by_default() {
     }
 }
 
-/// Severity: wrong-output (ld64.lld `-map` attribution).
-/// Reference: LLD 23 attributes a common symbol's `__common` space to the
+/// LLD 23 attributes a common symbol's `__common` space to the
 /// object whose tentative definition was chosen: `0x00004000 0x00000004
 /// [  1] _cv`, file 1 being `mc.o`.
-/// Repro: `ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -dylib
-/// -o mc.dylib mc.o -map mc.map` with `.comm _cv, 4, 2` in `mc.o`. bald
-/// prints `[  0] _cv`, i.e. "linker synthesized".
-/// Offending function: `bald_macho_map::render_map`
-/// (crates/bald-macho-map/src/lib.rs), which pushes common symbols with
-/// file index 0 although `CommonSymbol::object` names the owner.
-/// Status: fixed (unit test crates/bald-macho-map/tests/audit34.rs).
 #[test]
 fn macho_map_attributes_commons_to_their_object() {
     if !have("clang") {
@@ -452,20 +347,11 @@ fn macho_map_attributes_commons_to_their_object() {
     assert!(row.contains("[  1]"), "_cv attributed to {row:?}, not mc.o:\n{map}");
 }
 
-/// Severity: wrong-output (`--why-live` states a wrong reason).
-/// Reference: LLD 23 records why each section became live during the mark,
+/// LLD 23 records why each section became live during the mark,
 /// so a root is reported as one: with `_start` calling `a` and `a` calling
 /// `_start`, `--why-live=_start` prints `live symbol: wl.o:(_start) (entry
 /// point)`; likewise a `-u uu` symbol in a cycle is `(undefined command
 /// line flag)`.
-/// Repro: `ld.lld --gc-sections --why-live=_start -o a.out wl.o` with that
-/// cycle. bald prints `live symbol: _start ... >>> referenced by
-/// wl.o:(.text.a) >>> which is a root of the link`: `.text.a` is no root,
-/// and the entry point is not named.
-/// Offending function: `bald_gc_why_live::why_live`
-/// (crates/bald-gc-why-live/src/lib.rs): the chain walks referrers
-/// breadth-first and calls wherever the walk stops "a root" without
-/// checking the actual roots, so a cycle through a root ends at a non-root.
 #[test]
 fn lld_why_live_names_a_root_inside_a_reference_cycle() {
     if !tools() {
@@ -482,21 +368,10 @@ fn lld_why_live_names_a_root_inside_a_reference_cycle() {
     assert!(!report.contains("referenced by"), "a root is reported as kept by a reference:\n{report}");
 }
 
-/// Severity: wrong-output (`-Map` omits linker-generated code, both
-/// personalities).
-/// Reference: a range-extension thunk occupies bytes of its output section
+/// A range-extension thunk occupies bytes of its output section
 /// and both maps give it a row: GNU ld 2.42 (aarch64)
 /// ` .text.a.stub  0x10008  0x18 linker stubs`, LLD 23
 /// `10008 10008 10 8  <internal>:(.text.thunk)`.
-/// Repro: aarch64 `_start: bl far` with `far` placed 512 MiB away by
-/// `SECTIONS { .text.a 0x10000 : { *(.text.a) } .text.far 0x20000000 :
-/// { *(.text.far) } }`. bald writes the thunk (`nm`:
-/// `__AArch64ADRPThunk_0x20000000` / `__0x20000000_veneer` at 0x10008) and
-/// sizes `.text.a` 0x18, but neither map has a row for the 0x10 bytes after
-/// `th.o:(.text.a)`.
-/// Offending code: `bald_elf_map::{gnu, lld}::render`
-/// (crates/bald-elf-map/src): rows come only from input-section placements;
-/// thunks are not among them.
 #[test]
 fn maps_list_range_extension_thunks() {
     let mut assembler = if have("aarch64-linux-gnu-as") {
@@ -522,17 +397,9 @@ fn maps_list_range_extension_thunks() {
     assert!(lld.contains("thunk"), "ld.lld map has no thunk row:\n{lld}");
 }
 
-/// Severity: wrong-output (ld.lld `-Map` symbol value).
-/// Reference: in a non-PIC executable LLD 23 makes an IFUNC's canonical
+/// In a non-PIC executable LLD 23 makes an IFUNC's canonical
 /// address its `.iplt` entry; `.symtab` says so and the map lists the
 /// symbol there (`201190 ... <internal>:(.iplt)` then `201190 ... ifn`).
-/// Repro: `ld.lld -o a.out if.o -Map a.map` where `_start` calls and takes
-/// the address of the IFUNC `ifn`. bald's `.symtab` gives `ifn` its `.iplt`
-/// address (0x201020) but the map lists it under `.text` at the resolver
-/// (0x201000).
-/// Offending function: `bald_elf_map::symtab_value`
-/// (crates/bald-elf-map/src/lib.rs), which applies GNU's rule (GNU's
-/// `.symtab` keeps the resolver) to the LLD personality too.
 #[test]
 fn lld_map_lists_an_ifunc_at_its_symtab_value() {
     if !tools() || !have("nm") {
@@ -554,21 +421,11 @@ fn lld_map_lists_an_ifunc_at_its_symtab_value() {
     assert_eq!(u64::from_str_radix(row[0], 16).unwrap(), value, "map and .symtab disagree on ifn:\n{map}");
 }
 
-/// Severity: wrong-output / rejection (ld.lld `--print-memory-usage` and
-/// MEMORY overflow checking).
-/// Reference: LLD 23 removes empty synthetic sections before assigning
+/// LLD 23 removes empty synthetic sections before assigning
 /// addresses, so they spend no MEMORY region: with a static TLS access
 /// (`tv@tpoff`) and the orphan `.tdata`/`.tbss` after a 100-byte NOLOAD
 /// `.ccm`, `CCM` ends at 0x1000006c and LLD prints `CCM: 108 B`; a region of
 /// exactly 108 bytes links.
-/// Repro: `ld.lld -T m.ld -o a.out t.o --print-memory-usage` (script below).
-/// bald writes the same layout (no `.got` in the output) but prints
-/// `CCM: 112 B`, and with `LENGTH = 108` fails: "section `.got' will not
-/// fit in region `CCM' ... overflowed by 4 bytes".
-/// Offending code: the MEMORY region cursor
-/// (crates/bald-layout-script-regions/src/lib.rs `RegionChecks::place` /
-/// `assigned`), which advances for an empty `.got` that the output later
-/// drops (its 8-byte alignment pads the cursor from 0x6c to 0x70).
 #[test]
 fn lld_memory_regions_do_not_spend_space_on_an_empty_got() {
     if !tools() {
@@ -595,17 +452,10 @@ fn lld_memory_regions_do_not_spend_space_on_an_empty_got() {
     case.ok("ld.lld", &["-T", "exact.ld", "-o", "b.out", "t.o"]);
 }
 
-/// Severity: wrong-output (GNU `--print-memory-usage`, MEMORY overflow and
-/// a stray output section).
-/// Reference: GNU ld 2.42 creates no `.got.plt` content for a static link
+/// GNU ld 2.42 creates no `.got.plt` content for a static link
 /// whose only TLS access is local-exec (`tv@tpoff`): the x86-64 backend's
 /// three reserved `.got.plt` words exist only when a PLT or GOT does. With
 /// `.text`, `.tdata` and `.data` in a 4 KiB `RAM`, GNU prints `RAM: 20 B`.
-/// Repro: `ld -T g.ld -o a.out t.o --print-memory-usage` (script below).
-/// bald adds a 24-byte orphan `.got.plt` (and `_GLOBAL_OFFSET_TABLE_`) and
-/// prints `RAM: 48 B`, so a region GNU fills exactly overflows.
-/// Offending code: GNU-personality synthesis of `.got.plt` for TLS-only
-/// static links (the GOT/PLT reservation, not the report itself).
 #[test]
 fn gnu_tls_only_static_link_spends_no_memory_on_got_plt() {
     if !tools() {

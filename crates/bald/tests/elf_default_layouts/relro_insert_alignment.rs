@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-38 audit of GNU linker-script semantics after the round-37 repairs
-//! (INSERT alignment policy for GNU RELRO layouts, empty explicitly placed
-//! output sections, PROVIDE activation facts): C programs linked through
-//! `gcc -B<bald>` with small project-style scripts, compared with GNU ld 2.44.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +14,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding an `ld` symlink to bald (GNU personality) for `-B`.
 fn bald_bin(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -30,7 +24,6 @@ fn bald_bin(dir: &Path) -> PathBuf {
     bin
 }
 
-/// Links `args` with `cc -B<bald>`; returns stderr on failure.
 fn cc_link(dir: &Path, cc: &str, args: &[&str], out: &str) -> Result<(), String> {
     let bin = bald_bin(dir);
     let result = Command::new(cc)
@@ -58,23 +51,12 @@ fn run(dir: &Path, runner: &[&str], exe: &str) -> (Option<i32>, String) {
     (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Severity: rejection. Input: real-script (a project `INSERT BEFORE .data`
-/// fragment for a NULL-terminated hook table whose terminator is aligned
-/// after the collected entries) with compiler-generated C.
-/// Rule: GNU ld 2.44 links
-/// `SECTIONS { .hooks : { __hooks_start = .; KEEP(*(.hooks)) . = ALIGN(16); QUAD(0) } } INSERT BEFORE .data;`
-/// into a PIE (lazy or `-z now`) on x86-64, AArch64 and RISC-V 64: the
-/// inserted section joins the RELRO region and the program prints `h1 h2`.
-/// bald refuses every one of them with "INSERT addresses and program headers
-/// do not settle" (fine with `-no-pie`, with `-z norelro`, and with the
-/// `ALIGN` first in the body). The SCRIPTRUN-05 repair widened only a
-/// *leading* body `ALIGN` for backwards RELRO packing; an `ALIGN` after the
-/// inputs (or after any data) still makes the section's size depend on its
-/// address and the backwards packing oscillates. Same failure for
-/// `LONG(7) . = ALIGN(64); ...` and for `INSERT AFTER .data.rel.ro`,
-/// `BEFORE .got`, `BEFORE .dynamic`, `AFTER .init_array`.
-/// Likely crate: `crates/bald-layout-assign-addresses/src/insert.rs`
-/// (`packing_alignments` stops at the first non-`ALIGN` item).
+/// GNU ld 2.44 links `SECTIONS { .hooks : { __hooks_start = .; KEEP(*(.hooks))
+/// . = ALIGN(16); QUAD(0) } } INSERT BEFORE .data;` into a PIE (lazy or `-z
+/// now`) on x86-64, AArch64 and RISC-V 64: the inserted section joins the RELRO
+/// region and the program prints `h1 h2`. Same failure for `LONG(7) . =
+/// ALIGN(64); ...` and for `INSERT AFTER .data.rel.ro`, `BEFORE .got`, `BEFORE
+/// .dynamic`, `AFTER .init_array`.
 #[test]
 fn gnu_relro_insert_with_an_align_after_its_inputs_settles() {
     let source = r#"#include <stdio.h>
@@ -126,29 +108,12 @@ int main(void) { for (hook *p = __hooks_start; *p; p++) (*p)(); return 0; }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER .bss`
-/// fragment collecting an end-of-image marker, `char image_end[0]` in its
-/// own section) with compiler-generated C.
-/// Rule: GNU ld 2.44 removes the empty `.image_end` output section and its
-/// marker keeps the address `.` had there, the end of `.bss`: with
-/// `SECTIONS { .image_end : { KEEP(*(.image_end)) } } INSERT AFTER .bss;`
-/// the program prints `marker_minus_end=0` (x86-64, AArch64, RISC-V 64;
-/// `-no-pie`, `-pie`, `-static`). bald also drops the section, but when
-/// `.bss` reaches past the page that holds the end of the file image it
-/// places the marker at the start of a new page (and emits an extra empty
-/// RW `PT_LOAD` there): `marker_minus_end=4032` on x86-64, 65536 on
-/// AArch64, 4096 on RISC-V. The same section in a full `-T` copy of the
-/// built-in script, and the same fragment with a `.bss` that fits in the
-/// page, are right. Distinct from the open
-/// audit37_misc::gnu_insert_of_an_empty_aligned_label_section_does_not_move_bss
-/// (there `.bss` moves; here `.bss` and `_end` stay put and only the empty
-/// section is given a fresh segment).
-/// Consequence: code using the marker as the end of the loaded image
-/// (heap start, image size) is off by up to a page.
-/// Likely crate: GNU INSERT layout of removed empty outputs
-/// (`crates/bald-layout-assign-addresses/src/insert.rs`; the
-/// `place_empty_starts`/`omit_empty_loads` treatment is only applied to the
-/// default layout).
+/// GNU ld 2.44 removes the empty `.image_end` output section and its marker
+/// keeps the address `.` had there, the end of `.bss`: with `SECTIONS {
+/// .image_end : { KEEP(*(.image_end)) } } INSERT AFTER .bss;` the program
+/// prints `marker_minus_end=0` (x86-64, AArch64, RISC-V 64; `-no-pie`, `-pie`,
+/// `-static`). The same section in a full `-T` copy of the built-in script, and
+/// the same fragment with a `.bss` that fits in the page, are right.
 #[test]
 fn gnu_insert_after_bss_of_an_empty_marker_section_keeps_the_marker_at_the_end_of_bss() {
     let source = r#"#include <stdio.h>
@@ -203,26 +168,15 @@ fn compile(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "gcc {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Severity: rejection (and wrong-output: an extra archive member).
-/// Input: real-script (an implicit script choosing a board hook with the
-/// usual `platform_hook = DEFINED(board_init) ? board_init : generic_init;`
-/// default) with compiler-generated C; scrfz36 seed 520012, reduced.
-/// Rule: GNU ld 2.44 (x86-64, AArch64) unloads an `--as-needed` shared
-/// library that satisfies no regular reference (Ubuntu's GCC passes
-/// `--as-needed`), so its definitions do not count for a later script's
-/// `DEFINED`: `gcc main.c -lplat hooks.ld -lgeneric` (only `libplat.so`
-/// defines `board_init`) evaluates `DEFINED(board_init)` false, extracts
-/// `generic_init` from `libgeneric.a`, and the program prints
-/// `generic_init`. bald's final evaluation agrees that `DEFINED` is false,
-/// but its archive demand phase counted the shared definition as defined and
-/// did not ask for `generic_init`, so the link fails with "undefined symbol
-/// `generic_init` in a script expression". The mirror case
-/// `x = DEFINED(board_init) ? generic_init : 0;` makes bald extract
-/// `generic.o` (its code and constructors join the image) where GNU ld does
-/// not. With `--no-as-needed` both linkers take the shared definition.
-/// Likely crate: GNU script archive demand
-/// (`crates/bald-resolve-extract-expressions`, `DEFINED` of a symbol defined
-/// only by a still-unneeded `--as-needed` DSO).
+/// GNU ld 2.44 (x86-64, AArch64) unloads an `--as-needed` shared library that
+/// satisfies no regular reference (Ubuntu's GCC passes `--as-needed`), so its
+/// definitions do not count for a later script's `DEFINED`: `gcc main.c -lplat
+/// hooks.ld -lgeneric` (only `libplat.so` defines `board_init`) evaluates
+/// `DEFINED(board_init)` false, extracts `generic_init` from `libgeneric.a`,
+/// and the program prints `generic_init`. The mirror case `x =
+/// DEFINED(board_init) ? generic_init : 0;` makes bald extract `generic.o` (its
+/// code and constructors join the image) where GNU ld does not. With
+/// `--no-as-needed` both linkers take the shared definition.
 #[test]
 fn gnu_defined_of_a_symbol_only_an_unneeded_as_needed_library_defines_is_false_for_archive_demand() {
     if !have("gcc") || !have("ar") {

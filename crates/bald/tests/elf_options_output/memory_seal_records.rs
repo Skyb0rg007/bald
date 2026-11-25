@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! GNU memory-seal records are independent of ELF class and target endianness.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;

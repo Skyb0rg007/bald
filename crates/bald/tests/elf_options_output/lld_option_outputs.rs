@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit of bald's `ld.lld` personality options on x86-64 ELF
-//! against the pinned LLD 23: what an option does to the output and to the
-//! side reports a build reads.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -100,21 +96,13 @@ impl Work {
     }
 }
 
-/// Severity: wrong-output. Input: real-script:glibc `libc.so` (the
-/// `OUTPUT_FORMAT(elf64-x86-64) GROUP ( … )` script `-lc` opens on every
-/// glibc system).
-///
 /// LLD 23 takes the target, and with it EI_OSABI, from the first input only
 /// while nothing has fixed the target yet (`inferMachineType` returns early
-/// once `ekind` is set). A linker script's `OUTPUT_FORMAT` sets it, and
-/// glibc's `libc.so` script carries one, so a direct `ld.lld … -lc` link (no
-/// `-m`) writes EI_OSABI = 0 (`UNIX - System V`) even though `libc.so.6` is
-/// ELFOSABI_GNU; only naming `libc.so.6` directly makes LLD copy its GNU
-/// OSABI. bald's F1216 repair takes the first non-zero OSABI of any object
-/// or shared library and ignores that the script already fixed the target,
-/// so every such link comes out `UNIX - GNU` (`file` reports `GNU/Linux`
-/// instead of `SYSV`, and the image differs from LLD's byte for byte). The
-/// script below is glibc's `libc.so` minus its comments, pointing at the
+/// once `ekind` is set). A linker script's `OUTPUT_FORMAT` sets it, and glibc's
+/// `libc.so` script carries one, so a direct `ld.lld … -lc` link (no `-m`)
+/// writes EI_OSABI = 0 (`UNIX - System V`) even though `libc.so.6` is
+/// ELFOSABI_GNU; only naming `libc.so.6` directly makes LLD copy its GNU OSABI.
+/// The script below is glibc's `libc.so` minus its comments, pointing at the
 /// system `libc.so.6`.
 #[test]
 fn lld_output_format_script_keeps_system_v_osabi() {
@@ -152,19 +140,11 @@ fn lld_output_format_script_keeps_system_v_osabi() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`#pragma comment(lib,
-/// "m")` under clang writes this `.deplibs` section; the link is the
-/// `--as-needed` one distribution compiler drivers pass by default).
-///
 /// LLD 23 adds each `.deplibs` library with `addFile(…, withLOption=true)`
 /// while parsing the object, after the command line has been read, so the
 /// library gets the `--as-needed` state in force at the end of the command
-/// line: with `--as-needed` in effect a dependent library nothing references
-/// is not recorded as DT_NEEDED. bald appends dependent libraries with
-/// `as_needed: false` (`dependent_library_inputs` in bald-elf-driver-inputs)
-/// and so always records them: the program gains a DT_NEEDED on a library it
-/// does not use (loaded at start-up, and a package dependency for
-/// dpkg-shlibdeps/rpm's dependency generators), unlike LLD's output.
+/// line: with `--as-needed` in effect a dependent library nothing references is
+/// not recorded as DT_NEEDED.
 #[test]
 fn lld_dependent_library_follows_as_needed() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {
@@ -200,17 +180,10 @@ fn lld_dependent_library_follows_as_needed() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`gcc -O2
-/// -ffunction-sections -fdata-sections` puts a dead function's string
-/// literal in `.rodata.<fn>.str1.1` and its constant in `.rodata.cst8`).
-///
-/// `--print-gc-sections` lists every input section garbage collection
-/// removes, mergeable ones included: LLD 23 prints `removing unused section
-/// a.o:(.rodata.dead.str1.1)` and `…:(.rodata.cst8)` (GNU ld 2.44 lists
-/// them too, and so do crt1's `.rodata.cst4` in every gcc link). bald drops
-/// the strings and constants from the output but never reports SHF_MERGE
-/// sections, so the report under-states what was removed and tools that
-/// diff GC reports between builds (dead-code audits, size bots) miss them.
+/// `--print-gc-sections` lists every input section garbage collection removes,
+/// mergeable ones included: LLD 23 prints `removing unused section
+/// a.o:(.rodata.dead.str1.1)` and `…:(.rodata.cst8)` (GNU ld 2.44 lists them
+/// too, and so do crt1's `.rodata.cst4` in every gcc link).
 #[test]
 fn lld_print_gc_sections_reports_mergeable_sections() {
     let Some(w) = Work::new(&["llvm-mc"]) else {
@@ -237,18 +210,9 @@ fn lld_print_gc_sections_reports_mergeable_sections() {
     }
 }
 
-/// Severity: wrong-output. Input: real-project:Fedora redhat-rpm-config
-/// (`%_package_note_flags` passes `-Wl,--package-metadata={"type":"rpm",…}`
-/// to clang/lld links as well as to GNU ld ones).
-///
 /// LLD 23's `PackageMetadataNote` writes `n_descsz = strlen(json) + 1` (the
-/// JSON and its NUL) and pads the descriptor to 4 bytes after that count;
-/// GNU ld 2.44 instead counts the padding (`n_descsz` rounded up to 4). bald
-/// writes GNU's padded size in the ld.lld personality too, so a 25-byte
-/// JSON gets `n_descsz` 0x1c with two trailing NULs inside the descriptor
-/// where LLD writes 0x1a: `readelf -n` shows a different data size and note
-/// readers that take the descriptor as `n_descsz` bytes of JSON see extra
-/// NULs after the terminator.
+/// JSON and its NUL) and pads the descriptor to 4 bytes after that count; GNU
+/// ld 2.44 instead counts the padding (`n_descsz` rounded up to 4).
 #[test]
 fn lld_package_metadata_note_counts_only_the_json_and_its_nul() {
     let Some(w) = Work::new(&["llvm-mc"]) else {
@@ -271,16 +235,9 @@ fn lld_package_metadata_note_counts_only_the_json_and_its_nul() {
     assert_eq!(descsz(Linker::Bald, "bald.so"), reference, ".note.package n_descsz differs from LLD 23");
 }
 
-/// Severity: rejection. Input: compiler-generated (`clang -g` without
-/// `-ggnu-pubnames`, linked with the `-Wl,--gdb-index -Wl,--fatal-warnings`
-/// pair Chromium-style builds pass).
-///
-/// LLD 23 builds `.gdb_index` from `.debug_gnu_pubnames`/`pubtypes`; with
-/// none in the inputs it silently writes an index with an empty symbol table
-/// and the link succeeds, `--fatal-warnings` or not. bald reports "the
-/// inputs have no .debug_gnu_pubnames … the index has no symbol table" as a
-/// warning, so `--fatal-warnings` turns every such debug link into a failure
-/// that LLD links.
+/// LLD 23 builds `.gdb_index` from `.debug_gnu_pubnames`/`pubtypes`; with none
+/// in the inputs it silently writes an index with an empty symbol table and the
+/// link succeeds, `--fatal-warnings` or not.
 #[test]
 fn lld_gdb_index_without_pubnames_links_under_fatal_warnings() {
     let Some(w) = Work::new(&["clang"]) else {

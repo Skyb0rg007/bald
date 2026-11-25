@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 FIXREGRESS7 (round 10, strict criteria): run-time regressions in
-//! fixes landed after FIXREGRESS6 (`8a565b92a7`..`8956e35152`), and repairs
-//! whose rule does not cover a neighbouring input.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,8 +48,7 @@ fn relro(dir: &Path, image: &str) -> (u64, u64) {
     (hex(fields[2]), hex(fields[5]))
 }
 
-/// Severity: crash (run time, glibc 2.33 and older; category A/C).
-/// Reference: GNU ld (`elf_x86_64_late_size_sections`,
+/// GNU ld (`elf_x86_64_late_size_sections`,
 /// `elf_x86_64_size_dynamic_sections`) puts the descriptors of a lazily
 /// bound shared library's `R_X86_64_TLSDESC` records (`DT_JMPREL` with
 /// `DT_TLSDESC_PLT`/`DT_TLSDESC_GOT`) in `.got.plt`, after the jump slots,
@@ -62,19 +57,6 @@ fn relro(dir: &Path, image: &str) -> (u64, u64) {
 /// Ubuntu 20.04 and RHEL 8) rewrites the descriptor on first use, after
 /// RELRO has been made read-only. GNU ld 2.44 and 2.42: descriptors at
 /// `.got.plt`+0x20.., RELRO ends before them.
-/// Repro: `leaq x@tlsdesc(%rip), %rax; call *x@tlscall(%rax)` (and the same
-/// for an undefined `ext`), `ld -shared` (lazy binding, default `-z relro`):
-/// bald writes the `R_X86_64_TLSDESC` records in `.rela.plt` with
-/// `DT_TLSDESC_PLT`/`DT_TLSDESC_GOT` but allocates the descriptors in `.got`
-/// inside `PT_GNU_RELRO`. Under glibc <= 2.33 the first access through such
-/// a descriptor jumps to the TLSDESC PLT stub, whose resolver stores the
-/// resolved entry into the read-only descriptor: SIGSEGV. (glibc >= 2.34
-/// resolves TLSDESC eagerly, which is why the program runs on this host.)
-/// Regression from the A34-TLSLAYOUT-02 repair (`3e375755f9`, lazy GNU
-/// x86-64 descriptors); before it the records were eager `.rela.dyn` ones.
-/// Offending function: GOT layout for `bald-layout-dyn-options`
-/// `lazy_tlsdesc` descriptors (`GotEntry::TlsDesc` slots stay in `.got`;
-/// `crates/bald-output-dyn-records/src/tls.rs` `write_lazy` names them).
 #[test]
 fn gnu_lazy_tls_descriptors_stay_outside_relro() {
     let dir = scratch("tlsdesc-relro");
@@ -114,25 +96,12 @@ fn qemu_arm() -> Option<&'static str> {
         .find(|qemu| Command::new(qemu).arg("--version").output().is_ok_and(|out| out.status.success()))
 }
 
-/// Severity: wrong-output (run time: Bus error / wrong-state branch; category A).
-/// Reference: the ARM ELF ABI defines `R_ARM_ABS32`, `R_ARM_REL32`,
+/// The ARM ELF ABI defines `R_ARM_ABS32`, `R_ARM_REL32`,
 /// `R_ARM_MOVW_ABS_NC`/`MOVT_ABS` and their Thumb forms as `(S + A) | T`,
 /// where S is the symbol's address without the Thumb bit; GNU ld 2.44
 /// (`elf32_arm_final_link_relocate`: `value += addend; if
 /// (branch_type == ST_BRANCH_TO_THUMB) value |= 1`) writes `th+1` for
 /// `.word th+1` against a Thumb function `th`, i.e. `th|1`.
-/// Repro: ARM-state `ldr r3, 1f; mov lr, pc; bx r3; ... 1: .word th+1`
-/// with `.thumb_func th: movs r0, #42; bx lr`, static `ld`: bald adds the
-/// addend to the Thumb-bit address (`th + 2`), so `bx r3` enters `th+2` in
-/// ARM state and the program dies with SIGBUS under qemu-arm; GNU ld's
-/// output exits 42. Same root cause for `.word th+3` (bald `th+4`),
-/// `.word th+1-.` (REL32) and `movw/movt #:lower16:th+1` (ARM and Thumb).
-/// LLD 23 retains the incorrect state bit. Both Bald personalities use the ABI formula.
-/// Pre-existing (not a regression); found probing the A34-TLSLAYOUT-07
-/// repair's Thumb neighbours.
-/// Offending function: crates/bald-output-apply-arm/src/lib.rs `apply`
-/// (`R_ARM_ABS32 | R_ARM_TARGET1 => s + a`, with `s` already carrying the
-/// Thumb bit; likewise the REL32 and MOVW/MOVT arms).
 #[test]
 fn gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t() {
     let Some(qemu) = qemu_arm() else {

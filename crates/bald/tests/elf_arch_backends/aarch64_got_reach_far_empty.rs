@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-35 audit: AArch64 GOT reach after 09fcb610c/bb60f0066, and empty
-//! output sections placed at far addresses.
-
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -27,18 +24,10 @@ fn symbol(dir: &Path, image: &str, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} missing from {image}"))
 }
 
-/// Severity: rejection. Input: realistic-asm (a marker label in an empty
-/// section, e.g. a shared-memory window base, placed far away by a script).
-/// Rule: GNU ld 2.44 (never relaxes) and LLD 23 (`tryRelaxAdrpLdr` checks the
-/// final distance) keep the `adrp`/`ldr` GOT load of a target more than
-/// ±4 GiB from the site, so `.hi 0x200000000 : { *(.hi) }` holding only the
-/// label `far` links and the load yields 0x200000000. bald (both the `ld`
-/// and `ld.lld` personalities) relaxes the load and then fails "relocation
-/// R_AARCH64_ADR_GOT_PAGE against `far` GOT page out of ±4GB range": the
-/// short-image fast path in bald-got-reach `extend_far_targets` skips the
-/// reach walk because `long_image` ignores zero-size output sections, the
-/// object has no large st_value and the script assigns no large symbol.
-/// Likely crate: crates/bald-got-reach/src/lib.rs (`long_image`).
+/// GNU ld 2.44 (never relaxes) and LLD 23 (`tryRelaxAdrpLdr` checks the final
+/// distance) keep the `adrp`/`ldr` GOT load of a target more than ±4 GiB from
+/// the site, so `.hi 0x200000000 : { *(.hi) }` holding only the label `far`
+/// links and the load yields 0x200000000.
 #[test]
 fn aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot() {
     for tool in ["aarch64-linux-gnu-as", "nm"] {
@@ -102,17 +91,10 @@ fn aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot() {
     }
 }
 
-/// Severity: wrong-output. Input: realistic-asm (a marker label in an
-/// otherwise empty section placed with `-Wl,--section-start`).
-/// Rule: GNU ld 2.44 drops the empty output section `.hi` but
-/// `_bfd_fix_excluded_sec_syms` keeps its symbols' addresses:
-/// `ld --section-start=.hi=0x20000000 a.o hi.o` gives `far` = 0x20000000
-/// (in the symbol table and in `.quad far`). bald's GNU personality gives
-/// `far` = 0 in both (with a `-T` description `.hi 0x20000000 : {...}` it is
-/// right, and so is the ld.lld personality). Same on x86-64 and AArch64.
-/// Consequence: code taking the marker's address gets a null pointer.
-/// Likely crate: GNU `--section-start` orphan placement in bald-layout
-/// (empty orphan dropped before its address is recorded for its symbols).
+/// GNU ld 2.44 drops the empty output section `.hi` but
+/// `_bfd_fix_excluded_sec_syms` keeps its symbols' addresses: `ld
+/// --section-start=.hi=0x20000000 a.o hi.o` gives `far` = 0x20000000 (in the
+/// symbol table and in `.quad far`). Same on x86-64 and AArch64.
 #[test]
 fn gnu_section_start_of_empty_orphan_keeps_its_symbol_address() {
     for tool in ["as", "nm", "objdump"] {

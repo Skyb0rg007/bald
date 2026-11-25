@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit: ARM/AArch64-specific linker features (`.ARM.exidx`
-//! synthesis, CMSE veneers, BTI PLT entries) against GNU ld 2.42 and LLD 23.
-//! Each test assembles its inputs with `llvm-mc` and inspects bald's output.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,7 +7,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -146,9 +141,7 @@ impl Elf {
 
 const EXIDX_CANTUNWIND: u32 = 1;
 
-/// Severity: wrong-output (unwind table), low.
-///
-/// Reference: GNU ld 2.42 `elf32_arm_fix_exidx_coverage` adds an
+/// GNU ld 2.42 `elf32_arm_fix_exidx_coverage` adds an
 /// `EXIDX_CANTUNWIND` entry at the start of a text section whose first
 /// `.ARM.exidx` entry does not describe offset 0 ("Add cantunwind if first
 /// unwind item does not match section start"), when the entry before it is
@@ -156,15 +149,6 @@ const EXIDX_CANTUNWIND: u32 = 1;
 /// of a section (`g` below, hand-written or `-fno-unwind-tables` code
 /// followed by a described function in the same section) cannot be
 /// unwound. arm-linux-gnueabihf-ld 2.42 gives `g` CANTUNWIND.
-///
-/// bald (GNU personality) adds CANTUNWIND only for whole sections with no
-/// `.ARM.exidx`, so `g` falls under the previous section's entry: the
-/// unwinder would use `f`'s `.save {r4, lr}` program for a PC in `g`.
-///
-/// Repro: `ld -static a.o` with `.text.a: f (.fnstart .save {r4,lr})`,
-/// `.text.b: g (no .fnstart), h (.fnstart .save {r4-r6,lr})`.
-/// Offending code: `crates/bald-arm-exidx/src/lib.rs` (`uncovered` /
-/// `finish`: coverage is per section only).
 #[test]
 fn gnu_mode_undescribed_code_at_section_start_is_cantunwind() {
     if !have("llvm-mc") {
@@ -220,20 +204,12 @@ h:
     );
 }
 
-/// Severity: wrong-output (code bytes differ from LLD), low.
-///
-/// Reference: LLD 23 (and LLD 18) `AArch64BtiPac::writePlt` start a PLT
+/// LLD 23 (and LLD 18) `AArch64BtiPac::writePlt` start a PLT
 /// entry with `bti c` only when the entry can be an indirect-branch target:
 /// a canonical PLT entry (address taken in a non-PIE), an IPLT entry, or one
 /// reached through a thunk. Other entries get `adrp; ldr; add; br; nop;
 /// nop` (or the PAC form with one `nop`). In a PIE no entry is canonical, so
 /// LLD 23 emits none with `bti c`.
-///
-/// bald in the ld.lld personality puts `bti c` in every entry (GNU ld's
-/// layout). Repro: `ld.lld -pie m.o lib.so` where `m.o` carries
-/// GNU_PROPERTY_AARCH64_FEATURE_1_BTI and calls `ext1`.
-/// Offending code: `crates/bald-output-plt/src/lib.rs` `write_plt_aarch64`
-/// (entry `lead` is `pads` for every entry).
 #[test]
 fn lld_mode_bti_plt_entries_only_where_lld_puts_them() {
     if !have("llvm-mc") {
@@ -294,20 +270,11 @@ _start:
     assert_eq!(pads, 1, "only the canonical entry has a landing pad");
 }
 
-/// Severity: wrong-output (extra section, symbol values changed), low.
-///
-/// Reference: LLD 23 synthesizes `.gnu.sgstubs` Secure Gateway veneers
+/// LLD 23 synthesizes `.gnu.sgstubs` Secure Gateway veneers
 /// only under `--cmse-implib` (`ArmCmseSGSection` is created and
 /// `processArmCmseSymbols` runs only then); without it `zed` keeps its own
 /// address and the image has no `.gnu.sgstubs`. GNU ld always makes the
 /// veneers, but that is the GNU personality.
-///
-/// bald in the ld.lld personality makes the veneers whenever an object
-/// defines `__acle_se_` symbols, and points `zed` at its veneer.
-/// Repro: `ld.lld --section-start=.gnu.sgstubs=0x20000 -Ttext=0x10000 s.o`
-/// (`s.o`: `zed`/`__acle_se_zed` at one address, armv8-m.main).
-/// Offending code: `crates/bald-arm-cmse/src/lib.rs` `append` (called for
-/// either personality, regardless of `--cmse-implib`).
 #[test]
 fn lld_mode_makes_no_sg_veneers_without_cmse_implib() {
     if !have("llvm-mc") {
@@ -357,21 +324,11 @@ _start:
     assert_eq!(image.symbol("zed"), image.symbol("__acle_se_zed"), "`zed` was redirected to a veneer");
 }
 
-/// Severity: wrong-output (unwind information lost), low.
-///
-/// Reference: LLD 23 ICF folds `.text.u` (which `.ARM.exidx` describes,
+/// LLD 23 ICF folds `.text.u` (which `.ARM.exidx` describes,
 /// `.save {r4, lr}`) and the byte-identical `.text.p` (no unwind entry);
 /// the class keeps its first member, `.text.u`, raising its alignment to
 /// the class maximum, so the surviving code keeps `u`'s inline unwind entry
 /// and exceptions still propagate through `u` (and `p`).
-///
-/// bald picks the most-aligned member, `.text.p`, as the survivor, so `u`
-/// now resolves to code that has no unwind entry: its PC maps to
-/// EXIDX_CANTUNWIND and an exception thrown through it terminates.
-/// Repro: `ld.lld --icf=all a.o` with `.text.u` (`.p2align 2`, described)
-/// before `.text.p` (`.p2align 4`, undescribed), identical code.
-/// Offending code: `crates/bald-icf/src/lib.rs` (leader selection by
-/// `sh_addralign`, which ignores `.ARM.exidx` coverage).
 #[test]
 fn lld_mode_icf_keeps_the_unwind_entry_of_the_folded_class() {
     if !have("llvm-mc") {

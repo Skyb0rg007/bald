@@ -1,6 +1,4 @@
-//! Script definitions and automatic start/stop marker visibility are distinct.
 #![cfg(target_os = "linux")]
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::read_at_va;

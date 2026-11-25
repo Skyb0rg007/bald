@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-19 sweep of the GNU script/layout repairs (INSERT bounds, Thumb
-//! aliases, `-n`/`-N` and `-Tdata`/`-Tbss` bounds, RELRO starts) and of the
-//! parse-time section classification, with the round-14/16/17 mutated
-//! default-script fuzzers re-run against the repaired binary. Expected
-//! behaviour is GNU ld's (or LLD 23's for the ld.lld personality).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,7 +9,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding bald under `name` (personality by program name).
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -50,24 +43,14 @@ fn nm_value(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} missing from {}", image.display()))
 }
 
-/// Severity: runtime. Input: realistic-asm (a freestanding s390x program
-/// whose startup clears `[_edata, _end)`, with an initialized `hooks` table)
-/// and a realistic INSERT fragment `SECTIONS { hooks : { KEEP(*(hooks)) } }
-/// INSERT BEFORE .bss;` (found by the round-16 mutated-script fuzzer rerun).
-///
 /// GNU ld implements `INSERT BEFORE X` as "after the output section that
-/// precedes X": the fragment goes after `.data1` and the plain assignments
-/// that follow it, up to the first assignment to `.`. s390x's built-in
-/// script has `.data1 : {...} . = ALIGN(2); _edata = ALIGN(2); ... . =
-/// ALIGN(ALIGNOF(NEXT_SECTION)); __bss_start = ALIGN(2); .bss`, so the
-/// fragment lands before `. = ALIGN(2)` and `_edata` is the end of `hooks`
-/// (s390x-linux-gnu-ld 2.42: `_edata` 0x10010f4, `hooks` 0x10010ec..f4;
-/// same for `INSERT AFTER .data1`). bald models every target's bounds with
-/// the x86-64/AArch64 statement shape (`_edata = .;` directly after
-/// `.data1`) and sets `_edata` to the *start* of `hooks` (0x10010ec), so the
-/// initialized table lies inside `[_edata, _end)`: the startup clear zeroes
-/// it (GNU image exits 7, bald's exits 0). x86-64, i386, AArch64, RISC-V and
-/// ppc64le agree with GNU for these anchors.
+/// precedes X": the fragment goes after `.data1` and the plain assignments that
+/// follow it, up to the first assignment to `.`. s390x's built-in script has
+/// `.data1 : {...} . = ALIGN(2); _edata = ALIGN(2); ... . =
+/// ALIGN(ALIGNOF(NEXT_SECTION)); __bss_start = ALIGN(2); .bss`, so the fragment
+/// lands before `. = ALIGN(2)` and `_edata` is the end of `hooks`
+/// (s390x-linux-gnu-ld 2.42: `_edata` 0x10010f4, `hooks` 0x10010ec..f4; same
+/// for `INSERT AFTER .data1`).
 #[test]
 fn s390x_insert_before_bss_keeps_inserted_data_below_edata() {
     if !(have("s390x-linux-gnu-as") && have("nm")) {
@@ -97,22 +80,9 @@ fn s390x_insert_before_bss_keeps_inserted_data_below_edata() {
     );
 }
 
-/// Severity: crash. Input: real-script:GNU ld's built-in ARM script edited
-/// to keep the unwind index inside `.rodata` (`.rodata : {
-/// PROVIDE_HIDDEN(__exidx_start = .); *(.ARM.exidx*) PROVIDE_HIDDEN
-/// (__exidx_end = .); *(.rodata .rodata.*) }`, as in bare-metal scripts that
-/// fold read-only tables into one output section), linking any C/C++ program
-/// with unwind tables (found by the round-16 fuzzer rerun, `merge .ARM.exidx
-/// into .rodata`).
-///
-/// GNU ld (2.42) links: it sorts and merges the index entries in place and
-/// the following input sections keep their contents (a static C++ program
-/// throws and catches through the table). bald aborts with
-/// "error[internal-invariant]: .ARM.exidx reservation has no distinct
-/// coverage entries" whenever any other input section follows the
-/// `.ARM.exidx` inputs in the same output section (`*(.ARM.exidx*)
-/// *(.rodata*)`, `*(.ARM.exidx*) *(.comment)`); the index last in the output
-/// section, or followed only by `LONG`/`. = ALIGN(..)`, links.
+/// GNU ld (2.42) links: it sorts and merges the index entries in place and the
+/// following input sections keep their contents (a static C++ program throws
+/// and catches through the table).
 #[test]
 fn gnu_arm_exidx_followed_by_other_inputs_in_one_output_section_links() {
     if !have("arm-linux-gnueabihf-as") {
@@ -151,25 +121,10 @@ fn gnu_arm_exidx_followed_by_other_inputs_in_one_output_section_links() {
     );
 }
 
-/// Severity: wrong-output. Input: realistic-asm (a freestanding AArch64
-/// program with initialized `.data` and no zero-initialized data, linked
-/// `-n` for a compact image — the round-17 `-n` repair's own scenario — or
-/// with a fixed `-Tbss=ADDR` as bare-metal Makefiles pass
-/// `-Ttext/-Tdata/-Tbss`; found by the round-17 bounds fuzzer rerun and a
-/// `-n`/`-N` sweep).
-///
-/// GNU ld's AArch64 (and ARM) script assigns `__bss_start = .;
-/// __bss_start__ = .;` before the `.bss` statement and `_bss_end__ = .;
-/// __bss_end__ = .;` after it; with no `.bss` input all of them are the
-/// end of `.data` (aarch64-linux-gnu-ld 2.44, `-n`: 0x41ffec; `-Tbss`:
-/// 0x4100b8). The round-17 repairs of the empty-`.bss` bounds under `-n`
-/// and `-Tbss` cover `__bss_start`/`_edata`/`_end` (bald matches), but
-/// bald writes the AArch64/ARM aliases `__bss_start__`, `__bss_end__` and
-/// `_bss_end__` as absolute 0 (also with `--section-start=.bss=`, `-n -z
-/// relro`, a `.tdata`-only image, and on arm-linux-gnueabihf). A startup that
-/// clears `[__bss_start, __bss_end__)` computes a negative length; with a
-/// `.bss` input and `-Tbss` bald's `__bss_start__` is the moved `.bss`
-/// address while GNU's (and bald's own `__bss_start`) is the end of `.data`.
+/// GNU ld's AArch64 (and ARM) script assigns `__bss_start = .; __bss_start__ =
+/// .;` before the `.bss` statement and `_bss_end__ = .; __bss_end__ = .;` after
+/// it; with no `.bss` input all of them are the end of `.data`
+/// (aarch64-linux-gnu-ld 2.44, `-n`: 0x41ffec; `-Tbss`: 0x4100b8).
 #[test]
 fn aarch64_empty_bss_keeps_the_arm_bss_aliases_at_the_data_end() {
     if !(have("aarch64-linux-gnu-as") && have("nm")) {

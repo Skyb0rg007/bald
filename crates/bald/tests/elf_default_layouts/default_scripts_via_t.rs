@@ -1,12 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-34 audit (round 12, strict criteria): GNU ld's own default scripts
-//! (`ld --verbose`) fed back with `-T`, tweaked (an extra `KEEP` output
-//! section, a moved `.rodata`, an `INSERT` fragment), and compared with the
-//! no-`-T` link and with GNU ld 2.44 / 2.42, by running the programs and by
-//! the values of the script-defined symbols (`_edata`, `__bss_start`,
-//! `_end`, ...). Programs here are freestanding (`_start` exits with a
-//! status), so they run natively or under qemu-user without a sysroot.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::Command;
@@ -44,7 +36,6 @@ impl Case {
         obj
     }
 
-    /// Link with bald in its GNU personality.
     fn link(&self, args: &[&str]) {
         let out =
             Command::new(bald_executable()).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap();
@@ -129,34 +120,12 @@ small_bss:\t.zero 4
 big_bss:\t.zero 16
 ";
 
-/// Severity: wrong-output (run time: zero-initialised small data lies
-/// outside `[__bss_start, _end)`). Category A.
-///
-/// Reference rule: GNU ld 2.44's default scripts for LoongArch
-/// (`elf64loongarch`), ppc32 (`elf32ppclinux`) and SH-4 (`shlelf_linux`)
-/// read `_edata = .; ... __bss_start = .; .sbss : { ... } .bss : { ... }`,
-/// exactly like RISC-V's: `__bss_start` is the start of `.sbss`, so the
-/// small BSS is inside the range a start-up routine, a garbage collector
-/// scanning roots, or a "reset all zero-initialised state" routine walks.
-/// bald's built-in GNU layout (no `-T`) puts `.sbss` in front of `.bss`
-/// as GNU does, but takes `__bss_start` from `.bss` on every target except
-/// RISC-V, so `small_bss` lies below `__bss_start`.
-///
-/// Repro: `ld -static -o a.out start.o` of the freestanding programs
-/// above (one 4-byte `.sbss` object, 16 bytes of `.bss`); the program
-/// exits 1 when `&small_bss < __bss_start`. GNU ld 2.44 (`loongarch64-
-/// linux-gnu-ld`, `powerpc-linux-gnu-ld`): exit 0 (`__bss_start` ==
-/// `.sbss`); bald: exit 1 under qemu-loongarch64 and qemu-ppc. The same
-/// happens in glibc programs (a C program with
-/// `__attribute__((section(".sbss"))) int x;` that clears
-/// `[__bss_start, _end)` keeps `x`'s old value under bald, not under GNU
-/// ld). Passing GNU's own `ld --verbose` script with `-T` gives the
-/// right value, so the built-in layout and the script disagree.
-///
-/// Offending code: `crates/bald-layout-assign-symbols/src/prep.rs`
-/// `bss_start` (`if !lld && arch.is_riscv()` — the `.sbss` minimum should
-/// also apply to LoongArch, ppc32 and SH-4, whose scripts share the
-/// RISC-V ordering).
+/// GNU ld 2.44's default scripts for LoongArch (`elf64loongarch`), ppc32
+/// (`elf32ppclinux`) and SH-4 (`shlelf_linux`) read `_edata = .; ...
+/// __bss_start = .; .sbss : { ... } .bss : { ... }`, exactly like RISC-V's:
+/// `__bss_start` is the start of `.sbss`, so the small BSS is inside the range
+/// a start-up routine, a garbage collector scanning roots, or a "reset all
+/// zero-initialised state" routine walks.
 #[test]
 fn a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32() {
     if !have("llvm-mc") {
@@ -243,37 +212,17 @@ small_data:\t.word 5
 big_bss:\t.zero 16
 ";
 
-/// Severity: wrong-output (run time: initialised data past `_edata`,
-/// zero-initialised data below `__bss_start`). Category A.
-///
-/// Reference rule: an `INSERT` fragment augments the default script; it
-/// does not move `_edata` or `__bss_start` relative to sections it does
-/// not name. With GNU ld 2.42 (`/usr/bin/ld`) and 2.44, `.sdata` ends at
-/// or below `_edata` and `.sbss` starts at or above `__bss_start` with or
-/// without `-T insert.ld` (x86-64: both are orphans placed after `.data`
-/// and after `.bss`; LoongArch, ppc32, SH-4, s390x, SPARC64, ppc64le:
-/// likewise, the scripts' own `.sdata`/`.sbss` statements or orphans).
-/// bald without `-T` agrees. Any GNU-mode `INSERT` (here `SECTIONS { .tab
-/// : { KEEP(*(.rodata.tab)) } } INSERT AFTER .rodata;`, nothing to do with
-/// the data) switches `_edata`/`__bss_start` to the INSERT cursor
-/// evaluator, whose cut-offs are `.data1` and `.bss` on every target but
-/// RISC-V: `_edata` lands before `.sdata` and `__bss_start` after `.sbss`.
-///
-/// Repro: `ld -o a.out start.o` gives exit 0 with GNU ld 2.42/2.44 and
-/// with bald; `ld -T insert.ld -o a.out start.o` gives 0 with GNU ld and
-/// 3 with bald on x86-64, and 1 (`.sdata` past `_edata`) with bald on
-/// LoongArch (`-static`, qemu-loongarch64; GNU ld 2.44: 0). The same
-/// cut-off makes `INSERT BEFORE .bss` of a NOBITS section put
-/// `__bss_start` after that section on LoongArch, where GNU ld 2.44 (whose
-/// LoongArch script has `__bss_start = .; .sbss ... .bss`) puts it before. Seen first in the default-script matrix as LoongArch
-/// glibc programs (crtbegin's `.sdata`) linked with an `INSERT AFTER
-/// .data` fragment, where `_edata` falls 8 bytes short of GNU's; a glibc
-/// C program with `.sdata`/`.sbss` objects that clears `[__bss_start,
-/// _end)` keeps its `.sbss` value under bald with `-T insert.ld` only.
-///
-/// Offending code: `crates/bald-layout-insert-contract/src/bounds.rs`
-/// `evaluate` (and `replay_assignments`): `file_rank`/`bss_rank` use
-/// `.sdata`/`.sbss` only `if arch.is_riscv()`.
+/// An `INSERT` fragment augments the default script; it does not move `_edata`
+/// or `__bss_start` relative to sections it does not name. With GNU ld 2.42
+/// (`/usr/bin/ld`) and 2.44, `.sdata` ends at or below `_edata` and `.sbss`
+/// starts at or above `__bss_start` with or without `-T insert.ld` (x86-64:
+/// both are orphans placed after `.data` and after `.bss`; LoongArch, ppc32,
+/// SH-4, s390x, SPARC64, ppc64le: likewise, the scripts' own `.sdata`/`.sbss`
+/// statements or orphans). Any GNU-mode `INSERT` (here `SECTIONS { .tab : {
+/// KEEP(*(.rodata.tab)) } } INSERT AFTER .rodata;`, nothing to do with the
+/// data) switches `_edata`/`__bss_start` to the INSERT cursor evaluator, whose
+/// cut-offs are `.data1` and `.bss` on every target but RISC-V: `_edata` lands
+/// before `.sdata` and `__bss_start` after `.sbss`.
 #[test]
 fn a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss() {
     if !have("llvm-mc") {

@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-16 linker-script fuzzing of hosted dynamic programs on the
-//! architectures round 14 did not cover (riscv64, ppc64le, s390x, armhf,
-//! i386): each reference linker's own `ld --verbose` scripts (`-pie`,
-//! `-pie -z now`, `-shared`, non-PIE) mutated the way projects edit them,
-//! linked by the cross gcc drivers through bald's GNU personality and run
-//! under qemu with the distribution sysroots. Expected behaviour is GNU ld's.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::PathBuf;
@@ -15,7 +8,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding bald as `ld`, for `<triple>-gcc -B` (GNU personality).
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
     if !dir.exists() {
@@ -38,25 +30,12 @@ fn ppc64le_default_pie_now_script() -> Option<String> {
     (script.contains(".iplt") && script.contains("DATA_SEGMENT_RELRO_END")).then_some(script)
 }
 
-/// Severity: runtime. Input: real-script:GNU ld `powerpc64le-linux-gnu-ld
-/// --verbose -pie -z now` (unmodified) with a C program that
-/// calls a local IFUNC (glibc-style resolver, `__attribute__((ifunc))`).
-///
 /// On PowerPC64 GNU ld's `.iplt` is the IFUNC counterpart of `.plt`: a
-/// `NOBITS`, `SHF_WRITE` array of resolved addresses that the default
-/// scripts place in the data segment (inside RELRO for `-z now`, after
-/// `.got` otherwise); the call stubs live in `.text` (`*(.sfpr .glink)`).
-/// bald names its IFUNC call stubs `.iplt` and gives the section
-/// `SHF_ALLOC|SHF_EXECINSTR` code (x86's meaning of the name), so the
-/// script's `.iplt : { *(.iplt) }` statement drops executable stubs into
-/// the data segment: the RW PT_LOAD becomes `RWE`, and with `-z now` the
-/// stubs sit inside PT_GNU_RELRO, which ld.so remaps read-only (no exec)
-/// before `main` — the first call to the IFUNC faults (SIGSEGV under
-/// qemu-ppc64le; GNU's output prints `42`). Without the `-z now` variant the
-/// program runs but every PIE/executable with an IFUNC has a writable and
-/// executable data segment. Found by the round-16 script fuzzer on the
-/// unmodified default `-pie -z now` script (every ppc64le `main` with an
-/// IFUNC crashed).
+/// `NOBITS`, `SHF_WRITE` array of resolved addresses that the default scripts
+/// place in the data segment (inside RELRO for `-z now`, after `.got`
+/// otherwise); the call stubs live in `.text` (`*(.sfpr .glink)`). Without the
+/// `-z now` variant the program runs but every PIE/executable with an IFUNC has
+/// a writable and executable data segment.
 #[test]
 fn ppc64_iplt_statement_in_the_default_data_segment_gets_no_code() {
     let gcc = "powerpc64le-linux-gnu-gcc";

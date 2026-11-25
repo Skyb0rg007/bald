@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit: earlier rounds' unconfirmed suspicions, followed up with a
-//! realistic input and a consumer that observes the difference.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -14,7 +11,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -66,23 +62,12 @@ SECTIONS {
 }
 "#;
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// A Cortex-M firmware that runs a function from SRAM (`.ramfunc`, as
-/// STM32/NXP SDKs do for flash programming routines) calls it from flash
-/// 384 MiB away, beyond Thumb `bl`'s ±16 MiB, so the linker inserts a
-/// long-branch thunk. GNU ld names it with a local `STT_FUNC` symbol
-/// `__ram_copy_veneer`, LLD 23 with `__Thumbv7ABSLongThunk_ram_copy`. bald,
-/// in both its GNU and ld.lld personalities, gives the thunk only mapping
-/// symbols, so the thunk's bytes belong to no function. Consequence: LLDB
-/// (attached to the program through a gdb stub) stepping into `ram_copy(4)`
-/// stops with "step in failed (Could not create return address
-/// breakpoint)" at an unnamed address with a one-frame backtrace; with GNU
-/// ld's or LLD's output (or bald's once a `__ram_copy_veneer` symbol is
-/// added with objcopy) the step completes. `objdump -d` also labels the
-/// thunk `<main+0x6>`. Same in ARMv7-A code (bald's 16-byte Thumb/ARM
-/// thunks). Found following up the round-6 note on unnamed ld.lld-mode
-/// Thumb thunks.
+/// A Cortex-M firmware that runs a function from SRAM (`.ramfunc`, as STM32/NXP
+/// SDKs do for flash programming routines) calls it from flash 384 MiB away,
+/// beyond Thumb `bl`'s ±16 MiB, so the linker inserts a long-branch thunk. GNU
+/// ld names it with a local `STT_FUNC` symbol `__ram_copy_veneer`, LLD 23 with
+/// `__Thumbv7ABSLongThunk_ram_copy`. `objdump -d` also labels the thunk
+/// `<main+0x6>`.
 #[test]
 fn thumb_long_branch_thunk_has_a_function_symbol() {
     if !available("clang") {

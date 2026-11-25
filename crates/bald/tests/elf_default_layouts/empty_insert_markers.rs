@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-42 audit of the linker-script layout repairs in 9f7ca78de (GNU
-//! empty INSERT markers, RELRO INSERT alignment, RISC-V orphan ranks,
-//! nmagic page constants): C programs linked through `gcc -B<bald>` and
-//! freestanding clang objects linked as `ld.lld -T`, compared with GNU ld
-//! 2.44 and LLD 23.1.1.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,7 +27,6 @@ fn bald_bin(dir: &Path) -> PathBuf {
     bin
 }
 
-/// Links `args` with `cc -B<bald>` (GNU personality); returns stderr on failure.
 fn cc_link(dir: &Path, cc: &str, args: &[&str], out: &str) -> Result<(), String> {
     let bin = bald_bin(dir);
     let result = Command::new(cc)
@@ -70,33 +63,15 @@ fn symbol(image: &Path, name: &str) -> Option<u64> {
     })
 }
 
-/// Severity: wrong-output. Input: real-script (project `INSERT` fragments
-/// collecting end-of-region markers, `char data_end[0]` / an aligned
-/// `char image_end[0]` each in its own section) with compiler-generated C.
-/// Rule: GNU ld 2.44 lays out a zero-size output section that an `INSERT`
-/// fragment fills with a (zero-size) input like any other section: at the
-/// location counter, aligned to its input's alignment, and `.` continues
-/// from there. With
-/// `SECTIONS { .data_end : { KEEP(*(.data_end)) } } INSERT AFTER .data;`
+/// GNU ld 2.44 lays out a zero-size output section that an `INSERT` fragment
+/// fills with a (zero-size) input like any other section: at the location
+/// counter, aligned to its input's alignment, and `.` continues from there.
+/// With `SECTIONS { .data_end : { KEEP(*(.data_end)) } } INSERT AFTER .data;`
 /// and `SECTIONS { .image_end : { KEEP(*(.image_end)) } } INSERT AFTER .bss;`
 /// the program below prints `data_end-_edata=0 image_end-_end=0` (x86-64,
-/// AArch64; `-no-pie` and `-pie`; also `-static` for the `.bss` marker, and
-/// the `.data` marker without `KEEP`).
-/// bald gives `data_end` the address of the next section (`.bss`, aligned
-/// 32) instead of the end of `.data`: `data_end-_edata=5`; and it places
-/// the 64-aligned `image_end` at its aligned address but leaves `.` (hence
-/// `_end`) behind it: `image_end-_end=24` (56 on AArch64 `-no-pie`; with
-/// `aligned(4096)` the marker lies ~4 KiB past `_end`, and after `.data` a
-/// following `__bss_start` lags the same way). The same sections in a full
-/// `-T` copy of the built-in script link as GNU ld does. The 9f7ca78de
-/// repair (`empty_marker`) covers only an unaligned marker after `.bss`
-/// (audit38_script::gnu_insert_after_bss_of_an_empty_marker_section_keeps_the_marker_at_the_end_of_bss).
-/// Consequence: code that takes a marker as the end of `.data` or of the
-/// image (data copy loops, heap start, image size checks against `_end`)
-/// computes the wrong bounds.
-/// Likely crate: GNU INSERT layout of zero-size outputs
-/// (`crates/bald-layout-assign-addresses/src/insert.rs`,
-/// `crates/bald-layout-insert-contract/src/lib.rs` `empty_marker`).
+/// AArch64; `-no-pie` and `-pie`; also `-static` for the `.bss` marker, and the
+/// `.data` marker without `KEEP`). The same sections in a full `-T` copy of the
+/// built-in script link as GNU ld does.
 #[test]
 fn gnu_insert_of_a_zero_size_marker_section_is_laid_out_at_the_location_counter() {
     let source = r#"#include <stdio.h>
@@ -150,29 +125,16 @@ int main(void) {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output (runtime on the board: the heap overwrites
-/// data). Input: compiler-generated (clang RISC-V puts every small global
-/// in `.sdata`/`.sbss`) + real-script: a hand-written firmware script that
-/// names only `.data` and `.bss` (`.bss : { __bss_start = .; *(.bss .bss.*)
-/// . = ALIGN(16); __bss_end = .; }`, no `*(COMMON)`) and then defines
-/// `_end = .; PROVIDE(end = .);` for the heap.
-/// Rule: LLD places an orphan after its best-ranked anchor and puts it "at
-/// the very end, past any other commands" only when no live output section
-/// follows; a description kept alive only by its symbol assignments (an
-/// input-less `.bss` here) still counts as following. For the program below
-/// (no `.data`/`.bss` input at all) LLD 23.1.1 (and 18) put `.sdata` and
-/// `.sbss` right after `.text`, before `.bss`: `counter` 0x1006c, `ready`
-/// 0x10070, `end` 0x11000.
-/// bald treats the input-less `.bss` as absent, takes the orphans for the
-/// last sections and appends them after `_end = .`: `counter` lands at
-/// 0x11000 == `end` and `ready` at 0x11004, so the first heap allocation
-/// overwrites both. With `*(COMMON)` in the `.bss` description (which bald
-/// does count as an anchor), with a real `.bss` input, or when the
-/// description has no assignments (LLD removes it), bald matches LLD. The
-/// same happens on x86-64/AArch64 with any orphan writable section.
-/// Offender: ld.lld orphan placement "orphan is last" test
-/// (`crates/bald-layout-script-orphans/src/overwrite.rs`, which looks for
-/// later `anchor_rank` entries instead of later live descriptions).
+/// LLD places an orphan after its best-ranked anchor and puts it "at the very
+/// end, past any other commands" only when no live output section follows; a
+/// description kept alive only by its symbol assignments (an input-less `.bss`
+/// here) still counts as following. For the program below (no `.data`/`.bss`
+/// input at all) LLD 23.1.1 (and 18) put `.sdata` and `.sbss` right after
+/// `.text`, before `.bss`: `counter` 0x1006c, `ready` 0x10070, `end` 0x11000.
+/// With `*(COMMON)` in the `.bss` description (which bald does count as an
+/// anchor), with a real `.bss` input, or when the description has no
+/// assignments (LLD removes it), bald matches LLD. The same happens on
+/// x86-64/AArch64 with any orphan writable section.
 #[test]
 fn lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols() {
     if !have("clang") || !have("llvm-nm") {
@@ -243,25 +205,12 @@ fn lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols
     );
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER .bss`
-/// fragment collecting an end-of-image marker, `char image_end[0]` in its
-/// own section) with compiler-generated C, linked by clang with
-/// `-fuse-ld=lld`.
-/// Rule: LLD keeps the zero-size `.image_end` output section after `.bss`
-/// (in a PT_LOAD of its own, a page on from `.bss`) and defines `_end` as
-/// the end of the last section of the last PT_LOAD, so `_end` is the
-/// marker: LLD 23.1.1 (and 18) print `marker_minus_end=0` for the program
-/// below (x86-64 `-no-pie`, `-pie`, `-static`; AArch64 the same).
-/// bald's ld.lld personality also gives the marker its own page and PT_LOAD
-/// (`image_end` 0x205000) but leaves `_end` at the end of `.bss`
-/// (0x204080): `marker_minus_end=3968` (`-static`: 3464; AArch64 ~64 KiB).
-/// A non-empty `.image_end` moves `_end` as in LLD. The GNU personality's
-/// form of this case was repaired in 9f7ca78de (`empty_marker`, which is
-/// GNU-only; audit38_script::gnu_insert_after_bss_of_an_empty_marker_section_keeps_the_marker_at_the_end_of_bss).
-/// Consequence: code using the marker or `_end` as the end of the loaded
-/// image (heap start, image size) disagrees by up to a page.
-/// Likely crate: ld.lld `_end`/`end` definition over trailing zero-size
-/// sections (`crates/bald-layout-assign-values`, linker-made image bounds).
+/// LLD keeps the zero-size `.image_end` output section after `.bss` (in a
+/// PT_LOAD of its own, a page on from `.bss`) and defines `_end` as the end of
+/// the last section of the last PT_LOAD, so `_end` is the marker: LLD 23.1.1
+/// (and 18) print `marker_minus_end=0` for the program below (x86-64 `-no-pie`,
+/// `-pie`, `-static`; AArch64 the same). A non-empty `.image_end` moves `_end`
+/// as in LLD.
 #[test]
 fn lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker() {
     if !have("clang") {

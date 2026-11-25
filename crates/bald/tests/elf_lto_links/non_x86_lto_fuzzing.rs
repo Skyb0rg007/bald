@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-18 differential fuzzing of ELF LTO on non-x86-64 targets (AArch64,
-//! RISC-V, ARM, ppc64le, s390x, i386; qemu): multi-file C/C++ programs mixing
-//! LTO and native objects, archives, shared libraries, TLS models, IFUNCs,
-//! far code (thunks), symbol versions and `--gc-sections`, linked by bald's
-//! GNU personality (cross gcc `-flto`, clang + LLVMgold) and ld.lld
-//! personality (clang `-flto`/`-flto=thin`) against GNU ld and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -61,7 +54,6 @@ impl Target {
     }
 }
 
-/// A directory holding a bald symlink named `ld`, for `gcc -B`.
 fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
@@ -69,24 +61,11 @@ fn bald_dir(dir: &Path) -> PathBuf {
     bin
 }
 
-/// Severity: wrong-output. Input: compiler-generated (arm-linux-gnueabihf-gcc
-/// `-O2 -pie -fPIE -rdynamic` of a program with `.bss` data; found by the
-/// round-18 cross-arch LTO fuzzer, ARM GNU seed 3212, as a `.dynsym`
-/// difference of an LTO program linked `-pie --export-dynamic` against a
-/// shared library; reduced, LTO is not needed).
-///
 /// GNU's `armelf_linux_eabi` default script, like the AArch64 one, assigns
-/// `__bss_start__ = .;`, `_bss_end__ = .; __bss_end__ = .;` and
-/// `__end__ = .;` unconditionally (not `PROVIDE`), so they are always
-/// defined and, with `-E`, exported: arm-linux-gnueabihf-ld 2.42 puts all
-/// four in `.dynsym` and `dlsym(RTLD_DEFAULT, "__bss_start__")` /
-/// `"__end__"` succeed (prints `1 1`). bald's GNU personality does this for
-/// AArch64 (and the RISC-V bounds) but defines the ARM names only on demand,
-/// as if they were `PROVIDE`d: unreferenced, they are missing from the
-/// executable's `.dynsym` and both lookups fail (prints `0 0`). Likely
-/// `default_bounds` in `crates/bald-resolve-defsym/src/lib.rs`, whose
-/// per-machine list covers `EM_AARCH64` (183) and `EM_RISCV` (243) but not
-/// `EM_ARM` (40).
+/// `__bss_start__ = .;`, `_bss_end__ = .; __bss_end__ = .;` and `__end__ = .;`
+/// unconditionally (not `PROVIDE`), so they are always defined and, with `-E`,
+/// exported: arm-linux-gnueabihf-ld 2.42 puts all four in `.dynsym` and
+/// `dlsym(RTLD_DEFAULT, "__bss_start__")` / `"__end__"` succeed (prints `1 1`).
 #[test]
 fn arm_gnu_default_script_bss_bounds_are_exported_with_export_dynamic() {
     if !ARM.usable() {
@@ -114,23 +93,11 @@ fn arm_gnu_default_script_bss_bounds_are_exported_with_export_dynamic() {
     );
 }
 
-/// Severity: crash. Input: compiler-generated (arm-linux-gnueabihf-gcc
-/// `-O2`, Ubuntu's default PIE, of a program that calls its own GNU
-/// `ifunc` and keeps its address in a local function pointer; found by the
-/// round-18 cross-arch LTO fuzzer, ARM GNU seed 30015, reduced: LTO is not
-/// needed).
-///
-/// The only address reference is the `R_ARM_GOT_BREL f` GOT load of
-/// `p = f` (no data word names `f`). arm-linux-gnueabihf-ld 2.42 gives the
-/// slot an `R_ARM_IRELATIVE` and the program prints `42 42`. bald's GNU
-/// personality panics while applying the GOT load: "attempt to add with
-/// overflow" at `crates/bald-output-apply/src/arch.rs:54`
-/// (`layout.got_addr + got_addr_offset(..)` for `R_ARM_GOT_PREL`/
-/// `R_ARM_GOT_BREL`), i.e. the IFUNC got no ordinary GOT slot and
-/// `bald_output_apply_routing::got_addr_offset` returns a wrapped offset.
-/// With a data word `= f` as well (the round-17
-/// `arm_pie_ifunc_data_word_and_got_slot_hold_the_same_address` shape) the
-/// link succeeds; `-no-pie`, `-shared` and the ld.lld personality link.
+/// The only address reference is the `R_ARM_GOT_BREL f` GOT load of `p = f` (no
+/// data word names `f`). arm-linux-gnueabihf-ld 2.42 gives the slot an
+/// `R_ARM_IRELATIVE` and the program prints `42 42`. With a data word `= f` as
+/// well the link succeeds; `-no-pie`, `-shared` and the ld.lld personality
+/// link.
 #[test]
 fn arm_gnu_pie_ifunc_got_load_without_data_word_links() {
     if !ARM.usable() {

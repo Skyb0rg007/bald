@@ -1,18 +1,10 @@
 #![cfg(target_os = "linux")]
-//! Round-11 sweep of the round-10 repairs (orphan diagnostics for
-//! linker-made sections, tagged-global GOT relaxation, compact/script
-//! layout, GNU direct-DLL import order, ThinLTO wrapper imports, ARM
-//! placement, script symbol binding, Wasm incremental ordinals): the same
-//! rules on other arches, personalities and output kinds, compared with
-//! GNU ld and the pinned LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::{Command, Output};
 
-/// Run bald's GNU personality (an `ld` symlink in `t`) with `args`.
 fn bald(t: &TestDir, args: &[&str]) -> Output {
     let linker = t.path("ld");
     if !linker.exists() {
@@ -70,21 +62,12 @@ SECTIONS
 }
 "#;
 
-/// Severity: rejection. Input: real-script:linux-arch-powerpc-vmlinux.lds
-/// (32-bit `CONFIG_PPC32` branch, trimmed).
-/// GNU ld's 32-bit PowerPC backend makes no `.got.plt`/`.igot.plt` (its
-/// lazy slots and IFUNC slots live in `.plt`/`.iplt`), so a non-PIC 32-bit
-/// kernel object linked with `--orphan-handling=error` (Linux's
+/// GNU ld's 32-bit PowerPC backend makes no `.got.plt`/`.igot.plt` (its lazy
+/// slots and IFUNC slots live in `.plt`/`.iplt`), so a non-PIC 32-bit kernel
+/// object linked with `--orphan-handling=error` (Linux's
 /// `CONFIG_LD_ORPHAN_WARN_LEVEL=error`; powerpc selects
-/// `ARCH_WANT_LD_ORPHAN_WARN`) against the kernel's own script links:
-/// GNU ld 2.42 (`powerpc64-linux-gnu-ld -m elf32ppc`) reports no orphan.
-/// The round-10 repair (c6f6e39fc) moved only s390x and the three PPC64
-/// targets out of x86's unconditional backend-input list; `Arch::Ppc32`
-/// still gets `.got`, `.got.plt`, `.igot.plt`, `.rela.got`, `.iplt` and
-/// `.rela.iplt` as empty "orphans", so bald refuses the link ("orphan
-/// section `.igot.plt' is not named by the script") and the default warn
-/// level prints spurious orphans. Likely crate:
-/// bald-layout-orphan-diagnostics (`report`'s `pic_only`/`ppc64` lists).
+/// `ARCH_WANT_LD_ORPHAN_WARN`) against the kernel's own script links: GNU ld
+/// 2.42 (`powerpc64-linux-gnu-ld -m elf32ppc`) reports no orphan.
 #[test]
 fn ppc32_kernel_orphan_error_ignores_got_sections_gnu_never_makes() {
     if !available("clang") {

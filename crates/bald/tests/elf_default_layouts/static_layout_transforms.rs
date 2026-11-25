@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit: static ELF output layout and section-level
-//! transformations without user scripts, checked against GNU ld 2.42 and
-//! ld.lld 23 (expected values are theirs).
-
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -33,7 +29,6 @@ impl Case {
         assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// Run bald as `linker` with `args`, writing `out`.
     fn run(&self, linker: &str, args: &[&str]) -> Output {
         Command::new(self.dir.join(linker))
             .arg("--no-fork")
@@ -71,18 +66,10 @@ const START: &str = ".globl _start\n_start: mov $60,%eax\n xor %edi,%edi\n sysca
 .section .rodata,\"a\"\n.quad 1\n.data\n.quad 2\n.bss\n.zero 16\n\
 .section .foo,\"aw\"\n.quad 3\n.section .bar,\"ax\"\nret\n";
 
-/// Severity: crash.
-/// Rule: a section address placed so close to the top of the address space
-/// that the rest of the image wraps past 2^64 is a user error: ld.lld 23
-/// reports "section '.rodata' address (0x9) is smaller than image base"
-/// for every wrapped section and exits 1 (GNU ld 2.42 lays the wrapped image
-/// out). bald run as ld.lld panics instead ("attempt to add with overflow")
-/// while placing the next LOAD segment one page above the previous one.
-/// Repro: `ld.lld -Ttext=0xfffffffffffff000 a.o` (also `--section-start=
-/// .foo=0xfffffffffffff000`, `--image-base=0xfffffffffffff000 -z
-/// noseparate-code`, and GNU mode with `-z noseparate-code`).
-/// Offender: `crates/bald-layout-user-placement/src/lib.rs`
-/// `next_segment_start` (`vaddr + page` unchecked).
+/// A section address placed so close to the top of the address space that the
+/// rest of the image wraps past 2^64 is a user error: ld.lld 23 reports
+/// "section '.rodata' address (0x9) is smaller than image base" for every
+/// wrapped section and exits 1 (GNU ld 2.42 lays the wrapped image out).
 #[test]
 fn a_layout_wrapping_past_the_address_space_is_an_error_not_a_panic() {
     let case = Case::new();
@@ -99,17 +86,9 @@ fn a_layout_wrapping_past_the_address_space_is_an_error_not_a_panic() {
     }
 }
 
-/// Severity: crash.
-/// Rule: as above, ld.lld 23 rejects a TLS section placed at the top of the
-/// address space ("section '.text' address (0x8) is smaller than image
-/// base") and exits 1. bald as ld.lld panics with "attempt to subtract with
-/// overflow": the RELRO run's end is rounded up to a page, wrapping to 0,
-/// and the segment's memsz is then `vaddr - seg_vaddr`.
-/// Repro: `ld.lld --section-start=.tdata=0xfffffffffffff000 td.o` (also
-/// with `-static`).
-/// Offender: `crates/bald-layout-builtin-segments/src/lib.rs` (segment
-/// planning loop: `*vaddr = align_up(*vaddr, page)` after a RELRO section,
-/// then `seg.memsz = *vaddr - seg_vaddr`).
+/// As above, ld.lld 23 rejects a TLS section placed at the top of the address
+/// space ("section '.text' address (0x8) is smaller than image base") and exits
+/// 1.
 #[test]
 fn a_tls_section_at_the_top_of_the_address_space_is_an_error_not_a_panic() {
     let case = Case::new();
@@ -121,17 +100,9 @@ fn a_tls_section_at_the_top_of_the_address_space_is_an_error_not_a_panic() {
     assert_eq!(out.status.code(), Some(1), "ld.lld {args:?}: {stderr}");
 }
 
-/// Severity: crash.
-/// Rule: as above; GNU ld 2.42 lays out (or rejects with "VMA wraps around
-/// address space") an `-n` image whose RELRO run would start past 2^64, but
-/// never crashes. bald's GNU personality panics with "attempt to subtract
-/// with overflow" while backing the RELRO sections down from the page-rounded
-/// end of the text, which wrapped to 0.
-/// Repro: `ld -n -Ttext=0xffffffffffffe000 rr.o` where `rr.o` has a
-/// `.data.rel.ro` and a `.data` (also `--section-start=.rodata=...`).
-/// Offender: `crates/bald-layout-builtin-segments/src/lib.rs` (RELRO start
-/// placement: `align_up(end, page)` then `desired - size(section)` in the
-/// `relro.iter().rev().fold`).
+/// As above; GNU ld 2.42 lays out (or rejects with "VMA wraps around address
+/// space") an `-n` image whose RELRO run would start past 2^64, but never
+/// crashes.
 #[test]
 fn an_nmagic_relro_run_past_the_address_space_is_an_error_not_a_panic() {
     let case = Case::new();
@@ -143,19 +114,11 @@ fn an_nmagic_relro_run_past_the_address_space_is_an_error_not_a_panic() {
     assert!(out.status.code().is_some_and(|code| code <= 1), "ld {args:?}: {:?}\n{stderr}", out.status);
 }
 
-/// Severity: wrong-output (low).
-/// Rule: GNU ld writes a `--compress-debug-sections` output section with
+/// GNU ld writes a `--compress-debug-sections` output section with
 /// `sh_addralign` equal to the compression header's alignment (8 for
-/// ELFCLASS64, 4 for ELFCLASS32) and places it at an offset so aligned,
-/// so the `Elf64_Chdr` can be read in place (gas and clang `-gz` objects
-/// also say 8). ld.lld uses 1. bald's GNU personality copies lld: the
-/// compressed `.debug_info` has alignment 1 at an odd file offset.
-/// Repro: `ld --compress-debug-sections=zlib g.o` with a `-g` object;
-/// `readelf -SW` -> GNU ld 2.42 `.debug_info ... C 0 0 8` at an 8-aligned
-/// offset; bald `... C 0 0 1`.
-/// Offender: `crates/bald-output-build/src/lib.rs` `compress_sections` /
-/// `apply_compressed_sections` (keep `osec.align`, the uncompressed
-/// alignment, as the compressed section's alignment in GNU mode).
+/// ELFCLASS64, 4 for ELFCLASS32) and places it at an offset so aligned, so the
+/// `Elf64_Chdr` can be read in place (gas and clang `-gz` objects also say 8).
+/// ld.lld uses 1.
 #[test]
 fn gnu_compressed_debug_sections_align_their_compression_header() {
     let case = Case::new();
@@ -191,20 +154,10 @@ fc: .long fce-fc-4\n .long fc+4-cie2\n .long f2-.\n .long 1\n .uleb128 0\n .p2al
 fd: .long fde-fd-4\n .long fd+4-cie2\n .long f3-.\n .long 1\n .uleb128 0\n .p2align 2\nfde:\n\
 fe: .long fee-fe-4\n .long fe+4-cie2\n .long f4-.\n .long 1\n .uleb128 0\n .p2align 2\nfee:\n";
 
-/// Severity: crash.
-/// Rule: GNU ld 2.42 and ld.lld 23 both accept an input `.eh_frame` that
-/// holds a zero terminator in the middle, followed by more records, under
-/// `-r` (GNU reports "error in et.o(.eh_frame)" but writes the object;
-/// both keep the table up to the terminator). bald's GNU personality
-/// deletes the bytes from the terminator on (`partial_deletions`), then
-/// rewrites the CIE pointers of the FDEs that follow it anyway: their
-/// remapped offsets lie past the shortened section and the copy panics
-/// ("range start index ... out of range for slice of length ...").
-/// Repro: `ld -r et.o` with `MID_TERMINATOR` assembled (found by mutating
-/// the length of a g++ FDE so that a relocated zero reads as a terminator).
-/// Offender: `crates/bald-output-rel-metadata/src/unwind.rs` `bytes`
-/// (skips only FDEs whose record start is exactly a deletion start —
-/// `Deletions::deleted_at` — not those inside a deleted range).
+/// GNU ld 2.42 and ld.lld 23 both accept an input `.eh_frame` that holds a zero
+/// terminator in the middle, followed by more records, under `-r` (GNU reports
+/// "error in et.o(.eh_frame)" but writes the object; both keep the table up to
+/// the terminator).
 #[test]
 fn gnu_partial_link_survives_a_mid_section_eh_frame_terminator() {
     let case = Case::new();
@@ -229,19 +182,10 @@ fn symbol(case: &Case, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("no {name}:\n{text}"))
 }
 
-/// Severity: wrong-output (low).
-/// Rule: ld.lld gives every COMMON symbol its own input section of `.bss`,
-/// and `--symbol-ordering-file` ranks those sections together with the
-/// ordinary `.bss` inputs: listing `bb2` (in `.bss.b2`) before the common
-/// `cm2` puts `bb2` first (ld.lld 23: `bb2` 0x2011a8, `cm2` 0x2011b0).
-/// bald as ld.lld lays all commons out as one block ahead of the other
-/// `.bss` inputs and applies the ordering file only within that block, so
-/// `cm2` still precedes `bb2`, against the file's order.
-/// Repro: `ld.lld --symbol-ordering-file=o.txt so.o` with o.txt =
-/// `bb2\ncm2` and so.o defining `bb2` in `.bss.b2` and `.comm cm2,8,8`.
-/// Offender: `crates/bald-layout-bin-order/src/lib.rs` `sort_commons` and
-/// the common block in `crates/bald-layout-bin/src/lib.rs`
-/// (`allocate_block`), which keep commons apart from the ranked inputs.
+/// Ld.lld gives every COMMON symbol its own input section of `.bss`, and
+/// `--symbol-ordering-file` ranks those sections together with the ordinary
+/// `.bss` inputs: listing `bb2` (in `.bss.b2`) before the common `cm2` puts
+/// `bb2` first (ld.lld 23: `bb2` 0x2011a8, `cm2` 0x2011b0).
 #[test]
 fn lld_symbol_ordering_ranks_commons_with_other_bss_sections() {
     let case = Case::new();
@@ -255,20 +199,12 @@ fn lld_symbol_ordering_ranks_commons_with_other_bss_sections() {
     assert!(bb2 < cm2, "ordering file lists bb2 first: bb2 {bb2:#x}, cm2 {cm2:#x}");
 }
 
-/// Severity: wrong-output (low).
-/// Rule: in a GNU `-r --gc-sections` link the roots come from the
-/// relocatable script (`ld -r --verbose`), which KEEPs only `.init`,
-/// `.fini`, `.eh_frame`, `.jcr` and `.gnu.attributes`, plus sections BFD
-/// types as notes or init/fini/preinit arrays. `.ctors`, `.ctors.N`,
-/// `.dtors` and `.dtors.N` are ordinary PROGBITS there and are collected when
-/// nothing references them: GNU ld 2.42 drops them and the functions they
-/// point at. bald applies its final-link KEEP list (where the default
-/// script does `KEEP (*(.ctors))`) to partial links too and keeps all four.
-/// Repro: `ld -r -e _start --gc-sections c.o` where c.o has `.ctors`,
-/// `.ctors.65000`, `.dtors`, `.dtors.9` entries pointing at k1..k4 ->
-/// GNU ld: no k1..k4 (and no .ctors/.dtors sections); bald keeps them.
-/// Offender: `crates/bald-section-class/src/lib.rs` `is_pinned` /
-/// `is_pinned_for` (the `.ctors`/`.dtors` arms take no account of `-r`).
+/// In a GNU `-r --gc-sections` link the roots come from the relocatable script
+/// (`ld -r --verbose`), which KEEPs only `.init`, `.fini`, `.eh_frame`, `.jcr`
+/// and `.gnu.attributes`, plus sections BFD types as notes or init/fini/preinit
+/// arrays. `.ctors`, `.ctors.N`, `.dtors` and `.dtors.N` are ordinary PROGBITS
+/// there and are collected when nothing references them: GNU ld 2.42 drops them
+/// and the functions they point at.
 #[test]
 fn gnu_partial_gc_collects_unreferenced_ctors_and_dtors() {
     let case = Case::new();
@@ -292,18 +228,11 @@ fn gnu_partial_gc_collects_unreferenced_ctors_and_dtors() {
     assert_eq!(kept, ["kj"], "GNU ld -r --gc-sections keeps only kj:\n{symbols}");
 }
 
-/// Severity: wrong-output (low).
-/// Rule: `__start_SEC`/`__stop_SEC` are linker-defined only in a final
-/// link; in `-r` they stay undefined, so a reference to one is not an edge
-/// to `SEC` and `--gc-sections` collects an otherwise unreferenced `SEC`.
-/// GNU ld 2.42 and ld.lld 23 both drop `foo` (and its symbol `kf`) from
-/// `ld -r -e _start --gc-sections` when `_start` only takes `__start_foo`.
-/// bald's GNU personality keeps `foo` (its ld.lld personality drops it).
-/// Repro: `_start: lea __start_foo(%rip),%rax` plus `.section foo,"aw"`
-/// `kf: .quad 1` -> `nm` of the partial: GNU ld/LLD no `kf`; bald `kf`.
-/// Offender: the GNU start/stop GC edges (`crates/bald-gc-start-stop`,
-/// `StartStop`), which treat the undefined markers of a partial link as
-/// the linker's own.
+/// `__start_SEC`/`__stop_SEC` are linker-defined only in a final link; in `-r`
+/// they stay undefined, so a reference to one is not an edge to `SEC` and
+/// `--gc-sections` collects an otherwise unreferenced `SEC`. GNU ld 2.42 and
+/// ld.lld 23 both drop `foo` (and its symbol `kf`) from `ld -r -e _start
+/// --gc-sections` when `_start` only takes `__start_foo`.
 #[test]
 fn gnu_partial_gc_does_not_keep_start_stop_sections() {
     let case = Case::new();
@@ -319,20 +248,9 @@ fn gnu_partial_gc_does_not_keep_start_stop_sections() {
     }
 }
 
-/// Severity: crash.
-/// Rule: as for `gnu_partial_link_survives_a_mid_section_eh_frame_terminator`,
-/// GNU ld 2.42 and ld.lld 23 link `-r --gc-sections -e main` of an object
-/// whose `.eh_frame` has a zero terminator mid-section. bald's GNU
-/// personality panics "invalid relaxation deletion ranges": the GC pass has
-/// already recorded deletions for the dead functions' FDEs, and
-/// `partial_deletions` appends the range from the terminator to the end of
-/// the section on top of them, so the ranges overlap.
-/// Repro: `MID_TERMINATOR` with each function in its own section; `ld -r
-/// --gc-sections -e main et.o`.
-/// Offender: `crates/bald-eh-frame-policy/src/lib.rs` `partial_deletions`
-/// (pushes `(terminator, rest)` without merging it with the existing
-/// ranges), panicking in `crates/bald-layout-placement/src/lib.rs`
-/// `SectionDels::with_rebase`.
+/// As for `gnu_partial_link_survives_a_mid_section_eh_frame_terminator`, GNU ld
+/// 2.42 and ld.lld 23 link `-r --gc-sections -e main` of an object whose
+/// `.eh_frame` has a zero terminator mid-section.
 #[test]
 fn gnu_partial_gc_survives_a_mid_section_eh_frame_terminator() {
     let case = Case::new();

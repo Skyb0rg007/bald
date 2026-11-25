@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-22 audit of the script layout repairs (empty-section alias
-//! provenance, OVERLAY members) in the GNU personality. Expected behaviour
-//! is GNU ld 2.44's.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -13,7 +9,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding bald under `name` (personality by program name).
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -55,27 +50,11 @@ fn nm_values(image: &Path) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (gcc -O1
-/// -ffunction-sections -fdata-sections C firmware whose only initialised
-/// variable is unused, linked with --gc-sections, so `.data` keeps just GNU
-/// as's empty `.data` inputs) linked with a CubeMX-shaped script whose `.data`
-/// pairs ST's and CMSIS's names: `_sdata = .; __data_start__ = _sdata; ...
-/// _edata = .; __data_end__ = _edata;` (no `. = ALIGN(..)`). Found by fuzzing
-/// aliases in empty output sections after 0c59319a4; x86-64, aarch64 and
-/// riscv64 objects alike.
-///
 /// GNU ld evaluates `__data_start__ = _sdata` inside the empty output section
-/// as the same address, so all four symbols are 0x20000000 (GNU ld 2.44).
-/// The round-21 repair (audit21_scripts
-/// `gnu_alias_in_an_empty_output_section_is_not_relocated_twice`) fixed only
-/// the NOBITS `.bss` form: in an output section whose matched inputs are all
-/// empty PROGBITS sections (`.data`, `.rodata`, any `> RAM`/`> FLASH`
-/// section) bald still adds the section address twice, so `__data_start__`
-/// and `__data_end__` are 0x40000000 (`y = x + k`, a chain `z = y` adds it
-/// again: 0x60000000; an alias in the following `.bss` of `_edata` too).
-/// A CMSIS startup copying `__data_start__..__data_end__`, or one that pairs
-/// one ST and one CMSIS name, reads/writes outside RAM; map and debugger
-/// views are wrong.
+/// as the same address, so all four symbols are 0x20000000 (GNU ld 2.44). A
+/// CMSIS startup copying `__data_start__..__data_end__`, or one that pairs one
+/// ST and one CMSIS name, reads/writes outside RAM; map and debugger views are
+/// wrong.
 #[test]
 fn gnu_alias_in_an_empty_progbits_output_section_is_not_relocated_twice() {
     if !have("gcc") || !have("nm") {
@@ -115,24 +94,13 @@ fn gnu_alias_in_an_empty_progbits_output_section_is_not_relocated_twice() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (gcc -O1 C firmware
-/// with one overlay module placed by `__attribute__((section(".ovl_a")))`;
-/// the second module is not built in this configuration) linked with a
-/// MEMORY script whose `OVERLAY` gives every member start/end symbols
-/// (`.ovl_b { _ovl_b_start = .; *(.ovl_b*) _ovl_b_end = .; }`). Found by
-/// fuzzing OVERLAY around 0c59319a4; x86-64, aarch64 and 32-bit ARM objects.
-///
-/// Every OVERLAY member starts at the overlay's VMA, so GNU ld gives the
-/// empty member's symbols the overlay address: 0x20001000 for `OVERLAY
-/// 0x20001000 : AT (0x08010000)` and 0x20000000 for `OVERLAY : ... } > RAM
-/// AT> FLASH` (GNU ld 2.44; 2.42 for ARM). bald gets an empty *lead* member
-/// right (elf_script_reductions `overlay_group_effects_do_not_depend_on_
-/// emitted_members`) but not a later one when the script has a MEMORY block:
-/// with an explicit overlay address `_ovl_b_start`/`_ovl_b_end` are 0, with a
-/// region they are the cursor after the preceding sections (0x20000054).
-/// Overlay managers and debuggers that look modules up by these addresses
-/// see a bogus module at address 0 / inside another module. Without MEMORY,
-/// or in the ld.lld personality, bald agrees with the reference.
+/// Every OVERLAY member starts at the overlay's VMA, so GNU ld gives the empty
+/// member's symbols the overlay address: 0x20001000 for `OVERLAY 0x20001000 :
+/// AT (0x08010000)` and 0x20000000 for `OVERLAY : ... } > RAM AT> FLASH` (GNU
+/// ld 2.44; 2.42 for ARM). Overlay managers and debuggers that look modules up
+/// by these addresses see a bogus module at address 0 / inside another module.
+/// Without MEMORY, or in the ld.lld personality, bald agrees with the
+/// reference.
 #[test]
 fn gnu_empty_later_overlay_member_symbols_are_at_the_overlay_address() {
     if !have("gcc") || !have("nm") {

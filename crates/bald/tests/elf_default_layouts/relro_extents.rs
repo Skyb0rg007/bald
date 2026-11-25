@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (round 16, strict criteria) of RELRO extents and segment
-//! permissions across every GNU back end and LLD target (RELROALL): each
-//! output kind x `-z relro`/`norelro` x lazy/`-z now` x
-//! `-z separate-code`/`noseparate-code` x layout source (built-in, `-T` of
-//! `ld --verbose`, `INSERT` fragments, hand-written full scripts), with each
-//! section's run-time writability compared with GNU ld 2.44 / LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -34,20 +27,13 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Severity: valid link refused (category D), A34-RELROALL-01.
-/// Reference: GNU ld 2.44 selects its `.got.plt`-less `-z now` scripts on
+/// GNU ld 2.44 selects its `.got.plt`-less `-z now` scripts on
 /// x86-64 and i386 (as on AArch64, RISC-V and LoongArch) only for
 /// `-z relro` or `-z separate-code`: `ld -z norelro -z now
 /// -z noseparate-code --verbose` keeps `.got.plt` (every output kind), so
 /// `SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got.plt;` links and
 /// the glibc program below prints `13` for `-pie` and `-no-pie`. (With x86's
 /// default `-z separate-code` the statement is absent and GNU refuses too.)
-/// Repro: `gcc w.c -Wl,-z,norelro,-z,now,-z,noseparate-code,-T,ins.ld`:
-/// bald as `ld` fails ".got.plt not found for insert".
-/// Offender: `crates/bald-layout-script-order/src/lib.rs` `insert_order`
-/// (x86 refused the anchor under `-z now` whatever `-z norelro` and
-/// `-z separate-code` said; the A34-INSERTRUN-05 repair only looked at
-/// `-z norelro` on AArch64/RISC-V/LoongArch and ignored `-z separate-code`).
 #[test]
 fn a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links() {
     if !have("gcc") {
@@ -102,28 +88,17 @@ fn readelf(args: &[&str], file: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Severity: crash (category A), A34-RELROALL-02.
-/// Reference: GNU ld 2.44 (ARM, armeb) puts its linker-created `.got.plt`
-/// input (PLT header words and the lazy `R_ARM_JUMP_SLOT` slots) where the
-/// script's `*(.got.plt)` pattern sends it. A full script with the layout of
-/// the x86 / AArch64 default scripts (`.got : { *(.got) *(.igot) }
-/// . = DATA_SEGMENT_RELRO_END (0, .); .got.plt : { *(.got.plt) *(.igot.plt) }`)
+/// GNU ld 2.44 (ARM, armeb) puts its linker-created `.got.plt` input (PLT
+/// header words and the lazy `R_ARM_JUMP_SLOT` slots) where the script's
+/// `*(.got.plt)` pattern sends it. A full script with the layout of the x86 /
+/// AArch64 default scripts (`.got : { *(.got) *(.igot) } . =
+/// DATA_SEGMENT_RELRO_END (0, .); .got.plt : { *(.got.plt) *(.igot.plt) }`)
 /// therefore keeps the slots in `.got.plt`, past the RELRO end: the program
-/// below (it calls `f` from `libf.so` through the PLT, `f` returns 13) exits
-/// 13 under qemu-arm with Ubuntu's glibc 2.39 ld.so, lazily and with
-/// `-z now`.
-/// bald as `ld` folds the slots into its `.got` output section whatever the
-/// script says (`.got.plt` is not emitted); the jump slot lands at the end of
-/// `.got`, inside PT_GNU_RELRO (slot 0x2fffc, RELRO 0x2ff60..0x30000), so
-/// ld.so's lazy binding store faults: SIGSEGV under qemu-arm (the `-z now`
-/// program exits 13). Same for every output kind with a PLT and for big
-/// endian (`--be8`); LLD mode and the built-in layout are right. The test
-/// checks the protected pages (runs the program when an armhf ld.so and
-/// qemu-arm are installed).
-/// Offender: `crates/bald-layout-dyn/src/sections.rs` (`arm_got:
-/// opts.arch.is_arm() && !opts.lld && ...` ignores a script `.got.plt`
-/// statement) and `crates/bald-layout-dyn-plt/src/lib.rs`
-/// `configure_plt_relocations` (`table_name` `.got`).
+/// below (it calls `f` from `libf.so` through the PLT, `f` returns 13) exits 13
+/// under qemu-arm with Ubuntu's glibc 2.39 ld.so, lazily and with `-z now`.
+/// Same for every output kind with a PLT and for big endian (`--be8`); LLD mode
+/// and the built-in layout are right. The test checks the protected pages (runs
+/// the program when an armhf ld.so and qemu-arm are installed).
 #[test]
 fn a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable() {
     if !have("clang") || !have("readelf") {

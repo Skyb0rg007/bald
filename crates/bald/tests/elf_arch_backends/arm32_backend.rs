@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of 32-bit ARM ELF linking (ARM32): PLT/GOT forms,
-//! GOT-relative and group relocations, IFUNC, TLS, `--fix-v4bx`, static and
-//! static-PIE images, in both personalities, against GNU ld 2.44
-//! (`arm-linux-gnueabihf-ld`) and LLD 23. Inputs are assembled with
-//! `llvm-mc`; outputs are read with `llvm-readelf`/`llvm-objdump`.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -95,18 +89,11 @@ fn section_flags(image: &Path, section: &str) -> Option<String> {
     })
 }
 
-/// Severity: wrong-output (runtime crash on ARMv4: `bx` is undefined there).
-/// Reference: GNU ld (`elf32_arm_final_link_relocate`, `R_ARM_V4BX`) under
+/// GNU ld (`elf32_arm_final_link_relocate`, `R_ARM_V4BX`) under
 /// `--fix-v4bx-interworking` sends each marked `bx rN` to a `__bx_rN` glue
 /// stub, except `bx pc`, which it rewrites as for `--fix-v4bx`: condition
 /// and Rm kept, `mov pc, pc` (`e1a0f00f`). GNU ld 2.44: `bx pc` →
 /// `e1a0f00f`, `bx r3` → `b __bx_r3`.
-/// Repro: `.reloc ., R_ARM_V4BX; bx pc` and `.reloc ., R_ARM_V4BX; bx r3`
-/// (gas `--fix-v4bx` output), `ld --fix-v4bx-interworking`; bald keeps
-/// `e12fff1f` (`bx pc`).
-/// Offender: crates/bald-output-apply/src/arch.rs `apply_arm` (`fix_v4bx`
-/// only for `FixV4bx::Rewrite`) with bald-arm-a8 `is_v4bx_site` leaving
-/// `bx pc` out of the glue sites, so nothing rewrites it.
 #[test]
 fn a34_arm32_01_fix_v4bx_interworking_rewrites_bx_pc() {
     let dir = scratch("v4bx");
@@ -123,15 +110,9 @@ fn a34_arm32_01_fix_v4bx_interworking_rewrites_bx_pc() {
     assert_eq!(words.get(2).map(|word| word >> 24), Some(0xea), "bx r3 must branch to its glue: {words:x?}");
 }
 
-/// Severity: wrong-output (low: section and segment flags).
-/// Reference: GNU ld 2.44 and LLD 23 always make `.got` a writable
+/// GNU ld 2.44 and LLD 23 always make `.got` a writable
 /// (`SHF_ALLOC | SHF_WRITE`) data section, in a static executable too (GNU in
 /// the RW LOAD; LLD in the RW LOAD, under RELRO in a dynamic image).
-/// Repro: `ldr r0, [pc, r0]` with `.word x(GOT_PREL)`, `ld a.o` (static,
-/// no libraries): GNU/LLD `.got ... WA`; bald writes `.got ... A` first in
-/// the `R E` text segment (both personalities; AArch64 likewise).
-/// Offender: crates/bald-layout-dyn-got/src/lib.rs `configure_got_section`
-/// (`if dynamic || toc { SHF_ALLOC | SHF_WRITE } else { SHF_ALLOC }`).
 #[test]
 fn a34_arm32_02_static_executable_got_is_writable() {
     let dir = scratch("got");
@@ -149,20 +130,10 @@ fn a34_arm32_02_static_executable_got_is_writable() {
     }
 }
 
-/// Severity: wrong-output (low: an extra resolver call at startup and an
-/// unused `.iplt`).
-/// Reference: GNU ld 2.44 (`elf32_arm_allocate_dynrelocs` and the x86/RISC-V
+/// GNU ld 2.44 (`elf32_arm_allocate_dynrelocs` and the x86/RISC-V
 /// equivalents) gives a local IFUNC named only by a data word in PIC output
 /// one `R_ARM_IRELATIVE` on that word and no PLT entry; LLD 23 likewise has
 /// one IRELATIVE.
-/// Repro: `.type ifn,%gnu_indirect_function; ifn: bx lr` and `.data; .word
-/// ifn`; `ld -pie a.o` (or `-shared`): GNU one IRELATIVE, no `.iplt`; bald
-/// two IRELATIVE (the word's and an `.igot` slot's) plus a 16-byte `.iplt`
-/// nothing calls. x86-64, i386 and RISC-V GNU mode do the same.
-/// Offender: the GNU-mode IFUNC demand for an absolute data word in PIC
-/// output (bald-reloc-scan-loop `absolute_word` → IPLT slot), kept because
-/// crates/bald-output-apply/src/arch.rs looks the resolver up through
-/// `layout.iplt.slots`.
 #[test]
 fn a34_arm32_03_pic_data_word_to_local_ifunc_has_one_irelative() {
     let dir = scratch("ifunc");
@@ -191,16 +162,10 @@ fn symtab_entry(image: &Path, name: &str) -> Option<(String, String)> {
     })
 }
 
-/// Severity: wrong-output (low, `.symtab` metadata).
-/// Reference: GNU ld's default scripts define `__exidx_start`/`__exidx_end`
+/// GNU ld's default scripts define `__exidx_start`/`__exidx_end`
 /// around `.ARM.exidx` and `__rel_iplt_start`/`__rel_iplt_end` around
 /// `.rel.iplt` with `PROVIDE_HIDDEN`, so GNU ld 2.44 writes them `LOCAL
 /// DEFAULT` in `.symtab`, as it (and bald) do `__init_array_start`.
-/// Repro: a static `ld` link of an object naming all three; bald writes
-/// `GLOBAL DEFAULT __exidx_start` and `GLOBAL HIDDEN __rel_iplt_start`
-/// (x86-64's `__rela_iplt_start` likewise).
-/// Offender: crates/bald-layout-assign-values/src/lib.rs (the GNU-mode list
-/// of local linker-defined names; bald-elf-reserved-symbols `local_symbol`).
 #[test]
 fn a34_arm32_04_gnu_provide_hidden_bounds_are_local() {
     let dir = scratch("bounds");
@@ -218,21 +183,12 @@ fn a34_arm32_04_gnu_provide_hidden_bounds_are_local() {
     }
 }
 
-/// Severity: wrong-output (low: `--emit-relocs` records lose their symbol).
-/// Reference: GNU ld 2.44 (and LLD 23) keep a strong undefined symbol that
+/// GNU ld 2.44 (and LLD 23) keep a strong undefined symbol that
 /// `--warn-unresolved-symbols`, `--unresolved-symbols=ignore-*` or
 /// `--noinhibit-exec` let through in `.symtab` (`GLOBAL UND`) when
 /// `--emit-relocs` records name it, and those records keep its index.
 /// (Without `--emit-relocs` GNU ld leaves it out of a static `.symtab`, as
 /// bald does.)
-/// Repro: `bl undef_f; .word undef_d`, `ld --emit-relocs
-/// --unresolved-symbols=ignore-all a.o`: GNU `R_ARM_CALL undef_f`,
-/// `R_ARM_ABS32 undef_d`; bald writes both against symbol 0 and drops the
-/// names (GNU mode only; x86-64 likewise).
-/// Offender: crates/bald-layout-assign-values/src/lib.rs `resolve_general`
-/// (`Definition::WeakUndef` arm: a strong-referenced name is dropped from a
-/// GNU-mode `.symtab` unless a dynamic relocation needs it; emitted
-/// relocations are not considered).
 #[test]
 fn a34_arm32_05_emit_relocs_keep_allowed_undefined_symbols() {
     let dir = scratch("emit-undef");

@@ -1,6 +1,4 @@
 //! ELF command-line options, diagnostics, reports, library search, determinism, GC/ICF, raw output formats and scale.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod accept_reject_warn;
 mod archive_search_semantics;

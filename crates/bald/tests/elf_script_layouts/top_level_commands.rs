@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 SCRIPT3 audit: top-level linker-script commands (positional
-//! scripts, `INPUT`/`SEARCH_DIR`, `EXTERN`, `INSERT`, `/DISCARD/` of linker
-//! sections) checked against GNU ld 2.44 and ld.lld 23 (expected values are
-//! theirs).
-
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -84,19 +79,12 @@ impl Case {
 const TEXT_AND_DATA: &str = ".globl _start\n.text\n_start: ret\n.data\n.byte 1\n";
 const FULL: &str = "SECTIONS { .text 0x20000 : { *(.text) } .data : { *(.data) } }\n";
 
-/// Severity: wrong-output.
 /// Rule (GNU ld 2.44): `-T`/`-dT` scripts are parsed while options are read,
 /// a script named as an input file only when its file is opened, so a
 /// positional `SECTIONS` always comes after the `-T` (or `-dT`, which takes
 /// the built-in script's place) layout, wherever it sits on the command line.
 /// ld.lld composes in command-line order instead, which bald applies to both
 /// personalities ("Explicit and positional layouts compose in source order").
-/// Repro: `ld a.o mine.ld -T full.ld` and `ld a.o -dT full.ld mine.ld` with
-/// mine.ld = `SECTIONS { .mine : { BYTE(1) } }`: GNU places `.mine` at
-/// 0x20002 after `.data`; bald places it first, at address 0.
-/// Offender: crates/bald-args-script/src/lib.rs (positional layout append,
-/// `bald_script_append::append(previous, layout)` order) and
-/// crates/bald-args-script-command/src/lib.rs:finish_default.
 #[test]
 fn gnu_positional_sections_follow_a_later_t_or_dt_script() {
     let case = Case::new();
@@ -110,18 +98,11 @@ fn gnu_positional_sections_follow_a_later_t_or_dt_script() {
     }
 }
 
-/// Severity: wrong-output.
 /// Rule (GNU ld 2.44 x86-64 default script, separate-code): after the code
 /// segment, `. = ALIGN(CONSTANT (MAXPAGESIZE))` starts the read-only segment
 /// whether or not it holds anything, so `DATA_SEGMENT_ALIGN` sees a page
 /// boundary and `.data` starts page-aligned (0x402000). A positional script
 /// with a `SECTIONS` command does not change that.
-/// Repro: `ld a.o foo.ld` with foo.ld = `SECTIONS { .foo : { *(.foo) } }`
-/// and no `.rodata` inputs: GNU `.data` 0x402000, bald 0x402001 (the code
-/// end's page offset carried over). Without foo.ld bald gives 0x402000.
-/// Offender: positional layouts following the built-in script
-/// (crates/bald-layout-builtin-reuse/src/lib.rs:positional_snapshot /
-/// final location counter of the built-in layout).
 #[test]
 fn gnu_positional_sections_keep_page_aligned_data_without_rodata() {
     let case = Case::new();
@@ -132,16 +113,10 @@ fn gnu_positional_sections_keep_page_aligned_data_without_rodata() {
     assert_eq!(case.section("out", ".data"), Some((0x402000, 1)), "{:?}", case.sections("out"));
 }
 
-/// Severity: wrong-output (low).
 /// Rule (GNU ld 2.44): the default script's
 /// `.bss : { ... . = ALIGN(. != 0 ? 64 / 8 : 1); }` with no `.bss` inputs is
 /// dropped (the dot assignment reads `.`), as bald does without a positional
 /// script and for the same `.bss` under `-T`.
-/// Repro: `ld a.o full.ld` (a.o with `.rodata`) with full.ld redescribing
-/// `.text` and `.data`:
-/// GNU has no `.bss`; bald emits a 6-byte NOBITS `.bss` (and a larger memsz).
-/// Offender: positional layout over the built-in script (empty `.bss`
-/// retention when the positional script redescribes `.text`).
 #[test]
 fn gnu_positional_text_redescription_keeps_no_empty_bss() {
     let case = Case::new();
@@ -152,16 +127,11 @@ fn gnu_positional_text_redescription_keeps_no_empty_bss() {
     assert_eq!(case.section("out", ".bss"), None, "{:?}", case.sections("out"));
 }
 
-/// Severity: accepts-invalid.
 /// Rule (GNU ld 2.42 and 2.44): the statements of a script read as an input
 /// file live in that input's nested statement list, so `INSERT AFTER/BEFORE`
 /// there never finds its anchor: "`.text' not found for insert" (also with
 /// `-dT`, and for `.data`, `.bss`, `.rodata`). bald inserts into its default
 /// layout and links.
-/// Repro: `ld a.o ins.ld` with ins.ld =
-/// `SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;`.
-/// Offender: crates/bald-args-script/src/lib.rs (positional script INSERT
-/// handling, `layout.inserts`).
 #[test]
 fn gnu_positional_insert_finds_no_anchor() {
     let case = Case::new();
@@ -172,16 +142,12 @@ fn gnu_positional_insert_finds_no_anchor() {
     assert!(!out.status.success() && stderr.contains("not found for insert"), "{stderr}");
 }
 
-/// Severity: accepts-invalid (broken output).
 /// Rule (GNU ld 2.44, x86-64 -shared): `/DISCARD/ : { *(.got.plt) }` is
 /// "discarded output section: `.got.plt'" and `/DISCARD/ : { *(.dynsym) }`
 /// is "could not find section .dynsym"; both fail the link. bald links: the
 /// `.got.plt` case points the JUMP_SLOT relocation into `.plt` code
 /// (DT_PLTGOT 0), the `.dynsym` case leaves relocations naming symbols of a
 /// table that is not there (no DT_SYMTAB).
-/// Repro: `ld -shared d.o -T dg.ld` with d.o calling `g@PLT`.
-/// Offender: crates/bald-layout-script-pass/src/lib.rs:check_discarded_plt
-/// (knows only `.plt`/`.iplt`/`.glink`/`.text.iplt`).
 #[test]
 fn gnu_discarding_got_plt_or_dynsym_fails() {
     let case = Case::new();
@@ -193,13 +159,10 @@ fn gnu_discarding_got_plt_or_dynsym_fails() {
     }
 }
 
-/// Severity: wrong-output (low).
 /// Rule (GNU ld 2.44): a name `EXTERN(name)` (or `-u name`) asks for and
 /// nothing defines stays in the executable's `.symtab` as an undefined
 /// symbol (`U missing`); bald keeps it for `-shared` but drops it from an
 /// executable.
-/// Repro: `ld a.o ex.ld` with ex.ld = `EXTERN(missing)`; also `-u missing`.
-/// Offender: executable `.symtab` emission of unreferenced undefined roots.
 #[test]
 fn gnu_unresolved_extern_stays_undefined_in_symtab() {
     let case = Case::new();
@@ -212,16 +175,10 @@ fn gnu_unresolved_extern_stays_undefined_in_symtab() {
     }
 }
 
-/// Severity: accepts-invalid.
 /// Rule (ld.lld 23, ScriptParser::readInput/addFile): a script's `INPUT` and
 /// `GROUP` open their files as they are parsed, so `-lname` searches only the
 /// directories known at that point; a `SEARCH_DIR` later in the same script
-/// does not help ("unable to find library -lf"). bald resolves the library
-/// after the whole script is read.
-/// Repro: `ld.lld m.o s.ld` with s.ld = `INPUT(-lf)` then `SEARCH_DIR(B)`
-/// and B/libf.a.
-/// Offender: ld.lld-mode implicit script INPUT/SEARCH_DIR application
-/// (crates/bald-args-script/src/lib.rs search directories).
+/// does not help ("unable to find library -lf").
 #[test]
 fn lld_input_library_before_search_dir_is_not_found() {
     let case = Case::new();
@@ -278,15 +235,9 @@ fn lld_input_library_before_search_dir_is_not_found() {
     }
 }
 
-/// Severity: wrong-output (low).
 /// Rule (ld.lld 23, ScriptParser::addFile): a script path `=/p` is opened as
 /// `sysroot + "/" + "/p"`, so a library without DT_SONAME is recorded as
-/// `<sysroot>//usr/lib/libsg.so` in DT_NEEDED. bald drops the separator
-/// (`<sysroot>/usr/lib/libsg.so`, GNU ld's spelling).
-/// Repro: `ld.lld --sysroot=<dir>/sr m.o s.ld` with s.ld =
-/// `INPUT(=/usr/lib/libsg.so)`.
-/// Offender: crates/bald-args-values/src/lib.rs:expand_sysroot_path (shared
-/// by both personalities for script `=` paths).
+/// `<sysroot>//usr/lib/libsg.so` in DT_NEEDED.
 #[test]
 fn lld_sysroot_script_input_keeps_lld_separator() {
     let case = Case::new();
@@ -303,21 +254,12 @@ fn lld_sysroot_script_input_keeps_lld_separator() {
     assert!(dynamic.contains(&expected), "{dynamic}");
 }
 
-/// Severity: wrong-output.
 /// Rule (GNU ld 2.42 and 2.44, `ldelf_place_orphan`/`lang_insert_orphan`):
 /// orphans are placed in input order; a read-only orphan (`.foo`, `.rodata`)
 /// that follows an `.eh_frame` orphan shares the read-only hold's insertion
 /// cursor and goes after it, while a read-only orphan following a loaded note
 /// (`.interp` hold, a different cursor) is inserted straight after `.text`,
-/// ahead of the note. Under `SECTIONS { .text : {...} .bss : {...} }`:
-/// inputs `.eh_frame, .foo` give `.text .eh_frame .foo` (bald `.foo` first),
-/// `.eh_frame, .rodata` give `.text .eh_frame .rodata` (bald `.rodata` first),
-/// `.note.x, .foo` give `.text .foo .note.x` (bald `.note.x` first), and a
-/// note followed by a CFI-built `.eh_frame` (any gcc object with a
-/// `.note.gnu.property`) gives `.text .eh_frame .note.x` (bald note first).
-/// Offender: crates/bald-layout-script-orphans/src/lib.rs:positions (orphans
-/// visited in output-section order and the note class sharing the text
-/// cursor).
+/// ahead of the note.
 #[test]
 fn gnu_readonly_orphans_follow_ld_insertion_order() {
     let case = Case::new();
@@ -344,15 +286,10 @@ fn gnu_readonly_orphans_follow_ld_insertion_order() {
     }
 }
 
-/// Severity: wrong-output.
 /// Rule (GNU ld 2.44, lexsup.c): only `-Ttext`/`-Tdata`/`-Tbss` (and the
 /// `-T*-segment` options) name segments for `SEGMENT_START`;
 /// `--section-start=.data=ADDR` only places the section, so
-/// `SEGMENT_START("data", 0x777)` stays 0x777. bald answers 0x123000.
-/// Repro: `ld a.o -T ss.ld --section-start=.data=0x123000` with
-/// `s1 = SEGMENT_START("data", 0x777);`.
-/// Offender: crates/bald-args-script/src/lib.rs:set_address_overrides
-/// (every `.text`/`.data`/`.bss` section start becomes a segment).
+/// `SEGMENT_START("data", 0x777)` stays 0x777.
 #[test]
 fn gnu_section_start_does_not_name_a_segment() {
     let case = Case::new();
@@ -379,17 +316,9 @@ fn gnu_section_start_does_not_name_a_segment() {
     }
 }
 
-/// Severity: wrong-output.
 /// Rule (ld.lld 23, `demoteSymbolsAndComputeIsPreemptible`): a symbol whose
-/// defining section a script discards is demoted to undefined and left out
-/// of `.dynsym`. bald, run as ld.lld, exports it as a GLOBAL (or WEAK)
-/// SHN_ABS 0 — GNU ld's behaviour — so a consumer binds the name to address
-/// 0.
-/// Repro: `ld.lld -shared y.o -T yd.ld` with
-/// `/DISCARD/ : { *(.data.d) *(.data.w) }`, `dd` in `.data.d`, weak `ww` in
-/// `.data.w`.
-/// Offender: ld.lld-mode dynamic export of discarded definitions
-/// (crates/bald-output-dyn-symbols).
+/// defining section a script discards is demoted to undefined and left out of
+/// `.dynsym`.
 #[test]
 fn lld_discarded_definitions_are_not_exported() {
     let case = Case::new();
@@ -408,16 +337,12 @@ fn lld_discarded_definitions_are_not_exported() {
     assert!(!dynsym.contains(" dd") && !dynsym.contains(" ww"), "{dynsym}");
 }
 
-/// Severity: rejects-valid (low).
-/// Rule (GNU ld 2.42 and 2.44): `NOCROSSREFS` sets `notice_all` only when
-/// its script is parsed; a positional script is parsed when its file is
-/// opened, so references from objects read before it were never recorded
-/// in the cross-reference table and are not checked (`ld n.o nx.ld` links;
-/// `ld nx.ld n.o`, `-T nx.ld`, `-dT nx.ld` fail; with `ld n.o nx.ld q.o`
-/// only q.o's reference is reported). bald checks every object.
-/// Repro: n.o with `.ta` calling `fb` in `.tb`, nx.ld = `NOCROSSREFS(.ta .tb)`.
-/// Offender: crates/bald-args-implicit-directives/src/lib.rs:apply (positional
-/// `no_cross_refs` applied to the whole link).
+/// Rule (GNU ld 2.42 and 2.44): `NOCROSSREFS` sets `notice_all` only when its
+/// script is parsed; a positional script is parsed when its file is opened, so
+/// references from objects read before it were never recorded in the
+/// cross-reference table and are not checked (`ld n.o nx.ld` links; `ld nx.ld
+/// n.o`, `-T nx.ld`, `-dT nx.ld` fail; with `ld n.o nx.ld q.o` only q.o's
+/// reference is reported).
 #[test]
 fn gnu_positional_nocrossrefs_skip_earlier_objects() {
     let case = Case::new();
@@ -479,7 +404,6 @@ fn gnu_positional_nocrossrefs_use_archive_extraction_frontiers() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("NOCROSSREFS"), "{out:?}");
 }
 
-/// Severity: rejects-valid.
 /// Rule (ld.lld 23, ScriptParser::readTarget): `TARGET(binary)` sets the
 /// driver's `formatBinary` flag, which governs every file added afterwards,
 /// command-line inputs included (as `-b binary` / `--format=binary` would),
@@ -488,8 +412,6 @@ fn gnu_positional_nocrossrefs_use_archive_extraction_frontiers() {
 /// data (`_binary_blob_start`); bald, run as ld.lld, applies the target only
 /// to the script's own `INPUT`s and fails reading `blob` as a linker script.
 /// (GNU mode already switches later inputs after a positional script.)
-/// Offender: ld.lld-mode `TARGET` handling (crates/bald-args-script /
-/// bald-args-implicit-directives: target not carried to later inputs).
 #[test]
 fn lld_target_binary_applies_to_later_inputs() {
     let case = Case::new();
@@ -503,17 +425,11 @@ fn lld_target_binary_applies_to_later_inputs() {
     }
 }
 
-/// Severity: rejects-valid.
-/// Rule (GNU ld 2.44 and ld.lld 23): scripts compose before their `PHDRS`
-/// are checked, so `PHDRS { text PT_LOAD; }` in one `-T` script (or a
-/// positional one) and `SECTIONS { .text : { *(.text) } :text ... }` in
-/// another link in either order. GNU only refuses a link with no SECTIONS at
-/// all ("no sections assigned to phdrs"). bald rejects the PHDRS-only file on
-/// its own: "a PHDRS command without a SECTIONS command places nothing".
-/// Repro: `ld a.o -T s.ld -T p.ld` and `ld a.o -T p.ld -T s.ld`, both
-/// personalities.
-/// Offender: crates/bald-script-parse-state/src/lib.rs (per-file PHDRS check
-/// at the end of parsing).
+/// Rule (GNU ld 2.44 and ld.lld 23): scripts compose before their `PHDRS` are
+/// checked, so `PHDRS { text PT_LOAD; }` in one `-T` script (or a positional
+/// one) and `SECTIONS { .text : { *(.text) } :text ... }` in another link in
+/// either order. GNU only refuses a link with no SECTIONS at all ("no sections
+/// assigned to phdrs").
 #[test]
 fn phdrs_and_sections_may_come_from_separate_scripts() {
     let case = Case::new();
@@ -541,18 +457,11 @@ fn phdrs_and_sections_may_come_from_separate_scripts() {
     }
 }
 
-/// Severity: wrong-output.
 /// Rule (GNU ld 2.44): a positional `SECTIONS` description whose name the
 /// default script already has (`.text : { *(.mytext) }`) is a second output
-/// section of that name, laid out where the positional statements stand:
-/// after the whole default script, at its final location counter (here
-/// 0x405008, past `.bss` and the `.lrodata`/`.ldata` page steps), with a
-/// PT_LOAD of its own. bald places it straight after `.data` (0x403002, in
-/// the data LOAD); a new name (`.other : { *(.mytext) }`) does land at
-/// 0x405008.
-/// Repro: `ld a.o p.ld` with p.ld = `SECTIONS { .text : { *(.mytext) } }`.
-/// Offender: positional layout over the built-in script (redescribed
-/// built-in names).
+/// section of that name, laid out where the positional statements stand: after
+/// the whole default script, at its final location counter (here 0x405008, past
+/// `.bss` and the `.lrodata`/`.ldata` page steps), with a PT_LOAD of its own.
 #[test]
 fn gnu_positional_redescribed_name_follows_the_default_script() {
     let case = Case::new();
@@ -568,17 +477,12 @@ fn gnu_positional_redescribed_name_follows_the_default_script() {
     assert_eq!((texts[1].1, texts[1].2), (0x405008, 1), "{:?}", case.sections("out"));
 }
 
-/// Severity: accepts-invalid.
-/// Rule (GNU ld 2.42 and 2.44): a script that `INPUT`/`GROUP` names is read
-/// in its parent's nested statement list, where output section statements
-/// are not accepted: `INPUT(sub.ld)` with sub.ld = `SECTIONS { .other : {
-/// *(.mytext) } }` fails "sub.ld: file not recognized: file format not
-/// recognized", from a `-T` script and from a positional one alike (a nested
-/// script of assignments or `INPUT`s is fine). bald links; under `-T` it
-/// even drops the nested description without a word.
-/// Repro: `ld a.o main.ld` with main.ld = `INPUT(sub.ld)`, and `ld a.o -T
-/// main2.ld` with `INPUT(sub.ld)` plus a SECTIONS command.
-/// Offender: GNU-mode nested script loading (INPUT/GROUP of a script file).
+/// Rule (GNU ld 2.42 and 2.44): a script that `INPUT`/`GROUP` names is read in
+/// its parent's nested statement list, where output section statements are not
+/// accepted: `INPUT(sub.ld)` with sub.ld = `SECTIONS { .other : { *(.mytext) }
+/// }` fails "sub.ld: file not recognized: file format not recognized", from a
+/// `-T` script and from a positional one alike (a nested script of assignments
+/// or `INPUT`s is fine).
 #[test]
 fn gnu_nested_script_rejects_output_sections() {
     let case = Case::new();
@@ -594,19 +498,12 @@ fn gnu_nested_script_rejects_output_sections() {
     case.link("ld", &["a.o", "main.ld", "-o", "out"]);
 }
 
-/// Severity: wrong-output.
-/// Rule (GNU ld 2.44, `ldelf_place_orphan`): with a script
-/// `SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .interp : {...} .text : {...}
-/// .data : {...} }`, the linker-made read-only dynamic sections are orphans
-/// placed after the last read-only data statement, `.interp`, and the
-/// relocation orphan after `.plt`: `.interp .dynsym .dynstr .gnu.hash .text
-/// .plt .rela.dyn` (PIE, non-PIE and `-shared` alike). bald matches for
-/// `-pie`, but a non-PIE executable gets `.interp .text .plt .rela.dyn
-/// .dynsym .dynstr .gnu.hash` and `-shared` (empty `.interp`) gets
-/// `.rela.dyn .dynsym .dynstr .gnu.hash .text .plt`.
-/// Offender: GNU-mode placement of linker-made dynamic sections under a
-/// script (claimed linker sections, outside
-/// crates/bald-layout-script-orphans/src/lib.rs:positions).
+/// Rule (GNU ld 2.44, `ldelf_place_orphan`): with a script `SECTIONS { . =
+/// 0x400000 + SIZEOF_HEADERS; .interp : {...} .text : {...} .data : {...} }`,
+/// the linker-made read-only dynamic sections are orphans placed after the last
+/// read-only data statement, `.interp`, and the relocation orphan after `.plt`:
+/// `.interp .dynsym .dynstr .gnu.hash .text .plt .rela.dyn` (PIE, non-PIE and
+/// `-shared` alike).
 #[test]
 fn gnu_dynamic_orphans_follow_interp_description() {
     let case = Case::new();

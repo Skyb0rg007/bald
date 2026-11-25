@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-32 deep pass over 32-bit ARM: interworking and range thunks (ARM,
-//! Thumb-2, ARMv6-M, PIC, BE8, PLT and IFUNC targets), Cortex-A8 stubs,
-//! attribute merging, EHABI index tables, TLS dialects, TARGET1/TARGET2,
-//! CMSE veneers and Cortex-M firmware scripts. Expected behaviour is GNU
-//! ld's (arm-linux-gnueabihf-ld 2.42) for the GNU personality.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,26 +30,10 @@ fn nm_value(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} missing from {}", image.display()))
 }
 
-/// Severity: wrong-output. Input: realistic-asm (what `gcc -mthumb
-/// -funwind-tables` emits for a function with an unwind entry next to one
-/// built without unwind tables, e.g. a hand-written or `-fno-unwind-tables`
-/// object) linked with a bare-metal script that keeps the unwind index in
-/// the code output section (`.text : { *(.text .text.*) __exidx_start = .;
-/// *(.ARM.exidx*) __exidx_end = .; }`, as firmware scripts that pack all
-/// read-only contents into one flash section do).
-///
-/// GNU ld (2.42) completes an index kept in `.text` exactly as one in its
-/// own output section: code no input describes gets an `EXIDX_CANTUNWIND`
-/// entry, so `plain` (and what follows) is marked "cannot unwind" and the
-/// table is 16 bytes (`_start` -> inline ops, `plain` -> CANTUNWIND). bald
-/// reserves no room for added entries when the table shares an executable
-/// output section (in `.rodata` or its own section it does), so it writes
-/// only `_start`'s entry: `__exidx_end - __exidx_start` is 8 and the
-/// unwinder (`__gnu_Unwind_Find_exidx` searching [__exidx_start,
-/// __exidx_end)) applies `_start`'s pop sequence to `plain` and everything
-/// after it, producing a corrupt backtrace instead of stopping. The same
-/// happens with `--gc-sections` (the CANTUNWIND covering the personality
-/// stubs is dropped).
+/// GNU ld (2.42) completes an index kept in `.text` exactly as one in its own
+/// output section: code no input describes gets an `EXIDX_CANTUNWIND` entry, so
+/// `plain` (and what follows) is marked "cannot unwind" and the table is 16
+/// bytes (`_start` -> inline ops, `plain` -> CANTUNWIND).
 #[test]
 fn gnu_unwind_index_inside_the_text_output_section_gets_its_cantunwind_entries() {
     if !(have("arm-linux-gnueabihf-as") && have("arm-linux-gnueabihf-objcopy") && have("nm")) {

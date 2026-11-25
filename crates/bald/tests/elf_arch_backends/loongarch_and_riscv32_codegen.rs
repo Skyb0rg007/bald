@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-13 audit of LoongArch (LA64 and LA32) and RISC-V 32 links: objects
-//! from LLVM 23's code generator and assembler (with linker relaxation),
-//! linked by bald and by LLD 23, run under qemu-user.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,7 +16,6 @@ fn llc() -> Option<PathBuf> {
     String::from_utf8_lossy(&version.stdout).contains("loongarch32").then_some(llc)
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -87,19 +82,11 @@ module asm "  li.w $a0, 42"
 module asm "  ret"
 "#;
 
-/// Severity: rejection. Input: realistic-asm (LA32 startup code using the
-/// `call` pseudo-instruction, assembled by LLVM 23; the same relocation is
-/// what LLVM 23 emits for every call in `-mcmodel=medium` LA32 code).
-///
 /// On LoongArch32 LLVM 23's assembler expands `call sym` (and `call30`,
 /// `tail30`) to `pcaddu12i $ra, %call30(sym)` + `jirl`, relocated by
 /// `R_LARCH_CALL30` (type 127) with an `R_LARCH_RELAX` companion. LLD 23
-/// resolves it (relaxing the pair to `bl`, or patching both instructions
-/// with `--no-relax`) and the program runs (exit 42). bald knows no type
-/// 127 — `bald-elf-loongarch` stops at `R_LARCH_TLS_GD_PCADD_LO12` (137) —
-/// and refuses the object in both personalities ("an unknown LoongArch
-/// relocation is not supported"), so no LA32 program whose assembly makes
-/// a call links, although docs/compatibility.md lists LA32 as supported.
+/// resolves it (relaxing the pair to `bl`, or patching both instructions with
+/// `--no-relax`) and the program runs (exit 42).
 #[test]
 fn la32_call30_from_the_call_pseudo_instruction_links() {
     let Some(llc) = llc() else {

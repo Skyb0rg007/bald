@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit of 32-bit x86 (`-m elf_i386`) in bald's GNU and ld.lld
-//! personalities.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -29,7 +26,6 @@ fn mc32(t: &TestDir, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// bald under the personality `name` (`ld` or `ld.lld`), via a symlink.
 fn bald_as(t: &TestDir, name: &str) -> Command {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -50,22 +46,14 @@ fn readelf(args: &[&str], image: &Path) -> String {
     run_ok(Command::new("llvm-readelf").args(args).arg(image), "llvm-readelf")
 }
 
-/// Severity: rejection. Input: real-project:xv6 (x86 kernel, `entry.S` +
-/// `kernel.ld`, linked by its Makefile with `ld -m elf_i386 -T kernel.ld`).
-///
 /// xv6 enters its higher-half kernel at the physical address of `entry`:
-/// `entry.S` says `.globl _start` / `_start = V2P_WO(entry)` with
-/// `V2P_WO(x) ((x) - KERNBASE)` and `KERNBASE 0x80000000`, and `kernel.ld`
-/// links `.text` at 0x80100000 with `AT(0x100000)`. The assembler records
-/// `_start` as a `.text`-relative symbol whose st_value is the 32-bit
-/// wrapped offset 0x80000000. GNU ld 2.44 and LLD 23 compute
-/// section address + value modulo 2^32 for ELFCLASS32, so `_start` (and the
-/// entry point) is 0x00100000 and the kernel boots under QEMU. bald refuses
-/// the link in both personalities with "error[internal-invariant]: symbol
-/// value does not fit the ELF32 representation" (it adds the offset as a
-/// 64-bit value, 0x80100000 + 0x80000000 = 0x1_0010_0000), so the xv6
-/// kernel (and any 32-bit higher-half kernel written this way; the same
-/// happens with `-m armelf_linux_eabi`) cannot be built.
+/// `entry.S` says `.globl _start` / `_start = V2P_WO(entry)` with `V2P_WO(x)
+/// ((x) - KERNBASE)` and `KERNBASE 0x80000000`, and `kernel.ld` links `.text`
+/// at 0x80100000 with `AT(0x100000)`. The assembler records `_start` as a
+/// `.text`-relative symbol whose st_value is the 32-bit wrapped offset
+/// 0x80000000. GNU ld 2.44 and LLD 23 compute section address + value modulo
+/// 2^32 for ELFCLASS32, so `_start` (and the entry point) is 0x00100000 and the
+/// kernel boots under QEMU.
 #[test]
 fn i386_section_symbol_offset_wraps_to_32_bits() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -116,23 +104,13 @@ fn i386_section_symbol_offset_wraps_to_32_bits() {
     );
 }
 
-/// Severity: wrong-output. Input: realistic-asm.
-///
-/// GNU ld's x86 ELIMINATE_COPY_RELOCS (elf32-i386.c shares
-/// `_bfd_x86_elf_*` with x86-64): once a shared library's variable gets a
-/// copy relocation because code makes a non-GOT reference to it (here
-/// `movl obj, %eax`, what `gcc -m32 -fno-pic` emits for `extern int obj`),
-/// every other reference binds statically to the copy, writable
-/// PC-relative words (`.long obj - .`) included. GNU ld 2.44 `-m elf_i386`
-/// writes `R_386_COPY obj` and no other dynamic relocation. The round-5
-/// repair of this rule
-/// (`x86_64_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_copy`,
-/// audit5_repairs3) only taught the x86-64 scanner
-/// (`has_pc_relative_imports` is set only in crates/bald-reloc-scan-x86-64,
-/// consumed in crates/bald-layout-dyn/src/lib.rs), so bald's i386 GNU
-/// personality still writes an extra dynamic `R_386_PC32 obj` next to the
-/// copy for a word in `.data` or `.data.rel.ro` (a `.rodata` word is
-/// settled correctly), so `.rel.dyn` carries a relocation GNU's does not.
+/// GNU ld's x86 ELIMINATE_COPY_RELOCS (elf32-i386.c shares `_bfd_x86_elf_*`
+/// with x86-64): once a shared library's variable gets a copy relocation
+/// because code makes a non-GOT reference to it (here `movl obj, %eax`, what
+/// `gcc -m32 -fno-pic` emits for `extern int obj`), every other reference binds
+/// statically to the copy, writable PC-relative words (`.long obj - .`)
+/// included. GNU ld 2.44 `-m elf_i386` writes `R_386_COPY obj` and no other
+/// dynamic relocation.
 #[test]
 fn i386_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_copy() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -232,23 +210,12 @@ SECTIONS {
 }
 ";
 
-/// Severity: runtime. Input: real-script:memtest86+ (build32
-/// `ldscripts/memtest_shared.lds`, linked `ld -m elf_i386 -shared
-/// -Bsymbolic -T memtest_shared.lds` from `gcc -m32 -fpic` objects; the
-/// image relocates itself from `_DYNAMIC`'s DT_REL/DT_RELSZ at startup).
-///
 /// GNU ld's i386 backend keeps the dynamic relocations of GOT slots in its
 /// linker-created `.rel.got` input section, which this script collects into
 /// `.rel.got` before `/DISCARD/ : { *(*) }` drops everything unnamed; DT_REL
 /// /DT_RELSZ then cover them (GNU ld 2.44 also relaxes gcc's `R_386_GOT32X`
 /// loads to `@GOTOFF` here, so only `R_386_GOT32` slots, e.g. from
-/// `-Wa,-mrelax-relocations=no` or older assemblers, are left). bald keeps a
-/// GOT slot for each `R_386_GOT32`/`R_386_GOT32X` load and puts the slots'
-/// `R_386_RELATIVE` records in a synthetic `.rel.dyn`, which
-/// `/DISCARD/ : { *(*) }` silently discards: the slots keep their link-time
-/// addresses with no relocation, DT_RELSZ covers only `.rel.data`, and once
-/// memtest is loaded anywhere but 0 every global it reaches through the GOT
-/// (its test table, strings, counters) points at the wrong memory.
+/// `-Wa,-mrelax-relocations=no` or older assemblers, are left).
 #[test]
 fn i386_gnu_script_keeps_got_slot_relocations_named_rel_got() {
     if !have("cc") || !have("llvm-readelf") || !have("llvm-objdump") {
@@ -342,23 +309,12 @@ fn i386_gnu_script_keeps_got_slot_relocations_named_rel_got() {
     );
 }
 
-/// Severity: crash. Input: real-script:GNU ld 2.44 `-m elf_i386 -pie
-/// --verbose` default script (its `.got : { *(.got) *(.igot) }` and
-/// `.got.plt : { *(.got.plt) *(.igot.plt) }` statements, reduced), as
-/// projects copy it into their own `-T` scripts; `cc -m32 -fPIE` IFUNC.
-///
-/// A PIE's or static PIE's call to a local IFUNC goes through an `.iplt`
-/// stub `jmp *slot@GOT(%ebx)` and an `R_386_IRELATIVE` slot. GNU ld puts
-/// that slot in `.igot.plt` (after `_GLOBAL_OFFSET_TABLE_`) and links the
-/// script; with the full default script the program runs (glibc static-pie
-/// too). bald puts the slot in `.igot`, which this script places in `.got`,
-/// i.e. *below* the GOT base, and its i386 PIC stub writer computes
-/// `slot_addr - layout.got_base` in unsigned arithmetic
-/// (crates/bald-output-synthetic/src/lib.rs:345, and :330 for IBT stubs):
-/// bald panics with "attempt to subtract with overflow" instead of writing
-/// the negative displacement. Every `-pie`/`-static-pie` i386 link with
-/// an IFUNC (all of static glibc's string functions) under GNU's own
-/// default script crashes the linker.
+/// A PIE's or static PIE's call to a local IFUNC goes through an `.iplt` stub
+/// `jmp *slot@GOT(%ebx)` and an `R_386_IRELATIVE` slot. GNU ld puts that slot
+/// in `.igot.plt` (after `_GLOBAL_OFFSET_TABLE_`) and links the script; with
+/// the full default script the program runs (glibc static-pie too). Every
+/// `-pie`/`-static-pie` i386 link with an IFUNC (all of static glibc's string
+/// functions) under GNU's own default script crashes the linker.
 #[test]
 fn i386_pie_iplt_slot_below_the_got_base_links() {
     if !have("cc") || !have("llvm-readelf") || !have("llvm-objdump") || !have("llvm-nm") {

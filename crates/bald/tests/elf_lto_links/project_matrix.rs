@@ -1,13 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-39 realistic project-build audit: cmake, autotools+libtool and
-//! hand-written multi-library projects (shared, static and object libraries,
-//! plugins, version scripts, visibility macros, C++ across library
-//! boundaries, distro hardening flags, GCC and Clang LTO) linked by bald's GNU
-//! and ld.lld personalities and compared with GNU ld 2.44 and LLD 23, plus a
-//! random multi-library project generator (`projgen.py`: chains of static and
-//! shared libraries with constructors, weak definitions and version scripts,
-//! each library linked against the ones after it). These are its reductions.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,8 +16,6 @@ fn works(program: &str, args: &[&str]) -> bool {
 }
 
 impl Case {
-    /// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
-    /// `None` (test skipped) when gcc or ar is missing.
     fn new() -> Option<Self> {
         if !works("gcc", &["--version"]) || !works("ar", &["--version"]) {
             eprintln!("skipping: gcc or ar unavailable");
@@ -90,8 +79,8 @@ impl Case {
         String::from_utf8_lossy(&run.stdout).into_owned()
     }
 
-    /// Links with bald; when GNU ld 2.44 is installed, first checks that it
-    /// still gives `expected`. Returns bald's output.
+    /// Links with bald; when GNU ld 2.44 is installed, first checks that it still
+    /// gives `expected`.
     fn reference_then_bald(&self, out: &str, args: &[&str], expected: &str) -> String {
         if Path::new(GNU_LD).is_file() {
             let reference = self.link_and_run("gnu", &format!("{out}.gnu"), args);
@@ -101,15 +90,6 @@ impl Case {
     }
 }
 
-/// Severity: runtime (static constructors run in a different order).
-/// Input: compiler-generated (a program linked against a shared library
-/// that leaves a function for the program to provide, followed by a static
-/// library holding that provider and another function the program calls;
-/// `projgen.py` seed 24, a chain `libl0.so libl1.a libl2.so libl3.a
-/// libl4.so` where `libl0.so` leaves two `libl3.a` functions undefined
-/// (their only other provider is a dropped `--as-needed` library), reduced; the same on AArch64 with GNU ld 2.44 cross, and with an IR
-/// `main.o`).
-///
 /// Rule (GNU ld 2.44): `elf_link_add_archive_symbols` walks the archive
 /// index in order and loads the member of every index entry whose name is
 /// undefined, wherever the undefined reference came from: a regular object
@@ -119,15 +99,6 @@ impl Case {
 /// constructor `ctor m2`): GNU ld loads `m1.o` then `m2.o`, so `.init_array`
 /// runs `ctor m1`, `ctor m2`. LLD 23 gives the same order, and so does
 /// bald's ld.lld personality.
-///
-/// bald's GNU personality loads `m2.o` (for the regular object's `x`)
-/// before `m1.o` (for the shared library's `y`), and the program prints
-/// `ctor m2`, `ctor m1`. With the reference to `y` from a regular object
-/// (an archive member) instead of the shared library bald matches.
-///
-/// Likely: crates/bald-resolve-scan-order / crates/bald-archive-extract (the
-/// GNU index walk treats undefined names that only a shared library
-/// references as a later pass instead of at their index position).
 #[test]
 fn gnu_archive_member_for_a_shared_library_reference_keeps_index_order() {
     let Some(case) = Case::new() else { return };
@@ -160,15 +131,6 @@ fn gnu_archive_member_for_a_shared_library_reference_keeps_index_order() {
     );
 }
 
-/// Severity: runtime (the program and its library call a different
-/// definition). Input: compiler-generated (a `gcc -flto` program linked
-/// against a shared library, that library's own `DT_NEEDED` dependency
-/// named again on the line, and a static library providing the same
-/// function, as with a pkg-config line listing a library's dependencies
-/// next to a static helper library; `projgen.py` seed 20, a chain
-/// `libl0.so libl1.so libl2.a` with `libl0.so` needing `libl1.so`, reduced;
-/// the same with clang's LLVMgold and with or without `--as-needed`).
-///
 /// Rule (GNU ld 2.44): `gcc -flto main.o -lB -lS libA.a` with IR `main.o`
 /// calling `f` and `g`, `libB.so` (built with `-lS`, so `DT_NEEDED
 /// libS.so`) defining `g` that calls `f`, `libS.so` defining `f` (`1`) and
@@ -179,13 +141,6 @@ fn gnu_archive_member_for_a_shared_library_reference_keeps_index_order() {
 /// it prints `2 12`. Without LTO, with `-lS` before `-lB`, or with a
 /// `libB.so` that does not list `libS.so` in `DT_NEEDED`, GNU ld uses
 /// `libS.so`'s `f` (`1 11`) and bald agrees.
-///
-/// bald's GNU personality keeps `libS.so`'s definition for the IR link as
-/// well: no member is loaded and the program prints `1 11`.
-///
-/// Likely: crates/bald-lto-rescan / crates/bald-link-lto-plugin (the
-/// post-plugin reload does not model how GNU ld treats a library that an
-/// earlier shared library already names in `DT_NEEDED`).
 #[test]
 fn gnu_lto_reload_extracts_a_member_for_a_name_a_dt_needed_library_on_the_line_defines() {
     let Some(case) = Case::new() else { return };
@@ -210,15 +165,6 @@ fn gnu_lto_reload_extracts_a_member_for_a_name_a_dt_needed_library_on_the_line_d
     assert_eq!(bald, expected, "the post-plugin reload loads libA.a(a.o) for `f`");
 }
 
-/// Severity: runtime (a shared library's call to its own function is
-/// interposed by the program). Input: compiler-generated (a `gcc -flto`
-/// program built from an LTO static library whose member defines a
-/// function that a library the program links only indirectly, through
-/// another library's `DT_NEEDED`, also defines and calls; `projgen.py`
-/// seed 24 with `-flto=auto` and clang `-flto=thin`, where the program
-/// exported every function of its LTO archive members that an indirectly
-/// loaded library also defined, reduced; the same with clang's LLVMgold).
-///
 /// Rule (GNU ld 2.44): libraries named only in `DT_NEEDED` are loaded after
 /// the plugin has read every symbol, so when the plugin's resolutions are
 /// computed no shared library defines `z` and the IR definition is
@@ -231,13 +177,6 @@ fn gnu_lto_reload_extracts_a_member_for_a_name_a_dt_needed_library_on_the_line_d
 /// so the program prints `1 50`. LLD 23 (and bald's ld.lld personality)
 /// print `1 50` too. Without LTO GNU ld exports `z` (`1 20`) and bald
 /// agrees.
-///
-/// bald's GNU personality exports the program's `z` for the LTO link as
-/// well, so `libU.so`'s call is interposed and the program prints `1 20`.
-///
-/// Likely: crates/bald-link-lto-plugin (plugin-time resolutions count the
-/// definitions of `DT_NEEDED`-only libraries that GNU ld loads only after
-/// the plugin) with crates/bald-layout-gnu-got-exports.
 #[test]
 fn gnu_lto_ir_definition_only_a_dt_needed_library_defines_is_not_exported() {
     let Some(case) = Case::new() else { return };

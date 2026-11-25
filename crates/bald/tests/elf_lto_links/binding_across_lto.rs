@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-20 audit of the ELF resolution/LTO repairs (archive and shared
-//! library binding across LTO, late COMDAT ownership, group rescans and
-//! positional script reads) for the GNU and ld.lld personalities, found by a
-//! C++ COMDAT-heavy differential fuzzer (GCC/LLVM full and thin LTO, x86-64,
-//! i386, AArch64 and RISC-V, executables and `-shared`) against GNU ld 2.44
-//! and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -99,7 +92,6 @@ impl Case {
     }
 }
 
-/// LLVMgold for the system clang (bald drives it for bitcode inputs).
 fn have_llvmgold() -> bool {
     let ok = Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
         || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
@@ -125,24 +117,12 @@ fn have_gcc_lto(dir: &Path) -> bool {
     ok
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` (or clang
-/// `-flto`/`-flto=thin` through LLVMgold) program linked against an ordinary
-/// static library of native C objects with constructors, one member calling
-/// another; round-20 ELF repair fuzzer seed 1006 and its "order" signals,
-/// reduced).
-///
-/// GNU ld places archive members in the order it extracts them: `main.o`
-/// needs `m_a13`, so `libC.a(a13.o)` is loaded first and its reference then
-/// loads `a12.o`. Their `.init_array` entries follow that order and GNU ld
-/// 2.44 prints `ctor a13`, `ctor a12` (LLD 23 does too, and bald agrees for
-/// a native `main.o` and in its ld.lld personality). When `main.o` is IR,
-/// bald's GNU personality lays the members out in archive order instead
-/// (`a12.o`, `a13.o`, as its link map shows), so the constructors run in
-/// the opposite order: `ctor a12`, `ctor a13`. Same on i386 (`-m32`), with
-/// thin archives and with clang full/thin LTO driving GNU mode.
-/// Likely: crates/bald-link-lto (the native members restored around the
-/// generated objects after the plugin lose their extraction order, e.g.
-/// `pending_fat::restore` / `fat::selected_native` ranks).
+/// GNU ld places archive members in the order it extracts them: `main.o` needs
+/// `m_a13`, so `libC.a(a13.o)` is loaded first and its reference then loads
+/// `a12.o`. Their `.init_array` entries follow that order and GNU ld 2.44
+/// prints `ctor a13`, `ctor a12` (LLD 23 does too, and bald agrees for a native
+/// `main.o` and in its ld.lld personality). Same on i386 (`-m32`), with thin
+/// archives and with clang full/thin LTO driving GNU mode.
 #[test]
 fn gnu_lto_link_keeps_native_archive_members_in_extraction_order() {
     if !have(&["gcc", "ar"]) {
@@ -181,27 +161,16 @@ fn gnu_lto_link_keeps_native_archive_members_in_extraction_order() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (C++ template static
-/// data defined in several translation units: a native object and a
-/// `-flto` member of a static library inside a `--start-group`, as projects
-/// with mutually dependent libraries link them; round-20 ELF repair fuzzer
-/// seed 2358, reduced; GCC `-flto`, clang `-flto` and `-flto=thin` alike).
-///
 /// GNU ld keeps the first COMDAT group it loads. In `main.o --start-group
 /// libL1.a libL0.a o1.o --end-group`, `o1.o` (native, `Tab<1>::v = 1`) is
 /// loaded on the first pass; only then does `libL0.a(a00.o)` need `a12`, and
 /// the group rescan extracts `libL1.a(a12.o)`, whose IR carries the same
-/// `Tab<1>::v` group (initialised to 12). GNU ld 2.44 keeps `o1.o`'s copy:
-/// the program prints `1`. bald gives the IR member's group precedence (it
-/// ranks it by `libL1.a`'s command-line position, ahead of `o1.o`), so the
-/// generated copy prevails and the program prints `12`. Projects whose
-/// translation units are built with different flags (assertions, tuning,
-/// instrumentation) see the other copy of their inline functions and
-/// template data. With a native `a12.o`, with `o1.o` before the group, or in
-/// the ld.lld personality (LLD 23 also prints `1`), bald agrees.
-/// Likely: crates/bald-lto-comdat / crates/bald-lto-symbols (`Selection`
-/// orders IR and native groups by input position instead of the load order
-/// of the group rescan).
+/// `Tab<1>::v` group (initialised to 12). GNU ld 2.44 keeps `o1.o`'s copy: the
+/// program prints `1`. Projects whose translation units are built with
+/// different flags (assertions, tuning, instrumentation) see the other copy of
+/// their inline functions and template data. With a native `a12.o`, with `o1.o`
+/// before the group, or in the ld.lld personality (LLD 23 also prints `1`),
+/// bald agrees.
 #[test]
 fn gnu_group_rescan_ir_member_does_not_take_an_earlier_objects_comdat_group() {
     if !have(&["g++", "ar"]) {
@@ -244,29 +213,13 @@ fn gnu_group_rescan_ir_member_does_not_take_an_earlier_objects_comdat_group() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (C program with an
-/// implicit linker script `PROVIDE(f0 = m_a13);` named before the object
-/// that defines the default, `gcc main.o alias.ld m.o libz.a`, and a static
-/// library member that also defines `f0` and has a constructor; round-20 ELF
-/// repair fuzzer seed 1011 (i386 `-shared` with `-flto`), reduced to native
-/// objects).
-///
 /// GNU ld folds a positional PROVIDE while it opens the inputs, but the
-/// expression's `m_a13` is not defined yet at the script's position, so
-/// `f0` stays undefined while the archives are scanned: `libz.a(a00.o)` is
-/// extracted for `main.o`'s reference (the map lists it "to satisfy
-/// reference by file mains.o (f0)") and its constructor runs, while the
-/// final value of `f0` is still the PROVIDE's (`m_a13`). GNU ld 2.44 prints
-/// `ctor a00` and `m_a13`. bald treats the PROVIDE as defining `f0` at the
-/// script's position and never extracts `a00.o`: it prints only `m_a13`, so
-/// the member's constructor and its other definitions are missing (with a
-/// `-flto` member whose weak `v1` `a00.o`'s strong `v1` would override, the
-/// i386/x86-64 `-shared` link then fails "duplicate symbol: v1" because the
-/// plugin was told the IR's `v1` prevails and `a00.o` arrives after LTO).
+/// expression's `m_a13` is not defined yet at the script's position, so `f0`
+/// stays undefined while the archives are scanned: `libz.a(a00.o)` is extracted
+/// for `main.o`'s reference (the map lists it "to satisfy reference by file
+/// mains.o (f0)") and its constructor runs, while the final value of `f0` is
+/// still the PROVIDE's (`m_a13`). GNU ld 2.44 prints `ctor a00` and `m_a13`.
 /// With `m.o` before the script both linkers leave `libz.a` alone.
-/// Likely: crates/bald-elf-provide-facts / crates/bald-script-early
-/// (positional PROVIDE activation counts as a definition for archive
-/// extraction even when its expression is not yet evaluable).
 #[test]
 fn gnu_provide_with_a_later_defined_value_still_lets_the_archive_member_load() {
     if !have(&["gcc", "ar"]) {
@@ -300,26 +253,14 @@ fn gnu_provide_with_a_later_defined_value_still_lets_the_archive_member_load() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (C program linked with a
-/// board/SDK-style script default `PROVIDE(f0 = m_a01);` whose names are
-/// both supplied by a static library member the program does not otherwise
-/// use; round-20 ELF repair fuzzer seeds 107, 1057 and 2302 (x86-64 and
-/// RISC-V, executables and `-shared`), reduced).
-///
-/// In LLD a PROVIDE is considered whenever its name is in the symbol table
-/// and not defined; a lazy archive symbol counts. `PROVIDE(f0 = m_a01)`
-/// therefore records `m_a01` as a script reference, which extracts
-/// `liba.a(a.o)`; that member defines `f0` itself, so the PROVIDE ends up
-/// inactive: LLD 23 links (`f0` and `m_a01` are the member's) with the
-/// script before or after the archive. bald refuses the link: "the
-/// assignment to `f0`: linker script: undefined symbol `m_a01` in a script
-/// expression". bald's GNU personality links it, as GNU ld 2.44 does. The
-/// same happens when only a shared library defines the PROVIDE's name: LLD
-/// 23 activates the PROVIDE, extracts `libm.a(m1.o)` for `m_a01` and defines
-/// `f0` in the executable; bald refuses the link.
-/// Likely: crates/bald-elf-provide-facts / crates/bald-resolve-extract-
-/// expressions (a PROVIDE whose name is only lazy or shared is evaluated,
-/// but its expression's reads are not queued for archive extraction).
+/// In LLD a PROVIDE is considered whenever its name is in the symbol table and
+/// not defined; a lazy archive symbol counts. `PROVIDE(f0 = m_a01)` therefore
+/// records `m_a01` as a script reference, which extracts `liba.a(a.o)`; that
+/// member defines `f0` itself, so the PROVIDE ends up inactive: LLD 23 links
+/// (`f0` and `m_a01` are the member's) with the script before or after the
+/// archive. The same happens when only a shared library defines the PROVIDE's
+/// name: LLD 23 activates the PROVIDE, extracts `libm.a(m1.o)` for `m_a01` and
+/// defines `f0` in the executable; bald refuses the link.
 #[test]
 fn lld_provide_of_a_lazy_name_extracts_the_member_its_expression_reads() {
     if !have(&["clang", "ar"]) {
@@ -347,26 +288,11 @@ fn lld_provide_of_a_lazy_name_extracts_the_member_its_expression_reads() {
     assert_eq!(bald.as_deref(), Ok(""), "the PROVIDE over libso.so's f0 must extract libm.a(m1.o)");
 }
 
-/// Severity: rejection. Input: compiler-generated (C program linked with a
-/// script default `PROVIDE(hook = board_hook);` whose target this
-/// configuration does not build, followed by an `--as-needed` shared library
-/// that calls `hook` but that the program does not use; Ubuntu's GCC passes
-/// `--as-needed` by default; round-20 ELF repair fuzzer seeds 4109, 4168 and
-/// 4191 (x86-64, i386; executables, PIE and `-shared`), reduced).
-///
-/// GNU ld drops the unused `--as-needed` library together with its
-/// references, so nothing but the dropped library ever referenced `hook`:
-/// the PROVIDE stays inactive, its expression is never evaluated and GNU ld
-/// 2.44 links (with `board_hook` defined it writes no `hook` at all). bald
-/// lets the dropped library's reference activate the PROVIDE: it refuses
-/// the link ("the assignment to `hook`: linker script: undefined symbol
-/// `board_hook` in a script expression"), and with `board_hook` defined it
-/// adds a global `hook` to `.symtab`. With `--no-as-needed` both linkers
-/// keep the library and evaluate the PROVIDE.
-/// Likely: crates/bald-elf-provide-facts / crates/bald-layout-script-imports
-/// (PROVIDE activation counts references of shared libraries that
-/// `--as-needed` later drops; the round-20 repair 0f3c59082 handled only
-/// expression reads before such a library).
+/// GNU ld drops the unused `--as-needed` library together with its references,
+/// so nothing but the dropped library ever referenced `hook`: the PROVIDE stays
+/// inactive, its expression is never evaluated and GNU ld 2.44 links (with
+/// `board_hook` defined it writes no `hook` at all). With `--no-as-needed` both
+/// linkers keep the library and evaluate the PROVIDE.
 #[test]
 fn gnu_dropped_as_needed_library_reference_does_not_activate_a_provide() {
     if !have(&["gcc"]) {
@@ -391,22 +317,11 @@ fn gnu_dropped_as_needed_library_reference_does_not_activate_a_provide() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (a clang `-flto` or
-/// `-flto=thin` object that declares an optional callback weak, linked in
-/// the ld.lld personality against a shared library that calls the callback;
-/// round-20 ELF repair fuzzer seed 4444 (RISC-V), reduced; x86-64 too).
-///
-/// LLD 23 only reports a shared library's undefined reference when the
-/// symbol is still a non-weak undefined after the link; the bitcode's weak
-/// declaration of `m_a00` gives the symbol its weak binding, which LTO does
-/// not take back even when it drops the only (dead) use, so LLD links
-/// (with native objects it writes `m_a00` as a `WEAK UND` import). bald
-/// refuses the LTO link: "./libs2.so: undefined reference to `m_a00'"; with
-/// native objects it links like LLD. (GNU ld 2.44 rejects the LTO link too,
-/// so this is specific to the ld.lld personality.)
-/// Likely: crates/bald-elf-finish-resolution / crates/bald-lto-resolution
-/// (the shared-library undefined check reads the generated object's
-/// references instead of the binding the IR symbol had in resolution).
+/// LLD 23 only reports a shared library's undefined reference when the symbol
+/// is still a non-weak undefined after the link; the bitcode's weak declaration
+/// of `m_a00` gives the symbol its weak binding, which LTO does not take back
+/// even when it drops the only (dead) use, so LLD links (with native objects it
+/// writes `m_a00` as a `WEAK UND` import).
 #[test]
 fn lld_weak_ir_reference_still_exempts_a_shared_library_undefined_after_lto() {
     if !have_llvmgold() || !have(&["clang"]) {
@@ -436,28 +351,12 @@ fn lld_weak_ir_reference_still_exempts_a_shared_library_undefined_after_lto() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (a C program with one C++
-/// translation unit built `-flto` or `-flto=thin`, which, like any C++ with
-/// an inline function, carries a COMDAT group; linked in the ld.lld
-/// personality against a shared library `libapi.so`, a static fallback
-/// library `libfb.a` defining the same `api`, and an ordinary static
-/// library `libutil.a` that a native object needs; round-20 ELF repair
-/// fuzzer seed 6011 (i386), reduced; seeds 6073 and 6165 (x86-64 `-shared`,
-/// RISC-V) show the same signature).
-///
-/// LLD 23 extracts an archive member only for a symbol that is still
-/// undefined; `api` is already defined by `libapi.so` when `libfb.a` is
-/// read, so `libfb.a(fb.o)` stays out and the program prints `shared 7`.
-/// bald extracts `fb.o` and binds `api` to it: the program prints `fallback
-/// 7` (and `.dynsym` loses the `api` import). It matches LLD when the
-/// bitcode has no COMDAT group (the same unit compiled as C), when no
+/// LLD 23 extracts an archive member only for a symbol that is still undefined;
+/// `api` is already defined by `libapi.so` when `libfb.a` is read, so
+/// `libfb.a(fb.o)` stays out and the program prints `shared 7`. It matches LLD
+/// when the bitcode has no COMDAT group (the same unit compiled as C), when no
 /// archive member is extracted (`util.o` given as an object), and in the GNU
 /// personality (GNU ld 2.44 and bald print `shared 7`).
-/// Likely: crates/bald-lto-symbols / crates/bald-link-lto (only links
-/// whose bitcode has COMDAT groups take the late-member COMDAT ownership
-/// path of 908a6501/d0ef5c9d, which rewrites the archive members' lazy
-/// catalogs; the shared library's earlier definition of `api` is then no
-/// longer seen when the fallback member is considered).
 #[test]
 fn lld_lto_comdat_link_keeps_a_shared_library_definition_over_a_later_archive() {
     if !have_llvmgold() || !have(&["clang", "clang++", "ar"]) {

@@ -1,6 +1,4 @@
 //! User linker scripts in both personalities: embedded, kernel and firmware layouts, OVERLAY/MEMORY, assignments and defined symbols.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod bss_alias_and_ordered_provide;
 mod defsym_and_assignments;

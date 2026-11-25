@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit findings for GNU-personality links whose layout comes from
-//! scripts that augment the default script (`-dT`/`INSERT AFTER|BEFORE`
-//! fragments, `-T` of `ld --verbose` output) and the features that ride on
-//! the default layout (IFUNC GOT slots, RELRO, PLT placement), compared with
-//! GNU ld 2.44 (x86-64) and the system GNU ld 2.42 (ppc64le).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +21,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// A directory holding an `ld` symlink to bald, for `gcc -B`.
 fn driver_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -251,27 +244,18 @@ const FULL_SCRIPT: &str = r#"SECTIONS
 }
 "#;
 
-/// Severity: wrong-output. Input: real-script:Fedora redhat-rpm-config
-/// package-notes INSERT fragment given with `-T` ahead of a project's own
-/// full `-T` script derived from GNU ld's default script.
-///
-/// GNU ld (since 2.26) makes a separate output section for every
-/// output-section statement, even when the name repeats; an INSERT script
-/// that precedes a full `SECTIONS` script is spliced into it, so the
-/// fragment's data-only `.note.package : { BYTE(…) … }` becomes its own
-/// output section after `.note.gnu.build-id` (GNU ld 2.44: a `.note.package`
-/// NOTE section holding the FDO packaging-metadata note), and the script's
-/// later `.note.package : { *(.note.package) }` statement, with no inputs,
-/// is dropped. Bald drops the fragment's section as well: the image has no
-/// `.note.package` and `readelf -n` shows no `FDO_PACKAGING_METADATA` note,
-/// so systemd-coredump and packaging tools lose the package metadata. The
-/// same happens in a single `-T` script that has a data-only statement and a
-/// later `*(name)` statement for any linker-made section name
-/// (`.note.package`, `.note.gnu.build-id`, `.note.gnu.property`, `.hash`,
-/// `.gnu.version_d`, `.rela.dyn`, …); other names (`.tag`, `.rodata`) keep
-/// both, as do statements with input sections. Likely: the linker-made
-/// statement handling (crates/bald-script-linker-made, the "empty
-/// synthetic statement" removal) keyed by name rather than by statement.
+/// GNU ld (since 2.26) makes a separate output section for every output-section
+/// statement, even when the name repeats; an INSERT script that precedes a full
+/// `SECTIONS` script is spliced into it, so the fragment's data-only
+/// `.note.package : { BYTE(…) … }` becomes its own output section after
+/// `.note.gnu.build-id` (GNU ld 2.44: a `.note.package` NOTE section holding
+/// the FDO packaging-metadata note), and the script's later `.note.package : {
+/// *(.note.package) }` statement, with no inputs, is dropped. The same happens
+/// in a single `-T` script that has a data-only statement and a later `*(name)`
+/// statement for any linker-made section name (`.note.package`,
+/// `.note.gnu.build-id`, `.note.gnu.property`, `.hash`, `.gnu.version_d`,
+/// `.rela.dyn`, …); other names (`.tag`, `.rodata`) keep both, as do statements
+/// with input sections.
 #[test]
 fn gnu_insert_ahead_of_full_script_keeps_data_only_package_note() {
     if !tools(&["as", "readelf"]) {

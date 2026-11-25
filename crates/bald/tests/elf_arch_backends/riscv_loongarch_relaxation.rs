@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of RISC-V and LoongArch linker relaxation (RELAX), against
-//! GNU ld 2.44 and LLD 23 on small `llvm-mc` inputs.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout};
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -15,7 +12,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld` or `ld.lld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -130,20 +126,11 @@ fn disassemble(image: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// Severity: wrong-output (low: an initial-exec GOT slot and load GNU ld
-/// does not emit).
-/// Reference: GNU ld 2.44 (LoongArch) rewrites an executable's
+/// GNU ld 2.44 (LoongArch) rewrites an executable's
 /// `pcalau12i`+`ld.d` initial-exec pair that carries `R_LARCH_RELAX`
 /// markers, against a thread-local the executable defines, to local-exec:
 /// `li.w $a0, 0x10` with relaxation, `lu12i.w`+`ori` under `--no-relax`,
 /// and the image has no `.got` (non-PIE and PIE alike).
-/// Repro: `.reloc`-marked `R_LARCH_TLS_IE_PC_HI20`/`_LO12` + `R_LARCH_RELAX`
-/// on `pcalau12i $a0, 0; ld.d $a0, $a0, 0` against `t2` at TLS offset 0x10;
-/// `ld t.o` → bald keeps `pcalau12i; ld.d` from a TP-offset GOT slot. (The
-/// ld.lld personality already rewrites it, A34-LLDOPTS-16.)
-/// Offender: `bald-output-apply-loongarch64/src/lib.rs` (the
-/// `R_LARCH_TLS_IE_PC_HI20` rewrite arm requires `layout.lld`) and the GOT
-/// scan that allocates the TP-offset slot in GNU mode.
 #[test]
 fn a34_relax_02_gnu_loongarch_relaxable_ie_becomes_le() {
     let dir = scratch("la-ie-le");
@@ -170,24 +157,13 @@ fn a34_relax_02_gnu_loongarch_relaxable_ie_becomes_le() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-decision (valid link refused).
-/// Reference: GNU ld 2.44's default riscv64 script sets
+/// GNU ld 2.44's default riscv64 script sets
 /// `__global_pointer$ = MIN(__SDATA_BEGIN__ + 0x800, MAX(__DATA_BEGIN__ +
 /// 0x800, __BSS_END__ - 0x800))`; when the data is about 4 KiB that is
 /// `__BSS_END__ - 0x800`, which does not move with `.data` when shrinking
 /// text slides `.data` down under a 64-byte-aligned `.bss`. GNU ld links
 /// the input below (it keeps `x`'s `lui`/`lw`, which it would otherwise
 /// move onto gp).
-/// Repro: a `tail g` (which relaxes to `c.j`), `lui`/`lw` of `x` at
-/// `.data`+8, a 4-byte `.sdata`, and a `.p2align 6` `.bss` of 4048 bytes;
-/// `ld t.o` → bald plans `x` gp-relative on the unrelaxed layout (gp - 0x7f8)
-/// and then refuses: "riscv relocation 27 against `x` is out of gp range
-/// after relaxation".
-/// The same refusal follows a script `__global_pointer$ = . + 0x800;` in
-/// the gap between `.data` and a more aligned `.sdata` (GNU ld links it).
-/// Offender: `bald-layout-relax/src/lib.rs` `GpWindow::new`: the section
-/// holding `gp - 0x800` gets margin 0 ("only the anchor itself follows gp
-/// wherever it is put"), but gp follows `__BSS_END__`, not that section.
 #[test]
 fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
     let dir = scratch("gp-bss-end");

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of special ELF input symbol and section kinds (ELFIN):
-//! `.deplibs`, `.gnu.warning.SYM`, `.gnu.linkonce.*`, STT_COMMON, hidden
-//! and internal definitions, retained sections and TLS input types, against
-//! GNU ld 2.44 (x86-64 cross build; 2.42 agrees on every case here) and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -15,7 +10,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -121,16 +115,10 @@ fn section_flags(image: &Path, name: &str) -> u64 {
 
 const START: &str = ".text\n.globl _start\n_start: ret\n";
 
-/// Severity: wrong-output (wrong library linked, or a link that fails).
-/// Reference: LLD 23's `addDependentLibrary` tries a `.deplibs` specifier
+/// LLD 23's `addDependentLibrary` tries a `.deplibs` specifier
 /// first as `-lNAME` on the search path (`searchLibraryBaseName`), then as an
 /// exact file name in a `-L` directory, and only then as a path. LLD 18 and
 /// 23 both pick `L/libfoo.a` over `L/foo` (and over `./foo`).
-/// Repro: `.deplibs` holds `foo`; `L/libfoo.a` defines the referenced `fa`,
-/// `L/foo` (another archive) does not; `ld.lld -LL m.o`. LLD links; bald
-/// takes `-l:foo` and fails with `undefined symbol: fa`.
-/// Offending function: crates/bald-elf-driver-inputs/src/lib.rs
-/// `dependent_library_kind` (tries path, then `:name`, then `-lname`).
 #[test]
 fn a34_elfin_01_lld_deplibs_search_library_name_before_exact_file() {
     let t = scratch("01");
@@ -148,15 +136,9 @@ fn a34_elfin_01_lld_deplibs_search_library_name_before_exact_file() {
     linked(&t, "ld.lld", &["-LL", "m.o", "-o", "m.out"]);
 }
 
-/// Severity: wrong-output (low; a non-allocated section missing).
-/// Reference: LLD 23 has no `.gnu.warning.SYM` semantics: the section is an
+/// LLD 23 has no `.gnu.warning.SYM` semantics: the section is an
 /// ordinary non-allocated input and is copied to the output (here
 /// `.gnu.warning.wf` beside `.gnu.warning`), as it is in `-r`.
-/// Repro: `w.o` has `.gnu.warning.wf` ("" flags, PROGBITS) and defines `wf`;
-/// `ld.lld wm.o w.o`. LLD keeps `.gnu.warning.wf`; bald drops it.
-/// Offending function: crates/bald-layout-bin-names/src/lib.rs
-/// `section_disposition_in` (non-alloc `.gnu.warning.` → `LinkWarning` also
-/// for `WarningSections` in ld.lld mode).
 #[test]
 fn a34_elfin_02_lld_keeps_non_alloc_gnu_warning_symbol_section() {
     let t = scratch("02");
@@ -174,19 +156,12 @@ fn a34_elfin_02_lld_keeps_non_alloc_gnu_warning_symbol_section() {
     assert!(names.iter().any(|n| n == ".gnu.warning.wf"), "LLD 23 keeps .gnu.warning.wf: {names:?}");
 }
 
-/// Severity: rejection (valid-for-LLD input refused).
-/// Reference: LLD 23 `reportDuplicate` returns early for any `Defined`
+/// LLD 23 `reportDuplicate` returns early for any `Defined`
 /// named `__x86.get_pc_thunk.bx` (glibc < 2.32 crti.o defines it in a
 /// `.gnu.linkonce.t` section), on every machine and whatever sections hold
 /// the definitions. Two plain `.text` definitions (i386 or x86-64), or an
 /// x86-64 COMDAT copy beside the linkonce one, link with LLD 23; other
 /// names (`__x86.get_pc_thunk.cx`) are duplicates.
-/// Repro: two objects each define global `__x86.get_pc_thunk.bx` in `.text`;
-/// `ld.lld -e 0 a.o b.o` (x86-64 and `-m elf_i386`). bald: "duplicate
-/// symbol: __x86.get_pc_thunk.bx".
-/// Offending function: crates/bald-resolve-shard-state/src/lib.rs
-/// `glibc_thunk_duplicate` (requires EM_386 and the linkonce section name;
-/// checking the symbol name alone matches LLD).
 #[test]
 fn a34_elfin_03_lld_accepts_any_duplicate_get_pc_thunk_bx() {
     let t = scratch("03");
@@ -234,9 +209,7 @@ fn a34_elfin_03_lld_accepts_any_duplicate_get_pc_thunk_bx() {
     assert!(failures.is_empty(), "LLD 23 links all of these:\n{}", failures.join("\n"));
 }
 
-/// Severity: wrong-output (`.symtab` binding/visibility; `nm` shows `t`
-/// where GNU shows `T`).
-/// Reference: GNU ld forces a hidden/internal definition local only when it
+/// GNU ld forces a hidden/internal definition local only when it
 /// would otherwise be dynamic (`bfd_elf_link_record_dynamic_symbol`: every
 /// definition in a shared library, `-E`), or when a version script localizes
 /// it, and then "turns off visibility on local symbol" (`elf_link_output_
@@ -245,13 +218,6 @@ fn a34_elfin_03_lld_accepts_any_duplicate_get_pc_thunk_bx() {
 /// INTERNAL id`; `-shared` `LOCAL DEFAULT hd`, `LOCAL DEFAULT id`; a
 /// protected definition localized by `local: *` is `LOCAL DEFAULT pd`.
 /// (gcc programs: GNU writes `GLOBAL HIDDEN __dso_handle`, `_init`, `_fini`.)
-/// Repro: `hd`/`id`/`pd` hidden/internal/protected in `.data`; `ld hv.o`,
-/// `ld -shared hv.o`, `ld -shared --version-script` (`local: *`).
-/// bald GNU mode: `LOCAL HIDDEN`, `LOCAL INTERNAL`, `LOCAL PROTECTED`.
-/// Offending function: GNU-mode `.symtab` record binding
-/// (crates/bald-layout-assign-records/src/lib.rs `symtab_record_unless`
-/// demotes without clearing `st_other`; executables demote non-dynamic
-/// hidden definitions at all).
 #[test]
 fn a34_elfin_04_gnu_symtab_binding_and_visibility_of_hidden_definitions() {
     let t = scratch("04");
@@ -282,18 +248,12 @@ fn a34_elfin_04_gnu_symtab_binding_and_visibility_of_hidden_definitions() {
     assert_eq!(actual, expected);
 }
 
-/// Severity: wrong-output (low; symbol type).
-/// Reference: an STT_COMMON input symbol (`as --elf-stt-common=yes`) keeps
+/// An STT_COMMON input symbol (`as --elf-stt-common=yes`) keeps
 /// its type where the symbol stays common: GNU ld 2.44 `-r` without
 /// `-z [no]common` leaves the input's type ("unchanged"; bald honours only
 /// the explicit `-z common`), and LLD 23 copies the input type into the
 /// final `.symtab`/`.dynsym` (`COMMON GLOBAL ... cc` at its `.bss` address)
 /// and the `-r` symbol table.
-/// Repro: `.comm cc,8,8` assembled with `--elf-stt-common=yes`; `ld -r`,
-/// `ld.lld` and `ld.lld -shared`. bald writes `OBJECT` in each.
-/// Offending function: crates/bald-output-rel-metadata/src/lib.rs
-/// `common_symbol` (type from `-z common` only), and the final-link common
-/// symbol records (always STT_OBJECT).
 #[test]
 fn a34_elfin_05_stt_common_input_type_is_kept() {
     let t = scratch("05");
@@ -313,19 +273,12 @@ fn a34_elfin_05_stt_common_input_type_is_kept() {
     assert_eq!(actual, expected);
 }
 
-/// Severity: rejection (valid input refused: "undefined symbol: bar").
-/// Reference: GNU's `_bfd_elf_section_already_linked` never treats a
+/// GNU's `_bfd_elf_section_already_linked` never treats a
 /// COMDAT group member as a `.gnu.linkonce.` section ("Don't put group
 /// member sections on our list of already linked sections"); only the group
 /// signature counts. GNU 2.44 links a lone group `bar` whose member is named
 /// `.gnu.linkonce.t.bar`, and keeps the first of it and a later plain
 /// `.gnu.linkonce.t.bar`.
-/// Repro: `.section .gnu.linkonce.t.bar,"axG",@progbits,bar,comdat` defining
-/// `bar`, called from `.text`; `ld -e 0 c4.o`. bald GNU mode discards the
-/// member as a duplicate of its own group.
-/// Offending function: crates/bald-resolve-comdat/src/lib.rs `dedup_linkonce`
-/// (collects group members as linkonce hits; skipping sections with
-/// SHF_GROUP in GNU mode is the fix).
 #[test]
 fn a34_elfin_07_gnu_comdat_member_named_linkonce_is_kept() {
     let t = scratch("07");
@@ -341,15 +294,10 @@ fn a34_elfin_07_gnu_comdat_member_named_linkonce_is_kept() {
     linked(&t, "ld", &["-e", "0", "c4.o", "c3.o", "-o", "c43.out"]);
 }
 
-/// Severity: wrong-output (low; output `sh_flags`).
-/// Reference: LLD 23 `OutputSection::commitSection` ORs every input's
+/// LLD 23 `OutputSection::commitSection` ORs every input's
 /// `sh_flags` into the output (only SHF_ARM_PURECODE is ANDed), so
 /// SHF_GNU_RETAIN (0x200000) and other OS-specific bits (0x400000) reach the
 /// output headers: `.text` 0x200006, `.data` 0x200003, `.rodata` 0x400002.
-/// Repro: `.section .text.keep,"axR"`, `.data.r,"awR"` and `.rodata.os,"a0x400000"`
-/// beside `_start`; `ld.lld`. bald writes 0x6 / 0x3 / 0x2.
-/// Offending function: crates/bald-layout-bin-types/src/flags.rs `add`
-/// (keeps only ALLOC|WRITE|EXECINSTR|TLS and x86-64 LARGE in final links).
 #[test]
 fn a34_elfin_08_lld_output_flags_keep_os_specific_input_bits() {
     let t = scratch("08");
@@ -372,18 +320,10 @@ fn a34_elfin_08_lld_output_flags_keep_os_specific_input_bits() {
     assert_eq!(actual, [(".text", 0x200006), (".data", 0x200003), (".rodata", 0x400002)]);
 }
 
-/// Severity: wrong-diagnostic (low).
-/// Reference: GNU ld (2.42, 2.44) `elf_link_input_bfd` reports a reference
+/// GNU ld (2.42, 2.44) `elf_link_input_bfd` reports a reference
 /// to an SHF_EXCLUDE section as "`.exc' referenced in section `.data' of
 /// ex.o: defined in discarded section `.exc' of ex.o": a section symbol is
 /// named after its section and both sections carry their file.
-/// Repro: `.section .exc,"ae"` with a local label `exl`, `.data` holding
-/// `.quad exl` (gas emits a section-symbol relocation); `ld ex.o`. bald:
-/// "`' referenced in section `.data' of ex.o: defined in discarded section
-/// `.exc'" (empty name, no trailing file).
-/// Offending function: crates/bald-elf-section-edits/src/lib.rs (the
-/// `local_partial || dropped_locals` report, which does not substitute the
-/// section name for an unnamed symbol and omits ` of FILE`).
 #[test]
 fn a34_elfin_09_gnu_excluded_section_reference_names_the_section_symbol() {
     let t = scratch("09");
@@ -397,17 +337,10 @@ fn a34_elfin_09_gnu_excluded_section_reference_names_the_section_symbol() {
     );
 }
 
-/// Severity: wrong-output (low; `.symtab` size).
-/// Reference: LLD 23 `handleNonPreemptibleIfunc` turns an address-taken
+/// LLD 23 `handleNonPreemptibleIfunc` turns an address-taken
 /// non-preemptible IFUNC into a canonical `FUNC` at its `.iplt` entry with
 /// `st_size` 0 (`0 FUNC GLOBAL ... f` in a non-PIE, PIE and when a version
 /// script localizes it).
-/// Repro: gcc -O2 -fPIC `int f(void) __attribute__((ifunc("res")))` with
-/// `int (*fp)(void) = f;`, written here as assembly; `_start` calls `g`;
-/// `ld.lld` (and `-pie`). bald gives the `.iplt` value but keeps the
-/// resolver's size (12).
-/// Offending function: crates/bald-layout-assign-records/src/lib.rs
-/// `canonical_ifunc_records` (the size it clears does not reach `.symtab`).
 #[test]
 fn a34_elfin_14_lld_canonical_ifunc_symbol_has_size_zero() {
     let t = scratch("14");
@@ -433,20 +366,12 @@ fn a34_elfin_14_lld_canonical_ifunc_symbol_has_size_zero() {
     assert_eq!(sizes, [("e", vec!["0 FUNC".to_string()]), ("p", vec!["0 FUNC".to_string()])]);
 }
 
-/// Severity: wrong-code (the PIE loads `base + 0x1234` instead of 0x1234).
-/// Reference: GNU ld (2.42, 2.44) `elf_i386_convert_load_reloc` rewrites a
+/// GNU ld (2.42, 2.44) `elf_i386_convert_load_reloc` rewrites a
 /// GOT32X `movl abs@GOT(%ebx), %eax` of a non-preemptible SHN_ABS symbol to
 /// `mov $abs, %eax` (`c7 c0 34 12 00 00`) in every output; only a symbol
 /// that moves with the image becomes `lea sym@GOTOFF(%ebx)`. LLD 23 keeps
 /// the GOT load. A GOTOFF `lea` of an absolute symbol is relative to the load
 /// address, so a PIE loaded anywhere but 0 computes the wrong value.
-/// Repro: `ab = 0x1234` (global, another object); `_start` sets up `%ebx`
-/// and does `movl ab@GOT(%ebx), %eax` (`as --32 -mrelax-relocations=yes`);
-/// `ld -m elf_i386 -pie`. bald writes `8d 83 .. lea -0xe3c(%ebx),%eax`
-/// (non-PIE is right: `mov $0x1234`).
-/// Offending function: i386 GOT32X relaxation (crates/bald-elf-i386/src/lib.rs
-/// GOT32X rewrite / crates/bald-output-apply-i386) choosing GOTOFF for an
-/// absolute symbol in PIC output. Lead from the FIXREGRESS2 audit.
 #[test]
 fn a34_elfin_15_gnu_i386_pie_got32x_of_absolute_symbol_is_not_gotoff() {
     let t = scratch("15");
@@ -478,18 +403,11 @@ fn a34_elfin_15_gnu_i386_pie_got32x_of_absolute_symbol_is_not_gotoff() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("c7 c0 34 12 00 00"), "hidden SHN_ABS must be immediate");
 }
 
-/// Severity: wrong-output (low; a weak name missing from `.dynsym`).
-/// Reference: GNU ld (2.42, 2.44) `-z dynamic-undefined-weak` exports every
+/// GNU ld (2.42, 2.44) `-z dynamic-undefined-weak` exports every
 /// undefined weak reference of a dynamic executable, including one only a
 /// data word names: non-PIE `.quad w` puts `w` in `.dynsym` beside the PLT
 /// (`wc`) and GOT (`wg`) weak references. (GNU also leaves an
 /// `R_X86_64_NONE` for the word.)
-/// Repro: `.weak w, wc, wg`; `.data .quad w`; `_start` calls `wc@PLT` and
-/// loads `wg@GOTPCREL`; `ld -z dynamic-undefined-weak a.o libdso.so`.
-/// bald's `.dynsym` has only `wc` and `wg`.
-/// Offending function: GNU-mode dynamic export of undefined weak data
-/// references in non-PIC executables (`bald-output-dyn-symbols` /
-/// dynamic-symbol selection). Lead from the FIXREGRESS2 audit.
 #[test]
 fn a34_elfin_16_gnu_dynamic_undefined_weak_exports_data_only_weak() {
     let t = scratch("16");

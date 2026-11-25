@@ -1,14 +1,10 @@
 #![cfg(target_os = "linux")]
-//! GNU ld linker scripts of the kind embedded SDKs, bootloaders and kernels
-//! ship (Linux arm vmlinux.lds, ...) where bald's GNU personality diverges
-//! from GNU ld (round 9).
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Run bald's GNU personality (`ld`) in `t` with `args`.
 fn bald(t: &TestDir, args: &[&str]) -> Output {
     let linker = t.path("ld");
     if !linker.exists() {
@@ -91,18 +87,11 @@ __attribute__((section(".init.text"))) int start_kernel(void) { return jiffies_6
 void stext(void) { start_kernel(); for (;;); }
 "#;
 
-/// Severity: rejection. Input: real-script:linux-arch-arm-vmlinux.lds.
 /// GNU ld's ARM backend makes `.got`, `.got.plt` and `.rel.got` only when a
-/// relocation needs the GOT, so a non-PIC kernel link has no such sections
-/// and `--orphan-handling=error` (Linux's `CONFIG_LD_ORPHAN_WARN_LEVEL` under
+/// relocation needs the GOT, so a non-PIC kernel link has no such sections and
+/// `--orphan-handling=error` (Linux's `CONFIG_LD_ORPHAN_WARN_LEVEL` under
 /// `CONFIG_WERROR`) passes once the script names `.iplt`, `.rel.iplt`,
 /// `.igot.plt`, `.comment` and the notes, as arch/arm's vmlinux.lds does.
-/// bald's orphan report adds `.got`, `.got.plt` and `.rel.got` for every
-/// non-x86 GNU target that is not AArch64/RISC-V (as if ARM made them the
-/// way x86 does), sections the output never contains, and refuses the link
-/// ("3 orphan section(s) the script does not name"); with the default warn
-/// level every ARM kernel link prints three spurious orphan warnings.
-/// Likely crate: bald-layout-orphan-diagnostics (`report`'s `pic_only` list).
 #[test]
 fn arm_kernel_orphan_error_ignores_got_sections_ld_never_makes() {
     if !available("clang") {
@@ -145,17 +134,11 @@ fn load_segments(image: &Path) -> Vec<(String, u64, String)> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a freestanding boot
-/// stub linked `-n -Ttext=0x100000`, as multiboot/bootloader images are).
-/// Under `-n` (nmagic) GNU ld page-aligns the data that follows the text,
-/// but a program with no writable data gets one `R E` LOAD that ends at its
-/// last byte (`p_filesz` 0x40 here). bald still pads the image to the next
-/// page as if data followed: the only LOAD covers 0x1040 bytes (a whole
-/// page of zeros past the code, 64 KiB on ARM) and turns `RWE`, with bald
-/// itself warning about RWX. A loader that copies segments (GRUB, QEMU
-/// `-kernel`, OpenOCD's `load_image`/`flash write_image`) writes the extra
-/// page past the image and maps the code writable.
-/// Likely crate: the -n layout path (bald-elf-link-options / segment builder).
+/// Under `-n` (nmagic) GNU ld page-aligns the data that follows the text, but a
+/// program with no writable data gets one `R E` LOAD that ends at its last byte
+/// (`p_filesz` 0x40 here). A loader that copies segments (GRUB, QEMU `-kernel`,
+/// OpenOCD's `load_image`/`flash write_image`) writes the extra page past the
+/// image and maps the code writable.
 #[test]
 fn nmagic_image_without_data_ends_at_its_last_section() {
     if !available("gcc") || !available("readelf") {

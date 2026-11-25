@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (round 11, strict criteria) of linker scripts whose
-//! symbols and layout the program itself reads (SCRIPTRUN): C programs
-//! linked with random-but-valid scripts (full `-T` scripts for static and
-//! PIE programs, `INSERT` fragments against the built-in script,
-//! "firmware" `MEMORY`/`AT>` images run as static Linux executables), run
-//! natively or under qemu-user, and compared with the same objects linked
-//! by GNU ld 2.44 and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -133,22 +125,12 @@ SECTIONS {
 }
 ";
 
-/// Severity: build break (category D: valid link refused).
-/// Reference: GNU ld 2.44 (and 2.42) places input sections and its own
+/// GNU ld 2.44 (and 2.42) places input sections and its own
 /// linker-made relocation sections wherever the script's patterns put
 /// them; for a static executable, `.rela.dyn : { PROVIDE_HIDDEN(
 /// __rela_iplt_start = .); *(.rela.iplt) PROVIDE_HIDDEN(__rela_iplt_end
 /// = .); *(.rela.*) }` collects the IRELATIVE records first and the program
 /// runs (prints `hello 1`). The same happens with `*(.rela.iplt) *(.rela.*)`.
-/// Repro: `gcc -static prog.c -Wl,-T,script.ld` with the script above
-/// (x86-64, glibc 2.39 static). bald's GNU mode refuses: "linker script:
-/// .rela.dyn: the linker's own .rela.dyn contents must come first in it,
-/// before any input section or data" -- although a static executable has
-/// no dynamic relocations of its own (the linker-made `.rela.dyn` part is
-/// empty; only `.rela.iplt` has records).
-/// Offender: `crates/bald-layout-script-state/src/lib.rs` `Replayed::collect`
-/// (the check fires for an absorbed linker-made section at a non-zero
-/// offset even when its size is 0).
 #[test]
 fn a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links() {
     if !have("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
@@ -169,26 +151,13 @@ long pad[3] = {1};
 int main(void) { z64[1] = 3; printf("%ld %ld\n", a8, z64[1]); return 0; }
 "#;
 
-/// Severity: wrong-output (category A: the program crashes or prints nothing).
-/// Reference: LLD 23 (and GNU ld 2.44) start PT_TLS at an address aligned
+/// LLD 23 (and GNU ld 2.44) start PT_TLS at an address aligned
 /// to its `p_align` (the largest TLS input alignment), which static glibc's
 /// `__libc_setup_tls` relies on: it copies the TLS image to a `p_align`-
 /// aligned block and computes no first-byte offset. `gcc -static
 /// -fuse-ld=lld -Wl,-z,separate-code` of the program above: LLD 23 puts
 /// `.tdata` at a page boundary (PT_TLS 0x2a4000, `p_memsz` 0x90,
 /// `p_align` 0x40) and the program prints `5 3`.
-/// Repro: the same command with bald as ld.lld: PT_TLS starts at an
-/// address that is only 8-aligned (0x2a5c20 at `-O0`, 0x2a5bd8 at `-O1`:
-/// `.tdata` keeps its own alignment after the `-z separate-code` page
-/// step), `p_memsz` 0x70, `p_align` 0x40, so the linker's TP offsets
-/// disagree with glibc's block: the program segfaults (`-O1`) or exits 0
-/// without printing (`-O0`); C++ programs segfault in `__libc_setup_tls`
-/// or `__ctype_init`. The same happens with `-static-pie`; without
-/// `-z separate-code`, or in GNU mode, PT_TLS is aligned.
-/// Offender: ld.lld-mode `-z separate-code` address assignment of the first
-/// TLS section (`crates/bald-layout-assign-sections/src/lib.rs`
-/// `order_sections`, whose A34-TLSLAYOUT-03 repair keeps `.tdata`'s own
-/// alignment; only LLD's `-N` layout leaves PT_TLS unaligned).
 #[test]
 fn a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls() {
     if !have("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
@@ -212,8 +181,7 @@ fn a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls() {
     assert_eq!(vaddr % align, 0, "PT_TLS p_vaddr {vaddr:#x} is not p_align {align:#x} aligned");
 }
 
-/// Severity: build break (category D: valid link refused).
-/// Reference: LLD 23 drops an `ONLY_IF_RO` description whose inputs are
+/// LLD 23 drops an `ONLY_IF_RO` description whose inputs are
 /// writable together with its body, symbol assignments included, then uses
 /// the following `ONLY_IF_RW` description of the same name; a weak
 /// reference to the dropped description's symbol stays 0. `gcc
@@ -221,13 +189,6 @@ fn a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls() {
 /// { oif_ro = .; KEEP(*(.oif)) } .oif : ONLY_IF_RW { oif_rw = .;
 /// KEEP(*(.oif)) } } INSERT AFTER .data;` links with LLD 23 and prints
 /// `ro=0 rw=1`.
-/// Repro: the same with bald as ld.lld: "error[malformed-input]: undefined
-/// or cyclic linker alias `oif_ro`". With the two descriptions in the other
-/// order bald links and matches LLD. (A34-SCRIPTLAYOUT-09's repair cleared
-/// `.` assignments of dropped ONLY_IF bodies but not symbol assignments.)
-/// Offender: ld.lld-mode handling of dropped ONLY_IF bodies
-/// (`crates/bald-layout-script-walk/src/walker.rs` `handle_command`;
-/// script-alias resolution of `oif_ro`).
 #[test]
 fn a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined() {
     if !have("gcc") {
@@ -254,23 +215,12 @@ int main(void) { printf("ro=%d rw=%d\n", L(oif_ro) == L(&oif_val), L(oif_rw) == 
 
 const RISCV_SYSROOT: &str = "/usr/riscv64-linux-gnu";
 
-/// Severity: build break (category D: valid link refused).
-/// Reference: GNU ld 2.44 (riscv64 cross build) links a RISC-V PIE with
+/// GNU ld 2.44 (riscv64 cross build) links a RISC-V PIE with
 /// the two `INSERT` fragments below (a `SUBALIGN(64)` table after `.tbss`;
 /// a section with an inner `. = ALIGN(64)`, a `PROVIDE` and a top-level
 /// assignment reading the table's start symbol, after `.rodata`), relaxing
 /// as usual; the program runs under qemu-riscv64 and prints
 /// `pv c=77 new_eq=1 ...`, `ex_plus=8 al_ok=1`, `ctors=BDCE`, `dtora`.
-/// Repro: `riscv64-linux-gnu-gcc -pie main.o a.o b.o defaults.ld
-/// -Wl,-T,k.ld` with bald as `ld`: "error[invalid-invocation]: INSERT
-/// addresses and program headers do not settle". With `--no-relax` bald
-/// links, so the 16-round INSERT address loop and RISC-V relaxation (code
-/// size depends on the symbol addresses, which depend on the
-/// address-dependent `ALIGN` padding) never reach a fixed point; GNU ld
-/// converges. Found by random script generation (seed 195); the program is
-/// that case reduced, layout-sensitive.
-/// Offender: `crates/bald-layout-assign-addresses/src/insert.rs`
-/// (`for _ in 0..16` settle loop) with RISC-V relaxation.
 #[test]
 fn a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles() {
     let cc = "riscv64-linux-gnu-gcc";
@@ -358,21 +308,11 @@ int main(void) {
     }
 }
 
-/// Severity: build break (category D: valid link refused).
-/// Reference: GNU ld 2.44 (and 2.42) link an x86-64 PIE with the single
+/// GNU ld 2.44 (and 2.42) link an x86-64 PIE with the single
 /// fragment `SECTIONS { .alsec : { . = ALIGN(64); al_sym = .; LONG(0) } }
 /// INSERT BEFORE .data;` (a section whose size depends on its own address,
 /// placed after the RELRO region the built-in script page-aligns with
 /// `DATA_SEGMENT_RELRO_END`); the program prints `al_ok=1`.
-/// Repro: `gcc -pie prog.c -Wl,-T,al.ld` with bald as `ld`:
-/// "error[invalid-invocation]: INSERT addresses and program headers do not
-/// settle". It links with `-z norelro`, `-no-pie` or `-static-pie`. Found
-/// by random script generation (seed 659), every other statement removed.
-/// Different trigger from A34-SCRIPTRUN-04 (no relaxation involved here;
-/// RISC-V's case also fails with `-z norelro`).
-/// Offender: `crates/bald-layout-assign-addresses/src/insert.rs` settle loop
-/// (RELRO end alignment vs the address-dependent `ALIGN` padding of the
-/// inserted section oscillates).
 #[test]
 fn a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles() {
     if !have("gcc") {
@@ -396,24 +336,11 @@ fn a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles() {
     assert_eq!(run(&dir, "prog-now"), (Some(0), "al_ok=1\n".to_owned()));
 }
 
-/// Severity: wrong-output (category A: the program segfaults).
-/// Reference: LLD 23 lays `.tbss` out right after `.tdata` (PT_TLS covers
+/// LLD 23 lays `.tbss` out right after `.tdata` (PT_TLS covers
 /// both) whatever an `INSERT AFTER .eh_frame` section before them does;
 /// `gcc -static-pie -fuse-ld=lld prog.c -Wl,-T,reg.ld` with
 /// `SECTIONS { reg40 ALIGN(256) : { LONG(1) } } INSERT AFTER .eh_frame;`
 /// prints `5 7` for every size of the `filler` array.
-/// Repro: the same with bald as ld.lld. When `reg40` lands exactly on a page
-/// boundary (filler of 769 bytes here: `reg40` at 0xae000), `.tdata` moves
-/// on to 0xaf008 but `.tbss` keeps its earlier address 0xae020 -- below
-/// `.tdata`, outside PT_TLS's file image -- so the TLS block is wrong and
-/// the program dies with SIGSEGV (`-static` likewise: `.tdata` 0x2a6008,
-/// `.tbss` 0x2a5020). Found by random script generation (seed 463, a C++
-/// program crashing in `malloc` from `_dl_non_dynamic_init`). The test scans
-/// filler sizes (at `-O0`; 769 bytes breaks here) so it does not
-/// depend on one exact libc layout.
-/// Offender: ld.lld-mode INSERT address assignment of `.tbss` (placed from a
-/// stale `.tdata` address after the RW segment start moves a page;
-/// `crates/bald-layout-assign-addresses/src/insert.rs`).
 #[test]
 fn a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata() {
     if !have("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
@@ -442,24 +369,13 @@ fn a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata() {
     assert!(broken.is_empty(), "programs with these filler sizes run wrong (LLD 23: all print `5 7`): {broken:?}");
 }
 
-/// Severity: wrong-output (category A: wrong value read from a data command).
-/// Reference: GNU ld 2.44 (and 2.42) evaluate data commands in the final
+/// GNU ld 2.44 (and 2.42) evaluate data commands in the final
 /// pass, so a `QUAD(ADDR(.reg))` in a section placed *before* `.reg` sees
 /// `.reg`'s final address even when `.reg` ends up empty and is removed
 /// (its address is where `.` stood, the value `PROVIDE(start_rs0 = .)`
 /// inside it gets): with the two `INSERT` fragments below, `gcc -no-pie`
 /// prints `0 0 1` (`ADDR(.reg) - start_rs0`, `SIZEOF(.reg)`,
 /// `QUAD(ADDR(.reg)) == start_rs0`).
-/// Repro: bald as `ld` prints `-4202752 0 1` (at `-O0`: `-4203008 0 0`):
-/// the forward `ADDR()` of the removed section reads 0 in the first data
-/// command (a top-level
-/// `x = ADDR(.reg)` after it, or a backward reference, or the same layout
-/// written as one full `-T` script, all give the right value). Found by
-/// random script generation (seeds 459, 713, 749, 780: x86-64 and AArch64,
-/// PIE and non-PIE).
-/// Offender: GNU-mode INSERT data-command evaluation
-/// (`crates/bald-layout-assign-addresses/src/insert.rs` `data_writes` input
-/// for removed output sections referenced ahead of their position).
 #[test]
 fn a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section() {
     if !have("gcc") {

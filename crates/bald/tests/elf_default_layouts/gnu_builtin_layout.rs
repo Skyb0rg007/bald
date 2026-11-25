@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-3 audit of bald's GNU-ld personality on ELF with the built-in layout
-//! (no linker script), checked against GNU ld 2.44 on x86-64, AArch64 and
-//! RISC-V. Expected values are GNU ld 2.44's, hard-coded.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -35,7 +31,6 @@ fn mc(t: &TestDir, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// Link with bald's GNU personality; panics on failure.
 fn bald(t: &TestDir, out: &str, args: &[&str], inputs: &[&Path]) -> PathBuf {
     let image = t.path(out);
     let o = Command::new(bald_executable())
@@ -73,18 +68,14 @@ fn section_addr(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("no section {name} in {}", image.display()))
 }
 
-/// Severity: wrong-output.
 /// GNU ld's built-in AArch64 (and ARM) script defines `__end__` with `_end`,
 /// after `.bss` *and* the orphan NOBITS sections GNU places after it
 /// (`_bss_end__ = .; __bss_end__ = .; . = ALIGN(8); ... __end__ = .; _end =
 /// .;`); the RISC-V script does the same with `__BSS_END__` (which also feeds
 /// `__global_pointer$`). With an orphan `.mybss` NOBITS section, GNU ld 2.44
 /// gives `__end__ == _end` (AArch64) and `__BSS_END__ == _end` (RISC-V) in
-/// executables, PIEs and static links. bald binds both markers to the end of
-/// the `.bss` output section (`gnu_bound` in bald-elf-reserved-symbols treats
-/// them like `__bss_end__`), so they stop short of the orphan: `__end__` /
-/// `__BSS_END__` equal `__bss_end__` while `_end` lies 0x20 bytes further.
-/// Heap-start users of `__end__` (newlib-style sbrk) would overlap the orphan.
+/// executables, PIEs and static links. Heap-start users of `__end__`
+/// (newlib-style sbrk) would overlap the orphan.
 #[test]
 fn gnu_end_markers_follow_orphan_nobits_after_bss() {
     if !tools() {
@@ -116,18 +107,13 @@ fn gnu_end_markers_follow_orphan_nobits_after_bss() {
     assert!(bad.is_empty(), "GNU ld 2.44 puts these markers at _end:\n{}", bad.join("\n"));
 }
 
-/// Severity: wrong-output.
 /// GNU ld's built-in RISC-V script sets `__SDATA_BEGIN__` inside the `.sdata`
 /// output statement, which follows `.data`, `.data1` and the writable orphans
 /// GNU places after `.data`; with no small-data input the (removed) `.sdata`
-/// still sits there, so `__SDATA_BEGIN__ == _edata` and
-/// `__global_pointer$ = MIN(__SDATA_BEGIN__ + 0x800, ...)` follows it. GNU ld
-/// 2.44 (exe, `-pie`) with `.data` 0x100 bytes, a writable orphan `mysec`
-/// 0x100 bytes and a large `.bss`: `__SDATA_BEGIN__ = _edata`,
-/// `__global_pointer$ = _edata + 0x800`. bald puts `__SDATA_BEGIN__` at the
-/// end of `.data` (ignoring `mysec`/`.data1`), so it and `__global_pointer$`
-/// are 0x100 lower than GNU's: the gp register the startup code loads and
-/// every gp-relative relaxation differ from GNU ld's.
+/// still sits there, so `__SDATA_BEGIN__ == _edata` and `__global_pointer$ =
+/// MIN(__SDATA_BEGIN__ + 0x800, ...)` follows it. GNU ld 2.44 (exe, `-pie`)
+/// with `.data` 0x100 bytes, a writable orphan `mysec` 0x100 bytes and a large
+/// `.bss`: `__SDATA_BEGIN__ = _edata`, `__global_pointer$ = _edata + 0x800`.
 #[test]
 fn riscv_sdata_begin_follows_writable_orphans_without_small_data() {
     if !tools() {
@@ -152,17 +138,13 @@ fn riscv_sdata_begin_follows_writable_orphans_without_small_data() {
     }
 }
 
-/// Severity: wrong-output.
 /// In a dynamically linked RISC-V executable (PIE or not), a general- or
-/// local-dynamic `tls_index` for a thread-local the executable itself
-/// defines names module 1 — the executable is always the first module — so
-/// GNU ld 2.44 (like LLD) writes the constant 1 into the GOT and emits no
-/// dynamic relocation for it; only imported variables get
-/// `R_RISCV_TLS_DTPMOD64 sym`. bald emits a symbol-less
-/// `R_RISCV_TLS_DTPMOD64` per such GOT entry (static and no-DSO PIE links
-/// already get the constant), so its `.rela.dyn` carries extra TLS
-/// relocations the reference does not have. (x86-64 and AArch64 relax these
-/// sequences, so only RISC-V, which keeps GD/LD, shows it.)
+/// local-dynamic `tls_index` for a thread-local the executable itself defines
+/// names module 1 — the executable is always the first module — so GNU ld 2.44
+/// (like LLD) writes the constant 1 into the GOT and emits no dynamic
+/// relocation for it; only imported variables get `R_RISCV_TLS_DTPMOD64 sym`.
+/// (x86-64 and AArch64 relax these sequences, so only RISC-V, which keeps
+/// GD/LD, shows it.)
 #[test]
 fn riscv_dynamic_executable_writes_own_tls_module_id_statically() {
     if !tools() {
@@ -190,17 +172,15 @@ fn riscv_dynamic_executable_writes_own_tls_module_id_statically() {
     }
 }
 
-/// Severity: wrong-output.
 /// `-Ttext`/`-Tdata`/`-Tbss` (= `--section-start=.text=...` etc.) set the
 /// address of the default script's `.text`/`.data`/`.bss` output statement.
 /// When that statement gets no input it is removed and its address goes with
-/// it, even when (as gas emits them) empty `.data`/`.bss` input sections
-/// exist: GNU ld 2.44 leaves an orphan that would follow it (`orx` "ax" code
-/// with no `.text`, `.mydata` "aw" data with an empty `.data`, `.mybss`
-/// NOBITS with an empty `.bss`) at its ordinary place in the image (x86-64: `orx` at 0x401000,
+/// it, even when (as gas emits them) empty `.data`/`.bss` input sections exist:
+/// GNU ld 2.44 leaves an orphan that would follow it (`orx` "ax" code with no
+/// `.text`, `.mydata` "aw" data with an empty `.data`, `.mybss` NOBITS with an
+/// empty `.bss`) at its ordinary place in the image (x86-64: `orx` at 0x401000,
 /// `.mydata`/`.mybss` right after the preceding data; AArch64 and RISC-V
-/// `-Ttext` likewise). bald hands the requested address to the orphan, moving
-/// it (and what follows) to 0x500000/0x900000/0xa00000.
+/// `-Ttext` likewise).
 #[test]
 fn section_start_of_empty_default_section_does_not_move_orphans() {
     if !tools() {

@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-9 audit findings for AArch64 and ARM32 ELF links, compared with
-//! LLD 23 (ld.lld personality) and GNU ld (GNU personality).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -30,7 +27,6 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -92,20 +88,15 @@ fn memtag_globals(file: &Path) -> Vec<(String, String)> {
     found
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Android's MTE global tagging (`clang -fsanitize=memtag-globals`, as the
-/// NDK enables for `memtag_globals` builds) leaves an SHT_AARCH64_MEMTAG_GLOBALS_STATIC
-/// `.memtag.globals.static` section whose R_AARCH64_NONE relocations name
-/// every global to tag. LLD 23 turns it into an allocated
-/// `.memtag.globals.dynamic` (SHT_AARCH64_MEMTAG_GLOBALS_DYNAMIC) holding the
-/// ULEB128 descriptors bionic reads, points DT_AARCH64_MEMTAG_GLOBALS /
-/// DT_AARCH64_MEMTAG_GLOBALSSZ at it and keeps the tagged globals' GOT
-/// loads (an untagged `adrp+add` address would fault once tagged). bald
-/// copies `.memtag.globals.static` through as a non-alloc section, writes no
-/// descriptors and no DT_AARCH64_MEMTAG_GLOBALS, and relaxes the GOT loads, so
-/// the loader never tags the library's globals: the memory-safety feature the
-/// build asked for is silently dropped.
+/// Android's MTE global tagging (`clang -fsanitize=memtag-globals`, as the NDK
+/// enables for `memtag_globals` builds) leaves an
+/// SHT_AARCH64_MEMTAG_GLOBALS_STATIC `.memtag.globals.static` section whose
+/// R_AARCH64_NONE relocations name every global to tag. LLD 23 turns it into an
+/// allocated `.memtag.globals.dynamic` (SHT_AARCH64_MEMTAG_GLOBALS_DYNAMIC)
+/// holding the ULEB128 descriptors bionic reads, points
+/// DT_AARCH64_MEMTAG_GLOBALS / DT_AARCH64_MEMTAG_GLOBALSSZ at it and keeps the
+/// tagged globals' GOT loads (an untagged `adrp+add` address would fault once
+/// tagged).
 #[test]
 fn lld_aarch64_memtag_globals_get_dynamic_descriptors() {
     if !tools(&["clang", "readelf", "llvm-readelf"]) {

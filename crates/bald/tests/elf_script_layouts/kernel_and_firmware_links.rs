@@ -1,14 +1,10 @@
 #![cfg(target_os = "linux")]
-//! Kernel, bootloader and firmware links (Linux modules/vmlinux/vDSO, EFI
-//! applications, EDK2, x86 real-mode setup) where bald's GNU personality
-//! diverges from GNU ld (round 10).
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::Path;
 use std::process::{Command, Output};
 
-/// Run bald's GNU personality (`ld`) in `t` with `args`.
 fn bald(t: &TestDir, args: &[&str]) -> Output {
     let linker = t.path("ld");
     if !linker.exists() {
@@ -83,20 +79,13 @@ const EDK2_GCC_BASE_LDS: &str = "SECTIONS {\n\
   }\n\
 }\n";
 
-/// Severity: wrong-output. Input: real-script:edk2-BaseTools-Scripts-GccBase.lds.
-/// GNU ld never gives an output section named `.text` SHF_WRITE
-/// (`lang_process` marks it read-only unless `-N`), so EDK2's GccBase.lds,
-/// whose `.text` also collects `*(.got .got.*)`, yields `.text` `AX` in a
-/// code LOAD that is `R E` (GNU ld 2.44, `-pie -q --gc-sections`, no
-/// `-n`, as EDK2's ARM/AArch64 GCC toolchains link). The F686 repair
-/// clears SHF_WRITE from `.text` only for input sections: the linker's own
-/// (here empty) `.got`/`.got.plt` hosted by the `*(.got .got.*)` statement
-/// still OR their write flag in, so bald's `.text` is `WAX` and the code
-/// LOAD `RWE` — W^X lost, with no RWX warning. The same happens with any
-/// script that puts `*(.got)` in `.text`, on x86-64, i386 (`-m elf_i386`,
-/// even non-PIE), RISC-V and AArch64 `-pie`.
-/// Likely crate: bald-layout-assign-sections (the `.text` SHF_WRITE rule runs
-/// before synthetic GOT hosts contribute their flags).
+/// GNU ld never gives an output section named `.text` SHF_WRITE (`lang_process`
+/// marks it read-only unless `-N`), so EDK2's GccBase.lds, whose `.text` also
+/// collects `*(.got .got.*)`, yields `.text` `AX` in a code LOAD that is `R E`
+/// (GNU ld 2.44, `-pie -q --gc-sections`, no `-n`, as EDK2's ARM/AArch64 GCC
+/// toolchains link). The same happens with any script that puts `*(.got)` in
+/// `.text`, on x86-64, i386 (`-m elf_i386`, even non-PIE), RISC-V and AArch64
+/// `-pie`.
 #[test]
 fn text_collecting_linker_got_stays_read_only() {
     if !elf_x86_64_host() {

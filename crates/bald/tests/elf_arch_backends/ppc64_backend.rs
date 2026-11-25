@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of the PowerPC64 back end (ppc64le ELFv2, big-endian
-//! ELFv1 and ELFv2) against GNU ld 2.44 cross linkers and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -17,7 +14,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -73,19 +69,9 @@ fn symbol_lines(image: &Path, table: &str, name: &str) -> Vec<String> {
     lines
 }
 
-/// Severity: wrong-output (`.symtab` `st_other`, low).
-///
-/// A34-PPC64-02. GNU ld 2.44 and LLD 23 write the library definition's
-/// ELFv2 local-entry bits (`STO_PPC64_LOCAL`, 0x60 for an 8-byte global
-/// entry) into the executable's undefined `.symtab` entry, as they do in
-/// `.dynsym` (A34-ARCHDYN-05, fixed for `.dynsym` only). bald's `.symtab`
-/// entry has `st_other` 0 in both personalities, so `readelf -s` shows a
-/// plain `UND f` where both references show `[<localentry>: 8] UND f`.
-/// Repro: a DSO with `f: addis 2,12,.TOC.-f@ha; addi ...; .localentry
-/// f,.-f`, an executable calling `f`; compare `readelf -s` of the
-/// executables. Offending code: the `.symtab` writer for undefined globals
-/// (`bald-layout-assign-records`/`bald-output` symbol records), which
-/// keeps only the visibility bits.
+/// GNU ld 2.44 and LLD 23 write the library definition's ELFv2 local-entry bits
+/// (`STO_PPC64_LOCAL`, 0x60 for an 8-byte global entry) into the executable's
+/// undefined `.symtab` entry, as they do in `.dynsym`.
 #[test]
 fn a34_ppc64_02_undefined_symtab_entries_keep_the_library_local_entry_bits() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -122,24 +108,15 @@ fn a34_ppc64_02_undefined_symtab_entries_keep_the_library_local_entry_bits() {
     }
 }
 
-/// Severity: rejection.
-///
-/// A34-PPC64-03. GNU ld 2.44 (ppc64, ELFv1 and ELFv2, `-shared` and
-/// `-pie`) links position-dependent code that builds an address from
-/// absolute `@ha`/`@l`/`@higher`/`@highest` halves (`R_PPC64_ADDR16_HA`,
-/// `_LO`, `_LO_DS`, `_HIGHER`, `_HIGHEST`): each field becomes a dynamic
-/// relocation of the same type (section-relative for a local symbol,
-/// symbolic for a preemptible one) and the output gets `DT_TEXTREL`; glibc's
-/// ppc64 `elf_machine_rela` applies those types. bald's GNU personality
-/// refuses the link ("R_PPC64_ADDR16_HA against `x` cannot be used in a
-/// position-independent output; recompile with -fPIC"). (LLD 23 refuses
-/// too, so ld.lld mode is right; A34-ARCHDYN-10 covered the executable
-/// case only.) Narrow data words (`.long x`, `.short x`: `R_PPC64_ADDR32`,
-/// `R_PPC64_ADDR16`) hit the same refusal; GNU ld 2.44 gives them
-/// `R_PPC64_ADDR32`/`ADDR16`/`UADDR32` records. Repro: `lis 3,x@ha; addi 3,3,x@l` in `.text`, `x` in
-/// `.data`, `ld -shared`. Offending code:
-/// `bald-reloc-scan-ppc64/src/lib.rs` (`address_form` arm of `scan`: the
-/// `pic && moves()` refusal also applies to GNU mode).
+/// GNU ld 2.44 (ppc64, ELFv1 and ELFv2, `-shared` and `-pie`) links
+/// position-dependent code that builds an address from absolute
+/// `@ha`/`@l`/`@higher`/`@highest` halves (`R_PPC64_ADDR16_HA`, `_LO`,
+/// `_LO_DS`, `_HIGHER`, `_HIGHEST`): each field becomes a dynamic relocation of
+/// the same type (section-relative for a local symbol, symbolic for a
+/// preemptible one) and the output gets `DT_TEXTREL`; glibc's ppc64
+/// `elf_machine_rela` applies those types. Narrow data words (`.long x`,
+/// `.short x`: `R_PPC64_ADDR32`, `R_PPC64_ADDR16`) hit the same refusal; GNU ld
+/// 2.44 gives them `R_PPC64_ADDR32`/`ADDR16`/`UADDR32` records.
 #[test]
 fn a34_ppc64_03_gnu_mode_pic_absolute_halves_become_text_relocations() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -173,25 +150,9 @@ fn a34_ppc64_03_gnu_mode_pic_absolute_halves_become_text_relocations() {
     }
 }
 
-/// Severity: wrong-output (run time: function-pointer equality).
-///
-/// A34-PPC64-04. ELFv1 non-PIE executable with a local IFUNC whose address
-/// is taken both TOC-relatively (`addis 3,2,f@toc@ha; addi 3,3,f@toc@l`,
-/// what clang emits for `return f;`) and in a data word (`.quad f`). bald
-/// (both personalities) points the TOC-relative halves at the `.igot`
-/// descriptor (filled by `R_PPC64_JMP_IREL`) but gives the data word an
-/// `R_PPC64_IRELATIVE` record (the A34-ARCHDYN-08 repair), so at run time
-/// the word holds the resolver's result and `f == ptr` is false (clang
-/// program under qemu-ppc64 + glibc 2.39: `0`; bald's own `-static` link of
-/// the same object prints `1`, its data word being the `.igot` descriptor's
-/// address; a PIE or `-shared` link with a hidden IFUNC shows the same
-/// inequality). GNU ld 2.44 refuses the non-PIE link ("R_PPC64_TOC16_HA for indirect
-/// function `exe_ifn' unsupported"); LLD 23 has no ELFv1. Either refusing,
-/// or giving the data word the same canonical `.igot` address as the
-/// TOC-relative reference, keeps the program correct. Offending code:
-/// `bald-output-dyn-relocs/src/lib.rs` (non-PIE `abs64_sites` IFUNC words
-/// use `r_irelative`) combined with `bald-reloc-scan-ppc64` accepting
-/// TOC-relative references to an IFUNC.
+/// ELFv1 non-PIE executable with a local IFUNC whose address is taken both
+/// TOC-relatively (`addis 3,2,f@toc@ha; addi 3,3,f@toc@l`, what clang emits for
+/// `return f;`) and in a data word (`.quad f`).
 #[test]
 fn a34_ppc64_04_elfv1_ifunc_toc_relative_address_matches_data_pointers() {
     if !have("llvm-mc") || !have("llvm-readelf") {

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of whole-linker crashes (PANICHUNT): panics, debug-build
-//! overflow, internal-invariant errors, compared against GNU ld 2.44 and
-//! LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -47,20 +43,9 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
-/// Severity: crash (debug-build "attempt to subtract with overflow").
-/// Reference: GNU ld 2.44 and LLD 23 both link the object below (exit 0):
+/// GNU ld 2.44 and LLD 23 both link the object below (exit 0):
 /// an `R_RISCV_ALIGN` whose padding starts inside a relaxed-away
 /// `%tprel_add` instruction is not refused by either of them.
-/// Repro: `lui %tprel_hi(x)` (RELAX), eight `c.nop`s, `add ..., %tprel_add(x)`
-/// (RELAX) at 0x14, `.balign 8`; the ALIGN record is patched to offset 0x16
-/// with addend 2, i.e. the second half of the deleted `add`. The planner's
-/// overlap check (`off < deleted`) compares against the total deleted byte
-/// count rather than the end of the last deletion, so it passes.
-/// `SectionDels::remap` is not monotonic inside a deleted range
-/// (remap(0x16) = 0x12 but remap(0x18) = 0x10), so `end - start` underflows.
-/// Offender: `crates/bald-output-apply-riscv64/src/lib.rs` `apply_section`
-/// (R_RISCV_ALIGN arm, `end - start < n`); the weak overlap check is in
-/// `crates/bald-layout-relax/src/lib.rs` `Section::plan`.
 #[test]
 fn a34_panichunt_01_riscv_align_inside_deleted_tprel_add_does_not_panic() {
     if Command::new("llvm-mc").arg("--version").output().is_err() {

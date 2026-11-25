@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-13 audit of AArch64 and ARM range-extension thunks: their code in
-//! execute-only (purecode) output and their `.symtab` names, in both
-//! personalities, against aarch64-linux-gnu-ld 2.44 and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -24,7 +20,6 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -72,17 +67,10 @@ far:
 \tret
 ";
 
-/// Severity: runtime. Input: realistic-asm.
-///
-/// An execute-only AArch64 output may not load data from its code: LLD 23
-/// marks a purecode `.text` execute-only (a PT_LOAD with only `PF_X`) and
-/// builds every range thunk in it as `__AArch64AbsXOLongThunk_<target>`
-/// (`movz`/`movk` x16 and `br x16`, no literal, no `$d`). bald's ld.lld
-/// personality also writes the execute-only PT_LOAD, but for a target beyond
-/// ADRP's ±4 GiB it uses its literal thunk (`ldr x16, <literal>; adr; add;
-/// br` plus an 8-byte offset under `$d`), so the first far call reads its
-/// own execute-only page: a permission fault on cores and kernels that
-/// enforce execute-only mappings. The input is what clang 21+'s
+/// An execute-only AArch64 output may not load data from its code: LLD 23 marks
+/// a purecode `.text` execute-only (a PT_LOAD with only `PF_X`) and builds
+/// every range thunk in it as `__AArch64AbsXOLongThunk_<target>` (`movz`/`movk`
+/// x16 and `br x16`, no literal, no `$d`). The input is what clang 21+'s
 /// `-mexecute-only` writes (here assembled with the same section flags) for
 /// firmware whose second code region sits above 4 GiB.
 #[test]
@@ -148,17 +136,11 @@ int main(void) { g = gram(2) + lram(1); return g; }
 void _start(void) { main(); for (;;) ; }
 ";
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// LLD 23 names an ARMv6-M range thunk built for execute-only code (the
 /// `movs`/`lsls`/`adds` address build, no literal pool) after its kind,
 /// `__Thumbv6MABSXOLongThunk_<target>`, distinct from the literal-pool
-/// `__Thumbv6MABSLongThunk_<target>`. bald's ld.lld personality builds the
-/// same execute-only sequence but names it `__Thumbv6MABSLongThunk_<target>`
-/// (`lld_prefix` maps `ThumbV6mPure` to the literal thunk's name), so
-/// `.symtab`, `nm`, gdb backtraces and map-file consumers see a thunk kind
-/// the image does not contain. Found with clang `-mexecute-only` Cortex-M0
-/// code calling `.ramfunc` routines placed in SRAM 32 MiB from flash.
+/// `__Thumbv6MABSLongThunk_<target>`. Found with clang `-mexecute-only`
+/// Cortex-M0 code calling `.ramfunc` routines placed in SRAM 32 MiB from flash.
 #[test]
 fn lld_armv6m_execute_only_thunks_are_named_xo() {
     if !have("clang") || !have("readelf") {
@@ -214,22 +196,15 @@ __attribute__((noinline)) u near(u x) { return gfar(x) + lfar(x); }
 void _start(void) { sc(93, near(2) & 0xff); }
 ";
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// When a far call's target lacks a BTI landing pad, both references add a
 /// small pad next to it and name it as one: GNU ld 2.44 `__<target>_bti_veneer`
-/// (`___bti_veneer` for a static function), LLD 23 `__AArch64BTIThunk_<target>`;
-/// the range veneer that reaches the pad is named after the call's target
-/// (`___veneer`, `__AArch64AbsLongThunk_`). Neither ever names a thunk by a
-/// hexadecimal address. bald (both personalities) records its `bti c; b lfar`
-/// pad as one more range veneer to `lfar`, so the pad gets a 16-byte
-/// `__lfar_veneer` / `__AArch64ADRPThunk_lfar`, and the real veneer, whose
-/// target (the pad) is not a function, falls back to the address:
-/// `__0x10000000_veneer` / `__AArch64ADRPThunk_0x10000000`. Backtraces and
-/// profiles through such a call show an address-named function, and nothing
-/// identifies the pad. Found with BTI-enabled code whose static functions
-/// sit beyond `bl` range (large arm64 binaries built with
-/// `-mbranch-protection=standard`).
+/// (`___bti_veneer` for a static function), LLD 23
+/// `__AArch64BTIThunk_<target>`; the range veneer that reaches the pad is named
+/// after the call's target (`___veneer`, `__AArch64AbsLongThunk_`). Neither
+/// ever names a thunk by a hexadecimal address. Backtraces and profiles through
+/// such a call show an address-named function, and nothing identifies the pad.
+/// Found with BTI-enabled code whose static functions sit beyond `bl` range
+/// (large arm64 binaries built with `-mbranch-protection=standard`).
 #[test]
 fn aarch64_bti_pad_and_its_veneer_are_named_like_the_references() {
     if !have("aarch64-linux-gnu-gcc") || !have("readelf") {

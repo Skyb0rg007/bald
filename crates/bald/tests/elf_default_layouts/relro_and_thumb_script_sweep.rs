@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-17 sweep of the GNU script/layout repairs (default-script RELRO
-//! bounds, empty default-section bounds, Thumb addresses in script
-//! expressions), with the round-14/16 mutated-default-script fuzzers re-run
-//! against the repaired binary. Expected behaviour is GNU ld's.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -11,7 +6,6 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout, sym_addr};
 
-/// A directory holding bald as `ld`, for `gcc -B` (GNU personality).
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
     if !dir.exists() {
@@ -21,7 +15,6 @@ fn driver_dir(t: &TestDir) -> PathBuf {
     dir
 }
 
-/// Run bald as GNU `ld` (a symlink named `ld`) in the test directory.
 fn gnu_ld(t: &TestDir, args: &[&str]) -> std::process::Output {
     Command::new(driver_dir(t).join("ld"))
         .env("BALD_CACHE", "0")
@@ -102,24 +95,14 @@ SECTIONS
 }
 ";
 
-/// Severity: runtime. Input: real-script:Cortex-M firmware linker script
-/// aliasing unimplemented handlers (`PROVIDE(NMI_Handler =
-/// Default_Handler);`), with a CMSIS-style startup file.
-///
-/// GNU ld evaluates a Thumb function in an expression without bit 0 (the
-/// repaired rule behind `LONG(func)` and NXP's checksum), but an assignment
-/// whose right-hand side is a plain symbol name copies that symbol's type
-/// and ARM branch type (`bfd_copy_link_hash_symbol_type`), so the alias is
-/// a Thumb `STT_FUNC` again: arm-linux-gnueabihf-ld 2.42 writes
-/// `NMI_Handler` = `HardFault_Handler` = `0x0800001b` in `.symtab` and in
-/// the vector table, and `bl SysTick_Handler` stays a direct Thumb `bl`.
-/// Since the round-17 Thumb repair bald's GNU personality gives every such
-/// alias the even address (0x0800001a): the vector-table words lack the
-/// Thumb bit, so the first NMI or fault on a Cortex-M (Thumb-only) core
-/// raises an INVSTATE UsageFault/HardFault lockup, and `bl SysTick_Handler`
-/// is routed through a Thumb-to-ARM interworking veneer that switches the
-/// core to ARM state. (`x = DEFINED(f) ? f : 0` and `--defsym x=f` lose the
-/// bit the same way; GNU keeps it.)
+/// Arm-linux-gnueabihf-ld 2.42 writes `NMI_Handler` = `HardFault_Handler` =
+/// `0x0800001b` in `.symtab` and in the vector table, and `bl SysTick_Handler`
+/// stays a direct Thumb `bl`. The vector-table words lack the Thumb bit, so the
+/// first NMI or fault on a Cortex-M (Thumb-only) core raises an INVSTATE
+/// UsageFault/HardFault lockup, and `bl SysTick_Handler` is routed through a
+/// Thumb-to-ARM interworking veneer that switches the core to ARM state. (`x =
+/// DEFINED(f) ? f : 0` and `--defsym x=f` lose the bit the same way; GNU keeps
+/// it.)
 #[test]
 fn gnu_script_alias_of_a_thumb_function_keeps_the_thumb_bit() {
     if !available("llvm-mc") {
@@ -164,20 +147,8 @@ const ALIGNED_DATA_SCRIPT: &str = "SECTIONS
 }
 ";
 
-/// Severity: rejection. Input: real-script:GNU ld 2.44 `ld --verbose -pie`
-/// (also `-no-pie`, `-shared`, aarch64) with `. = ALIGN(CONSTANT
-/// (MAXPAGESIZE));` (or `ALIGN(0x1000)`, or `.tdata ALIGN(64)`) after
-/// `DATA_SEGMENT_ALIGN`, linking a hello-world program.
-///
 /// GNU ld lays the RELRO region out from the aligned cursor and links (the
-/// program prints `hi`). bald refuses every such link with "the script's
-/// layout does not settle: an expression and the addresses it produces keep
-/// changing each other" (any C program; `-z norelro` and `. = . + 0x2000;`
-/// link). The round-16 fuzzer logs have no such rejection; the round-17
-/// rerun of the same mutations hits it on x86-64, i386, aarch64, riscv64,
-/// arm and s390x, which points at the round-17 PT_GNU_RELRO start repair
-/// (start at the first non-empty RELRO section) feeding back into
-/// `DATA_SEGMENT_RELRO_END`.
+/// program prints `hi`).
 #[test]
 fn gnu_page_aligned_data_segment_after_data_segment_align_links() {
     if !(cfg!(target_arch = "x86_64") && available("gcc")) {
@@ -203,19 +174,14 @@ fn gnu_page_aligned_data_segment_after_data_segment_align_links() {
     assert!(run.status.success() && run.stdout == b"hi\n", "program: {run:?}");
 }
 
-/// Severity: runtime. Input: realistic-asm (a freestanding program with
-/// initialized `.data` and no `.bss`, linked `ld -n` for a compact image).
-///
-/// GNU ld's default script assigns `__bss_start = .;` before the (empty)
-/// `.bss` statement and `_end = .;` after it, so with no BSS input both are
-/// the end of `.data`, rounded for `_end` (x86-64 2.44: `__bss_start`
-/// 0x401081, `_end` 0x401088; i386, aarch64 and riscv64 likewise). Under
-/// `-n`/`--nmagic` bald writes `__bss_start` = `_end` = 0 on all four
-/// targets (without `-n`, and with `-N`, it matches GNU). `_end` is the heap
-/// start of every freestanding `sbrk`/`brk` allocator and the end of the
-/// startup BSS clear `[__bss_start, _end)`: the program's first allocation
-/// lands at address 0 (or `brk(_end)` fails), and a clear loop from 0 to 0
-/// silently does nothing.
+/// GNU ld's default script assigns `__bss_start = .;` before the (empty) `.bss`
+/// statement and `_end = .;` after it, so with no BSS input both are the end of
+/// `.data`, rounded for `_end` (x86-64 2.44: `__bss_start` 0x401081, `_end`
+/// 0x401088; i386, aarch64 and riscv64 likewise). `_end` is the heap start of
+/// every freestanding `sbrk`/`brk` allocator and the end of the startup BSS
+/// clear `[__bss_start, _end)`: the program's first allocation lands at address
+/// 0 (or `brk(_end)` fails), and a clear loop from 0 to 0 silently does
+/// nothing.
 #[test]
 fn gnu_nmagic_image_without_bss_keeps_bss_start_and_end_at_the_data_end() {
     if !(cfg!(target_arch = "x86_64") && available("as") && available("nm")) {

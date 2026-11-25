@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-9 audit: library search and input-file probing (`-l`, `-l:`,
-//! library scripts, sysroot prefixes) where bald differs from GNU ld 2.44 or
-//! the pinned LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -18,7 +14,6 @@ fn have(tools: &[&str]) -> bool {
     true
 }
 
-/// bald run as `name` (a symlink in `dir`), with the cache off.
 fn bald_as(dir: &Path, name: &str) -> Command {
     let link = dir.join(name);
     if !link.exists() {
@@ -51,19 +46,13 @@ fn needed(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// LLD records a shared object found through `-l` (including `-l:file`)
-/// under its file name: without a DT_SONAME, `-l:sub/libbar.so` becomes
-/// `DT_NEEDED libbar.so` (`withLOption` in `SharedFile`). bald's ld.lld
-/// personality keeps GNU ld's spelling, `DT_NEEDED sub/libbar.so`. A NEEDED
-/// entry with a slash is opened relative to the process's working directory
-/// and never searched in DT_RUNPATH, so the program only starts from the
-/// build directory. Seen with a build that links an in-tree helper library
-/// without a SONAME as `-L$builddir -l:plugins/libhelper.so`. The same
-/// identity rule (`searched_library` in bald-input-expansion-group) also
-/// misnames a clang `#pragma comment(lib, "sub/libq.so")` `.deplibs` request
-/// found on the search path, which bald resolves as `-l:sub/libq.so`.
+/// LLD records a shared object found through `-l` (including `-l:file`) under
+/// its file name: without a DT_SONAME, `-l:sub/libbar.so` becomes `DT_NEEDED
+/// libbar.so` (`withLOption` in `SharedFile`). A NEEDED entry with a slash is
+/// opened relative to the process's working directory and never searched in
+/// DT_RUNPATH, so the program only starts from the build directory. Seen with a
+/// build that links an in-tree helper library without a SONAME as `-L$builddir
+/// -l:plugins/libhelper.so`.
 #[test]
 fn lld_exact_library_with_directory_is_needed_by_file_name() {
     if !have(&["gcc", "readelf"]) {

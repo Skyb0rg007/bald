@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, MINORARCH: LoongArch64 (outside relaxation), m68k and SH-4 ELF
-//! links in both personalities. References: GNU ld 2.44 (Ubuntu
-//! `binutils-{loongarch64,m68k,sh4}-linux-gnu` cross builds) and, where it
-//! has the target, LLD 23.1.1 (LoongArch only; LLD has no m68k or SuperH
-//! port). Inputs are assembled with LLVM MC, which has LoongArch and m68k
-//! (not SuperH) assemblers.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -50,7 +43,6 @@ impl Case {
         obj
     }
 
-    /// bald run as `flavor` (`ld` or `ld.lld`).
     fn run(&self, flavor: &str, args: &[&str]) -> Output {
         Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
@@ -98,16 +90,9 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output (low).
-///
-/// Reference: GNU ld 2.44 and LLD 23 give the output `.eh_frame` the largest
-/// alignment of its input sections, which on every ELFCLASS32 target is 4
-/// (i386, m68k, SH-4 and the rest: `sh_addralign` 4 for crt1.o's, GCC's and
-/// LLVM's `.eh_frame`). Repro: an m68k (or i386) object with one CFI
-/// procedure, `ld -shared e.o`: GNU and LLD `.eh_frame` align 4, bald 8 in
-/// both personalities (the address is padded to 8 and the header claims 8).
-/// Offending code: `crates/bald-layout-unwind/src/lib.rs` `attach_eh_frame`
-/// (`let payload_alignment = 8;` whatever the class or the inputs).
+/// GNU ld 2.44 and LLD 23 give the output `.eh_frame` the largest alignment of
+/// its input sections, which on every ELFCLASS32 target is 4 (i386, m68k, SH-4
+/// and the rest: `sh_addralign` 4 for crt1.o's, GCC's and LLVM's `.eh_frame`).
 #[test]
 fn a34_minorarch_01_eh_frame_keeps_word_alignment_on_elfclass32() {
     if !tools() {
@@ -149,21 +134,10 @@ g:	.word 1
 l:	.word 2
 ";
 
-/// Severity: wrong-output (low).
-///
-/// Reference: GNU ld 2.44 and LLD 23 allocate only the tls_index pair for an
+/// GNU ld 2.44 and LLD 23 allocate only the tls_index pair for an
 /// extreme-code-model GD/LD access: the low halves (`GOT_PC_LO12`,
 /// `GOT64_PC_LO20`, `GOT64_PC_HI12`) complete the high part's offset to that
-/// pair. A34-RELOC-03 fixed `GOT_PC_LO12`; the 64-bit halves still ask for an
-/// address slot of the TLS symbol. Repro: `ld -shared x.o` of the sequence
-/// above: GNU `.got` 0x28 (header + two pairs), LLD 0x20 (two pairs), and
-/// relocations DTPMOD64/DTPREL64 g + DTPMOD64; bald adds two dead slots (16
-/// bytes) in both personalities, one an unrelocated link-time address of `g`
-/// and one an `R_LARCH_RELATIVE` to `l`'s `.tdata` address. Offending code:
-/// `crates/bald-reloc-scan-loongarch64/src/lib.rs` `scan` (the
-/// `R_LARCH_GOT64_PC_LO20 | R_LARCH_GOT64_PC_HI12 | ... => out.got_address(s)`
-/// arm, which does not look at the symbol type; the absolute forms
-/// `GOT_LO12`/`GOT64_LO20`/`GOT64_HI12` share it).
+/// pair.
 #[test]
 fn a34_minorarch_02_loongarch_extreme_tls_gd_ld_halves_allocate_no_address_slot() {
     if !tools() {
@@ -225,18 +199,10 @@ fn loongarch_plt_call(case: &Case) -> String {
     )
 }
 
-/// Severity: wrong-output (low).
-///
-/// Reference: GNU ld 2.44's LoongArch backend sets `want_plt_sym`
-/// (bfd/elfnn-loongarch.c `elf_backend_want_plt_sym 1`), so every output with
-/// a `.plt` lists `_PROCEDURE_LINKAGE_TABLE_` (LOCAL OBJECT, value the start
-/// of `.plt`) in `.symtab`, as it lists `_GLOBAL_OFFSET_TABLE_` (which bald
-/// already does after A34-ARCHDYN-02). LLD 23 defines neither. Repro: an
-/// executable calling a library function, `ld main.o libext.so`: GNU
-/// `.symtab` has `_PROCEDURE_LINKAGE_TABLE_` in `.plt`; bald's GNU mode has
-/// none (executables, PIEs and shared libraries alike). Offending code:
-/// `crates/bald-elf-reserved-symbols/src/lib.rs` (the GNU linkage symbols of
-/// the dynamic sections stop at `_GLOBAL_OFFSET_TABLE_`/`_DYNAMIC`).
+/// GNU ld 2.44's LoongArch backend sets `want_plt_sym` (bfd/elfnn-loongarch.c
+/// `elf_backend_want_plt_sym 1`), so every output with a `.plt` lists
+/// `_PROCEDURE_LINKAGE_TABLE_` (LOCAL OBJECT, value the start of `.plt`) in
+/// `.symtab`, as it lists `_GLOBAL_OFFSET_TABLE_`. LLD 23 defines neither.
 #[test]
 fn a34_minorarch_04_gnu_loongarch_lists_the_procedure_linkage_table_symbol() {
     if !tools() {
@@ -253,17 +219,10 @@ fn a34_minorarch_04_gnu_loongarch_lists_the_procedure_linkage_table_symbol() {
     );
 }
 
-/// Severity: wrong-output (low).
-///
-/// Reference: with `--eh-frame-hdr` GNU ld (2.42 and 2.44 on LoongArch, every
+/// With `--eh-frame-hdr` GNU ld (2.42 and 2.44 on LoongArch, every
 /// output kind; on x86-64 2.44 likewise and 2.42 in static links) defines
 /// `__GNU_EH_FRAME_HDR` as a LOCAL symbol at the start of `.eh_frame_hdr`,
 /// whether or not an input names it (ld/emultempl/elf.em). LLD 23 does not.
-/// Repro: `ld --eh-frame-hdr main.o libext.so` (also `-static`, `-pie`,
-/// `-shared`): GNU `.symtab` lists `__GNU_EH_FRAME_HDR` in `.eh_frame_hdr`;
-/// bald's GNU mode only defines it for an input that references it.
-/// Offending code: `crates/bald-elf-reserved-symbols/src/lib.rs`
-/// (`__GNU_EH_FRAME_HDR` is reference-driven).
 #[test]
 fn a34_minorarch_05_gnu_eh_frame_hdr_symbol_is_always_listed() {
     if !tools() {
@@ -388,21 +347,10 @@ const EM_68K: u16 = 4;
 const R_68K_GOT32O: u32 = 10;
 const R_68K_GOT8O: u32 = 12;
 
-/// Severity: wrong-decision (valid link refused).
-///
-/// Reference: GNU ld 2.44 (bfd/elf32-m68k.c `elf_m68k_finalize_got_offsets`)
-/// lays the GOT out by the narrowest field that names each slot: entries a
-/// `GOT8O`/`TLS_*8` relocation names first, then the 16-bit ones, then the
-/// 32-bit ones, so a narrow offset reaches its slot however many wide ones
-/// the link has. bald allocates slots in encounter order, so the narrow
-/// offset overflows. Repro: 40 symbols named by `R_68K_GOT32O` then one by
-/// `R_68K_GOT8O`, `ld -shared`: GNU puts `z`'s slot at GOT+12 and links;
-/// bald fails "relocation R_68K_GOT8O against `z` is out of range: 160". The
-/// same happens with `-fpic` (GOT16O) code beside `-fPIC`/`-mxgot` code once
-/// 8192 wide slots precede (GNU links 8300 GOT32O + one GOT16O; bald fails
-/// at 33200). Offending code: GOT slot allocation order for m68k
-/// (`crates/bald-reloc-scan-m68k/src/lib.rs` `scan` demands slots in
-/// relocation order; nothing sorts them by field width).
+/// GNU ld 2.44 (bfd/elf32-m68k.c `elf_m68k_finalize_got_offsets`) lays the GOT
+/// out by the narrowest field that names each slot: entries a `GOT8O`/`TLS_*8`
+/// relocation names first, then the 16-bit ones, then the 32-bit ones, so a
+/// narrow offset reaches its slot however many wide ones the link has.
 #[test]
 fn a34_minorarch_06_m68k_narrow_got_offsets_get_the_first_slots() {
     let case = Case::new();
@@ -449,25 +397,10 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output (low; one loader relocation per access).
-///
-/// Reference: in an executable the module ID of the executable's own TLS
-/// block is 1, which LLD 23 always writes as a constant (no
-/// `R_*_TLS_DTPMOD*`), as does GNU ld 2.44 on LoongArch for every executable
-/// (bfd/elfnn-loongarch.c) and on SH-4 for position-dependent ones
-/// (`bfd_link_pic` gates the record there). bald writes a symbol-less
-/// DTPMOD record for every own-module tls_index (GD of a local or
-/// non-preemptible variable, and the LD module pair) of a dynamically linked
-/// executable, except on RISC-V and ARM. Repro: LoongArch `pcalau12i
-/// %gd_pc_hi20(g)`/`%ld_pc_hi20(l)` on the executable's own `g` and `l`
-/// plus one on a library's `e`, `ld --no-relax -dynamic-linker /lib/ld.so
-/// x.o libe.so` (PIE or not): GNU and LLD write only `DTPMOD64 e` and
-/// `DTPREL64 e`; bald adds two `R_LARCH_TLS_DTPMOD64` with symbol 0, in both
-/// personalities (gcc `-fPIC` code without relaxation shows the same, and so
-/// does SH-4 `-no-pie` against GNU). Offending code:
-/// `crates/bald-output-dyn-records/src/tls.rs` `write` (`GotEntry::TlsIndex`
-/// without a dynamic symbol and `GotEntry::TlsLdIndex`: `dynamic.loader &&
-/// (layout.shared || !(riscv || arm))`).
+/// In an executable the module ID of the executable's own TLS block is 1, which
+/// LLD 23 always writes as a constant (no `R_*_TLS_DTPMOD*`), as does GNU ld
+/// 2.44 on LoongArch for every executable (bfd/elfnn-loongarch.c) and on SH-4
+/// for position-dependent ones (`bfd_link_pic` gates the record there).
 #[test]
 fn a34_minorarch_07_executable_own_tls_module_id_is_a_constant() {
     if !tools() {
@@ -527,22 +460,12 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output (an unguarded call of a missing weak function
-/// hangs instead of faulting).
-///
-/// Reference: GNU ld 2.44 (bfd/elfnn-loongarch.c `loongarch_elf_relocate_section`,
-/// "A call to an undefined weak symbol is converted to 0") rewrites a call or
-/// tail call (`R_LARCH_B26`, `R_LARCH_CALL36`) to an undefined weak symbol
-/// that has no PLT entry into a jump to address 0: `bl w` → `jirl $ra,
-/// $zero, 0`, `b w` → `jirl $zero, $zero, 0`, and `call36`/`tail36` keep
-/// `pcaddu18i` but their `jirl` gets `$zero` as base. bald's GNU mode writes
-/// branch-to-self instead (`bl 0`, `b 0`, `jirl $ra, $ra, 0`), so a call the
-/// program forgot to guard with `if (w)` spins forever where GNU's output
-/// faults at address 0. Repro: `bl w; b w; call36 w; tail36 $t0, w` with
-/// `.weak w`, `ld --no-relax -o x x.o` (static or dynamic, non-PIE).
-/// Offending code: `crates/bald-output-apply-loongarch64/src/lib.rs`
-/// `apply_section` (the branch arm: "GNU leaves an unresolved weak branch at
-/// its site", `d = 0`).
+/// GNU ld 2.44 (bfd/elfnn-loongarch.c `loongarch_elf_relocate_section`, "A call
+/// to an undefined weak symbol is converted to 0") rewrites a call or tail call
+/// (`R_LARCH_B26`, `R_LARCH_CALL36`) to an undefined weak symbol that has no
+/// PLT entry into a jump to address 0: `bl w` → `jirl $ra, $zero, 0`, `b w` →
+/// `jirl $zero, $zero, 0`, and `call36`/`tail36` keep `pcaddu18i` but their
+/// `jirl` gets `$zero` as base.
 #[test]
 fn a34_minorarch_08_gnu_loongarch_call_of_undefined_weak_jumps_to_zero() {
     if !tools() {

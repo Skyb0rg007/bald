@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 audit of bald's less common ELF targets (riscv32, LoongArch,
-//! 32-bit PowerPC, SPARC V9, m68k and the big-endian AArch64/ARM/PowerPC
-//! forms): freestanding programs from GCC and Clang run under qemu-user and
-//! compared with LLD 23 and GNU ld.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -36,7 +31,6 @@ fn qemu(candidates: &[&'static str]) -> Option<&'static str> {
     candidates.iter().copied().find(|q| available(q))
 }
 
-/// bald invoked through a symlink called `personality`.
 fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
     let link = dir.join(personality);
     if !link.exists() {
@@ -91,26 +85,10 @@ fn ppc32_object(dir: &Path, gcc: (&str, &[&str]), flags: &[&str]) -> PathBuf {
     obj
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// GCC's inline-PLT calls (`-fno-plt`, `-mlongcall`) to `__tls_get_addr`
-/// put an `R_PPC_TLSGD` marker on every instruction of the
-/// `addis r11,r30,x@plt@ha; lwz r11,x@plt@l(r11); mtctr r11; bctrl`
-/// sequence, next to the `R_PPC_PLT16_*` fields, besides the
-/// `addi r3,r31,x@got@tlsgd` argument. GNU ld (2.42 here) relaxes the whole
-/// sequence to local-exec in an executable and the program reads 42, as it
-/// does when bald's GNU personality links it. LLD 23 does not support the
-/// inline-PLT relocations and refuses the input ("unknown relocation").
-///
-/// bald's ld.lld personality accepts it and applies its `bl
-/// __tls_get_addr` local-exec rewrite to each marked instruction: the
-/// `addi` becomes `addis r3,r2,hi`, the `lwz` `addi r3,r3,lo` and the
-/// `mtctr` and `bctrl` each another `addi r3,r3,lo` (the `addis` keeps an
-/// `addi` patched by the PLT16_HA field). The thread-pointer offset is added
-/// three times, so the static executable reads the wrong word (0 here).
-/// It should either relax the sequence correctly or refuse it, as LLD does.
-/// Likely in crates/bald-output-apply-ppc32 (the `local_tls` rewrite) and
-/// the ppc32 TLS scan.
+/// GNU ld (2.42 here) relaxes the whole sequence to local-exec in an executable
+/// and the program reads 42, as it does when bald's GNU personality links it.
+/// LLD 23 does not support the inline-PLT relocations and refuses the input
+/// ("unknown relocation").
 #[test]
 fn ppc32_lld_inline_plt_tls_gd_sequence_is_not_relaxed_into_wrong_code() {
     let Some(gcc) = ppc32_gcc() else {

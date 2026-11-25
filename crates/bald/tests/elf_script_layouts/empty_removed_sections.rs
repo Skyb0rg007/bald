@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-41 audit: empty and removed output sections in linker scripts
-//! (GNU personality against GNU ld 2.44), found by a generator over
-//! insertion points, section bodies, attributes, output kinds and arches.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,7 +63,6 @@ fn link_and_run(dir: &Path, target: &Target, ld_dir: &Path, args: &[&str], image
     Ok(format!("rc={:?} {}", run.status.code(), String::from_utf8_lossy(&run.stdout)))
 }
 
-/// Runs `check` for every available target with (reference, bald) results.
 fn each_target(
     files: &[(&str, &str)],
     args: &[&str],
@@ -96,30 +91,12 @@ fn each_target(
     }
 }
 
-/// Severity: rejection. Input: real-script (a project `INSERT AFTER
-/// .init_array` fragment for an optional, cache-line aligned hook table)
-/// with compiler-generated C; found by the round-41 empty-section generator.
-/// Rule: GNU ld 2.44 links
-/// `SECTIONS { .hooks : { . = ALIGN(64); __hooks_start = .; KEEP(*(.hooks)) __hooks_end = .; } } INSERT AFTER .init_array;`
-/// into a PIE when no object contributes a `.hooks` entry (the feature is
-/// configured out): the section stays as an empty RELRO section and the
-/// program prints `hooks=0` (x86-64, AArch64, RISC-V 64; also `-z now`,
-/// `-static`, `-static-pie`, and `INSERT BEFORE .got` / `BEFORE .dynamic`
-/// / `AFTER .data.rel.ro`). bald refuses every one of them with "INSERT
-/// addresses and program headers do not settle" (AArch64/RISC-V `AFTER
-/// .data.rel.ro`: "the script's symbols do not settle"). With one `.hooks`
-/// entry, with `-no-pie` or `-z norelro`, and with the fragment outside
-/// RELRO (`AFTER .data`) bald links. Distinct from the open
-/// audit38_script::gnu_relro_insert_with_an_align_after_its_inputs_settles
-/// (there the `ALIGN` follows the inputs and the table is non-empty; a
-/// leading `ALIGN` with data links) and from
-/// audit40_gnures::gnu_static_empty_insert_section_with_an_align_after_rodata_settles
-/// (outside RELRO, trailing `ALIGN`).
-/// Consequence: any program whose optional table is empty cannot be linked.
-/// Likely crate: backwards RELRO packing of an empty INSERT description
-/// whose only size comes from its leading `ALIGN`
-/// (`crates/bald-layout-assign-addresses/src/insert.rs`,
-/// `crates/bald-layout-insert-contract/src/lib.rs` `packing_alignment`).
+/// GNU ld 2.44 links `SECTIONS { .hooks : { . = ALIGN(64); __hooks_start = .;
+/// KEEP(*(.hooks)) __hooks_end = .; } } INSERT AFTER .init_array;` into a PIE
+/// when no object contributes a `.hooks` entry (the feature is configured out):
+/// the section stays as an empty RELRO section and the program prints `hooks=0`
+/// (x86-64, AArch64, RISC-V 64; also `-z now`, `-static`, `-static-pie`, and
+/// `INSERT BEFORE .got` / `BEFORE .dynamic` / `AFTER .data.rel.ro`).
 #[test]
 fn gnu_empty_relro_insert_section_with_a_leading_align_links() {
     let main = "#include <stdio.h>\ntypedef void (*hook)(void);\nextern hook __hooks_start[], __hooks_end[];\n\
@@ -139,26 +116,15 @@ fn gnu_empty_relro_insert_section_with_a_leading_align_links() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: runtime. Input: real-script (an `INSERT AFTER .data` fragment
-/// that sorts a `__start_`/`__stop_` hook set by priority,
-/// `hooks : { KEEP(*(SORT(hooks.*))) }`) with compiler-generated C whose
-/// default-priority entries use the plain `hooks` section name.
-/// Rule: GNU ld 2.44 places an orphan input section into the script's
-/// output section of the same name (`ldlang` finds the existing output
-/// statement before any orphan placement), so the plain `hooks` entry joins
-/// the sorted `hooks` output section after `hooks.1` and `hooks.2`, the
+/// GNU ld 2.44 places an orphan input section into the script's output section
+/// of the same name (`ldlang` finds the existing output statement before any
+/// orphan placement), so the plain `hooks` entry joins the sorted `hooks`
+/// output section after `hooks.1` and `hooks.2`, the
 /// `__start_hooks`..`__stop_hooks` bounds cover all three, and the program
-/// prints `h1 h2 h0` (x86-64, AArch64, RISC-V 64; `-pie` and `-static`).
-/// With the same section in a full `-T` script bald merges it too; LLD 23
-/// also merges it. Under `INSERT` bald's GNU personality creates a second
-/// output section also named `hooks` for the orphan and binds the
-/// `__start_`/`__stop_` bounds to that one: the program prints only `h0`.
-/// (The ld.lld personality merges the non-empty case; when the script's own
-/// patterns match nothing it also puts the orphan elsewhere.)
-/// Consequence: hooks registered under explicit priorities silently never
-/// run; the image has two sections named `hooks`.
-/// Likely crate: GNU orphan placement against `INSERT`ed output
-/// descriptions (`crates/bald-layout-script-orphans`).
+/// prints `h1 h2 h0` (x86-64, AArch64, RISC-V 64; `-pie` and `-static`). With
+/// the same section in a full `-T` script bald merges it too; LLD 23 also
+/// merges it. (The ld.lld personality merges the non-empty case; when the
+/// script's own patterns match nothing it also puts the orphan elsewhere.)
 #[test]
 fn gnu_orphan_joins_the_insert_section_of_its_own_name() {
     let source = "#include <stdio.h>\ntypedef void (*hook)(void);\n\
@@ -183,26 +149,13 @@ fn gnu_orphan_joins_the_insert_section_of_its_own_name() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: rejection. Input: compiler-generated (a zero-length
-/// `__thread` marker array in its own section, collected by an
-/// `INSERT AFTER .data` script, the TLS form of the zero-length marker
-/// arrays projects use for tables).
-/// Rule: GNU ld 2.44 removes an output section that ends up empty (no
-/// bytes, no `KEEP`, no assignment) before mapping sections to segments,
-/// whatever its input flags: with
-/// `SECTIONS { .tls_hooks : { *(.tls_hooks) } } INSERT AFTER .data;` and
-/// only `__thread char tls_hooks_start[0]` in `.tls_hooks` (flags `WAT`),
-/// it links on x86-64, AArch64 and RISC-V 64 (`-pie`, `-no-pie`,
-/// `-static`) and the program prints `3 1`; the same holds with the
-/// section in a full `-T` copy of the built-in script. bald keeps the empty
-/// TLS section for its TLS adjacency check and refuses the link: "TLS
-/// sections are not adjacent: non-TLS section .init_array lies between
-/// them" (`.preinit_array` on RISC-V). With `KEEP` both linkers refuse;
-/// with `--gc-sections` removing a non-empty TLS input bald links. Distinct
-/// from the open audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable
-/// (segment flags, `INSERT` only; this fails for full scripts too).
-/// Likely crate: the PT_TLS contiguity check over output sections that
-/// GNU would remove (`crates/bald-layout-segments`).
+/// GNU ld 2.44 removes an output section that ends up empty (no bytes, no
+/// `KEEP`, no assignment) before mapping sections to segments, whatever its
+/// input flags: with `SECTIONS { .tls_hooks : { *(.tls_hooks) } } INSERT AFTER
+/// .data;` and only `__thread char tls_hooks_start[0]` in `.tls_hooks` (flags
+/// `WAT`), it links on x86-64, AArch64 and RISC-V 64 (`-pie`, `-no-pie`,
+/// `-static`) and the program prints `3 1`; the same holds with the section in
+/// a full `-T` copy of the built-in script.
 #[test]
 fn gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check() {
     let source = "#include <stdio.h>\n\

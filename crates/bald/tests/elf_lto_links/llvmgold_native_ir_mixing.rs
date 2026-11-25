@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-33 audit of the GNU personality mixing native and LLVM IR
-//! (LLVMgold, and GCC's liblto_plugin for comparison) definitions of COMDAT,
-//! weak, alias and versioned symbols, found by a native+IR C++ fuzzer run
-//! against GNU ld 2.44.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -86,31 +81,15 @@ impl Case {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang++ `-flto=thin`
-/// shared library whose IR main module comes first, then a native and an IR
-/// translation unit that both use one `inline thread_local` variable with a
-/// dynamic initializer; native+IR mixing fuzzer seed 212, `-shared
-/// -Bsymbolic`).
-///
-/// clang emits the TLS init function `_ZTH<var>` as a weak alias of each
-/// TU's `__tls_init` (which initializes all of that TU's thread_locals).
-/// LLVMgold gets the same resolutions from both linkers: the native `a.o`
-/// copy prevails and `b.o`'s IR copy does not (`-r=b.o,_ZTH9shared_tl,`),
-/// but ThinLTO still emits `b.o`'s alias, weak, in its backend object. GNU ld
-/// 2.44 keeps the definition it already has from `a.o` when the plugin adds
-/// that object (a weak definition never replaces an existing one), so
-/// `use_a()` initializes `shared_tl` and `a_tl` (`init shared_tl`, `init
-/// a_tl`). bald's GNU personality places the generated objects at the first
-/// claimed file (`l.o`, before `a.o`) and lets their weak `_ZTH9shared_tl`
-/// win there, so `a.o`'s wrapper runs `b.o`'s `__tls_init` instead and the
-/// program prints `init shared_tl`, `init b_tl` (a non-prevailing body runs,
-/// and `a_tl` is initialized later than with GNU ld). With `a.o` before
+/// clang emits the TLS init function `_ZTH<var>` as a weak alias of each TU's
+/// `__tls_init` (which initializes all of that TU's thread_locals). LLVMgold
+/// gets the same resolutions from both linkers: the native `a.o` copy prevails
+/// and `b.o`'s IR copy does not (`-r=b.o,_ZTH9shared_tl,`), but ThinLTO still
+/// emits `b.o`'s alias, weak, in its backend object. GNU ld 2.44 keeps the
+/// definition it already has from `a.o` when the plugin adds that object (a
+/// weak definition never replaces an existing one), so `use_a()` initializes
+/// `shared_tl` and `a_tl` (`init shared_tl`, `init a_tl`). With `a.o` before
 /// every IR file, with full LTO, or in an executable both linkers agree.
-/// Likely: crates/bald-link-lto/src/lib.rs (`generated_at` /
-/// `plugin_insertion`) with crates/bald-link-lto-generated/src/lib.rs
-/// (`integrate_generated`): generated weak definitions of names the plugin
-/// was told are preempted take part in positional resolution ahead of the
-/// earlier native definition.
 #[test]
 fn gnu_thin_lto_generated_weak_tls_init_alias_does_not_replace_the_prevailing_native_one() {
     let Some(case) = Case::new() else {
@@ -195,26 +174,12 @@ impl Case {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (a `gcc -flto` shared
-/// library that versions `foo` with GCC's `__attribute__((symver))`, the
-/// LTO-safe replacement for `.symver` asm, and has a weak fallback `foo` in
-/// another translation unit; native+IR mixing fuzzer, `.symver` matrix).
-///
 /// GNU ld reads a plugin symbol named `foo@@V2` as the default version of
-/// `foo`, so it is the same symbol as another IR file's weak `foo`: GNU ld
-/// 2.44 answers `PREVAILING_DEF_IRONLY foo@@V2` for `impl.o` and
-/// `PREEMPTED_IR foo` for `fallback.o`, GCC drops the fallback, the library
-/// exports only `foo@@V2` and `call_foo()` returns 2. bald's GNU personality
-/// keeps `foo` and `foo@@V2` apart in the plugin resolution
-/// (`PREVAILING_DEF_IRONLY_EXP foo` for the weak fallback too), so GCC emits
-/// both and bald then refuses its own LTO object: `duplicate symbol:
-/// foo@@V2 defined in both ...ltrans0.ltrans.o and ...ltrans0.ltrans.o`
-/// (with `foo` also listed in an earlier version node it instead exports
-/// two default versions, `foo@@V1` and `foo@@V2`, and the library's own
-/// call binds the fallback). With either file native, or with clang's
+/// `foo`, so it is the same symbol as another IR file's weak `foo`: GNU ld 2.44
+/// answers `PREVAILING_DEF_IRONLY foo@@V2` for `impl.o` and `PREEMPTED_IR foo`
+/// for `fallback.o`, GCC drops the fallback, the library exports only `foo@@V2`
+/// and `call_foo()` returns 2. With either file native, or with clang's
 /// LLVMgold and `.symver` asm, both linkers agree.
-/// Likely: crates/bald-lto-resolution/src/lib.rs (winners are keyed by the
-/// raw plugin name; a `name@@VER` IR definition must also claim `name`).
 #[test]
 fn gnu_gcc_lto_default_version_definition_preempts_a_weak_ir_definition_of_the_plain_name() {
     let Some(case) = Case::new() else {

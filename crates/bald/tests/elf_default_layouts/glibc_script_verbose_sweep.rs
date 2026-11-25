@@ -1,9 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-12 sweep of the round-11 repairs (GNU script relocation/note/
-//! reserved-symbol ownership, `--verbose` script contents, ...) across
-//! neighbouring output kinds, script shapes and personalities. Expected
-//! behaviour is GNU ld 2.44's.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -21,7 +16,6 @@ fn tools() -> bool {
     ok
 }
 
-/// A directory holding bald as `ld`, for `gcc -B`.
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
     if !dir.exists() {
@@ -90,25 +84,15 @@ fn glibc_237_shlib_lds(verbose: &str) -> String {
     script
 }
 
-/// Severity: rejection. Input: real-project:glibc 2.37 (`Makerules`
-/// `shlib.lds` recipe, used for libc.so, libm.so and every other glibc
-/// shared object up to and including 2.37: Debian 12 ships 2.36, Ubuntu
-/// 22.04 2.35), compiler-generated objects.
-///
 /// glibc builds its shared objects with a script made from the linker's own
 /// `-shared --verbose` output; one sed edit appends
 /// `PROVIDE(__start___libc_freeres_ptrs = .); *(__libc_freeres_ptrs)
 /// PROVIDE(__stop___libc_freeres_ptrs = .);` to the line containing
-/// `*(.dynbss)`. GNU ld prints `.bss` over several lines with `*(.dynbss)` on
-/// a line of its own inside the braces, so the appended input description
-/// lands inside `.bss` and GNU ld 2.44 links the result. The round-11 repair
-/// (7c85ae491) added `*(.dynbss)` to bald's printed default script but on the
-/// one-line `.bss : { *(.dynbss) *(.bss ...) *(COMMON) }` statement, so the
-/// edit now puts `*(__libc_freeres_ptrs)` after `.bss`'s closing brace, at
-/// `SECTIONS` level, and every glibc <= 2.37 shared-object link fails:
-/// "failed to parse linker script shlib.lds: expected a name ... near
-/// `(__libc_freeres_ptrs)`" (GNU ld itself rejects bald's edited script the
-/// same way). Before the repair the edit matched nothing.
+/// `*(.dynbss)`. GNU ld prints `.bss` over several lines with `*(.dynbss)` on a
+/// line of its own inside the braces, so the appended input description lands
+/// inside `.bss` and GNU ld 2.44 links the result. "failed to parse linker
+/// script shlib.lds: expected a name ... near `(__libc_freeres_ptrs)`" (GNU ld
+/// itself rejects bald's edited script the same way).
 #[test]
 fn glibc_237_shlib_lds_from_verbose_parses() {
     if !tools() {
@@ -151,21 +135,11 @@ fn glibc_237_shlib_lds_from_verbose_parses() {
     assert!(symbols.contains("__start___libc_freeres_ptrs"), "{symbols}");
 }
 
-/// Severity: wrong-output. Input: realistic hand-written script (a
-/// firmware/kernel-style `.notes` statement that collects the build ID
-/// first: `.notes : { KEEP(*(.note.gnu.build-id)) KEEP(*(.note.*)) }`),
-/// compiler-generated objects, `--build-id`.
-///
 /// GNU ld types an output section from the first input section the script
 /// assigns to it, and linker-created inputs count: here that is the
-/// `--build-id` note (SHT_NOTE), so `.notes` is SHT_NOTE, GNU ld 2.44 writes
-/// a PT_NOTE for it, and `readelf -n`/`file`/debuginfod see the build ID.
-/// The round-11 repair (7c85ae491, "script note type uses the first input")
-/// looks only at object inputs: the first one is gcc's empty PROGBITS
-/// `.note.GNU-stack` (matched by `*(.note.*)`), so bald types `.notes`
-/// SHT_PROGBITS and writes no PT_NOTE; the build ID is in the file but no
-/// note consumer can find it (`readelf -n` prints nothing). With a script
-/// that puts the build ID in an output section of its own both linkers
+/// `--build-id` note (SHT_NOTE), so `.notes` is SHT_NOTE, GNU ld 2.44 writes a
+/// PT_NOTE for it, and `readelf -n`/`file`/debuginfod see the build ID. With a
+/// script that puts the build ID in an output section of its own both linkers
 /// agree.
 #[test]
 fn script_note_output_led_by_build_id_stays_a_note() {
@@ -252,25 +226,15 @@ fn symbol(image: &Path, name: &str) -> u64 {
     u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
 }
 
-/// Severity: runtime. Input: compiler-generated (a freestanding program or
-/// kernel with constant data and zero-initialised globals but no initialised
-/// writable data, linked script-less as `ld -Ttext=0x100000 kernel.o` or
-/// plain `ld -static`, whose entry code clears `[__bss_start, _end)`).
-///
 /// GNU ld evaluates `_edata = .; __bss_start = .;` at the data cursor, which
 /// with no data inputs is where `.bss` itself starts (x86-64 2.44:
 /// `__bss_start` = `_edata` = `buf` = 0x403000; riscv64 2.44: `__bss_start` =
-/// the `.sbss` start, `counter`). The round-11 repair for empty data
-/// descriptions (eb0b96319, `virtual_empty_data` in
-/// bald-layout-assign-symbols `prep.rs`) now derives both bounds from a
-/// virtual cursor, `empty_data_cursor.bounds(..)`, in every script-less GNU
-/// link without writable initialised data, even with no `-Tdata`, and that
-/// cursor does not match where the layout really put `.bss`: x86-64
-/// `__bss_start` = 0x403040 and `_edata` = 0x40303c while `.bss`/`buf` start
-/// at 0x403000 (the same with `-Ttext=0x100000`: 0x102040 vs 0x102000);
-/// riscv64 `__bss_start` is the `.bss` start, past `.sbss`'s `counter`.
-/// Start-up code that zeroes `[__bss_start, _end)` leaves `buf` (RISC-V: all
-/// small zero-initialised globals) holding whatever RAM contained.
+/// the `.sbss` start, `counter`). X86-64 `__bss_start` = 0x403040 and `_edata`
+/// = 0x40303c while `.bss`/`buf` start at 0x403000 (the same with
+/// `-Ttext=0x100000`: 0x102040 vs 0x102000); riscv64 `__bss_start` is the
+/// `.bss` start, past `.sbss`'s `counter`. Start-up code that zeroes
+/// `[__bss_start, _end)` leaves `buf` (RISC-V: all small zero-initialised
+/// globals) holding whatever RAM contained.
 #[test]
 fn script_less_link_without_data_keeps_bss_start_at_bss() {
     if !tools() {

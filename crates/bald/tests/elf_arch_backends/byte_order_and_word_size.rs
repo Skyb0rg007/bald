@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-12 audit findings from the byte-order and word-size sweep of bald's
-//! ELF writers (big-endian and 32-bit targets), compared with GNU ld and
-//! LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -83,7 +79,6 @@ fn llvm_mc(t: &TestDir, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// Link with bald run as GNU `ld` (a symlink named `ld`).
 fn gnu_link(t: &TestDir, script: &str, objects: &[&Path], out: &str) -> PathBuf {
     let linker = t.path("ld");
     if !linker.exists() {
@@ -105,24 +100,17 @@ fn gnu_link(t: &TestDir, script: &str, objects: &[&Path], out: &str) -> PathBuf 
     image
 }
 
-/// Severity: runtime. Input: real-script:NXP LPCXpresso/MCUXpresso managed
-/// linker script (LPC11xx/13xx/17xx `__valid_user_code_checksum`).
-///
-/// In GNU ld a Thumb function symbol's value in a linker-script expression
-/// is its address without the Thumb bit: BFD's ARM backend clears bit 0 of
+/// In GNU ld a Thumb function symbol's value in a linker-script expression is
+/// its address without the Thumb bit: BFD's ARM backend clears bit 0 of
 /// `STT_FUNC` symbols when it reads them and records the instruction set
-/// separately (`ST_BRANCH_TO_THUMB`). NXP's generated scripts rely on this:
-/// the LPC boot ROM accepts an image only if the first eight vector-table
-/// words sum to zero, and the script computes word 7 as
-/// `0 - (_vStackTop + (ResetISR + 1) + (NMI_Handler + 1) + ...)`, adding the
-/// Thumb bit back by hand to match the `.word ResetISR` entries the
-/// assembler/linker set it on. arm-linux-gnueabihf-ld 2.42 writes
-/// 0xefffdf91 here and the vector table sums to 0. bald's GNU personality
-/// evaluates `ResetISR` with bit 0 still set, so each `(handler + 1)` is one
-/// too large, the checksum is 0xefffdf8e and the table sums to 3: the boot
-/// ROM treats the flash as having no valid user code and stays in the ISP
-/// bootloader. (The same rule makes `LONG(thumb_func)` and
-/// `end - thumb_func` size words one off.)
+/// separately (`ST_BRANCH_TO_THUMB`). NXP's generated scripts rely on this: the
+/// LPC boot ROM accepts an image only if the first eight vector-table words sum
+/// to zero, and the script computes word 7 as `0 - (_vStackTop + (ResetISR + 1)
+/// + (NMI_Handler + 1) + ...)`, adding the Thumb bit back by hand to match the
+/// `.word ResetISR` entries the assembler/linker set it on.
+/// arm-linux-gnueabihf-ld 2.42 writes 0xefffdf91 here and the vector table sums
+/// to 0. (The same rule makes `LONG(thumb_func)` and `end - thumb_func` size
+/// words one off.)
 #[test]
 fn gnu_script_expressions_use_thumb_function_addresses_without_the_thumb_bit() {
     if !available("llvm-mc") {

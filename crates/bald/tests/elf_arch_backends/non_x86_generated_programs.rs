@@ -1,15 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 differential testing with generated multi-file C/C++ programs on
-//! the non-x86 targets (ARM/Thumb with `-mlong-calls`, ppc64le
-//! power8/9/10 with every code model, s390x, RISC-V with and without
-//! compression/relaxation, AArch64 tiny/small/large and branch protection,
-//! i386): shared libraries with version scripts and `-Bsymbolic`,
-//! interposition, copy relocations, all TLS models, IFUNCs, dlopen plugins,
-//! C++ exceptions and RTTI across DSOs, `ld -r` partial links, padding that
-//! forces range-extension thunks, RELR, gc-sections and LTO, under the GNU
-//! and ld.lld personalities. Each test is a reduction of a generated
-//! program whose link diverged from GNU ld or LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -35,7 +24,6 @@ fn ok(command: &mut Command, what: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -59,24 +47,17 @@ fn compile(compiler: &str, flags: &[&str], source: &Path, object: &Path) {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (reduced from a generated
-/// program whose executable modules were first combined with `ld -r`, as
-/// kernel `vmlinux.o`/partial-link builds do, giving one 35 MiB `.text`).
-///
-/// A ppc64le object whose single `.text` input section is larger than the
-/// ±32 MiB `bl` range (`before` at its start calls `after` at its end, with
-/// a big function between them: one large generated translation unit, or
-/// the `.text` of an `ld -r` partial link of objects built without
-/// `-ffunction-sections`) links with LLD 23 (a long-branch stub placed
-/// before the input section) and with GNU ld (a stub group). bald refuses
-/// it in both personalities: "ppc64 branch at … is out of range and no
-/// thunk boundary is reachable — an input section exceeds the
-/// 33554432-byte branch range". F1717 let the veneer planner fall back to a
-/// thunk position before the call, but only for ARM (`layout.arm.and_then`
-/// in `bald-layout-veneer`); ppc64 still only looks forward of the call, so
-/// any such program or partial-link result cannot be linked. AArch64 has
-/// the same gap (a 135 MB `.text` with the same shape is refused "aarch64
-/// branch … no thunk boundary is reachable" while LLD 23 links it).
+/// A ppc64le object whose single `.text` input section is larger than the ±32
+/// MiB `bl` range (`before` at its start calls `after` at its end, with a big
+/// function between them: one large generated translation unit, or the `.text`
+/// of an `ld -r` partial link of objects built without `-ffunction-sections`)
+/// links with LLD 23 (a long-branch stub placed before the input section) and
+/// with GNU ld (a stub group). F1717 let the veneer planner fall back to a
+/// thunk position before the call, but only for ARM; ppc64 still only looks
+/// forward of the call, so any such program or partial-link result cannot be
+/// linked. AArch64 has the same gap (a 135 MB `.text` with the same shape is
+/// refused "aarch64 branch … no thunk boundary is reachable" while LLD 23 links
+/// it).
 #[test]
 fn ppc64_call_across_input_section_larger_than_branch_range_links() {
     let gcc = "powerpc64le-linux-gnu-gcc";

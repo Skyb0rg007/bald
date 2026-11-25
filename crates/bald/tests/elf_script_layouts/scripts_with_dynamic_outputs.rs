@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 SCRIPTDYN audit: user linker scripts combined with dynamic
-//! outputs (`-pie`, `-shared`): placement and `/DISCARD/` of linker-made
-//! dynamic sections, dynamic relocation pieces, PHDRS membership. Expected
-//! values are GNU ld 2.44's (x86-64 cross build) and ld.lld 23's.
-
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -97,8 +92,6 @@ impl Case {
     }
 }
 
-/// A shared library (built by bald) defining `puts` and the data object
-/// `ext`, for executables that need PLT and GOT relocations against it.
 fn library(case: &Case) {
     case.assemble(
         "lib.o",
@@ -107,19 +100,10 @@ fn library(case: &Case) {
     case.link("ld", &["-shared", "lib.o", "-o", "libq.so"]);
 }
 
-/// Severity: crash.
 /// Rule (GNU ld 2.44): `/DISCARD/ : { *(.rela.plt) }` in a `-pie` link
 /// with a local IFUNC called through the PLT links (the JUMP_SLOT and
 /// IRELATIVE records go with the discarded section; the output only fails
 /// later at load time, "unexpected PLT reloc type").
-/// Repro: `ld -pie r.o libq.so -T t.ld -e main` with r.o calling a local
-/// `@gnu_indirect_function` and `puts@PLT` and loading `ext@GOTPCREL`, and
-/// t.ld = `SECTIONS { . = SIZEOF_HEADERS; /DISCARD/ : { *(.rela.plt) }
-/// .rela.dyn : { *(.rela.got) } .text : { *(.text) } }`. bald panics
-/// "range end index 48 out of range for slice of length 24".
-/// Offender: crates/bald-output-dyn-relocs/src/lib.rs:write_ifunc_records —
-/// with no `.rela.plt` output (`rela_plt_sec` None) the IRELATIVE records
-/// are written into `.rela.dyn`, which was not sized for them.
 #[test]
 fn gnu_discarded_rela_plt_with_ifunc_does_not_panic() {
     let case = Case::new();
@@ -138,18 +122,10 @@ fn gnu_discarded_rela_plt_with_ifunc_does_not_panic() {
     assert!(out.status.success(), "GNU ld links this script: {stderr}");
 }
 
-/// Severity: wrong-output (the executable crashes in ld.so).
 /// Rule (ld.lld 23): `VersionTableSection::isNeeded` keeps `.gnu.version`
 /// only while a `.gnu.version_d` exists or `.gnu.version_r` is live, so
 /// `/DISCARD/ : { *(.gnu.version_r) }` drops `.gnu.version` and DT_VERSYM
 /// too and the output is unversioned (and runs).
-/// Repro: `ld.lld -pie m.o libv.so -T t.ld` with m.o calling `puts@PLT`,
-/// libv.so defining `puts` under a version node, and t.ld =
-/// `SECTIONS { /DISCARD/ : { *(.gnu.version_r) } }`. bald keeps
-/// `.gnu.version` and DT_VERSYM with version indexes no VERNEED defines
-/// (glibc's ld.so segfaults on it).
-/// Offender: ld.lld-mode liveness of `.gnu.version` after its VERNEED
-/// partner is discarded (bald-output-dyn / version table emission).
 #[test]
 fn lld_discarded_verneed_drops_versym() {
     let case = Case::new();
@@ -165,23 +141,11 @@ fn lld_discarded_verneed_drops_versym() {
     assert!(!dynamic.contains("VERSYM"), "LLD writes no DT_VERSYM:\n{dynamic}");
 }
 
-/// Severity: wrong-output (unrelocated `.init_array` entries: the PIE
-/// segfaults at startup).
 /// Rule (GNU ld 2.44): BFD's dynamic relocations come in per-section inputs
 /// (`.rela.init_array`, `.rela.foo`, `.rela.got`, ...); those no script
 /// pattern names are orphans placed in `.rela.dyn`. No input is named
 /// `.rela.dyn`, so `/DISCARD/ : { *(.rela.dyn) }` matches nothing and every
 /// RELATIVE record survives.
-/// Repro: `ld -pie ra.o -T t.ld -e main` with RELATIVE-needing words in
-/// `.init_array`, `.data.x` and `.foo`, and t.ld = `SECTIONS { . =
-/// SIZEOF_HEADERS; /DISCARD/ : { *(.rela.dyn) } .rela.dyn : {
-/// *(.rela.data*) } ... }`: GNU writes 3 R_X86_64_RELATIVE, bald 1 (the
-/// `.init_array` and `.foo` records are folded into a pool that takes
-/// `.rela.dyn`'s placement and is discarded). GNU's own default `-pie`
-/// script plus `/DISCARD/ : { *(.rela.dyn) }` likewise makes a PIE whose
-/// constructors crash.
-/// Offender: crates/bald-script-relocation-inputs/src/lib.rs:placement
-/// (unplaced pieces fall back to the `.rela.dyn` pool's placement).
 #[test]
 fn gnu_discarding_rela_dyn_name_keeps_orphan_relocation_pieces() {
     let case = Case::new();
@@ -198,18 +162,10 @@ fn gnu_discarding_rela_dyn_name_keeps_orphan_relocation_pieces() {
     assert_eq!(relative, 3, "GNU keeps the .init_array, .data.x and .foo RELATIVE records");
 }
 
-/// Severity: accepts-invalid (the output's dynamic tables are broken; with
-/// `.gnu.version` gone the executable crashes in ld.so).
-/// Rule (GNU ld 2.44): `bfd_elf_final_link` looks up the output section of
-/// each DT_HASH/DT_GNU_HASH/DT_VERSYM/DT_VERDEF/DT_VERNEED entry and fails
-/// "could not find section .gnu.hash" (and `.hash`, `.gnu.version`,
-/// `.gnu.version_d`, `.gnu.version_r`) when a script discarded it.
-/// Incomplete repair of A34-SCRIPT3-05, which covered `.got.plt` and
-/// `.dynsym` only.
-/// Repro: `ld -shared v.o --version-script v.map --hash-style=both -T d.ld`
-/// with d.ld = `SECTIONS { . = SIZEOF_HEADERS; /DISCARD/ : { *(X) } }` for
-/// X in `.gnu.hash .hash .gnu.version .gnu.version_d`: GNU fails, bald links.
-/// Offender: crates/bald-layout-script-pass/src/lib.rs:check_discarded_plt.
+/// Rule (GNU ld 2.44): `bfd_elf_final_link` looks up the output section of each
+/// DT_HASH/DT_GNU_HASH/DT_VERSYM/DT_VERDEF/DT_VERNEED entry and fails "could
+/// not find section .gnu.hash" (and `.hash`, `.gnu.version`, `.gnu.version_d`,
+/// `.gnu.version_r`) when a script discarded it.
 #[test]
 fn gnu_discarding_hash_or_version_tables_fails() {
     let case = Case::new();
@@ -251,18 +207,11 @@ fn gnu_discarding_hash_or_version_tables_fails() {
     assert!(!out.status.success(), "a referenced library version requires VERNEED");
 }
 
-/// Severity: accepts-invalid (low).
 /// Rule (ld.lld 23): `OutputSection::commitSection` refuses a synthetic
 /// section whose type cannot merge into PROGBITS (`.dynsym`, `.dynstr`,
 /// `.gnu.hash`, `.hash`, `.gnu.version`, `.rela.dyn`, `.dynamic`) placed in
 /// an output section that already holds PROGBITS inputs: "section type
 /// mismatch for .dynsym".
-/// Repro: `ld.lld -shared tm.o -T t.ld` with tm.o holding `.rodata` and t.ld
-/// = `SECTIONS { . = SIZEOF_HEADERS; .rodata : { *(.rodata) *(X) } }`: LLD
-/// errors for each X; bald links. (Input-section mismatches are already
-/// diagnosed by crates/bald-elf-section-contracts; linker-made sections
-/// are not part of that check.)
-/// Offender: ld.lld-mode output-section type check of linker-made sections.
 #[test]
 fn lld_linker_made_section_type_mismatch_is_an_error() {
     let case = Case::new();
@@ -278,24 +227,12 @@ fn lld_linker_made_section_type_mismatch_is_an_error() {
     }
 }
 
-/// Severity: wrong-output (low).
 /// Rule (GNU ld 2.44 and 2.42): `lang_insert_orphan` gives an orphan its
 /// placement anchor's `:phdr` list (`after->phdrs`), which is empty when
 /// the anchor has none; `lang_record_phdrs` then gives it, and every later
 /// section without a list, the last list seen. So with `.note.bar :hdr
 /// :note`, an orphan `.note.foo` and `.text` without `:phdr`, both the
 /// orphan and `.text` are in PT_NOTE.
-/// Repro: `ld n.o -T n.ld` with n.o holding `.note.foo`, `.note.bar` and
-/// `.text`, n.ld = `PHDRS { hdr PT_LOAD FILEHDR PHDRS; note PT_NOTE; }
-/// SECTIONS { . = SIZEOF_HEADERS; .note.bar : { *(.note.bar) } :hdr :note
-/// .text : { *(.text) } .data : { *(.data) } }`: GNU's PT_NOTE holds
-/// `.note.bar .note.foo .text`; bald's stops at `.note.foo` (its orphan
-/// note grouping treats every orphan as an inheritance boundary). GNU 2.44
-/// also differs when the anchor has its own list: with `.note.bar : {...}
-/// :hdr` and `.text : {...} :hdr :note`, 2.44 puts `.note.foo` in PT_NOTE
-/// (anchor `.text`), bald does not.
-/// Offender: crates/bald-layout-script-phdr-members/src/lib.rs:note_orphans
-/// (and the previous-section inheritance for orphans in `collect`).
 #[test]
 fn gnu_orphan_note_keeps_phdr_inheritance_for_following_sections() {
     let case = Case::new();
@@ -314,23 +251,10 @@ fn gnu_orphan_note_keeps_phdr_inheritance_for_following_sections() {
     assert_eq!(members, &[".note.bar", ".note.foo", ".text"], "GNU's PT_NOTE members");
 }
 
-/// Severity: wrong-output (low: DT_RELACOUNT and record order).
 /// Rule (GNU ld 2.44, `-z combreloc`, the default): `elf_link_sort_relocs`
 /// sorts every input of the output `.rela.dyn` together — RELATIVE records
 /// first — and DT_RELACOUNT counts them, whatever order the script's
-/// `.rela.dyn` patterns pick the inputs in. Without a script bald does the
-/// same.
-/// Repro: `ld -pie g.o libq.so -T tg.ld` with a GOT load of `ext`, a
-/// RELATIVE word in `.data.a` and one in `.init_array`, and tg.ld's
-/// `.rela.dyn : { *(.rela.data .rela.data.*) *(.rela.got) }`: GNU writes
-/// RELATIVE, RELATIVE, GLOB_DAT and DT_RELACOUNT 2; bald writes RELATIVE,
-/// GLOB_DAT, RELATIVE with DT_RELACOUNT 1 (with `*(.rela.got)` first, no
-/// DT_RELACOUNT at all). GNU's own default `-pie` script given with `-T`
-/// shows the same (bald: RELACOUNT 1, GNU 7).
-/// Offender: crates/bald-output-dyn/src/lib.rs (only the pooled records
-/// are sorted when script-selected `input_relocations` groups exist; the
-/// groups are sorted only with IFUNC inputs) and
-/// bald_layout_dyn_claims::write::relative_prefix.
+/// `.rela.dyn` patterns pick the inputs in.
 #[test]
 fn gnu_script_selected_dynamic_relocations_are_sorted_together() {
     let case = Case::new();
@@ -383,19 +307,10 @@ fn segment(case: &Case, file: &str, kind: &str) -> Option<(u64, u64)> {
     })
 }
 
-/// Severity: wrong-output (hardening: nothing is made read-only).
 /// Rule (ld.lld 23): with `DATA_SEGMENT_RELRO_END`, LLD's `.relro_padding`
 /// (a RELRO NOBITS section) runs from the last RELRO section to the page `.`
 /// moved to. Under PHDRS it is an orphan that inherits the previous
 /// section's `:data :relro`, so PT_GNU_RELRO ends on the page boundary.
-/// Repro: `ld.lld -shared h.o libq.so -T h2.ld` with h2.ld's PHDRS `relro
-/// PT_GNU_RELRO`, `.data.rel.ro`/`.dynamic`/`.got` assigned `:data :relro`
-/// after `DATA_SEGMENT_ALIGN`, then `DATA_SEGMENT_RELRO_END(0, .)` and
-/// `.data :data`: LLD's PT_GNU_RELRO is 0x1000+0x1000; bald's 0x1000+0x110
-/// (`.data` still starts at 0x2000). glibc rounds both ends of the region
-/// down to pages, so bald's protects nothing.
-/// Offender: ld.lld-mode PHDRS RELRO (crates/bald-layout-script-segments/
-/// src/relro.rs `Run::pad` is not applied to declared PT_GNU_RELRO headers).
 #[test]
 fn lld_phdrs_relro_extends_over_relro_padding() {
     let case = Case::new();
@@ -414,17 +329,10 @@ fn lld_phdrs_relro_extends_over_relro_padding() {
     assert_eq!(start + size, data, "LLD's PT_GNU_RELRO ends at the page `.data` starts on ({data:#x})");
 }
 
-/// Severity: accepts-invalid (the TLS template is not loaded: PT_TLS is
-/// empty, so every TLS access reads garbage).
 /// Rule (ld.lld 23): an output with STT_TLS symbols needs a PT_TLS segment
 /// holding the TLS sections; a PHDRS `PT_TLS` that no section is assigned to
 /// does not count: "tl.o has an STT_TLS symbol but doesn't have a PT_TLS
 /// segment".
-/// Repro: `ld.lld tl.o -T tl.ld` with tl.ld = `PHDRS { text PT_LOAD
-/// FILEHDR PHDRS; data PT_LOAD; tls PT_TLS; } SECTIONS { ... .tdata : {
-/// *(.tdata) } :data }`: LLD fails; bald writes PT_TLS with p_memsz 0.
-/// Offender: crates/bald-elf-diagnostics/src/lib.rs:check (runs
-/// `check_tls_symbols` only when PHDRS declares no PT_TLS at all).
 #[test]
 fn lld_empty_declared_pt_tls_with_tls_symbols_fails() {
     let case = Case::new();
@@ -444,21 +352,13 @@ fn lld_empty_declared_pt_tls_with_tls_symbols_fails() {
     );
 }
 
-/// Severity: wrong-output (layout and RELRO coverage).
 /// Rule (GNU ld 2.44): `INSERT BEFORE X` inserts after the output section
-/// statement preceding X (`process_insert_statements`), ahead of the first
-/// `.` assignment there (`insert_os_after`). In the built-in `-pie` script
+/// statement preceding X (`process_insert_statements`), ahead of the first `.`
+/// assignment there (`insert_os_after`). In the built-in `-pie` script
 /// `.got.plt` follows `.got` and `. = DATA_SEGMENT_RELRO_END (...)`, so
-/// `SECTIONS { .foo : { *(.foo) } } INSERT BEFORE .got.plt;` puts `.foo`
-/// ahead of the RELRO end: `.foo` 0x2fe0, `.got.plt` 0x2fe8, PT_GNU_RELRO
-/// 0x2ec0..0x3000 covering `.foo`. bald puts `.foo` after the RELRO end
-/// (0x3000, `.got.plt` 0x3fe8), outside PT_GNU_RELRO. (With the same
-/// built-in script given by `-T`, bald's command-list INSERT agrees with GNU.)
-/// Repro: `ld -pie j.o libq.so -T j.ld -e main` with j.o calling
-/// `puts@PLT` and holding a writable `.foo`.
-/// Offender: INSERT against the built-in GNU layout
-/// (crates/bald-layout-assign-addresses/src/insert.rs and the built-in
-/// RELRO-end placement).
+/// `SECTIONS { .foo : { *(.foo) } } INSERT BEFORE .got.plt;` puts `.foo` ahead
+/// of the RELRO end: `.foo` 0x2fe0, `.got.plt` 0x2fe8, PT_GNU_RELRO
+/// 0x2ec0..0x3000 covering `.foo`.
 #[test]
 fn gnu_insert_before_got_plt_precedes_builtin_relro_end() {
     let case = Case::new();
@@ -473,19 +373,11 @@ fn gnu_insert_before_got_plt_precedes_builtin_relro_end() {
     assert!(start <= foo && foo + foo_size <= start + size, "GNU's PT_GNU_RELRO covers .foo");
 }
 
-/// Severity: wrong-output.
 /// Rule (ld.lld 23, `LinkerScript::processInsertCommands`): an INSERT's
 /// commands go immediately after (AFTER) or immediately before (BEFORE)
 /// the named output section command; assignments next to it stay where
 /// they are. GNU's `insert_os_after` rule (after the previous section,
 /// past symbol assignments, ahead of a `.` assignment) is BFD's alone.
-/// Repro: `ld.lld ib.o -T m.ld -T i.ld` with m.ld = `SECTIONS { .text
-/// 0x1000 : { *(.text) } .a : { *(.a) } a_end = .; . = . + 0x100; .b : {
-/// *(.b) } }` (1-byte `.a`/`.b`/`.c`): `INSERT AFTER .a` gives LLD a_end =
-/// 0x1003 (bald 0x1002); `INSERT BEFORE .b` gives LLD `.c` at 0x1102
-/// (bald 0x1002).
-/// Offender: crates/bald-script-inserts/src/lib.rs:insert_position (GNU's
-/// rule applied in both personalities).
 #[test]
 fn lld_insert_goes_next_to_the_named_section() {
     let case = Case::new();
@@ -507,21 +399,12 @@ fn lld_insert_goes_next_to_the_named_section() {
     assert_eq!(section(&case, "before", ".c").0, 0x1102, "LLD: .c directly ahead of .b, after the gap");
 }
 
-/// Severity: wrong-output (LLD mode) / accepts-invalid (GNU mode).
-/// Rule: `__start_SEC`/`__stop_SEC` are defined only for an output section
+/// `__start_SEC`/`__stop_SEC` are defined only for an output section
 /// named `SEC`. When a script folds the `foo` inputs into `.data`, nothing
 /// defines `__start_foo`: ld.lld 23 `-shared` leaves it undefined (UND in
 /// `.dynsym`, GLOB_DAT against it); GNU ld 2.44 fails "undefined reference
 /// to `__start_foo'" (AArch64; the x86-64 back end asserts and crashes on
 /// the same input). Both reject the executable link, as bald does.
-/// Repro: `ld.lld -shared ss.o -T ss.ld` / `ld -shared ss.o -T ss.ld` with
-/// ss.o loading `__start_foo@GOTPCREL` and holding a writable `foo`, and
-/// ss.ld = `SECTIONS { . = SIZEOF_HEADERS; .text : { *(.text) } .data : {
-/// *(.data) *(foo) } .dynamic : { *(.dynamic) } .got : { *(.got) } }`: bald
-/// defines and exports `__start_foo` as SHN_ABS 0 in both personalities.
-/// Offender: crates/bald-resolve-bind-undefined/src/lib.rs (start/stop
-/// symbols bound by input section name before the script renames the
-/// output) and their value lookup when no output `foo` exists.
 #[test]
 fn start_symbol_of_a_renamed_output_is_not_defined_in_shared() {
     let case = Case::new();
@@ -541,18 +424,9 @@ fn start_symbol_of_a_renamed_output_is_not_defined_in_shared() {
     assert!(!out.status.success(), "GNU fails \"undefined reference to `__start_foo'\"");
 }
 
-/// Severity: wrong-output (low: PT_NOTE spans non-note bytes).
 /// Rule (ld.lld 23, `OutputSection::commitSection`): sections of different
-/// types that can merge into PROGBITS (SHT_NOTE among them) make a
-/// PROGBITS output section, and only SHT_NOTE outputs get a PT_NOTE. bald
-/// applies this to input notes, but the linker-made `.note.gnu.build-id`
-/// keeps its SHT_NOTE type for the whole output.
-/// Repro: `ld.lld -shared --build-id=sha1 tm.o -T t.ld` with tm.o holding
-/// one byte of `.rodata`, t.ld = `SECTIONS { . = SIZEOF_HEADERS; .rodata : {
-/// *(.note.gnu.build-id) *(.rodata) } .text : { *(.text) } .dynamic : {
-/// *(.dynamic) } }`: LLD's `.rodata` is PROGBITS with no PT_NOTE; bald's is
-/// SHT_NOTE and a PT_NOTE covers the build-id note plus the `.rodata` byte.
-/// Offender: ld.lld-mode output-section type of hosts of linker-made notes.
+/// types that can merge into PROGBITS (SHT_NOTE among them) make a PROGBITS
+/// output section, and only SHT_NOTE outputs get a PT_NOTE.
 #[test]
 fn lld_build_id_merged_with_progbits_makes_progbits() {
     let case = Case::new();
@@ -568,16 +442,9 @@ fn lld_build_id_merged_with_progbits_makes_progbits() {
     assert!(!case.segment_types("b.so").iter().any(|t| t == "NOTE"), "LLD writes no PT_NOTE");
 }
 
-/// Severity: wrong-output (pointers in the PIE are never relocated).
 /// Rule (ld.lld 23): with `-z pack-relative-relocs`, a discarded `.relr.dyn`
 /// is not live, so relative relocations are written to `.rela.dyn` as
 /// R_X86_64_RELATIVE instead (`RelrSection` only takes them while alive).
-/// Repro: `ld.lld -pie -z pack-relative-relocs rl.o -T rl.ld` with rl.o's
-/// `.data` holding two `.quad _start`, rl.ld = `SECTIONS { . =
-/// SIZEOF_HEADERS; /DISCARD/ : { *(.relr.dyn) } .text : { *(.text) } .data :
-/// { *(.data) } .dynamic : { *(.dynamic) } }`: LLD writes 2 RELATIVE records
-/// (DT_RELA/DT_RELACOUNT 2); bald writes no relocation at all and no DT_RELR.
-/// Offender: ld.lld-mode RELR routing when `.relr.dyn` is discarded.
 #[test]
 fn lld_discarded_relr_falls_back_to_rela() {
     let case = Case::new();
@@ -591,21 +458,9 @@ fn lld_discarded_relr_falls_back_to_rela() {
     assert_eq!(relative, 2, "LLD writes the relative relocations as RELA");
 }
 
-/// Severity: internal error (rejects-valid) / wrong-output (low).
 /// Rule (GNU ld 2.44): `/DISCARD/ : { *(.relr.dyn) }` under `-z
 /// pack-relative-relocs` drops the packed table and BFD emits the relative
 /// relocations as R_X86_64_RELATIVE in `.rela.dyn` (no DT_RELR).
-/// Repro: `ld -pie -z pack-relative-relocs rx.o libfl.so -T rx.ld` with
-/// rx.o loading `main@GOTPCREL` and `__libc_start_main@GOTPCREL` and holding
-/// `.quad main` in `.data.rel.ro.local`, rx.ld's `/DISCARD/ : { *(.relr.dyn)
-/// }` and `.rela.dyn : { *(.rela.data.rel.ro .rela.data.rel.ro.*)
-/// *(.rela.got) }`: GNU links (RELATIVE + GLOB_DAT); bald fails
-/// "error[internal-invariant]: relative prefix writer ended at 0x18,
-/// expected 0x0" (GNU's own default script plus the discard gives the same,
-/// or "relative relocations overrun .rela.dyn"). Without script-selected
-/// `.rela.*` pieces bald ignores the discard and keeps `.relr.dyn`/DT_RELR.
-/// Offender: GNU-mode RELR routing for a discarded `.relr.dyn`
-/// (bald_layout_dyn_claims relative-prefix writer).
 #[test]
 fn gnu_discarded_relr_falls_back_to_rela() {
     let case = Case::new();

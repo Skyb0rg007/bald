@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Regression coverage for the post-round-16 AArch64 GOT reach shortcut.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-6 audit of language runtimes and toolchains (C++, Rust, Go, cgo,
-//! Objective-C, JNI, Python extensions, sanitizers, GCC and LLVM LTO) linked
-//! by bald's GNU and ld.lld personalities, compared with GNU ld 2.44 and
-//! LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -39,23 +34,16 @@ fn index_files(dir: &Path) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang -flto=thin`
-/// objects, one pair in a static archive, linked for distributed ThinLTO).
-///
 /// In a `--thinlto-index-only` link LLD applies
-/// `--thinlto-object-suffix-replace=OLD;NEW` to the path of every bitcode
-/// input before naming the module, archive members included: the member
-/// `member.o` of `libm.a` becomes the module `libm.a(member.native.o at N)`.
-/// That name is what the index-only list, the `.imports` lists and the
-/// per-module `<module>.thinlto.bc` file carry, so the distributed build
-/// predicts the backend outputs by the same suffix rule. bald's ld.lld
-/// personality replaces the suffix of plain objects (`main.native.o`) but
-/// keeps `libm.a(member.o at N)` for archive members, so the index list,
-/// the imports of `main.native.o` and the member's index file name all differ
-/// from LLD's and the build system's backend step looks for files that were
-/// never written. Found driving a distributed-ThinLTO style build
-/// (`clang -flto=thin`, `llvm-ar`, `-Wl,--thinlto-index-only`) through both
-/// linkers; the GNU personality with LLVMgold names members as ld.bfd does.
+/// `--thinlto-object-suffix-replace=OLD;NEW` to the path of every bitcode input
+/// before naming the module, archive members included: the member `member.o` of
+/// `libm.a` becomes the module `libm.a(member.native.o at N)`. That name is
+/// what the index-only list, the `.imports` lists and the per-module
+/// `<module>.thinlto.bc` file carry, so the distributed build predicts the
+/// backend outputs by the same suffix rule. Found driving a distributed-ThinLTO
+/// style build (`clang -flto=thin`, `llvm-ar`, `-Wl,--thinlto-index-only`)
+/// through both linkers; the GNU personality with LLVMgold names members as
+/// ld.bfd does.
 #[test]
 fn lld_thinlto_index_only_suffix_replace_renames_archive_members() {
     if !have("clang") || !have("llvm-ar") {
@@ -112,22 +100,10 @@ fn lld_thinlto_index_only_suffix_replace_renames_archive_members() {
     assert_eq!(bald_result.2, reference_result.2, "per-module index/imports file names differ from LLD 23");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang -flto=thin`
-/// objects, two same-named members of one static archive).
-///
 /// LLD names the per-module files of `--lto-emit-asm` and `--save-temps`
 /// `<out>.lto.<module>.s`/`.o` from the module's stem, except that for an
 /// archive member, whose module is `lib.a(util.o at N)`, it uses the whole
 /// identifier (`out.lto.lib.a(util.o at 86).s`), which keeps members apart.
-/// bald's `bald-llvm-lto-types::temporary_path` takes `Path::file_stem` of
-/// every module, which for a member cuts at the last dot inside the
-/// parentheses: both `lib.a(util.o at 86)` and `lib.a(util.o at 2426)` become
-/// `out.lto.lib.a(util.s`, so one member's assembly overwrites the other's and
-/// neither carries LLD's name. An incomplete repair of the round-5
-/// `--save-temps` naming finding (audit5_lld), which covered plain objects
-/// only. Found with an archive built from two directories' `util.o`
-/// (`llvm-ar rcs lib.a x/util.o y/util.o`), the usual shape of a project's
-/// convenience library.
 #[test]
 fn lld_lto_emit_asm_names_archive_member_modules_like_lld() {
     if !have("clang") || !have("llvm-ar") {

@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-12 differential fuzzing of embedded linker scripts on ARM, AArch64
-//! and RISC-V: generated multi-region `MEMORY` scripts (code in flash, a far
-//! code region, `.ramfunc`/`.data` copied down with `AT>`, `OVERLAY`, NOLOAD
-//! `.bss`/`.stack`, `FILL`, `SUBALIGN`, `KEEP` of vector tables,
-//! `--gc-sections`) linked from cross-gcc objects by bald and by GNU ld 2.44 /
-//! LLD 23, and run as freestanding programs under qemu-user with a start-up
-//! that emulates flash by mapping each LOAD at its physical address.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -29,7 +21,6 @@ fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// A symlink to bald named `name`, which selects its personality.
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let link = t.path(name);
     if !link.exists() {
@@ -58,24 +49,9 @@ fn loads(elf: &Path) -> Vec<(u64, u64)> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (a Cortex-M/AArch64-style
-/// firmware: code calling a `.ramfunc` function in RAM, plus a data-only
-/// translation unit) with a realistic hand-written script that pads its
-/// flash `.text` with a `=fill` pattern.
-///
-/// GNU ld writes an output section's fill only into the gaps between its
-/// input sections; the long-branch stubs it adds for a call that cannot
-/// reach RAM (`__ram_add_veneer`) keep their instructions. When the last
-/// input section `.text` matches is empty (the data-only object's `.text`,
-/// as any file without functions has), bald places the veneers after that
-/// empty input and then paints the section's fill over them: the veneer is
-/// all fill bytes (`d503201f` NOPs here; `00000000`/`ffffffff` with other
-/// fills), so the first far call executes the fill and runs off into
-/// whatever follows (SIGILL with a zero fill). Found by the round-12
-/// script fuzzer (`.text : SUBALIGN(16) { ... } > FLASH =0x00000000` with the
-/// vector-table object linked last); 32-bit ARM's `__ram_add_veneer` and
-/// both personalities (`ld.lld`'s `__AArch64ADRPThunk_*`) are overwritten
-/// the same way.
+/// GNU ld writes an output section's fill only into the gaps between its input
+/// sections; the long-branch stubs it adds for a call that cannot reach RAM
+/// (`__ram_add_veneer`) keep their instructions.
 #[test]
 fn gnu_section_fill_overwrites_veneers_after_empty_last_input() {
     if !have("aarch64-linux-gnu-gcc") || !have("qemu-aarch64-static") {
@@ -131,20 +107,9 @@ fn gnu_section_fill_overwrites_veneers_after_empty_last_input() {
     );
 }
 
-/// Severity: wrong-output. Input: realistic-asm (the shape a clang/LLD
-/// Cortex-M or RISC-V firmware gets: a 4-aligned `.ramfunc` and an 8-aligned
-/// `.data`) with a realistic hand-written script copying both down from
-/// flash with `> RAM AT> FLASH`.
-///
-/// LLD starts the load address of every section that names an `AT>` region
-/// at that region's cursor (grown by the section's run-time alignment
-/// padding) rounded up to the section's alignment, so `.data` loads at
-/// 0x08000010. bald run as ld.lld instead keeps the address-to-load-address
-/// difference of the previous section in the region (`.ramfunc`), as if
-/// `.data` had no `AT>`, and loads it at 0x0800000c: `LOADADDR(.data)`,
-/// the copy-down source start-up code reads, the segment's `p_paddr` and
-/// the flash image `objcopy -O binary` writes all differ from LLD's, and the
-/// image places 8-aligned data at a 4-aligned flash address. With
+/// LLD starts the load address of every section that names an `AT>` region at
+/// that region's cursor (grown by the section's run-time alignment padding)
+/// rounded up to the section's alignment, so `.data` loads at 0x08000010. With
 /// `.data : ALIGN(0x1000)` the difference grows to the whole page padding.
 #[test]
 fn lld_at_region_load_address_is_aligned_from_region_cursor() {

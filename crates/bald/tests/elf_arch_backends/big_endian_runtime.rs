@@ -1,17 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, BERUN (round 13, strict criteria): run-time correctness and
-//! linker crashes on the big-endian targets (ppc64 ELFv1 and ELFv2, ppc32,
-//! s390x, sparc64, m68k, sh4eb, aarch64_be, armeb BE8) with real compiler
-//! output: GCC 13 cross compilers and glibc 2.39 cross sysroots (a
-//! freestanding runtime where there is no glibc), large objects (sections of
-//! 1 MiB and more, 12,000 `-ffunction-sections` functions, 1,000-member
-//! archives), DWARF 5 with `-gz`, C++ exceptions, TLS, merged strings and
-//! constants, `-r` outputs linked again, `--gc-sections`/`--icf`,
-//! `-z pack-relative-relocs` and shared libraries, linked by GNU ld 2.44,
-//! LLD 23.1.1 and both bald personalities, several times each, and run
-//! under qemu-user. Each test is a minimized divergence that needs no
-//! sysroot.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -49,7 +36,6 @@ impl Case {
         obj
     }
 
-    /// bald run as `flavor` (`ld` or `ld.lld`).
     fn run(&self, flavor: &str, args: &[&str]) -> Output {
         Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
@@ -60,9 +46,7 @@ impl Case {
     }
 }
 
-/// Severity: crash (debug-build internal-invariant panic). Category B.
-///
-/// Reference: LLD 23.1.1 `-r` keeps every input section name as its own
+/// LLD 23.1.1 `-r` keeps every input section name as its own
 /// output section (`.rodata.f0.str1.1`, `.rodata.f1.str1.1`, ...), as
 /// GNU ld 2.44 does; both link these objects, and so does bald's GNU mode.
 /// GCC's `-fdata-sections` puts each function's string literals in such a
@@ -70,21 +54,6 @@ impl Case {
 /// of any `-fdata-sections` code base with 256 or more of them and two
 /// identical ones (here a 12,000-function ppc64 program, then x86-64)
 /// reaches this.
-///
-/// Repro: 300 sections `.rodata.fN.str1.1` holding the same `"same\0"`;
-/// `ld.lld -r` panics `assertion left == right failed` at
-/// crates/bald-layout-bin-merge-finish/src/lib.rs:231
-/// (`debug_assert_eq!(sec_out[si], sec_out[rep.index()])`).
-///
-/// Offender: crates/bald-layout-bin-merge-scan/src/lib.rs, the whole-section
-/// dedup (`WholeKey`, enabled from 256 merge inputs) keys sections by
-/// `output_name(..)` (`.rodata`) rather than by the output section they are
-/// placed in, so in ld.lld-mode `-r` it makes `.rodata.f1.str1.1` an alias of
-/// `.rodata.f0.str1.1` although they go to different output sections; the
-/// alias's fragment offsets are then those of the other output section (a
-/// release build skips the assertion and maps `s1` into the wrong section).
-/// The test then links the `-r` output and runs it: every string must read
-/// back as `same`.
 #[test]
 fn a34_berun_01_lld_relocatable_identical_merge_strings_in_distinct_sections() {
     let case = Case::new();

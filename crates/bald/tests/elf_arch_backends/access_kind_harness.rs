@@ -1,13 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-46 findings of the relocation / arch-backend differential harness
-//! (scratchpad `harness/reloc`: one C atom per access kind - calls, function
-//! pointers, global / extern / weak / hidden / protected data, every TLS
-//! model, IFUNC, far sections - linked as PIE / non-PIE / static /
-//! static-PIE / shared over each arch's code models and `-z lazy`,
-//! RELR, `--emit-relocs`, `--no-relax`, `-z notext`, `-Bsymbolic` options,
-//! compared against GNU ld 2.44 / LLD 23 on run output, dynamic relocations
-//! and dynamic tags). Each test is the reduced config of one new bucket.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -88,18 +79,11 @@ impl Case {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated.
-/// `-fpie` (small-PIC) aarch64 code takes an IFUNC's address with
-/// `adrp _GLOBAL_OFFSET_TABLE_` + `ldr :gotpage_lo15:f`. GNU ld 2.44 and
-/// LLD 23 link it as a lazy-binding PIE (`-z lazy`, the default outside
-/// Ubuntu's `-z now` gcc) or non-PIE, the slot holding the IFUNC's
-/// canonical address within the GOT's first 32 KiB, and the program prints
-/// `32 1`. bald refuses both personalities' links with "relocation
-/// R_AARCH64_LD64_GOTPAGE_LO15 against `f` GOT slot beyond the 15-bit
-/// page-relative range" (it links with `-z now`, or from `-fPIC` code), so
-/// any lazily bound `-fpie`/`-fpic` aarch64 program that compares or stores
-/// the address of an IFUNC (glibc-style `memcpy` dispatch in a project's
-/// own code) cannot be built.
+/// `-fpie` (small-PIC) aarch64 code takes an IFUNC's address with `adrp
+/// _GLOBAL_OFFSET_TABLE_` + `ldr :gotpage_lo15:f`. GNU ld 2.44 and LLD 23 link
+/// it as a lazy-binding PIE (`-z lazy`, the default outside Ubuntu's `-z now`
+/// gcc) or non-PIE, the slot holding the IFUNC's canonical address within the
+/// GOT's first 32 KiB, and the program prints `32 1`.
 #[test]
 fn aarch64_lazy_pie_ifunc_address_through_a_small_pic_got_slot_links() {
     let qemu = ["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu"];
@@ -130,17 +114,16 @@ fn aarch64_lazy_pie_ifunc_address_through_a_small_pic_got_slot_links() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated.
 /// ppc64le code built without `-fPIC` (`-fno-pic -fdata-sections`, e.g. a
-/// static library's objects reused in a shared library) reaches its own
-/// globals TOC-relatively (`R_PPC64_TOC16_HA`/`TOC16_LO_DS` against the
-/// symbol). GNU ld (powerpc64le-linux-gnu-ld 2.42, the only ppc64 GNU ld
-/// installed) links it with `-shared`, binding those references inside the
-/// library, and a program using the library prints `10` (a program that defines its own `v` sees GNU bind the TOC load inside the library and the `p` initialiser to the program, so the rule is not free of hazards, but GNU ld accepts the link). bald's GNU
-/// personality refuses the link ("R_PPC64_TOC16_HA against `p` cannot bind
-/// to a preemptible symbol in a shared library; recompile with -fPIC"), the
-/// LLD rule. Harness bucket: every bundle atom with a data pointer in a
-/// `-fno-pic` ppc64le `-shared` output (`gnu|ppc64le|nopic|obj|so|notext`).
+/// static library's objects reused in a shared library) reaches its own globals
+/// TOC-relatively (`R_PPC64_TOC16_HA`/`TOC16_LO_DS` against the symbol). GNU ld
+/// (powerpc64le-linux-gnu-ld 2.42, the only ppc64 GNU ld installed) links it
+/// with `-shared`, binding those references inside the library, and a program
+/// using the library prints `10` (a program that defines its own `v` sees GNU
+/// bind the TOC load inside the library and the `p` initialiser to the program,
+/// so the rule is not free of hazards, but GNU ld accepts the link). Every
+/// bundle atom with a data pointer in a `-fno-pic` ppc64le `-shared` output
+/// (`gnu|ppc64le|nopic|obj|so|notext`).
 #[test]
 fn gnu_ppc64le_shared_library_from_non_pic_objects_binds_toc_references_locally() {
     let gnu = Path::new("/usr/bin/powerpc64le-linux-gnu-ld.bfd");

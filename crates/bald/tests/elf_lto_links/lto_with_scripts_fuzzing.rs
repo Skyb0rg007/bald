@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-18 differential fuzzing of LTO combined with linker scripts
-//! (GNU-default-like scripts, `INSERT AFTER/BEFORE` fragments, `PROVIDE`
-//! symbols referenced from bitcode, `EXTERN`, `ENTRY`), `--gc-sections`,
-//! `-z start-stop-gc`, `--icf`, `--symbol-ordering-file`, `--lto-partitions`
-//! and `--thinlto-jobs` in the ld.lld personality against LLD 23 (x86-64,
-//! aarch64 and riscv64 under qemu), observing `__start_`/`__stop_`
-//! registries, constructor order, TLS, weak overrides and symbol bindings.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -16,7 +8,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// LLVMgold for the system clang (bald drives it for bitcode inputs).
 fn have_lto() -> bool {
     have("clang") && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
 }
@@ -105,24 +96,10 @@ fn ok(out: &Output, what: &str) {
     assert!(out.status.success(), "{what}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a `-flto` C library
-/// defining a hook function strongly, linked with a linker script that
-/// supplies a default for it, `PROVIDE(hook = default_hook);`, the shape of
-/// firmware/SDK scripts that `PROVIDE` defaults for overridable handlers;
-/// round-18 fuzzer seeds 16 and 4027, reduced).
-///
 /// A `PROVIDE` only defines its symbol when nothing else does; a symbol the
 /// link defines keeps that definition, binding included. LLD 23 (and GNU ld
 /// 2.44, and bald's own GNU personality with LLVMgold) export the bitcode's
-/// strong `hook` as `GLOBAL`, as they do for the same object compiled
-/// natively. bald's ld.lld personality writes it `WEAK` in `.dynsym` and
-/// `.symtab` of the shared library (and in an executable's `.symtab`,
-/// `.dynsym` under `-E`) whenever a `PROVIDE`/`PROVIDE_HIDDEN` names it and
-/// the definition comes from LTO; `EXTERN(hook)` or a plain assignment that
-/// reads it keep it `GLOBAL`. Consumers of the symbol tables see a strong
-/// definition demoted: `nm -D`/ABI checkers (abidiff reports the binding
-/// change), and a later `-r`/static relink no longer diagnoses a second
-/// strong definition.
+/// strong `hook` as `GLOBAL`, as they do for the same object compiled natively.
 #[test]
 fn lld_provide_default_keeps_strong_binding_of_lto_definition() {
     if !have_lto() || !have("llvm-readelf") {
@@ -147,23 +124,13 @@ fn lld_provide_default_keeps_strong_binding_of_lto_definition() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang -no-pie` C
-/// program that reads `__executable_start` without naming `__ehdr_start`,
-/// as glibc's `gcrt1.o` does for `-pg` profiling; found by the round-18
-/// fuzzer's `bounds` probe on every non-PIE seed, e.g. 5001).
-///
 /// LLD defines `__executable_start` like `__ehdr_start`
-/// (`addOptionalRegular(..., ctx.out.elfHeader, 0)`): the address of the
-/// ELF header, 0x200000 in a default x86-64 non-PIE executable. bald's
-/// ld.lld personality derives that address from a header policy it builds
-/// only when `__ehdr_start` is in the symbol table; when only
-/// `__executable_start` (or `__dso_handle`) is referenced it falls back to
-/// 0 and writes an absolute local `__executable_start = 0`. A weak
-/// reference reads null, `[__executable_start, etext)` covers the whole
-/// low address space, and `clang -pg -no-pie -fuse-ld=lld` programs write a
-/// histogram from address 0 (a 1 MB `gmon.out` instead of 3 KB for a small
-/// program). With `__ehdr_start` also referenced, or in PIEs, the value
-/// agrees.
+/// (`addOptionalRegular(..., ctx.out.elfHeader, 0)`): the address of the ELF
+/// header, 0x200000 in a default x86-64 non-PIE executable. A weak reference
+/// reads null, `[__executable_start, etext)` covers the whole low address
+/// space, and `clang -pg -no-pie -fuse-ld=lld` programs write a histogram from
+/// address 0 (a 1 MB `gmon.out` instead of 3 KB for a small program). With
+/// `__ehdr_start` also referenced, or in PIEs, the value agrees.
 #[test]
 fn lld_non_pie_executable_start_is_the_image_base_without_ehdr_start() {
     if !have("clang") || !have("llvm-readelf") {
@@ -190,21 +157,10 @@ fn lld_non_pie_executable_start_is_the_image_base_without_ehdr_start() {
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
-/// Severity: runtime. Input: real-script idiom
-/// (`sym = DEFINED(sym) ? sym : default;`, the override-or-default form
-/// embedded scripts use for handlers and sizes) with a `-flto` C unit that
-/// supplies the override; clang `-flto` with LLVMgold and gcc `-flto` with
-/// GCC's plugin behave the same.
-///
-/// GNU ld 2.44 keeps the bitcode's `hook` as the prevailing definition when
-/// the only script assignment to `hook` reads `hook` itself: `DEFINED(hook)`
-/// is true and the assignment re-assigns the same value, exactly as when
-/// `hook` comes from a native object (bald agrees there). bald's GNU
-/// personality treats the assignment as preempting the IR definition, so
-/// the plugin drops `hook`'s body, `DEFINED(hook)` then reads false and the
-/// fallback wins: the program calls `default_hook` (prints `6`) instead of
-/// the user's override (`7005`), silently replacing an interrupt/trap
-/// handler or hook in LTO builds.
+/// GNU ld 2.44 keeps the bitcode's `hook` as the prevailing definition when the
+/// only script assignment to `hook` reads `hook` itself: `DEFINED(hook)` is
+/// true and the assignment re-assigns the same value, exactly as when `hook`
+/// comes from a native object (bald agrees there).
 #[test]
 fn gnu_self_defaulting_assignment_keeps_the_lto_override() {
     if !have_lto() || !Path::new(GNU_LD).exists() {

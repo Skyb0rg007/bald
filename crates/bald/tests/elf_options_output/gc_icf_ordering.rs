@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-26 audit of ELF section garbage collection, identical code folding
-//! and section ordering (`--gc-sections` roots, `--icf`, call-graph and
-//! symbol ordering) against GNU ld 2.44 and LLD 23 on x86-64, AArch64 and
-//! RISC-V.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -49,21 +44,13 @@ fn stdout(command: &mut Command, what: &str) -> String {
     String::from_utf8_lossy(&output_ok(command, what).stdout).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated (clang++ -O1
-/// -ffunction-sections; a program with an unused function that catches an
-/// exception type defined in a shared library, linked with the Ubuntu
-/// default `--as-needed` and `--gc-sections`; found by C++ GC probes).
-/// LLD 23's MarkLive treats every `.eh_frame` FDE's LSDA reference as an
-/// edge (unless the LSDA is in a section group or SHF_LINK_ORDER), even
-/// when the FDE's function is collected: the plain `.gcc_except_table.*`
-/// of the dead `dead_catcher` stays, so its typeinfo reference
-/// (`_ZTI8FooError` from `libexc.so`) stays live, `libexc.so` stays in
-/// DT_NEEDED and its constructor runs. bald applies GNU's rule in the
-/// ld.lld personality (only a live function's FDE keeps its LSDA,
-/// `bald-gc-unwind`/`bald-gc-mark`), drops the LSDA, the undefined
-/// `_ZTI8FooError` from `.dynsym` and the `libexc.so` DT_NEEDED entry, so
-/// the program no longer prints `libexc loaded`. On RISC-V the LSDA's
-/// call-site relocations even keep the dead function itself in LLD.
+/// LLD 23's MarkLive treats every `.eh_frame` FDE's LSDA reference as an edge
+/// (unless the LSDA is in a section group or SHF_LINK_ORDER), even when the
+/// FDE's function is collected: the plain `.gcc_except_table.*` of the dead
+/// `dead_catcher` stays, so its typeinfo reference (`_ZTI8FooError` from
+/// `libexc.so`) stays live, `libexc.so` stays in DT_NEEDED and its constructor
+/// runs. On RISC-V the LSDA's call-site relocations even keep the dead function
+/// itself in LLD.
 #[test]
 fn lld_keeps_the_lsda_of_a_collected_function_and_what_it_references() {
     if !have("clang++") {
@@ -119,18 +106,10 @@ fn lld_keeps_the_lsda_of_a_collected_function_and_what_it_references() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang -O1
-/// -ffunction-sections with a `.cg_profile` call-graph profile, as
-/// `-fprofile-use` writes it, linked with `--icf=all`; found by
-/// call-graph-sort probes combining ICF and profiles).
 /// LLD 23 sorts by the call-graph profile after ICF and maps each edge's
-/// endpoints through `repl`, so an edge to a function that ICF folded
-/// (`main -> y`, `y` folded into the identical `x`) becomes an edge to the
-/// survivor and `x` is placed next to `main` (`x main pad2 pad1`). bald's
-/// `collect_call_graph` (`bald-layout-bin-order`) looks up the folded
-/// section's placement, finds none and drops the edge, so the hottest call
-/// of the profile is ignored and the text order differs
-/// (`pad2 main x pad1`).
+/// endpoints through `repl`, so an edge to a function that ICF folded (`main ->
+/// y`, `y` folded into the identical `x`) becomes an edge to the survivor and
+/// `x` is placed next to `main` (`x main pad2 pad1`).
 #[test]
 fn lld_call_graph_edge_to_a_folded_function_counts_for_its_survivor() {
     if !have("clang") {
@@ -167,21 +146,13 @@ fn lld_call_graph_edge_to_a_folded_function_counts_for_its_survivor() {
     assert_eq!(orders[1], orders[0], "text order: bald vs LLD 23");
 }
 
-/// Severity: runtime. Input: compiler-generated (clang -O2 -flto; a program
-/// that walks a `__start_ds_a`/`__stop_ds_a` linker set and keeps two
-/// handlers in a named `handlers` section, linked with `--gc-sections`;
-/// reduced from a random GC fuzz case with LTO).
-/// LLD 23 marks an IR symbol visible to regular objects
-/// (`VisibleToRegularObj`, the `x` in `--save-temps` resolutions) because
-/// of its section only when that section's `__start_`/`__stop_` symbol is
-/// in the symbol table (`usedStartStop`): `unused_handler` in `handlers`,
-/// which has no such reference, is internalized and deleted by LTO, so
-/// nothing references the `ds_a` entry `g`, start-stop GC drops `ds_a`
-/// and the program prints `ds_a 0 2`. bald marks every symbol defined in
-/// any C-identifier-named section visible (`-r=c.o,unused_handler,plx`),
-/// so the unused handler survives LTO as a global, lives in the same
-/// `handlers` section as the used one, keeps `g` and therefore `ds_a`
-/// alive, and the program prints `ds_a 4 2`.
+/// LLD 23 marks an IR symbol visible to regular objects (`VisibleToRegularObj`,
+/// the `x` in `--save-temps` resolutions) because of its section only when that
+/// section's `__start_`/`__stop_` symbol is in the symbol table
+/// (`usedStartStop`): `unused_handler` in `handlers`, which has no such
+/// reference, is internalized and deleted by LTO, so nothing references the
+/// `ds_a` entry `g`, start-stop GC drops `ds_a` and the program prints `ds_a 0
+/// 2`.
 #[test]
 fn lld_lto_keeps_c_identifier_section_symbols_visible_only_for_referenced_start_stop() {
     if !have("clang") {
@@ -213,16 +184,10 @@ fn lld_lto_keeps_c_identifier_section_symbols_visible_only_for_referenced_start_
     assert_eq!(runs[1], runs[0], "linker-set walk: bald vs LLD 23");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang -O1
-/// -ffunction-sections with an order file naming `pad2`, `y`, `main`,
-/// linked with `--icf=all`; found while probing ordering files with ICF).
-/// LLD 23 redirects every symbol of a folded section to the survivor
-/// before it builds the section order, so the order file's `y` (folded
-/// into the identical `x`) places `x` second: `pad2 x main pad1`. bald's
-/// `symbol_order_sections` (`bald-layout-bin-ordering`) ranks `y`'s own,
-/// now discarded, section and never the survivor, so `x` keeps its input
-/// place after the listed sections: `pad2 main x pad1`. A separate code
-/// path from the call-graph edge lookup above (same rule, its own fix).
+/// LLD 23 redirects every symbol of a folded section to the survivor before it
+/// builds the section order, so the order file's `y` (folded into the identical
+/// `x`) places `x` second: `pad2 x main pad1`. A separate code path from the
+/// call-graph edge lookup above (same rule, its own fix).
 #[test]
 fn lld_ordering_file_entry_for_a_folded_function_orders_its_survivor() {
     if !have("clang") {
@@ -264,18 +229,11 @@ fn gnu_ld() -> PathBuf {
         .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
 }
 
-/// Severity: rejection. Input: realistic-asm (a project-wide GNU ld 2.44
-/// `--section-ordering-file` that orders hot code and hot thread-local data,
-/// applied to a program of the project that has no TLS; probed after the
-/// d18a657d6 repair that made the file a script fragment).
 /// GNU ld 2.44 requires each output section the fragment names to be a
-/// statement of the link's script; the default script has `.tdata` and
-/// `.tbss`, so the link succeeds and `c_fn`, `a_fn` go first in `.text`.
-/// bald checks the names against the output sections the inputs actually
-/// created (`bald-layout-bin-ordering/src/section_order.rs`, `fragment`)
-/// and refuses: "section-ordering-file: output section .tdata must already
-/// exist". The same happens when `--gc-sections` empties a named output
-/// section (e.g. every `.rodata` input collected).
+/// statement of the link's script; the default script has `.tdata` and `.tbss`,
+/// so the link succeeds and `c_fn`, `a_fn` go first in `.text`. The same
+/// happens when `--gc-sections` empties a named output section (e.g. every
+/// `.rodata` input collected).
 #[test]
 fn gnu_section_ordering_fragment_may_name_an_empty_default_output_section() {
     if !gnu_ld().exists() || !have("gcc") || !have("nm") {
@@ -332,19 +290,10 @@ fn gnu_section_ordering_fragment_may_name_an_empty_default_output_section() {
     assert_eq!(orders[1], orders[0]);
 }
 
-/// Severity: wrong-output. Input: realistic-asm (a GNU ld 2.44
-/// `--section-ordering-file` that pulls a named code section, `fastpath`
-/// from `__attribute__((section("fastpath")))`, to the front of `.text`
-/// and the `hotvars` data section into `.data`; incomplete repair of
-/// d18a657d6).
 /// GNU ld 2.44 inserts the fragment's statements into the default script's
-/// output sections, so they capture any matching input, including sections
-/// that would otherwise be orphans: `fast_fn` is placed first in `.text`
-/// and `hot` in `.data`, and no `fastpath`/`hotvars` output section exists.
-/// bald's `fragment` (`bald-layout-bin-ordering/src/section_order.rs`) only
-/// reorders inputs whose own placement already is the named output section,
-/// so both stay orphan output sections (`fastpath` after `.text`, `hotvars`
-/// after `.data`) and the requested layout is not produced.
+/// output sections, so they capture any matching input, including sections that
+/// would otherwise be orphans: `fast_fn` is placed first in `.text` and `hot`
+/// in `.data`, and no `fastpath`/`hotvars` output section exists.
 #[test]
 fn gnu_section_ordering_fragment_captures_orphan_inputs() {
     if !gnu_ld().exists() || !have("gcc") || !have("readelf") {

@@ -1,6 +1,4 @@
-//! Round-10 audit: linker scripts run as ld.lld, compared with LLD 23.
 #![cfg(target_os = "linux")]
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
@@ -29,7 +27,6 @@ fn link(t: &TestDir, lld: bool, args: &[&str], out: &str) -> PathBuf {
     image
 }
 
-/// Both images: (reference, bald).
 fn link_both(t: &TestDir, args: &[&str], stem: &str) -> (PathBuf, PathBuf) {
     (link(t, true, args, &format!("{stem}.lld")), link(t, false, args, &format!("{stem}.bald")))
 }
@@ -57,18 +54,11 @@ fn symbol_section(image: &Path, name: &str) -> String {
         .unwrap_or_else(|| panic!("{} has no section {index}", image.display()))
 }
 
-/// Severity: runtime. Input: real-script:static arena `INSERT AFTER .data` fragment (heap/arena carve-outs in RTOS/game-engine/allocator builds).
-/// LLD 23 gives an output section with no input sections the allocation
-/// and write flags of the section before it, wherever the description
-/// comes from: `.heap (NOLOAD) : { . = ALIGN(16); __heap_start = .;
-/// . += 0x10000; __heap_end = .; }` inserted after `.data` is `SHF_WRITE`
-/// (`WA`) and sits in the read-write PT_LOAD. bald does this for a `-T`
-/// script, but for an INSERT script it makes the section `A` only and puts
-/// it in a PT_LOAD of its own with `R` permissions. ld.so maps that
-/// zero-fill segment read-only, so the shared library's first store to its
-/// arena kills the process with SIGSEGV (the kernel's executable loader
-/// happens to map zero-fill pages writable, hiding it in programs run
-/// directly).
+/// LLD 23 gives an output section with no input sections the allocation and
+/// write flags of the section before it, wherever the description comes from:
+/// `.heap (NOLOAD) : { . = ALIGN(16); __heap_start = .; . += 0x10000;
+/// __heap_end = .; }` inserted after `.data` is `SHF_WRITE` (`WA`) and sits in
+/// the read-write PT_LOAD.
 #[test]
 fn lld_insert_inputless_section_inherits_write_flag() {
     if !available("clang") {
@@ -131,17 +121,12 @@ fn lld_insert_inputless_section_inherits_write_flag() {
     );
 }
 
-/// Severity: wrong-output. Input: real-script:Linux 5.10/5.15 arch/arm64/kernel/vmlinux.lds.S (Android GKI, LLVM=1).
-/// LLD 23 makes a symbol assigned outside any output section relative to
-/// the last output section laid out before it. arm64's 5.10/5.15 kernel
-/// script ends its text with `.got.plt : { *(.got.plt) }` (empty in a
-/// kernel, so LLD drops it), then `. = ALIGN(SEGMENT_ALIGN); _etext = .;`
-/// and `RO_DATA`'s `.rodata`: LLD defines `_etext` in `.text` (`nm`: `T`).
-/// bald skips the dropped synthetic section forwards and defines `_etext`
-/// in `.rodata` (`nm`: `R`/`D`), so `System.map`, `/proc/kallsyms` and
-/// tools that classify kernel symbols by section (perf's kallsyms filter
-/// keeps only T/W/D/B) see the end-of-text marker as data. An empty
-/// user-named description in the same place is handled like LLD.
+/// LLD 23 makes a symbol assigned outside any output section relative to the
+/// last output section laid out before it. arm64's 5.10/5.15 kernel script ends
+/// its text with `.got.plt : { *(.got.plt) }` (empty in a kernel, so LLD drops
+/// it), then `. = ALIGN(SEGMENT_ALIGN); _etext = .;` and `RO_DATA`'s `.rodata`:
+/// LLD defines `_etext` in `.text` (`nm`: `T`). An empty user-named description
+/// in the same place is handled like LLD.
 #[test]
 fn lld_symbol_after_dropped_synthetic_section_stays_in_previous_section() {
     if !available("clang") {
@@ -178,21 +163,17 @@ fn lld_symbol_after_dropped_synthetic_section_stays_in_previous_section() {
     );
 }
 
-/// Severity: crash. Input: real-script:GNU ld's x86-64 default script (`ld --verbose`) with -mcmodel=medium large data.
-/// LLD 23 sizes `SIZEOF_HEADERS` for the program headers it really writes
-/// and keeps `.bss .lbss` and the page-aligned `.ldata` that follows them
-/// (`ALIGN(CONSTANT (MAXPAGESIZE)) + (. & (CONSTANT (MAXPAGESIZE) - 1))`,
-/// with no `.lrodata` input in between) in one read-write PT_LOAD. bald
-/// splits them into two PT_LOADs but reserves header space for one fewer
-/// program header: here it stops with "internal error: planned and
-/// emitted real program-header counts differ". With a gcc-built glibc
-/// program and the full default script it does not even notice, and
-/// writes 16 program headers into room for 15: the table runs over
-/// `.interp`, `PT_INTERP` names an empty interpreter and the kernel
-/// refuses to run the program ("required file not found"). The same
-/// happens for any NOBITS section followed by a page-aligned PROGBITS one
-/// (a `(NOLOAD)` section, or `.bss` then `. = ALIGN(0x1000); .stack :
-/// { . += 0x4000; }`) when the script starts at `SIZEOF_HEADERS`.
+/// LLD 23 sizes `SIZEOF_HEADERS` for the program headers it really writes and
+/// keeps `.bss .lbss` and the page-aligned `.ldata` that follows them
+/// (`ALIGN(CONSTANT (MAXPAGESIZE)) + (. & (CONSTANT (MAXPAGESIZE) - 1))`, with
+/// no `.lrodata` input in between) in one read-write PT_LOAD. With a gcc-built
+/// glibc program and the full default script it does not even notice, and
+/// writes 16 program headers into room for 15: the table runs over `.interp`,
+/// `PT_INTERP` names an empty interpreter and the kernel refuses to run the
+/// program ("required file not found"). The same happens for any NOBITS section
+/// followed by a page-aligned PROGBITS one (a `(NOLOAD)` section, or `.bss`
+/// then `. = ALIGN(0x1000); .stack : { . += 0x4000; }`) when the script starts
+/// at `SIZEOF_HEADERS`.
 #[test]
 fn lld_sizeof_headers_counts_load_after_nobits() {
     if !available("clang") {

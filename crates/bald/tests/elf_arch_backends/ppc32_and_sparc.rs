@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 audit of bald's 32-bit PowerPC (secure-PLT SysV ABI) and SPARC V9
-//! ELF backends: GCC/Clang-compiled objects linked by bald's GNU and ld.lld
-//! personalities and compared with GNU ld 2.42 (`powerpc64-linux-gnu-ld -m
-//! elf32ppclinux --secure-plt`) and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -52,7 +47,6 @@ fn compile(dir: &Path, gcc: (&str, &[&str]), name: &str, source: &str, flags: &[
     obj
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
     let link = dir.join(personality);
     if !link.exists() {
@@ -97,21 +91,10 @@ fn call_labels(objdump: &str, file: &Path) -> Vec<(String, String)> {
     calls
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// The 32-bit PowerPC counterpart of round 7's ppc64 PLT-label finding
-/// (`audit7_s390_ppc::ppc64le_plt_call_stubs_are_labelled_with_their_own_imports`),
-/// whose repair (`bald-arm-mapping` `wide::ppc_symbols`) only runs for
-/// AArch64 and ppc64. Any `-fPIC` ppc32 library calling into another shared
-/// library: GNU ld 2.42 and LLD 23 both name each PLT call stub with a local
-/// `.symtab` symbol (`00008000.got2.plt_pic32.lib_add`), so `objdump -d`
-/// and gdb show each call as `bl <...plt_pic32.lib_add>`. bald (both the
-/// `ld` and `ld.lld` personalities) emits no stub symbols for its `.glink`
-/// entries, and objdump has no synthetic `@plt` names for them either, so
-/// every call is labelled relative to an unrelated symbol (`bl <tls_g+0x4a0>`
-/// or `<call_add-0x24>`) and no import name appears in the disassembly or a
-/// debugger's backtrace through the stub. Found disassembling a ppc32 C
-/// library linked with bald next to its GNU-linked build.
+/// Any `-fPIC` ppc32 library calling into another shared library: GNU ld 2.42
+/// and LLD 23 both name each PLT call stub with a local `.symtab` symbol
+/// (`00008000.got2.plt_pic32.lib_add`), so `objdump -d` and gdb show each call
+/// as `bl <...plt_pic32.lib_add>`.
 #[test]
 fn ppc32_plt_call_stubs_are_labelled_with_their_own_imports() {
     let Some(gcc) = ppc32_gcc() else {
@@ -209,22 +192,12 @@ fn symbol(file: &Path, name: &str) -> Option<u64> {
     })
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// The 32-bit PowerPC counterpart of round 6's ppc64 finding
-/// (`audit6_cross::ppc64_lazy_glink_resolver_has_an_unwind_fde`), whose
-/// repair (`bald-plt-unwind` `ppc64::attach`) only covers ppc64: the generic
-/// path returns early for everything but x86. GNU ld defaults to
-/// `--ld-generated-unwind-info`, and for a secure-PLT ppc32 library it
-/// appends an FDE covering its PLT stubs and `__glink_PLTresolve` ("r65 in
-/// r0" across the resolver's `mflr r0; bcl 20,31,.+4; ...; mtlr r0`), so
-/// libgcc's `_Unwind_Backtrace`, perf and gdb can step out of a PC sampled
-/// in the PLT. bald's `.glink` has no FDE at all (nor an `.eh_frame_hdr`
-/// entry), although every one of its self-locating PLT entries clobbers LR
-/// with the same `mflr r0; bcl 20,31` sequence: an unwinder interrupting a
-/// lazy-binding call there finds no CFI and stops, or takes the clobbered LR
-/// as the return address. Found comparing the `.eh_frame` of a ppc32 C
-/// library linked by GNU ld and by bald (one FDE fewer).
+/// The generic path returns early for everything but x86. GNU ld defaults to
+/// `--ld-generated-unwind-info`, and for a secure-PLT ppc32 library it appends
+/// an FDE covering its PLT stubs and `__glink_PLTresolve`, so libgcc's
+/// `_Unwind_Backtrace`, perf and gdb can step out of a PC sampled in the PLT.
+/// Found comparing the `.eh_frame` of a ppc32 C library linked by GNU ld and by
+/// bald (one FDE fewer).
 #[test]
 fn ppc32_glink_has_an_unwind_fde() {
     let Some(gcc) = ppc32_gcc() else {

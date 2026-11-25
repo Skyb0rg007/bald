@@ -1,27 +1,17 @@
-//! Round-34 audit: performance rewrites under memory pressure.
 #![cfg(target_os = "linux")]
-
 use std::process::Command;
 
-/// Severity: crash. Input: realistic-asm.
-///
 /// GNU ld (and ld.lld) link a trivial static program under any address-space
 /// limit (`ulimit -v`) that leaves room for their small working set; GNU ld
-/// 2.44 links this one under a 100 MiB limit. bald's bump allocator reserves
-/// the largest power of two of virtual address space that `mmap` grants
-/// (halving from 64 GiB down to 64 MiB), so under a limit just above a power
-/// of two it takes roughly half or more of the whole budget for itself. The
-/// worker threads' glibc arenas and stacks then cannot be mapped: with four
-/// threads the link aborts ("Fatal glibc error: failed to register TLS
-/// destructor: out of memory", killed by SIGABRT) under 768-832 MiB limits and
-/// fails with "Resource temporarily unavailable (os error 11)" from thread
-/// creation under 1216-1280 MiB limits, while it succeeds under smaller limits
-/// such as 704 MiB. Observable: builds in address-space-limited CI containers
-/// or sandboxes fail (non-monotonically in the limit) with a crash for links
-/// the reference linker handles; on hosts with more cores the default thread
-/// count widens the failing windows. Likely crate: bald-bumpalloc
-/// (`reserve_region`/`init_slow`), which should leave headroom below
-/// RLIMIT_AS for the rest of the process.
+/// 2.44 links this one under a 100 MiB limit. The worker threads' glibc arenas
+/// and stacks then cannot be mapped: with four threads the link aborts ("Fatal
+/// glibc error: failed to register TLS destructor: out of memory", killed by
+/// SIGABRT) under 768-832 MiB limits and fails with "Resource temporarily
+/// unavailable (os error 11)" from thread creation under 1216-1280 MiB limits,
+/// while it succeeds under smaller limits such as 704 MiB. Observable: builds
+/// in address-space-limited CI containers or sandboxes fail (non-monotonically
+/// in the limit) with a crash for links the reference linker handles; on hosts
+/// with more cores the default thread count widens the failing windows.
 #[test]
 fn address_space_limit_does_not_crash_a_trivial_link() {
     let dir = tempfile::tempdir().unwrap();

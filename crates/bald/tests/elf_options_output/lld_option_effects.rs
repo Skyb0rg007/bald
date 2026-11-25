@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of how ELF options change the output of bald's ld.lld
-//! personality, against ld.lld 23 on small inputs (LLDOPTS).
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -13,7 +10,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -85,15 +81,10 @@ fn section_names(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output (a note LLD leaves to the final link).
-/// Reference: LLD 23 adds `.note.package` only to final links: `ld.lld -r
+/// LLD 23 adds `.note.package` only to final links: `ld.lld -r
 /// --package-metadata='{}'` writes an object without it (it keeps
 /// `.note.gnu.build-id` under `--build-id`). GNU ld 2.42 does keep it in
 /// `-r`, so this is ld.lld-mode only.
-/// Repro: `ld.lld -r t.o --package-metadata='{}' -o r.o` → LLD: no
-/// `.note.package`; bald: `.note.package` (20 bytes).
-/// Offender: `bald-layout-bin/src/lib.rs` (`package` note creation has no
-/// relocatable check in ld.lld mode).
 #[test]
 fn lld_relocatable_link_writes_no_package_note() {
     let dir = scratch("pkgreloc");
@@ -103,16 +94,10 @@ fn lld_relocatable_link_writes_no_package_note() {
     assert!(!names.iter().any(|name| name == ".note.package"), "sections {names:?}");
 }
 
-/// Severity: wrong-output (duplicate tar members).
-/// Reference: LLD's `--reproduce` writes each file once: `TarWriter::append`
+/// LLD's `--reproduce` writes each file once: `TarWriter::append`
 /// skips a path it has already stored (`if (!files.insert(fullPath).second)
 /// return;`). A file reached by two spellings (`-L. -lz` finds `./libz.a`,
 /// and `libz.a` is also named directly) is one tar member.
-/// Repro: `ld.lld t.o -L. -lz libz.a --reproduce=r.tar -o t; tar tf r.tar`
-/// → LLD lists `r/<cwd>/libz.a` once; bald twice.
-/// Offender: `bald-reproduce/src/lib.rs` `write` (deduplicates the raw
-/// paths, `files.retain(... seen.insert(f.clone()))`, before they are
-/// normalised to stored names).
 #[test]
 fn lld_reproduce_stores_a_file_once() {
     let dir = scratch("repro");
@@ -127,19 +112,12 @@ fn lld_reproduce_stores_a_file_once() {
     assert_eq!(copies, 1, "tar members:\n{list}");
 }
 
-/// Severity: wrong-output (metadata: invented `STT_FILE` symbols).
-/// Reference: LLD 23 copies an object's local symbols as they are and never
+/// LLD 23 copies an object's local symbols as they are and never
 /// synthesizes an `STT_FILE`; an input without one (assembler output with no
 /// `.file`) contributes its locals with no file symbol, and a hidden global
 /// demoted to local joins its file's group. Synthesizing a `FILE` named
 /// after the object (and an empty-named one before demoted symbols) is GNU
 /// ld's rule (its `elf_link_input_bfd` / `elf_link_output_extsym`).
-/// Repro: `printf '.globl _start\n_start: call loc\nloc: ret\n.globl h\n.hidden h\nh: ret\n' | llvm-mc ...;
-/// ld.lld t.o -o t; readelf -s t` → LLD: no FILE symbol; bald: `FILE t.o`
-/// and an empty-named `FILE`.
-/// Offender: `bald-layout-assign-locals/src/lib.rs` (the `STT_FILE` record
-/// built from `object.origin.file_names` regardless of personality) and the
-/// demoted-symbol block's empty `STT_FILE`.
 #[test]
 fn lld_symtab_has_no_synthesized_file_symbols() {
     let dir = scratch("filesym");
@@ -150,17 +128,11 @@ fn lld_symtab_has_no_synthesized_file_symbols() {
     assert!(files.is_empty(), "FILE symbols in the output:\n{symbols}");
 }
 
-/// Severity: wrong-output (metadata: DT_RELACOUNT under `-z nocombreloc`).
-/// Reference: LLD 23 sorts dynamic relocations and writes `DT_RELACOUNT`
+/// LLD 23 sorts dynamic relocations and writes `DT_RELACOUNT`
 /// only under `-z combreloc` (the default): its `RelocationSection` sorts
 /// when `ctx.arg.zCombreloc`, and `DT_RELACOUNT` is added only `if
 /// (ctx.arg.zCombreloc && numRelativeRelocs)`. With `-z nocombreloc` the
 /// table keeps its order and has no count.
-/// Repro: a `-shared` with one RELATIVE and three `R_X86_64_64` →
-/// `ld.lld -shared -z nocombreloc t.o` → LLD: no RELACOUNT; bald: RELACOUNT 1.
-/// Offender: `bald-output-dyn-tables/src/table.rs` (`DT_RELACOUNT` pushed
-/// whenever `layout.relacount > 0`; `no_combreloc` is not consulted in
-/// ld.lld mode).
 #[test]
 fn lld_nocombreloc_writes_no_relacount() {
     let dir = scratch("nocombreloc");
@@ -173,22 +145,11 @@ fn lld_nocombreloc_writes_no_relacount() {
     assert!(dynamic.contains("RELACOUNT"), "default -z combreloc keeps RELACOUNT:\n{dynamic}");
 }
 
-/// Severity: link failure on large inputs (relocation overflow LLD avoids).
-/// Reference: LLD 23 (x86-64) ranks `.ltext` (SHF_X86_64_LARGE code) first,
-/// before `.lrodata` and every small section (`getSectionRank`: large
-/// sections are kept away from the small-model window), so `.rodata`,
-/// `.text`, `.data` and `.bss` stay together and small-model code reaches
-/// its data with 32-bit PC-relative relocations however large `.ltext`
-/// grows. bald puts `.ltext` right after `.text`, between the small code
-/// and the small read-only/writable data, so a large `.ltext` (> 2 GiB of
-/// `-mcmodel=large` code) pushes `.rodata`/`.data` out of the reach of
-/// `R_X86_64_PC32` from `.text`.
-/// Repro: `.ltext`, `.text`, `.rodata`, `.data` inputs → `ld.lld t.o` →
-/// LLD: `.ltext .lrodata .rodata .text ... .data .bss .ldata .lbss`; bald:
-/// `.lrodata .text .ltext .rodata ... .data .bss .ldata .lbss` (also with
-/// `-z noseparate-code`: `... .text .ltext .tdata ...`).
-/// Offender: built-in ld.lld section order (`bald-layout-builtin-order`
-/// `key`/`sort_lld`: `.ltext` takes the ordinary code rank).
+/// LLD 23 (x86-64) ranks `.ltext` (SHF_X86_64_LARGE code) first, before
+/// `.lrodata` and every small section (`getSectionRank`: large sections are
+/// kept away from the small-model window), so `.rodata`, `.text`, `.data` and
+/// `.bss` stay together and small-model code reaches its data with 32-bit
+/// PC-relative relocations however large `.ltext` grows.
 #[test]
 fn lld_large_text_is_placed_before_small_sections() {
     let dir = scratch("ltext");
@@ -211,16 +172,10 @@ fn lld_large_text_is_placed_before_small_sections() {
     }
 }
 
-/// Severity: wrong-output (option ignored; documented as unsupported).
-/// Reference: LLD 23 implements `-z lrodata-after-bss`: `.lrodata` moves
-/// from ahead of `.rodata` to after `.lbss` (`.bss .lbss .lrodata .ldata`),
-/// keeping large read-only data out of the read-only/text window of a
-/// non-PIE whose `.lrodata` exceeds 2 GiB. bald warns "-z
-/// lrodata-after-bss ignored" and keeps `.lrodata` first.
-/// Repro: `ld.lld -z lrodata-after-bss t.o` with `.lrodata`, `.lbss` →
-/// LLD: `.lrodata` above `.lbss`; bald: `.lrodata` below `.text`.
-/// Offender: `bald-args-values` `handle_z` (the keyword is accepted only to
-/// warn); the built-in layout has no such placement.
+/// LLD 23 implements `-z lrodata-after-bss`: `.lrodata` moves from ahead of
+/// `.rodata` to after `.lbss` (`.bss .lbss .lrodata .ldata`), keeping large
+/// read-only data out of the read-only/text window of a non-PIE whose
+/// `.lrodata` exceeds 2 GiB.
 #[test]
 fn lld_lrodata_after_bss_moves_lrodata_after_lbss() {
     let dir = scratch("lrodata");
@@ -236,15 +191,10 @@ fn lld_lrodata_after_bss_moves_lrodata_after_lbss() {
     assert!(at(".lrodata") > at(".lbss"), "sections {sections:?}");
 }
 
-/// Severity: wrong-output (merged across inputs `--unique` keeps apart).
-/// Reference: LLD's `--unique` gives every orphan input section its own
+/// LLD's `--unique` gives every orphan input section its own
 /// output section, mergeable ones included, so two `.rodata.str1.1` inputs
 /// holding the same string become two `.rodata` output sections of 2 bytes
 /// each (nothing is deduplicated between them).
-/// Repro: two `.rodata.str1.1` inputs (`unique,1` / `unique,2`) each with
-/// `"a"` → `ld.lld --unique t.o` → LLD: two `.rodata`; bald: one.
-/// Offender: `--unique` placement (`bald-layout-bin` orphan binning) folds
-/// mergeable inputs into one merged output before making them unique.
 #[test]
 fn lld_unique_keeps_mergeable_inputs_apart() {
     let dir = scratch("unique");
@@ -260,20 +210,12 @@ fn lld_unique_keeps_mergeable_inputs_apart() {
     assert_eq!(count, 2, "sections {names:?}");
 }
 
-/// Severity: wrong-output (GOT slot and load LLD rewrites away).
-/// Reference: LLD 23 (LoongArch) rewrites an adjacent `pcalau12i` +
+/// LLD 23 (LoongArch) rewrites an adjacent `pcalau12i` +
 /// `ld.d` pair (`R_LARCH_GOT_PC_HI20` + `R_LARCH_GOT_PC_LO12`) against a
 /// non-preemptible, non-IFUNC symbol to `pcalau12i` + `addi.d` (PC-relative
 /// address, no GOT load) whether or not the pair carries `R_LARCH_RELAX`
 /// and also under `--no-relax`; only shrinking to `pcaddi` needs RELAX
 /// markers and relaxation.
-/// Repro: `pcalau12i $a0, %got_pc_hi20(f); ld.d $a0, $a0, %got_pc_lo12(f)`
-/// (llvm-mc `-mattr=-relax`), `ld.lld t.o` (and `-mattr=+relax` with
-/// `--no-relax`) → LLD: `pcalau12i; addi.d`; bald: `pcalau12i; ld.d` from
-/// a GOT slot.
-/// Offender: `bald-reloc-scan-loongarch64/src/lib.rs` `relaxable_pair` /
-/// `relaxable_got_load` (requires RELAX markers; the rewrite is tied to
-/// relaxation).
 #[test]
 fn lld_loongarch_got_pair_becomes_pc_relative_without_relaxation() {
     let dir = scratch("larchgot");
@@ -296,20 +238,12 @@ fn symbols_by_address(image: &Path) -> Vec<String> {
     text.lines().filter_map(|line| line.split_whitespace().nth(2).map(str::to_string)).collect()
 }
 
-/// Severity: wrong-output (ordering file overridden by `--shuffle-sections`).
-/// Reference: LLD 23 applies `--shuffle-sections` to the input-section list
+/// LLD 23 applies `--shuffle-sections` to the input-section list
 /// first (`shuffleSections` permutes `ctx.inputSections`, `-1` reverses the
 /// matches), and only then sorts each output section by the
 /// `--symbol-ordering-file` / `--call-graph-ordering-file` priorities
 /// (`sortSection`, a stable sort), so the ordered sections still come first,
 /// in file order, and only the rest is disturbed.
-/// Repro: `.text.f0`..`.text.f5`, order file `f5\nf2\n`, `ld.lld
-/// --shuffle-sections='.text*=-1' --symbol-ordering-file=o t.o` → LLD:
-/// `f5 f2 f4 f3 f1 f0 _start`; bald: `f4 f3 f1 f0 _start f2 f5` (the ordered
-/// sections were reversed with the others). Same with a call-graph file.
-/// Offender: `bald-layout-bin-ordering/src/lib.rs` (`--shuffle-sections` /
-/// `--reverse-sections` pass permutes sections already placed by the
-/// ordering file).
 #[test]
 fn lld_shuffle_sections_keeps_ordering_file_priorities() {
     let dir = scratch("shuffleorder");
@@ -331,21 +265,12 @@ fn lld_shuffle_sections_keeps_ordering_file_priorities() {
     }
 }
 
-/// Severity: wrong-output (report format).
-/// Reference: LLD 23 prints its `--print-gc-sections`, `--print-icf-sections`
+/// LLD 23 prints its `--print-gc-sections`, `--print-icf-sections`
 /// and `-y`/`--trace-symbol` lines with `message()`, without a tool-name
 /// prefix, and names sections as `file:(section)`:
 /// `removing unused section t.o:(.text.dead)`, `selected section
 /// t.o:(.text.a)`, `t.o: definition of _start`. The `ld: ` prefix and the
 /// `'.text.dead' in file 't.o'` quoting are GNU ld's (`_bfd_error_handler`).
-/// Repro: `ld.lld --gc-sections --print-gc-sections t.o` → LLD
-/// `removing unused section t.o:(.text.dead)`; bald `bald: removing unused
-/// section '.text.dead' in file 't.o'` (and `bald: selected section ...`,
-/// `bald: t.o: definition of _start`).
-/// Offender: `bald-gc-state/src/report.rs` `collected_sections`,
-/// `bald-elf-finish-resolution/src/post_resolution.rs` (ICF report),
-/// `bald-elf-reports/src/symbol_trace.rs` `visit` (GNU format in both
-/// personalities).
 #[test]
 fn lld_report_lines_use_lld_format() {
     let dir = scratch("reportfmt");
@@ -366,19 +291,12 @@ fn lld_report_lines_use_lld_format() {
     assert!(text.lines().any(|line| line == "t.o: definition of _start"), "-y trace:\n{text}");
 }
 
-/// Severity: wrong-output (trace lines missing).
-/// Reference: LLD 23's `-y`/`--trace-symbol` reports every event on a
+/// LLD 23's `-y`/`--trace-symbol` reports every event on a
 /// traced symbol as it happens: an archive symbol entered as lazy prints
 /// `lib.a(m.o): lazy definition of bar` even when a later reference
 /// extracts the member (then `reference to bar` and `definition of bar`
 /// follow), and a `-u foo` placeholder prints `<internal>: reference to
 /// foo`.
-/// Repro: `t.o` (`_start`), `lib.a` with `m.o` (`bar`) then `f.o` (`foo`
-/// calls `bar`): `ld.lld t.o lib.a -u foo -y bar` → LLD prints
-/// `lib.a(m.o): lazy definition of bar` first; bald omits it. `-y foo` →
-/// LLD `<internal>: reference to foo`; bald omits it.
-/// Offender: `bald-elf-reports/src/symbol_trace.rs` `visit` (lazy lines
-/// only for members that stay unextracted; `<internal>` only for those).
 #[test]
 fn lld_trace_symbol_reports_lazy_and_command_line_references() {
     let dir = scratch("tracelazy");
@@ -395,16 +313,10 @@ fn lld_trace_symbol_reports_lazy_and_command_line_references() {
     assert!(text.contains("<internal>: reference to foo"), "-y foo:\n{text}");
 }
 
-/// Severity: wrong-output (option ignored under a linker script).
-/// Reference: LLD 23 applies `--shuffle-sections` with a `SECTIONS` script
+/// LLD 23 applies `--shuffle-sections` with a `SECTIONS` script
 /// too: each input-section description takes its matches in the shuffled
 /// (`-1`: reversed) order, so `.text : { *(.text._start) *(.text.f*) }`
 /// with `--shuffle-sections='*=-1'` places `_start f5 f4 f3 f2 f1 f0`.
-/// Repro: that script, `ld.lld -T s.t --shuffle-sections='*=-1' t.o` →
-/// LLD `_start f5 ... f0`; bald warns "the script's order governs, leaving
-/// it alone" and keeps `_start f0 ... f5`.
-/// Offender: `bald-layout-bin-ordering/src/lib.rs` (the `scripted` branch
-/// of the `--reverse-sections`/`--shuffle-sections` pass).
 #[test]
 fn lld_shuffle_sections_applies_under_a_script() {
     let dir = scratch("shufflescript");
@@ -419,22 +331,10 @@ fn lld_shuffle_sections_applies_under_a_script() {
     assert_eq!(order, ["_start", "f5", "f4", "f3", "f2", "f1", "f0"], "order {order:?}");
 }
 
-/// Severity: wrong-output (RELRO data placed before the code, in the
-/// headers' segment, which becomes writable).
-/// Reference: LLD 23 keeps its usual order when an input brings a NOBITS
+/// LLD 23 keeps its usual order when an input brings a NOBITS
 /// RELRO section (`.bss.rel.ro`): `.rodata`, `.text`, then the RELRO run
 /// `.data.rel.ro .bss.rel.ro .relro_padding`, then `.data`; the ELF and
 /// program headers stay in the first, read-only LOAD.
-/// Repro: `.rodata`, `.data.rel.ro`, `.bss.rel.ro` (`@nobits`), `.data`
-/// inputs → `ld.lld t.o` → bald places `.data.rel.ro .bss.rel.ro` first, in
-/// an RW LOAD at the image base that also maps the headers, ahead of
-/// `.text` (also with `-pie`/`-shared`).
-/// The same happens to a writable-executable input (`.wx`, `"awx"`): LLD
-/// places it after `.text`, before `.data`; bald puts it ahead of `.text`.
-/// Offender: `bald-layout-builtin-order/src/lib.rs` `sort_lld` (the
-/// RELRO-tail branch keys the RELRO group with rank `30`, and the WAX
-/// branch sets `key.0 = 27`, while every other section's key is
-/// `small_rank`'s `rank * 4`, so both sort ahead of the code).
 #[test]
 fn lld_nobits_relro_input_keeps_relro_after_text() {
     let dir = scratch("bssrelro");
@@ -462,18 +362,11 @@ fn lld_nobits_relro_input_keeps_relro_after_text() {
     assert!(at(".text") < at(".wx"), "writable code before .text: {sections:?}");
 }
 
-/// Severity: wrong-output (code moved between hot/cold output sections).
-/// Reference: LLD 23 folds identical sections only within one output
+/// LLD 23 folds identical sections only within one output
 /// section. Under `-z keep-text-section-prefix`, `.text.hot.a`, `.text.b`
 /// and `.text.unlikely.c` go to `.text.hot`, `.text` and `.text.unlikely`,
 /// so `--icf=all` keeps all three (without the option they share `.text`
 /// and fold).
-/// Repro: three identical functions in those sections, `ld.lld --icf=all
-/// -z keep-text-section-prefix t.o` → LLD: `a`, `b`, `c` at three addresses;
-/// bald folds `b` and `c` into `a` (in `.text.hot`).
-/// Offender: `bald-icf/src/lib.rs` (`separate_outputs` runs only with a
-/// script; the built-in layout's `-z keep-text-section-prefix` outputs are
-/// not told apart).
 #[test]
 fn lld_icf_keeps_text_prefix_outputs_apart() {
     let dir = scratch("icfprefix");
@@ -495,17 +388,11 @@ fn lld_icf_keeps_text_prefix_outputs_apart() {
     }
 }
 
-/// Severity: wrong-output (TLS IE kept where LLD rewrites it to LE).
-/// Reference: LLD 23 (LoongArch) rewrites an executable's
+/// LLD 23 (LoongArch) rewrites an executable's
 /// `pcalau12i`+`ld.d` initial-exec pair (`R_LARCH_TLS_IE_PC_HI20` /
 /// `_LO12`) against a local-exec-able thread-local to `lu12i.w`/`ori` (or
 /// `nop`+`ori`) in every case, `--no-relax` included: the TLS rewrite is
 /// not a relaxation LLD lets `--no-relax` turn off.
-/// Repro: `la.tls.ie $a0, tv` (llvm-mc `-mattr=+relax`), `ld.lld --no-relax
-/// t.o` → LLD `nop; ori $a0, $zero, 0`; bald `pcalau12i; ld.d` from a GOT
-/// slot (without `--no-relax` bald rewrites it like LLD).
-/// Offender: `bald-output-apply-loongarch64/src/lib.rs` (the
-/// `R_LARCH_TLS_IE_PC_HI20` rewrite arm requires `layout.x86_relax`).
 #[test]
 fn lld_loongarch_tls_ie_becomes_le_under_no_relax() {
     let dir = scratch("larchie");

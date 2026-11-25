@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-12 audit of PowerPC: branch routing after the stub-group repair,
-//! TOC/pcrel interworking, `.toc` placement and TOC-base selection, ELFv1
-//! descriptors, ppc32 `.got2`/secure-PLT/TLS, compared with GNU ld 2.42
-//! (`powerpc64le-linux-gnu-ld`) and LLD 23 and run under qemu-user.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -26,7 +21,6 @@ fn describe(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -79,23 +73,17 @@ v:\t.quad 42
 .LC0:\t.tc v[TC], v
 ";
 
-/// Severity: rejection. Input: realistic-asm (hand-written `@toc` load with
-/// a minimal freestanding linker script; incomplete repair of F870).
-///
 /// With a SECTIONS script that names only `.text` (or `.text` and `.data`),
-/// `.got` and `.toc` are orphans. GNU ld 2.42 drops the empty `.got`,
-/// takes the TOC base from the first of `.got`/`.toc` it emits, and so puts
-/// `.TOC.` 0x8000 above the `.toc` start; the program loads 42 through the
-/// TOC. F870 fixed this for bald's ld.lld personality (`.got` ranked before
-/// `.toc`, as LLD does), but bald's GNU personality still emits an 8-byte
-/// header-only `.got` *after* the orphan `.toc` and bases `.TOC.` on it, so
-/// a one-entry TOC is at `.TOC.` - 0x8008 and the link is refused
-/// ("relocation R_PPC64_TOC16_DS against `.toc` is out of range: -32776 …
-/// the TOC is too large for -mcmodel=small code"). Same with
-/// `SECTIONS { .text … .data … }`, with `.got` named after `.data`, and with
-/// `.toc` named but `.got` left orphan. Likely in the GNU-mode orphan rank of
-/// `.got` relative to `.toc` (crates/bald-layout-script-orphans) and/or the
-/// TOC base choice in crates/bald-layout-dyn-got.
+/// `.got` and `.toc` are orphans. GNU ld 2.42 drops the empty `.got`, takes the
+/// TOC base from the first of `.got`/`.toc` it emits, and so puts `.TOC.`
+/// 0x8000 above the `.toc` start; the program loads 42 through the TOC. F870
+/// fixed this for bald's ld.lld personality (`.got` ranked before `.toc`, as
+/// LLD does), but bald's GNU personality still emits an 8-byte header-only
+/// `.got` *after* the orphan `.toc` and bases `.TOC.` on it, so a one-entry TOC
+/// is at `.TOC.` - 0x8008 and the link is refused ("relocation R_PPC64_TOC16_DS
+/// against `.toc` is out of range: -32776 … the TOC is too large for
+/// -mcmodel=small code"). Same with `SECTIONS { .text … .data … }`, with `.got`
+/// named after `.data`, and with `.toc` named but `.got` left orphan.
 #[test]
 fn gnu_ppc64_orphan_toc_under_a_text_only_script_is_within_the_toc_window() {
     if !have(AS) {
@@ -131,24 +119,14 @@ fn gnu_ppc64_orphan_toc_under_a_text_only_script_is_within_the_toc_window() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (reduced: a
-/// `-mcmodel=medium` translation unit whose `.toc` exceeds 64 KiB, e.g. a
-/// large generated table module, linked before a `-mcmodel=small` object or
-/// hand-written `@toc` assembly; incomplete repair of F870, whose source is
-/// lld's `ppc64-sort-small-cm-relocs.s`).
-///
 /// LLD 23 partitions the `.toc` input sections so that those of files using
-/// small-code-model TOC relocations (`R_PPC64_TOC16_DS` etc.) come first,
-/// right after `.got`, inside the 16-bit window around `.TOC.`; the
-/// medium-model `.toc` (reached with `@ha`/`@l` pairs) follows. Here
-/// `big.o` (9000 `.tc` entries, 72000 bytes) precedes `start.o` on the
-/// command line; LLD places `start.o`'s entry at `.TOC.` - 32760 and the
-/// program exits 42. GNU ld 2.42 links it too (its default `--toc-sort` does
-/// the same). bald keeps command-line order in both personalities, so the
-/// small-model entry lands 39240 bytes above `.TOC.` and the link is refused
-/// ("relocation R_PPC64_TOC16_DS against `.toc` is out of range: 39240 …").
-/// This is not GNU's multi-TOC: the small-model TOC itself is 8 bytes.
-/// Likely in the `.toc` input ordering (crates/bald-layout-* section sort).
+/// small-code-model TOC relocations (`R_PPC64_TOC16_DS` etc.) come first, right
+/// after `.got`, inside the 16-bit window around `.TOC.`; the medium-model
+/// `.toc` (reached with `@ha`/`@l` pairs) follows. Here `big.o` (9000 `.tc`
+/// entries, 72000 bytes) precedes `start.o` on the command line; LLD places
+/// `start.o`'s entry at `.TOC.` - 32760 and the program exits 42. GNU ld 2.42
+/// links it too (its default `--toc-sort` does the same). This is not GNU's
+/// multi-TOC: the small-model TOC itself is 8 bytes.
 #[test]
 fn ppc64_small_model_toc_sections_are_placed_before_medium_model_ones() {
     if !have(AS) {

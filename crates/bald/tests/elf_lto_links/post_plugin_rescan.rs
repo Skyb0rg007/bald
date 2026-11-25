@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-30 audit of the GNU LTO post-plugin rescan repairs (25c096b47,
-//! 0bace1689, 78cde9b62, f6bfae5c1): neighbouring archive layouts,
-//! reduced and checked against GNU ld 2.44.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -86,7 +82,7 @@ impl Case {
         );
     }
 
-    /// Run `program` (in the case directory, finding its libraries there).
+    /// Run `program`.
     fn run(&self, program: &str) -> String {
         let out = Command::new(self.dir.join(program))
             .env("LD_LIBRARY_PATH", &self.dir)
@@ -125,31 +121,17 @@ fn have_gcc_lto(dir: &Path) -> bool {
     ok
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// using a static library whose extracted member has an optional (weak)
-/// hook that a later member of the same archive and a later shared library
-/// both define; neighbour of the 0bace1689/25c096b47 repair of
-/// `audit26_seeds::gnu_post_plugin_rescan_extracts_a_member_for_a_weak_reference_to_a_shared_definition`).
-///
 /// GNU ld's post-plugin rescan extracts a member for a weak reference that a
 /// later shared library defines only when that member was read before the
-/// weakly referencing member: with `libA.a` = `h.o`, `g.o` it extracts `h.o`
-/// (the repaired case), with `libA.a` = `g.o`, `h.o` it does not, exactly as
-/// with `h.o` in a separate archive after `libA.a` (`-lA -lH -lL`, which
-/// bald already matches). For `gcc -flto m.o -L. -lA -lL` with
-/// `libA.a` = `g.o h.o`, GNU ld 2.44 prints `ctor g`, `L:h` and leaves `h`
-/// an undefined weak import. bald's GNU personality now extracts `h.o`
-/// too (`ctor g`, `ctor h`, `A:h`, `h` defined and exported): an extra
-/// member's constructor runs and the library's hook is overridden.
-/// The same happens for `h.o` in a later archive of the same group
-/// (`--start-group -lA -lH --end-group -lL`, also with `-lL` inside the
-/// group, where GNU ld leaves `h.o` out as well), `-shared`, thin
-/// archives, a fat `h.o`, clang's LLVMgold, AArch64 and RISC-V.
-/// Likely: crates/bald-lto-rescan/src/lib.rs (`weak_member_references`
-/// compares the candidate member's archive rank with the referrer's,
-/// `member.rank <= rank`, so every member of the referrer's own archive
-/// qualifies whatever its position; 25c096b47 introduced read positions
-/// only for the DSO side).
+/// weakly referencing member: with `libA.a` = `h.o`, `g.o` it extracts `h.o`,
+/// with `libA.a` = `g.o`, `h.o` it does not, exactly as with `h.o` in a
+/// separate archive after `libA.a` (`-lA -lH -lL`, which bald already matches).
+/// For `gcc -flto m.o -L. -lA -lL` with `libA.a` = `g.o h.o`, GNU ld 2.44
+/// prints `ctor g`, `L:h` and leaves `h` an undefined weak import. The same
+/// happens for `h.o` in a later archive of the same group (`--start-group -lA
+/// -lH --end-group -lL`, also with `-lL` inside the group, where GNU ld leaves
+/// `h.o` out as well), `-shared`, thin archives, a fat `h.o`, clang's LLVMgold,
+/// AArch64 and RISC-V.
 #[test]
 fn gnu_post_plugin_rescan_weak_reference_skips_a_later_member_of_the_same_archive() {
     if !have(&["gcc", "ar", "readelf"]) {
@@ -241,25 +223,12 @@ fn weak_hook_inputs(case: &Case) {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// linking a static library with `--whole-archive` whose member has an
-/// optional (weak) hook that an earlier static library and a later shared
-/// library both define; neighbour of the 0bace1689 repair, found by the
-/// round-30 rescan probe matrix).
-///
-/// GNU ld's post-plugin rescan treats a weak reference from a
-/// `--whole-archive` member like one from a member extracted for a
-/// reference: in `gcc -flto m.o -L. -lH -Wl,--whole-archive -lA
-/// -Wl,--no-whole-archive -lL` (`libH.a` = `h.o`, `libA.a` = `g.o`) GNU
-/// ld 2.44 extracts `h.o` and prints `ctor g`, `ctor h`, `A:h`, exactly as
-/// without `--whole-archive` (which bald matches). bald's GNU personality
-/// leaves `h.o` out (`ctor g`, `L:h`): the hook binds to the library and
-/// the static library's constructor never runs. Also with `-shared`, a fat
-/// `h.o`, and `libH.a` repeated after `libL.so`.
-/// Likely: crates/bald-lto-resolution/src/lib.rs (`record_symbols` records
-/// `rescan_weak` only for `object.origin.extraction_order() != 0`, which
-/// leaves out `--whole-archive` members, so
-/// `bald_lto_rescan::weak_member_references` never sees the referrer).
+/// GNU ld's post-plugin rescan treats a weak reference from a `--whole-archive`
+/// member like one from a member extracted for a reference: in `gcc -flto m.o
+/// -L. -lH -Wl,--whole-archive -lA -Wl,--no-whole-archive -lL` (`libH.a` =
+/// `h.o`, `libA.a` = `g.o`) GNU ld 2.44 extracts `h.o` and prints `ctor g`,
+/// `ctor h`, `A:h`, exactly as without `--whole-archive` (which bald matches).
+/// Also with `-shared`, a fat `h.o`, and `libH.a` repeated after `libL.so`.
 #[test]
 fn gnu_post_plugin_rescan_honours_a_weak_reference_from_a_whole_archive_member() {
     if !have(&["gcc", "ar"]) {
@@ -309,26 +278,13 @@ fn gnu_post_plugin_rescan_honours_a_weak_reference_from_a_whole_archive_member()
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// whose static libraries were built with `-ffat-lto-objects`, as
-/// distributions do for LTO-built archives; a member has an optional
-/// (weak) hook that an earlier fat member and a later shared library both
-/// define; neighbour of the 0bace1689 and 78cde9b62 repairs, found by the
-/// round-30 rescan probe matrix).
-///
-/// A fat LTO member that only GNU ld's post-plugin rescan extracts is
-/// linked from its native code (the 78cde9b62 rule), and the rescan
-/// extracts it for a shared-defined weak reference just as a plain native
-/// member: with `libH.a` = fat `h.o`, `libA.a` = `g.o`, `gcc -flto m.o -L.
-/// -lH -lA -lL` (also `libA.a` = fat `h.o`, `g.o`), GNU ld 2.44 prints
-/// `ctor g`, `ctor h`, `A:h`, as with a non-fat `h.o` (which bald
-/// matches). bald's GNU personality leaves the fat `h.o` out (`ctor g`,
-/// `L:h`). `-no-pie`, `-pie`, thin archives, `--whole-archive` `-lA` and
+/// A fat LTO member that only GNU ld's post-plugin rescan extracts is linked
+/// from its native code, and the rescan extracts it for a shared-defined weak
+/// reference just as a plain native member: with `libH.a` = fat `h.o`, `libA.a`
+/// = `g.o`, `gcc -flto m.o -L. -lH -lA -lL` (also `libA.a` = fat `h.o`, `g.o`),
+/// GNU ld 2.44 prints `ctor g`, `ctor h`, `A:h`, as with a non-fat `h.o` (which
+/// bald matches). `-no-pie`, `-pie`, thin archives, `--whole-archive` `-lA` and
 /// AArch64 behave the same; with `-shared` both linkers extract it.
-/// Likely: crates/bald-lto-rescan/src/lib.rs (`weak_member_references`
-/// considers only unread native `RawInput::Member`s with plain
-/// definitions; a fat member's symbols are summarised as an LTO unit and
-/// never offered as a provider).
 #[test]
 fn gnu_post_plugin_rescan_extracts_a_fat_lto_member_for_a_weak_reference_to_a_shared_definition() {
     if !have(&["gcc", "ar"]) {
@@ -351,28 +307,13 @@ fn gnu_post_plugin_rescan_extracts_a_fat_lto_member_for_a_weak_reference_to_a_sh
     assert_eq!(case.run("bald.out"), "ctor g\nctor h\nA:h\n", "the fat h.o is extracted on the rescan");
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// linking `--start-group` static libraries and the shared library that
-/// defines an optional (weak) hook, as projects do to resolve mutual
-/// dependencies; the hook's static definition is an LTO (`-flto`) member;
-/// neighbour of the 25c096b47 group repair, found by the round-30 rescan
-/// probe matrix).
-///
-/// Inside a group GNU ld also extracts an LTO member for the weak hook a
-/// later group member's shared library defines, and claims it as IR, so
-/// its code joins the LTO output before the native members: with
-/// `libH.a` = IR `h.o`, `libA.a` = native `g.o`, `gcc -flto m.o -L.
-/// -Wl,--start-group -lH -lA -lL -Wl,--end-group`, GNU ld 2.44 prints
-/// `ctor h`, `ctor g`, `A:h` (a native `h.o` is extracted as well, which
-/// bald matches; without the group GNU leaves an IR-only `h.o` out, as
-/// bald does). bald's GNU personality leaves the IR `h.o` out (`ctor g`,
-/// `L:h`). Also with `-shared`, `libH.a` repeated after the group's
-/// archives, and a fat `h.o` (bald extracts the fat member for `-shared`
-/// but places it after `g.o`), AArch64 and RISC-V.
-/// Likely: crates/bald-lto-rescan/src/lib.rs / crates/bald-link-lto
-/// (the weak shared-definition demand is only applied after code
-/// generation, to native members, so an IR provider in the group is
-/// never offered to the plugin).
+/// Inside a group GNU ld also extracts an LTO member for the weak hook a later
+/// group member's shared library defines, and claims it as IR, so its code
+/// joins the LTO output before the native members: with `libH.a` = IR `h.o`,
+/// `libA.a` = native `g.o`, `gcc -flto m.o -L. -Wl,--start-group -lH -lA -lL
+/// -Wl,--end-group`, GNU ld 2.44 prints `ctor h`, `ctor g`, `A:h` (a native
+/// `h.o` is extracted as well, which bald matches; without the group GNU leaves
+/// an IR-only `h.o` out, as bald does).
 #[test]
 fn gnu_group_extracts_an_ir_member_for_a_weak_reference_to_a_shared_definition() {
     if !have(&["gcc", "ar"]) {
@@ -414,26 +355,14 @@ fn gnu_group_extracts_an_ir_member_for_a_weak_reference_to_a_shared_definition()
     assert_eq!(case.run("ungrouped-bald.out"), "ctor g\nL:h\n", "ungrouped IR stays lazy");
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// whose static libraries are listed in dependency-violating order, so
-/// two members of the first library are needed only by a member of the
-/// second one; fat-LTO probe matrix around the 78cde9b62 repair, which
-/// shows the same order for plain native members).
-///
-/// GNU ld's post-plugin rescan walks an archive's symbol map in member
-/// order, so the members it extracts there are laid out in archive order:
-/// with IR `o0.o` calling `m_a01` and `m_a20`, `libL2.a` = `a22.o`,
-/// `a21.o`, `a20.o` (each with a constructor) and `libL0.a` = `a01.o`
-/// (calls `m_a21` then `m_a22`), `gcc -flto o0.o libL2.a libL0.a` prints
-/// `ctor a20`, `ctor a22`, `ctor a21`, `ctor a01` with GNU ld 2.44.
-/// bald's GNU personality lays the two rescanned members out in the order
-/// `a01.o` references them (`ctor a21` before `ctor a22`); with `a01.o`
-/// calling `m_a22` first both agree. Also without `a20.o`, with fat or IR
-/// `a20.o`/`a21.o`/`a22.o`, thin archives, `--whole-archive` `libL0.a`,
-/// and on AArch64.
-/// Likely: crates/bald-elf-archive-prepare / crates/bald-lto-extraction-history
-/// (rescan members are recorded in extraction (demand) order rather than
-/// the archive's member order).
+/// GNU ld's post-plugin rescan walks an archive's symbol map in member order,
+/// so the members it extracts there are laid out in archive order: with IR
+/// `o0.o` calling `m_a01` and `m_a20`, `libL2.a` = `a22.o`, `a21.o`, `a20.o`
+/// (each with a constructor) and `libL0.a` = `a01.o` (calls `m_a21` then
+/// `m_a22`), `gcc -flto o0.o libL2.a libL0.a` prints `ctor a20`, `ctor a22`,
+/// `ctor a21`, `ctor a01` with GNU ld 2.44. Also without `a20.o`, with fat or
+/// IR `a20.o`/`a21.o`/`a22.o`, thin archives, `--whole-archive` `libL0.a`, and
+/// on AArch64.
 #[test]
 fn gnu_post_plugin_rescan_members_follow_archive_order() {
     if !have(&["gcc", "ar"]) {
@@ -476,30 +405,12 @@ fn gnu_post_plugin_rescan_members_follow_archive_order() {
     assert_eq!(case.run("bald.out"), expected, "rescanned members keep libL2.a's member order");
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -O1 -flto` program
-/// listing a `-ffat-lto-objects` static library before an IR object whose
-/// unused function is the only user of that library; round-30
-/// archive-chronology fuzzer seeds 300484 (x86-64, a later archive's
-/// duplicate definition makes bald reject the link) and 300387 (AArch64,
-/// the fat member's own unresolved reference makes bald reject it with
-/// `undefined symbol`), reduced).
-///
 /// GNU ld scans an archive only for references read before it, and the
 /// post-plugin rescan only for references left in the LTO output: with
-/// `libA0.a` = fat `a00.o` (defines `f6` and `v1`, constructor `ctor a00`)
-/// and IR `n0.o` whose unused `m_n0` uses `f6` and `v1`, `gcc -flto main.o
-/// -L. -lA0 n0.o` leaves `a00.o` out (GNU ld 2.44 prints `ctor main`, `ctor
-/// n0`), exactly as with a native or slim IR `a00.o` (which bald matches).
-/// bald's GNU personality extracts the fat `a00.o` (`ctor a00` runs too);
-/// with `-lA1` after `n0.o` (`libA1.a` = native `a10.o`, which also defines
-/// `f6` and which GNU extracts for `n0.o`'s IR reference) bald rejects the
-/// link with `duplicate symbol: f6` where GNU ld links it.
-/// Likely: crates/bald-link-lto/src/lib.rs /
-/// crates/bald-lto-extraction-history/src/reads.rs (the fat member
-/// selected for the IR reference, perhaps through the documented
-/// backward-reference fallback, keeps its native code after code
-/// generation drops the reference; 78cde9b62 retains unclaimed fat
-/// placeholders in this history).
+/// `libA0.a` = fat `a00.o` (defines `f6` and `v1`, constructor `ctor a00`) and
+/// IR `n0.o` whose unused `m_n0` uses `f6` and `v1`, `gcc -flto main.o -L. -lA0
+/// n0.o` leaves `a00.o` out (GNU ld 2.44 prints `ctor main`, `ctor n0`),
+/// exactly as with a native or slim IR `a00.o` (which bald matches).
 #[test]
 fn gnu_fat_lto_member_of_an_earlier_archive_stays_out_for_a_dead_ir_reference() {
     if !have(&["gcc", "gcc-ar"]) {
@@ -550,29 +461,13 @@ fn gnu_fat_lto_member_of_an_earlier_archive_stays_out_for_a_dead_ir_reference() 
     assert_eq!(case.run("later.out"), "ctor main\nctor n0\nctor a10\n", "libA1.a supplies f6 alone");
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// whose function is forced with `-Wl,-u,<name>` (or
-/// `--require-defined`) and defined both by an unversioned `--as-needed`
-/// shared library (Ubuntu's gcc default) and by a native member of a later
-/// static library; neighbour of the f6bfae5c1 repair of
-/// `audit26_seeds::gnu_undefined_root_beside_ir_reference_drops_an_unversioned_library_for_a_later_ir_definition`,
-/// found by the round-30 rooted-demand probe matrix).
-///
-/// The repaired rule drops the library only when the later definition is
-/// IR; a native definition read at its original position keeps it needed
-/// (the repair's own native-object check). The same holds for a native
-/// archive member: in `gcc -flto -Wl,-u,f m.o -L. -Wl,--as-needed -lL
-/// libN.a -Wl,--no-as-needed` (IR `m.o` calls `f`; `libL.so` defines `f`
-/// beside a constructor; `libN.a` = native `n.o` defining `f`) GNU ld 2.44
-/// keeps `NEEDED libL.so`, runs `ctor L`, exports `f` and prints `N`.
-/// bald's GNU personality drops `libL.so` (prints only `N`, no `ctor L`,
-/// `f` not exported). With `n.o` as a command-line object bald agrees.
-/// Also `--require-defined=f`, a script `EXTERN(f)`, `-pie`, `-shared`, a
-/// fat `m.o` and AArch64; with a symbol-versioned `libL.so` both agree.
-/// Likely: crates/bald-lto-rescan/src/lib.rs (`omit_root_ir_references`
-/// keeps a root name's library demand only for definitions in live
-/// `RawInput::Object`s; an extracted native member's definition is not
-/// considered).
+/// The same holds for a native archive member: in `gcc -flto -Wl,-u,f m.o -L.
+/// -Wl,--as-needed -lL libN.a -Wl,--no-as-needed` (IR `m.o` calls `f`;
+/// `libL.so` defines `f` beside a constructor; `libN.a` = native `n.o` defining
+/// `f`) GNU ld 2.44 keeps `NEEDED libL.so`, runs `ctor L`, exports `f` and
+/// prints `N`. Also `--require-defined=f`, a script `EXTERN(f)`, `-pie`,
+/// `-shared`, a fat `m.o` and AArch64; with a symbol-versioned `libL.so` both
+/// agree.
 #[test]
 fn gnu_undefined_root_keeps_an_unversioned_library_for_a_later_native_member_definition() {
     if !have(&["gcc", "ar", "readelf"]) {
@@ -610,31 +505,15 @@ fn gnu_undefined_root_keeps_an_unversioned_library_for_a_later_native_member_def
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// linked with Ubuntu's default `--as-needed` against a shared library it
-/// never calls, while an LTO object implements that library's callback,
-/// which in turn calls into the library; round-30 archive-chronology
-/// fuzzer seed 300534 (AArch64, the IR object in a `--whole-archive`
-/// library), reduced; the x86-64 and `--whole-archive` forms behave the
-/// same, and seed 300505 shows the same root cause through an extra
-/// archive member pulled in for the kept callback's call).
-///
-/// GNU ld reads `--as-needed libL2.so` before any reference to its
-/// definitions, so its own undefined reference to `f1` does not make the IR
-/// definition of `f1` live; LTO drops `f1` with its call to `libL2.so`'s
-/// `f6`, and the library stays unneeded: `gcc -flto main.o -L.
-/// -Wl,--as-needed -lL2 a00.o -Wl,--no-as-needed` (IR `main.o` prints
-/// `main`; `libL2.so` defines `f6`, references `f1`, constructor `ctor L2`;
-/// IR `a00.o` defines `f1` calling `f6`, constructor `ctor a00`) writes no
-/// `NEEDED libL2.so` and prints `ctor a00`, `main` with GNU ld 2.44. bald's
-/// GNU personality keeps `f1` for the library's reference, so `f6` binds to
-/// `libL2.so`: it records `NEEDED libL2.so`, exports `f1` and `f6`, and
-/// `ctor L2` runs first. With a native `a00.o` both linkers keep the
+/// GNU ld reads `--as-needed libL2.so` before any reference to its definitions,
+/// so its own undefined reference to `f1` does not make the IR definition of
+/// `f1` live; LTO drops `f1` with its call to `libL2.so`'s `f6`, and the
+/// library stays unneeded: `gcc -flto main.o -L. -Wl,--as-needed -lL2 a00.o
+/// -Wl,--no-as-needed` (IR `main.o` prints `main`; `libL2.so` defines `f6`,
+/// references `f1`, constructor `ctor L2`; IR `a00.o` defines `f1` calling
+/// `f6`, constructor `ctor a00`) writes no `NEEDED libL2.so` and prints `ctor
+/// a00`, `main` with GNU ld 2.44. With a native `a00.o` both linkers keep the
 /// library.
-/// Likely: crates/bald-link-lto / crates/bald-lto-symbols (the plugin
-/// resolution counts the undefined references of an `--as-needed` library
-/// that is not yet needed as dynamic references, a self-sustaining cycle
-/// GNU ld does not form).
 #[test]
 fn gnu_unneeded_as_needed_library_reference_does_not_keep_an_ir_callback() {
     if !have(&["gcc", "ar", "readelf"]) {

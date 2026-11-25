@@ -1,17 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (round 13, strict criteria) of `INSERT` fragments given
-//! alongside the built-in layout (INSERTRUN): random fragments of one to four
-//! output sections (code, read-only tables, writable tables of function
-//! pointers, TLS, NOBITS, init-array-like tables bounded by script symbols,
-//! data commands reading `SIZEOF`) inserted BEFORE/AFTER every output
-//! statement of the GNU ld 2.44 built-in scripts, with `ALIGN`, `. +=`,
-//! `KEEP` + `--gc-sections`, `-z separate-code`/`noseparate-code`,
-//! `-z relro`/`norelro`/`now`, PIE / non-PIE / static / static-PIE / a
-//! `dlopen`ed shared library, both personalities, on x86-64, AArch64,
-//! RISC-V 64, ARM, ppc64le and LoongArch 64. Each bald personality is
-//! compared with its own reference (GNU ld 2.44, LLD 23.1.1) by running the
-//! program; every test below runs the program it links.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -76,37 +63,12 @@ const DLOPEN_MAIN: &str = "#include <stdio.h>\n#include <dlfcn.h>\n\
       return 0;\n\
     }\n";
 
-/// Severity: wrong-output (category A: `dlopen` fails) and valid link
-/// refused (category D).
-/// Reference: GNU ld 2.44 (and 2.42) place a section `INSERT`ed BEFORE the
+/// GNU ld 2.44 (and 2.42) place a section `INSERT`ed BEFORE the
 /// first statement of the built-in script after `. = SEGMENT_START(...) +
 /// SIZEOF_HEADERS`, i.e. after the ELF and program headers; a symbol
 /// assignment ahead of it (`tab_start = .;`) takes that address. For the
 /// shared library below GNU puts `.tab` at 0x270 and the program prints
 /// `42`; the static-PIE program links and prints `42` as well.
-/// Repro: `SECTIONS { tab_start = .; .tab : { KEEP(*(.tab)) } } INSERT
-/// BEFORE .hash;` for `gcc -shared -nostartfiles -Wl,--build-id=none
-/// -Wl,--hash-style=both` (no notes, so `.hash` is the first statement):
-/// bald as `ld` gives `.tab` address 0 (file offset 0x1000, the headers
-/// unmapped) and `tab_start = 0`; glibc ignores a defined dynamic symbol
-/// whose value is 0, so `dlopen` fails with "undefined symbol: tab_start".
-/// The same fragment `INSERT BEFORE .interp` in a `-static-pie` link is
-/// refused (`hidden symbol __ehdr_start isn't defined`; `-pie` with only
-/// crt files: "PHDR segment not covered by LOAD segment"). Without the
-/// symbol assignment the section is placed after the headers. Any `ALIGN`
-/// in another `INSERT`ed body (which turns on the INSERT address reflow)
-/// has the same effect: `SECTIONS { .a : { LONG(1) } } INSERT BEFORE
-/// .interp; SECTIONS { .b : { . = ALIGN(16); LONG(2) } } INSERT AFTER
-/// .text;` is refused for GNU-mode `-static-pie`, and in ld.lld mode (LLD 23
-/// runs both) the `-no-pie` program segfaults and the `-pie` one stops in
-/// ld.so (`rtld_setup_main_map` assertion): `.a` is at the image base, file
-/// offset 0x1000, no PT_PHDR. The harness saw these on all six targets.
-/// Offender: GNU-mode INSERT address replay for a group inserted before the
-/// first built-in statement, both personalities (`crates/bald-script-inserts/src/lib.rs`
-/// `dot_owns_address` counts any assignment, not only `.` assignments, as
-/// fixing the next description's address; the reflow in
-/// `crates/bald-layout-assign-addresses/src/insert.rs` then starts that
-/// description at 0 instead of past `SIZEOF_HEADERS`).
 #[test]
 fn a34_insertrun_01_insert_before_first_builtin_section_stays_past_headers() {
     if !have("gcc") {
@@ -157,24 +119,11 @@ fn a34_insertrun_01_insert_before_first_builtin_section_stays_past_headers() {
     }
 }
 
-/// Severity: crash (category A: SIGSEGV writing a writable section).
-/// Reference: LLD 23 `-static` / `-static-pie` with
+/// LLD 23 `-static` / `-static-pie` with
 /// `SECTIONS { .wb : { KEEP(*(.wbuf)) } .mytls : { . = ALIGN(16);
 /// KEEP(*(.mytd)) } } INSERT BEFORE .tdata;` (`.wbuf` a 4 KiB writable
 /// NOBITS buffer, `.mytd` TLS data) gives `.wb` its own PT_LOAD a page below
 /// the RELRO segment, so the program can fill the buffer and prints `1 7 3`.
-/// Repro: `gcc -static -fuse-ld=lld -Wl,-T,ins.ld`: bald as `ld.lld` puts
-/// `.wb` (0x2a5bf8..0x2a6bf8) in the same PT_LOAD and on the same page as
-/// the start of PT_GNU_RELRO (0x2a6bf8); glibc's `mprotect` of the RELRO
-/// range rounds its start down to 0x2a6000, so the last 0xbf8 bytes of the
-/// buffer become read-only and the store faults. Without the inner
-/// `. = ALIGN(16)` bald also gives `.wb` its own page and the program runs;
-/// also seen on AArch64, ARM and LoongArch (static and static-PIE,
-/// `-z noseparate-code`).
-/// Offender: ld.lld-mode INSERT address reflow entered through
-/// `has_body_alignment` (`crates/bald-layout-assign-addresses/src/insert.rs`
-/// `reflow_needed` / `assign`): the writable non-RELRO section ahead of the
-/// RELRO start is not separated onto its own page.
 #[test]
 fn a34_insertrun_02_lld_static_insert_before_tdata_keeps_writable_section_off_relro_page() {
     if !have("gcc") {
@@ -217,22 +166,12 @@ fn asm(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// Severity: valid link refused (category D).
-/// Reference: GNU ld 2.44's built-in ARM scripts (`armelf_linux_eabi`, every
+/// GNU ld 2.44's built-in ARM scripts (`armelf_linux_eabi`, every
 /// output kind) contain both `.rel.dyn`/`.rel.plt` and `.rela.dyn`/
 /// `.rela.plt` output statements, and its LoongArch scripts contain `.iplt`;
 /// an `INSERT AFTER .rela.dyn` (ARM) or `INSERT BEFORE .iplt` (LoongArch)
 /// against them links, and the freestanding programs below exit with 7
 /// under qemu.
-/// Repro: `ld a.o -T i.ld` with `SECTIONS { .xx : { LONG(1) } } INSERT
-/// AFTER .rela.dyn;` (ARM; also `.rela.plt`) or `... INSERT BEFORE .iplt;`
-/// (LoongArch): bald as `ld` fails "cannot INSERT: section .rela.dyn not
-/// found" / "... .iplt not found" (checked against every output statement
-/// of the GNU 2.44 nopie/pie/shared/static scripts of x86-64, i386, AArch64,
-/// RISC-V, ARM, ppc64/ppc64le, s390x and LoongArch: only these three are
-/// refused).
-/// Offender: `crates/bald-layout-insert-contract/src/lib.rs` `default_anchor`
-/// (ARM accepts only the `.rel.*` pair; `.iplt` omits LoongArch).
 #[test]
 fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() {
     if !have("llvm-mc") {
@@ -281,26 +220,12 @@ fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() 
     }
 }
 
-/// Severity: wrong-output (category A: a TLS variable reads 0 instead of its
-/// initializer).
-/// Reference: LLD 23 (`-no-pie` and `-pie`, also `-z now`) with
+/// LLD 23 (`-no-pie` and `-pie`, also `-z now`) with
 /// `SECTIONS { .a : { . = ALIGN(16); } } INSERT BEFORE .eh_frame_hdr;
 /// SECTIONS { .nb : { KEEP(*(.mynb)) } .ro : { KEEP(*(.myro)) } } INSERT
 /// AFTER .tbss;` (`.mynb` an 8200-byte NOBITS buffer, `.myro` read-only
 /// data) puts the NOBITS-only PT_LOAD of `.nb` on its own page; the program
 /// prints `41 0 1`.
-/// Repro: `gcc -no-pie -fuse-ld=lld -Wl,-T,ins.ld`: bald as `ld.lld` places
-/// `.nb` at 0x203004, right after `.tdata` (0x203000, PT_LOAD at file
-/// offset 0x3000), in a PT_LOAD whose file offset is 0x4: both PT_LOADs
-/// cover page 0x203000 but with different file pages (0x3000 and 0), so
-/// mapping the second replaces the page holding the TLS initialization
-/// image and `t_data` reads 0 (`0 0 1`). Without the empty `.a`
-/// (which turns on the INSERT address reflow) bald lays the same sections
-/// out correctly; GNU mode is right. Found on x86-64 (`-z relro -z now`).
-/// Offender: ld.lld-mode INSERT reflow (`crates/bald-layout-assign-addresses/
-/// src/insert.rs`) assigns the NOBITS-only segment a file offset that is
-/// congruent to its address but not to the page it shares with the previous
-/// PT_LOAD (compare A34-SCRIPTRUN2-02, full scripts with `-z separate-code`).
 #[test]
 fn a34_insertrun_04_lld_insert_nobits_segment_after_tbss_keeps_tls_image_page() {
     if !have("gcc") {
@@ -327,19 +252,12 @@ fn a34_insertrun_04_lld_insert_nobits_segment_after_tbss_keeps_tls_image_page() 
     }
 }
 
-/// Severity: valid link refused (category D).
-/// Reference: GNU ld 2.44 for AArch64, RISC-V and LoongArch selects its
-/// `-z now` scripts (where `.got.plt` is folded into `.got`) only together
-/// with `-z relro`; with `-z norelro -z now` the built-in script keeps its
-/// `.got.plt` statement (`ld -z norelro -z now --verbose`), so
-/// `SECTIONS { .xx : { LONG(1) } } INSERT BEFORE .got.plt;` links and the
-/// freestanding programs below exit 7 under qemu. (x86-64, i386 and s390x
-/// use the `.got.plt`-less script for `-z now` alone and refuse, as bald
-/// does.)
-/// Repro: `ld -z norelro -z now a.o -T g.ld`: bald as `ld` fails
-/// ".got.plt not found for insert" on all three targets.
-/// Offender: `crates/bald-layout-script-order/src/lib.rs` (the `.got.plt`
-/// INSERT check tests `sc.z.now` alone).
+/// GNU ld 2.44 for AArch64, RISC-V and LoongArch selects its `-z now` scripts
+/// (where `.got.plt` is folded into `.got`) only together with `-z relro`; with
+/// `-z norelro -z now` the built-in script keeps its `.got.plt` statement (`ld
+/// -z norelro -z now --verbose`), so `SECTIONS { .xx : { LONG(1) } } INSERT
+/// BEFORE .got.plt;` links and the freestanding programs below exit 7 under
+/// qemu.
 #[test]
 fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
     if !have("llvm-mc") {
@@ -372,21 +290,12 @@ fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
     }
 }
 
-/// Severity: valid link refused (category D).
-/// Reference: LLD 23 with `--eh-frame-hdr` creates `.eh_frame_hdr` (a
+/// LLD 23 with `--eh-frame-hdr` creates `.eh_frame_hdr` (a
 /// 12-byte header with an empty table) whenever an `.eh_frame` output
 /// exists, even when it holds no FDE (only the zero terminator from crtend,
 /// as in ARM C programs that unwind through `.ARM.exidx`), so
 /// `SECTIONS { .xx : { LONG(1) } } INSERT AFTER .eh_frame_hdr;` links and
 /// the freestanding program below exits 7.
-/// Repro: `ld.lld --eh-frame-hdr eh.o -T eh.ld` where `eh.o`'s `.eh_frame`
-/// is a single zero word: bald as `ld.lld` writes no `.eh_frame_hdr` and
-/// fails "cannot INSERT: section .eh_frame_hdr not found" (seen first on
-/// ARM `dlopen`ed libraries and executables, `INSERT BEFORE .eh_frame_hdr`).
-/// GNU ld omits the header here too, so GNU mode is right.
-/// Offender: ld.lld-mode `.eh_frame_hdr` creation (skipped without FDEs)
-/// together with `crates/bald-layout-insert-contract/src/lib.rs`
-/// `lld_synthetic` (which does not list `.eh_frame_hdr`).
 #[test]
 fn a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links() {
     if !have("llvm-mc") {
@@ -418,26 +327,13 @@ fn a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links() {
     assert_eq!(Command::new(&image).output().unwrap().status.code(), Some(7));
 }
 
-/// Severity: crash (category A: a store into an `INSERT`ed writable
-/// section faults).
-/// Reference: GNU ld 2.44's ARM scripts for executables end RELRO before
+/// GNU ld 2.44's ARM scripts for executables end RELRO before
 /// `.got` (`. = DATA_SEGMENT_RELRO_END (0, .); .got : { *(.got.plt) ...
 /// *(.got) }`, ARM keeps `.got.plt` in `.got`), so a section `INSERT`ed
 /// AFTER `.got` stays writable; a glibc `-static` program storing into
 /// `SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;` prints `13`
 /// under qemu-arm (`-z now` scripts move RELRO_END after `.got`, and there
 /// GNU's program faults too).
-/// Repro: bald as `ld -static` (no `-z now`) ends PT_GNU_RELRO after `.got`
-/// and the inserted `.w` (here 0x2ffdc..0x30000 with `.w` at 0x2fff0):
-/// static glibc's `_dl_protect_relro` makes the page read-only and the
-/// store segfaults (glibc 2.39 ARM sysroot under qemu). Without `-static`
-/// bald ends RELRO before `.got` as GNU does; even without the INSERT,
-/// bald's static ARM RELRO covers `.got` (harmless there). The test checks
-/// the loader-visible range on an assembler-only program: `.w` must not lie
-/// in [align_down(p_vaddr), align_down(p_vaddr + p_memsz)).
-/// Offender: GNU-mode ARM static RELRO end (`.got` treated as RELRO for
-/// static links; `crates/bald-layout-builtin-segments` / the INSERT RELRO
-/// end in `crates/bald-layout-assign-addresses/src/insert.rs`).
 #[test]
 fn a34_insertrun_07_gnu_arm_static_insert_after_got_stays_writable() {
     if !have("llvm-mc") || !have("readelf") {

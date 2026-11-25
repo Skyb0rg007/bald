@@ -1,17 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit (round 14, strict criteria) of `INSERT` fragments and
-//! LLD's `OVERWRITE_SECTIONS`, second pass (INSERTRUN2): random fragments
-//! of code, read-only and writable tables bounded by script symbols, NOBITS
-//! buffers, TLS and data commands, inserted into the built-in layout of
-//! i386, s390x, ppc64 (ELFv1), ppc32, sparc64 and x86-64 programs, shared
-//! libraries (version scripts, IFUNC, TLS, constructors, C++ exceptions,
-//! `dlopen`/`dlclose`), with several fragments sharing anchors in shuffled
-//! command-line orders, through `-r`, `--emit-relocs` and
-//! `-z pack-relative-relocs`; and `OVERWRITE_SECTIONS` descriptions
-//! replacing built-in ones in ld.lld mode. Each bald personality is compared
-//! with its own reference (GNU ld 2.44, LLD 23.1.1) on the exact values the
-//! program prints; every test below runs the program it links.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -68,28 +55,13 @@ fn exit_code(exe: &Path) -> Option<i32> {
     Command::new(exe).output().unwrap().status.code()
 }
 
-/// Severity: wrong-output (category A: wrong run-time value).
-///
-/// Reference rule: in LLD an output section's alignment is the maximum of
+/// In LLD an output section's alignment is the maximum of
 /// its `ALIGN(n)` and its input sections' alignments, so a script symbol
 /// assigned at the start of the section body is the address of the first
 /// (16-aligned) input section. LLD 23.1.1 links `.snb ALIGN(8) : { nb_s = .;
 /// KEEP(*(.nb0)) nb_e = .; }` (`INSERT AFTER .data`, `.data` ending at 8 mod
 /// 16, `.nb0` 32 bytes aligned to 16) with `.snb` 16-aligned, and the
 /// program exits with `nb_e - nb_s` = 32.
-///
-/// Repro: ld.lld mode, `-static`, the assembler program below. bald places
-/// `.snb` at 8 mod 16 (it warns that the address is not a multiple of the
-/// section's alignment 16), `nb_s` lands before the padding of `.nb0` and
-/// the program exits 40; the same layout as a full `-T` script exits 32.
-/// Seen first as glibc C programs whose NOBITS table between script symbols
-/// had a wrong length (x86-64 static / PIE / non-PIE, `INSERT AFTER .data`,
-/// `BEFORE .bss`, `AFTER .bss`).
-///
-/// Offender: ld.lld-mode INSERT reflow
-/// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign`), which
-/// aligns the inserted section to its `ALIGN` expression instead of the
-/// maximum with the input alignment.
 #[test]
 fn a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input() {
     if !have("as") {
@@ -123,31 +95,13 @@ fn a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols
     assert_eq!(exit_code(&exe), Some(40), "full script keeps its explicit unaligned section address (LLD 23 exits 40)");
 }
 
-/// Severity: wrong-output (category A: wrong run-time value) and valid link
-/// refused (category D).
-///
-/// Reference rule: LLD's `OVERWRITE_SECTIONS` description replaces the
+/// LLD's `OVERWRITE_SECTIONS` description replaces the
 /// built-in description of its name and is laid out where that section would
 /// go; an `ALIGN(n)` on it (or a leading `. = ALIGN(n)` in its body) moves
 /// it and everything after it. LLD 23.1.1 links
 /// `OVERWRITE_SECTIONS { .rodata ALIGN(64) : { *(.rodata) } }` with the
 /// assembler program below (`-static` and `-pie --no-dynamic-linker`) and
 /// both programs exit 42 (12 from `.data` + 30 from `.rodata`).
-///
-/// Repro: ld.lld mode. `-static` is refused ("section .text LMA ... overlaps
-/// section .rodata"); `-pie --no-dynamic-linker` links but the program reads
-/// 0 from `.rodata` and exits 12. The same happens with glibc C programs for
-/// `.init_array ALIGN(16)` / `ALIGN(64)` (PIE and shared libraries refused:
-/// ".init_array overlaps .dynamic"), `.data ALIGN(64)` in `-static` (moved
-/// into PT_GNU_RELRO ahead of `.got.plt`: SIGSEGV), `.fini_array ALIGN(4096)`
-/// and new descriptions such as `.myro : { . = ALIGN(32); ... }` (overlap with
-/// `.rodata` / `.eh_frame_hdr`) on x86-64, i386, AArch64, RISC-V 64, s390x
-/// and ppc32. Descriptions without `ALIGN` all run.
-///
-/// Offender: ld.lld-mode placement of `OVERWRITE_SECTIONS` descriptions
-/// joining the built-in layout (`crates/bald-layout-script-orphans/src/overwrite.rs`
-/// and the address assignment that follows): the description's own
-/// alignment is not reflected in the addresses of the sections around it.
 #[test]
 fn a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections() {
     if !have("as") {
@@ -176,9 +130,7 @@ fn a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_section
     }
 }
 
-/// Severity: valid link refused (category D).
-///
-/// Reference rule: LLD accepts `OVERWRITE_SECTIONS` together with `INSERT`
+/// LLD accepts `OVERWRITE_SECTIONS` together with `INSERT`
 /// fragments (each overwrite description replaces the built-in description
 /// of its name; the fragments are inserted into the resulting layout).
 /// LLD 23.1.1 links `OVERWRITE_SECTIONS { .data : { ds_ = .; *(.data) de_ = .; } }`
@@ -187,13 +139,6 @@ fn a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_section
 /// program below, `-static` and `-pie --no-dynamic-linker`, and the program
 /// exits 46 (`de_ - ds_` = 16 plus the 30 at `is_`); glibc C programs
 /// (PIE, static) on x86-64, AArch64 and i386 run too.
-///
-/// Repro: ld.lld mode refuses every such link: "failed to parse linker
-/// script: OVERWRITE_SECTIONS cannot be combined with INSERT". (The refusal
-/// is an explicit check with a unit test, but `docs/compatibility.md` does
-/// not list it as a limitation.)
-///
-/// Offender: `crates/bald-script-parse-state/src/lib.rs` `Acc::apply_overwrite`.
 #[test]
 fn a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links() {
     if !have("as") {
@@ -256,9 +201,7 @@ fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// Severity: wrong-output (category A: the program crashes).
-///
-/// Reference rule: GNU ld 2.44's lazy-binding sparc64 scripts (`elf64_sparc`,
+/// GNU ld 2.44's lazy-binding sparc64 scripts (`elf64_sparc`,
 /// non-PIE, PIE, static and shared) end the RELRO region
 /// (`. = DATA_SEGMENT_RELRO_END (0, .);`) *before* `.got`, and its `-z now`
 /// scripts end it after `.got` but before `.plt`, `.iplt` and `.data`, so a
@@ -267,20 +210,6 @@ fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 /// GNU's PT_GNU_RELRO ends at `.got` (at `.w` with `-z now` and
 /// `INSERT BEFORE .data`) and glibc 2.39 programs (static, PIE, non-PIE) that
 /// store into `.w` print `5 13` under qemu-sparc64.
-///
-/// Repro: bald as `ld` ends PT_GNU_RELRO after `.got` and the inserted `.w`
-/// in both cases (here `.w` at 0x103fe0, RELRO 0x103fd0..0x104000), so the
-/// loader's `mprotect` of the RELRO pages makes `.w` read-only and the store
-/// segfaults (all three glibc output kinds). This is the sparc64 case of
-/// A34-INSERTRUN-07, whose repair (`insert_relro` in
-/// `crates/bald-layout-builtin-segments/src/lib.rs`, `!arch.is_arm()`) covers
-/// only ARM's script; sparc64's lazy scripts have the same RELRO end before
-/// `.got`, and its `-z now` RELRO end is not directly before `.data`. The test checks the loader-visible range on an assembler-only
-/// program: `.w` must not lie in [align_down(p_vaddr), align_down(p_vaddr +
-/// p_memsz)) for sparc64's 8 KiB pages.
-///
-/// Offender: GNU-mode INSERT RELRO end for sparc64
-/// (`crates/bald-layout-builtin-segments/src/lib.rs` `insert_relro`).
 #[test]
 fn a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable() {
     if !have("llvm-mc") || !have("readelf") {

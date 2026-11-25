@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-20 audit of the fresh script layout repairs (ARM-family BSS
-//! aliases, ordered GNU `PROVIDE`, LLD synthetic `.bss` flag inheritance).
-//! Expected behaviour is GNU ld 2.44's for the GNU personality and LLD 23's
-//! for the ld.lld personality.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -14,7 +9,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding bald under `name` (personality by program name).
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -57,24 +51,15 @@ fn nm(image: &Path) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: real-script:cortex-m-rt style `link.x`
-/// with a `memory.x` that `PROVIDE`s `_stack_start` (INCLUDEd first) and a
-/// fallback `PROVIDE(_stack_start = __board_stack_top)` naming a board
-/// support library's symbol (the round-20 PROVIDE repair's scenario, with
-/// the fallback's operand in an archive instead of another `PROVIDE`).
-///
 /// GNU ld takes the first `PROVIDE` of a referenced name; the later one is
 /// never evaluated and its operand creates no demand, so the archive member
 /// defining `__board_stack_top` is not loaded (GNU ld 2.44: no
-/// `__board_stack_top`, `board_hooks` or `.init_array` in the output). The
-/// round-20 repair stopped the skipped `PROVIDE`'s operand from being
-/// resolved, but bald's archive-extraction demand (`bald-elf-expression-
-/// demand`) still records every `PROVIDE`'s reads: it extracts
-/// `libbsp.a(board.o)`, so the board's data and its constructor
-/// (`board_init` in `.init_array`) are linked into the firmware, which
-/// GNU ld leaves out. The same happens after a plain `_stack_start = ...;`
-/// or a `PROVIDE_HIDDEN` of the name; LLD 23 (and bald's ld.lld mode)
-/// extracts the member, as LLD evaluates every `PROVIDE`.
+/// `__board_stack_top`, `board_hooks` or `.init_array` in the output). It
+/// extracts `libbsp.a(board.o)`, so the board's data and its constructor
+/// (`board_init` in `.init_array`) are linked into the firmware, which GNU ld
+/// leaves out. The same happens after a plain `_stack_start = ...;` or a
+/// `PROVIDE_HIDDEN` of the name; LLD 23 (and bald's ld.lld mode) extracts the
+/// member, as LLD evaluates every `PROVIDE`.
 #[test]
 fn gnu_skipped_provide_operand_does_not_extract_an_archive_member() {
     if !have("as") || !have("ar") || !have("nm") {
@@ -127,23 +112,11 @@ fn gnu_skipped_provide_operand_does_not_extract_an_archive_member() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (aarch64-linux-gnu-gcc
-/// `-O1` unit with two initialised `int`s and no zero-initialised data)
-/// plus a realistic startup that clears `[__bss_start__, __bss_end__)` (the
-/// round-19 `aarch64_empty_bss_keeps_the_arm_bss_aliases_at_the_data_end`
-/// scenario, with `.data` ending on a 4-byte boundary).
-///
-/// GNU ld's AArch64 script assigns `_bss_end__ = .; __bss_end__ = .;` after
-/// the `.bss` statement, whose `. = ALIGN(. != 0 ? 64 / 8 : 1)` is inside
-/// the output section: with no `.bss` input the section is dropped and the
-/// aliases are the end of `.data`, equal to `_edata`/`__bss_start__`
-/// (aarch64-linux-gnu-ld 2.44: all 0x41fff0 for this program). The round-20
-/// repair defines the aliases again, but always rounds `__bss_end__` and
-/// `_bss_end__` up to 8 bytes, even when `.bss` is absent: bald's `_edata`
-/// and `__bss_start__` are 0x410164 while `__bss_end__` is 0x410168, so the
-/// startup's clear loop writes 4 bytes past the end of the image's data
-/// (past `p_memsz`), and a linker-map/size check of `[__bss_start__,
-/// __bss_end__)` reports BSS that does not exist.
+/// GNU ld's AArch64 script assigns `_bss_end__ = .; __bss_end__ = .;` after the
+/// `.bss` statement, whose `. = ALIGN(. != 0 ? 64 / 8 : 1)` is inside the
+/// output section: with no `.bss` input the section is dropped and the aliases
+/// are the end of `.data`, equal to `_edata`/`__bss_start__`
+/// (aarch64-linux-gnu-ld 2.44: all 0x41fff0 for this program).
 #[test]
 fn aarch64_empty_bss_end_alias_is_not_rounded_past_the_data_end() {
     if !have("aarch64-linux-gnu-gcc") || !have("aarch64-linux-gnu-as") || !have("nm") {
@@ -184,24 +157,13 @@ fn ctf_binding<'a>(part: &'a str, symbol: &str) -> Option<&'a str> {
     part.lines().find(|line| line.trim_start().starts_with(&format!("{symbol} -> ")))
 }
 
-/// Severity: wrong-output. Input: compiler-generated (three `gcc -gctf -O1
-/// -c` files: a.c and b.c carry a stale `extern enum e f(void);` with their
-/// `enum e { A = 8, B }`, c.c defines `const char *f(void)` and its own
-/// `enum e { C = 8 }`; found by re-running the round-19 CTF differential
-/// fuzzer, seeds 1018 and 1037, which matched GNU ld before the round-20
-/// popularity repair).
-///
-/// libctf keeps the most popular of the conflicting function types named
-/// `f` (first input on a tie) in the shared parent; here that is a.c/b.c's
-/// `enum e (*) ()`, which cites the conflicting `enum e` and so must live in
-/// the children, and the losing `const char *(*) ()` moves to c.c's child as
-/// well: GNU ld 2.44's `-r` output has no `f` binding in the parent and one
-/// in each child. The round-20 `binding_conflicts` vote
-/// (crates/bald-ctf-dedup/src/bindings.rs) ranks a non-private shape above
-/// any private one before counting votes, so bald keeps c.c's minority
-/// `const char *(*) ()` in the parent (and drops c.c's child binding):
-/// `ctf_lookup_by_symbol_name(parent, "f")` answers with a prototype GNU's
-/// parent does not have.
+/// libctf keeps the most popular of the conflicting function types named `f`
+/// (first input on a tie) in the shared parent; here that is a.c/b.c's `enum e
+/// (*) ()`, which cites the conflicting `enum e` and so must live in the
+/// children, and the losing `const char *(*) ()` moves to c.c's child as well:
+/// GNU ld 2.44's `-r` output has no `f` binding in the parent and one in each
+/// child. `ctf_lookup_by_symbol_name(parent, "f")` answers with a prototype
+/// GNU's parent does not have.
 #[test]
 fn private_popular_prototype_keeps_the_minority_binding_out_of_the_parent() {
     if !have("gcc") || !have("objdump") {
@@ -247,24 +209,14 @@ fn private_popular_prototype_keeps_the_minority_binding_out_of_the_parent() {
     );
 }
 
-/// Severity: wrong-output. Input: realistic-asm (a freestanding s390x
-/// program with initialised `.data`, a 5-byte `.banner` string table and no
-/// zero-initialised data) and the realistic INSERT fragment `SECTIONS {
-/// .banner : { KEEP(*(.banner)) } } INSERT BEFORE .bss;` (the round-19
-/// `s390x_insert_before_bss_keeps_inserted_data_below_edata` shape, with an
-/// odd-sized inserted table and an empty `.bss`; also `INSERT AFTER .data`).
-///
 /// s390x's built-in script runs `. = ALIGN(2); _edata = ALIGN(2); ... . =
-/// ALIGN(ALIGNOF(NEXT_SECTION)); __bss_start = .;` after the inserted
-/// fragment, so `__bss_start` never precedes `_edata` (s390x-linux-gnu-ld
-/// 2.42: `banner` 0x10010cc..d1, `_edata` 0x10010d2, `__bss_start`
-/// 0x10010d4). The round-20 repair moved s390x's `_edata` behind the
-/// fragment (0x10010d2, as GNU), but with no `.bss` input bald still puts
-/// `__bss_start` at the fragment's unaligned end, 0x10010d1, *below*
-/// `_edata`: `[__bss_start, _end)` overlaps the initialised data range
-/// `[.., _edata)`, and size tools or startups that take `__bss_start -
-/// _edata` as padding see a negative gap. With any `.bss` input, and on the
-/// other six GNU targets, bald matches GNU ld.
+/// ALIGN(ALIGNOF(NEXT_SECTION)); __bss_start = .;` after the inserted fragment,
+/// so `__bss_start` never precedes `_edata` (s390x-linux-gnu-ld 2.42: `banner`
+/// 0x10010cc..d1, `_edata` 0x10010d2, `__bss_start` 0x10010d4). `[__bss_start,
+/// _end)` overlaps the initialised data range `[.., _edata)`, and size tools or
+/// startups that take `__bss_start - _edata` as padding see a negative gap.
+/// With any `.bss` input, and on the other six GNU targets, bald matches GNU
+/// ld.
 #[test]
 fn s390x_insert_with_empty_bss_keeps_bss_start_after_edata() {
     if !have("s390x-linux-gnu-as") || !have("nm") {

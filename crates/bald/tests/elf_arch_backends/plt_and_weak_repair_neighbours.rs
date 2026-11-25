@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-4 audit of the repairs landed on main for audit-34 bugs: each test
-//! is a neighbour of a repaired case (another target, output kind or input
-//! shape) that the repair left wrong, or a case the repair broke. Each
-//! names the commit it comes from. References: GNU ld 2.42 (Ubuntu
-//! binutils) and 2.44 cross linkers, LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -54,7 +48,6 @@ impl Case {
         name.to_owned()
     }
 
-    /// bald run as `flavor` (`ld` or `ld.lld`).
     fn run(&self, flavor: &str, args: &[&str]) -> Output {
         Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
@@ -265,18 +258,8 @@ fn sh4_main(case: &Case, text_reloc: Option<u32>, data: Option<(&str, u8, u32)>)
     case.write("shmain.o", &object)
 }
 
-/// Severity: wrong-output (low).
-///
-/// Incomplete repair of A34-GNUDEFAULT-10 (commit 3d692d441e, "Complete
-/// audit fixes for dynamic metadata and GNU default layout"): GNU ld 2.42
-/// and 2.44 give `.plt` `sh_addralign` 4 on ARM, s390x, m68k and SH-4 (the
-/// ledger entry names all four). The repair keys the 4-byte alignment off
-/// `PltProtection::arm_got` (ARM GNU only), so s390x, m68k and SH-4 keep
-/// 16. Repro: a library defining `f`; an executable calling it through the
-/// PLT (`brasl %r14,f@PLT`, `jsr f@PLT`, SH `.long f@PLT`); `ld m.o l.so`:
-/// GNU `.plt` align 4, bald 16. Offending code:
-/// `crates/bald-layout-dyn-plt/src/lib.rs` `configure_plt_relocations`
-/// (`payload_alignment = if protection.arm_got { 4 } else { 16 }`).
+/// GNU ld 2.42 and 2.44 give `.plt` `sh_addralign` 4 on ARM, s390x, m68k and
+/// SH-4.
 #[test]
 fn gnu_plt_is_word_aligned_on_s390x_m68k_and_sh4() {
     if !tools() {
@@ -304,19 +287,11 @@ fn gnu_plt_is_word_aligned_on_s390x_m68k_and_sh4() {
     }
 }
 
-/// Severity: wrong-output (low; read-only data mapped executable).
-///
-/// Incomplete repair of A34-GNUDEFAULT-07 (commit 3d692d441e): with the
-/// page gap before an over-aligned section bald now starts a new PT_LOAD,
-/// as GNU ld does, but under `-z noseparate-code` (where `.text` and
+/// With the page gap before an over-aligned section bald now starts a new
+/// PT_LOAD, as GNU ld does, but under `-z noseparate-code` (where `.text` and
 /// `.rodata` share one `R E` segment) the split-off LOAD that holds only
-/// `.rodata` keeps the code segment's `R E` flags. GNU ld 2.42/2.44 give a
-/// LOAD the union of its own sections' flags: `R` for `.rodata` alone.
-/// Repro: `.text` + `.rodata` with `.p2align 13` + `.data`, `ld -z
-/// noseparate-code a.o`: GNU `LOAD 0x2000 0x402000 ... R 0x2000`, bald `R E`.
-/// Offending code: segment planning in
-/// `crates/bald-layout-builtin-segments/src/lib.rs` (`layout_reusing`;
-/// the split segment inherits the flags of the segment it was cut from).
+/// `.rodata` keeps the code segment's `R E` flags. GNU ld 2.42/2.44 give a LOAD
+/// the union of its own sections' flags: `R` for `.rodata` alone.
 #[test]
 fn noseparate_code_split_rodata_load_is_not_executable() {
     if !tools() {
@@ -349,19 +324,6 @@ fn noseparate_code_split_rodata_load_is_not_executable() {
     assert!(!load.contains(" E "), "GNU ld maps the .rodata-only LOAD R, not R E: {load}");
 }
 
-/// Severity: wrong-output (low; function-pointer identity relies on a
-/// run-time symbolic relocation).
-///
-/// Incomplete repair of A34-ARCHDYN-03 (commit 3d692d441e,
-/// `canonical_function_word` in `bald-layout-dyn-imports`): GNU ld 2.42 and
-/// 2.44 give a library function named by a writable data word of a non-PIE
-/// executable a canonical PLT entry (`R_SH_JMP_SLOT f`, `.dynsym` `f`
-/// valued at the PLT entry, no `R_SH_DIR32`) on SH-4 as on the targets the
-/// repair lists (AArch64, ARM, RISC-V, s390x, SPARC64, m68k). The list
-/// omits SH-4, so bald writes `R_SH_DIR32 f` with `st_value` 0. Repro:
-/// `libsh.so` defines `f`; `m.o` has `.data; .long f`; `ld -m shlelf_linux
-/// m.o libsh.so`. Offending code: `crates/bald-layout-dyn-imports/src/lib.rs`
-/// `classify` (`canonical_function_word` architecture list).
 #[test]
 fn sh4_data_word_to_a_library_function_uses_a_canonical_plt() {
     if !tools() {
@@ -375,21 +337,12 @@ fn sh4_data_word_to_a_library_function_uses_a_canonical_plt() {
     assert_eq!(relocs, [(R_SH_JMP_SLOT, "f".to_owned())], "GNU ld: canonical PLT (R_SH_JMP_SLOT), no R_SH_DIR32");
 }
 
-/// Severity: wrong-output (low; function-pointer identity across modules).
-///
-/// Incomplete repair of A34-ARCHDYN-04 (commit 3d692d441e, which adds only
-/// s390x to the GNU executable "canonical PLT" list in
-/// `bald-layout-dyn-imports` `classify_executable`): GNU ld's m68k and SH
-/// back ends ("Mark the symbol as undefined ... Leave the value alone",
-/// `elf_m68k_finish_dynamic_symbol` / `sh_elf_finish_dynamic_symbol`) give
-/// the undefined `.dynsym` entry of a function a non-PIE executable only
-/// calls through its PLT the PLT entry's address, as on s390x and SPARC64.
-/// bald writes `st_value` 0, so the loader resolves `&f` in a library to
-/// the library's own body while the executable's own address-taking code
-/// (if any later appears via the PLT) differs. Repro: `libm68k.so` defines
-/// `f`; `m.o` `_start: jsr f@PLT`; `ld m.o libm68k.so`: GNU 2.42/2.44
-/// `.dynsym` `f` = `.plt` entry (0x8000018c), bald 0. SH-4 likewise with
-/// `R_SH_PLT32`. (PIE: 0 in both linkers.)
+/// GNU ld's m68k and SH back ends ("Mark the symbol as undefined ... Leave the
+/// value alone", `elf_m68k_finish_dynamic_symbol` /
+/// `sh_elf_finish_dynamic_symbol`) give the undefined `.dynsym` entry of a
+/// function a non-PIE executable only calls through its PLT the PLT entry's
+/// address, as on s390x and SPARC64. SH-4 likewise with `R_SH_PLT32`. (PIE: 0
+/// in both linkers.)
 #[test]
 fn m68k_and_sh4_plt_calls_give_the_undefined_symbol_its_plt_address() {
     if !tools() {
@@ -410,18 +363,6 @@ fn m68k_and_sh4_plt_calls_give_the_undefined_symbol_its_plt_address() {
     }
 }
 
-/// Severity: wrong-output (run-time binding).
-///
-/// Incomplete repair of A34-ARCHDYN-09 (commit 48535e3fac, "Finish GNU
-/// layout and weak-symbol audit regressions", which explicitly excludes
-/// `Arch::Sh4` from `direct_zero` in `bald-layout-dyn-inputs` `collect`):
-/// GNU ld 2.42 and 2.44 resolve an undefined weak symbol named by a data
-/// word of a non-PIE SH-4 executable to 0 at link time — no dynamic
-/// relocation and no `.dynsym` entry — as on ARM, s390x, m68k and the
-/// other targets the repair covers. bald writes `R_SH_DIR32 w` and lists
-/// `w` in `.dynsym`, so a library loaded later that defines `w` changes
-/// the word. Repro: `m.o` `.weak w; .data; .long w` + any library, `ld -m
-/// shlelf_linux m.o libsh.so`.
 #[test]
 fn sh4_executable_undefined_weak_words_resolve_to_zero() {
     if !tools() {
@@ -436,19 +377,11 @@ fn sh4_executable_undefined_weak_words_resolve_to_zero() {
     assert!(case.symbol("out", "--dyn-syms", "w").is_none(), "GNU ld: w is not a dynamic import");
 }
 
-/// Severity: wrong-output (low; `.symtab` disagrees with `.dynsym`).
-///
-/// Incomplete repair of A34-ELFDYN-07 (commit 420ece43ab, the
-/// `dynsym_undef_overrides` patch in `bald-output-dyn-symbols`): when a
-/// regular definition of size 0 (or a weak one) overrides a shared
-/// library's earlier definition, GNU ld 2.42/2.44 keep the library's
-/// `st_size` (and, for a weak definition, its type) on the merged symbol,
-/// so `.symtab` and `.dynsym` both say `8 OBJECT`. The repair rewrites only
-/// the `.dynsym` entry; `.symtab` still has the object's `0 FUNC`. Repro:
-/// `libdb.so` defines `b` (`OBJECT`, size 8); `rw.o` `.weak b; .type
-/// b,@function; .size b,0`; `ld -shared libdb.so rw.o`: GNU `.symtab` `b`
-/// `8 OBJECT WEAK`, bald `0 FUNC WEAK` (`.dynsym` matches GNU). Same for an
-/// executable with `-E` and `-pie -E`, and the size alone for a global `b`.
+/// When a regular definition of size 0 (or a weak one) overrides a shared
+/// library's earlier definition, GNU ld 2.42/2.44 keep the library's `st_size`
+/// (and, for a weak definition, its type) on the merged symbol, so `.symtab`
+/// and `.dynsym` both say `8 OBJECT`. Same for an executable with `-E` and
+/// `-pie -E`, and the size alone for a global `b`.
 #[test]
 fn symtab_keeps_the_overridden_library_type_and_size_like_dynsym() {
     if !tools() {
@@ -465,18 +398,10 @@ fn symtab_keeps_the_overridden_library_type_and_size_like_dynsym() {
     assert_eq!(fields("-s"), expected, "GNU ld's .symtab carries the same merged type and size");
 }
 
-/// Severity: rejection (valid command line refused).
-///
-/// Over-reach of commit edfa77649f ("Fix ld.lld --oformat name acceptance
-/// (any elf* prefix, refuse default)"): LLD 23 reads only the last
-/// `--oformat` (`args.getLastArgValue(OPT_oformat, "elf")`), so
-/// `--oformat=default --oformat=elf` links. The repair validates every
-/// occurrence as it is parsed and now refuses the earlier `default`
-/// (which it used to accept), "unknown --oformat value: default". GNU ld
-/// likewise only opens the last `--oformat` target (`--oformat=bogus
-/// --oformat=elf64-x86-64` links with GNU ld 2.42; bald's GNU mode refuses
-/// `bogus`). Offending code: `crates/bald-args-parse-c/src/optimization.rs`
-/// `handle` (`--oformat` arms call `oformat`/`check_oformat` per occurrence).
+/// LLD 23 reads only the last `--oformat` (`args.getLastArgValue(OPT_oformat,
+/// "elf")`), so `--oformat=default --oformat=elf` links. GNU ld likewise only
+/// opens the last `--oformat` target (`--oformat=bogus --oformat=elf64-x86-64`
+/// links with GNU ld 2.42; bald's GNU mode refuses `bogus`).
 #[test]
 fn only_the_last_oformat_is_checked() {
     if !tools() {
@@ -490,21 +415,9 @@ fn only_the_last_oformat_is_checked() {
     assert!(out.status.success(), "GNU ld uses only the last --oformat: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Severity: wrong-output (missing dynamic symbol; run-time interposition
-/// lost).
-///
-/// Regression from commit 48535e3fac (the A34-ARCHDYN-09 repair): GNU ld
-/// 2.42/2.44 settle an x86-64 PIE's data-only undefined weak word to 0 but
-/// still list the name in `.dynsym` under `-z dynamic-undefined-weak`
-/// (the explicit publication request). Commit 2e9d84bbf6 made
-/// `weak::direct_zero` return `pie && dynamic_weak` for exactly that, and
-/// `crates/bald/tests/elf_dynamic_links/native_weak_dynamic_settling.rs::gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero`
-/// checks it; 48535e3fac replaced the value with `false` (and passes
-/// `x86 && dynamic_undefined_weak`, which is then unused), so `w` vanishes
-/// from `.dynsym` and that older test fails too. Repro: `.weak w; .data;
-/// .quad w`, `ld -pie -z dynamic-undefined-weak m.o l.so`: GNU `.dynsym`
-/// has `w`, bald does not. Offending code:
-/// `crates/bald-layout-dyn-inputs/src/weak.rs` `direct_zero`.
+/// GNU ld 2.42/2.44 settle an x86-64 PIE's data-only undefined weak word to 0
+/// but still list the name in `.dynsym` under `-z dynamic-undefined-weak` (the
+/// explicit publication request).
 #[test]
 fn gnu_pie_dynamic_undefined_weak_still_publishes_data_only_weak_names() {
     if !tools() {
@@ -519,22 +432,11 @@ fn gnu_pie_dynamic_undefined_weak_still_publishes_data_only_weak_names() {
     assert!(case.dynamic_relocations("out").iter().all(|(_, name)| name != "w"), "the word itself is settled to 0");
 }
 
-/// Severity: wrong-output (spurious export and version definition).
-///
-/// Over-reach of commit 2701b09fde (the A34-VERSIONS-05 repair): GNU ld
-/// keeps an explicitly versioned *override of a shared library's* `dat@V1`
-/// exported under `-E` despite `V1 { local: *; }`, but an explicitly
-/// versioned definition that overrides nothing is still hidden by the
-/// script's `local: *` (anonymous or named node). The repair dropped the
-/// `shared &&` from `!lld_exports && symver.is_some() && shared &&
-/// export_dynamic => ExportVersion::Base` in `bald-layout-dyn-scan`
-/// `scan_prepare`, so every `.symver` definition in a `-pie -E` executable
-/// is exported: `foo@V0` appears in `.dynsym` with a `V0` verdef.
-/// `crates/bald/tests/elf_dynamic_round2.rs::gnu_anonymous_script_hides_explicit_executable_versions`
-/// (which passed before) now fails. Repro: `.globl _start,old,bar;
-/// .symver old,foo@V0`, `{ global: bar; local: *; };`, `ld -pie -E
-/// --version-script=v a.o`: GNU 2.42/2.44 `.dynsym` = `bar`; bald `bar
-/// foo@V0`. Same with `V1 { global: bar; local: *; };` and `.symver
+/// GNU ld keeps an explicitly versioned *override of a shared library's*
+/// `dat@V1` exported under `-E` despite `V1 { local: *; }`, but an explicitly
+/// versioned definition that overrides nothing is still hidden by the script's
+/// `local: *` (anonymous or named node). `foo@V0` appears in `.dynsym` with a
+/// `V0` verdef. Same with `V1 { global: bar; local: *; };` and `.symver
 /// old,foo@V1`.
 #[test]
 fn export_dynamic_still_hides_versioned_definitions_that_override_nothing() {
@@ -631,18 +533,9 @@ fn gnu_probed_gcc_ir_member_still_contributes_its_code() {
     }
 }
 
-/// Severity: wrong-output (low).
-///
-/// Incomplete repair of A34-GNUDEFAULT-13 (commit 48535e3fac): GNU ld
-/// (2.42 and 2.44, every emulation) sends every NOBITS orphan after `.bss`
-/// and inserts orphans for the same anchor in input order, so a read-only
-/// NOBITS orphan read before a writable one stays ahead of it. The repair
-/// ranks read-only NOBITS orphans after `.bss` but adds one to their tie
-/// rank (`abi_tie_rank(..) + u8::from(!lld && rank == 40 && .. SHF_WRITE ==
-/// 0)`), so they always follow the writable ones. Repro: `.bss`, then
-/// `.robss` (`"a"`, `@nobits`), then `.rwbss` (`"aw"`, `@nobits`); `ld
-/// a.o`: GNU `.bss .robss .rwbss`, bald `.bss .rwbss .robss`. Offending
-/// code: `crates/bald-layout-builtin-order/src/lib.rs` `key`.
+/// GNU ld (2.42 and 2.44, every emulation) sends every NOBITS orphan after
+/// `.bss` and inserts orphans for the same anchor in input order, so a
+/// read-only NOBITS orphan read before a writable one stays ahead of it.
 #[test]
 fn nobits_orphans_after_bss_keep_their_input_order() {
     if !tools() {
@@ -672,18 +565,9 @@ fn gas(case: &Case, extra: &[&str], name: &str, source: &str) -> Option<String> 
     out.is_ok_and(|o| o.status.success()).then_some(obj)
 }
 
-/// Severity: wrong-output (low).
-///
-/// Incomplete repair of A34-SCRIPTLAYOUT-04 (commit 778d6c1439, "omit
-/// unused TLS-only GOT output", `tls_only_empty_got` in
-/// `bald-layout-dyn-got`): GNU ld 2.42/2.44 create no GOT for a static
-/// executable whose only GOT-flavoured input is the `_GLOBAL_OFFSET_TABLE_`
-/// symbol GAS names beside TLS instructions, on i386 as on x86-64. The
-/// repair returns early unless the target is `(Arch::X86_64, static)`, so
-/// GNU-mode i386 still emits a `.got.plt` (4 bytes) and
-/// `_GLOBAL_OFFSET_TABLE_`. Repro: `as --32` of `_start: movl %gs:x@ntpoff,
-/// %eax` + `.tbss`; `ld -m elf_i386 -static a.o`: GNU no `.got*`, bald
-/// `.got.plt`. (`x@indntpoff` IE likewise.)
+/// GNU ld 2.42/2.44 create no GOT for a static executable whose only
+/// GOT-flavoured input is the `_GLOBAL_OFFSET_TABLE_` symbol GAS names beside
+/// TLS instructions, on i386 as on x86-64. (`x@indntpoff` IE likewise.)
 #[test]
 fn gnu_i386_static_tls_only_link_has_no_got() {
     if !tools() {
@@ -700,20 +584,13 @@ fn gnu_i386_static_tls_only_link_has_no_got() {
     assert!(!sections.iter().any(|name| name.starts_with(".got")), "GNU ld makes no GOT: {sections:?}");
 }
 
-/// Severity: wrong-output (low; layout and `_GLOBAL_OFFSET_TABLE_`).
-///
-/// Over-reach of commit 778d6c1439 into ld.lld mode: LLD 23 treats a
-/// referenced `_GLOBAL_OFFSET_TABLE_` as a relocation against `.got.plt`
-/// (`Writer::finalizeSections`: `in.gotPlt->hasGotPltOffRel = true` when
-/// `ElfSym::globalOffsetTable` is defined), so a static x86-64 link of a
-/// GAS object with TLS instructions, which names the symbol, gets an
-/// 8-byte `.got.plt` and a defined `_GLOBAL_OFFSET_TABLE_`.
-/// `tls_only_empty_got` ignores the personality and drops the GOT, so
-/// bald's ld.lld mode emits neither. (An LLVM MC object, which does not
-/// name the symbol, has no GOT in either linker; that is the case
-/// A34-SCRIPTLAYOUT-04 tested.) Repro: `as` of `_start: movq %fs:x@tpoff,
-/// %rax` + `.tbss`; `ld.lld -static a.o`: LLD 23 `.got.plt` 8 bytes, bald
-/// none.
+/// LLD 23 treats a referenced `_GLOBAL_OFFSET_TABLE_` as a relocation against
+/// `.got.plt` (`Writer::finalizeSections`: `in.gotPlt->hasGotPltOffRel = true`
+/// when `ElfSym::globalOffsetTable` is defined), so a static x86-64 link of a
+/// GAS object with TLS instructions, which names the symbol, gets an 8-byte
+/// `.got.plt` and a defined `_GLOBAL_OFFSET_TABLE_`. `tls_only_empty_got`
+/// ignores the personality and drops the GOT, so bald's ld.lld mode emits
+/// neither.
 #[test]
 fn lld_static_tls_link_keeps_got_plt_for_a_named_global_offset_table() {
     if !tools() {
@@ -732,22 +609,11 @@ fn lld_static_tls_link_keeps_got_plt_for_a_named_global_offset_table() {
     assert!(case.symbol("out", "-s", "_GLOBAL_OFFSET_TABLE_").is_some(), "LLD 23 defines _GLOBAL_OFFSET_TABLE_");
 }
 
-/// Severity: wrong-output (reference bound to the wrong definition).
-///
-/// Over-reach of commit 2701b09fde (the A34-VERSIONS-08 repair, which
-/// removed the "a regular unversioned definition cannot answer a pinned GNU
-/// version request" check from `fold_versions` in `bald-resolve-symver`).
 /// GNU ld lets a `foo@V1` reference follow the output's plain `foo` over a
 /// library's default `foo@@V1` only when `foo` is unversioned; when the
-/// output's version script assigns `foo` (here the anonymous `{ global:
-/// foo; ... }`, i.e. the base version) the reference still binds to the
-/// library: GNU ld 2.42/2.44 import `foo@V1` (`JUMP_SLOT foo@V1`). bald
-/// now calls the executable's own `foo`.
-/// `crates/bald/tests/elf_gnu_resolution/native_archive_chronology.rs::gnu_pinned_reference_beside_an_own_definition_binds_the_library_version`
-/// (its GNU ld 2.44 reference check passes) fails again. Repro: `l.so`
-/// exports `foo@@V1`; `m.o` `_start: call foo@PLT; foo: ret; call q@PLT;
-/// .symver q,foo@V1`; `ld m.o l.so --version-script=a.map` with `{ global:
-/// foo; _start; local: *; };`. Same with `-pie`.
+/// output's version script assigns `foo` (here the anonymous `{ global: foo;
+/// ... }`, i.e. the base version) the reference still binds to the library: GNU
+/// ld 2.42/2.44 import `foo@V1` (`JUMP_SLOT foo@V1`). Same with `-pie`.
 #[test]
 fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library() {
     if !tools() {
@@ -772,26 +638,6 @@ fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library()
     );
 }
 
-/// Severity: wrong-output (writable CRT tables and extra sections relative
-/// to GNU ld 2.44).
-///
-/// Regression from commit d02a51250f ("Use GNU PE built-in section order
-/// and writable CRT tables", the A34-PE-05 repair). binutils 2.44's
-/// `ld/scripttempl/pep.sc` (and `pe.sc`) build `.ctors`/`.dtors` (with
-/// `___CTOR_LIST__`) and the whole `.CRT$X*` family (with the
-/// `___crt_x?_start__` markers) inside the read-only `.rdata` output
-/// section after `.rdata_runtime_pseudo_reloc`; 2.42 and earlier had a
-/// separate writable `.CRT`. A34-PE-05 was filed against the host's MinGW
-/// binutils 2.41.90, and its repair stopped merging `.CRT` into `.rdata`
-/// and made it writable, so the 2.44 behaviour bald's GNU PE personality
-/// reports (`MajorLinkerVersion` 2.44) and that
-/// `crates/bald/tests/pe_coff_links/mingw_parity.rs::gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata`
-/// checks is lost (that test now fails: sections `.text .data .rdata .CRT
-/// .reloc`). Repro: an x86-64 COFF object with `.CRT$XCU` and `.ctors`
-/// words; `ld -m i386pep -e entry a.o`. Offending code:
-/// `crates/bald-pe-write-link/src/lib.rs` `link_output` (`.CRT` dropped
-/// from the GNU default-layout `deferred_merges`, `.CRT` made `0xc0000040`)
-/// and `bald-pe-write-prepare` `order_gnu_sections`.
 #[test]
 fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
     if !tools() || !have("llvm-readobj") {
@@ -814,22 +660,10 @@ fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
     assert!(!names.iter().any(|name| name == ".CRT"), "binutils 2.44 builds .CRT inside .rdata: {names:?}");
 }
 
-/// Severity: wrong-output (script symbol value).
-///
-/// Regression introduced on main after bfe02468b3 (2026-11-08 18:09 UTC,
-/// whose full suite rerun, `431a45deb:scripts/results/full-validation-rerun-2026-11-08`,
-/// lists no failure of
-/// `crates/bald/tests/elf_gnu_open.rs::defined_reads_definitions_preceding_script_overrides`,
-/// which now fails) by one of the DEFINED-observation repairs since then:
-/// f2238889ba (`bald-layout-script-state` `defined`), 420ece43ab and
-/// 2701b09fde (`bald-elf-provide-facts/src/defined.rs` `record`). GNU ld
-/// 2.42/2.44 evaluate `DEFINED(common)` for an object's COMMON symbol as
+/// GNU ld 2.42/2.44 evaluate `DEFINED(common)` for an object's COMMON symbol as
 /// true even when a later script statement assigns the name (`p =
-/// DEFINED(common); common = 1;` gives `p` = 1), as they do for an
-/// ordinary or weak object definition (both still 1 in bald). bald's GNU
-/// mode now gives 0 for the COMMON (only when the later assignment
-/// exists). Repro: `.comm common,8,8`; script `p = DEFINED(common); common
-/// = 1;`; `ld -T s.t a.o`: GNU `p` = 1, bald 0.
+/// DEFINED(common); common = 1;` gives `p` = 1), as they do for an ordinary or
+/// weak object definition (both still 1 in bald).
 #[test]
 fn defined_sees_an_object_common_before_a_later_script_assignment() {
     if !tools() {
@@ -843,21 +677,15 @@ fn defined_sees_an_object_common_before_a_later_script_assignment() {
     assert_eq!(u64::from_str_radix(&p[1], 16).unwrap(), 1, "GNU ld: DEFINED(common) is 1: {p:?}");
 }
 
-/// Severity: rejection (a link GNU ld accepts fails).
-///
-/// Incomplete repair of A34-ARCHDYN-10 (commit 48535e3fac, which marks
-/// uncopyable imports only for ppc64 in `bald-reloc-scan-ppc64`
-/// `record_attributes`): GNU ld's s390x and SPARC64 back ends, like
-/// ppc64's, never force a COPY relocation under `-z nocopyreloc`
-/// (`elf_s390_adjust_dynamic_symbol` / `_bfd_sparc_elf_adjust_dynamic_symbol`:
-/// `if (info->nocopyreloc) { h->non_got_ref = 0; return true; }`) and keep
-/// the absolute references as dynamic text relocations: GNU ld 2.44 links
-/// `larl %r1, pv` with `R_390_PC32DBL pv` and `sethi %hi(pv)/or %lo(pv)`
-/// with `R_SPARC_HI22`/`R_SPARC_LO10` (`DT_TEXTREL`). bald refuses "-z
-/// nocopyreloc: input requires a COPY relocation". (i386 already links
-/// with `R_386_32`; x86-64, AArch64 and RISC-V refuse in both linkers;
-/// m68k and SH-4 make the COPY in both.) Repro: `l.so` defines data `pv`;
-/// `m.o` references it absolutely; `ld -z nocopyreloc m.o l.so`.
+/// GNU ld's s390x and SPARC64 back ends, like ppc64's, never force a COPY
+/// relocation under `-z nocopyreloc` (`elf_s390_adjust_dynamic_symbol` /
+/// `_bfd_sparc_elf_adjust_dynamic_symbol`: `if (info->nocopyreloc) {
+/// h->non_got_ref = 0; return true; }`) and keep the absolute references as
+/// dynamic text relocations: GNU ld 2.44 links `larl %r1, pv` with
+/// `R_390_PC32DBL pv` and `sethi %hi(pv)/or %lo(pv)` with
+/// `R_SPARC_HI22`/`R_SPARC_LO10` (`DT_TEXTREL`). (i386 already links with
+/// `R_386_32`; x86-64, AArch64 and RISC-V refuse in both linkers; m68k and SH-4
+/// make the COPY in both.)
 #[test]
 fn gnu_nocopyreloc_keeps_text_relocations_on_s390x_and_sparc64() {
     if !tools() {
@@ -881,20 +709,10 @@ fn gnu_nocopyreloc_keeps_text_relocations_on_s390x_and_sparc64() {
     }
 }
 
-/// Severity: accepts-invalid (the code computes the load address plus the
-/// absolute value).
-///
-/// Over-reach of commit 420ece43ab (the A34-ELFDYN-06 repair, which lets
-/// GNU-mode i386 `R_386_GOTOFF` bind locally to the output's own
-/// definitions in `bald-reloc-scan-i386`): the new arm matches any
-/// `Definition::Section` origin, and an object's absolute symbol (`abs1 =
-/// 0x5000`, `SHN_ABS`) is one, so `leal abs1@GOTOFF(%ebx)` in a `-pie` or
-/// `-shared` link is accepted and resolved relative to the GOT. GNU ld 2.42
-/// refuses "relocation R_386_GOTOFF against absolute symbol `abs1' ... is
-/// disallowed" and LLD 23 "cannot refer to absolute symbol";
-/// `crates/bald/tests/i386.rs::i386_pc_relative_references_to_absolute_symbols_are_refused_in_pic_output`
-/// fails at `gotoff -pie`. Repro: `.globl abs1; .hidden abs1; abs1 =
-/// 0x5000; leal abs1@GOTOFF(%ebx), %eax`; `ld -m elf_i386 -pie a.o`.
+/// The new arm matches any `Definition::Section` origin, and an object's
+/// absolute symbol (`abs1 = 0x5000`, `SHN_ABS`) is one, so `leal
+/// abs1@GOTOFF(%ebx)` in a `-pie` or `-shared` link is accepted and resolved
+/// relative to the GOT.
 #[test]
 fn gnu_i386_gotoff_to_an_absolute_symbol_is_refused_in_pic_output() {
     if !tools() {
@@ -912,25 +730,9 @@ fn gnu_i386_gotoff_to_an_absolute_symbol_is_refused_in_pic_output() {
     }
 }
 
-/// Severity: crash (debug-build assertion; a release build exports by the
-/// stale classification).
-///
-/// Regression on main after bfe02468b3 (2026-11-08 18:09 UTC; the full
-/// suite rerun recorded then has no failure of
-/// `crates/bald/tests/elf_script_backlog.rs::implicit_version_blocks_merge_with_earlier_versions_and_explicit_scripts_apply_once`,
-/// which now fails), not bisected: the version-script commits since are
-/// 7a6525f6b6, 29b8ad8da9 (`bald-version-script-lex`), a1693889cd
-/// (`bald-version-script`), 420ece43ab and 2701b09fde. With a
-/// `--version-script` plus an implicit linker script's `VERSION { ... }`
-/// block, `localize_script_records` in
-/// `crates/bald-layout-assign-records/src/lib.rs` panics at its
-/// `debug_assert_eq!(class, script.classify_global(..))` (`left:
-/// Some(Base)`, `right: None`): the parse-time version class of an object
-/// symbol disagrees with the merged script's. GNU ld 2.42 links (`.dynsym`
-/// `alpha@@BASE beta@@NEXT`). Two `--version-script` options work. Repro:
-/// `base.ver` `BASE { global: alpha; };`, `implicit.ld` `VERSION { NEXT {
-/// global: beta; local: *; } BASE; }`; `ld -shared --version-script
-/// base.ver implicit.ld a.o`.
+/// The parse-time version class of an object symbol disagrees with the merged
+/// script's. GNU ld 2.42 links (`.dynsym` `alpha@@BASE beta@@NEXT`). Two
+/// `--version-script` options work.
 #[test]
 fn version_script_beside_an_implicit_script_version_block_links() {
     if !tools() {
@@ -951,28 +753,19 @@ fn version_script_beside_an_implicit_script_version_block_links() {
     assert!(hidden.contains("LOCAL"), "implicit VERSION localizes .symtab too: {hidden}");
 }
 
-/// Severity: crash at run time (an IFUNC resolver reads a GOT slot the
-/// loader has not filled yet).
-///
-/// Regression from commit fdb8d052b8 ("Keep lld insertion ranks only where
-/// ifunc order observes them"): in the ld.lld personality, lld's symbol
-/// insertion ranks — which order `.dynsym` and, through it, the
-/// `R_X86_64_GLOB_DAT` records in `.rela.dyn` — are now computed only when
-/// an input *defines* an ifunc. A shared library that *imports* an ifunc
-/// observes that order too: glibc applies the library's records in order,
-/// and the imported resolver (in another library) calls back into this
-/// one, which reads its own GOT. LLD 23 inserts `cb sel api gif` and
-/// writes `GLOB_DAT sel` before `GLOB_DAT gif`; bald now writes `gif`
-/// first, so the resolver's `cb()` reads `sel` through an unrelocated slot
-/// and the program segfaults.
-/// `crates/bald/tests/ifunc_order.rs::sysv_imported_ifunc_observes_initialized_export`
-/// (which passed at bfe02468b3) now fails the same way. Repro (clang
-/// -fPIC): `libb.so` = `int cb(void); ... int gif(void)
-/// __attribute__((ifunc("r")));` whose resolver calls `cb`; `liba.so` =
-/// `int sel=1; int cb(void){return sel;} int gif(void); int api(void){int
+/// In the ld.lld personality, lld's symbol insertion ranks — which order
+/// `.dynsym` and, through it, the `R_X86_64_GLOB_DAT` records in `.rela.dyn` —
+/// are now computed only when an input *defines* an ifunc. A shared library
+/// that *imports* an ifunc observes that order too: glibc applies the library's
+/// records in order, and the imported resolver (in another library) calls back
+/// into this one, which reads its own GOT. LLD 23 inserts `cb sel api gif` and
+/// writes `GLOB_DAT sel` before `GLOB_DAT gif`; bald now writes `gif` first, so
+/// the resolver's `cb()` reads `sel` through an unrelocated slot and the
+/// program segfaults. Repro (clang -fPIC): `libb.so` = `int cb(void); ... int
+/// gif(void) __attribute__((ifunc("r")));` whose resolver calls `cb`; `liba.so`
+/// = `int sel=1; int cb(void){return sel;} int gif(void); int api(void){int
 /// (*volatile p)(void)=gif; return p()*10+cb();}` linked `ld.lld -shared
-/// --hash-style=sysv consumer.o libb.so`. Offending code:
-/// `crates/bald-elf-prepare/src/lib.rs` (`ranks_observable`).
+/// --hash-style=sysv consumer.o libb.so`.
 #[test]
 fn lld_imported_ifunc_keeps_lld_dynamic_relocation_order() {
     if !tools() || !have("clang") {

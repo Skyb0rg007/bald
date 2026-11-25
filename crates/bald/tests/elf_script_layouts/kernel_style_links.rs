@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-31 audit of Linux-kernel-style links (vmlinux.lds in the kernel's
-//! shape, two-pass kallsyms, sorttable, relocatable arm64/riscv images,
-//! modules) against GNU ld 2.44 and LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -40,8 +36,6 @@ fn functions_and_mcount_records(image: &Path) -> (Vec<String>, u64) {
     (functions, records)
 }
 
-/// Severity: wrong-output. Input: real-script:linux-include-asm-generic-vmlinux.lds.h
-/// (`MCOUNT_REC()` with `KEEP_PATCHABLE`, i.e.
 /// `KEEP(*(__patchable_function_entries))` in `.init.data`), with
 /// compiler-generated objects (`clang -O2 -ffunction-sections
 /// -fpatchable-function-entry=2`, the kernel's
@@ -49,19 +43,13 @@ fn functions_and_mcount_records(image: &Path) -> (Vec<String>, u64) {
 /// as on riscv/arm64/LoongArch, linked with `ld.lld --gc-sections`
 /// under `LLVM=1`).
 ///
-/// LLD 23's MarkLive never treats an SHF_LINK_ORDER input section as a GC
-/// root, even when a `KEEP` names it: its liveness follows the section its
-/// `sh_link` names. So an unreferenced `dead_fn` is collected together with
-/// its `__patchable_function_entries` record (two records remain, for
-/// `live_fn` and `_start`).
-/// bald's ld.lld personality roots every `KEEP`-matched section, link-order
-/// ones included, so each record keeps its function alive and its own
-/// record: `dead_fn` stays in the image and the ftrace table lists three
-/// call sites. In a kernel build every traced function survives
-/// `--gc-sections`, which then removes no code at all. (GNU ld 2.44 does
-/// root KEEP'd link-order sections, and bald's GNU personality matches it.)
-/// Likely: crates/bald-gc-pre/src/lib.rs (`script_keep_roots` does not skip
-/// SHF_LINK_ORDER sections when `sc.lld`).
+/// LLD 23's MarkLive never treats an SHF_LINK_ORDER input section as a GC root,
+/// even when a `KEEP` names it: its liveness follows the section its `sh_link`
+/// names. So an unreferenced `dead_fn` is collected together with its
+/// `__patchable_function_entries` record (two records remain, for `live_fn` and
+/// `_start`). In a kernel build every traced function survives `--gc-sections`,
+/// which then removes no code at all. (GNU ld 2.44 does root KEEP'd link-order
+/// sections, and bald's GNU personality matches it.)
 #[test]
 fn lld_keep_of_a_link_order_section_does_not_root_the_function_it_describes() {
     let tmp = tempfile::tempdir().unwrap();

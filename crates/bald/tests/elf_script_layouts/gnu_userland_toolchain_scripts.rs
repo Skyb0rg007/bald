@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-11 audit of GNU-personality linker scripts used by hosted userland
-//! and toolchains (glibc's own build scripts, GNU's default scripts copied
-//! into `-T`), driven the way gcc drives bald (`gcc -B<dir with ld>`).
-//! Expected behaviour is GNU ld 2.44's.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -21,7 +16,6 @@ fn x86_64_tools() -> bool {
     ok
 }
 
-/// A directory holding bald as `ld`, for `gcc -B`.
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
     if !dir.exists() {
@@ -134,24 +128,15 @@ const NOCOMBRELOC_SCRIPT: &str = r#"SECTIONS
 }
 "#;
 
-/// Severity: runtime. Input: real-script:GNU ld 2.44 `ld --verbose -z
-/// nocombreloc` (the `ldscripts/elf_x86_64.x`/`.xd`/`.xs`/`.xe` family),
-/// compiler-generated objects.
-///
-/// GNU's non-combreloc default scripts give the dynamic relocations one
-/// output section per kind (`.rela.data`, `.rela.got`, `.rela.bss`, ...)
-/// and place them all before `.rela.plt`, so `DT_RELA`/`DT_RELASZ` span one
-/// contiguous run and `DT_JMPREL` follows it. bald puts the dynamic
-/// relocations for `.data` words in the script's `.rela.data` but the GOT
-/// (`GLOB_DAT`) and copy relocations in an orphan `.rela.dyn` placed after
-/// `.rela.plt`; `DT_RELA` starts at `.rela.data` and `DT_RELASZ` is their
-/// total size, so ld.so applies `.rela.data`, then the head of `.rela.plt`,
-/// and never the tail of `.rela.dyn`. Here `stdout`'s and
-/// `__libc_start_main`'s GOT slots stay zero and the program crashes
-/// (GNU ld: prints both lines). Seen identically for `-pie` and `-shared`
-/// with GNU's `-z nocombreloc` scripts (every C++ program with exceptions
-/// crashes: `DW.ref.__gxx_personality_v0` gives a `.rela.data` entry), and
-/// on AArch64 and RISC-V with their 2.44 scripts.
+/// GNU's non-combreloc default scripts give the dynamic relocations one output
+/// section per kind (`.rela.data`, `.rela.got`, `.rela.bss`, ...) and place
+/// them all before `.rela.plt`, so `DT_RELA`/`DT_RELASZ` span one contiguous
+/// run and `DT_JMPREL` follows it. Here `stdout`'s and `__libc_start_main`'s
+/// GOT slots stay zero and the program crashes (GNU ld: prints both lines).
+/// Seen identically for `-pie` and `-shared` with GNU's `-z nocombreloc`
+/// scripts (every C++ program with exceptions crashes:
+/// `DW.ref.__gxx_personality_v0` gives a `.rela.data` entry), and on AArch64
+/// and RISC-V with their 2.44 scripts.
 #[test]
 fn gnu_nocombreloc_script_keeps_dynamic_relocations_in_one_run() {
     if !x86_64_tools() {
@@ -216,26 +201,14 @@ fn glibc_shlib_lds(verbose: &str) -> String {
     script
 }
 
-/// Severity: wrong-output. Input: real-project:glibc (`Makerules`
-/// `shlib.lds` recipe, which builds libc.so), compiler-generated objects.
-///
-/// glibc builds libc.so with a script made from the linker's own
-/// `gcc -shared -Wl,--verbose` output, edited with sed: after the line that
-/// collects `*(.jcr)` (GNU's `.jcr : { KEEP (*(.jcr)) }`, inside the RELRO
-/// region between `.dynamic`'s predecessors) it adds `__libc_IO_vtables`,
-/// `__libc_atexit` and `__libc_subfreeres` output sections, so that the
-/// libio vtables and the atexit hook are write-protected after relocation;
-/// glibc's `tst-relro-libc` test checks that `_IO_file_jumps` and friends
-/// lie in PT_GNU_RELRO. With GNU ld 2.44 the sections land inside
-/// PT_GNU_RELRO. bald's `--verbose` script has no `*(.jcr)` line (nor the
-/// `*(.dynbss)` line older glibc keyed `__libc_freeres_ptrs` on), so the
-/// edit adds nothing, the sections become writable orphans after `.data`,
-/// and a libc.so built with bald keeps its FILE vtables and atexit hook
-/// writable for the life of the process. The same script also folds
-/// `.rela.plt` into `.rela.dyn` (`.rela.dyn : { *(.rela.*) }`), so
-/// `DT_JMPREL` no longer starts a section, which glibc's `check-localplt`
-/// reports as "DT_JMPREL does not match any section's address"; bald's own
-/// default link and GNU's script both keep a separate `.rela.plt`.
+/// glibc builds libc.so with a script made from the linker's own `gcc -shared
+/// -Wl,--verbose` output, edited with sed: after the line that collects
+/// `*(.jcr)` (GNU's `.jcr : { KEEP (*(.jcr)) }`, inside the RELRO region
+/// between `.dynamic`'s predecessors) it adds `__libc_IO_vtables`,
+/// `__libc_atexit` and `__libc_subfreeres` output sections, so that the libio
+/// vtables and the atexit hook are write-protected after relocation; glibc's
+/// `tst-relro-libc` test checks that `_IO_file_jumps` and friends lie in
+/// PT_GNU_RELRO. With GNU ld 2.44 the sections land inside PT_GNU_RELRO.
 #[test]
 fn glibc_shlib_lds_from_verbose_keeps_libio_vtables_in_relro() {
     if !x86_64_tools() {

@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34: how linker output uses demangled names, against GNU ld 2.42.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -32,17 +30,9 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// Severity: wrong-output (`--cref`). Status: fixed in bald-demangle
-/// (checked by crates/bald-demangle/tests/audit34.rs; this end-to-end test
-/// failed as expected against a binary built without the fix).
-/// Reference: GNU ld lists a versioned shared-library definition under
+/// GNU ld lists a versioned shared-library definition under
 /// both `foo(int)@@V1` and `foo(int)@V1`: `bfd_demangle` cuts the name at
 /// `@`, demangles `_Z3fooi` and appends the version again.
-/// Repro: `g++ -shared` a library exporting `foo(int)` under `V1`, then
-/// `bald -o a m.o libl.so --cref -e main` printed `_Z3fooi@@V1` and
-/// `_Z3fooi@V1`.
-/// Offending function: `bald_demangle::gnu` (crates/bald-demangle/src/lib.rs),
-/// called from crates/bald-elf-cross-reference/src/lib.rs.
 #[test]
 fn cref_demangles_versioned_aliases() {
     if !have("g++") {
@@ -73,17 +63,10 @@ fn cref_demangles_versioned_aliases() {
     assert!(!text.contains("_Z3fooi@"), "cref kept mangled versioned names:\n{text}");
 }
 
-/// Severity: wrong-output (diagnostics). Status: failing.
-/// Reference: GNU ld (`x86_64-w64-mingw32-ld`, demangling by default)
+/// GNU ld (`x86_64-w64-mingw32-ld`, demangling by default)
 /// reports `undefined reference to `missing(int)'`; for i386 PE it also
 /// drops the target's `_` leading character before demangling
 /// (`bfd_demangle` skips `bfd_get_symbol_leading_char`).
-/// Repro: a MinGW object calling an undefined `int missing(int)` linked by
-/// `bald -m i386pep` reports `undefined symbol `_Z7missingi``, and by
-/// `bald -m i386pe` `undefined symbol `__Z7missingi``: PE diagnostics never
-/// demangle.
-/// Offending functions: the PE undefined-symbol diagnostics
-/// (crates/bald-pe-unresolved/src/lib.rs, crates/bald-pe-resolve-target/src/lib.rs, ...).
 #[test]
 fn pe_gnu_undefined_references_are_demangled() {
     let source = "int missing(int);\nextern \"C\" int mainCRTStartup() { return missing(42); }\n";

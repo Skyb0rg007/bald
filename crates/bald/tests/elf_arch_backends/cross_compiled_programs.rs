@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-4 audit findings from realistic C/C++ programs cross-compiled for
-//! 32-bit ARM, ppc64le, s390x, aarch64 and riscv64 glibc targets, linked by
-//! bald's GNU and ld.lld personalities and compared with GNU ld and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -36,7 +32,6 @@ fn clang_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&st
     obj
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -54,19 +49,13 @@ fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
         .expect("run bald")
 }
 
-/// Severity: crash. Input: compiler-generated.
-///
 /// Libraries a link adds after its command-line inputs (an ELF object's
-/// `.deplibs`, from `#pragma comment(lib, "bar")`, and the libraries GCC's
-/// LTO plugin passes through after the LTO objects) are ranked after every
-/// preceding unit (`bald_input_rank::rank_after`). On ppc64 the preceding
-/// units include the synthetic `-Os` save/restore archive member
-/// (`bald-ppc64-save-restore`), whose rank is `u32::MAX - 1`, so
-/// `scan_ranks` adds `RANK_STEP` past `u32::MAX` and bald panics ("attempt
-/// to add with overflow" at `bald-input-rank/src/lib.rs`). LLD 23 links the
-/// library. The same overflow aborts every GNU-mode `powerpc64le-linux-gnu-gcc
-/// -flto` link, where the plugin passes `-lgcc -lgcc_s -lc` through (found
-/// building an LTO shared library for ppc64le); other targets are fine.
+/// `.deplibs`, from `#pragma comment(lib, "bar")`, and the libraries GCC's LTO
+/// plugin passes through after the LTO objects) are ranked after every
+/// preceding unit (`bald_input_rank::rank_after`). LLD 23 links the library.
+/// The same overflow aborts every GNU-mode `powerpc64le-linux-gnu-gcc -flto`
+/// link, where the plugin passes `-lgcc -lgcc_s -lc` through (found building an
+/// LTO shared library for ppc64le); other targets are fine.
 #[test]
 fn ppc64_libraries_added_after_inputs_do_not_overflow_the_scan_rank() {
     if !tools(&["clang", "llvm-ar", "llvm-readelf"]) {
@@ -99,20 +88,17 @@ fn ppc64_libraries_added_after_inputs_do_not_overflow_the_scan_rank() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// GNU ld merges 32-bit ARM build attributes tag by tag
 /// (`elf32_arm_merge_eabi_attributes`): `Tag_ABI_HardFP_use` follows
 /// `Tag_FP_arch`, and two inputs with an FP architecture but different
 /// `Tag_ABI_HardFP_use` values merge to 0 (implied by `Tag_FP_arch`), while
 /// `Tag_ABI_optimization_goals` and `Tag_ABI_FP_optimization_goals` keep the
-/// first input's value. bald's GNU personality merges both by taking the
-/// largest value, as for an unknown integer tag. Every armhf glibc link hits
-/// this: `Scrt1.o` (first) has neither tag, `crti.o`/`crtn.o` declare
-/// `Tag_ABI_HardFP_use: Deprecated` (3) and gcc's `crtbeginS.o` and user code
-/// declare `Tag_ABI_optimization_goals: Aggressive Speed`. GNU ld's output has
-/// neither tag; bald's `.ARM.attributes` claims both (seen with `readelf -A`
-/// on every arm-linux-gnueabihf-gcc program linked by bald).
+/// first input's value. Every armhf glibc link hits this: `Scrt1.o` (first) has
+/// neither tag, `crti.o`/`crtn.o` declare `Tag_ABI_HardFP_use: Deprecated` (3)
+/// and gcc's `crtbeginS.o` and user code declare `Tag_ABI_optimization_goals:
+/// Aggressive Speed`. GNU ld's output has neither tag; bald's `.ARM.attributes`
+/// claims both (seen with `readelf -A` on every arm-linux-gnueabihf-gcc program
+/// linked by bald).
 #[test]
 fn arm_gnu_attribute_merge_keeps_hardfp_use_and_optimization_goals_as_gnu_ld() {
     if !tools(&["clang", "llvm-readelf"]) {

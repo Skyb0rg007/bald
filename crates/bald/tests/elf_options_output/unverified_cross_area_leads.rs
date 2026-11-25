@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit (LEADS): items earlier audit-34 ledgers saw outside their
-//! own area and left unverified ("not filed", "seen, out of scope"), each
-//! checked here against GNU ld 2.44 (Ubuntu cross binutils 2.44; 2.42 where
-//! stated) or LLD 23.1.1 and filed when the reference confirms it. The
-//! ledger is `docs/audit34/LEADS.md`.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -105,7 +99,6 @@ fn have(tools: &[&str]) -> bool {
     tools.iter().all(|tool| Command::new(tool).arg("--version").output().is_ok())
 }
 
-/// Severity: wrong-output (low, `.symtab` visibility).
 /// Rule (LLD 23 `excludeLibs`): `--exclude-libs` gives a member's
 /// definitions `VER_NDX_LOCAL`, which keeps them out of `.dynsym` and makes
 /// them `STB_LOCAL` in `.symtab`; their `st_other` visibility is untouched
@@ -114,9 +107,6 @@ fn have(tools: &[&str]) -> bool {
 /// where `lib.o` (in libx.a) defines default `libf` and protected `libp`:
 /// LLD 23 `libf LOCAL DEFAULT`, `libp LOCAL PROTECTED`; bald writes both
 /// `LOCAL HIDDEN`.
-/// Offender: `crates/bald-elf-common-policy/src/lib.rs` `hide_excluded`
-/// (`global.visibility = merge_visibility(.., STV_HIDDEN)` in ld.lld mode
-/// too, so the symbol's own visibility is lost).
 #[test]
 fn lld_exclude_libs_keeps_the_members_own_visibility() {
     let case = Case::new();
@@ -135,7 +125,6 @@ fn lld_exclude_libs_keeps_the_members_own_visibility() {
     }
 }
 
-/// Severity: wrong-output (sections mapped by no PT_LOAD).
 /// Rule (LLD 23 `LinkerScript::adjustOutputSections`/`createPhdrs`): with a
 /// `PHDRS` command, allocated sections that come before the first
 /// `:phdr` (or when no section names one at all) are assigned to the first
@@ -147,9 +136,6 @@ fn lld_exclude_libs_keeps_the_members_own_visibility() {
 /// them in no segment ("allocated section `.text' not in segment", an image
 /// that loads nothing). With `.data : {..} :data`, LLD puts `.text` in
 /// `text` and `.data` in `data`; bald puts both in `data`.
-/// Offender: `crates/bald-layout-script-phdr-members/src/lib.rs` `collect`
-/// (the initial `current` list: the first named list, or empty, in both
-/// personalities).
 #[test]
 fn lld_sections_before_any_phdr_go_to_the_first_load() {
     let case = Case::new();
@@ -244,18 +230,11 @@ fn gnu_forward_phdr_scan_sees_a_failed_constraint_statement() {
     }
 }
 
-/// Severity: wrong-output (low, `.symtab`).
 /// Rule (GNU ld 2.44 and 2.42, x86-64 and AArch64): in a non-PIE executable
 /// an undefined weak symbol that is resolved to zero at link time (not
 /// dynamic) is forced local and, being undefined, left out of `.symtab`,
 /// even when relocations reference it (`UNDEFINED_WEAK_RESOLVED_TO_ZERO`);
 /// an unreferenced one is left out as well (bald already does that).
-/// Repro: `ld a.o` with `.weak w; _start: mov $w,%eax` (or AArch64 `adrp
-/// x0,w` + `.quad w`), static or against a shared library: GNU `.symtab`
-/// has no `w`; bald lists `w` `WEAK DEFAULT UND`.
-/// Offender: `crates/bald-layout-assign-values/src/lib.rs` `resolve_general`
-/// (`Definition::WeakUndef` drops a GNU weak undefined only when
-/// `strong_ref` is set and no relocation needs it).
 #[test]
 fn gnu_non_pie_zero_resolved_weak_undefined_is_not_in_symtab() {
     let case = Case::new();
@@ -268,24 +247,12 @@ fn gnu_non_pie_zero_resolved_weak_undefined_is_not_in_symtab() {
     }
 }
 
-/// Severity: rejects-valid / wrong-output (dead EH data and its personality
-/// kept live).
 /// Rule (GNU ld 2.44 and 2.42, `_bfd_elf_gc_mark_extra_sections` /
 /// `_bfd_elf_parse_eh_frame`): under `--gc-sections` the FDEs of collected
-/// functions are dropped, and a CIE no surviving FDE uses is dropped with
-/// them; its personality reference (`DW.ref.__gxx_personality_v0`) marks
-/// nothing, so that COMDAT data and `__gxx_personality_v0` are collected.
-/// (LLD 23 keeps CIEs and their references, and errors, as bald's ld.lld
-/// mode does.)
-/// Repro (x86-64, GNU mode): `_start` with a plain CIE, `dead` in
-/// `.text.dead` with `.cfi_personality 0x9b, DW.ref.__gxx_personality_v0`
-/// and an LSDA; `ld --gc-sections a.o`: GNU links (one CIE, no `.data`);
-/// bald refuses "undefined symbol: __gxx_personality_v0". With a definition
-/// supplied, bald keeps the second CIE, the `DW.ref` data and the
-/// personality function.
-/// Offender: GNU-mode `.eh_frame` GC (`crates/bald-eh-frame-live` dead-CIE
-/// ranges are not applied before the personality reference roots the
-/// `DW.ref` COMDAT and the undefined-symbol check).
+/// functions are dropped, and a CIE no surviving FDE uses is dropped with them;
+/// its personality reference (`DW.ref.__gxx_personality_v0`) marks nothing, so
+/// that COMDAT data and `__gxx_personality_v0` are collected. (LLD 23 keeps
+/// CIEs and their references, and errors, as bald's ld.lld mode does.)
 #[test]
 fn gnu_gc_drops_the_cie_and_personality_of_collected_functions() {
     let case = Case::new();
@@ -304,21 +271,12 @@ fn gnu_gc_drops_the_cie_and_personality_of_collected_functions() {
     assert_eq!(frames.matches(" CIE").count(), 1, "GNU ld 2.44 drops the dead function's CIE:\n{frames}");
 }
 
-/// Severity: accepts-invalid (image whose pseudo-relocations are never
-/// applied).
 /// Rule (LLD 23 MinGW, `Writer::createRuntimePseudoRelocs`): an image with
 /// runtime pseudo-relocations needs `_pei386_runtime_relocator`, looked up
 /// with the target's C decoration (`__pei386_runtime_relocator` on i386,
 /// `_pei386_runtime_relocator` on x64); otherwise "output image has runtime
 /// pseudo relocations, but the function _pei386_runtime_relocator is
 /// missing".
-/// Repro: i686 `-lldmingw` link of an object defining only the undecorated
-/// `_pei386_runtime_relocator` (C name `pei386_runtime_relocator`) with
-/// `.long _values+12` against an llvm-dlltool import library exporting
-/// `values DATA`: LLD 23 refuses; bald links.
-/// Offender: `crates/bald-pe-image-relocations/src/pseudo_reloc.rs`
-/// `write` and `crates/bald-pe-driver-load/src/lib.rs`
-/// (`runtime_relocator_known`): both accept either spelling on any machine.
 #[test]
 fn lld_mingw_i386_needs_the_decorated_runtime_relocator() {
     if !have(&["clang", "llvm-dlltool"]) {
@@ -349,15 +307,10 @@ fn lld_mingw_i386_needs_the_decorated_runtime_relocator() {
     assert!(!out.status.success(), "LLD 23 refuses: the i386 relocator is `__pei386_runtime_relocator`");
 }
 
-/// Severity: accepts-invalid (low).
-/// Rule (GNU ld 2.44 and 2.42, `ldlex.l`/`ldgram.y`): in the SCRIPT lexer
-/// state `0x1234` and `1234` are INT tokens, and `ENTRY ( NAME )` takes a
-/// NAME, so `ENTRY(0x1234)` is "syntax error". (LLD accepts it as a
-/// symbol name, as bald's ld.lld mode does.)
-/// Repro (x86-64): `ld s.o -T e.ld` with e.ld = `ENTRY(0x1234)`: GNU
-/// "e.ld:1: syntax error"; bald links with entry 0x1234.
-/// Offender: `crates/bald-script-parse-top/src/lib.rs` (`"ENTRY"` arms use
-/// `symbol_name`, which accepts a number in GNU mode).
+/// Rule (GNU ld 2.44 and 2.42, `ldlex.l`/`ldgram.y`): in the SCRIPT lexer state
+/// `0x1234` and `1234` are INT tokens, and `ENTRY ( NAME )` takes a NAME, so
+/// `ENTRY(0x1234)` is "syntax error". (LLD accepts it as a symbol name, as
+/// bald's ld.lld mode does.)
 #[test]
 fn gnu_entry_of_a_number_is_a_syntax_error() {
     let case = Case::new();
@@ -369,17 +322,11 @@ fn gnu_entry_of_a_number_is_a_syntax_error() {
     }
 }
 
-/// Severity: wrong-output (hardening: ELF headers mapped executable).
 /// Rule (GNU ld 2.44 and 2.42, x86-64 default `-z separate-code`): the ELF
 /// and program headers sit in a read-only PT_LOAD of their own; code
 /// segments never map them. With `--section-start=.far=0x300000` for an
 /// executable orphan, GNU writes `R` 0x2ff000 (headers), `R E` 0x300000
 /// (`.far`), `R E` 0x401000 (`.text`).
-/// Repro: `ld --section-start=.far=0x300000 a.o` (`.far` `"ax"`): bald
-/// writes one `R E` LOAD at 0x2ff000 holding the headers and `.far`.
-/// Offender: GNU built-in segment planning for `--section-start` code below
-/// the default text start (`crates/bald-layout-builtin-segments`,
-/// headers' LOAD merged with the next executable section).
 #[test]
 fn gnu_section_start_code_below_text_keeps_headers_read_only() {
     let case = Case::new();
@@ -390,19 +337,6 @@ fn gnu_section_start_code_below_text_keeps_headers_read_only() {
     assert!(loads.iter().any(|load| *load == (0x300000, "R E".to_owned())), "GNU ld 2.44: .far's own R E LOAD");
 }
 
-/// Severity: accepts-invalid (wrong value at run time).
-/// Rule (GNU ld 2.44 and 2.42, `elf_i386_relocate_section`):
-/// `R_386_GOTOFF` against an undefined (weak) symbol is refused in a shared
-/// object ("relocation R_386_GOTOFF against undefined symbol `w' can not be
-/// used when making a shared object"), also under `-z
-/// nodynamic-undefined-weak`: the GOT-relative value would be the load
-/// base, not 0. bald's GNU mode refuses the preemptible case (default) but
-/// links the non-preemptible one. A34-ELFDYN-06 noted this beside its
-/// repaired rule; its repair does not cover it.
-/// Repro (i386): `ld -m elf_i386 -shared -z nodynamic-undefined-weak w.o`
-/// with `.weak w; f: leal w@GOTOFF(%ebx),%eax`: GNU refuses; bald links.
-/// Offender: `crates/bald-reloc-scan-i386/src/lib.rs` (`R_386_GOTOFF` arm:
-/// the GNU refusal keys off preemptibility, not an undefined target).
 #[test]
 fn gnu_i386_shared_gotoff_to_an_undefined_weak_is_refused() {
     let case = Case::new();

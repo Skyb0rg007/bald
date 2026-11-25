@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of the big-endian s390x and SPARC V9 ELF backends
-//! (S390SPARC): PLT/GOT forms, GOT relaxations, branch and address-piece
-//! relocations, TLS models and their relaxations, against GNU ld 2.44
-//! (`s390x-linux-gnu-ld`, `sparc64-linux-gnu-ld`) and LLD 23. Objects are
-//! assembled with clang's SPARC assembler; relocation types its assembler
-//! cannot spell are written with a placeholder and retyped in the object.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
@@ -71,7 +64,6 @@ impl Fixture {
         obj
     }
 
-    /// bald in its GNU personality (`ld`).
     fn link(&self, args: &[&str]) -> Output {
         Command::new(self.path("ld"))
             .current_dir(self.0.path())
@@ -135,24 +127,13 @@ fn retype(object: &Path, from: u32, to: u32) {
     std::fs::write(object, bytes).unwrap();
 }
 
-/// Severity: rejection (valid link refused).
-///
-/// Rule: GNU ld 2.44 (`sparc64-linux-gnu-ld -shared`) gives an
-/// `R_SPARC_8`/`R_SPARC_16` data field naming a preemptible definition of
-/// the library a symbolic `R_SPARC_8`/`R_SPARC_16` dynamic relocation: the
-/// loader writes the field, so the link-time address is never range-checked
-/// (and glibc's sparc64 `elf_machine_rela` applies both types). bald emits
-/// the same symbolic record for `.half gfn` when the address happens to fit,
-/// but range-checks the link-time address first, so with `-Ttext=0x12345678`
-/// both fields are refused ("relocation R_SPARC_8 against `gfn` is out of
-/// range"). The same check also refuses `R_SPARC_32` and `%hi` pieces above
-/// 4 GiB that the loader would fill.
-///
-/// Repro: `.globl gfn; gfn: retl; nop` and `.data; .byte gfn; .half gfn`,
-/// `ld -shared -Ttext=0x12345678`.
-///
-/// Offender: crates/bald-output-apply-sparc64/src/lib.rs `apply_section`
-/// (`absolute_field` checks a loader-bound field's link-time value).
+/// GNU ld 2.44 (`sparc64-linux-gnu-ld -shared`) gives an
+/// `R_SPARC_8`/`R_SPARC_16` data field naming a preemptible definition of the
+/// library a symbolic `R_SPARC_8`/`R_SPARC_16` dynamic relocation: the loader
+/// writes the field, so the link-time address is never range-checked (and
+/// glibc's sparc64 `elf_machine_rela` applies both types). The same check also
+/// refuses `R_SPARC_32` and `%hi` pieces above 4 GiB that the loader would
+/// fill.
 #[test]
 fn a34_s390sparc_01_gnu_shared_narrow_words_naming_preemptible_definitions_link() {
     let Some(t) = Fixture::new() else { return };
@@ -172,21 +153,11 @@ fn a34_s390sparc_01_gnu_shared_narrow_words_naming_preemptible_definitions_link(
     }
 }
 
-/// Severity: rejection (valid link refused).
-///
-/// Rule: GNU ld 2.44 applies `R_SPARC_H34` (85: `sethi %h34(x)`, bits 33:12
-/// of an address below 2^34, the medium/low-34 code model) and
-/// `R_SPARC_WDISP10` (88: the 10-bit word displacement of the SPARC T4
-/// compare-and-branch `cwbe`/`cxbne`/..., split into bits 20:19 and 12:5).
-/// bald refuses both ("R_SPARC_H34 is not supported for sparc64",
-/// "R_SPARC_<88> is not supported"). LLD 23 does not implement either.
-///
-/// Repro: `sethi %h34(far), %g1` and `cwbe %o1, %o2, tgt` (GNU as
-/// `-Av9v`), linked by `ld`; GNU ld 2.44 writes `sethi 0x200` for
-/// far = 0x2000cc and `cwbe` with displacement 4 words.
-///
-/// Offender: crates/bald-reloc-scan-sparc64/src/lib.rs `scan` (unsupported
-/// arm), crates/bald-output-apply-sparc64/src/lib.rs `apply_section`.
+/// GNU ld 2.44 applies `R_SPARC_H34` (85: `sethi %h34(x)`, bits 33:12 of an
+/// address below 2^34, the medium/low-34 code model) and `R_SPARC_WDISP10` (88:
+/// the 10-bit word displacement of the SPARC T4 compare-and-branch
+/// `cwbe`/`cxbne`/..., split into bits 20:19 and 12:5). LLD 23 does not
+/// implement either.
 #[test]
 fn a34_s390sparc_02_h34_and_wdisp10_are_applied() {
     let Some(t) = Fixture::new() else { return };
@@ -208,22 +179,11 @@ fn a34_s390sparc_02_h34_and_wdisp10_are_applied() {
     assert_eq!(t.word_at("h34", start + 4), 0x12c2_400a | field, "cwbe displacement");
 }
 
-/// Severity: rejection (valid link refused).
-///
-/// Rule: GNU ld 2.44 links local-exec TLS code (`%tle_hix22`/`%tle_lox10`)
-/// into a shared library: each instruction gets a symbol-less
+/// GNU ld 2.44 links local-exec TLS code (`%tle_hix22`/`%tle_lox10`) into a
+/// shared library: each instruction gets a symbol-less
 /// `R_SPARC_TLS_LE_HIX22`/`R_SPARC_TLS_LE_LOX10` dynamic relocation whose
 /// addend is the offset in the library's TLS block (`DT_TEXTREL`), which
-/// glibc's sparc64 loader applies against the static TLS block. bald
-/// refuses the link ("R_SPARC_TLS_LE_HIX22 against `tv` cannot be used in
-/// a shared library"); its compatibility notes list no such restriction for
-/// SPARC (only for s390x `TLS_LE32/64`).
-///
-/// Repro: `sethi %tle_hix22(tv), %g1; xor %g1, %tle_lox10(tv), %g1` with
-/// `tv` in `.tbss`, `ld -shared`.
-///
-/// Offender: crates/bald-reloc-scan-sparc64/src/lib.rs `scan`
-/// (`R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared`).
+/// glibc's sparc64 loader applies against the static TLS block.
 #[test]
 fn a34_s390sparc_03_gnu_shared_local_exec_keeps_dynamic_tls_le_relocations() {
     let Some(t) = Fixture::new() else { return };
@@ -240,24 +200,12 @@ fn a34_s390sparc_03_gnu_shared_local_exec_keeps_dynamic_tls_le_relocations() {
     }
 }
 
-/// Severity: wrong-output (low).
-///
-/// Rule: GNU ld 2.44 relaxes initial-exec TLS of a thread-local the
-/// executable itself defines to local-exec (`sparc_elf_tls_transition`):
-/// `sethi %tie_hi22(x)` becomes `sethi %hix(tpoff)`, the `add
-/// %tie_lo10(x)` becomes `xor` with `%lox(tpoff)`, and the `ldx [...],
-/// %rd, %tie_ldx(x)` becomes `nop` (rs2 == rd) or `mov %rs2, %rd`, so no
-/// TP-offset GOT slot is needed (static `.got` is 8 bytes, bald's 16). bald
-/// keeps the GOT load, as it does in no other target whose GNU ld relaxes
-/// this (bald relaxes the sparc64 general-dynamic form to local-exec).
-///
-/// Repro: `sethi %tie_hi22(tv), %g1; add %g1, %tie_lo10(tv), %g1;
-/// ldx [%l7 + %g1], %g1, %tie_ldx(tv); add %g7, %g1, %o0, %tie_add(tv)`
-/// with `tv` in the executable's `.tbss`, `ld -static`.
-///
-/// Offender: crates/bald-reloc-scan-sparc64/src/lib.rs (`R_SPARC_TLS_IE_HI22
-/// => out.tp_offset(s)`), crates/bald-output-apply-sparc64/src/lib.rs
-/// (`R_SPARC_TLS_IE_*` arms; `R_SPARC_TLS_IE_LD`/`LDX` left as markers).
+/// GNU ld 2.44 relaxes initial-exec TLS of a thread-local the executable itself
+/// defines to local-exec (`sparc_elf_tls_transition`): `sethi %tie_hi22(x)`
+/// becomes `sethi %hix(tpoff)`, the `add %tie_lo10(x)` becomes `xor` with
+/// `%lox(tpoff)`, and the `ldx [...], %rd, %tie_ldx(x)` becomes `nop` (rs2 ==
+/// rd) or `mov %rs2, %rd`, so no TP-offset GOT slot is needed (static `.got` is
+/// 8 bytes, bald's 16).
 #[test]
 fn a34_s390sparc_04_gnu_initial_exec_relaxes_to_local_exec_in_executables() {
     let Some(t) = Fixture::new() else { return };
@@ -278,23 +226,13 @@ fn a34_s390sparc_04_gnu_initial_exec_relaxes_to_local_exec_in_executables() {
     assert_eq!(ldx, 0x0100_0000, "the TP-offset load becomes a nop: {ldx:#010x}");
 }
 
-/// Severity: wrong-output (run time: a weak test reads non-null).
-///
-/// Rule: GNU ld 2.44 (`elf_s390_relocate_section`, `R_390_PC32DBL`) rewrites
-/// `larl %rN, w` naming an undefined weak symbol that will certainly resolve
-/// to zero (any executable, or a non-default-visibility symbol in a shared
-/// library) into `lay %rN, 0` (`e3 N0 00 00 00 71`), so the register holds
-/// 0 wherever the image is loaded (and `brasl` to it into a `jg .+2` trap).
-/// GCC emits `larl` for hidden weak symbols in `-fPIC` code, which is why
-/// binutils added the rewrite. bald's GNU personality keeps `larl` with the
-/// link-time distance to address 0, which in a shared library yields the
-/// load base at run time, so `if (&w)` is taken (LLD 23, and bald's ld.lld
-/// personality, behave the same way).
-///
-/// Repro: `.weak w; .hidden w; getw: larl %r2, w; br %r14`, `ld -shared`.
-///
-/// Offender: crates/bald-output-apply-s390x/src/lib.rs `apply`
-/// (`R_390_PC32DBL` arm) and site.rs `apply_site` (no undefined-weak rewrite).
+/// GNU ld 2.44 (`elf_s390_relocate_section`, `R_390_PC32DBL`) rewrites `larl
+/// %rN, w` naming an undefined weak symbol that will certainly resolve to zero
+/// (any executable, or a non-default-visibility symbol in a shared library)
+/// into `lay %rN, 0` (`e3 N0 00 00 00 71`), so the register holds 0 wherever
+/// the image is loaded (and `brasl` to it into a `jg .+2` trap). GCC emits
+/// `larl` for hidden weak symbols in `-fPIC` code, which is why binutils added
+/// the rewrite.
 #[test]
 fn a34_s390sparc_05_gnu_larl_of_a_hidden_undefined_weak_symbol_loads_zero() {
     let Some(t) = Fixture::s390x() else { return };

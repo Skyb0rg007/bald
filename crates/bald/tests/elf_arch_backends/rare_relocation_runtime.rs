@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 RELOCRUN (round 11, strict criteria): random-but-valid assembly
-//! programs per target that exercise rarely emitted relocation types with odd
-//! addends, linked by bald in both personalities and by GNU ld 2.44 / LLD 23,
-//! and run (natively or under qemu-user) to compare the values the program
-//! computes from its relocated words and immediates.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -67,20 +61,9 @@ fn assert_linked(out: &Output, what: &str) {
     );
 }
 
-/// Severity: crash (linker panic, index out of bounds; category B).
-/// Reference: GNU ld 2.44 links a static executable that references an
+/// GNU ld 2.44 links a static executable that references an
 /// undefined weak symbol with `-s` (`--strip-all`) and the program runs; the
 /// weak reference resolves to 0. LLD 23 likewise.
-/// Repro: `.weak wu; _start: movabs $wu, %rdi; ...exit(rdi == 0 ? 42 : 1)`,
-/// `ld -static -s` (GNU personality): bald panics with "index out of bounds:
-/// the len is 0" in `apply_locality`. The same panic hits a GNU-mode ARM
-/// static link of any output large enough to need the stub-sizing retry
-/// (e.g. 8 MiB of `.text`) with an undefined weak reference, without `-s`:
-/// that retry pass assigns addresses with `strip_all` set.
-/// Offending function: `crates/bald-layout-assign-records/src/lib.rs`
-/// `apply_locality` (the GNU-mode "omit unreferenced undefined weak" loop
-/// indexes `records[id.index()]`, but `records` is empty whenever no
-/// `.symtab` is emitted). Regression from `3e375755f9`.
 #[test]
 fn gnu_strip_all_with_an_undefined_weak_symbol_links_and_runs() {
     if !have("llvm-mc") {
@@ -142,17 +125,11 @@ fn ppc64le_exit(tool: &str, cpu: &str, prog: &Path) -> Option<i32> {
 const PPC64LE_CHECK: &str = "\tbcl 20, 31, .Lb\n.Lb:\tmflr 4\n\taddis 4, 4, (v+1-.Lb)@ha\n\taddi 4, 4, (v+1-.Lb)@l\n\
      \tli 5, 1\n\tcmpd 3, 4\n\tbne 1f\n\tli 5, 42\n1:\tmr 3, 5\n\tli 0, 1\n\tsc\n\t.data\n\t.quad 0\nv:\t.quad 7\n";
 
-/// Severity: build break (category D).
-/// Reference: GNU ld 2.44 (`ppc64_elf_relocate_section`,
+/// GNU ld 2.44 (`ppc64_elf_relocate_section`,
 /// `R_PPC64_REL16DX_HA`: `#ha(S + A - P)` split into the `d0:d1:d2` fields
 /// of `addpcis`) links this static executable and it runs (exit 42). The
 /// ELFv2 ABI lists `R_PPC64_REL16DX_HA` (246); GNU as emits it for
 /// `addpcis rT, (sym - .)@ha` (POWER9). (LLD 23 does not implement it.)
-/// Repro: `addpcis 3, (v+1-(.+4))@ha; addi 3, 3, (v+1-(.La+4))@l` and a
-/// `bcl`-based check; `ld -static` (GNU personality): bald refuses with
-/// "ppc64 relocation type 246 ... is not supported".
-/// Offending function: `crates/bald-output-apply-ppc64` / `bald-reloc-scan-ppc64`
-/// (no `R_PPC64_REL16DX_HA` arm).
 #[test]
 fn gnu_ppc64_rel16dx_ha_addpcis_links_and_runs() {
     let Some(tool) = qemu("ppc64le") else { return };
@@ -174,18 +151,11 @@ fn gnu_ppc64_rel16dx_ha_addpcis_links_and_runs() {
     assert_eq!(ppc64le_exit(&tool, "power9", &exe), Some(42), "addpcis must reach v+1");
 }
 
-/// Severity: build break (category D).
-/// Reference: GNU ld 2.44 (`ppc64_elf_relocate_section`, `R_PPC64_D34`:
+/// GNU ld 2.44 (`ppc64_elf_relocate_section`, `R_PPC64_D34`:
 /// `S + A` into the 34-bit split immediate of a prefixed `pli`/`paddi` with
 /// R=0) links this static executable and it runs (exit 42). GNU as emits
 /// `R_PPC64_D34` (128) for `pli rT, sym` (POWER10). (LLD 23 does not
 /// implement it.)
-/// Repro: `pli 3, v+1` and a `bcl`-based check; `ld -static` (GNU
-/// personality): bald refuses with "ppc64 relocation type 128 ... is not
-/// supported". The rest of the absolute 34-bit family (`D34_LO`,
-/// `D34_HI30`, `D34_HA30`, `ADDR16_HIGHER34` ...) is missing likewise.
-/// Offending function: `crates/bald-output-apply-ppc64` / `bald-reloc-scan-ppc64`
-/// (no `R_PPC64_D34` arm).
 #[test]
 fn gnu_ppc64_d34_pli_links_and_runs() {
     let Some(tool) = qemu("ppc64le") else { return };
@@ -206,22 +176,9 @@ fn gnu_ppc64_d34_pli_links_and_runs() {
     assert_eq!(ppc64le_exit(&tool, "power10", &exe), Some(42), "pli must load v+1");
 }
 
-/// Severity: build break (category D, ld.lld personality).
-/// Reference: LLD 23 (`LoongArch::relocateAlloc`, the
-/// `R_LARCH_GOT_PC_HI20`/`R_LARCH_GOT_PC_LO12` -> `pcalau12i`+`addi.d`
-/// rewrite of A34-LLDOPTS-09) only rewrites the pair when the symbol is
-/// within the 32-bit `pcalau12i` reach and otherwise keeps the GOT load: this
-/// static executable, whose GOT-loaded `h` sits behind 5 GiB of NOBITS, links
-/// and runs (exit 42).
-/// Repro: `pcalau12i $a0, %got_pc_hi20(h); ld.d $a0, $a0, %got_pc_lo12(h)`
-/// compared with an absolute `lu12i.w/ori/lu32i.d/lu52i.d` materialisation,
-/// `h` after `.zero 0x140000000` in a NOBITS section; `ld.lld -static`
-/// (bald): "R_LARCH_GOT_PC_HI20 against `h` is out of range". The GOT entry
-/// itself is next to the code. GNU personality links it.
-/// Offending function: `crates/bald-output-apply-loongarch64/src/lib.rs`
-/// `apply` (`R_LARCH_GOT_PC_HI20 if rebase_got && (lld_got_low.is_some() ||
-/// pcala_reaches(..))` errors instead of keeping the GOT load). Regression
-/// from the A34-LLDOPTS-09 repair.
+/// LLD 23 only rewrites the pair when the symbol is within the 32-bit
+/// `pcalau12i` reach and otherwise keeps the GOT load: this static executable,
+/// whose GOT-loaded `h` sits behind 5 GiB of NOBITS, links and runs (exit 42).
 #[test]
 fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
     let Some(tool) = qemu("loongarch64") else { return };
@@ -246,8 +203,7 @@ fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
     assert_eq!(run.status.code(), Some(42), "the GOT load must yield h");
 }
 
-/// Severity: wrong output (run time; category A).
-/// Reference: GNU ld 2.44 (`elf_i386_relocate_section` resolves a non-PIE
+/// GNU ld 2.44 (`elf_i386_relocate_section` resolves a non-PIE
 /// executable's `R_386_32` word naming a shared library's function
 /// to the function's PLT entry once the executable also takes its address
 /// PC-relatively) and LLD 23 (canonical PLT entry: `st_value` = PLT, the
@@ -255,17 +211,6 @@ fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
 /// data word and the `R_386_PC32`-computed address are the same pointer and
 /// the program exits 42. The i386 psABI makes the PLT entry the canonical
 /// address of such a function.
-/// Repro: `lib.so` defines `f`; the executable computes `lea f-1b(%ecx)`
-/// (`R_386_PC32`) and loads `.long f` from `.data`; `ld -m elf_i386`
-/// (GNU personality, non-PIE): bald resolves the PC32 to `f@plt` but
-/// leaves the word as a dynamic `R_386_32` against `f` whose dynamic symbol
-/// has `st_value` 0, so the loader binds it to the library's `f`: the two
-/// addresses of `f` differ (exit 1). x86-64 links the same program correctly.
-/// Offending function: `crates/bald-reloc-scan-i386/src/lib.rs`
-/// `pc32_import` (`Pc32::Plt`: code's PC32 binds to a non-canonical PLT
-/// entry, GNU ld's choice) together with the absolute-word path, which keeps
-/// the `.data` word a symbolic `R_386_32` instead of resolving it to that
-/// PLT entry as GNU ld does (or making the entry canonical as LLD does).
 #[test]
 fn gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address() {
     let loader = std::env::var("BALD_TEST_I386_LOADER").unwrap_or_else(|_| "/lib/ld-linux.so.2".into());
