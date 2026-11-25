@@ -753,6 +753,7 @@ pub fn patch(
                 let _ = std::fs::remove_file(&snapshot_path);
             }
         };
+        bald_output_clone::warm(&retained_output);
         bald_output_clone::cleanup::with_retention(
             context.mac_cleanup_executor(),
             || bald_output_retain::retain(&retained_output, &retained_cache),

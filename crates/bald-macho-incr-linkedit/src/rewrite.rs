@@ -13,6 +13,23 @@ pub(crate) fn rebuild(
     counts: [u32; 3],
 ) -> Result<Tail, String> {
     let start = image.segment("__LINKEDIT").ok_or("no __LINKEDIT")?.fileoff;
+    // Fixups, exports and function starts keep the room the image gave
+    // them (`incremental_room`); bind streams stay exact: they change with
+    // imports only, and can end in a name's NUL.
+    let room = |bytes: &[u8], old: u32| bald_macho_linkedit::incremental_room(bytes.len(), old as usize);
+    let padded = |bytes: &[u8], old: u32| bald_macho_linkedit::pad_with_zeros(bytes.to_vec(), room(bytes, old));
+    let old_rebase = image.dyld_info.map_or(0, |info| info.rebase.1);
+    let rebase = bald_macho_linkedit::pad_rebase(payload.rebase.to_vec(), room(payload.rebase, old_rebase));
+    let export = padded(payload.export, image.dyld_info.map_or(image.exports.size, |info| info.export.1));
+    let chained = padded(payload.chained, image.chained.size);
+    let function_starts = padded(payload.function_starts, image.function_starts.size);
+    let payload = &LinkeditPayload {
+        rebase: &rebase,
+        chained: &chained,
+        export: &export,
+        function_starts: &function_starts,
+        ..*payload
+    };
     let layout = LinkeditLayout::new(start, payload, Path::new("a.out"), false).map_err(|error| error.to_string())?;
     let code_limit = if image.signature.command == 0 { layout.file_end } else { layout.file_end.next_multiple_of(16) };
     let mut pieces = layout.pieces(payload);

@@ -258,6 +258,27 @@ pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> i
     Ok(())
 }
 
+/// Read a published patch of at most 64 MiB into the page cache, after
+/// the link. A patch publishes a fresh clone, whose pages nothing has read:
+/// the next patch would otherwise read what it leaves alone of the old
+/// image from disk. Larger images are left to their reads, which a byte
+/// patch keeps few. A hint, which may fail unseen.
+pub fn warm(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    if let Ok(file) = File::open(path)
+        && let Ok(metadata) = file.metadata()
+        && metadata.len() <= 64 << 20
+    {
+        use std::os::fd::AsRawFd as _;
+        let len = metadata.len();
+        let advice = libc::radvisory { ra_offset: 0, ra_count: len as libc::c_int };
+        // SAFETY: an open descriptor and a valid advisory record.
+        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_RDADVISE, &advice) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+}
+
 /// Write changed image pages followed by their signature: positioned writes
 /// outside Darwin (`bald_output_patch_write::write_ranges`). On Darwin
 /// `fresh` requires an empty inode and rewrites untouched bytes from

@@ -136,7 +136,9 @@ fn commit_prepared(
     let dirty: Vec<_> = (writes.iter()).map(|(at, bytes)| *at..at + bytes.len()).collect();
     bald_fast_relink_commit::commit_foreign(request.cache, changes, &dirty);
     snapshot.uuid = uuid;
+    let output = request.output.to_owned();
     request.context.defer(move |_| {
+        bald_output_clone::warm(&output);
         if snapshot.save(&snapshot_path).is_none() {
             let _ = std::fs::remove_file(&snapshot_path);
         }

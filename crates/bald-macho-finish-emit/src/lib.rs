@@ -352,6 +352,21 @@ fn emit_parts(
     let function_starts = if options.commands.header.no_function_starts { Vec::new() } else { function_starts };
     // A non-PIE executable is loaded where it was linked: nothing to rebase.
     let rebase = if options.commands.header.no_pie { Vec::new() } else { rebase };
+    // An incremental image keeps room for patches' fixups, exports and
+    // function starts to grow in place (`incremental_room`).
+    let room = |bytes: &Vec<u8>| bald_macho_linkedit::incremental_room(bytes.len(), 0);
+    let (rebase, export, chained_fixups, function_starts) = if options.commands.header.incremental {
+        let (rebase_room, export_room) = (room(&rebase), room(&export));
+        let (chained_room, starts_room) = (room(&chained_fixups), room(&function_starts));
+        (
+            bald_macho_linkedit::pad_rebase(rebase, rebase_room),
+            bald_macho_linkedit::pad_with_zeros(export, export_room),
+            bald_macho_linkedit::pad_with_zeros(chained_fixups, chained_room),
+            bald_macho_linkedit::pad_with_zeros(function_starts, starts_room),
+        )
+    } else {
+        (rebase, export, chained_fixups, function_starts)
+    };
     // Given the output, the link-edit data before the symbol table is
     // written, and its pages hashed, while the table is built: it is final,
     // and on a debug Rust link the export trie alone is 30 MB.

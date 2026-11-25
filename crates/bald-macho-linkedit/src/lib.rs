@@ -26,6 +26,39 @@ pub struct LinkeditLayout {
     pub signature_identifier: String,
 }
 
+/// The room an incremental image keeps for a link-edit stream of `len`
+/// bytes that had `old`: as much while it fits, else an eighth more, so
+/// that a patch's few bytes more or less of fixups, exports or function
+/// starts do not move all the link-edit data after them.
+pub fn incremental_room(len: usize, old: usize) -> usize {
+    match len {
+        0 => 0,
+        _ if len <= old => old,
+        _ => (len + len / 8 + 64) / 8 * 8,
+    }
+}
+
+/// `bytes`, which end at a zero (or are read whole), in `len` bytes.
+pub fn pad_with_zeros(mut bytes: Vec<u8>, len: usize) -> Vec<u8> {
+    bytes.resize(len.max(bytes.len()), 0);
+    bytes
+}
+
+/// Rebase opcodes in `len` bytes. dyld refuses opcodes done well before
+/// their end, so the room repeats a type opcode, which rebases nothing,
+/// before the one DONE. A stream's last opcode is never zero but for DONE.
+pub fn pad_rebase(mut bytes: Vec<u8>, len: usize) -> Vec<u8> {
+    use bald_macho_types::{REBASE_OPCODE_DONE, REBASE_OPCODE_SET_TYPE_IMM, REBASE_TYPE_POINTER};
+    if bytes.is_empty() {
+        return bytes;
+    }
+    let len = len.max(bytes.len());
+    bytes.truncate(bytes.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1));
+    bytes.resize(len - 1, REBASE_OPCODE_SET_TYPE_IMM | REBASE_TYPE_POINTER);
+    bytes.push(REBASE_OPCODE_DONE);
+    bytes
+}
+
 pub struct LinkeditPayload<'a> {
     pub rebase: &'a [u8],
     pub bind: &'a [u8],
@@ -376,6 +409,25 @@ pub fn write_and_hash(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A patch's streams keep their room while they fit, and a rebase
+    /// stream's room rebases nothing: DONE is its last byte, as dyld wants.
+    #[test]
+    fn incremental_room_keeps_streams_in_place_and_rebase_done_last() {
+        use super::{incremental_room, pad_rebase, pad_with_zeros};
+        assert_eq!(incremental_room(0, 64), 0);
+        assert_eq!(incremental_room(40, 64), 64);
+        assert_eq!(incremental_room(80, 64), (80 + 10 + 64) / 8 * 8);
+        // DO_REBASE_IMM_TIMES 3, DONE, alignment.
+        let rebase = vec![0x53, 0x00, 0, 0, 0, 0, 0, 0];
+        let padded = pad_rebase(rebase, 24);
+        assert_eq!(padded.len(), 24);
+        assert_eq!(padded[0], 0x53);
+        assert!(padded[1..23].iter().all(|&byte| byte == 0x11));
+        assert_eq!(padded[23], 0x00);
+        assert!(pad_rebase(Vec::new(), 24).is_empty());
+        assert_eq!(pad_with_zeros(vec![1, 2], 8), [1, 2, 0, 0, 0, 0, 0, 0]);
+    }
 
     #[test]
     fn padding_holes_are_whole_blocks_of_large_gaps() {
