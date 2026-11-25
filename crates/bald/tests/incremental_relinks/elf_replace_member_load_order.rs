@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::{stdout_of, tool_available};
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// Runs `program` in `dir` with `args` and relink cache `cache`; returns
 /// stderr.
@@ -13,13 +10,6 @@ fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
     let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
     assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// Runs `program`; returns its stdout.
-fn stdout_of(program: &Path) -> String {
-    let output = Command::new(program).output().unwrap();
-    assert!(output.status.success(), "{}: {}", program.display(), String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 fn scratch() -> tempfile::TempDir {

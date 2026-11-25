@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::{assemble, exit_code};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,16 +33,6 @@ fn have(tools: &[&str]) -> bool {
     true
 }
 
-/// Assembles x86-64 `source` with the host `as`.
-fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = dir.join(format!("{name}.o"));
-    let out = Command::new("as").arg(&src).arg("-o").arg(&obj).output().unwrap();
-    assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
-    obj
-}
-
 /// Links with bald run as `ld.lld`.
 fn link(dir: &Path, out: &str, args: &[&str]) -> PathBuf {
     let exe = dir.join(out);
@@ -55,10 +46,6 @@ fn link(dir: &Path, out: &str, args: &[&str]) -> PathBuf {
         .unwrap();
     assert!(result.status.success(), "bald as ld.lld {args:?}: {}", String::from_utf8_lossy(&result.stderr));
     exe
-}
-
-fn exit_code(exe: &Path) -> Option<i32> {
-    Command::new(exe).output().unwrap().status.code()
 }
 
 /// LLD defines `etext`/`_etext` as the end of the last

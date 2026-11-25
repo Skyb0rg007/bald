@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,10 +22,6 @@ fn bald_bin(dir: &Path) -> PathBuf {
         }
     }
     bin
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 /// GNU ld 2.44 selects its `.got.plt`-less `-z now` scripts on

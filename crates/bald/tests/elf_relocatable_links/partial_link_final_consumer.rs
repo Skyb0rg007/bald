@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::run;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,18 +21,6 @@ fn driver(dir: &Path, name: &str) -> PathBuf {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
     link
-}
-
-fn run(dir: &Path, program: &Path, args: &[&str]) -> String {
-    let out = Command::new(program).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{} {}: {}",
-        program.display(),
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr).lines().take(6).collect::<Vec<_>>().join("\n")
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// Address of the `.symtab` symbol `name` (the first one llvm-nm lists).

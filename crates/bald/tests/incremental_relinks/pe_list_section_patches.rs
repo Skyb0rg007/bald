@@ -1,22 +1,13 @@
 #![cfg(target_os = "linux")]
+use crate::support::{tool_available, wine_exit};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::Path;
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn checked(command: &mut Command) -> String {
     let output = command.output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// Runs `exe` under wine and returns its exit code.
-fn wine_exit(dir: &Path, exe: &str) -> Option<i32> {
-    Command::new("wine").current_dir(dir).arg(exe).env("WINEDEBUG", "-all").output().unwrap().status.code()
 }
 
 #[test]

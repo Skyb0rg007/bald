@@ -2,15 +2,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::works;
 use bald_test_support_base::bald_executable;
 
 struct Case {
     _tmp: tempfile::TempDir,
     dir: PathBuf,
-}
-
-fn works(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
 }
 
 impl Case {

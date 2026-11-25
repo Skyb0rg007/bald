@@ -3,25 +3,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::{leb, tool_available, wasm_setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
-/// A scratch directory, when clang and the reference wasm-ld exist.
-fn wasm_setup() -> Option<tempfile::TempDir> {
-    if !tool_available("clang") {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
 
 /// Compiles C `source` at -O2 for wasm32 with `flags` into `dir/name.o`.
 fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -56,20 +40,6 @@ fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Output {
         String::from_utf8_lossy(&output.stderr)
     );
     output
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
 }
 
 fn wasm_name(bytes: &[u8], at: &mut usize) -> String {

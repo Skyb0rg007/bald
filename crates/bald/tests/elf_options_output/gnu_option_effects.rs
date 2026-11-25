@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::tool;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -50,12 +51,6 @@ fn linked(dir: &Path, args: &[&str]) -> String {
     let out = link(dir, args);
     assert!(out.status.success(), "bald as ld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stderr).into_owned()
-}
-
-fn tool(name: &str, args: &[&str], image: &Path) -> String {
-    let out = Command::new(name).args(args).arg(image).output().unwrap();
-    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).unwrap()
 }
 
 /// Raw instruction bytes of the disassembly of `image`, one string per instruction.

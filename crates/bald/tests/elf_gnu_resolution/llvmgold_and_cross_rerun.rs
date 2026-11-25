@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::{assert_clean, works};
 use bald_test_support_base::bald_executable;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
@@ -10,10 +11,6 @@ const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 struct Case {
     _tmp: tempfile::TempDir,
     dir: PathBuf,
-}
-
-fn works(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
 }
 
 impl Case {
@@ -100,11 +97,6 @@ impl Case {
         }
         String::new()
     }
-}
-
-fn assert_clean(failures: &[String]) {
-    let failures: Vec<_> = failures.iter().filter(|f| !f.is_empty()).collect();
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// GNU ld 2.44: `-Wl,--start-group libfa.a fm.o fw.o -Wl,--end-group` with

@@ -1,23 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::have;
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, readobj, run, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(extra: &[&str]) -> bool {
-    if !tools() {
-        eprintln!("skipping: clang or llvm-readobj missing");
-        return false;
-    }
-    for tool in extra {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
 
 fn linkers(t: &P) -> [(Command, &'static str); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());

@@ -80,5 +80,6 @@ mod riscv_options_flags_and_attributes;
 mod s390x_and_ppc64_programs;
 mod s390x_sparc_backends;
 mod s390x_weak_plt_literals;
+mod support;
 mod thumb_thunk_symbols;
 mod x86_64_backend;

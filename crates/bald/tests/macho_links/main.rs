@@ -30,6 +30,7 @@ mod relocatable_and_ld64_options;
 mod relocatable_optimization_hints;
 mod relocatable_weak_copies;
 mod resolution_fuzzing;
+mod support;
 mod tbd_and_dylib_loading;
 mod text_stubs_and_load_commands;
 mod tlv_got_refusal;

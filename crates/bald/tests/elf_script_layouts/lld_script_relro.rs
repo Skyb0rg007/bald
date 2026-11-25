@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::hex;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
@@ -29,10 +30,6 @@ fn link(t: &TestDir, lld: bool, args: &[&str], out: &str) -> PathBuf {
 
 fn link_both(t: &TestDir, args: &[&str], stem: &str) -> (PathBuf, PathBuf) {
     (link(t, true, args, &format!("{stem}.lld")), link(t, false, args, &format!("{stem}.bald")))
-}
-
-fn hex(s: &str) -> u64 {
-    u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap()
 }
 
 /// A symbol's value from the static symbol table.

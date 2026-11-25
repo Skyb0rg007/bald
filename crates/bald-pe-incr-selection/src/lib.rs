@@ -13,6 +13,12 @@ fn semantic(name: &str) -> bool {
     // Backend spare slots are constant; auto-import state has its own ledger.
     !matches!(name, "<incremental>" | "<auto-import>")
 }
+/// The object the linker compiles from the link's resources. It owns
+/// symbols like an input, but no frontend selection contains it: it is
+/// made after archive selection, from inputs selection cannot change.
+pub fn linker_made(name: &str) -> bool {
+    name == "<resources>"
+}
 fn digest(data: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot(data)
 }
@@ -111,7 +117,11 @@ fn ordered_indices(state: &State<'_>) -> Option<Vec<usize>> {
         .collect()
 }
 fn names_match<'a>(expected: &[(String, [u8; 16])], actual: impl Iterator<Item = &'a str>) -> bool {
-    actual.filter(|name| semantic(name)).eq(expected.iter().map(|o| o.0.as_str()))
+    actual.filter(|name| selectable(name)).eq(expected.iter().map(|o| o.0.as_str()))
+}
+/// What the frontend's selection can contain.
+fn selectable(name: &str) -> bool {
+    semantic(name) && !linker_made(name)
 }
 fn objects_match<'a>(
     expected: &[(String, [u8; 16])],
@@ -120,7 +130,7 @@ fn objects_match<'a>(
 ) -> bool {
     let changes: BTreeMap<_, _> = found.iter().copied().collect();
     let mut expected = expected.iter();
-    for (index, name, old) in actual.filter(|(_, name, _)| semantic(name)) {
+    for (index, name, old) in actual.filter(|(_, name, _)| selectable(name)) {
         let Some((selected, hash)) = expected.next() else {
             return false;
         };
@@ -149,7 +159,8 @@ mod tests {
         for actual in [vec!["two", "one"], vec!["one"], vec!["one", "two", "extra"], vec!["one", "one"]] {
             assert!(!names_match(&expected, actual.into_iter()));
         }
-        assert!(!names_match(&expected, ["one", "<resources>", "two"].into_iter()));
+        // The linker makes its resource object after selection.
+        assert!(names_match(&expected, ["one", "two", "<resources>"].into_iter()));
     }
     #[test]
     fn selected_bytes_must_match_current_patch_reads() {

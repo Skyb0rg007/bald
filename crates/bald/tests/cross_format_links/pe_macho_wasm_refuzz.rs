@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{bald_ld_lld, exports};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
@@ -7,16 +8,6 @@ use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn bald_ld_lld(t: &P) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// `clang --target=<target>` driving `linker` as MinGW ld.lld.
 fn mingw_clang(t: &P, target: &str, linker: &Path, args: &[&str]) -> String {
@@ -39,15 +30,6 @@ fn mingw_clang(t: &P, target: &str, linker: &Path, args: &[&str]) -> String {
         .arg(format!("--ld-path={}", linker.display()))
         .args(args)
         .env("BALD_CACHE", "0"))
-}
-
-/// The names in a DLL's export table, sorted.
-fn exports(dll: &Path) -> Vec<String> {
-    let text = run(Command::new("llvm-readobj").arg("--coff-exports").arg(dll));
-    let mut names: Vec<String> =
-        text.lines().filter_map(|line| line.trim().strip_prefix("Name: ")).map(str::to_owned).collect();
-    names.sort();
-    names
 }
 
 /// The MinGW driver auto-exports every definition. LLD 23 exports `api` and

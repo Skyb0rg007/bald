@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::script;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -36,11 +37,6 @@ fn failure(out: &Output) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(!out.status.success(), "linked unexpectedly");
     stderr
-}
-
-fn script(t: &TestDir, name: &str, text: &str) -> String {
-    std::fs::write(t.path(name), text).unwrap();
-    format!("--version-script={}", t.path(name).display())
 }
 
 fn shared(t: &TestDir, name: &str, object: &Path) -> PathBuf {

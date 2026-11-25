@@ -1,3 +1,4 @@
+use crate::support::pdb_publics;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_pseudo_state::{View, runtime_table};
 use bald_pe_incr_state::state::{State, name_key};
@@ -538,43 +539,3 @@ fn auto_import_lifecycle(archive: Option<bool>) {
 
 // Read the live PSI address map rather than scanning symbol-record storage:
 // retired records may remain as unreachable bytes after an incremental edit.
-fn pdb_publics(pdb: &std::path::Path, image: &std::path::Path) -> std::collections::BTreeMap<String, (u64, u32)> {
-    run(Command::new("llvm-pdbutil").args(["dump", "-summary", "-publics"]).arg(pdb));
-    let bytes = std::fs::read(pdb).unwrap();
-    let reader = bald_pdb_msf::msf::Reader::new(&bytes).unwrap();
-    let info = reader.stream(1).unwrap().unwrap();
-    let dbi = reader.stream(3).unwrap().unwrap();
-    let word16 = |data: &[u8], at| u16::from_le_bytes(data[at..at + 2].try_into().unwrap());
-    let word32 = |data: &[u8], at| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
-    let publics = reader.stream(word16(&dbi, 16) as usize).unwrap().unwrap();
-    let records = reader.stream(word16(&dbi, 20) as usize).unwrap().unwrap();
-    let image_bytes = std::fs::read(image).unwrap();
-    let pe = word32(&image_bytes, 0x3c) as usize;
-    let optional = pe + 24;
-    let pe32 = word16(&image_bytes, optional) == 0x10b;
-    let sections = optional + usize::from(word16(&image_bytes, pe + 20));
-    let section_count = word16(&image_bytes, pe + 6);
-    let debug = optional + if pe32 { 96 } else { 112 } + 6 * 8;
-    let directory =
-        read_at_rva(image, u64::from(word32(&image_bytes, debug)), word32(&image_bytes, debug + 4) as usize);
-    let codeview = directory.as_chunks::<28>().0.iter().find(|row| word32(*row, 12) == 2).unwrap();
-    let rsds = word32(codeview, 24) as usize;
-    assert_eq!(&image_bytes[rsds..rsds + 4], b"RSDS");
-    assert_eq!(&image_bytes[rsds + 4..rsds + 20], &info[12..28], "image/PDB GUID mismatch");
-    assert_eq!(&image_bytes[rsds + 20..rsds + 24], &info[8..12], "image/PDB age mismatch");
-    let start = 28 + word32(&publics, 0) as usize;
-    let map = &publics[start..start + word32(&publics, 4) as usize];
-    let mut result = std::collections::BTreeMap::new();
-    for entry in map.as_chunks::<4>().0 {
-        let at = word32(entry, 0) as usize;
-        let record = &records[at..at + 2 + usize::from(word16(&records, at))];
-        assert_eq!(word16(record, 2), 0x110e);
-        let section = word16(record, 12);
-        assert!(section <= section_count);
-        let base = if section == 0 { 0 } else { word32(&image_bytes, sections + (usize::from(section) - 1) * 40 + 12) };
-        let name = &record[14..];
-        let name = std::str::from_utf8(&name[..name.iter().position(|&b| b == 0).unwrap()]).unwrap().to_owned();
-        assert!(result.insert(name, (u64::from(base) + u64::from(word32(record, 8)), word32(record, 4))).is_none());
-    }
-    result
-}

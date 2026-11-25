@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::output;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -11,10 +12,6 @@ const QEMU: &str = "qemu-ppc64le-static";
 
 fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn output(command: &mut Command) -> Output {
-    command.env("BALD_CACHE", "0").output().expect("spawn")
 }
 
 fn describe(out: &Output) -> String {

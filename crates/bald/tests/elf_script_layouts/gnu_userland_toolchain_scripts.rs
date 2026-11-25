@@ -1,12 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::{driver_dir, gcc_ok, have, hex};
 use bald_test_support_base::elf_core::TestDir;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
+use std::path::Path;
+use std::process::Command;
 
 fn x86_64_tools() -> bool {
     let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| have(t));
@@ -16,37 +12,9 @@ fn x86_64_tools() -> bool {
     ok
 }
 
-fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
-    }
-    dir
-}
-
-fn gcc(t: &TestDir, args: &[&str]) -> Output {
-    Command::new("gcc")
-        .env("BALD_CACHE", "0")
-        .current_dir(t.path(""))
-        .arg(format!("-B{}/", driver_dir(t).display()))
-        .args(args)
-        .output()
-        .expect("run gcc")
-}
-
-fn gcc_ok(t: &TestDir, args: &[&str]) {
-    let out = gcc(t, args);
-    assert!(out.status.success(), "gcc {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
 fn readelf(args: &[&str], image: &Path) -> String {
     let out = Command::new("readelf").args(args).arg(image).output().expect("run readelf");
     String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn hex(s: &str) -> u64 {
-    u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap()
 }
 
 /// `(name, address, size)` of every section.

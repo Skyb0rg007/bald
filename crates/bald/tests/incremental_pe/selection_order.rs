@@ -253,3 +253,102 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
         }
     }
 }
+
+/// Assemble `source` for x86-64 MinGW into `<dir>/<name>.obj`.
+fn assemble(t: &P, name: &str, source: &str) {
+    std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
+    run(Command::new("clang")
+        .args(["-target", "x86_64-w64-windows-gnu", "-c"])
+        .arg(t.path(&format!("{name}.s")))
+        .arg("-o")
+        .arg(t.path(&format!("{name}.obj"))));
+}
+
+/// An /INCREMENTAL link of `inputs` into `app.exe`, with its cache, and its log.
+fn link_incremental(t: &P, inputs: &[&str]) -> String {
+    let output = Command::new(bald_executable())
+        .args([
+            "--no-fork",
+            "--stats",
+            "/incremental",
+            "/nodefaultlib",
+            "/entry:entry",
+            "/subsystem:console",
+            "/opt:noref",
+            "/safeseh:no",
+            "/machine:x64",
+        ])
+        .arg(format!("/out:{}", t.path("app.exe").display()))
+        .args(inputs.iter().map(|input| t.path(input)))
+        .env("BALD_CACHE", t.path("app.cache"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stderr).unwrap()
+}
+
+/// A changed archive too large for the byte-level fast relink to inspect
+/// still patches the first edit after a fresh link: that budget keeps a full
+/// link from replanning, not the patch from reading what it recorded.
+#[test]
+fn the_first_edit_in_a_large_archive_patches() {
+    if !tools() || !has("llvm-ar") {
+        return;
+    }
+    let t = P::new();
+    // More selected owners than the state keeps inline: the order is paged
+    // in the derived store the patch reads.
+    let fillers: Vec<String> = (0..20).map(|i| format!("filler{i}")).collect();
+    let calls: String = fillers.iter().map(|name| format!("call {name}\n")).collect();
+    assemble(&t, "entry", &format!(".text\n.globl entry\nentry: call work\n{calls}ret\n"));
+    for name in &fillers {
+        assemble(&t, name, &format!(".text\n.globl {name}\n{name}: ret\n"));
+    }
+    assemble(&t, "big", ".data\n.globl table\ntable: .fill 70<<20,1,7\n");
+    let archive = |body: &str| {
+        assemble(&t, "work", &format!(".text\n.globl work\nwork: {body}\nlea table(%rip), %rax\nret\n"));
+        let _ = std::fs::remove_file(t.path("members.lib"));
+        let members = fillers.iter().map(|name| format!("{name}.obj"));
+        run(Command::new("llvm-ar")
+            .current_dir(t.path(""))
+            .args(["crsD", "members.lib", "work.obj", "big.obj"])
+            .args(members));
+    };
+    archive("nop");
+    link_incremental(&t, &["entry.obj", "members.lib"]);
+    archive("nop\nnop");
+    let log = link_incremental(&t, &["entry.obj", "members.lib"]);
+    assert!(log.contains("patch-link"), "{log}");
+}
+
+/// An edit that adds a reference makes the patch check archive selection
+/// afresh. The linker's resource object is not part of that selection: the
+/// link with resources still patches.
+#[test]
+fn edits_needing_fresh_selection_patch_links_with_resources() {
+    if !tools() || !has("llvm-ar") || !has("llvm-rc") {
+        return;
+    }
+    let t = P::new();
+    std::fs::write(t.path("app.rc"), "LANGUAGE 9,1\n101 RCDATA { 1, 2, 3 }\n").unwrap();
+    run(Command::new("llvm-rc").arg("/fo").arg(t.path("app.res")).arg("--").arg(t.path("app.rc")));
+    assemble(&t, "one", ".text\n.globl one\none: call two\nret\n");
+    assemble(&t, "two", ".text\n.globl two\ntwo: ret\n");
+    run(Command::new("llvm-ar").current_dir(t.path("")).args(["crsD", "members.lib", "one.obj", "two.obj"]));
+    let inputs = ["entry.obj", "members.lib", "app.res"];
+    // As a compiler's /DEFAULTLIB does, a directive makes the object's
+    // selection depend on its order.
+    let entry = |body: &str| {
+        let directive = ".section .drectve,\"yn\"\n.ascii \" /DEFAULTLIB:runtime\"\n";
+        assemble(&t, "entry", &format!("{directive}.text\n.globl entry\nentry: {body}\nret\n"));
+    };
+    entry("call one");
+    link_incremental(&t, &inputs);
+    entry("call one\nnop");
+    let log = link_incremental(&t, &inputs);
+    assert!(log.contains("patch-link"), "{log}");
+    // `two`, which `one` already selects, gains a user.
+    entry("call one\ncall two");
+    let log = link_incremental(&t, &inputs);
+    assert!(log.contains("patch-link"), "{log}");
+}

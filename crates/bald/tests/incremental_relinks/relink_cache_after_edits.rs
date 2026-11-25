@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::{gcc, gnu_dir, tool_available, write};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// Compiles C `source` for wasm32 at `-O2` into `dir/name.o`.
 fn wasm_compile(dir: &Path, name: &str, source: &str) -> PathBuf {
@@ -90,28 +87,6 @@ fn wasm_patch_counts_the_synthetic_constructor_body() {
 
 fn have_gnu_cc() -> bool {
     tool_available("gcc") && tool_available("gdb")
-}
-
-fn gnu_dir() -> tempfile::TempDir {
-    let temp = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
-    temp
-}
-
-fn gcc(dir: &Path, cache: &str, args: &[&str]) -> String {
-    let output = Command::new("gcc")
-        .current_dir(dir)
-        .env("BALD_CACHE", cache)
-        .arg(format!("-B{}", dir.display()))
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn write(dir: &Path, name: &str, text: &str) {
-    std::fs::write(dir.join(name), text).unwrap();
 }
 
 /// What `gdb -batch -ex 'break work'` says about `program`.

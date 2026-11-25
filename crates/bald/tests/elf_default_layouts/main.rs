@@ -49,6 +49,7 @@ mod section_start_headers;
 mod segment_layout_without_scripts;
 mod static_layout_transforms;
 mod subalign_and_orphan_reductions;
+mod support;
 mod synthetic_section_ownership;
 mod tls_relro_gaps;
 mod unwind_section_order;

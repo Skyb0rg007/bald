@@ -47,6 +47,8 @@ SOURCES = [
     'clang/lib/Frontend/CompilerInstance.cpp',
 ]
 KINDS = ['lines', 'body', 'print', 'helper']
+# Also available with --kinds; not in the default replay, which stays comparable.
+EXTRA_KINDS = ['call']
 ARMS = ['bald-incremental', 'bald-full', 'link-incremental', 'lld', 'rad']
 FUNCTION = re.compile(r'^(?!(?:namespace|class|struct|enum|union|extern|template|static_assert|if|for|while|switch|do|else|case|default|return|typedef|using)\b)'
                       r'[A-Za-z_~][^;#{}]*\)\s*(?:const\s*)?(?:override\s*)?(?:noexcept\s*)?\{\s*$')
@@ -132,6 +134,9 @@ def edit(text: str, kind: str, step: int, rng: random.Random) -> str:
     elif kind == 'print':
         lines.insert(at, f'  if (::getenv("{tag}")) ::fputs("{tag}\\n", stderr);')
         lines.insert(0, '#include <cstdio>\n#include <cstdlib>')
+    elif kind == 'call':
+        # A new call to the C library, as an edit makes without new includes.
+        lines.insert(at, f'  if (::getenv("{tag}")) ::abort();')
     else:
         lines.insert(at, f'  {{ volatile int r = baldReplayHelper{step}({step}); (void)r; }}')
         lines.insert(at - 1, f'static int baldReplayHelper{step}(int x) {{ return x * {step} + 1; }}')
@@ -229,7 +234,7 @@ def main():
     parser.add_argument('--prepare-only', action='store_true', help='Configure and build the replay tree, then stop')
     parser.add_argument('--steps', type=int, default=12)
     parser.add_argument('--seed', type=int, default=1)
-    parser.add_argument('--kinds', nargs='+', choices=KINDS, default=KINDS,
+    parser.add_argument('--kinds', nargs='+', choices=KINDS + EXTRA_KINDS, default=KINDS,
                         help='Edit kinds, used in turn')
     parser.add_argument('--sources', nargs='+', default=SOURCES, help='Files to edit, in turn')
     parser.add_argument('--edits-per-file', type=int, default=3,

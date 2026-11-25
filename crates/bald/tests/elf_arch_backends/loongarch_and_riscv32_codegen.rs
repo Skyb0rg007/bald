@@ -2,19 +2,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::{llc, run_la32};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// The `llc` that ships with the Rust toolchain (LLVM 23), if it has the
-/// LoongArch backend.
-fn llc() -> Option<PathBuf> {
-    let sysroot = Command::new("rustc").args(["--print", "sysroot"]).output().ok()?;
-    let host = Command::new("rustc").args(["--print", "host-tuple"]).output().ok()?;
-    let sysroot = String::from_utf8_lossy(&sysroot.stdout).trim().to_owned();
-    let host = String::from_utf8_lossy(&host.stdout).trim().to_owned();
-    let llc = Path::new(&sysroot).join("lib/rustlib").join(host).join("bin/llc");
-    let version = Command::new(&llc).arg("--version").output().ok()?;
-    String::from_utf8_lossy(&version.stdout).contains("loongarch32").then_some(llc)
-}
 
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
@@ -22,51 +11,6 @@ fn bald_as(dir: &Path, name: &str) -> PathBuf {
         std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
     }
     link
-}
-
-/// Put an LA32 executable's loadable segments in an ELF64 container that
-/// qemu-loongarch64 loads at the same addresses (LA32 code is LA64 code
-/// below 2 GiB), and run it.
-fn run_la32(image: &Path) -> Option<i32> {
-    let data = std::fs::read(image).expect("read LA32 image");
-    let u16_at = |o: usize| u16::from_le_bytes(data[o..o + 2].try_into().unwrap());
-    let u32_at = |o: usize| u32::from_le_bytes(data[o..o + 4].try_into().unwrap());
-    let (entry, phoff, phnum) = (u32_at(24), u32_at(28) as usize, u16_at(44) as usize);
-    let loads: Vec<[u32; 8]> = (0..phnum)
-        .map(|i| std::array::from_fn(|k| u32_at(phoff + i * 32 + k * 4)))
-        .filter(|p: &[u32; 8]| p[0] == 1)
-        .collect();
-    const DELTA: u64 = 0x1_0000;
-    let mut out = vec![0u8; DELTA as usize];
-    let mut put = |at: usize, bytes: &[u8]| out[at..at + bytes.len()].copy_from_slice(bytes);
-    put(0, &[0x7f, b'E', b'L', b'F', 2, 1, 1, 0]);
-    put(16, &2u16.to_le_bytes());
-    put(18, &258u16.to_le_bytes());
-    put(20, &1u32.to_le_bytes());
-    put(24, &u64::from(entry).to_le_bytes());
-    put(32, &64u64.to_le_bytes());
-    put(48, &0x43u32.to_le_bytes());
-    put(52, &64u16.to_le_bytes());
-    put(54, &56u16.to_le_bytes());
-    put(56, &(loads.len() as u16).to_le_bytes());
-    put(58, &64u16.to_le_bytes());
-    for (i, p) in loads.iter().enumerate() {
-        let at = 64 + i * 56;
-        put(at, &1u32.to_le_bytes());
-        put(at + 4, &p[6].to_le_bytes());
-        let fields = [u64::from(p[1]) + DELTA, p[2].into(), p[2].into(), p[4].into(), p[5].into(), 0x1_0000];
-        for (k, v) in fields.into_iter().enumerate() {
-            put(at + 8 + k * 8, &v.to_le_bytes());
-        }
-    }
-    out.extend_from_slice(&data);
-    let wrapped = image.with_extension("la64");
-    std::fs::write(&wrapped, out).expect("write wrapper");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&wrapped, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    Command::new("qemu-loongarch64-static").arg(&wrapped).status().ok()?.code()
 }
 
 /// LA32 startup code: `call` is the ordinary call pseudo-instruction.

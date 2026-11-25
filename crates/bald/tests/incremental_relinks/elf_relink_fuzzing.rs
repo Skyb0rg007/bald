@@ -1,11 +1,7 @@
 #![cfg(target_os = "linux")]
+use crate::support::{gcc, tool_available, write};
 use bald_test_support_base::bald_executable;
 use std::path::Path;
-use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn gnu_dir(lld: bool) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
@@ -15,22 +11,6 @@ fn gnu_dir(lld: bool) -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(temp.path().join("ld"), std::fs::Permissions::from_mode(0o755)).unwrap();
     temp
-}
-
-fn gcc(dir: &Path, cache: &str, args: &[&str]) -> String {
-    let output = Command::new("gcc")
-        .current_dir(dir)
-        .env("BALD_CACHE", cache)
-        .arg(format!("-B{}", dir.display()))
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn write(dir: &Path, name: &str, text: &str) {
-    std::fs::write(dir.join(name), text).unwrap();
 }
 
 /// The lines of the link map `map` that describe `a.o`.

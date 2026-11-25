@@ -2,6 +2,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 
 struct Case {
@@ -70,10 +71,6 @@ impl Case {
         let fields: Vec<&str> = row.split_whitespace().skip_while(|field| *field != name).collect();
         u64::from_str_radix(fields[4], 16).unwrap()
     }
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 /// Without it, the locals of such an input are attributed to whichever

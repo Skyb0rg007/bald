@@ -1,39 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
+use crate::support::{linker_dir, reference_gnu_ld, run_ok, tools};
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.env("BALD_CACHE", "0").output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-fn reference_gnu_ld() -> Option<PathBuf> {
-    let path = PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
-    path.exists().then_some(path)
-}
-
-/// A directory holding `ld`, for `gcc -B<dir>`.
-fn linker_dir(root: &Path, name: &str, target: &Path) -> PathBuf {
-    let dir = root.join(name);
-    std::fs::create_dir_all(&dir).expect("linker dir");
-    std::os::unix::fs::symlink(target, dir.join("ld")).expect("symlink ld");
-    dir
-}
 
 /// Writes `files` into a fresh directory, compiles every `.c` file with
 /// `gcc -O1 -c` (`.fpic.c` files with `-fPIC`), runs `prepare` (archives,

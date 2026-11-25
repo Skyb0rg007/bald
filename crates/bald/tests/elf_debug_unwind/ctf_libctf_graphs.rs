@@ -8,10 +8,15 @@ use std::process::Command;
 #[test]
 fn native_ctf_preserves_constructed_graphs_and_compilation_unit_associations() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/test-native-ctf-graphs.py");
+    // The script keeps a copy of bald in its work directory: remove it
+    // unless the run fails.
+    let work = tempfile::Builder::new().prefix("bald-ctf-graphs-").tempdir().unwrap();
     let output = match Command::new("python3")
         .arg(script)
         .arg("--bald")
         .arg(bald_executable())
+        .arg("--work")
+        .arg(work.path())
         .args(["--seeds", "16", "--stop-on-failure"])
         .output()
     {
@@ -27,5 +32,7 @@ fn native_ctf_preserves_constructed_graphs_and_compilation_unit_associations() {
         eprintln!("{diagnostics}");
         return;
     }
-    assert!(output.status.success(), "native CTF graph differential failed:\n{diagnostics}");
+    if !output.status.success() {
+        panic!("native CTF graph differential failed; artifacts in {}:\n{diagnostics}", work.keep().display());
+    }
 }

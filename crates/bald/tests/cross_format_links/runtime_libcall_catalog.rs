@@ -2,53 +2,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::{compile, first_line, llvm_ar, setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
-/// A scratch directory, when clang, llvm-ar and the reference `flavor` exist.
-fn setup(flavor: Flavor) -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-ar"] {
-        if !tool_available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(flavor).exists() {
-        eprintln!("skipping: reference LLD not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
-
-/// Compiles C `source` for `target` with `-O2 -flto` (plus `flags`) into `dir/name.o`.
-fn compile(dir: &Path, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .arg(format!("--target={target}"))
-        .args(["-O2", "-flto"])
-        .args(flags)
-        .arg("-c")
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
-}
-
-fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
-    let path = dir.join(archive);
-    let status = Command::new("llvm-ar").arg("rcs").arg(&path).args(members).status().unwrap();
-    assert!(status.success());
-    path
-}
 
 fn bald_as(dir: &Path, personality: &str) -> PathBuf {
     let bin = dir.join("bin");
@@ -62,10 +18,6 @@ fn bald_as(dir: &Path, personality: &str) -> PathBuf {
 
 fn run(linker: &Path, args: &[&Path], extra: &[&str]) -> Output {
     Command::new(linker).env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(extra).args(args).output().unwrap()
-}
-
-fn first_line(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).lines().next().unwrap_or("").to_owned()
 }
 
 fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry: &str, why: &str) {

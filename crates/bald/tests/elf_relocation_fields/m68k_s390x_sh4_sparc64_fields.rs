@@ -3,6 +3,7 @@
 //! words, SPARC register reservations) is patched in the object, and SH-4
 //! objects, which LLVM cannot assemble, are written directly.
 
+use crate::support::{records, success};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
@@ -40,10 +41,6 @@ fn link_as(t: &TestDir, lld: bool, image: &Path, objects: &[&Path], flags: &[&st
         .unwrap()
 }
 
-fn success(out: Output) {
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-}
-
 fn refused(out: Output, what: &str) {
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && error.contains(what), "expected a refusal naming {what:?}: {error}");
@@ -52,10 +49,6 @@ fn refused(out: Output, what: &str) {
 fn object(t: &TestDir, target: &str, name: &str, source: &str) -> PathBuf {
     // clang's SPARC assembler turns %hi/%lo into GOT pieces when PIC.
     clang_object(&t.path(name), source, &["-target", target, "-fno-pic"])
-}
-
-fn records(image: &Path, what: &str) -> Vec<String> {
-    readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
 
 /// Whether `image` has a dynamic record of type `kind` against `symbol`.

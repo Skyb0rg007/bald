@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::tool_available;
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// Runs `program` in `dir` with `args` and relink cache `cache`; returns
 /// stderr.

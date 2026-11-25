@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -8,16 +9,6 @@ fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
-}
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
 }
 
 fn ok(command: &mut Command, what: &str) -> Output {

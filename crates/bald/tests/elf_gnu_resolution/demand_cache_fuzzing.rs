@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{gcc_link_and_run, have};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -8,16 +9,6 @@ fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
-}
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
 }
 
 fn ok(command: &mut Command, what: &str) -> Output {
@@ -51,26 +42,6 @@ fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
             .current_dir(dir),
         "gcc -c",
     );
-}
-
-/// Link `args` with `gcc -B<dir>/<linker>` into `<linker>.out`; on success
-/// return the program's output.
-fn gcc_link_and_run(dir: &Path, linker: &str, args: &[&str]) -> Result<String, String> {
-    let out = format!("{linker}.out");
-    let link = Command::new("gcc")
-        .arg(format!("-B{}", dir.join(linker).display()))
-        .args(args)
-        .args(["-o", &out])
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    if !link.status.success() {
-        return Err(String::from_utf8_lossy(&link.stderr).into_owned());
-    }
-    let run = Command::new(dir.join(&out)).env("LD_LIBRARY_PATH", dir).output().unwrap();
-    assert!(run.status.success(), "{linker} program failed: {}", String::from_utf8_lossy(&run.stderr));
-    Ok(String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
 /// A COMMON symbol never makes an archive member that only holds another

@@ -105,8 +105,8 @@ fn gnu_link(t: &TestDir, script: &str, objects: &[&Path], out: &str) -> PathBuf 
 /// `STT_FUNC` symbols when it reads them and records the instruction set
 /// separately (`ST_BRANCH_TO_THUMB`). NXP's generated scripts rely on this: the
 /// LPC boot ROM accepts an image only if the first eight vector-table words sum
-/// to zero, and the script computes word 7 as `0 - (_vStackTop + (ResetISR + 1)
-/// + (NMI_Handler + 1) + ...)`, adding the Thumb bit back by hand to match the
+/// to zero, and the script computes word 7 as `0 - (_vStackTop + (ResetISR + 1) +
+/// (NMI_Handler + 1) + ...)`, adding the Thumb bit back by hand to match the
 /// `.word ResetISR` entries the assembler/linker set it on.
 /// arm-linux-gnueabihf-ld 2.42 writes 0xefffdf91 here and the vector table sums
 /// to 0. (The same rule makes `LONG(thumb_func)` and `end - thumb_func` size

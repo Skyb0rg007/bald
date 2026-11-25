@@ -38,6 +38,7 @@ mod roots_versions_commons_as_needed;
 mod script_provide_replay;
 mod self_assignment_extraction;
 mod shared_symtab_and_scan_order;
+mod support;
 mod symbol_merging_semantics;
 mod thin_archive_missing_member;
 mod undefined_self_assignment;

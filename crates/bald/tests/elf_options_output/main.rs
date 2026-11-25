@@ -57,6 +57,7 @@ mod reproducible_outputs;
 mod size_thresholds;
 mod special_input_symbols_sections;
 mod strip_all_init_array_end;
+mod support;
 mod textual_reports;
 mod threaded_side_output_determinism;
 mod undefined_non_default_visibility_wording;

@@ -1,21 +1,13 @@
 // These fixtures use the Linux x86-64 dynamic loader.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
+use crate::support::host;
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
+use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn host() -> bool {
-    if elf_x86_64_host() {
-        true
-    } else {
-        eprintln!("skipping: x86-64 ELF compiler required");
-        false
-    }
-}
 
 fn loader(t: &TestDir) -> PathBuf {
     let source = t.path("loader.c");

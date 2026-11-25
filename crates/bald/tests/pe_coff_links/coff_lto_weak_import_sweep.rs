@@ -1,17 +1,11 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::gnu_ld;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr, tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(
-        || PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"),
-        PathBuf::from,
-    )
-}
 
 /// The lld-link tools (clang, llvm-readobj, llvm-dlltool), or a skip message.
 fn have_msvc() -> bool {

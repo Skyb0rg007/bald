@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::{run, show};
 use bald_test_support_base::bald_executable;
 
 fn have(tool: &str, probe: &str) -> bool {
@@ -14,14 +15,6 @@ fn gnu_ld(dir: &Path) -> PathBuf {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
     link
-}
-
-fn run(cmd: &mut Command) -> Output {
-    cmd.env("BALD_CACHE", "0").output().expect("spawn")
-}
-
-fn show(out: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
 fn ok(cmd: &mut Command, what: &str) -> Output {

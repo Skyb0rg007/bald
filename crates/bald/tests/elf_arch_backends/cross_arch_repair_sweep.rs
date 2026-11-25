@@ -2,17 +2,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::{elfv1_gcc, tools};
 use bald_test_support_base::elf_tools::available;
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
 
 fn run_ok(command: &mut Command, what: &str) -> Output {
     let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
@@ -47,11 +38,6 @@ fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
         Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args),
         &format!("bald ({personality}) {args:?}"),
     )
-}
-
-/// The big-endian ELFv1 cross compiler (Ubuntu ships it only versioned).
-fn elfv1_gcc() -> Option<&'static str> {
-    ["powerpc64-linux-gnu-gcc", "powerpc64-linux-gnu-gcc-13"].into_iter().find(|gcc| available(gcc))
 }
 
 /// `(start, end)` of every FDE in `file`, from `readelf --debug-dump=frames`.

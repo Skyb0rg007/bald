@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::hex;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -66,10 +67,6 @@ fn link(dir: &Path, name: &str, out: &str, args: &[&str]) -> Result<PathBuf, Str
 fn readelf(image: &Path, flag: &str) -> String {
     let out = Command::new("readelf").arg(flag).arg(image).output().unwrap();
     String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn hex(s: &str) -> u64 {
-    u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap()
 }
 
 /// `Some(description)` when the writable section `name` lies in the pages

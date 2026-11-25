@@ -2,12 +2,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");

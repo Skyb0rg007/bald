@@ -284,11 +284,18 @@ fn begin_present(
             .filter(|(_, o)| semantic(&o.name))
             .map(|(i, o)| (o.name.as_str(), i as u32))
             .collect();
-        let current = selected
+        let mut current = selected
             .owner_names()
             .map(|name| names.get(name).copied())
             .collect::<Option<Vec<_>>>()
             .ok_or("selected member is new")?;
+        // The linker adds its resource object after selection, in the place
+        // the prior order has it.
+        for (at, &owner) in prior.iter().enumerate() {
+            if bald_pe_incr_selection::linker_made(&state.objects[owner as usize].name) && !current.contains(&owner) {
+                current.insert(at.min(current.len()), owner);
+            }
+        }
         if current.len() != prior.len() || current.iter().copied().collect::<BTreeSet<_>>().len() != prior.len() {
             return Err("selected member membership changed".into());
         }

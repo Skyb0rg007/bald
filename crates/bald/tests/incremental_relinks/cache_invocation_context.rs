@@ -1,5 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
+use crate::support::success;
 use bald_test_support_base::bald_executable;
 use bald_test_support_incremental::{checked, compile};
 use std::io::Write as _;
@@ -17,11 +18,6 @@ fn invoke(binary: &Path, cwd: &Path, output: &Path, cache: &Path, args: &[&str])
         .env("BALD_CACHE", cache)
         .output()
         .unwrap()
-}
-
-fn success(output: Output) -> String {
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stderr).unwrap()
 }
 
 #[test]

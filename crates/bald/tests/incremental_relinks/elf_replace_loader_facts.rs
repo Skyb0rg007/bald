@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::{readelf, tool_available};
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn scratch() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
@@ -19,11 +16,6 @@ fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
     let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
     assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn readelf(image: &Path, flag: &str) -> String {
-    let output = Command::new("readelf").args(["-W", flag]).arg(image).output().unwrap();
-    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 /// Links `objects` with `gcc -B<dir>` and `link` under a cache with

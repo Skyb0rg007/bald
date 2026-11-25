@@ -1,15 +1,12 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const GNU_LD_244: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn x86_64_tools() -> bool {
     let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| have(t));

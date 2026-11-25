@@ -1,13 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::run;
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
-use std::process::{Command, Output};
-
-fn run(command: &mut Command, context: &str) -> Output {
-    let output = command.env("BALD_CACHE", "0").output().expect("spawn tool");
-    assert!(output.status.success(), "{context}: {}", String::from_utf8_lossy(&output.stderr));
-    output
-}
+use std::process::Command;
 
 #[test]
 fn aarch64_far_script_got_targets_are_not_local_to_large_constant_files() {

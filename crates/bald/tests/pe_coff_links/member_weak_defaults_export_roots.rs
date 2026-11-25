@@ -1,27 +1,14 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{disassembly_has, gnu_ld, have, mingw_cc};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const TARGET: &str = "x86_64-pc-windows-msvc";
-
-fn have(extra: &[&str]) -> bool {
-    if !tools() {
-        eprintln!("skipping: clang or llvm-readobj missing");
-        return false;
-    }
-    for tool in extra {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
 
 /// Write `source` as `name` and compile it with clang for x86-64 MSVC.
 fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -59,11 +46,6 @@ fn execute(image: &Path) -> Option<(i32, String)> {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// Whether `image`'s code contains `needle` (an `llvm-objdump -d` line part).
-fn disassembly_has(image: &Path, needle: &str) -> bool {
-    run(Command::new("llvm-objdump").arg("-d").arg(image)).contains(needle)
 }
 
 const KERNEL32: &[&str] = &["ExitProcess", "GetStdHandle", "WriteFile"];
@@ -275,22 +257,6 @@ fn directive_exports_load_archive_members_in_directive_order() {
         assert_eq!(expected, (0, "ctor c\nctor a\nctor f\nctor b\nctor e\nctor d\nmain\n".to_owned()));
         assert_eq!(actual, expected, "constructor order of the exported members");
     }
-}
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(
-        || PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"),
-        PathBuf::from,
-    )
-}
-
-/// Compile MinGW C `source` as `name` into `name.o`.
-fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("x86_64-w64-mingw32-gcc").args(["-O1", "-c"]).arg(&path).arg("-o").arg(&object));
-    object
 }
 
 fn gnu_link_both(t: &P, stem: &str, args: &[&OsStr]) -> [(PathBuf, Output); 2] {

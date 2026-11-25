@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::tool;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -45,12 +46,6 @@ fn link_as(dir: &Path, personality: &str, args: &[&str]) -> Output {
 fn linked_as(dir: &Path, personality: &str, args: &[&str]) {
     let out = link_as(dir, personality, args);
     assert!(out.status.success(), "bald as {personality} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn tool(name: &str, args: &[&str], image: &Path) -> String {
-    let out = Command::new(name).args(args).arg(image).output().unwrap();
-    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).unwrap()
 }
 
 /// The 32-bit words of one function as `llvm-objdump -d` prints ARM code

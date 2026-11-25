@@ -1,48 +1,8 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
-use bald_test_support_base::bald_executable;
+use crate::support::{link, target};
 use bald_test_support_macho::image::{le32, symbol_table};
 use bald_test_support_macho::macho::{Md, exports_text, have_clangxx, have_tools};
-
-/// A libSystem stub exporting the few C library names these tests import.
-fn write_system_stub(t: &Md) -> PathBuf {
-    let dir = t.path("sdk");
-    std::fs::create_dir_all(&dir).unwrap();
-    let targets = "arm64-macos, x86_64-macos";
-    std::fs::write(
-        dir.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {targets} ]\n\
-             install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-             exports:\n  - targets: [ {targets} ]\n    symbols: [ _puts, ___cxa_atexit, dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
-    dir
-}
-
-fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
-    let sdk = write_system_stub(t);
-    let path = t.path(out);
-    let output = Command::new(bald_executable())
-        .env("BALD_CACHE", "0")
-        .args(["-arch", arch, "-platform_version", "macos", "13", "13", "-o"])
-        .arg(&path)
-        .args(inputs)
-        .args(extra)
-        .arg("-lSystem")
-        .arg("-L")
-        .arg(&sdk)
-        .output()
-        .unwrap();
-    (path, output)
-}
-
-fn target(arch: &str) -> String {
-    format!("{arch}-apple-macos13")
-}
 
 const N_EXT: u8 = 0x01;
 const MH_WEAK_DEFINES: u32 = 0x8000;

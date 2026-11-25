@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::cc;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -21,19 +22,6 @@ fn scratch(name: &str) -> PathBuf {
     std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
     std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
     dir
-}
-
-/// Compile `source` with `gcc -O1 <flags> -c`; false when gcc (or its LTO
-/// support) is unavailable.
-fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) -> bool {
-    std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
-    Command::new("gcc")
-        .arg("-O1")
-        .args(flags)
-        .args(["-c", &format!("{stem}.c"), "-o", &format!("{stem}.o")])
-        .current_dir(dir)
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 fn archive(dir: &Path, name: &str, members: &[&str]) {

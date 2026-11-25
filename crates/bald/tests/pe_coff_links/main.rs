@@ -60,6 +60,7 @@ mod resource_content_detection;
 mod resources_and_loaders;
 mod runtime_differences;
 mod short_import_descriptor_order;
+mod support;
 mod timestamp_pdb_reproducibility;
 mod unusual_coff_inputs;
 mod xlink_response_files;

@@ -52,6 +52,7 @@ mod realistic_c_programs;
 mod relocation_dynamic_tls_sweep;
 mod shared_export_controls;
 mod shared_library_warnings;
+mod support;
 mod symbol_kind_runtime;
 mod symbol_kind_runtime_other_targets;
 mod text_relocations;

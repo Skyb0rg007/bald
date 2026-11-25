@@ -2,11 +2,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 struct Case {
     _tmp: tempfile::TempDir,

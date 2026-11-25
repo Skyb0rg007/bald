@@ -1,28 +1,11 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{have, mc};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn mc(t: &TestDir, name: &str, source: &str) -> PathBuf {
-    let src = t.path(&format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = t.path(&format!("{name}.o"));
-    let out = Command::new("llvm-mc")
-        .args(["-triple=x86_64-linux-gnu", "-filetype=obj", "-o"])
-        .arg(&obj)
-        .arg(&src)
-        .output()
-        .expect("run llvm-mc");
-    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-    obj
-}
 
 fn dynamic_symbols(image: &Path) -> String {
     let out = Command::new("llvm-readelf").arg("--dyn-syms").arg("-W").arg(image).output().expect("run llvm-readelf");

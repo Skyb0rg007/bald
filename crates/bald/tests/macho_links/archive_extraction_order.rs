@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::target;
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::symbol_table;
 use bald_test_support_macho::macho::{Md, have_tools};
@@ -38,10 +39,6 @@ fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (Pat
         .output()
         .unwrap();
     (path, output)
-}
-
-fn target(arch: &str) -> String {
-    format!("{arch}-apple-macos13")
 }
 
 /// ld64 and ld64.lld 23 resolve the undefined names of the loaded objects

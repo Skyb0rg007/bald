@@ -1,4 +1,5 @@
 #![cfg(not(windows))]
+use crate::support::script;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -19,11 +20,6 @@ fn link(t: &TestDir, name: &str, objects: &[&Path], flags: &[&str]) -> std::path
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     path
 }
-fn script(t: &TestDir, name: &str, text: &str) -> String {
-    std::fs::write(t.path(name), text).unwrap();
-    format!("--version-script={}", t.path(name).display())
-}
-
 #[test]
 fn forced_dso_roots_follow_gc_and_as_needed_selection() {
     if !elf_x86_64_host() {

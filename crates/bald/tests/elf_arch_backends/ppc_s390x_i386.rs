@@ -82,8 +82,8 @@ int main(void) {
 "#;
 
 /// For a 386 shared object Go's linker reaches its TLS slot `runtime.tlsg`
-/// through the GOT with two relocations at one 32-bit field: `R_386_GOTPC` (GOT
-/// + A - P) followed by `R_386_TLS_GOTIE` (the slot's GOT offset + A), with
+/// through the GOT with two relocations at one 32-bit field: `R_386_GOTPC` (GOT +
+/// A - P) followed by `R_386_TLS_GOTIE` (the slot's GOT offset + A), with
 /// in-place addend 2. As REL relocations at one offset, GNU ld 2.44 applies
 /// them in order, the second taking the first's result as its addend, so the
 /// field becomes the slot's address relative to the PC thunk and the library

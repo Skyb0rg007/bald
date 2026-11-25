@@ -10,3 +10,4 @@ mod relocatable_and_emit_relocs;
 mod relocatable_harness;
 mod relocatable_output;
 mod relocatable_script_orphan_handling;
+mod support;

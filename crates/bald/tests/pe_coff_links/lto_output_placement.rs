@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::mingw_cc;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::constructors::constructor_order;
@@ -180,15 +181,6 @@ fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
-}
-
-/// Compile MinGW C `source` as `name` into `name.o`.
-fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("x86_64-w64-mingw32-gcc").args(["-O1", "-c"]).arg(&path).arg("-o").arg(&object));
-    object
 }
 
 /// `liba.a(a.o)` defines `a1` and needs `b1` from `libb.a(b.o)`, which needs

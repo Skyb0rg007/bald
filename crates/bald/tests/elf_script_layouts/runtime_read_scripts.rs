@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_bin, have};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -8,24 +8,6 @@ fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// A directory holding `ld` (GNU personality) and `ld.lld` symlinks to
-/// bald, for `gcc -B<dir>` (and `-fuse-ld=lld`).
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
-    }
-    bin
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 /// Compiles `sources` (name, text) with `cc` and `cflags`, then links the

@@ -1,16 +1,11 @@
 #![cfg(target_os = "linux")]
+use crate::support::success;
 use bald_test_support_lto::{llvm_toolchain, newer::NewerLlvm};
 use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, Stdio},
 };
-
-fn success(command: &mut Command) -> Output {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{command:?}: {output:?}");
-    output
-}
 
 #[test]
 fn newer_llvm_offline_helper_catalog_needs_no_sdk_on_the_users_machine() {

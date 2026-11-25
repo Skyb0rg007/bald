@@ -1,42 +1,13 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_as, have, link_ok, write};
 use bald_test_support_base::elf_core::TestDir;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, text).unwrap();
-    path
-}
 
 fn run_ok(command: &mut Command, what: &str) {
     let out = command.output().unwrap_or_else(|e| panic!("run {what}: {e}"));
     assert!(out.status.success(), "{what}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn link(t: &TestDir, linker: &Path, args: &[&str]) -> Output {
-    Command::new(linker).env("BALD_CACHE", "0").current_dir(t.path("")).args(args).output().expect("run bald")
-}
-
-fn link_ok(t: &TestDir, linker: &Path, args: &[&str]) {
-    let out = link(t, linker, args);
-    assert!(out.status.success(), "bald {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// `name -> value` for every symbol `nm` lists.

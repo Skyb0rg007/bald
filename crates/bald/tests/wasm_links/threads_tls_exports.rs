@@ -3,25 +3,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
-/// A scratch directory, when clang and the reference wasm-ld exist.
-fn wasm_setup() -> Option<tempfile::TempDir> {
-    if !tool_available("clang") {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
+use crate::support::{leb, wasm_link, wasm_setup};
 
 /// Compiles C `source` at -O1 for wasm32 with `flags` into `dir/name.o`.
 fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -38,38 +20,6 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    let output = command.args(args).arg("-o").arg(out).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{} failed: {}",
-        if reference { "wasm-ld" } else { "bald" },
-        String::from_utf8_lossy(&output.stderr)
-    );
-    std::fs::read(out).unwrap()
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
 }
 
 /// The export names of a module, in export-section order.

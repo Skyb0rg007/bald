@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::hex;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
@@ -23,10 +24,6 @@ fn bald_as(t: &TestDir, name: &str) -> PathBuf {
         std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
     }
     link
-}
-
-fn hex(s: &str) -> u64 {
-    u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap()
 }
 
 /// `(flags, vaddr)` of every PT_LOAD.

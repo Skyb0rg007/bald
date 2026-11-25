@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
+use crate::support::{run, show};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
 
@@ -15,14 +16,6 @@ fn personality(dir: &Path, name: &str) -> PathBuf {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
     link
-}
-
-fn run(cmd: &mut Command) -> Output {
-    cmd.env("BALD_CACHE", "0").output().expect("spawn")
-}
-
-fn show(out: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
 /// Meson's `guess_win_linker` identifies an MSVC-style linker by running

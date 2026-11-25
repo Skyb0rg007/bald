@@ -1,21 +1,12 @@
 #![cfg(not(windows))]
 
+use crate::support::host;
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
-use bald_test_support_base::elf_libc::glibc_static_available;
+use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_base::fs::make_file_link;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn host() -> bool {
-    if elf_x86_64_host() && glibc_static_available() {
-        true
-    } else {
-        eprintln!("skipping: x86-64 ELF compiler and glibc required");
-        false
-    }
-}
 
 fn loader(t: &TestDir, definitions: &str) -> PathBuf {
     let source = t.path("loader.c");

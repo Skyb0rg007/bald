@@ -1,15 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::ok;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
-    assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    out
-}
+use std::process::Command;
 
 fn have_gcc_lto(dir: &Path) -> bool {
     let probe = dir.join("probe.c");

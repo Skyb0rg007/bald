@@ -5,10 +5,11 @@
 //! `--warn-symbol-ordering`.
 #![cfg(target_os = "linux")]
 
+use crate::support::x86_64;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, readelf_stdout};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
@@ -35,10 +36,6 @@ fn success(out: &Output) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "{stderr}");
     stderr
-}
-
-fn x86_64(t: &TestDir, name: &str, source: &str) -> PathBuf {
-    clang_object(&t.path(name), source, &["-target", "x86_64-linux-gnu"])
 }
 
 /// A refused undefined symbol that is only warned about (or reported under

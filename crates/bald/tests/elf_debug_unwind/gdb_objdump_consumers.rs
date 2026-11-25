@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::write;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -35,12 +36,6 @@ fn run_ok(cmd: &mut Command, what: &str) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, text).unwrap();
-    path
 }
 
 const LIB: &str = "int lib_work(int x) {\n  return x + 1;\n}\nint lib_two(int x) {\n  return x + 2;\n}\n";

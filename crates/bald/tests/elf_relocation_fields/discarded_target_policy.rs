@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::success;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
@@ -48,9 +49,6 @@ fn link_as(
         .args(inputs)
         .output()
         .unwrap()
-}
-fn success(out: Output) {
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 fn ready() -> bool {
     if available("clang") {

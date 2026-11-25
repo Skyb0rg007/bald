@@ -16,5 +16,6 @@ mod pe_macho_wasm_refuzz;
 mod reexport_and_lazy_weak_sweep;
 mod runtime_libcall_catalog;
 mod runtime_libcall_extraction_order;
+mod support;
 mod target_triple_libcalls;
 mod wrap_elf_and_pe;

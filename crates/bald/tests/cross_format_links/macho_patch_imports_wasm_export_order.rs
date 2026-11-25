@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::{leb, tool_available};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -84,10 +85,6 @@ fn incremental_patch_drops_an_import_only_dead_code_references() {
     assert_eq!(undefined_symbols(&cached), ["_q1"], "the patched image keeps a dead-only import:\n{stats}");
 }
 
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
 /// Compiles C `source` for wasm32 with `flags` into `dir/name.o`.
 fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let c = dir.join(format!("{name}.c"));
@@ -121,20 +118,6 @@ fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     std::fs::read(out).unwrap()
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
 }
 
 fn wasm_name(bytes: &[u8], at: &mut usize) -> String {

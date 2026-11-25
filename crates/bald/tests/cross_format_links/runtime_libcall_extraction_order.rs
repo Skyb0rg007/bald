@@ -3,27 +3,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::{llvm_ar, setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
-/// A scratch directory, when clang, llvm-ar and the reference `flavor` exist.
-fn setup(flavor: Flavor) -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-ar"] {
-        if !tool_available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(flavor).exists() {
-        eprintln!("skipping: reference LLD not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
 
 /// Compiles C `source` at -O2 with `-flto -fno-builtin` for `target` into
 /// `dir/name.o`.
@@ -41,13 +23,6 @@ fn lto_compile(dir: &Path, target: &str, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
-    let path = dir.join(archive);
-    let status = Command::new("llvm-ar").arg("rcs").arg(&path).args(members).status().unwrap();
-    assert!(status.success());
-    path
 }
 
 fn run(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {

@@ -1,20 +1,7 @@
-use bald_test_support_base::bald_executable;
+use crate::support::link;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object};
-use std::path::Path;
-use std::process::{Command, Output};
-
-fn link(input: &Path, output: &Path, flags: &[&str]) -> Output {
-    Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
-        .args(["--no-fork", "--threads=1"])
-        .args(flags)
-        .arg(input)
-        .arg("-o")
-        .arg(output)
-        .output()
-        .unwrap()
-}
+use std::process::Command;
 
 #[test]
 fn initial_exec_loads_preserve_register_data_flow() {

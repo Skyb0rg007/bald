@@ -1,21 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::{driver_dir, have};
 use bald_test_support_base::elf_core::TestDir;
-use std::path::PathBuf;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
-    }
-    dir
-}
 
 /// GNU ld's own `-pie -z now` script for ppc64le (`elf64lppc`), as
 /// `powerpc64le-linux-gnu-ld --verbose -pie -z now` prints it: in this

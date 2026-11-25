@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::tool_available;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -16,10 +17,6 @@ const inst = new WebAssembly.Instance(mod, imports);
 try { out.push('ret=' + inst.exports.run()); } catch (e) { out.push('trap'); }
 console.log(out.join(' '));
 "#;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// A scratch directory, when clang, clang++, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {

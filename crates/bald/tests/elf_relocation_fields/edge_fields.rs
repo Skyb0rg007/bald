@@ -1,18 +1,11 @@
 #![cfg(target_os = "linux")]
+use crate::support::{ready, records, success};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn ready() -> bool {
-    if available("clang") {
-        true
-    } else {
-        eprintln!("skipping: clang required for cross ELF relocation tests");
-        false
-    }
-}
 fn link(image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
     Command::new(bald_executable())
         .env("BALD_CACHE", "off")
@@ -23,9 +16,6 @@ fn link(image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
         .arg(image)
         .output()
         .unwrap()
-}
-fn success(out: Output) {
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 #[test]
 fn arm_narrow_absolute_fields_use_elf32_arithmetic() {
@@ -400,9 +390,6 @@ fn cross_library(t: &TestDir, target: &str) -> std::path::PathBuf {
     let library = t.path("libdef.so");
     success(link(&library, &[&object], &["-shared", "-soname", "libdef.so"]));
     library
-}
-fn records(image: &Path, what: &str) -> Vec<String> {
-    readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
 /// A word naming this image's IFUNC with an addend is the canonical `.iplt`
 /// stub's address plus it (a RELATIVE record), as in lld: an IRELATIVE

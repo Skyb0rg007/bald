@@ -1,12 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::{link, tool_available};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
+use std::process::Command;
 
 /// A scratch directory, when clang, llvm-objdump and the reference wasm-ld
 /// exist.
@@ -40,17 +36,6 @@ fn compile_pic(dir: &Path, name: &str, target: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn link(reference: bool, args: &[&str], inputs: &[PathBuf], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    command.args(args).args(inputs).arg("-o").arg(out).output().unwrap()
 }
 
 fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (PathBuf, PathBuf) {

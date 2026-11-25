@@ -1,15 +1,11 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::x64;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, bald_as_lld_link, pe_data_directory, pe_has_section, pe_section, read_at_rva, read_u32, tools,
 };
 use std::path::{Path, PathBuf};
-
-/// Assemble `source` for `x86_64-pc-windows-msvc` into `<name>.obj`.
-fn x64(t: &P, name: &str, source: &str) -> PathBuf {
-    t.assemble(name, "x86_64-pc-windows-msvc", source)
-}
 
 fn lld_link(t: &P, args: &[&str]) -> String {
     let output =

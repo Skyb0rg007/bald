@@ -1,24 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Command;
 
+use crate::support::{linker_dir, run_ok};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.env("BALD_CACHE", "0").output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-/// A directory holding `ld`, for `gcc -B<dir>`.
-fn linker_dir(root: &Path, name: &str, target: &Path) -> PathBuf {
-    let dir = root.join(name);
-    std::fs::create_dir_all(&dir).expect("linker dir");
-    std::os::unix::fs::symlink(target, dir.join("ld")).expect("symlink ld");
-    dir
-}
 
 struct Target {
     gcc: &'static str,

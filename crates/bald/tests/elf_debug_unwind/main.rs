@@ -29,6 +29,7 @@ mod sanitizer_runtime_features;
 mod sanitizer_symbolization_order;
 mod separate_debug_file_single_debuglink;
 mod split_debug_relocations;
+mod support;
 mod unwind_record_relocations;
 mod unwind_symbols;
 mod zdebug_without_zlib_header;

@@ -87,12 +87,7 @@ fn unchanged(check: &FileCheck<'_>, observed: Option<MetadataIdentity>) -> Optio
     let before = observed.or_else(|| bald_input_cache_io::stat_path(path).map(|(_, id)| id))?;
     // A wide input is hashed in pieces where it is mapped whole.
     let wide = before.size >= bald_input_fingerprint::WIDE as u64;
-    if !cfg!(target_os = "linux")
-        || check.renamed
-        || check.chash == UNKNOWN_CONTENT_HASH
-        || before.size != check.size
-        || wide
-    {
+    if !cfg!(target_os = "linux") || check.chash == UNKNOWN_CONTENT_HASH || before.size != check.size || wide {
         return None;
     }
     PIECE.with_borrow_mut(|piece| {
@@ -424,6 +419,15 @@ fn inspect_bulk_rename<P: Send>(
         .enumerate()
         .map(|(index, candidate)| {
             let check = candidate.check;
+            // An object of its size that hashes as it did is told by pieces
+            // read through its thread's storage: mapping each of a Rust
+            // build's renamed units had every thread wait for the address
+            // space, 6 ms of a 35 ms ripgrep patch.
+            if candidate.kind == CandidateKind::SameSize
+                && let Some(time) = unchanged(check, candidate.observed)
+            {
+                return Some(RenameProbe::Repair(cache_repair(loaded, check, Some(time))));
+            }
             let (data, verified_time) = read_candidate(check, candidate.observed, limit)?;
             if !resize_fits(candidate, &data, limit) {
                 return None;

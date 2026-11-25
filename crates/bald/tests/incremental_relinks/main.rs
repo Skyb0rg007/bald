@@ -53,6 +53,7 @@ mod runtime_relink_differential;
 mod selection_precision;
 mod sparse_words;
 mod stable_proof_fields;
+mod support;
 mod wasm_archive_paths;
 mod wasm_data_placement;
 mod wasm_fast_relinks;

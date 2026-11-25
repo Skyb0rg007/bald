@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::binds_of;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{dylib_commands, symbol_table};
@@ -224,25 +225,6 @@ fn native_default_visibility_copy_keeps_a_weak_definition_exported_after_a_bitco
         "api.o's copy of Registry::count has default visibility, so the coalesced weak definition stays a \
          weak external in the export trie (ld64.lld 23, and bald with native objects); bald hid it: {failures:?}"
     );
-}
-
-/// The dyld-info binding lines (`llvm-objdump --bind` for classic opcodes,
-/// `--dyld-info` for chained fixups) that name `symbol` in `image`.
-fn binds_of(image: &Path, symbol: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-    for flags in [&["--macho", "--bind"][..], &["--macho", "--dyld-info"][..]] {
-        let out = llvm_tool("llvm-objdump").args(flags).arg(image).output().unwrap();
-        if !out.status.success() {
-            continue;
-        }
-        lines.extend(
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter(|l| l.split_whitespace().any(|w| w == symbol))
-                .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")),
-        );
-    }
-    lines
 }
 
 /// Every symbol imported from a library linked with `-weak_framework` /

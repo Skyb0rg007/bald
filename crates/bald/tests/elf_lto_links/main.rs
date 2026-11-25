@@ -29,5 +29,6 @@ mod project_matrix_languages;
 mod project_matrix_thinlto_reload;
 mod random_partial_lto_programs;
 mod static_resolution_with_lto;
+mod support;
 mod thinlto_side_outputs;
 mod versioned_as_needed_roots;

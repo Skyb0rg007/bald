@@ -1310,7 +1310,8 @@ fn re_places_pull_in_what_the_link_left_out() {
         (
             "a3.rcgu.c",
             "__attribute__((noinline)) double f(double x) { return x / 4; }\n\
-          int helper(int);\nint spare(int);\nint value(int x) { return helper(x) + spare(x) + (int)f(x); }\n".to_string(),
+          int helper(int);\nint spare(int);\nint value(int x) { return helper(x) + spare(x) + (int)f(x); }\n"
+                .to_string(),
         ),
         // What the loaded member left out, and the member the link did not load.
         (

@@ -1,28 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::{gnu_ld, have, have_gcc_lto, ok};
 use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
-    assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    out
-}
+use std::path::PathBuf;
+use std::process::Command;
 
 /// A scratch directory with `bald/ld` and, when installed, `ref/ld` (GNU ld
 /// 2.44), for `gcc -B<dir>/`.
@@ -106,19 +86,6 @@ impl Case {
     fn reference(&self) -> bool {
         gnu_ld().is_file()
     }
-}
-
-fn have_gcc_lto(dir: &Path) -> bool {
-    std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
-    let ok = Command::new("gcc")
-        .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
-        .current_dir(dir)
-        .output()
-        .is_ok_and(|out| out.status.success());
-    if !ok {
-        eprintln!("skipping: gcc -flto unavailable");
-    }
-    ok
 }
 
 /// With a command-line root beside an IR reference, GNU ld does not make the

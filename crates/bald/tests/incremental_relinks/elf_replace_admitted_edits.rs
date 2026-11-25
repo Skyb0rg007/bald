@@ -1,17 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::{gnu_dir, tool_available};
 use std::path::Path;
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
-fn gnu_dir() -> tempfile::TempDir {
-    let temp = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
-    temp
-}
 
 /// Runs `driver` in `dir` with `args` and relink cache `cache`; returns
 /// stderr.

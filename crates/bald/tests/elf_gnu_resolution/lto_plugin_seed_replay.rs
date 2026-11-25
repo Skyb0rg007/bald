@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::{assert_clean, needed, works};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::compiler_archiver;
 
@@ -11,10 +12,6 @@ const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 struct Case {
     _tmp: tempfile::TempDir,
     dir: PathBuf,
-}
-
-fn works(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
 }
 
 impl Case {
@@ -117,25 +114,6 @@ impl Case {
         }
         String::new()
     }
-}
-
-/// The `DT_NEEDED` entries of `path`, without `libc.so.6`, from `readelf -d`.
-fn needed(path: &Path) -> Vec<String> {
-    let Ok(out) = Command::new("readelf").arg("-d").arg(path).output() else {
-        return vec!["<readelf missing>".to_owned()];
-    };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| line.contains("(NEEDED)"))
-        .filter_map(|line| line.split('[').nth(1).and_then(|rest| rest.split(']').next()))
-        .filter(|name| *name != "libc.so.6")
-        .map(str::to_owned)
-        .collect()
-}
-
-fn assert_clean(failures: &[String]) {
-    let failures: Vec<_> = failures.iter().filter(|f| !f.is_empty()).collect();
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// GNU ld 2.44: `gcc -flto a.o i_ir.o m.o -ld w.o` (`a.o`: COMMON `long va[2]`;

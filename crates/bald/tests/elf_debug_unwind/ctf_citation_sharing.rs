@@ -1,27 +1,11 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
-use bald_test_support_base::bald_executable;
-
-fn have(tool: &str, probe: &str) -> bool {
-    Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
-}
-
-fn gnu_ld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
+use crate::support::{child_part, gnu_ld, have, parent_part, show};
 
 fn run(cmd: &mut Command) -> Output {
     cmd.env("BALD_CACHE", "0").output().expect("spawn")
-}
-
-fn show(out: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
 /// Compile each `(name, source)` with `gcc -gctf -O1 -c`; false when unsupported.
@@ -54,19 +38,6 @@ fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {
         return None;
     }
     Some(text)
-}
-
-/// The shared parent dictionary's part of an `objdump --ctf` dump.
-fn parent_part(dump: &str) -> &str {
-    dump.split("CTF archive member:").next().unwrap_or("")
-}
-
-/// The part of an `objdump --ctf` dump for the child of `unit` (e.g. `b.c`).
-fn child_part<'a>(dump: &'a str, unit: &str) -> &'a str {
-    dump.split("CTF archive member:")
-        .skip(1)
-        .find(|part| part.lines().next().is_some_and(|line| line.trim_end().ends_with(&format!("/{unit}:"))))
-        .unwrap_or("")
 }
 
 /// The "Function objects"/"Data objects" binding line for `symbol` in `part`.

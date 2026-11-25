@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::{bald_as, ok, write};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn have(tools: &[&str]) -> bool {
     for tool in tools {
@@ -12,29 +13,6 @@ fn have(tools: &[&str]) -> bool {
         }
     }
     true
-}
-
-fn bald_as(dir: &Path, name: &str) -> Command {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    let mut command = Command::new(link);
-    command.env("BALD_CACHE", "0").current_dir(dir);
-    command
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
-}
-
-fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, text).unwrap();
-    path
 }
 
 /// Compile `source` (C) with `cc flags -c` into `dir/<stem>.o`.

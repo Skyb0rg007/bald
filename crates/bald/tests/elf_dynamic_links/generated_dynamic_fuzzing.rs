@@ -1,41 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_dir, have, ok, output};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_elf::elf_script::system_ld_path;
-use std::path::PathBuf;
-use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn output(command: &mut Command) -> Output {
-    command.env("BALD_CACHE", "0").output().expect("spawn")
-}
-
-fn ok(command: &mut Command, what: &str) -> String {
-    let out = output(command);
-    assert!(
-        out.status.success(),
-        "{what} failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-/// A directory holding a symlink to bald under the personality name `name`,
-/// for `gcc -B<dir>/` (`ld`).
-fn bald_dir(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    dir
-}
+use std::process::Command;
 
 /// A generated C++ program built with `g++ -flto -O2` divides two `unsigned __int128`
 /// values; the libcall `__udivti3` first appears in the LTO ltrans object. g++'s link line
