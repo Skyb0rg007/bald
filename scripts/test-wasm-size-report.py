@@ -1,4 +1,8 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["brotli==1.1.0"]
+# ///
 """Tests for the read-only application size reporter; requires Python Brotli."""
 import hashlib
 import json
