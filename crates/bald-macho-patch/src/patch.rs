@@ -138,6 +138,9 @@ fn commit_prepared(
     snapshot.uuid = uuid;
     let output = request.output.to_owned();
     request.context.defer(move |_| {
+        // APFS pushes a written file's dirty pages as it closes: close the
+        // published file after the link.
+        drop(replacement);
         bald_output_clone::warm(&output);
         if snapshot.save(&snapshot_path).is_none() {
             let _ = std::fs::remove_file(&snapshot_path);

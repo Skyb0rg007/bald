@@ -737,6 +737,9 @@ pub fn patch(
     // The next state is built after the link: it copies every name.
     let (retained_output, retained_cache) = (request.output.to_owned(), cache_path.to_owned());
     request.context.defer(move |context| {
+        // APFS pushes a written file's dirty pages as it closes (8 ms for
+        // rust-analyzer's): close the published file after the link.
+        drop(replacement);
         let record = move || {
             let next = StateView::parse(&state_map).map(|state| {
                 let mut next = bald_macho_incr_next::next_state(
