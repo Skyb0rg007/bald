@@ -43,7 +43,7 @@ retuning this constant requires more than one workload.
 On an i9-14900K, 16 workers instead of 32 reduced wall time on six workloads
 (ratios 0.72–0.86). Idle workers compete with serial work for CPU, so the
 automatic policy accounts for workload size and SMT topology. The current
-policy is in [routing/README.md](../routing/README.md).
+policy is in [elf-workload-routing.md](elf-workload-routing.md).
 
 A count-only estimate undersized a Rust link with 74 input arguments but
 58 MiB of extracted archive contents. Byte-aware estimation improved the
