@@ -14,13 +14,25 @@ use rustc_hash::FxHashSet;
 /// objects load now: none of them named it when it was last laid out, or
 /// a shared library uses or defines it, or an unchanged object loads it
 /// through the GOT from a section the image has.
+/// What [`stands`] reads once for a patch, however many names it asks of:
+/// a RISC-V edit of ripgrep asked of 158, each of which read every shared
+/// library and the objects that name it again (69 ms).
+#[derive(Default)]
+pub struct Memo {
+    /// What the shared libraries say of every name the image exports.
+    dsos: std::cell::OnceCell<bald_elf_replace_dso::Facts>,
+    /// The global names each unchanged object loads through the GOT from a
+    /// section the image has, by its key.
+    loads: std::cell::RefCell<rustc_hash::FxHashMap<String, FxHashSet<Vec<u8>>>>,
+}
+
 pub fn stands<'a>(
     loaded: &Loaded<'_>,
     image: &Image<'_>,
     state: Option<&State>,
     changed: &[Changed<'_>],
     (shelf, tables): (&'a Shelf<'_, '_, '_>, &std::cell::OnceCell<Tables<'a>>),
-    (name, collects): (&[u8], bool),
+    (name, collects, memo): (&[u8], bool, &Memo),
 ) -> Result<bool, String> {
     let hash = bald_input_name::name_bytes_hash(name);
     let placed = |key: &str| state.and_then(|state| state.objects.iter().find(|object| object.key == key));
@@ -40,7 +52,18 @@ pub fn stands<'a>(
         return Ok(true);
     }
     let wanted: FxHashSet<Vec<u8>> = [name.to_vec()].into_iter().collect();
-    let dsos = shelf.others.dsos(&wanted)?;
+    let dsos = match memo.dsos.get() {
+        Some(dsos) => dsos,
+        None => {
+            let exported = image.dynsym.and_then(|table| Some((table, image.elf.symbols(table)?)));
+            let names = exported.into_iter().flat_map(|(table, symbols)| {
+                symbols.into_iter().filter_map(move |s| Some(image.elf.symbol_name(table, s)?.to_vec()))
+            });
+            let names: FxHashSet<Vec<u8>> = names.chain([name.to_vec()]).collect();
+            let _ = memo.dsos.set(shelf.others.dsos(&names)?);
+            memo.dsos.get().ok_or("the shared libraries are not told")?
+        }
+    };
     if dsos.undefined.contains(name) || overrides(image, dsos.definers.get(name)) {
         return Ok(true);
     }
@@ -62,20 +85,27 @@ pub fn stands<'a>(
         {
             continue;
         }
+        if let Some(names) = memo.loads.borrow().get(&key) {
+            if names.contains(name) {
+                return Ok(true);
+            }
+            continue;
+        }
         let object = Object::parse(data)?;
         let present: rustc_hash::FxHashMap<usize, u64> = match placed(&key) {
             Some(_) => (0..object.elf.sections.len()).filter(|&i| object.allocated(i)).map(|i| (i, 0)).collect(),
             None => from_cache(loaded, image, state, &recorded, Some(&object), data)?.present.unwrap_or_default(),
         };
-        let loads = |section: &usize| {
-            object.relocations_of(*section).iter().any(|rela| {
-                let global = |symbol: &bald_elf_replace_elf::Symbol| symbol.binding() != STB_LOCAL;
-                machine.exports_loaded(rela.kind)
-                    && object.symbols.get(rela.sym as usize).is_some_and(global)
-                    && object.symbol_name(rela.sym as usize) == name
-            })
-        };
-        if present.keys().any(loads) {
+        let global = |symbol: &bald_elf_replace_elf::Symbol| symbol.binding() != STB_LOCAL;
+        let names: FxHashSet<Vec<u8>> = (present.keys())
+            .flat_map(|&section| object.relocations_of(section))
+            .filter(|rela| machine.exports_loaded(rela.kind))
+            .filter(|rela| object.symbols.get(rela.sym as usize).is_some_and(global))
+            .map(|rela| object.symbol_name(rela.sym as usize).to_vec())
+            .collect();
+        let loads = names.contains(name);
+        memo.loads.borrow_mut().insert(key, names);
+        if loads {
             return Ok(true);
         }
     }

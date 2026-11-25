@@ -459,6 +459,7 @@ fn place(
         if loads && attempt.exports.is_none() {
             exports = Some(rustc_hash::FxHashSet::default());
         }
+        let memo = bald_elf_replace_loads::Memo::default();
         let stands = |name: &[u8]| {
             let policy =
                 |policy: &std::sync::Arc<exports::Policy>| policy.exports(name, true) || policy.exports(name, false);
@@ -471,7 +472,7 @@ fn place(
                 state.as_ref(),
                 &changed,
                 (&shelf, &tables),
-                (name, attempt.gc),
+                (name, attempt.gc, &memo),
             )
         };
         let (hidden, localized) =

@@ -3178,6 +3178,7 @@ name = "bald-elf-replace-loads"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace",
+ "bald-elf-replace-dso",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-inputs",
