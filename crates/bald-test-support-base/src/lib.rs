@@ -40,7 +40,10 @@ pub fn wait_child(child: &mut std::process::Child, timeout: std::time::Duration)
 
 /// `dir/name`, a link to bald, so bald runs under the personality `name` selects.
 pub fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    // Named as the system runs it: `ld.lld` becomes `ld.lld.exe` on Windows,
+    // and a name already carrying the suffix keeps it once.
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let link = dir.join(if name.ends_with(suffix) { name.to_owned() } else { format!("{name}{suffix}") });
     if !link.exists() {
         fs::make_file_link(bald_executable(), &link).unwrap();
     }

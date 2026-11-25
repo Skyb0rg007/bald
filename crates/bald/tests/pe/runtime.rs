@@ -2,6 +2,7 @@ use bald_test_support_pe::pe::{P, first_pointer_in, header_field, hex, tools};
 use std::path::Path;
 #[cfg(windows)]
 use {
+    bald_test_support_base::elf_tools::available,
     bald_test_support_pe::pe::{output_with_timeout, pe_command, run, stderr},
     std::{process::Command, time::Duration},
 };
@@ -70,7 +71,6 @@ fn rust_gnullvm_standard_library_program_links_and_runs() {
         r#"
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use bald_test_support_base::elf_tools::available;
 
 thread_local! { static TLS: Cell<u32> = const { Cell::new(7) }; }
 
