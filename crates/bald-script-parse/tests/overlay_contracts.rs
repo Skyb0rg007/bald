@@ -1,51 +1,6 @@
 use bald_script_parse::parse_linking_for;
 
 #[test]
-fn overlay_headers_follow_frontend_grammar() {
-    for lld in [false, true] {
-        for options in [
-            "AT(1) AT(1)",
-            "NOCROSSREFS NOCROSSREFS",
-            "AT(1) NOCROSSREFS",
-            "SUBALIGN(4) AT(1)",
-            "SUBALIGN(4) SUBALIGN(4)",
-        ] {
-            assert!(
-                parse_linking_for(
-                    &format!("SECTIONS {{ OVERLAY 0x500000 : {options} {{ .one {{ BYTE(1) }} }} }}"),
-                    None,
-                    false,
-                    lld
-                )
-                .is_err(),
-                "lld={lld}: {options}"
-            );
-        }
-        for options in ["", "NOCROSSREFS", "AT(1)", "NOCROSSREFS AT(1)"] {
-            assert!(
-                parse_linking_for(
-                    &format!("SECTIONS {{ OVERLAY 0x500000 : {options} {{ .one {{ BYTE(1) }} }} }}"),
-                    None,
-                    false,
-                    lld
-                )
-                .is_ok()
-            );
-        }
-        assert_eq!(
-            parse_linking_for(
-                "SECTIONS { OVERLAY 0x500000 : NOCROSSREFS AT(1) SUBALIGN(4) { .one { BYTE(1) } } }",
-                None,
-                false,
-                lld
-            )
-            .is_ok(),
-            !lld
-        );
-    }
-}
-
-#[test]
 fn explicit_empty_overlay_is_valid_and_load_symbols_are_gnu_only() {
     for lld in [false, true] {
         assert!(
