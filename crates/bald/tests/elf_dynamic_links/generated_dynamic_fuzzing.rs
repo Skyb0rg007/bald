@@ -8,6 +8,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_elf::elf_script::system_ld_path;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -107,12 +108,19 @@ fn gnu_cxx_lto_libcall_prefers_libgcc_archive_over_unneeded_libgcc_s() {
     );
     // After code generation, GNU rescans archives without a pass-through
     // list too; a DSO explicitly retained before that still supplies helpers.
+    // GNU ld 2.44 is the reference: Ubuntu's 2.42 snapshot still imports the
+    // helper from the as-needed libgcc_s.
+    let Some(gnu_ld) = system_ld_path() else {
+        eprintln!("skipping the reference comparison: no GNU ld");
+        return;
+    };
+    let reference = t.path("reference-bin");
+    std::fs::create_dir_all(&reference).unwrap();
+    std::os::unix::fs::symlink(gnu_ld, reference.join("ld")).expect("symlink GNU ld");
     for (mode, dynamic) in [("-Wl,--as-needed", false), ("-Wl,--no-as-needed", true)] {
-        for (label, driver) in [("reference", None), ("bald", Some(&dir))] {
+        for (label, driver) in [("reference", &reference), ("bald", &dir)] {
             let mut command = Command::new("g++");
-            if let Some(dir) = driver {
-                command.arg(format!("-B{}/", dir.display()));
-            }
+            command.arg(format!("-B{}/", driver.display()));
             let exe = t.path(&format!("{mode}-{label}"));
             ok(
                 command

@@ -194,6 +194,18 @@ fn mingw_input_constructor_insert_and_delete_keep_runtime_behavior() {
     let directory = t.path("bald-bin");
     std::fs::create_dir(&directory).unwrap();
     std::os::unix::fs::symlink(bald_executable(), directory.join("ld.lld")).unwrap();
+    // A driver configured `--with-ld=<path>` (Ubuntu's) runs that ld whatever
+    // `-B` and `-fuse-ld` say; collect2 -v prints the linker it runs.
+    let probe = Command::new("x86_64-w64-mingw32-gcc")
+        .current_dir(t.dir.path())
+        .arg(format!("-B{}/", directory.display()))
+        .args(["-fuse-ld=lld", "-v", "main.o", "state.o", "empty.o", "-o", "probe.exe"])
+        .output()
+        .unwrap();
+    if !String::from_utf8_lossy(&probe.stderr).contains(&format!("{}/ld.lld", directory.display())) {
+        eprintln!("skipping: x86_64-w64-mingw32-gcc ignores -B/-fuse-ld=lld (built --with-ld)");
+        return;
+    }
     for (shape, expected) in [("empty", 10), ("ctor", 30), ("empty", 10)] {
         std::fs::copy(t.path(&format!("{shape}.o")), t.path("selected.o")).unwrap();
         for (prefix, image, cached) in

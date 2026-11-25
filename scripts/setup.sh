@@ -139,6 +139,8 @@ fi
 #   libclang-rt-18-dev  clang's profiling runtime, for the PGO profile tests
 #   mold / binutils-gold  references for cross-options correctness checks
 #   libc6-i386       executes the 32-bit glibc regparm regression
+#   g++-multilib     links 32-bit C and C++ programs (gcc/g++ -m32) for the
+#                    i386 reference links of the EH and IFUNC suites
 #   g++-powerpc64le-linux-gnu  PPC64 C++ exception and relocation tests
 #   flex             GNU ld 2.44's configure needs it (installed first, below)
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 musl-tools valgrind strace
@@ -147,7 +149,7 @@ APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 m
           pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu g++-powerpc64le-linux-gnu qemu-user-static)
 if [ "$(dpkg --print-architecture)" = amd64 ]; then
-    APT_PKGS+=(libc6-i386)
+    APT_PKGS+=(libc6-i386 g++-multilib)
 fi
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)

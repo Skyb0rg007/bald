@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_tools::{available, m32_links};
 
 fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD")
@@ -82,6 +82,10 @@ fn run_program(exe: &Path) -> (i32, String) {
 fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
     if !available("g++") || !gnu_ld().exists() {
         eprintln!("skipping: g++ or GNU ld 2.44 missing");
+        return;
+    }
+    if !m32_links("g++") {
+        eprintln!("skipping: g++ -m32 cannot link (no i386 C++ multilib)");
         return;
     }
     let dir = scratch("i386-nopic-pie");
