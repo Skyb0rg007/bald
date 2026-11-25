@@ -33,6 +33,9 @@ fn check(input: &[u8], wanted: &[String]) {
     let before = buffer.len();
     for name in wanted.iter().map(String::as_bytes) {
         if !name.is_empty() && !ids.contains_key(name) {
+            if buffer.is_empty() {
+                buffer.push(0);
+            }
             ids.insert(name.to_vec(), buffer.len() as u32);
             buffer.extend_from_slice(name);
             buffer.push(0);
@@ -50,10 +53,10 @@ fn check(input: &[u8], wanted: &[String]) {
     let buckets: Vec<_> = (0..capacity).map(|i| word(&out, table + 4 + 4 * i)).collect();
     assert_eq!(out.len(), table + 8 + 4 * capacity);
     assert_eq!(word(&out, table + 4 + 4 * capacity), ids.len() as u32 + 1);
-    // A name added to an empty buffer gets offset 0, which reads as an empty slot.
-    let placed = ids.values().filter(|&&id| id != 0).count();
-    assert_eq!(buckets.iter().filter(|&&id| id != 0).count(), placed);
-    for (name, id) in ids.iter().filter(|(_, id)| **id != 0) {
+    // Offset 0 is the empty string, never a name: a bucket holding 0 is empty.
+    assert!(ids.values().all(|&id| id != 0), "a name at offset 0");
+    assert_eq!(buckets.iter().filter(|&&id| id != 0).count(), ids.len());
+    for (name, id) in &ids {
         let mut slot = hash_string_v1(name) as usize & (capacity - 1);
         while buckets[slot] != *id {
             assert_ne!(buckets[slot], 0, "{name:?} is not on its probe path");
@@ -95,7 +98,7 @@ fn added_names_keep_offsets_and_rebuild_buckets() {
             }
         }
     }
-    for buffer in [b"".as_slice(), b"\0", b"\0\0", b"x\0existing\0"] {
+    for buffer in [b"".as_slice(), b"\0", b"\0\0", b"\0x\0existing\0"] {
         for wanted in [vec![], vec!["new".to_owned()], vec!["a\0b".to_owned(), "\0".to_owned()]] {
             check(&stream(buffer), &wanted);
         }
@@ -116,6 +119,8 @@ fn truncated_and_malformed_names_are_rejected() {
     for buffer in [b"\0unterminated".as_slice(), b"\0good\0bad", b"\0\xff\xfe"] {
         assert_eq!(error(&stream(buffer)), "unterminated name");
     }
+    // A name at offset 0 could not be found: that offset's bucket value means empty.
+    assert_eq!(error(&stream(b"x\0existing\0")), "names stream does not start with the empty string");
     for (field, value, message) in [
         (0, 0, "unsupported names stream"),
         (4, 2, "unsupported names stream"),

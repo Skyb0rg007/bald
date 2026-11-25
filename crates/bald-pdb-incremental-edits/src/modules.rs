@@ -13,6 +13,9 @@ pub fn extend_names<'a>(stream: &[u8], wanted: impl IntoIterator<Item = &'a str>
     ensure!(u32_at(stream, 0)? == 0xeffe_effe && u32_at(stream, 4)? == 1, "unsupported names stream");
     let len = u32_at(stream, 8)? as usize;
     let original = stream.get(12..12 + len).context("truncated names")?;
+    // Offset 0 is the empty string, and a hash bucket holding 0 is empty:
+    // no name may sit there.
+    ensure!(original.first().is_none_or(|&byte| byte == 0), "names stream does not start with the empty string");
     let mut buffer = Cow::Borrowed(original);
     let mut ids: FxHashMap<&[u8], u32> = FxHashMap::default();
     let mut at = 1;
@@ -25,6 +28,9 @@ pub fn extend_names<'a>(stream: &[u8], wanted: impl IntoIterator<Item = &'a str>
     for name in wanted {
         if name.is_empty() || ids.contains_key(name.as_bytes()) {
             continue;
+        }
+        if buffer.is_empty() {
+            buffer.to_mut().push(0);
         }
         let id = u32::try_from(buffer.len()).map_err(|e| int_context(e, "PDB name table exceeds 4 GiB"))?;
         ids.insert(name.as_bytes(), id);
