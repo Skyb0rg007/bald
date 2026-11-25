@@ -274,9 +274,8 @@ pub fn patch(
     }
     bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
     kept.map_or(Ok(()), |kept| kept(&objects, &plan))?;
-    if let Some(stands) = options_stands {
-        bald_elf_replace_riscv::exports(image, &objects, &plan, stands)?;
-    }
+    let loads = options_stands.map(|stands| bald_elf_replace_riscv::exports(image, &objects, &plan, stands));
+    let loads = loads.transpose()?.unwrap_or_default();
     // An AArch64 link says of its procedure linkage table, in dynamic
     // tags, how its entries are protected: with the table's first entry
     // a full link writes them.
@@ -322,15 +321,18 @@ pub fn patch(
         unimported: &options_unimported,
     };
     let symbols = bald_elf_replace_symtab::rewrite(image, &state, &objects, &plan, &bindings)?;
-    let retired = objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
+    let old_globals = objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice));
+    let retired = old_globals.chain(loads.unexported.iter().map(Vec::as_slice)).collect();
+    let (defined, newly) = loads.widen(&symbols.defined, exports)?;
     let exported = bald_elf_replace_dynsym::rewrite(
         image,
         &mut state,
         &bald_elf_replace_dynsym::Exports {
             retired,
-            defined: &symbols.defined,
-            added: exports,
+            defined: &defined,
+            added: newly.as_deref(),
             unused: &options.unused,
+            unexported: &loads.unexported,
             lld: options.lld,
             numbered: if options.shared.is_some() { &added } else { &[] },
         },

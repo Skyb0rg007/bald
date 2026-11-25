@@ -384,7 +384,8 @@ fn exceptions_unwind_through_re_placed_riscv64_code() {
 }
 
 /// Where a patch cannot leave what a full link would, the link runs in
-/// full, and says why.
+/// full, and says why; what a GNU link exports for loads through the GOT
+/// follows the loads.
 #[test]
 fn what_a_riscv64_patch_cannot_match_links_in_full() {
     if !cross() {
@@ -418,16 +419,23 @@ fn what_a_riscv64_patch_cannot_match_links_in_full() {
     compile(&t, "unit.c", "int a = 1;\nint twice(int x) { return 2 * x + a; }\n", &flags);
     link(&t, false, "out", &linked, &inputs);
     assert_eq!(run(&t, "out").0, Some(9));
-    // A new global that is loaded so would be exported.
+    // A new global that is loaded so is exported, as a full link does.
     compile(&t, "unit.c", "int a = 1;\nint b = 2;\nint twice(int x) { return 2 * x + a + b; }\n", &flags);
-    let log = link(&t, false, "out", &linked, &inputs);
-    assert!(!replaced(&log) && log.contains("a load of b through the GOT would export it"), "{log}");
-    assert_eq!(run(&t, "out").0, Some(11));
-    // And one that is loaded no longer may be exported no longer.
+    assert_eq!(relink(&t, false, &linked, &inputs).0, Some(11));
+    // And one that is loaded no longer is exported no longer.
     compile(&t, "unit.c", "int a = 1;\nint b = 2;\nint twice(int x) { return 2 * x + a; }\n", &flags);
-    let log = link(&t, false, "out", &linked, &inputs);
-    assert!(!replaced(&log) && log.contains("export of b may have been for a load through the GOT"), "{log}");
-    assert_eq!(run(&t, "out").0, Some(9));
+    assert_eq!(relink(&t, false, &linked, &inputs).0, Some(9));
+    // A definition of an unchanged object that a changed one comes to
+    // load is exported, and is no longer once none loads it.
+    let t = TestDir::new();
+    let held = compile(&t, "held.c", "int c = 5;\nint d = 6;\n", &flags);
+    let inputs = [compile(&t, "main.c", main, &flags), t.path("unit.o"), held];
+    compile(&t, "unit.c", "extern int c;\nint twice(int x) { return 2 * x + c; }\n", &flags);
+    link(&t, false, "out", &linked, &inputs);
+    compile(&t, "unit.c", "extern int c, d;\nint twice(int x) { return 2 * x + c + d; }\n", &flags);
+    assert_eq!(relink(&t, false, &linked, &inputs).0, Some(19));
+    compile(&t, "unit.c", "extern int c;\nint twice(int x) { return 2 * x + c; }\n", &flags);
+    assert_eq!(relink(&t, false, &linked, &inputs).0, Some(13));
 }
 
 /// A function shorter than a jump (a compressed `ret`) that grows leaves
@@ -631,4 +639,33 @@ fn an_export_that_overrides_a_librarys_definition_stands_through_an_edit() {
     assert!(exported.lines().any(|line| line.ends_with(" twice") && !line.contains(" UND ")), "{exported}");
     compile(&t, "unit.c", &unit("int s = 0; for (int i = 0; i < 4; i++) s += twice(i) ^ 5; x += s; "), &flags);
     assert_eq!(relink(&t, false, &linked, &inputs), (Some(0), "6 85\n".to_owned()));
+}
+
+/// An archive member's code the image has loads `x` through the GOT, so a
+/// GNU link exports it. An edit stops loading `x` itself and calls a
+/// function of the member the link had collected: the patch adds that
+/// section to the member, whose sections the image has still load `x`,
+/// and the export stays.
+#[test]
+fn a_member_a_patch_adds_to_still_loads_what_it_exports() {
+    if !cross() {
+        return;
+    }
+    let t = TestDir::new();
+    let flags = ["-fPIC", "-O2", "-ffunction-sections", "-fdata-sections"];
+    let member =
+        compile(&t, "m.c", "int x = 4;\nint a(int v) { return v + x; }\nint b(int v) { return v * 3; }\n", &flags);
+    let archive = t.path("libm.a");
+    let mut ar = Command::new("riscv64-linux-gnu-ar");
+    assert_success(&ar.arg("rcs").arg(&archive).arg(member).output().unwrap());
+    let main = "int f(int);\nint main(void) { return f(1); }\n";
+    let inputs = [compile(&t, "main.c", main, &flags), t.path("unit.o"), archive];
+    let linked = ["-pie", "-Wl,--gc-sections", "-Wl,--no-relax"];
+    compile(&t, "unit.c", "extern int x;\nint a(int);\nint f(int v) { return a(v) + x; }\n", &flags);
+    link(&t, false, "out", &linked, &inputs);
+    assert_eq!(run(&t, "out").0, Some(9));
+    compile(&t, "unit.c", "int a(int), b(int);\nint f(int v) { return a(v) + b(v); }\n", &flags);
+    assert_eq!(relink(&t, false, &linked, &inputs).0, Some(8));
+    let exported = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
+    assert!(exported.lines().any(|line| line.ends_with(" x") && !line.contains(" UND ")), "{exported}");
 }

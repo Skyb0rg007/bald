@@ -58,47 +58,103 @@ pub fn check(image: &Image<'_>, objects: &[(&Object<'_>, &Old)]) -> Result<(), S
     Ok(())
 }
 
+/// What a GNU RISC-V link's loads through the GOT change of the image's
+/// exports: definitions to export, by the image's `.symtab` entries where
+/// it has them, and exports that go.
+#[derive(Default)]
+pub struct Loads {
+    pub exported: Vec<(Vec<u8>, Option<bald_elf_replace_elf::Symbol>)>,
+    pub unexported: Vec<Vec<u8>>,
+}
+
+type Defined = [(Vec<u8>, bald_elf_replace_elf::Symbol)];
+type Names = rustc_hash::FxHashSet<Vec<u8>>;
+
+impl Loads {
+    /// The patch's global definitions `defined` and the new exports
+    /// `added`, with these exports taken in: each as the patch writes its
+    /// definition, else as the image has it.
+    pub fn widen<'a>(
+        &self,
+        defined: &'a Defined,
+        added: Option<&'a Names>,
+    ) -> Result<(std::borrow::Cow<'a, Defined>, Option<std::borrow::Cow<'a, Names>>), String> {
+        use std::borrow::Cow;
+        if self.exported.is_empty() && self.unexported.is_empty() {
+            return Ok((Cow::Borrowed(defined), added.map(Cow::Borrowed)));
+        }
+        let added = added.ok_or("the image's exports are not a patch's to change")?;
+        let (mut all, mut more) = (defined.to_vec(), added.clone());
+        for (name, symbol) in &self.exported {
+            if !defined.iter().any(|(defines, _)| defines == name) {
+                let symbol =
+                    symbol.ok_or_else(|| format!("{} is loaded but not defined", String::from_utf8_lossy(name)))?;
+                all.push((name.clone(), symbol));
+            }
+            more.insert(name.clone());
+        }
+        Ok((Cow::Owned(all), Some(Cow::Owned(more))))
+    }
+}
+
 /// GNU's RISC-V links export, from a dynamic image, every definition that
 /// live code loads through the GOT: what the image exports follows what
-/// its objects load. Fail where the changed objects, laid out by `plan`,
-/// load a definition the image does not export, and where the image
-/// exports one that none of them loads now unless `stands` says the
-/// export stands without them.
+/// its objects load, and the slots stay the image's own. Tell where the
+/// changed objects, laid out by `plan`, load a definition the image has
+/// and does not export, and where the image exports one that none of
+/// them loads now and `stands` says no other input needs.
 pub fn exports(
     image: &Image<'_>,
     objects: &[(&Object<'_>, &Old)],
     plan: &Plan,
     stands: &dyn Fn(&[u8]) -> Result<bool, String>,
-) -> Result<(), String> {
+) -> Result<Loads, String> {
     let machine = bald_elf_replace_arch::Machine::Riscv64;
     // Each name loaded, and whether a changed object's view of it hides it.
     let mut loaded: rustc_hash::FxHashMap<&[u8], bool> = rustc_hash::FxHashMap::default();
-    for ((object, _), laid) in objects.iter().zip(&plan.objects) {
-        for section in (0..object.elf.sections.len()).filter(|&section| laid.live[section]) {
+    // An object the patch only adds sections to loads from those the image
+    // has of it too, of names the patch may not resolve: each counts if
+    // the image defines it.
+    let mut held: rustc_hash::FxHashMap<&[u8], bool> = rustc_hash::FxHashMap::default();
+    for ((object, old), laid) in objects.iter().zip(&plan.objects) {
+        let had = |section: &usize| old.present.as_ref().is_some_and(|present| present.contains_key(section));
+        for section in (0..object.elf.sections.len()).filter(|section| laid.live[*section] || had(section)) {
             for rela in object.relocations_of(section).iter().filter(|rela| machine.exports_loaded(rela.kind)) {
                 let index = rela.sym as usize;
-                let (Some(symbol), Some(target)) = (object.symbols.get(index), laid.targets.get(index)) else {
+                let Some(symbol) = object.symbols.get(index).filter(|symbol| symbol.binding() != STB_LOCAL) else {
                     continue;
                 };
+                let hidden = matches!(symbol.visibility(), 1 | 2);
                 // An import's slot is the loader's, and a local's the image's own.
-                if symbol.binding() != STB_LOCAL && target.is_some_and(|t| t.import.is_none() && !t.weak_undefined) {
-                    *loaded.entry(object.symbol_name(index)).or_default() |= matches!(symbol.visibility(), 1 | 2);
+                match laid.targets.get(index).copied().flatten() {
+                    Some(t) if t.import.is_none() && !t.weak_undefined => {
+                        *loaded.entry(object.symbol_name(index)).or_default() |= hidden
+                    }
+                    None if !laid.live[section] => *held.entry(object.symbol_name(index)).or_default() |= hidden,
+                    _ => {}
                 }
             }
         }
     }
-    let names: rustc_hash::FxHashSet<&[u8]> = loaded.keys().copied().collect();
+    let names: rustc_hash::FxHashSet<&[u8]> = loaded.keys().chain(held.keys()).copied().collect();
     let exported = image.exports(&names);
     let known = image.globals(&names);
+    let defines = |name: &&[u8]| known.get(*name).copied().flatten().is_some_and(|symbol| symbol.in_section());
+    for (name, hidden) in held.into_iter().filter(|(name, _)| defines(name)) {
+        *loaded.entry(name).or_default() |= hidden;
+    }
+    let mut loads = Loads::default();
     for (name, hidden) in &loaded {
         let hides =
             |symbol: &Option<bald_elf_replace_elf::Symbol>| symbol.is_some_and(|s| matches!(s.visibility(), 1 | 2));
-        if !exported.contains(*name) && !hidden && !known.get(*name).is_some_and(hides) {
-            return Err(format!("a load of {} through the GOT would export it", String::from_utf8_lossy(name)));
+        if exported.contains(*name) || *hidden || known.get(*name).is_some_and(hides) {
+            continue;
         }
+        let defined = known.get(*name).copied().flatten().filter(|symbol| symbol.in_section());
+        loads.exported.push((name.to_vec(), defined));
     }
     let Some(table) = image.dynsym else {
-        return Ok(());
+        return Ok(loads);
     };
     // A copy of a shared library's variable is there for the direct reads.
     let copies = image.copied_names()?;
@@ -109,11 +165,8 @@ pub fn exports(
             && !loaded.contains_key(name)
             && !copies.contains(&name);
         if depends && !stands(name)? {
-            return Err(format!(
-                "the image's export of {} may have been for a load through the GOT that went",
-                String::from_utf8_lossy(name)
-            ));
+            loads.unexported.push(name.to_vec());
         }
     }
-    Ok(())
+    Ok(loads)
 }

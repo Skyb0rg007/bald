@@ -13,7 +13,9 @@ use rustc_hash::FxHashSet;
 /// Whether the image's export of `name` stands whatever the changed
 /// objects load now: none of them named it when it was last laid out, or
 /// a shared library uses or defines it, or an unchanged object loads it
-/// through the GOT from a section the image has.
+/// through the GOT from a section the image has. False where none does,
+/// and an error where that is not told: an object a patch laid out in
+/// part loads it from a section the patch kept no word of.
 /// What [`stands`] reads once for a patch, however many names it asks of:
 /// a RISC-V edit of ripgrep asked of 158, each of which read every shared
 /// library and the objects that name it again (69 ms).
@@ -79,20 +81,27 @@ pub fn stands<'a>(
         let whole = |record: &bald_elf_replace_state::Object| {
             !collects && record.present.is_none() && record.hash == bald_input_fingerprint::probe_hash(data)
         };
-        if placed(&key).is_some_and(|record| !whole(record))
-            || changed.iter().any(|c| c.key == key)
-            || data.get(16..18) != Some(&ET_REL.to_le_bytes()[..])
-        {
+        // One a patch laid out in part, which loads it from any section,
+        // may load it from one the image has; one it only added sections
+        // to tells which it has.
+        let added = placed(&key).and_then(|record| record.present.as_ref());
+        let unsure = added.is_none() && placed(&key).is_some_and(|record| !whole(record));
+        let loads = |names: &FxHashSet<Vec<u8>>| match names.contains(name) {
+            true if unsure => Err(format!("an object a patch laid out may load {}", String::from_utf8_lossy(name))),
+            loads => Ok(loads),
+        };
+        if changed.iter().any(|c| c.key == key) || data.get(16..18) != Some(&ET_REL.to_le_bytes()[..]) {
             continue;
         }
         if let Some(names) = memo.loads.borrow().get(&key) {
-            if names.contains(name) {
+            if loads(names)? {
                 return Ok(true);
             }
             continue;
         }
         let object = Object::parse(data)?;
         let present: rustc_hash::FxHashMap<usize, u64> = match placed(&key) {
+            Some(_) if let Some(added) = added => added.iter().map(|&(index, at)| (index as usize, at)).collect(),
             Some(_) => (0..object.elf.sections.len()).filter(|&i| object.allocated(i)).map(|i| (i, 0)).collect(),
             None => from_cache(loaded, image, state, &recorded, Some(&object), data)?.present.unwrap_or_default(),
         };
@@ -103,9 +112,9 @@ pub fn stands<'a>(
             .filter(|rela| object.symbols.get(rela.sym as usize).is_some_and(global))
             .map(|rela| object.symbol_name(rela.sym as usize).to_vec())
             .collect();
-        let loads = names.contains(name);
+        let found = loads(&names);
         memo.loads.borrow_mut().insert(key, names);
-        if loads {
+        if found? {
             return Ok(true);
         }
     }

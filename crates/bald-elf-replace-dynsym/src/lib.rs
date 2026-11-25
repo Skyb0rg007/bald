@@ -40,6 +40,8 @@ pub struct Exports<'a> {
     pub added: Option<&'a FxHashSet<Vec<u8>>>,
     /// The names the changed objects may stop defining.
     pub unused: &'a FxHashSet<Vec<u8>>,
+    /// Exports that go whatever defines them (among `retired`).
+    pub unexported: &'a [Vec<u8>],
     /// The link is LLD's, which marks a version only weak imports need.
     pub lld: bool,
     /// The names of `added` that relocations name already, by numbers past
@@ -111,6 +113,9 @@ fn same_names(
     let mut resized = Vec::new();
     for name in &exports.retired {
         let Some(i) = at(name)? else { continue };
+        if exports.unexported.iter().any(|goes| goes == name) {
+            return None;
+        }
         let had = Symbol::read(symbols, i * bald_elf_replace_elf::SYMBOL_SIZE)?;
         match defined.get(name) {
             Some(now) => {
@@ -195,6 +200,10 @@ pub fn rewrite(
         };
         let had = *symbol;
         let mut symbol = had;
+        if exports.unexported.iter().any(|goes| goes == name) {
+            removed.push(name.to_vec());
+            continue;
+        }
         if exports.retired.contains(name) {
             match defined.get(name) {
                 Some(now) => {
