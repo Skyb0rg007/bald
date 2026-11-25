@@ -21,19 +21,10 @@ fn restore() {
 pub(super) fn defer() {
     // Mimalloc accepts case-insensitive environment names. Explicit settings
     // retain control of their original backing policy, including legacy names.
-    if std::env::vars_os().any(|(name, _)| {
-        name.to_str().is_some_and(|name| {
-            [
-                "MIMALLOC_ARENA_EAGER_COMMIT",
-                "MIMALLOC_EAGER_REGION_COMMIT",
-                "MIMALLOC_ALLOW_THP",
-                "MIMALLOC_RESERVE_HUGE_OS_PAGES",
-                "MIMALLOC_RESERVE_OS_MEMORY",
-            ]
-            .iter()
-            .any(|option| name.eq_ignore_ascii_case(option))
-        })
-    }) {
+    if ["ARENA_EAGER_COMMIT", "EAGER_REGION_COMMIT", "ALLOW_THP", "RESERVE_HUGE_OS_PAGES", "RESERVE_OS_MEMORY"]
+        .into_iter()
+        .any(bald_env::mimalloc_set)
+    {
         return;
     }
     let (address, bytes) = area();

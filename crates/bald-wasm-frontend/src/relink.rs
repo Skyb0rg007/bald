@@ -255,7 +255,7 @@ pub fn note_toolchain(context: &InputContext<'_>, opts: &Options, toolchain: &ba
     }
     // A renamed input is a differently named module to LTO.
     bald_input_cache_state::veto_rename(context.cache_recorder());
-    bald_toolchain_proof::environment(context, &["PATH", "BALD_LTO_ADAPTER"]);
+    bald_toolchain_proof::environment(context, &[bald_env::Var::Path, bald_env::Var::LtoAdapter]);
     for path in &toolchain.files {
         bald_toolchain_proof::tool(context, path);
     }

@@ -48,6 +48,7 @@ dependencies = [
  "bald-elf-lib",
  "bald-elf-types",
  "bald-elf64-view",
+ "bald-env",
  "bald-error",
  "bald-input-cache-format",
  "bald-input-cache-notes",
@@ -181,6 +182,7 @@ version = "1.0.0"
 name = "bald-alloc-pages"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-memory-advice",
  "libc",
  "windows-sys",
@@ -276,6 +278,7 @@ dependencies = [
  "bald-chroot",
  "bald-driver-options",
  "bald-elf-types",
+ "bald-env",
  "bald-error",
  "bald-input-script",
  "bald-layout-control",
@@ -562,6 +565,7 @@ dependencies = [
  "bald-args-state",
  "bald-args-values",
  "bald-driver-options",
+ "bald-env",
  "bald-native-argv",
  "bald-response",
 ]
@@ -607,6 +611,7 @@ version = "1.0.0"
 dependencies = [
  "bald-args-pe",
  "bald-args-spelling",
+ "bald-env",
 ]
 
 [[package]]
@@ -634,6 +639,7 @@ dependencies = [
  "bald-args-state",
  "bald-call-graph-types",
  "bald-chroot",
+ "bald-env",
  "bald-error",
  "bstr",
 ]
@@ -726,6 +732,9 @@ dependencies = [
 [[package]]
 name = "bald-args-spelling"
 version = "1.0.0"
+dependencies = [
+ "bald-env",
+]
 
 [[package]]
 name = "bald-args-startup"
@@ -1365,6 +1374,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-types",
+ "bald-env",
  "bald-error",
  "bald-input-file-name",
  "bald-output-io",
@@ -1392,6 +1402,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-hash",
  "bald-elf-types",
+ "bald-env",
  "bald-input-name",
  "bald-input-storage",
  "bald-rayon",
@@ -1855,6 +1866,7 @@ dependencies = [
  "bald-elf-replace-elf",
  "bald-elf-types",
  "bald-elf64-view",
+ "bald-env",
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-patch",
@@ -2010,6 +2022,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-env",
  "bald-icf-relocations",
  "bald-rayon",
  "bytemuck",
@@ -2469,6 +2482,7 @@ name = "bald-elf-lto-relink"
 version = "1.0.0"
 dependencies = [
  "bald-args-elf",
+ "bald-env",
  "bald-gcc-lto-discovery",
  "bald-gcc-lto-route",
  "bald-input-cache-notes",
@@ -3490,6 +3504,7 @@ dependencies = [
 name = "bald-elf-replace-spaced"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-input-cache-io",
  "tempfile",
 ]
@@ -3766,6 +3781,9 @@ dependencies = [
 [[package]]
 name = "bald-env"
 version = "1.0.0"
+dependencies = [
+ "windows-sys",
+]
 
 [[package]]
 name = "bald-error"
@@ -4035,6 +4053,7 @@ name = "bald-gcc-lto-route"
 version = "1.0.0"
 dependencies = [
  "bald-binary-read",
+ "bald-env",
  "bald-gcc-lto-policy",
  "bald-pool-topology",
  "libc",
@@ -4472,6 +4491,7 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
  "bald-binary-write",
+ "bald-env",
  "bald-input-name",
  "rustc-hash",
 ]
@@ -5174,6 +5194,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-env",
  "bald-error",
  "bald-input-facts",
  "bald-input-name",
@@ -7922,6 +7943,7 @@ dependencies = [
  "bald-dynamic",
  "bald-dynamic-library",
  "bald-elf-lto-relink",
+ "bald-env",
  "bald-error",
  "bald-execution",
  "bald-gcc-lto-discovery",
@@ -8052,6 +8074,7 @@ dependencies = [
 name = "bald-llvm-locate"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "tempfile",
 ]
 
@@ -8080,6 +8103,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-env",
  "bald-execution",
  "bald-llvm-irsymtab",
  "bald-llvm-locate",
@@ -8169,6 +8193,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-env",
  "bald-llvm-irsymtab",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
@@ -8182,6 +8207,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-env",
  "bald-error",
  "bald-response",
  "libc",
@@ -8259,6 +8285,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
+ "bald-env",
  "bald-lto-build-lib",
  "bald-sha256",
  "libc",
@@ -12786,6 +12813,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-env",
  "bald-error",
  "bald-input-file-name",
  "bald-input-format",
@@ -12823,6 +12851,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-env",
  "bald-error",
  "bald-input-load",
  "bald-input-probe",
@@ -15231,6 +15260,7 @@ dependencies = [
 name = "bald-relink-args"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-input-name",
  "bald-output-stage",
  "bald-running-build-id",
@@ -16544,6 +16574,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-spelling",
+ "bald-env",
  "bald-error",
  "bald-native-argv",
  "bald-response-bytes",
@@ -17252,6 +17283,7 @@ version = "1.0.0"
 name = "bald-subprocess"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-output-stage",
  "libc",
  "windows-sys",
@@ -17608,6 +17640,7 @@ dependencies = [
 name = "bald-toolchain-proof"
 version = "1.0.0"
 dependencies = [
+ "bald-env",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-fingerprint",
@@ -17908,6 +17941,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-gnu-defaults",
  "bald-args-spelling",
+ "bald-env",
  "bald-error",
  "bald-lld-lto-options",
  "bald-native-argv",
@@ -18542,6 +18576,7 @@ dependencies = [
  "anyhow",
  "bald-archive-extract",
  "bald-args-diagnostics",
+ "bald-env",
  "bald-error",
  "bald-input-archive",
  "bald-llvm-lto",

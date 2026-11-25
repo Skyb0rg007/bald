@@ -139,7 +139,7 @@ fn runtime(context: &InputContext<'_>, binary: &Path, data: &[u8], wanted: impl 
     use std::os::unix::ffi::OsStrExt;
     let dynamic = dynamic::read(data)?;
     let cache = context.cache_recorder();
-    note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(&["LD_LIBRARY_PATH"])));
+    note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(&[bald_env::Var::LdLibraryPath])));
     let origin = binary.parent()?.as_os_str().as_bytes();
     let mut runpath = Vec::new();
     for entry in &dynamic.runpath {
@@ -149,7 +149,7 @@ fn runtime(context: &InputContext<'_>, binary: &Path, data: &[u8], wanted: impl 
         }
         runpath.push(PathBuf::from(std::ffi::OsStr::from_bytes(&entry)));
     }
-    let environment: Vec<PathBuf> = std::env::var_os("LD_LIBRARY_PATH")
+    let environment: Vec<PathBuf> = bald_env::get(bald_env::Var::LdLibraryPath)
         .map(|value| std::env::split_paths(&value).filter(|dir| !dir.as_os_str().is_empty()).collect())
         .unwrap_or_default();
     let searched: Vec<&PathBuf> = if dynamic.rpath {
@@ -204,8 +204,8 @@ fn replace(text: &[u8], token: &[u8], value: &[u8]) -> Vec<u8> {
 /// with the compiler unchanged, is not seen.
 fn discovery(context: &InputContext<'_>) -> Option<()> {
     let cache = context.cache_recorder();
-    note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(&["PATH"])));
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(&[bald_env::Var::Path])));
+    let path = bald_env::get(bald_env::Var::Path).unwrap_or_default();
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     for dir in dirs.iter().chain(&bald_llvm_locate::standard_containers()) {
         listing(context, dir)?;

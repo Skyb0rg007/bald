@@ -11,6 +11,7 @@ name = "bald-elf-equiv"
 path = "src/main.rs"
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 anyhow.workspace = true
 bytemuck.workspace = true
 memmap2.workspace = true

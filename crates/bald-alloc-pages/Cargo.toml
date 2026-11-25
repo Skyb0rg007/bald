@@ -9,13 +9,13 @@ edition.workspace = true
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]
+bald-env = { path = "../bald-env" }
 windows-sys = { version = "0.61.2", features = [
     "Win32_System_Memory",
     "Win32_System_SystemServices",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Threading",
-    "Win32_System_Environment",
 ] }
 
 [lints]

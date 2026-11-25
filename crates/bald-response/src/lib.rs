@@ -200,8 +200,9 @@ impl Arguments {
     /// lld-link's `LINK` and `_LINK_` environment variables: options,
     /// split as Windows splits a command line, in `_LINK_ LINK argv` order.
     fn add_link_environment(&mut self, unexpanded: &mut Vec<Span>) -> Result<()> {
-        for variable in ["LINK", "_LINK_"] {
-            let Some(value) = std::env::var_os(variable) else {
+        for var in [bald_env::Var::Link, bald_env::Var::UnderscoreLink] {
+            let variable = var.name();
+            let Some(value) = bald_env::get(var) else {
                 continue;
             };
             let value =

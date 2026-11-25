@@ -61,7 +61,7 @@ impl Reader {
     /// Absent or mismatched LLVM symbol tables require libLTO metadata parsing.
     pub fn read<'a>(&self, bytes: &'a [u8]) -> Result<Option<Metadata<'a>>> {
         let tables = bald_llvm_irsymtab::bitstream::extract(bytes)?;
-        if std::env::var_os("LLVM_OVERRIDE_PRODUCER").is_some() {
+        if bald_env::get(bald_env::Var::LlvmOverrideProducer).is_some() {
             return Ok(None);
         }
         crate::symtab::read(tables.symbols, tables.strings, &self.producer, tables.modules)

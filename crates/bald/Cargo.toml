@@ -17,6 +17,7 @@ default = ["lto"]
 lto = ["bald-lib/lto"]
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 bald-lib = { path = "../bald-lib", default-features = false }
 bald-wasm-frontend = { path = "../bald-wasm-frontend" }
 bald-native-dispatch = { path = "../bald-native-dispatch" }

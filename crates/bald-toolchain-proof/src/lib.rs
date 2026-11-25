@@ -66,8 +66,8 @@ pub fn listing(context: &InputContext<'_>, dir: &Path) -> Option<()> {
 }
 
 /// The values of environment variables, which a relink must find unchanged.
-pub fn environment(context: &InputContext<'_>, names: &[&str]) {
-    note_miss(context.cache_recorder(), Path::new(&bald_input_cache_notes::environment::snapshot(names)));
+pub fn environment(context: &InputContext<'_>, vars: &[bald_env::Var]) {
+    note_miss(context.cache_recorder(), Path::new(&bald_input_cache_notes::environment::snapshot(vars)));
 }
 
 /// Mark the cache null-only. Call last, once every dependency is recorded.

@@ -124,7 +124,7 @@ impl<'a> Lto<'a> {
             });
             let explicit_override = opts.lto_library.is_some()
                 || opts.lto_adapter.helper.is_some()
-                || std::env::var_os("BALD_LTO_ADAPTER").is_some();
+                || bald_env::get(bald_env::Var::LtoAdapter).is_some();
             ensure!(
                 opts.lto_backend.is_none() || !explicit_override,
                 "--lto-backend cannot be combined with --lto-library, --lto-adapter or BALD_LTO_ADAPTER"
@@ -149,7 +149,7 @@ impl<'a> Lto<'a> {
                 path.clone()
             } else {
                 let library = bald_llvm_lto_adapter::discovery::find_default(
-                    &std::env::var_os("PATH").unwrap_or_default(),
+                    &bald_env::get(bald_env::Var::Path).unwrap_or_default(),
                     &["LTO.dll", "libLTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
                     |path| {
                         consult(path);

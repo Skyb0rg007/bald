@@ -93,11 +93,11 @@ fn run(
         // GNU ld searches these for the libraries a shared library needs,
         // so a cached link made under other values is no match.
         // LD_RUN_PATH is also the output's run path when no -rpath is given.
-        for name in ["LD_LIBRARY_PATH", "LD_RUN_PATH"] {
-            let value = std::env::var_os(name).map(|value| value.into_encoded_bytes());
+        for var in [bald_env::Var::LdLibraryPath, bald_env::Var::LdRunPath] {
+            let value = bald_env::get(var).map(|value| value.into_encoded_bytes());
             let hash = &mut parsed.elf.dynamic.aux_hash;
             *hash = hash.rotate_left(17) ^ value.as_deref().map_or(0, bald_args_values::fnv1a);
-            if name == "LD_RUN_PATH" {
+            if var == bald_env::Var::LdRunPath {
                 parsed.elf.dynamic.run_path = value.map(|value| bald_input_file_name::encode(&value).into_owned());
             }
         }
@@ -665,7 +665,10 @@ fn run(
         #[cfg(windows)]
         if parsed.common.stats {
             let (mib, ms, slow) = bald_alloc_pages::large_page_report();
-            eprintln!("bald: large pages: {mib} MiB in {ms:.1} ms{}", if slow { " (then too slow: stopped)" } else { "" });
+            eprintln!(
+                "bald: large pages: {mib} MiB in {ms:.1} ms{}",
+                if slow { " (then too slow: stopped)" } else { "" }
+            );
         }
         match link_result {
             Ok(()) => {

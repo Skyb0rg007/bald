@@ -165,8 +165,8 @@ pub fn standard_containers() -> Vec<PathBuf> {
     let mut containers: Vec<PathBuf> =
         ["/usr/lib", "/usr/lib64", "/opt/homebrew/opt", "/usr/local/opt"].iter().map(PathBuf::from).collect();
     if cfg!(windows) {
-        for variable in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
-            containers.extend(std::env::var_os(variable).map(PathBuf::from));
+        for variable in [bald_env::Var::ProgramW6432, bald_env::Var::ProgramFiles, bald_env::Var::ProgramFilesX86] {
+            containers.extend(bald_env::get(variable).map(PathBuf::from));
         }
     }
     containers
@@ -235,7 +235,7 @@ pub(crate) fn installs_in(major: u32, paths: &OsStr, containers: &[PathBuf]) -> 
 
 /// [`installs_in`] the standard places and the process's `PATH`.
 pub fn installs(major: u32) -> Vec<Install> {
-    installs_in(major, &std::env::var_os("PATH").unwrap_or_default(), &standard_containers())
+    installs_in(major, &bald_env::get(bald_env::Var::Path).unwrap_or_default(), &standard_containers())
 }
 
 /// The first of `files` (relative to an installation's prefix, such as

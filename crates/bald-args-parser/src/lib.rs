@@ -29,7 +29,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     // personality, which a GNU-named run may also select.
     let syntax = matches!(driver, Driver::Elf | Driver::Mingw);
     if driver.llvm() {
-        state.common.reproduce = std::env::var_os("LLD_REPRODUCE").map(PathBuf::from);
+        state.common.reproduce = bald_env::get(bald_env::Var::LldReproduce).map(PathBuf::from);
     }
     state.common.cross_driver_options = driver == Driver::Native;
     state.macho.ld64_syntax = driver == Driver::Macho;

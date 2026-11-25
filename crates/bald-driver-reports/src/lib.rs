@@ -108,7 +108,7 @@ fn write_reproduction(
         let mut directories = args.common.lib_dirs.clone();
         if !args.pe.lld_mingw
             && !args.pe.ignore_env
-            && let Some(lib) = std::env::var_os("LIB")
+            && let Some(lib) = bald_env::get(bald_env::Var::Lib)
         {
             directories.extend(bald_input_file_name::split_paths(&lib, b';'));
         }

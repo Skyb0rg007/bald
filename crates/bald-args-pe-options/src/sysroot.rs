@@ -35,7 +35,7 @@ pub fn add_search_paths(pending: &Pending, state: &mut ParseState<'_>) {
     if let Some(dia) = dia {
         paths.push(dia.join("lib").join(legacy_arch));
     }
-    let lib_env = std::env::var_os("LIB").is_some();
+    let lib_env = bald_env::get(bald_env::Var::Lib).is_some();
     if pe.ignore_env || !lib_env || pending.vc_tools_dir.is_some() || pending.win_sysroot.is_some() {
         paths.push(vc.join("lib").join(vc_arch));
         paths.push(vc.join("atlmfc").join("lib").join(vc_arch));

@@ -127,7 +127,7 @@ fn environment_probes_keep_the_reserved_protocol_through_the_recorder() {
         open_for_output(&storage, &CacheMode::Path(dir.path().join("cache")), &dir.path().join("out"), 1, 1, 0, false)
             .unwrap();
     let handles = CacheHandles::new(Some(&session));
-    let probe = bald_input_cache_notes::environment::snapshot(&["PATH"]);
+    let probe = bald_input_cache_notes::environment::snapshot(&[bald_env::Var::Path]);
     note_miss(handles.recorder(), Path::new(&probe));
     let (_, data) = finish_recording(handles.commit(), Vec::new()).unwrap().into_parts();
     assert_eq!(data.misses, [probe]);

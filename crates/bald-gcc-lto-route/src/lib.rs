@@ -8,7 +8,7 @@ pub(crate) const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str = "glibc.malloc.hugetlb=1:gl
 const CPU_SET_CAPACITY: usize = libc::CPU_SETSIZE as usize;
 #[cfg(unix)]
 const LTO_WRAPPER_NAME: &str = "lto-wrapper";
-const MAKE_ROUTE_ENV: &str = "BALD_INTERNAL_GCC_MAKE_ROUTE";
+const MAKE_ROUTE_ENV: &str = bald_env::Var::InternalGccMakeRoute.name();
 const LTRANS_ROUTE_NAME: &str = "ltrans-route";
 
 /// Limit concurrent memory-heavy LTRANS workers without changing GCC's
@@ -120,7 +120,7 @@ impl GccLtoWrapper {
                 let bald_executable = std::env::current_exe()?;
                 let real_wrapper = std::fs::canonicalize(real_wrapper)?;
                 let proxy = directory.join(LTO_WRAPPER_NAME);
-                let collect_gcc_options = match std::env::var_os("COLLECT_GCC_OPTIONS") {
+                let collect_gcc_options = match bald_env::get(bald_env::Var::CollectGccOptions) {
                     None => Some("'-flto'".to_string()),
                     Some(value) => value.into_string().ok(),
                 };
@@ -307,7 +307,7 @@ fn gcc_ltrans_route(
     if !POLICY.heavy_ltrans(Workload { cpus, claimed_units, claimed_bytes }) {
         return None;
     }
-    if std::env::var_os("MAKE").is_some()
+    if bald_env::get(bald_env::Var::Make).is_some()
         || !Path::new("/usr/bin/make").is_file()
         || !Path::new("/usr/bin/taskset").is_file()
     {
@@ -378,7 +378,7 @@ fn format_cpu_list(cpus: &[usize]) -> String {
 /// creation. The marker exists only in the LTO wrapper's child environment;
 /// the parent linker never installs it.
 pub fn maybe_run_gcc_make_wrapper() -> Result<(), GccWrapperError> {
-    let Some(route) = std::env::var_os(MAKE_ROUTE_ENV) else {
+    let Some(route) = bald_env::get(bald_env::Var::InternalGccMakeRoute) else {
         return Ok(());
     };
     run_gcc_make_wrapper(Path::new(&route))

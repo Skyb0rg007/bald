@@ -66,7 +66,7 @@ pub fn load<'link>(
     if pe_args.lld_link
         && !pe_args.lld_mingw
         && !pe_args.ignore_env
-        && let Some(lib) = std::env::var_os("LIB")
+        && let Some(lib) = bald_env::get(bald_env::Var::Lib)
     {
         search_dirs.extend(bald_input_file_name::split_paths(&lib, b';'));
     }

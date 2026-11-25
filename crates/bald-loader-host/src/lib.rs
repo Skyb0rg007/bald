@@ -136,16 +136,8 @@ fn exec() -> Result<()> {
     // reserve arenas; setting it in main is too late for the first arena.
     // Serial LTO benefits from eager commitment; parallel hosts commit on
     // demand to bound worker arena RSS. Explicit user options take priority.
-    // Preserve both supported environment spellings and the legacy option.
-    if [
-        "MIMALLOC_ARENA_EAGER_COMMIT",
-        "mimalloc_arena_eager_commit",
-        "MIMALLOC_EAGER_REGION_COMMIT",
-        "mimalloc_eager_region_commit",
-    ]
-    .iter()
-    .all(|key| std::env::var_os(key).is_none())
-    {
+    // Preserve any spelling of the option and of its legacy name.
+    if !["ARENA_EAGER_COMMIT", "EAGER_REGION_COMMIT"].into_iter().any(bald_env::mimalloc_set) {
         command.env("MIMALLOC_ARENA_EAGER_COMMIT", if SERIAL_LTO.load(Ordering::Relaxed) { "2" } else { "0" });
     }
     if let Some(program) = arguments.program() {

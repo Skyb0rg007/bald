@@ -30,7 +30,7 @@ extern "C" fn small_startup_pages() {
     // SAFETY: plain prctl calls on this process; no memory is touched.
     unsafe {
         if libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) == 0
-            && std::env::var_os("MIMALLOC_ALLOW_THP").is_none()
+            && !bald_env::mimalloc_set("ALLOW_THP")
             && libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0) == 0
         {
             STARTUP_THP_OFF.store(true, std::sync::atomic::Ordering::Relaxed);

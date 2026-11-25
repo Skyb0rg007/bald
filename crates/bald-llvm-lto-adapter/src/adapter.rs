@@ -128,7 +128,7 @@ impl Options {
             return Ok(path);
         }
         ensure!(
-            self.helper.is_none() && std::env::var_os("BALD_LTO_ADAPTER").is_none(),
+            self.helper.is_none() && bald_env::get(bald_env::Var::LtoAdapter).is_none(),
             "selected LTO helper lacks section metadata support; rebuild it"
         );
         if self.build_missing {
@@ -151,7 +151,7 @@ impl Options {
         mut probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<PathBuf> {
         let version = runtime.version();
-        if let Some(path) = self.helper.clone().or_else(|| std::env::var_os("BALD_LTO_ADAPTER").map(Into::into)) {
+        if let Some(path) = self.helper.clone().or_else(|| bald_env::get(bald_env::Var::LtoAdapter).map(Into::into)) {
             probe(&path)?;
             Compiler::open(&path, runtime)?;
             return Ok(path);
@@ -179,7 +179,7 @@ impl Options {
             dirs.push(dir.to_path_buf());
             dirs.push(dir.join("../lib/bald/wasm-lto"));
         }
-        dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        dirs.extend(std::env::split_paths(&bald_env::get(bald_env::Var::Path).unwrap_or_default()));
         let mut checked = std::collections::HashSet::new();
         // A discovered helper that does not load with this libLTO (built for
         // another LLVM, or for another build of the same release, so that

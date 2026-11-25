@@ -6,12 +6,12 @@ pub fn is_probe(path: &str) -> bool {
     path.starts_with(PREFIX)
 }
 
-pub fn snapshot(names: &[&str]) -> String {
+pub fn snapshot(vars: &[bald_env::Var]) -> String {
     let mut record = PREFIX.to_owned();
-    for name in names {
-        record.push_str(name);
+    for &var in vars {
+        record.push_str(var.name());
         record.push('\0');
-        match std::env::var_os(name) {
+        match bald_env::get(var) {
             None => record.push('-'),
             Some(value) => {
                 for byte in value.as_encoded_bytes() {
@@ -39,7 +39,11 @@ pub fn matches_probe(record: &str) -> Option<bool> {
         let Some(expected) = fields.next() else {
             return Some(false);
         };
-        let matches = match std::env::var_os(name) {
+        // A variable this build does not read cannot be proven unchanged.
+        let Some(var) = bald_env::Var::from_name(name) else {
+            return Some(false);
+        };
+        let matches = match bald_env::get(var) {
             None => expected == "-",
             Some(value) => {
                 let bytes = value.as_encoded_bytes();

@@ -85,7 +85,7 @@ impl Runtime {
 }
 fn input_names<'a>(bytes: &'a [u8], producer: &[u8]) -> Result<Option<Vec<&'a [u8]>>> {
     let tables = bald_llvm_irsymtab::bitstream::extract(bytes)?;
-    if std::env::var_os("LLVM_OVERRIDE_PRODUCER").is_some() {
+    if bald_env::get(bald_env::Var::LlvmOverrideProducer).is_some() {
         return Ok(None);
     }
     crate::symtab::names(tables.symbols, tables.strings, producer, tables.modules)

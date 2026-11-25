@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-ctf-relabel = { path = "../bald-ctf-relabel" }
 memmap2.workspace = true

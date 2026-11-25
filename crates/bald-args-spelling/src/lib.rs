@@ -576,8 +576,8 @@ pub fn requested_personality(program: Option<&std::ffi::OsStr>, argv: &[&str]) -
     if program.is_some_and(names_ld_bfd) {
         return Ok(Some(false));
     }
-    match std::env::var("BALD_PERSONALITY") {
-        Ok(text) if !text.is_empty() => value(&text, "BALD_PERSONALITY").map(Some),
+    match bald_env::get_string(bald_env::Var::Personality) {
+        Some(text) if !text.is_empty() => value(&text, bald_env::Var::Personality.name()).map(Some),
         _ => Ok(None),
     }
 }

@@ -146,7 +146,7 @@ fn source_replacements_or_restored_mtime_edits_are_never_certified() {
 }
 #[test]
 fn environment_records_remain_part_of_the_proof_even_with_a_valid_checksum() {
-    let mut probe = bald_input_cache_notes::environment::snapshot(&["PATH"]).into_bytes();
+    let mut probe = bald_input_cache_notes::environment::snapshot(&[bald_env::Var::Path]).into_bytes();
     let i = probe.len() - 2;
     probe[i] = if probe[i] == b'f' { b'0' } else { b'f' };
     let f = fixture(|_| {}, Some(String::from_utf8(probe).unwrap()));

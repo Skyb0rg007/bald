@@ -291,7 +291,8 @@ pub fn finish_plugin(
             }
         }
         if final_executable
-            && let Some(tunables) = route_gcc_lto_tunables(std::env::var_os("GLIBC_TUNABLES").as_deref(), claimed_bytes)
+            && let Some(tunables) =
+                route_gcc_lto_tunables(bald_env::get(bald_env::Var::GlibcTunables).as_deref(), claimed_bytes)
         {
             wrapper
                 .set_glibc_tunables(tunables)

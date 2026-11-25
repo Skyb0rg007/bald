@@ -11,6 +11,7 @@ default = []
 lto = []
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 anyhow.workspace = true
 tempfile.workspace = true
 bald-sha256 = { path = "../bald-sha256" }

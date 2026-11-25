@@ -101,17 +101,13 @@ pub fn large_page_minimum() -> usize {
             TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
         },
         System::{
-            Environment::GetEnvironmentVariableW,
             Memory::GetLargePageMinimum,
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
     };
     static MINIMUM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *MINIMUM.get_or_init(|| unsafe {
-        let mut setting = [0u16; 2];
-        if GetEnvironmentVariableW(windows_sys::core::w!("BALD_LARGE_PAGES"), setting.as_mut_ptr(), 2) == 1
-            && setting[0] == b'0' as u16
-        {
+        if bald_env::large_pages_disabled() {
             return 0;
         }
         let size = GetLargePageMinimum();

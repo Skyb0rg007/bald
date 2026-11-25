@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-env = { path = "../bald-env" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-note = { path = "../bald-input-note" }
@@ -30,6 +31,5 @@ rayon.workspace = true
 workspace = true
 
 [dev-dependencies]
-bald-env = { path = "../bald-env" }
 tempfile.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }

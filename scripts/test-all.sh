@@ -63,6 +63,11 @@ uv run --managed-python --script scripts/test-check-path-attributes.py || exit 1
 uv run --managed-python --script scripts/check-path-attributes.py || exit 1
 echo
 
+echo "== Environment-access guard =="
+uv run --managed-python --script scripts/test-check-env-reads.py || exit 1
+uv run --managed-python --script scripts/check-env-reads.py || exit 1
+echo
+
 echo "== Git file-size guard =="
 uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo

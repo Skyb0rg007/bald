@@ -108,12 +108,12 @@ fn search<'link>(
     let rpath = paths::option_lists(&args.common.rpath, &sysroot)?;
     let mut environment = Vec::new();
     if paths::native(arch) {
-        let mut variables = vec!["LD_LIBRARY_PATH"];
+        let mut variables = vec![bald_env::Var::LdLibraryPath];
         if rpath_link.is_empty() && rpath.is_empty() {
-            variables.insert(0, "LD_RUN_PATH");
+            variables.insert(0, bald_env::Var::LdRunPath);
         }
         for variable in variables {
-            if let Some(value) = std::env::var_os(variable)
+            if let Some(value) = bald_env::get(variable)
                 && !value.is_empty()
             {
                 environment.extend(bald_input_file_name::split_paths(&value, b':'));

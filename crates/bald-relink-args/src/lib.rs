@@ -101,11 +101,11 @@ pub fn native_relink_hashes(hashes: ArgumentHashes, coff: bool, lib_env: bool, t
     let format = if coff { "PE-relink" } else { "MachO-relink" };
     for value in [
         Some(std::ffi::OsString::from(format)),
-        std::env::var_os("PATH"),
-        std::env::var_os("BALD_LTO_ADAPTER"),
-        (!coff).then(|| std::env::var_os("ZERO_AR_DATE")).flatten(),
+        bald_env::get(bald_env::Var::Path),
+        bald_env::get(bald_env::Var::LtoAdapter),
+        (!coff).then(|| bald_env::get(bald_env::Var::ZeroArDate)).flatten(),
         std::env::current_exe().ok().map(|p| p.into_os_string()),
-        (coff && lib_env).then(|| std::env::var_os("LIB")).flatten(),
+        (coff && lib_env).then(|| bald_env::get(bald_env::Var::Lib)).flatten(),
     ] {
         for &b in value.as_ref().map_or(&[][..], |value| value.as_encoded_bytes()) {
             keys.iter_mut().for_each(|key| hash_byte(key, b));

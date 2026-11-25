@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCH
 
 /// `<pipe handle>:<first process ID>:<caller's handles, comma-separated>`,
 /// set for the worker only.
-const WORKER: &str = "BALD_EARLY_EXIT_WORKER";
+const WORKER: &str = bald_env::Var::EarlyExitWorker.name();
 
 /// Set once the first process has been released: its exit no longer stops
 /// the worker.
@@ -33,10 +33,10 @@ static RELEASED: AtomicBool = AtomicBool::new(false);
 /// reports the link complete. In the worker: the handle to report on.
 /// `None` links in this process (spawning failed, or an older parent).
 pub fn early_exit(output: &Path, worth: bool) -> Option<i32> {
-    if let Some(value) = std::env::var_os(WORKER) {
+    if let Some(value) = bald_env::get(bald_env::Var::EarlyExitWorker) {
         // SAFETY: the CLI calls this before it starts any thread, so no
         // other thread reads the environment; nested tools must not see it.
-        unsafe { std::env::remove_var(WORKER) };
+        unsafe { bald_env::remove(bald_env::Var::EarlyExitWorker) };
         return worker(value.to_str()?, output);
     }
     if worth { first(output) } else { None }

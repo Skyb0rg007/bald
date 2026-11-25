@@ -65,12 +65,12 @@ fn materialize(directory: &Path) -> Result<PathBuf> {
 /// this user.
 pub fn private_directory() -> Result<PathBuf> {
     #[cfg(unix)]
-    let root = std::env::var_os("XDG_CACHE_HOME")
+    let root = bald_env::get(bald_env::Var::XdgCacheHome)
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache")))
+        .or_else(|| bald_env::get(bald_env::Var::Home).map(|p| PathBuf::from(p).join(".cache")))
         .context("set XDG_CACHE_HOME or HOME to store the embedded LTO helper")?;
     #[cfg(windows)]
-    let root = std::env::var_os("LOCALAPPDATA")
+    let root = bald_env::get(bald_env::Var::LocalAppData)
         .map(PathBuf::from)
         .context("set LOCALAPPDATA to store the embedded LTO helper")?;
     std::fs::create_dir_all(&root).with_context(|| format!("creating LTO helper cache root {}", root.display()))?;

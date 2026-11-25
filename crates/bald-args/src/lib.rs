@@ -132,11 +132,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 && state.optimization.emulation_error.is_none()
             {
                 let name = (!lld)
-                    .then(|| std::env::var("LDEMULATION").ok())
+                    .then(|| bald_env::get_string(bald_env::Var::LdEmulation))
                     .flatten()
                     .or_else(|| bald_args_gnu_defaults::program_emulation(program));
                 if let Some(name) = name {
-                    state.optimization.emulation_default = std::env::var_os("LDEMULATION").is_none();
+                    state.optimization.emulation_default = bald_env::get(bald_env::Var::LdEmulation).is_none();
                     let name = if lld { name } else { name.strip_prefix("gld").map_or(name.clone(), str::to_owned) };
                     state.optimization.emulation = bald_args_values::check_emulation(&name)?
                         .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
@@ -198,7 +198,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
 /// anything else (`get_emulation`), so an unknown one fails even a
 /// `--version` probe. `ldemul_choose_mode` drops a leading "gld".
 fn gnu_emulation_prescan(argv: &[&str]) -> Result<()> {
-    let mut chosen = std::env::var("LDEMULATION").ok();
+    let mut chosen = bald_env::get_string(bald_env::Var::LdEmulation);
     let mut args = argv.iter();
     // Only the separate spelling: bald's own grammar takes ld64 and PE
     // options that also begin with -m (-map, -major-os-version=...).

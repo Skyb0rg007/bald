@@ -7,6 +7,7 @@
 //! placed earlier in them.
 #[cfg(unix)]
 use crate::{listing, note_miss, runtime, tool};
+use bald_env::Var;
 use bald_input_load::InputContext;
 use std::path::{Path, PathBuf};
 
@@ -31,22 +32,22 @@ pub fn classify(options: &[String]) -> Option<Option<&str>> {
 /// Environment variables the driver, `lto-wrapper` and `lto1` read that
 /// can change the code; `MAKEFLAGS`, which names a new jobserver each time,
 /// only changes how many partitions compile at once.
-const ENVIRONMENT: &[&str] = &[
-    "PATH",
-    "COLLECT_GCC",
-    "COLLECT_GCC_OPTIONS",
-    "COLLECT_LTO_WRAPPER",
-    "COMPILER_PATH",
-    "GCC_EXEC_PREFIX",
-    "LIBRARY_PATH",
-    "GCC_COMPARE_DEBUG",
+const ENVIRONMENT: &[Var] = &[
+    Var::Path,
+    Var::CollectGcc,
+    Var::CollectGccOptions,
+    Var::CollectLtoWrapper,
+    Var::CompilerPath,
+    Var::GccExecPrefix,
+    Var::LibraryPath,
+    Var::GccCompareDebug,
 ];
 
 #[cfg(unix)]
 pub fn record(context: &InputContext<'_>, plugin: &Path, wrapper: Option<&str>) -> Option<()> {
     let cache = context.cache_recorder();
     note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(ENVIRONMENT)));
-    let options = match std::env::var_os("COLLECT_GCC_OPTIONS") {
+    let options = match bald_env::get(bald_env::Var::CollectGccOptions) {
         Some(value) => split(value.to_str()?)?,
         None => Vec::new(),
     };
@@ -70,14 +71,14 @@ pub fn record(context: &InputContext<'_>, plugin: &Path, wrapper: Option<&str>) 
             .or_else(bald_gcc_lto_discovery::default_lto_wrapper)?,
     };
     tool(context, &wrapper).then_some(())?;
-    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect())?;
+    let path: Vec<PathBuf> = bald_env::get(bald_env::Var::Path).map(|path| std::env::split_paths(&path).collect())?;
     let compiler_path: Vec<PathBuf> =
-        std::env::var_os("COMPILER_PATH").map_or_else(Vec::new, |path| std::env::split_paths(&path).collect());
+        bald_env::get(bald_env::Var::CompilerPath).map_or_else(Vec::new, |path| std::env::split_paths(&path).collect());
     for dir in prefixes.iter().chain(&compiler_path).chain(&path) {
         listing(context, dir)?;
     }
     // The driver lto-wrapper runs, `gcc` as bald's wrapper proxy defaults it.
-    let driver = std::env::var_os("COLLECT_GCC").map_or_else(|| PathBuf::from("gcc"), PathBuf::from);
+    let driver = bald_env::get(bald_env::Var::CollectGcc).map_or_else(|| PathBuf::from("gcc"), PathBuf::from);
     let driver = resolve(&driver, &path)?;
     tool(context, &driver).then_some(())?;
     // The default plugin and lto-wrapper come from the `gcc` or `cc` on PATH.
@@ -153,8 +154,8 @@ fn wrapper_major(wrapper: &Path) -> Option<u32> {
 
 /// The version of the driver `lto-wrapper` runs, as bald's proxy names it.
 fn driver_major() -> Option<u32> {
-    let driver = std::env::var_os("COLLECT_GCC").map_or_else(|| PathBuf::from("gcc"), PathBuf::from);
-    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect())?;
+    let driver = bald_env::get(bald_env::Var::CollectGcc).map_or_else(|| PathBuf::from("gcc"), PathBuf::from);
+    let path: Vec<PathBuf> = bald_env::get(bald_env::Var::Path).map(|path| std::env::split_paths(&path).collect())?;
     let output = std::process::Command::new(resolve(&driver, &path)?)
         .arg("-dumpversion")
         .stderr(std::process::Stdio::null())
