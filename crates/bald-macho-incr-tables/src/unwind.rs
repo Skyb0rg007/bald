@@ -72,10 +72,14 @@ pub fn rewrite(
         return Ok(());
     };
     let section = &mini.out_secs[out];
-    // Unchanged pages of the section stay out of the overlay.
-    let bytes =
-        overlay.peek(u64::from(section.offset), section.size as usize).ok_or("__unwind_info lies outside the file")?;
-    let (mut entries, personalities, end_off) = decode(&bytes).ok_or("__unwind_info is not one bald wrote")?;
+    // Unchanged pages of the section stay out of the overlay: read from the
+    // old file's map where the patch has not changed them.
+    let (at, len) = (u64::from(section.offset), section.size as usize);
+    let decoded = match overlay.map().filter(|_| overlay.untouched(at, len)) {
+        Some(map) => map.get(at as usize..at as usize + len).and_then(decode),
+        None => decode(&overlay.peek(at, len).ok_or("__unwind_info lies outside the file")?),
+    };
+    let (mut entries, personalities, end_off) = decoded.ok_or("__unwind_info is not one bald wrote")?;
     let base = image.base();
     // Drop the changed objects' old functions.
     let freed = bald_macho_incr_image::ranges::Ranges::new(&mini.old_ranges);

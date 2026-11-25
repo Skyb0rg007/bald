@@ -255,6 +255,13 @@ impl<'f, 'i> Overlay<'f, 'i> {
         self.mapped.clone()
     }
 
+    /// Whether the patch has loaded no page of the `len` bytes at `at`,
+    /// which the old file's map then holds as the patch leaves them.
+    pub fn untouched(&self, at: u64, len: usize) -> bool {
+        let end = (at + len as u64).div_ceil(PAGE);
+        at + len as u64 <= self.file_len && self.pages.range(at / PAGE..end).next().is_none()
+    }
+
     /// `len` bytes at `at`, as `read` returns them, without loading pages:
     /// a scan of many places a patch mostly leaves alone keeps the overlay
     /// (and what signing and publication visit) to the pages it writes.
@@ -313,6 +320,19 @@ impl<'f, 'i> Overlay<'f, 'i> {
 mod tests {
     use super::{Overlay, PAGE};
     use std::io::Write as _;
+
+    #[test]
+    fn untouched_ranges_are_those_with_no_loaded_page_within_the_file() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&vec![7; 4 * PAGE as usize]).unwrap();
+        let mut overlay = Overlay::with_map(&file, 4 * PAGE, None, false);
+        overlay.write(PAGE + 5, b"x").unwrap();
+        assert!(overlay.untouched(0, PAGE as usize));
+        assert!(!overlay.untouched(PAGE - 1, 2));
+        assert!(!overlay.untouched(PAGE + 100, 10));
+        assert!(overlay.untouched(2 * PAGE, 2 * PAGE as usize));
+        assert!(!overlay.untouched(3 * PAGE, PAGE as usize + 1), "past the file's end");
+    }
 
     /// A peek sees the patch's writes and the file's bytes, through a map
     /// or not, yet loads no page: only written pages are signed and published.
