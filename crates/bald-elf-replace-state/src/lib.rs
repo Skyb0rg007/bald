@@ -357,14 +357,18 @@ impl State {
         // there; no writer changes the bytes of the one that is open.
         let bytes = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the re-placement state is unreadable")?;
         if bytes.len() < 32 || !bytes.starts_with(MAGIC) {
+            // The full link this refuses for writes the records the next
+            // patch reads; left, a state of another format (one an older
+            // bald wrote) refused every patch after it, full link after
+            // full link.
+            drop(bytes);
+            let _ = std::fs::remove_file(path);
             return Err("the re-placement state header is unreadable".into());
         }
         if !Self::identifies(&bytes, generation, output_size) {
             return Ok(None);
         }
-        Self::decode(&bytes)
-            .map(Some)
-            .ok_or_else(|| "the matching re-placement state is malformed".into())
+        Self::decode(&bytes).map(Some).ok_or_else(|| "the matching re-placement state is malformed".into())
     }
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(MAGIC.to_vec());
