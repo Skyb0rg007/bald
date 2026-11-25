@@ -1,4 +1,3 @@
-//! Reusable bounded type/name arenas and Microsoft declarator rendering.
 use std::fmt::Write;
 use std::ops::Range;
 

@@ -1,5 +1,3 @@
-//! Per-link Mach-O symbol-name interning.
-
 use hashbrown::HashTable;
 use std::borrow::Cow;
 use std::ops::Index;

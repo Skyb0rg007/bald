@@ -1,5 +1,3 @@
-//! Per-section state for resolving references into SHF_MERGE fragments.
-
 use anyhow::Result;
 
 use bald_input_types::{ObjectFile, SectionId, SymbolValue};

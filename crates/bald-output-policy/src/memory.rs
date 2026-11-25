@@ -1,5 +1,3 @@
-//! ELF output-reservation and prepopulation routing.
-
 #[derive(Clone, Copy)]
 pub struct MemoryPolicy {
     compact_general_max_inputs: usize,
@@ -227,13 +225,10 @@ impl MemoryPolicy {
     }
 
     /// Bytes of a fresh reservation prepared before liveness is known.
-    /// Reservations of up to 256 MiB (the giant route's floor and the compact
-    /// routes) overshoot their images most: w10 reserves 256 MiB for 47 MB,
-    /// and preparing it all made the link 1.8x slower and 170 MiB larger
-    /// (pages past the final size are truncated serially). They prepare a
-    /// quarter until GC prices the live input. Larger reservations sit near
-    /// their images (Chrome release 512 MiB for 535) and holding them cost
-    /// Chrome 8%, so they prepare everything at once, as before.
+    /// Reservations of up to 256 MiB overshoot their images most, and pages
+    /// past the final size are truncated serially, so they prepare a quarter
+    /// until GC prices the live input. Larger reservations sit near their
+    /// images, and holding them back costs more than it saves.
     #[inline]
     pub fn prepopulate_hold(self, len: usize) -> usize {
         if len <= 256 << 20 { len / 4 } else { len }
@@ -293,12 +288,9 @@ impl MemoryPolicy {
 
     /// Where a GC link's larger, sub-giant reservation pauses until GC prices
     /// the live input, and how fast preparation must get there (bytes per
-    /// second) to pause. TensorFlow release reserves 1.5 GiB for 738 MiB.
-    /// Linux 6.17 on the i9 host prepares at about 6.5 GB/s, filled it all
-    /// in 190 ms, and truncating the excess cost the link 10%. Linux 6.8 on
-    /// the EPYC devbox prepares at about 2.2 GB/s, where a pause cost Chrome
-    /// release (512 MiB for 535) 2.5%. Firefox release's 320 MiB (for 226)
-    /// gains nothing from the pause.
+    /// second) to pause: a fast host fills an oversized reservation before
+    /// GC finishes, and truncating the excess costs more than a pause; on a
+    /// slow host the pause itself costs.
     #[inline]
     pub fn fast_prepopulate_hold(self, len: usize, gc_sections: bool) -> Option<(usize, usize)> {
         (gc_sections && (512 << 20..2 << 30).contains(&len)).then_some((len / 20 * 9, 4_000_000_000))
@@ -335,12 +327,11 @@ impl MemoryPolicy {
     }
 
     /// Helpers and bytes for the arena's populated stock (see
-    /// `bald_arena_stock`). Chrome release opens 45k inputs, and its 16
-    /// workers spend input opening queued on mmap_lock with SMT siblings
-    /// idle: four helpers stocking 768 MiB (about half its arena) there
-    /// gained 32 ms. Thin archives hide input bytes at this point, so the
-    /// stock scales with the command's inputs. ClickHouse (1.1k inputs)
-    /// opens with its workers busy, and the same stock cost it 3%.
+    /// `bald_arena_stock`). Links with tens of thousands of inputs spend
+    /// input opening queued on mmap_lock with SMT siblings idle, which
+    /// helpers can use; links with few inputs keep their workers busy and
+    /// lose from it. Thin archives hide input bytes at this point, so the
+    /// stock scales with the command's inputs.
     pub fn smt_arena_stock(
         self,
         inputs: usize,

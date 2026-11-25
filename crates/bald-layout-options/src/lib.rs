@@ -1,5 +1,3 @@
-//! Output-shaping options consumed by layout.
-
 use bald_elf_types::Arch;
 
 /// Non-command-line layout controls snapshotted at process entry.

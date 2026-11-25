@@ -1,28 +1,12 @@
 use bald_binary_read::endian::Endian;
 use bald_output_gdb_units::{DebugSections, Unit};
 
-/// Severity: wrong-output (`.gdb_index` address table maps unrelated low
-/// addresses to a compilation unit).
-///
-/// Rule: LLD builds the `.gdb_index` address area from the live input
+/// LLD builds the `.gdb_index` address area from the live input
 /// sections a unit's ranges name, so a range in a section that
 /// `--gc-sections`/COMDAT discarded contributes nothing. In the image such a
 /// range shows up through its base address, which the linker tombstoned (0 in
-/// `.debug_addr`/`.debug_rnglists` for both LLD and GNU personalities). bald's
-/// reader drops a direct range starting at 0 (`coalesce`), but a
-/// `DW_RLE_offset_pair` after a `DW_RLE_base_addressx`/`DW_RLE_base_address`
-/// whose base is that 0 tombstone becomes `[0 + start, 0 + end)` and is kept.
-///
-/// Repro: `printf '__attribute__((section(".text.grp"))) int f1(int x){return
-/// x*3+1;}\n__attribute__((section(".text.grp"),nodebug)) int g(int x){return
-/// x*5+2;}\n__attribute__((section(".text.grp"))) int f2(int x){return x*7+3;}\nint
-/// main(void){return 0;}\n' > g1.c; clang -g -gdwarf-5 -O1 -c g1.c; ld.lld
-/// g1.o -e main --gc-sections --gdb-index` → bald's address table has an extra
-/// `0x20 - 0x2d` entry for CU 0 (LLD 23: only `main`'s range). The same
-/// happens with plain clang `-gdwarf-5` objects whose `.text` is collected.
-///
-/// Offender: `crates/bald-output-gdb-units/src/lib.rs` `read_rnglists`
-/// (`DW_RLE_OFFSET_PAIR` only rejects a -1/-2 base, never a 0 tombstone).
+/// `.debug_addr`/`.debug_rnglists` for both LLD and GNU personalities),
+/// including a `DW_RLE_offset_pair` after a zero-tombstoned base.
 #[test]
 fn offset_pairs_from_a_zero_tombstoned_base_are_not_indexed() {
     let endian = Endian::Little;

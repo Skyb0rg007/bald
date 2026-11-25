@@ -1,5 +1,3 @@
-//! Synthetic ELF section contents: debug blobs, IPLT, veneers, and notes.
-
 use bald_aarch64_errata_types::PatchKind;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_binary_write::write_u32_le as write32;
@@ -251,7 +249,7 @@ pub fn write(
 }
 
 fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[DebugBlob]) {
-    // --- Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
+    // Compressed .debug_* sections: their SHF_COMPRESSED blob (Chdr +
     // zlib stream) was assembled before the write; drop it in verbatim. The
     // section carries no copy jobs, so this is the only writer of its bytes.
     for blob in debug_blobs {
@@ -262,7 +260,7 @@ fn write_debug_blobs(out: &mut [u8], outsecs: &[OutputSection], debug_blobs: &[D
 
 #[expect(clippy::wildcard_enum_match_arm)]
 fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeError> {
-    // --- IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
+    // IFUNC machinery: .iplt stubs (jmp through .igot) and .igot initial
     // contents. The IRELATIVE records go in .rela.iplt for a static link
     // (crt processes them) or .rela.dyn for a dynamic/PIE link (ld.so does);
     // the latter is emitted in write_dynamic.
@@ -468,7 +466,7 @@ fn write_iplt(out: &mut [u8], layout: IpltLayout<'_>) -> Result<(), Elf32RangeEr
 }
 
 fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()> {
-    // --- aarch64 range-extension veneers: adrp x16, target; add x16, x16,
+    // AArch64 range-extension veneers: adrp x16, target; add x16, x16,
     // #:lo12:target; br x16. Reached from an out-of-range CALL26/JUMP26 that
     // the applier redirected here; the stub bridges the remaining distance
     // (up to ±4 GB). The file offset of each veneer address is found through
@@ -583,7 +581,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         write32(out, o + 8, 0xd61f_0200); // br x16
         write32(out, o + 12, bald_aarch64_encoding::NOP); // nop (pad to 16)
     }
-    // --- Cortex-A53 erratum stubs: each site's relocated instruction moves
+    // Cortex-A53 erratum stubs: each site's relocated instruction moves
     // to its stub, followed by a branch back, and the site branches there.
     for &patch in layout.patches {
         if let (Some(site), Some(stub)) =
@@ -640,7 +638,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
     let write32 = |out: &mut [u8], at: usize, value: u32| {
         write32(out, at, if big { value.swap_bytes() } else { value });
     };
-    // --- Merged .note.gnu.property contents.
+    // Merged .note.gnu.property contents.
     if let Some(properties) = layout.gnu_property
         && !layout.outsecs[properties.section].is_nobits()
     {
@@ -666,7 +664,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         out[offset..offset + attributes.value.len()].copy_from_slice(attributes.value);
     }
 
-    // --- Package metadata note: "FDO" plus the distribution's JSON,
+    // Package metadata note: "FDO" plus the distribution's JSON,
     // NUL-terminated, which is the whole of what the note is.
     if let Some(package) = layout.package
         && !layout.outsecs[package.section].is_nobits()
@@ -682,7 +680,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         out[o + 16..o + 16 + json.len()].copy_from_slice(json);
     }
 
-    // --- Android memory-tagging note: "Android\0" and four bytes
+    // Android memory-tagging note: "Android\0" and four bytes
     // saying which mode the loader should run this program in.
     if let Some(memtag) = layout.memtag
         && !layout.outsecs[memtag.section].is_nobits()
@@ -695,7 +693,7 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         write32(out, o + 20, memtag.value);
     }
 
-    // --- Build-ID note header (descriptor filled after the file is complete).
+    // Build-ID note header (descriptor filled after the file is complete).
     if let Some(build_id) = layout.build_id
         && !layout.outsecs[build_id.section].is_nobits()
     {

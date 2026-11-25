@@ -1,4 +1,3 @@
-//! Initial empty output-section records.
 #![forbid(unsafe_code)]
 pub mod classes;
 

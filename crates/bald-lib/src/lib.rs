@@ -1,4 +1,3 @@
-//! Synchronous embedded linker with native and WebAssembly dispatch.
 use bald_link_api::LinkOptions;
 
 pub fn link(argv: &[&str], options: &LinkOptions) -> bald_error::Result<()> {

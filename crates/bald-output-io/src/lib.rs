@@ -1,5 +1,3 @@
-//! Output-file allocation, prepopulation, and byte-copy support.
-
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
 use bald_output_stage::staging::Staging;
@@ -312,7 +310,6 @@ impl From<CommitFailure> for anyhow::Error {
     }
 }
 
-/// The outputs of a committed `OutputTransaction`.
 pub struct CommittedOutputs {
     displaced: Vec<DisplacedOutput>,
     /// Keeps working-name claims until the committed outputs are released.
@@ -367,11 +364,9 @@ pub enum OutputMode {
 /// Write a fully assembled output through the same ownership protocol as the
 /// mmap writer.
 ///
-/// Modern Windows copies large local outputs through a mapping in parallel. Other hosts retain one
-/// serial `write_all`. Mach-O measurements on a 60 MB image found parallel `pwrite` 12.9% slower
-/// and parallel buffer assembly 8.9% slower. A writable output mmap was byte-correct but macOS
-/// refused to execute the signed vnode. Keep the single-allocation, single- write path on those
-/// hosts.
+/// Modern Windows copies large local outputs through a mapping in parallel. Other hosts keep one
+/// serial `write_all`: on macOS parallel `pwrite` was slower, and a writable output mmap was
+/// byte-correct but macOS refused to execute the signed vnode.
 pub fn write_file(path: &Path, bytes: &[u8], transaction: &OutputTransaction, mode: OutputMode) -> Result<()> {
     write_file_mode(path, bytes, transaction, mode, true)
 }

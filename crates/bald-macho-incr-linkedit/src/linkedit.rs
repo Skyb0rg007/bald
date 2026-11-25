@@ -1,6 +1,3 @@
-//! Rebuild incremental LINKEDIT in dyld's standard table order. The overlay
-//! writes and hashes only changed pages.
-
 use bald_macho_ids::{ObjectId, OutputSectionId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
@@ -703,14 +700,8 @@ pub fn write_string(overlay: &mut Overlay<'_, '_>, at: u64, bytes: &[u8]) -> Res
 mod tests {
     use super::decode_uleb;
 
-    /// Severity: crash (debug) / wrong-output (release).
-    /// Reference: a ULEB128 holds at most 64 payload bits; LLVM's
-    /// `decodeULEB128` and bald's shared `bald_binary_read::leb128` reject
-    /// longer or wider encodings. `decode_uleb` (crates/bald-macho-incr-linkedit/
-    /// src/linkedit.rs), which reads the previous output's LC_FUNCTION_STARTS,
-    /// keeps shifting: an eleventh byte shifts by 70 ("attempt to shift left
-    /// with overflow" in debug builds, a silently wrapped value in release),
-    /// and tenth-byte payload bits past bit 63 are dropped.
+    /// A ULEB128 holds at most 64 payload bits; LLVM's `decodeULEB128`
+    /// rejects longer or wider encodings.
     #[test]
     fn function_start_uleb_rejects_encodings_wider_than_u64() {
         let mut long = [0x80u8; 11];

@@ -1,4 +1,3 @@
-//! Notes and attributes in partial links, including script-selected payloads.
 use bald_error::implementation::integer_context as integer;
 pub mod registers;
 pub mod script;

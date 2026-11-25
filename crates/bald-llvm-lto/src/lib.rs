@@ -30,9 +30,8 @@ use std::path::Path;
 /// LLVM bitcode, either bare or inside a Darwin wrapper.
 ///
 /// `-flto` produces objects that are ONLY bitcode: nothing identifies them as
-/// Mach-O, so a linker that dispatches on the first input's magic sends the
-/// whole link to the wrong backend. bald did, and the symptom was "cannot find
-/// -lSystem" — the ELF backend looking for a library that is not an ELF one.
+/// Mach-O, so dispatching on the first input's magic alone picks the wrong
+/// backend.
 pub fn is_bitcode(d: &[u8]) -> bool {
     d.starts_with(b"BC\xc0\xde") || d.starts_with(&0x0B17C0DEu32.to_le_bytes())
 }

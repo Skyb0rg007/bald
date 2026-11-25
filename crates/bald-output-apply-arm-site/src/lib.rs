@@ -1,5 +1,3 @@
-//! ARM relocation fields that need GOT, TLS or branch analysis, split from
-//! `bald-output-apply` with its shared per-site input.
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_got_types::{GotEntry, GotTarget};

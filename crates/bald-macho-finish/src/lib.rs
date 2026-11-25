@@ -1,5 +1,3 @@
-//! Final Mach-O image orchestration.
-
 use anyhow::Result;
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, OutputMode, SegOut};
 use bald_macho_dylib::MachoDylib;

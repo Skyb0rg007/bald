@@ -1,4 +1,3 @@
-//! Emission metadata for evaluated script symbols in partial links.
 use crate::{SymbolOptions, SymbolSection, section_offset};
 use anyhow::{Context, Result};
 use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STT_NOTYPE};

@@ -1,7 +1,3 @@
-//! Round-34 SCRIPTLAYOUT audit: ld.lld-mode segment grouping of kept empty
-//! output sections under a SECTIONS script (no PHDRS), checked against
-//! ld.lld 23.
-
 use bald_address_domains::{FileOffset, Lma};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{LldSegments, Paging, Segment, SegmentRules};
@@ -60,17 +56,9 @@ fn lld_layout(outputs: &mut [OutputSection], paging: Paging) -> Vec<Segment> {
     .segments
 }
 
-/// Severity: wrong-output (low).
-/// Rule (ld.lld 23, `createPhdrs`/`computeFlags`): under `-N` (omagic) every
-/// output section's segment flags are RWX, so no section — empty or not —
-/// starts a new PT_LOAD for a permission change; the script image is one LOAD.
-/// Repro: `ld.lld -N -T t.ld a.o` with `SECTIONS { . = 0x1000; .text : {
-/// *(.text) } .a : { *(.a) } .bss : { *(.bss) } .b : { *(.b) } .c : {
-/// *(.c) } }` where `as` also emits an empty `.data` orphan (placed after
-/// `.b`): LLD has one RWE LOAD; bald split off `.c` into a second LOAD
-/// because the empty `.data`'s RW permissions "broke" the segment.
-/// Offender: crates/bald-layout-script-segments/src/lib.rs `layout_retained`
-/// (zero-size branch ignored `Paging::OMagic`). Fixed.
+/// Under `-N` ld.lld 23 (`createPhdrs`/`computeFlags`) makes every output
+/// section's segment flags RWX, so no section, empty or not, starts a new
+/// PT_LOAD for a permission change.
 #[test]
 fn lld_omagic_empty_sections_do_not_split_the_load() {
     let mut outputs = vec![
@@ -86,24 +74,11 @@ fn lld_omagic_empty_sections_do_not_split_the_load() {
     assert_eq!(summary, [(0x1000, 0x21)], "{summary:#x?}");
 }
 
-/// Severity: wrong-output (low).
-/// Rule (ld.lld 23, `createPhdrs`): every output section that survives
-/// `removeUnusedSections`/`adjustOutputSections` — including a zero-size one
-/// such as the empty `.data` orphan `as` always emits, or a description
-/// kept for `ADDR()`/symbol assignments — is added to the current PT_LOAD
-/// (or opens one on a flag change). The PT_LOAD's `firstSec` gives p_vaddr,
-/// p_offset and the LMA offset, so an empty first member moves the segment
-/// start down to its address. Repro (x86-64, ld.lld -T): `SECTIONS { . =
-/// 0x1000; .text : { *(.text) } .a : { *(.a) } .b (NOLOAD) : { *(.b) } .c :
-/// { *(.c) } .bss : { *(.bss) } }` with `.a` 1 byte, `.b` 8 bytes aligned
-/// 8: LLD's RW LOAD is `.data .b` at p_vaddr 0x1002 memsz 0xe; bald starts it
-/// at `.b` (0x1008, memsz 8). With MEMORY `> ram AT> rom` on `.b` and a plain
-/// `> ram` `.bss`, the empty `.data` orphan heads the `.bss` LOAD and LLD
-/// gives it p_paddr = p_vaddr (0x8008); bald inherits `.b`'s LMA offset
-/// (0x1010).
-/// Offender: crates/bald-layout-script-segments/src/lib.rs `layout_retained`
-/// (zero-size sections are skipped with `continue` instead of joining or
-/// heading the group).
+/// ld.lld 23 (`createPhdrs`) adds every output section that survives
+/// `removeUnusedSections`/`adjustOutputSections`, including a zero-size one,
+/// to the current PT_LOAD (or opens one on a flag change). The PT_LOAD's
+/// `firstSec` gives p_vaddr, p_offset and the LMA offset, so an empty first
+/// member moves the segment start down to its address.
 #[test]
 fn lld_kept_empty_sections_are_load_members() {
     let mut outputs = vec![

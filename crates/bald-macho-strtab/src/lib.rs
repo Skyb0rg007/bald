@@ -1,5 +1,3 @@
-//! The Mach-O output string table: one offset per distinct string.
-
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use hashbrown::HashTable;

@@ -243,16 +243,12 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
     #[cfg(not(target_os = "linux"))]
     let _ = (streaming_write, giant_write);
     let tail_off = usize::try_from(symtab_off).map_err(|e| int_context(e, "symbol-table offset exceeds usize"))?;
-    // --- Symbol table and string table.
+    // Symbol table and string table.
     if !strip {
-        // Assemble .symtab/.strtab in place: [null sym] + locals +
-        // globals, each name appended to the string table. Fresh mmap
-        // pages are zero, so the null symbol and every NUL terminator
-        // come for free. The per-chunk (count, name-bytes) totals give
-        // every chunk its exact (symbol index, string offset) base, so
-        // the scatter runs in PARALLEL — each unit writes a disjoint
-        // range of both tables, and bytes land exactly where the serial
-        // append put them (same file-then-global order).
+        // Assemble .symtab/.strtab in place. Fresh mmap pages are zero, so
+        // the null symbol and every NUL terminator come for free. The
+        // per-chunk (count, name-bytes) totals give every chunk its exact
+        // (symbol index, string offset) base, so the scatter runs in parallel.
         let symtab_end =
             symtab_off.checked_add(symtab_size).ok_or_else(|| missing("symbol-table range overflows u64"))?;
         if symtab_end != strtab_off {

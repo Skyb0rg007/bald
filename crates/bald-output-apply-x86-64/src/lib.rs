@@ -1,4 +1,3 @@
-//! x86-64 relocation encodings and TLS/GOT relaxations.
 mod basic;
 mod got;
 mod tls;

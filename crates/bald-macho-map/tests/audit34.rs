@@ -1,5 +1,3 @@
-//! Audit 34 (round 2): ld64.lld-style `-map` attribution.
-
 use bald_macho_core::{Arch, MachoPlacements, OutSec};
 use bald_macho_ids::OutputSectionId;
 use bald_macho_link_synthetics::common::Symbol;
@@ -8,15 +6,9 @@ use bald_macho_names::NameTable;
 use std::path::Path;
 use std::process::Command;
 
-/// Severity: wrong-output (ld64.lld `-map` attribution). Status: fixed.
-/// Reference: LLD 23 attributes a common symbol's `__common` space to the
+/// LLD 23 attributes a common symbol's `__common` space to the
 /// object whose tentative definition was chosen (`[  1] _cv`, file 1 being
 /// `mc.o`), not to `[  0] linker synthesized`.
-/// Repro: `ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -dylib
-/// -o mc.dylib mc.o -map mc.map` with `.comm _cv, 4, 2` (end to end:
-/// crates/bald/tests/elf_options_output/textual_reports.rs::macho_map_attributes_commons_to_their_object).
-/// Offending function: `bald_macho_map::render_map`, which used file index 0
-/// for every `common_syms` entry.
 #[test]
 fn commons_are_attributed_to_their_object() {
     if !Command::new("clang").arg("--version").output().is_ok_and(|out| out.status.success()) {

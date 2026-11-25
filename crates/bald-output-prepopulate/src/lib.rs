@@ -1,7 +1,3 @@
-//! Early output preparation: reserve and fault an estimated output, at its
-//! working file (see `bald_output_stage`), while the link computes its exact
-//! layout.
-
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context as int_context;
 use bald_output_io::OutputTransaction;

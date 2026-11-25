@@ -1,4 +1,3 @@
-//! Symbol-name size reduction before output mapping.
 use bald_layout_types::SymtabPlan;
 use rayon::prelude::*;
 

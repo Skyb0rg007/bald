@@ -1,5 +1,3 @@
-//! Invocation ownership and format frontend capabilities.
-
 use bald_elf_estimate::{InputEstimate, PrimedSizes};
 use bald_error::ErrorKind;
 use bald_input_format::InputFormat;

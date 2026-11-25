@@ -1,4 +1,3 @@
-//! Shared binary-layout phase state and results.
 pub mod flags;
 pub mod options;
 
@@ -205,10 +204,8 @@ impl<'link> Bin<'link> {
     /// inputs afresh. The input section before `position` advances to past
     /// the insertion, so what follows it, a script's trailing `_etext = .`
     /// included, lands after it. At the first input section, the bytes go
-    /// right before it. Whether the body makes the room, and with it the
-    /// section's size, which replaying the body gives.
-    /// Insert at a boundary anchored to an input in the addressed planning layout.
-    /// Fresh bins may have different offsets before address-sensitive ALIGN replay.
+    /// right before it. Fresh bins may have different offsets before
+    /// address-sensitive ALIGN replay.
     pub fn insert_at_input(&mut self, output: OutputSectionId, anchor: (usize, usize, u64), bytes: u64) -> bool {
         let (file, index, delta) = anchor;
         let Some(plan) = self.script_plans.iter_mut().find(|p| p.out_sec == output) else {

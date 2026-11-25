@@ -1,5 +1,3 @@
-//! Zero-cost identities for entities within one Mach-O link.
-
 bald_id::define_u32_id! { pub struct ObjectId; }
 bald_id::define_u32_id! { pub struct InputSectionId; }
 bald_id::define_u32_id! { pub struct SymbolId; }

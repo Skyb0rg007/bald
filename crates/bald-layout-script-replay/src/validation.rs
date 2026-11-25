@@ -1,4 +1,3 @@
-//! Validate replay plans before walking any script expressions.
 use anyhow::Result;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::Placement;

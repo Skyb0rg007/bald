@@ -1,6 +1,3 @@
-//! Explicit relocations for the `__eh_frame` pointers an assembler resolved
-//! in place.
-
 use bald_macho_input::MachoObject;
 use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR};
 use rayon::prelude::*;

@@ -1,7 +1,3 @@
-//! One AArch64 relocation as the shared apply loop hands it over: its GOT
-//! slot, TLS form, PLT or veneer route and undefined-weak treatment, before
-//! bald-output-apply-aarch64 does the arithmetic.
-
 use anyhow::{Error, Result};
 use bald_elf_types::{
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC,
@@ -24,9 +20,7 @@ use bald_reloc::got_target;
 
 /// Apply one AArch64 relocation; whether it consumed the next one (an IE
 /// pair or a rewritten general-dynamic call, which then needs no
-/// `__tls_get_addr`). Inlining retains the compile-time removal of this
-/// entire path from the other instantiations of the outer loop.
-/// `original` is the caller's immutable input section, shared by both pair
+/// `__tls_get_addr`). `original` is the caller's immutable input section, shared by both pair
 /// proofs even after the first half rewrites `dst`.
 #[inline(always)]
 pub fn apply_site<const BE: bool>(

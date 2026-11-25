@@ -1,4 +1,3 @@
-//! Combine export evidence for paths with the same installed dylib identity.
 use bald_macho_dylib::MachoDylib;
 use rustc_hash::FxHashSet;
 

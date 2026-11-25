@@ -1,4 +1,3 @@
-//! Whole-link isolation for process-owned native plugins.
 use bald_error::{ErrorKind, Result, ResultExt as _};
 use bald_link_api::LinkOptions;
 use std::io::Write;

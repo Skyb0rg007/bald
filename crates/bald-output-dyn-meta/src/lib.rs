@@ -1,5 +1,3 @@
-//! ELF dynamic hash and symbol-version table emission.
-
 use anyhow::{Context, Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_abi::Sym;

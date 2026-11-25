@@ -1,4 +1,3 @@
-//! JSON TAPI schema validation independent of target selection/export collection.
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value};

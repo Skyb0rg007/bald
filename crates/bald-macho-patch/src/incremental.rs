@@ -1,4 +1,3 @@
-//! Reuse a proven plain-byte plan without rebuilding incremental tables.
 use crate::patch::{PatchRequest, commit};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_macho_incr_state::{ObjectNames, StateView};

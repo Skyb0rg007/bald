@@ -1,4 +1,3 @@
-//! Final-position ordering for mixed link-order metadata.
 mod starts;
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;

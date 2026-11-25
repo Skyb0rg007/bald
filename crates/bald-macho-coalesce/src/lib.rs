@@ -1,4 +1,3 @@
-//! Coalescing of weak copies for Mach-O links that do not dead strip.
 use bald_macho_atoms::Folds;
 
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, Naming, ObjectId, SymbolId};

@@ -1,4 +1,3 @@
-//! GNU built-in ELF script cursors and symbol bindings.
 mod owners;
 pub mod provide;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

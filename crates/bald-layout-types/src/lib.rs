@@ -1,6 +1,3 @@
-//! Layout data model shared by the binning, dynamic-shape, address, and
-//! output crates: output sections, placements, GOT/IPLT tables, DynInfo,
-//! the merged-fragment maps, and the final Layout.
 use bald_elf_abi::{Phdr, Rela, Sym};
 use bald_elf_types::Arch;
 use bald_got_types::{GotOffset, GotTable, GotTarget};
@@ -592,7 +589,6 @@ impl DynInfo {
         Some((outsecs[section].addr + offset) | u64::from(self.layout.plt.entries()?.thumb))
     }
 
-    /// The section-relative PLT entry for a gidx.
     pub(crate) fn plt_entry(&self, gidx: GlobalId) -> Option<(OutputSectionId, u64)> {
         let sections = self.layout.plt.entries()?;
         let entry = *self.metadata.plt_map.get(&gidx)?;

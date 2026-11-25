@@ -1,4 +1,3 @@
-//! Cold diagnostics for the architecture-neutral relocation loop.
 use bald_elf_types::Arch;
 use bald_input_types::ObjectFile;
 /// Build relocation errors out of line, only when the hot loop fails.

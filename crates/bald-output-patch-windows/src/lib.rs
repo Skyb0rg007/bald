@@ -1,4 +1,3 @@
-//! Execute proved window copies, retaining every applied relocation byte.
 #![forbid(unsafe_code)]
 use bald_output_patch_validate::{ValidatedPatchOperation, ValidatedWindowPatch};
 use rayon::prelude::*;

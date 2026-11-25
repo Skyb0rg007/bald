@@ -1,5 +1,3 @@
-//! One-shot process startup and cleanup shared by native linker executables.
-
 use bald_error::ErrorKind;
 use bald_native_types::{CliFailure, Completion, Invocation};
 

@@ -1,5 +1,3 @@
-//! The name hash `.gdb_index` symbol tables are keyed by.
-
 #[cfg(target_arch = "x86_64")]
 mod avx2;
 
@@ -18,9 +16,8 @@ pub fn symbol_hash(name: &[u8]) -> u32 {
 /// gdb's index hash: `r = r * 67 + tolower(c) - 113`, over the whole name.
 ///
 /// The recurrence is linear, so eight bytes fold in at once as
-/// `r * 67^8 + sum(d[j] * 67^(7 - j))`, exact modulo 2^32. One multiply per
-/// byte in a dependent chain made hashing libmergedlo debug's 119 MB of
-/// names latency-bound (7-9 ms on the critical path).
+/// `r * 67^8 + sum(d[j] * 67^(7 - j))`, exact modulo 2^32, avoiding a
+/// latency-bound dependent multiply per byte.
 fn scalar_hash(name: &[u8]) -> u32 {
     const POWERS: [u32; 9] = {
         let mut powers = [1u32; 9];

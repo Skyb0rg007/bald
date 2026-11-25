@@ -1,6 +1,3 @@
-//! The incremental state a patch leaves for the next one: the changed
-//! objects' atoms, names and references in place of their old selves'.
-
 use bald_id::NonMaxU32;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_slots::{LocalSlot, LocalSource, NewSlots};

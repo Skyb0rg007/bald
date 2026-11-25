@@ -1,7 +1,3 @@
-//! Translation of the root layout options into the options each layout
-//! phase receives. Binning, the dynamic scan and address assignment never
-//! see the unrelated configuration.
-
 pub mod exports;
 mod gnu_merge;
 pub mod retry;

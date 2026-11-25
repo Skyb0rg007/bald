@@ -1,6 +1,3 @@
-//! The existing output: where its UUID, symbol table and signature are,
-//! and the pages a patch changes, re-signed as a full link signs them.
-
 use bald_macho_incr_image::overlay::Overlay;
 use std::borrow::Cow;
 use std::fs::File;

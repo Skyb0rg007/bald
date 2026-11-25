@@ -1,4 +1,3 @@
-//! Cold validation and explicit symbol retention for relocatable ELF output.
 #![forbid(clippy::pub_use)]
 use anyhow::Result;
 use bald_error::implementation::message;

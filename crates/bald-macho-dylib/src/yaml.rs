@@ -1,5 +1,3 @@
-//! TAPI v1-v4 YAML text stubs, read record by record.
-
 use anyhow::{Context, Result, bail};
 use bald_macho_tbd_syntax::documents::{Boundary, Documents};
 use bald_macho_tbd_syntax::schema::SymbolKey as Key;

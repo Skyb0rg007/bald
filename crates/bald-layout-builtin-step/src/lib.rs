@@ -1,4 +1,3 @@
-//! One built-in ELF layout transition, retained by its incoming state.
 use bald_address_domains::{FileOffset, Lma};
 use bald_args_elf::Magic;
 use bald_arithmetic::checked_align_up_pow2 as align_up;

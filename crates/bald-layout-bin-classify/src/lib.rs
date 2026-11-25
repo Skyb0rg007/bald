@@ -1,4 +1,3 @@
-//! Parallel input-section classification and packing.
 pub mod gnu_text;
 use anyhow::{Context, Result, bail};
 use bald_arithmetic::checked_align_up_pow2 as align_up;
@@ -397,12 +396,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
             continue;
         }
         if comdat_mask.is_some_and(|m| m[shndx]) {
-            // Record an executable-stack marker even in the pathological
-            // case where it is a COMDAT loser.
-            // The flags gate makes real COMDAT data skip even this O(1)
-            // cached-name lookup.
-            // The measured name length rules out nearly every loser before
-            // its header is read.
+            // Record an executable-stack marker even when it is a COMDAT loser.
             const STACK: &[u8] = b".note.GNU-stack";
             if obj.sec_name_lens.get(shndx).is_none_or(|len| len.get().is_none_or(|len| len == STACK.len()))
                 && shdr.sh_flags & SHF_EXECINSTR != 0

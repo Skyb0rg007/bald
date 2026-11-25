@@ -1,6 +1,3 @@
-//! The existing output's pages a patch changes, as they were and as they
-//! become, read from the file on first touch.
-
 use crate::image::read_exact_at;
 use std::borrow::Cow;
 use std::collections::BTreeMap;

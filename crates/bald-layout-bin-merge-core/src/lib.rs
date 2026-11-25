@@ -1,5 +1,3 @@
-//! Shared representations and hot loops for SHF_MERGE processing.
-
 pub mod long_table;
 pub mod merge_index;
 pub mod sketch;
@@ -174,10 +172,8 @@ pub fn merge_hash2(data: &[u8]) -> u64 {
 
 /// One distinct fragment in a shard/output-name transient dedup table. The
 /// input files stay mapped for the link, so pointer + length represents the
-/// fragment without a 16-byte fat slice. The table's Swiss control bytes
-/// retain the routing hash; exact bytes confirm the rare tag collision, so
-/// the entry itself needs neither the full hash nor an output-name field.
-/// This table dominates random reads on debug-heavy links.
+/// fragment. The table's Swiss control bytes retain the routing hash; exact
+/// bytes confirm the rare tag collision.
 #[repr(C)]
 pub struct DedupEntry {
     frag: *const u8,
@@ -207,11 +203,8 @@ pub const DEDUP_OWNED: u32 = 1 << 31;
 
 /// Where one giant-link shard slice's dedup results go: the shared result
 /// slots and the slot of the slice's first fragment. Results follow scan
-/// order, so each shard fills one contiguous run instead of scattering a
-/// 16-byte record per fragment by original index, which cost memory bandwidth
-/// on giant debug links (each cache line was written by several shards at
-/// different times). Smaller links, whose tables stay in cache, write
-/// `MergeFrag` records directly and skip the expansion pass.
+/// order, so each shard fills one contiguous run instead of scattering
+/// records by original index (cache lines written by several shards).
 pub type DedupResults<'a> = (SharedInit<'a, u32>, usize);
 
 #[inline(always)]

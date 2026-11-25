@@ -1,4 +1,3 @@
-//! Stable explicit Mach-O section priorities, including qualified names.
 #![forbid(unsafe_code)]
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::MachoObject;

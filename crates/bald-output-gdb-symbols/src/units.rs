@@ -1,5 +1,3 @@
-//! Pubnames units as the symbol grouper reads them.
-
 use crate::Pub;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;

@@ -1,4 +1,3 @@
-//! Input-section naming, filtering, and warning policy.
 use anyhow::Result;
 use bald_elf_abi::Shdr;
 use bald_elf_types::{

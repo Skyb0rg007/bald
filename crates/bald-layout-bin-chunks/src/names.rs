@@ -1,4 +1,3 @@
-//! Bounded file-local output-name indexing for the classification stream.
 use bald_layout_bin_script::ContribRank;
 use rustc_hash::FxHashMap;
 /// Files almost always contribute to fewer than this many output names, where

@@ -52,12 +52,10 @@ pub fn configure(input_bytes: u64) {
             // working set fits in a quarter of high-order memory. Beyond that,
             // the output's page cache splits the remaining free blocks first,
             // and advised faults turn into synchronous compaction and direct
-            // reclaim. Cap advice at half of free huge memory (Chrome debug
-            // holds 15 GiB of small pages otherwise; three quarters stalled
-            // arm64 Chrome debug). When even all of it would not cover the
-            // working set, give advice up for pressure-sized links: on an i9 whose page cache held the
-            // corpus, TensorFlow debug after another giant link took 4.9 s
-            // with ~2,900 compaction stalls against 4.1 s without advice.
+            // reclaim. Cap advice at half of free huge memory (three quarters
+            // stalled arm64 Chrome debug). When even all of it would not cover
+            // the working set, give advice up: compaction stalls cost more
+            // than the huge pages save.
             if input_bytes / 2 <= bytes as u64 / 4 {
                 return;
             }
@@ -67,12 +65,8 @@ pub fn configure(input_bytes: u64) {
                 // Keep the giant-link fallback unless that estimate fits in
                 // one sixteenth of available memory, cgroup limits included.
                 // Even then, keep the half-of-free-huge cap every other
-                // fragmented link uses. Advice past it compacts on fault:
-                // arm64 Chrome debug, granted 3 GiB beside 0.8 GiB of free
-                // huge blocks, spent its link in compaction (4.7-5.4 s
-                // against 4.7 s capped), and with no 2 MiB block free,
-                // sub-GiB grants cost PyTorch and Clang release 9%, Blender
-                // and Firefox release 5%.
+                // fragmented link uses: advice past it compacts on fault, and
+                // with no 2 MiB block free even sub-GiB grants cost 5-9%.
                 let budget = available::memory().map_or(0, |available| small_link_budget(input_bytes, available));
                 let budget = budget.min(bytes / 2);
                 if page == 4096 {

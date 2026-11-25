@@ -1,4 +1,3 @@
-//! Read-only ELF header view of a completed layout.
 use bald_layout_types::Layout;
 use bald_output_patch::{DynamicHeaderSections, ElfHeaderLayout, RelroSegment};
 pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {

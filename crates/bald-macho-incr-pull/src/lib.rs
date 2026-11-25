@@ -1,7 +1,3 @@
-//! The recorded objects a patch must place beside the changed ones:
-//! those defining, in parts dead stripping dropped, names the changed
-//! objects now need.
-
 use bald_input_load::InputContext;
 use bald_macho_incr_changed::Changed;
 use bald_macho_incr_state::StateView;

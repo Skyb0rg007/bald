@@ -1,6 +1,3 @@
-//! Terminal transitions of one native link invocation: completing a linked
-//! generation (side reports, publication, release) or abandoning it
-//! (rollback, cache disowning), and reporting at those boundaries.
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
 use bald_error::ErrorKind;

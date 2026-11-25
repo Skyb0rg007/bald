@@ -1,5 +1,3 @@
-//! Placement-target identities.
-
 use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSectionId;

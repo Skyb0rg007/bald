@@ -1,5 +1,3 @@
-//! Options shared by Bald's synchronous embedded linker frontends.
-
 use std::ffi::{OsStr, OsString};
 use std::num::NonZeroUsize;
 

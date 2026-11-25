@@ -1,4 +1,3 @@
-//! TLS sequence rewrites for GNU and lld personalities.
 use crate::Section;
 use anyhow::Result;
 use bald_elf_abi::Rela;

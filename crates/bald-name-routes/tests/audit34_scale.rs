@@ -1,20 +1,10 @@
-//! Round-34 audit (SCALE): `--wrap` name routes at scale.
-
 use bald_name_routes::Routes;
 use std::time::{Duration, Instant};
 
-/// Severity: quadratic slowdown (link time). Fixed.
-/// Rule: GNU ld 2.42 and LLD 23 look `--wrap` names up in hash tables, so a
+/// GNU ld 2.42 and LLD 23 look `--wrap` names up in hash tables, so a
 /// link with N `--wrap` options costs O(N): 20,000 `--wrap=fN` over an
 /// object defining `fN`, `__wrap_fN` and calling `__real_fN` links in
 /// 0.07 s (GNU ld) and 0.06 s (LLD).
-/// Repro: the same link took bald 0.84 s / 3.6 s / 10 s (GNU mode) and
-/// 1.1 s / 4.5 s / 16.7 s (ld.lld mode) for 5,000 / 10,000 / 20,000 wraps:
-/// `bald-resolve-shards` `resolve_phase1` and `bald-resolve-wrap-metadata`
-/// `real_references` test every global against the wrapped spellings with
-/// `Routes::sampled` / `Routes::find`, which scanned every row.
-/// Offender: `crates/bald-name-routes/src/lib.rs` `Routes::{sampled, find}`
-/// (linear `rows.iter()`, "a handful of exact names").
 #[test]
 fn many_routes_are_looked_up_without_scanning_them_all() {
     const COUNT: usize = 40_000;

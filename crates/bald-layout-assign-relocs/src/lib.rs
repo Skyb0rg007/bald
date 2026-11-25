@@ -1,4 +1,3 @@
-//! Retained-relocation table construction for final ELF layouts.
 mod i386;
 mod ppc64_tls;
 pub mod script_fields;

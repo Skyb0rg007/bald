@@ -1,7 +1,3 @@
-//! Re-encode `__unwind_info`: the image's entries decoded from the output,
-//! the changed objects' old functions' entries dropped and their new ones
-//! added, in the room the incremental layout kept.
-
 use bald_binary_read::{read_u16_le, read_u32_le, read_u64_le};
 use bald_macho_ids::{InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId};
 use bald_macho_incr_image::image::OutputImage;

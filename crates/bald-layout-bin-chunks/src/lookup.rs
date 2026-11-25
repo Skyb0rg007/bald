@@ -1,4 +1,3 @@
-//! Index file-local chunks by name, script rank and orphan compatibility class.
 use crate::Chunks;
 use bald_elf_types::SHT_NOTE;
 use bald_layout_bin_script::ContribRank;

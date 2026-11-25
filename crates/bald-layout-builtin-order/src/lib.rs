@@ -1,5 +1,3 @@
-//! The order of output sections when no script places them.
-
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 

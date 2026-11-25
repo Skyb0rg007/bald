@@ -1,4 +1,3 @@
-//! TAPI text stubs, version 5: the JSON form (`"tapi_tbd_version": 5`).
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
@@ -12,7 +11,6 @@ pub(crate) fn is_json_tbd(data: &[u8]) -> bool {
     data.starts_with(b"{") && memchr::memmem::find(data, b"\"tapi_tbd_version\"").is_some()
 }
 
-/// Entries in a library array.
 fn entries<'a>(library: &'a Value, key: &str) -> std::slice::Iter<'a, Value> {
     library.get(key).and_then(Value::as_array).map_or(&[][..], Vec::as_slice).iter()
 }

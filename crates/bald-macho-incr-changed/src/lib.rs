@@ -1,7 +1,3 @@
-//! Which objects changed: the changed inputs the relink proof named,
-//! matched to the objects the state recorded, and the objects that were
-//! only renamed (whose debug map entries name them).
-
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_load::InputContext;
 use bald_macho_incr_state::StateView;

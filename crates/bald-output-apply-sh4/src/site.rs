@@ -1,6 +1,3 @@
-//! The link-state half of applying an SH-4 relocation: which GOT entry a
-//! type names, and whether a call routes through a PLT entry.
-
 use anyhow::Result;
 use bald_output_apply_types::site::Site;
 

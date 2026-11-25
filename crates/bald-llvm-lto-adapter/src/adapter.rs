@@ -1,5 +1,3 @@
-//! Version-matched LLVM shared helper for controls absent from libLTO.
-//! The caller supplies selected modules and per-symbol resolutions.
 use anyhow::{Context, Result, ensure};
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::runtime::Runtime;

@@ -1,5 +1,3 @@
-//! Mach-O header, load-command, and segment emission.
-
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{

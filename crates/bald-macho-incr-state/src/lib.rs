@@ -638,12 +638,10 @@ impl<'a> StateView<'a> {
         self.global_index(name).map(|index| self.global_at(index))
     }
 
-    /// The index of the global named `name`.
     pub fn global_index(&self, name: &str) -> Option<usize> {
         self.global_index_bytes(name.as_bytes())
     }
 
-    /// The index of the global whose name is `name`.
     pub fn global_index_bytes(&self, name: &[u8]) -> Option<usize> {
         let (mut low, mut high) = (0, self.global_count());
         while low < high {
@@ -729,7 +727,6 @@ impl<'a> StateView<'a> {
         u64_at(self.record(2, IMPORT, index), 56) as u32
     }
 
-    /// The index of the import named `name`.
     pub fn import_index(&self, name: &str) -> Option<usize> {
         let (mut low, mut high) = (0, self.tables[2].1);
         while low < high {

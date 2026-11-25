@@ -1,7 +1,3 @@
-//! Lay the changed objects' placed atoms out in an image-sized scratch
-//! buffer and relocate them exactly as the full link does, then read back
-//! their bytes and the dyld fixups their pointers need.
-
 use bald_macho_core::SegOut;
 use bald_macho_ids::OutputSegmentId;
 use bald_macho_incr_image::image::OutputImage;

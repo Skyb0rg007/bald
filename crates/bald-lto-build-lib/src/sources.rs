@@ -1,5 +1,3 @@
-//! The helper's C++ sources, carried in the program so that an installed
-//! `bald-lto-build` (or bald's on-demand build) needs no source checkout.
 use std::path::Path;
 
 pub const SOURCES: [(&str, &str); 6] = [
@@ -23,7 +21,6 @@ pub fn fingerprint() -> String {
     bald_sha256::sha256(&bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Write the sources into `directory`.
 pub(crate) fn write(directory: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(directory)?;
     for (name, text) in SOURCES {

@@ -1,5 +1,3 @@
-//! Checked arithmetic for relocatable-output layouts and copy destinations.
-
 use anyhow::Result;
 use std::ops::Range;
 

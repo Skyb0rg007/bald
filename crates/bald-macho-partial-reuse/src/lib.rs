@@ -1,4 +1,3 @@
-//! Partial Mach-O field and relocation-record transformations.
 use bald_macho_types::RelocationInfo;
 use bald_relink_reuse::{Key, Session};
 pub fn field(

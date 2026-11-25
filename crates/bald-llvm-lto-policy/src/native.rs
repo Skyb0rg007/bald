@@ -1,4 +1,3 @@
-//! Native linker policy, independent of LLVM's C++ objects.
 use anyhow::{Result, ensure};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};

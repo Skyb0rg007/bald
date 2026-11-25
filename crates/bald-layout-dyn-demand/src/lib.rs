@@ -1,4 +1,3 @@
-//! Positional shared-library demand and regular-input event schedules.
 #![forbid(clippy::pub_use)]
 use bald_input_types::{DsoId, GlobalId};
 use rustc_hash::{FxHashMap, FxHashSet};

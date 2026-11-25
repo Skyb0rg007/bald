@@ -1,5 +1,3 @@
-//! Output-section and merge-fragment data structures.
-
 use anyhow::Result;
 use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS};
@@ -575,12 +573,9 @@ pub struct FragMap<'link> {
     /// is at or below the bucket floor `b << SHIFT` (0 while no fragment
     /// starts that early).
     /// A lookup starts there and walks forward past at most the fragments
-    /// inside one 64-byte window — debug-heavy links resolve hundreds of
-    /// thousands of merge references, and a binary search would pay ~17
-    /// mispredicting probes each where typical windows hold 2-3 string
-    /// fragments. Lazy because links whose merge sections take few or no
-    /// offset lookups (named merge symbols resolve through the precomputed
-    /// value table) would pay the build for nothing.
+    /// inside one 64-byte window, instead of a mispredicting binary search.
+    /// Lazy because many links take few or no offset lookups (named merge
+    /// symbols resolve through the precomputed value table).
     bucket: LinkBucket<'link>,
 }
 

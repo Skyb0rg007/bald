@@ -1,4 +1,3 @@
-//! Byte-preserving binary Mach-O export trie traversal.
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_types::EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION;

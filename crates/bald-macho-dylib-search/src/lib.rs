@@ -1,4 +1,3 @@
-//! Mach-O dependency search and path expansion.
 use std::path::{Path, PathBuf};
 
 /// Where ld64 keeps public libraries, which a client links directly when a

@@ -1,5 +1,3 @@
-//! Discovery of Mach-O imports and synthetic indirection slots.
-
 pub mod far_got;
 
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
@@ -143,7 +141,6 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             && !sec.is_addrsig()
             && live.is_none_or(|sections| sections.get(AtomId::from_indices_unchecked(object, section)) == Some(true))
     };
-    // --- Discover imports and synthesize __stubs / __got. -------------------
     // For a dynamic executable, an undefined external that a dylib exports is
     // an import. How it is referenced decides its machinery: a call needs a
     // stub (which indirects through a GOT slot), a GOT_LOAD needs a GOT slot,
@@ -345,9 +342,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     //   POINTER_TO_GOT / RELOC_GOT  — store the slot's address.
                     //     A C++ LSDA type table indirects through it.
                     //   GOT_LOAD_*                  — load FROM the slot.
-                    //     C++ reaches vtables this way so they stay interposable;
-                    //     `big.o` below does it for __ZTV7Derived and the
-                    //     destructor, both defined in that same object.
+                    //     C++ reaches vtables this way so they stay interposable.
                     //
                     // NOT ImportRef::Call: a BRANCH26 to a local definition is an
                     // ordinary direct call wanting no slot at all.

@@ -1,5 +1,3 @@
-//! Where an image's debug map names its objects, which a patch renaming
-//! them rewrites without reading the whole symbol table again.
 use crate::DebugName;
 use bald_binary_read::read_u32_le;
 

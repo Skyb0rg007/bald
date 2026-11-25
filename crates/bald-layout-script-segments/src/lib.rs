@@ -231,11 +231,7 @@ fn layout_retained(
                         relro_end || rules.lld.is_some_and(|l| l.breaks(lead_perm, o.perm_for(true)))
                     } else {
                         // A whole page skipped (not by lld, whose LOAD
-                        // spans the gap), or loaded bytes after NOBITS ones;
-                        // demand paged, code meeting non-code (GNU ld's
-                        // -z separate-code) or writable after read-only; and
-                        // (lld, off a shared page, not under -N) a change of
-                        // permissions; and (lld) the RELRO run's end.
+                        // spans the gap).
                         let skips = ((next_page > last_lma && next_page <= o.lma.get()) && rules.lld.is_none())
                             || (!last_loaded && loaded && rules.lld.is_none());
                         let page_rules = paged

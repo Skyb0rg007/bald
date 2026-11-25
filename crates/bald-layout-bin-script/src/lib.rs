@@ -1,4 +1,3 @@
-//! Linker-script section ordering and replay.
 use anyhow::Result;
 use bald_elf_types::{SHF_ALLOC, SHF_MERGE, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_gnu_section_policy::name_flags;

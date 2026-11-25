@@ -1,7 +1,3 @@
-//! The classic dyld opcode streams of an image without chained fixups:
-//! decoded, the changed objects' old pointers dropped and their new ones
-//! added, and re-encoded as the full link encodes them.
-
 use crate::relocate::Fixup;
 use bald_binary_read::leb128::{read_sleb128, read_uleb128};
 use bald_macho_dyld::{Bind, Rebase};

@@ -2,8 +2,8 @@ use bald_msvc_demangle::{Demangler, demangle};
 
 #[test]
 fn llvm_23_missing_grammar_and_rendering_contracts() {
-    // Generated independently by linking the exact decorated symbols with pinned
-    // lld-link23 and reading /lldmap; includes all F772/F773 witness families.
+    // Expectations come from linking the decorated symbols with pinned
+    // lld-link 23 and reading /lldmap.
     let mut state = Demangler::new();
     for line in include_str!("data/correctness-round2.tsv").lines() {
         let (mangled, expected) = line.split_once('\t').unwrap();
@@ -16,7 +16,7 @@ fn llvm_23_missing_grammar_and_rendering_contracts() {
 
 #[test]
 fn full_unsigned_magnitudes_and_malformed_function_types() {
-    // LLVM keeps a separate sign and u64 magnitude (A34-DEMANGLE-25).
+    // LLVM keeps a separate sign and u64 magnitude.
     for name in ["??0?$T@$0IAAAAAAAAAAAAAAA@@@QAE@XZ", "??0?$T@$0?IAAAAAAAAAAAAAAB@@@QAE@XZ"] {
         assert!(demangle(name.as_bytes()).is_some(), "{name}");
     }

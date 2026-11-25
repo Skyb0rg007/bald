@@ -1,5 +1,3 @@
-//! The Mach-O output symbol table and its string table.
-
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_write_inputs::{SymtabInputs, View};

@@ -1,4 +1,3 @@
-//! Build an [`IncrState`] from a finished `--incremental` link.
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_incr_live::placement::{defines_external, slot};
 use bald_macho_incr_live::{atom_key, atom_symbols};

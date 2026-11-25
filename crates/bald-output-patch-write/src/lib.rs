@@ -1,6 +1,3 @@
-//! Writing a patch's byte ranges into the output it patches: through a
-//! writable map, or with positioned writes.
-
 use std::fs::File;
 use std::io;
 use std::ops::Range;

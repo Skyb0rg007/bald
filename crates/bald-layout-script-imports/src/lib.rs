@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 ///
 /// GNU ld lists every name a retained library defines
 /// (`script_dso_definitions`); one without link-time storage stays defined
-/// but valueless, as before. LLD resolves a script read only to a defined
+/// but valueless. LLD resolves a script read only to a defined
 /// symbol, which a COPY or canonical PLT makes of an import; other imports
 /// remain unknown names.
 pub fn add(

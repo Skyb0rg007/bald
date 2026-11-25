@@ -1,24 +1,14 @@
-//! Audit 34 (round 2) dylib-ordinal regressions.
-
 use bald_macho_core::DylibUse;
 use bald_macho_dylib::MachoDylib;
 use bald_macho_dylib_plan::plan;
 use bald_macho_names::NameTable;
 
-/// Severity: wrong-output (binds an import to a different library).
-/// Input: two dylibs as the driver hands them over.
-///
 /// ld64 (`InputFiles::searchLibraries`, each dylib's `containsOrReExports`)
 /// and ld64.lld 23 (`SymbolTable::addDylib`, first dylib wins) resolve an
 /// import to the first library in load order that exports it, counting
 /// what that library re-exports. With `libA.tbd` (re-exporting a private
 /// `/opt/libC.dylib` that exports `_x`) before `libB.tbd` (exporting `_x`
-/// itself), ld64.lld binds `_x` to libA. bald gives every library's own
-/// exports priority over every library's re-exports, so `_x` binds to the
-/// later libB. The pass was meant for a library that is both re-exported
-/// and linked directly (its own load command wins), but it also reorders
-/// unrelated libraries. `crates/bald-macho-dylib-plan/src/lib.rs`, `plan`
-/// (the `for reexported in [false, true]` passes).
+/// itself), ld64.lld binds `_x` to libA.
 #[test]
 fn earlier_library_reexport_wins_over_later_direct_export() {
     let reexporter = MachoDylib {

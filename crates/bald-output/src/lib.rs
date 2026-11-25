@@ -1,4 +1,3 @@
-//! Output writing with parallel copy, relocation, metadata, and hashing phases.
 use anyhow::Result;
 use bald_args_elf::BuildId;
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -711,8 +710,6 @@ fn write_inner(
     // lives, so a size-drift patch (--incremental) can repair st_size in
     // place, and a renamed input (rustc's codegen units, every link) its
     // FILE name. Only standalone objects with cache records keep theirs.
-    // It waits on nothing the write makes, and runs beside it: on a large
-    // link that folds, it is 85 ms of one thread.
     let record = || {
         if layout.image.slots {
             cache::record_text_slots(cache);
@@ -812,7 +809,7 @@ fn write_inner(
     // final length, normally the previous run's, and the bytes past
     // `total_size` are never read as part of this image.
     // Truncating an estimate-prepared fresh output drops its dirty excess
-    // pages serially (Firefox release: 50 ms), so shrink beside the writes.
+    // pages serially, so shrink beside the writes.
     let current_len = file.metadata()?.len();
     let shrink = (!bald_execution::embedded() && !reused && current_len > total_size)
         .then(|| file.try_clone().map(|f| std::thread::spawn(move || f.set_len(total_size))))

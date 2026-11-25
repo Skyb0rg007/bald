@@ -1,5 +1,3 @@
-//! Shared output-copy and relocation-application job descriptions.
-
 use bald_got_types::{GotEntry, GotTable, GotTarget};
 pub mod options;
 pub mod site;

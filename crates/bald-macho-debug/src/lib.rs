@@ -1,4 +1,3 @@
-//! Mach-O debug-map source and object path support.
 pub mod address;
 
 use bald_macho_input::MachoObject;
@@ -172,7 +171,6 @@ fn unit_source_path<'a, const WIDE: bool>(sect: &impl Fn(&str) -> Option<&'a [u8
         return None;
     }
 
-    // --- the abbreviation this DIE uses ---
     let code = p.uleb()?;
     let mut a = Cur::new(abbrev.get(usize::try_from(abbrev_off).ok()?..)?);
     loop {
@@ -199,8 +197,6 @@ fn unit_source_path<'a, const WIDE: bool>(sect: &impl Fn(&str) -> Option<&'a [u8
 
     // Indexed strings are resolved after the attributes: their base can
     // follow DW_AT_name, and later units can own a different contribution.
-    // --- walk this DIE's attributes, collecting the name and the directory --
-    //
     // Both, not just the name: DWARF records a compile unit's name exactly as
     // the compiler was given it, so `clang -c d1.c` yields the bare "d1.c".
     // ld64 emits the directory as its own N_SO ahead of the base name, and a

@@ -1,4 +1,3 @@
-//! Script-declared program headers and their membership.
 pub mod bases;
 mod padding;
 use bald_address_domains::Lma;

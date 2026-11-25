@@ -1,4 +1,3 @@
-//! Cold per-input dynamic-relocation ownership for GNU scripts.
 mod got;
 pub mod write;
 use anyhow::{Result, bail};

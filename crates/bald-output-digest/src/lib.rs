@@ -1,6 +1,3 @@
-//! Bald's output digest: the content-hash build ID, and what a relink
-//! cache records of an output whose timestamps cannot prove it unchanged.
-
 use rayon::prelude::*;
 
 /// A build-id needs stable, well-distributed change detection, not password

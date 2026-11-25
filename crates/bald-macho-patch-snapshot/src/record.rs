@@ -1,5 +1,3 @@
-//! Build a [`Snapshot`] from a finished link.
-
 use crate::fingerprint::{can_omit_member_hash, content, plain, structure, supported, window_bytes};
 use crate::providers::Providers;
 use crate::{AtomRecord, FileRecord, MemberKind, MemberRecord, ObjectRecord, SectionRecord, Snapshot};

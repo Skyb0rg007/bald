@@ -1,4 +1,3 @@
-//! Shared section materialization and optional bounded scratch comparison.
 pub mod scratch;
 use anyhow::Result;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR};

@@ -1,4 +1,3 @@
-//! Narrowing parsed dylibs to the exports a link may bind.
 use bald_macho_dylib::MachoDylib;
 use rustc_hash::FxHashSet;
 

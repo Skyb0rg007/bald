@@ -1,4 +1,3 @@
-//! Retained step keys and twelve-word state compatibility.
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_args_elf::Magic;

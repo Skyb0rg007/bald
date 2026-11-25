@@ -1,4 +1,3 @@
-//! PowerPC64 call emission, shared independently of the main relocation dispatch.
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::field::{patch, read32, write32};

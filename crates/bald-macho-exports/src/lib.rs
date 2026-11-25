@@ -1,5 +1,3 @@
-//! The symbols a Mach-O image exports through its dyld export trie.
-
 use bald_macho_core::{Def, MachoPlacements, OutSec, OutputMode};
 use bald_macho_dyld::Export;
 use bald_macho_ids::{AtomId, InputSymbolId};

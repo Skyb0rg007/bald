@@ -1,5 +1,3 @@
-//! Dynamic string and symbol table emission.
-
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_got_types::GotTarget;
 use std::ops::Range;

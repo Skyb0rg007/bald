@@ -40,7 +40,6 @@ pub fn structure(object: &MachoObject) -> u64 {
     mix(hash, probe_hash(&data[at..]))
 }
 
-/// A section's contents.
 pub fn content(object: &MachoObject, section: &MachoSection) -> u64 {
     probe_hash(raw_bytes(object, section))
 }

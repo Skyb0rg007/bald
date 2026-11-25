@@ -1,5 +1,3 @@
-//! Final Mach-O relocation, TLS descriptor, and unwind emission.
-
 mod tls;
 
 use anyhow::{Context, Result, bail};

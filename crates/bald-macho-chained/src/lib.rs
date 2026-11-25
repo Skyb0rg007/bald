@@ -161,7 +161,6 @@ fn build_impl<const ABSOLUTE: bool>(
         };
         *bind_record = Some(record);
     }
-    // --- chain the slots, one chain per page, and write them in ------------
     // Walk sorted non-overlapping segments and sorted fixups together, in one
     // linear pass that also catches fixups no segment covers.
     // `next` counts strides of 4 bytes in the plain 64-bit chains and 8 on
@@ -302,7 +301,6 @@ fn build_impl<const ABSOLUTE: bool>(
         )));
     }
 
-    // --- imports table and its strings -------------------------------------
     let symbol_bytes = imports.iter().try_fold(1usize, |size, imp| {
         size.checked_add(imp.name.len())
             .and_then(|size| size.checked_add(1))
@@ -367,7 +365,6 @@ fn build_impl<const ABSOLUTE: bool>(
         }
     }
 
-    // --- assemble ----------------------------------------------------------
     // `dyld_chained_starts_in_segment` begins with a u64 (`segment_offset`),
     // so both the starts blob and the seg-info table inside it are 8-byte
     // aligned. ld64 pads the 28-byte header to 32 and the seg_info_offset

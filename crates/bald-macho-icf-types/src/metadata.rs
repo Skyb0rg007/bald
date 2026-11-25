@@ -1,5 +1,3 @@
-//! Borrow individual LSDA records without copying exception tables.
-
 use crate::{hash, hash_bytes};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_macho_ids::{InputSectionId, SymbolId};

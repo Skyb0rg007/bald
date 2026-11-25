@@ -1,4 +1,3 @@
-//! Geometry and completion checks for a wholly rewritten relative prefix.
 use anyhow::{Context, Result, ensure};
 use bald_address_domains::FileOffset;
 use bald_layout_types::Layout;

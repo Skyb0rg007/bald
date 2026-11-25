@@ -57,8 +57,6 @@ use bald_lto_abi::plugin::{ClaimFileHook, ClaimFileHookV2, LdPluginInputFile, Ld
 #[cfg(unix)]
 use bald_lto_abi::plugin::{LdPluginTv, invoke_claim};
 
-// --- linker-side state -------------------------------------------------------
-
 #[derive(Default)]
 struct Claims {
     /// Actual-use claims require output; symbol-table-only v2 probes do not.
@@ -200,8 +198,6 @@ fn with_host_state<R>(f: impl FnOnce(&mut HostState) -> R) -> Option<R> {
         unsafe { f(&mut *context.host) }
     })
 }
-
-// --- callbacks the plugin invokes ---------------------------------------------
 
 unsafe extern "C" fn cb_register_claim_file(handler: ClaimFileHook) -> c_int {
     register_hook(|hooks| hooks.claim_file = Some(handler))

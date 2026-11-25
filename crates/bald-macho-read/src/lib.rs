@@ -1,5 +1,3 @@
-//! Bounds-checked reads shared by the Mach-O input parsers.
-
 use anyhow::{Context, Result, bail};
 pub mod relocations;
 

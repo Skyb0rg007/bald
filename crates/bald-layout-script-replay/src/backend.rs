@@ -1,4 +1,3 @@
-//! Empty linker-made inputs used by default-script replay.
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_empty::EmptySections;
 

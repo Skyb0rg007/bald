@@ -1,5 +1,3 @@
-//! SHF_MERGE prescanning and initial fragment deduplication.
-
 use anyhow::Result;
 use bald_cardinality::Cardinality;
 use bald_layout_bin_merge_core::long_table::Table as LongTable;
@@ -467,9 +465,8 @@ pub fn expand_results<'link, const SHARDS: usize, const OFFSETS: usize>(
 
 /// `expand_results` for a scan that recorded its fragment order: one pass
 /// in fragment order, reading each shard's results as a stream and the scan
-/// record only for a fragment too long for its order entry. The shard-order
-/// form re-read every 28-byte record and scattered its writes. The same pass
-/// builds the table's lookup radix, which a later pass would reread it for.
+/// record only for a fragment too long for its order entry. The same pass
+/// builds the table's lookup radix.
 pub fn expand_ordered<'link, const SHARDS: usize, const OFFSETS: usize>(
     storage: &'link LinkStorage,
     (scan, offsets): ScanSec<'link, OFFSETS>,
@@ -622,8 +619,8 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
     let unique_heavy = many_merge_frags && representative_bytes >= representative_frags as u64 * 96;
     // At this scale the hash-identified table beats exact comparison. With
     // every scan's second hash recorded it never reads fragment bytes, so
-    // mostly-unique populations gain too (TensorFlow debug resolve -35%);
-    // without it, each fragment is rehashed from its bytes, which only pays
+    // mostly-unique populations gain too; without it, each fragment is
+    // rehashed from its bytes, which only pays
     // when duplicates dominate.
     #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_arch = "aarch64", target_endian = "little")))]
     let long_compare =

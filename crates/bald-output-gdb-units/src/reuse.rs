@@ -1,4 +1,3 @@
-//! Per-unit range results with a manifest of consumed external byte spans.
 use super::{DebugSections, Unit, decoded_ranges};
 use anyhow::Result;
 use bald_binary_read::endian::Endian;

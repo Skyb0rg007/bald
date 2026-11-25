@@ -1,4 +1,3 @@
-//! Import kind bits and dense per-file import aggregation.
 #![forbid(clippy::pub_use)]
 pub mod finalize;
 pub mod order;

@@ -8,10 +8,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 ///
 /// The plugin API hands the plugin an fd plus an offset, and an archive
 /// member has no standalone file to open — so the bytes need a file of their
-/// own. Linux has `memfd_create` for exactly this; elsewhere an
-/// immediately-unlinked temp file is the same object with a slower birth.
-/// (The plugin itself is gold's `LLVMgold.so` and so Linux-only in practice;
-/// this seam exists so the crate still *builds* everywhere.)
+/// own: `memfd_create` on Linux, elsewhere an immediately-unlinked temp file.
 #[cfg(target_os = "linux")]
 pub fn anon_fd() -> Result<OwnedFd> {
     let cname = CString::new("bald-lto-input")?;

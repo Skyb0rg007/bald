@@ -1,4 +1,3 @@
-//! Target metadata merging used by binary section layout.
 use bald_error::implementation::{literal, message as msg};
 pub mod object_attributes;
 use anyhow::{Context, Result};

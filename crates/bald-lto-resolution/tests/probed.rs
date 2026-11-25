@@ -1,4 +1,4 @@
-//! A34-GCCLTORES-01: GNU ld only lets the plugin see an IR archive member it
+//! GNU ld only lets the plugin see an IR archive member it
 //! claims while checking a COMMON upgrade; a loaded IR definition prevails
 //! over the probed member's definitions.
 use bald_input_types::LazySym;

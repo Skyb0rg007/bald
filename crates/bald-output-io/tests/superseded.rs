@@ -1,4 +1,3 @@
-//! F163 also applies to predecessors queued for post-commit deletion.
 use bald_output_io::{OutputTransaction, write_artifact};
 
 #[test]

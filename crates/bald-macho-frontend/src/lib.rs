@@ -1,5 +1,3 @@
-//! Mach-O format frontend and standalone linker.
-
 use bald_error::ErrorKind;
 use bald_input_format::InputFormat;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeBackend};

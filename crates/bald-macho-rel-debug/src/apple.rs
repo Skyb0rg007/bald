@@ -1,4 +1,3 @@
-//! Merge Apple accelerator hash tables while rebasing their strings and DIEs.
 use crate::{base, patch, u32_at};
 use anyhow::{Context, Result, ensure};
 use bald_macho_core::MachoPlacements;

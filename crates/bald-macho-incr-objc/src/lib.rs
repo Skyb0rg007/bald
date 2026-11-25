@@ -1,4 +1,3 @@
-//! Add selector stubs while preserving existing source and runtime-array cells.
 #![forbid(unsafe_code)]
 use bald_macho_core::Arch;
 use bald_macho_incr_place::place::Mini;

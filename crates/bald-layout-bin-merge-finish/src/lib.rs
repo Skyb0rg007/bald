@@ -1,4 +1,3 @@
-//! Final SHF_MERGE rebasing and write planning.
 use anyhow::Result;
 use rayon::prelude::*;
 

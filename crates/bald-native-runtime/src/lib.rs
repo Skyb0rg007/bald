@@ -1,4 +1,3 @@
-//! Shared native invocation setup, reporting, and output lifecycle.
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;

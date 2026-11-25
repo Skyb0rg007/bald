@@ -1,6 +1,3 @@
-//! The Mach-O link driver: lays out segments/sections, gathers
-//! imports, rebases, and bind records, and writes executables and dylibs.
-
 mod reexports;
 mod tls;
 
@@ -581,12 +578,9 @@ pub fn link<'link>(
         base,
     )?;
     phase("macho-layout");
-    // A patch could grow or move a section or segment while its section$ or
-    // segment$ bounds keep their recorded addresses: such images relink in
-    // full.
-    // Nor can a patch keep branch-thunk islands: an image with them relinks
-    // in full.
-    // A patch rebuilds the export trie without re-exports.
+    // A patch could move a section or segment while its section$/segment$
+    // bounds keep their recorded addresses, cannot keep branch-thunk islands,
+    // and rebuilds the export trie without re-exports.
     let record_patch = opts.record_patch && section_boundaries.is_empty() && thunks.is_empty() && reexports.is_empty();
     let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
     // Converted tables retain a plain-byte snapshot: unchanged initializer

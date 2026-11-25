@@ -1,4 +1,3 @@
-//! DWARF units and the exact external tables their address ranges consume.
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{

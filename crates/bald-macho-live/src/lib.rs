@@ -1,4 +1,3 @@
-//! Dead-strip reachability for Mach-O atoms.
 mod graph;
 pub mod roots;
 use bald_macho_ids::AtomId;

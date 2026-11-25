@@ -11,8 +11,6 @@ use bytemuck::{Pod, Zeroable};
 
 pub mod pairs;
 
-// --- Magic and CPU types ---------------------------------------------------
-
 pub const MH_MAGIC_64: u32 = 0xfeed_facf;
 
 pub const CPU_TYPE_X86_64: i32 = 0x0100_0007; // CPU_ARCH_ABI64 | 7
@@ -27,8 +25,6 @@ pub const CPU_SUBTYPE_X86_64_ALL: i32 = 3;
 pub const CPU_SUBTYPE_X86_64_H: i32 = 8;
 pub const CPU_SUBTYPE_ARM64_ALL: i32 = 0;
 
-// --- File types ------------------------------------------------------------
-
 pub const MH_OBJECT: u32 = 0x1;
 pub const MH_EXECUTE: u32 = 0x2;
 pub const MH_DYLIB: u32 = 0x6;
@@ -37,8 +33,6 @@ pub const MH_DYLIB_STUB: u32 = 0x9;
 /// install name and nothing records a dependency on it. Python extension
 /// modules and most macOS plugins are built this way (`-bundle`).
 pub const MH_BUNDLE: u32 = 0x8;
-
-// --- Header flags ----------------------------------------------------------
 
 pub const MH_NOUNDEFS: u32 = 0x1;
 pub const MH_DYLDLINK: u32 = 0x4;
@@ -64,8 +58,6 @@ pub const MH_HAS_TLV_DESCRIPTORS: u32 = 0x0080_0000;
 /// (the assembler's `.subsections_via_symbols`). Set by clang on every object
 /// it emits; without it a section must be kept whole.
 pub const MH_SUBSECTIONS_VIA_SYMBOLS: u32 = 0x2000;
-
-// --- Load commands ---------------------------------------------------------
 
 pub const LC_REQ_DYLD: u32 = 0x8000_0000;
 pub const LC_SEGMENT_64: u32 = 0x19;
@@ -130,8 +122,6 @@ pub const LC_CODE_SIGNATURE: u32 = 0x1d;
 pub const LC_DYLD_CHAINED_FIXUPS: u32 = 0x34 | LC_REQ_DYLD;
 pub const LC_DYLD_EXPORTS_TRIE: u32 = 0x33 | LC_REQ_DYLD;
 
-// --- VM protection ---------------------------------------------------------
-
 /// segment_command_64.flags: dyld applies this segment's fixups and then
 /// removes write permission. What makes __DATA_CONST worth having.
 pub const SG_READ_ONLY: u32 = 0x10;
@@ -139,8 +129,6 @@ pub const SG_READ_ONLY: u32 = 0x10;
 pub const VM_PROT_READ: i32 = 0x1;
 pub const VM_PROT_WRITE: i32 = 0x2;
 pub const VM_PROT_EXECUTE: i32 = 0x4;
-
-// --- Section types and attributes (section_64.flags) -----------------------
 
 pub const SECTION_TYPE: u32 = 0x0000_00ff;
 pub const S_REGULAR: u32 = 0x0;
@@ -179,8 +167,6 @@ pub const S_ATTR_NO_DEAD_STRIP: u32 = 0x1000_0000;
 /// (`live_support`), such as exception tables beside the code they cover.
 pub const S_ATTR_LIVE_SUPPORT: u32 = 0x0800_0000;
 
-// --- nlist n_type ----------------------------------------------------------
-
 pub const N_STAB: u8 = 0xe0;
 pub const N_PEXT: u8 = 0x10;
 pub const N_TYPE: u8 = 0x0e;
@@ -202,8 +188,6 @@ pub const N_NO_DEAD_STRIP: u16 = 0x0020;
 /// n_desc bit: the symbol enters the atom before it rather than starting
 /// one, as Swift's type-metadata address points do inside their records.
 pub const N_ALT_ENTRY: u16 = 0x0200;
-
-// --- arm64 relocation types (relocation_info.r_type) -----------------------
 
 pub const ARM64_RELOC_UNSIGNED: u8 = 0;
 /// arm64e: an 8-byte pointer dyld must SIGN. The field carries the addend in
@@ -241,8 +225,6 @@ pub const ARM64_RELOC_TLVP_LOAD_PAGE21: u8 = 8;
 pub const ARM64_RELOC_TLVP_LOAD_PAGEOFF12: u8 = 9;
 pub const ARM64_RELOC_ADDEND: u8 = 10;
 
-// --- ARM64 linker optimization hints --------------------------------------
-
 pub const LOH_ARM64_ADRP_ADRP: u8 = 1;
 pub const LOH_ARM64_ADRP_LDR: u8 = 2;
 pub const LOH_ARM64_ADRP_ADD_LDR: u8 = 3;
@@ -251,8 +233,6 @@ pub const LOH_ARM64_ADRP_ADD_STR: u8 = 5;
 pub const LOH_ARM64_ADRP_LDR_GOT_STR: u8 = 6;
 pub const LOH_ARM64_ADRP_ADD: u8 = 7;
 pub const LOH_ARM64_ADRP_LDR_GOT: u8 = 8;
-
-// --- x86-64 relocation types -----------------------------------------------
 
 pub const X86_64_RELOC_UNSIGNED: u8 = 0;
 pub const X86_64_RELOC_SIGNED: u8 = 1;
@@ -271,16 +251,12 @@ pub const LC_UUID: u32 = 0x1b;
 /// `uuid_command`: cmd + cmdsize + 16 raw bytes.
 pub const UUID_CMD_SIZE: u32 = 24;
 
-// --- Rebase opcodes (LC_DYLD_INFO rebase stream) ---------------------------
-
 pub const REBASE_TYPE_POINTER: u8 = 1;
 pub const REBASE_OPCODE_DONE: u8 = 0x00;
 pub const REBASE_OPCODE_SET_TYPE_IMM: u8 = 0x10;
 pub const REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x20;
 pub const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
 pub const REBASE_OPCODE_DO_REBASE_ULEB_TIMES: u8 = 0x60;
-
-// --- Bind opcodes (LC_DYLD_INFO bind stream) -------------------------------
 
 pub const BIND_TYPE_POINTER: u8 = 1;
 pub const BIND_SPECIAL_DYLIB_FLAT_LOOKUP: i8 = -2;
@@ -299,8 +275,6 @@ pub const BIND_OPCODE_SET_ADDEND_SLEB: u8 = 0x60;
 pub const BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB: u8 = 0x70;
 pub const BIND_OPCODE_DO_BIND: u8 = 0x90;
 
-// --- Code signing ----------------------------------------------------------
-
 pub const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xfade_0cc0;
 pub const CSMAGIC_CODEDIRECTORY: u32 = 0xfade_0c02;
 pub const CSSLOT_CODEDIRECTORY: u32 = 0;
@@ -310,8 +284,6 @@ pub const CS_HASHTYPE_SHA256: u8 = 2;
 pub const CS_EXECSEG_MAIN_BINARY: u64 = 0x1;
 pub const CS_PAGE_SIZE_LOG2: u8 = 12; // 4 KiB hashing pages
 pub const CODEDIRECTORY_VERSION: u32 = 0x0002_0400;
-
-// --- Compact unwind encoding ------------------------------------------------
 
 /// High bits the linker owns in a compact-unwind encoding word.
 pub const UNWIND_IS_NOT_FUNCTION_START: u32 = 0x8000_0000;
@@ -330,15 +302,11 @@ pub const UNWIND_DWARF_OFFSET_MASK: u32 = 0x00ff_ffff;
 
 pub const UNWIND_SECOND_LEVEL_REGULAR: u32 = 2;
 
-// --- Export trie flags -----------------------------------------------------
-
 pub const EXPORT_SYMBOL_FLAGS_KIND_REGULAR: u64 = 0x00;
 pub const EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL: u64 = 0x01;
 pub const EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE: u64 = 0x02;
 pub const EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION: u64 = 0x04;
 pub const EXPORT_SYMBOL_FLAGS_REEXPORT: u64 = 0x08;
-
-// --- Structures ------------------------------------------------------------
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]

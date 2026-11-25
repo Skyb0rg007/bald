@@ -641,7 +641,7 @@ fn plan_for<'link, const LLD: bool>(
         &mut strtab,
         &mut global_map,
     )?;
-    // --- Group records: signature symbol + member header indices. The
+    // Group records: signature symbol + member header indices. The
     // members' relocation sections join their group (a later link that
     // discards a duplicate group must discard those too); their header
     // indices are assigned below once the rela tables exist.
@@ -732,7 +732,7 @@ fn plan_for<'link, const LLD: bool>(
             }
         };
     }
-    // --- Rewrite relocations into per-output-section tables.
+    // Rewrite relocations into per-output-section tables.
     //
     // A reference into a COMDAT copy that lost its election still has a
     // surviving twin, and in a relocatable link that twin is where the

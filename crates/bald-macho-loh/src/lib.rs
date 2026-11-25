@@ -1,6 +1,3 @@
-//! ARM64 linker-optimization-hint relaxation, plus the relocation-field and
-//! instruction helpers the relocation and link crates share.
-
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write32;
 use rustc_hash::{FxHashMap, FxHashSet};

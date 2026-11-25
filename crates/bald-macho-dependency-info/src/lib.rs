@@ -1,4 +1,3 @@
-//! Xcode linker dependency information.
 use anyhow::{Context, Result};
 use bald_args_macho::MachoArgs;
 use bald_output_io::{OutputTransaction, write_artifact};

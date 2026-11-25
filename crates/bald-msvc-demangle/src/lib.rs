@@ -9,7 +9,6 @@ pub struct Demangler {
     state: bald_msvc_reader::State,
 }
 impl Demangler {
-    /// Create a demangler.
     pub fn new() -> Self {
         Self::default()
     }

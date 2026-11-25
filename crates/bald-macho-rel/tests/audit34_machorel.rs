@@ -1,5 +1,3 @@
-//! Mach-O `-r` audit regressions (round 34, MACHOREL).
-
 use std::fs;
 use std::process::Command;
 
@@ -21,26 +19,11 @@ fn compile(dir: &std::path::Path, name: &str, source: &str) -> Vec<u8> {
     fs::read(output).unwrap()
 }
 
-/// Severity: wrong-output (a corrupted pointer, or a link failure in the
-/// final link). Input: compiler-generated (`CFSTR("hello")` in two
-/// translation units, x86_64).
-///
-/// `-r` coalesces identical constant CFStrings, as ld64 does, by giving the
-/// duplicate descriptor its representative's placement. The duplicate is
-/// still treated as a live atom: its bytes are copied over the
-/// representative's, and its relocations are emitted again at the
-/// representative's offsets. Each descriptor's string pointer is an x86_64
-/// section-relative (`r_extern == 0`) UNSIGNED relocation whose field holds
-/// the input object's own `__cstring` address, so the output field ends up
-/// as the duplicate's input address rebased by both copies' deltas: it
-/// points outside the merged `__cstring` (ld64.lld then rejects the object:
-/// "(__cstring): offset is outside the section"; a bigger string section
-/// would make it silently point at the wrong string). The duplicate
-/// relocations also bind the class reference twice. A merged object must
-/// carry exactly one relocation per descriptor field. Offending code:
-/// `crates/bald-macho-rel/src/layout.rs` `bin_sections`/`copy_contents` and
-/// `crates/bald-macho-rel/src/relocations.rs` `rewrite` (folded literal
-/// atoms are placed, copied and relocated like representatives).
+/// `-r` coalesces identical constant CFStrings, as ld64 does. Each
+/// descriptor's string pointer is a section-relative UNSIGNED relocation
+/// whose field holds the input's own `__cstring` address, so relocating the
+/// folded duplicate again would rebase it twice (ld64.lld then rejects the
+/// object: "(__cstring): offset is outside the section").
 #[test]
 fn coalesced_cfstring_keeps_one_copy_of_its_relocations() {
     let dir = std::env::temp_dir().join(format!("bald-audit34-machorel-cfstring-{}", std::process::id()));

@@ -1,5 +1,3 @@
-//! Extern subtractor pairs for the `__eh_frame` pointers of `-r` output.
-
 use anyhow::Result;
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{Arch, read_field, write_field};

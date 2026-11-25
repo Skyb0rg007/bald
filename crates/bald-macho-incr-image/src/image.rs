@@ -1,7 +1,3 @@
-//! The existing output's load commands: where its segments, sections and
-//! link-edit tables are, and where each command's fields live, so a patch
-//! can rewrite them.
-
 use bald_binary_read::{read_u32_le, read_u64_le};
 use std::fs::File;
 

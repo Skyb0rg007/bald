@@ -1,4 +1,3 @@
-//! ELF allocation and contents implied by output-section descriptions.
 pub mod placement;
 
 pub mod orphans;

@@ -1,6 +1,3 @@
-//! How an executable or shared library binds each symbol it imports: a
-//! PLT entry, a GOT slot, a copy relocation or a symbolic word.
-
 pub mod protected;
 
 use anyhow::{Result, bail};

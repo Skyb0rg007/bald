@@ -1,4 +1,3 @@
-//! Mach-O atom liveness.
 use bald_macho_ids::AtomId;
 use bald_ragged_table::RaggedTable;
 pub struct LiveSections {

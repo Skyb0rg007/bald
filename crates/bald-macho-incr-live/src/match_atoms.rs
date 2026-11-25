@@ -1,7 +1,3 @@
-//! Matching a patch's changed atoms to what the image holds: the old atoms
-//! names anchor them to, identical literals to share, and each name's
-//! recorded global.
-
 use bald_macho_core::OutSec;
 use bald_macho_incr_state::{AtomState, StateView};
 use bald_macho_input::MachoObject;

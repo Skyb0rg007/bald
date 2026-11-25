@@ -1,4 +1,3 @@
-//! Copy partial-link contributions and record their actual file placements.
 pub mod bounds;
 pub mod image;
 pub mod tombstones;

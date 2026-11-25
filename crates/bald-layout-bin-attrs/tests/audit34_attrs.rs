@@ -1,10 +1,3 @@
-//! Round-34 audit of `.riscv.attributes` merging against GNU ld 2.42
-//! (`riscv64-linux-gnu-ld`) and ld.lld 23.
-//!
-//! Each test assembles small objects with `llvm-mc` (only `.attribute`
-//! directives), parses them as the linker does and merges their
-//! attributes with `merge_riscv_attributes`.
-
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
@@ -59,18 +52,11 @@ fn payload(section: &[u8]) -> &[u8] {
     &section[1 + 4 + 6 + 1 + 4..]
 }
 
-/// Severity: wrong-output (valid link refused).
 /// GNU ld (riscv_merge_arch_attr_info) checks each input's arch string for
 /// conflicts but never the merged one, and `h` is the hypervisor extension,
 /// unrelated to Zhinx: ld.lld 23 also links `rv64i2p1_h1p0` with
-/// `rv64i2p1_zhinx1p0` (writing "rv64i2p1_h1p0_zicsr2p0_zfinx1p0_zhinx1p0_zhinxmin1p0"),
-/// and GNU ld links `rv64i2p1_f2p2_d2p2` with `rv64i2p1_zfinx1p0`.
-/// Repro: `.attribute arch, "rv64i2p1_h1p0"` in o0.o and
-/// `.attribute arch, "rv64i2p1_zhinx1p0"` in o1.o; `riscv64-linux-gnu-ld` and
-/// `ld.lld` link; bald (both personalities): "conflicting RISC-V extensions h
-/// and zhinx". f + zfinx: GNU links, bald GNU mode refuses.
-/// Offending code: bald-layout-bin-attrs/src/lib.rs `merge_arch_strings`
-/// (the `zfinx`/`zdinx`/`zqinx`/`zhinx` conflict loop).
+/// `rv64i2p1_zhinx1p0`, and GNU ld links `rv64i2p1_f2p2_d2p2` with
+/// `rv64i2p1_zfinx1p0`.
 #[test]
 fn a34_attrs_11_merged_arch_strings_are_not_conflict_checked_like_lld() {
     if !have_llvm_mc() {
@@ -84,17 +70,10 @@ fn a34_attrs_11_merged_arch_strings_are_not_conflict_checked_like_lld() {
     assert!(merge(&[&[r#"arch, "rv64i2p1_f2p2_d2p2""#], &[r#"arch, "rv64i2p1_zfinx1p0""#]], true).is_err());
 }
 
-/// Severity: wrong-output (section bytes differ from ld.lld).
 /// ld.lld 23 (`RISCVAttributesSection::writeTo`) writes every integer
 /// attribute first, in its `DenseMap` order (atomic_abi 14 before stack_align
 /// 4 before unaligned_access 6 before the privileged-spec tags), then the
 /// string ones (Tag_RISCV_arch).
-/// Repro: one object with `arch "rv64i2p1_a2p1"`, `unaligned_access 1`,
-/// `atomic_abi 1`, `stack_align 16`; `ld.lld -e 0 o.o; readelf -A` lists
-/// Tag 14, stack_align, unaligned_access, arch; bald as ld.lld writes them in
-/// tag order (stack_align, arch, unaligned_access, 14).
-/// Offending code: bald-layout-bin-attrs/src/lib.rs `encode_riscv_attributes`
-/// (BTreeMap order for both personalities).
 #[test]
 fn a34_attrs_12_lld_writes_integer_riscv_attributes_first() {
     if !have_llvm_mc() {
@@ -107,17 +86,9 @@ fn a34_attrs_12_lld_writes_integer_riscv_attributes_first() {
     assert_eq!(payload(&merged), &want[..]);
 }
 
-/// Severity: wrong-output.
 /// LLVM's attribute parser (used by ld.lld 23) stops at any tag below 32 it
 /// does not know ("invalid tag 0x14 at offset 0x1a"), and the attributes
-/// after it are lost: only the ones read before it are merged. bald's
-/// ld.lld personality does this only for tag 16 (x3_reg_usage).
-/// Repro: `llvm-mc -triple=riscv64` of `.attribute arch, "rv64i2p1"`,
-/// `.attribute 20, 1`, `.attribute unaligned_access, 1`; `ld.lld -e 0 u.o`
-/// warns and writes only Tag_RISCV_arch; bald as ld.lld also writes
-/// Tag_RISCV_unaligned_access.
-/// Offending code: bald-layout-bin-attrs/src/lib.rs `parse_riscv_attributes`
-/// (`lld && tag == 16`).
+/// after it are lost: only the ones read before it are merged.
 #[test]
 fn a34_attrs_13_lld_stops_at_any_unknown_low_riscv_tag() {
     if !have_llvm_mc() {

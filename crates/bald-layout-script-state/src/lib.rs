@@ -1,4 +1,3 @@
-//! Shared linker-script layout state and expression environment.
 use anyhow::Result;
 use bald_input_types::{GlobalId, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

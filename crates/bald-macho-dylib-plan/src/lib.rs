@@ -1,5 +1,3 @@
-//! Which dylibs an image loads, how, and which one each import comes from.
-
 use bald_macho_core::DylibUse;
 use bald_macho_dylib::MachoDylib;
 use bald_macho_ids::DylibOrdinal;

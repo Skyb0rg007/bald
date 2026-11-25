@@ -1,4 +1,3 @@
-//! Commit independently owned runs of initialized, fully rendered RELA records.
 pub mod coverage;
 
 use bald_elf_abi::Rela;

@@ -1,4 +1,3 @@
-//! Mach-O's null-link probe and cheap refusals for resized archives.
 mod incremental;
 use bald_args_common::Input;
 use bald_fast_relink_plan::{ForeignVerdict, ResizeProof};

@@ -1,4 +1,3 @@
-//! Immutable context shared by dynamic relocation writers.
 #![forbid(clippy::pub_use)]
 use anyhow::Result;
 use bald_elf_abi::Rela;

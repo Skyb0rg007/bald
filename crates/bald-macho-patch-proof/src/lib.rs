@@ -1,4 +1,3 @@
-//! Proof and signing of plain edits, preserving the original Mach-O output.
 #![cfg(unix)]
 mod image;
 use crate::image::{OutputImage, Pages};

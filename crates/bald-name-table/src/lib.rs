@@ -1,6 +1,3 @@
-//! Collision-safe byte-name interning with caller-owned storage and IDs.
-//! Compact external IDs and inline borrowed/owned keys keep their own layouts.
-
 use hashbrown::HashTable;
 use std::hash::{Hash, Hasher};
 

@@ -1,5 +1,3 @@
-//! Symbol-value and parallel record utilities for ELF layout assignment.
-
 pub mod prep;
 
 use anyhow::{Result, bail};

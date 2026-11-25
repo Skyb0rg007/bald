@@ -1,6 +1,3 @@
-//! Parsing of the dylibs a Mach-O link binds against: binary dylibs (and a
-//! `-bundle_loader` executable) through their export trie or symbol table,
-//! and TAPI text stubs (`.tbd`).
 use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;

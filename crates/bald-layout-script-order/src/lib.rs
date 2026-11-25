@@ -1,5 +1,3 @@
-//! Script output-section ordering and orphan placement.
-
 use bald_layout_insert_contract as insert;
 pub mod inputs;
 pub mod unwind;

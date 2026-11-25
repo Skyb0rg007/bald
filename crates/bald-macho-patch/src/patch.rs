@@ -1,6 +1,3 @@
-//! Prove that a relink only changes plain section bytes, and write them
-//! into the existing output.
-
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;

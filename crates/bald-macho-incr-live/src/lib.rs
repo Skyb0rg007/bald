@@ -1,6 +1,3 @@
-//! Which of a patch's changed objects' atoms are live, as the full link
-//! found them, and the keys that match an atom to its recorded self.
-
 use bald_symbol_pattern::bytes::BytePattern;
 pub mod imports;
 pub mod match_atoms;

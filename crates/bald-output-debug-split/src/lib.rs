@@ -28,7 +28,6 @@ enum Verdict {
     Content,
     /// Keep the header, drop the bytes, become `SHT_NOBITS`.
     NoBits,
-    /// Drop it entirely.
     Drop,
 }
 

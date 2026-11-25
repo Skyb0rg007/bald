@@ -1,18 +1,10 @@
-//! Audit 34 (round 2): ld64.lld `-why_live` matching.
-
 use bald_macho_live_state::LiveSections;
 use bald_macho_why_live::report;
 use std::process::Command;
 
-/// Severity: wrong-output (ld64.lld `-why_live` omits entries).
-/// Status: fixed.
-/// Reference: LLD 23's Mach-O `-why_live` takes glob patterns
+/// LLD 23's Mach-O `-why_live` takes glob patterns
 /// (`config->whyLive` is a `SymbolPatterns`): `-dead_strip -why_live '_l*'`
 /// prints the chain of every live symbol starting with `_l`.
-/// Repro: `ld64.lld -dead_strip -why_live '_l*' mo3.o -lSystem` printed
-/// nothing; bald compared the pattern with each name byte for byte.
-/// Offending function: `bald_macho_why_live::report` (its `definition`
-/// lookup), crates/bald-macho-why-live/src/lib.rs.
 #[test]
 fn why_live_values_are_glob_patterns() {
     if !Command::new("clang").arg("--version").output().is_ok_and(|out| out.status.success()) {

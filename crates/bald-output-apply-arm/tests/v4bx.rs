@@ -1,4 +1,4 @@
-//! A34-ARM32-01: what `--fix-v4bx-interworking` leaves for `bx pc`.
+//! What `--fix-v4bx-interworking` leaves for `bx pc`.
 
 use bald_elf_arm::R_ARM_V4BX;
 use bald_output_apply_arm::{ApplyInput, TlsDesc, apply};
@@ -32,17 +32,11 @@ fn applied(word: u32, fix_v4bx: bool, v4bx_interworking: bool) -> u32 {
     u32::from_le_bytes(dst)
 }
 
-/// Severity: wrong-output (runtime crash on ARMv4: `bx` is undefined there).
-/// Reference: GNU ld (elf32-arm.c `elf32_arm_final_link_relocate`,
+/// GNU ld (elf32-arm.c `elf32_arm_final_link_relocate`,
 /// `R_ARM_V4BX`) under `--fix-v4bx-interworking` (`fix_v4bx == 2`) sends a
 /// marked `bx rN` to its `__bx_rN` glue only when `rN` is not `pc`; `bx pc`
 /// is rewritten as under `--fix-v4bx`, condition and Rm kept: `mov pc, pc`
 /// (`e1a0f00f`, `bxne pc` → `11a0f00f`). GNU ld 2.44 does so.
-/// Repro: `.reloc ., R_ARM_V4BX; bx pc`, `ld --fix-v4bx-interworking`; bald
-/// keeps `e12fff1f`, since the glue scan (bald-arm-a8 `is_v4bx_site`) skips
-/// `pc` and the writer rewrote only under `--fix-v4bx`.
-/// Offender: crates/bald-output-apply-arm/src/lib.rs `apply` (`R_ARM_V4BX`
-/// gated on `fix_v4bx` alone). Fixed: `ApplyInput::v4bx_interworking`.
 #[test]
 fn interworking_rewrites_bx_pc_as_mov_pc_pc() {
     assert_eq!(applied(0xe12f_ff1f, false, true), 0xe1a0_f00f);

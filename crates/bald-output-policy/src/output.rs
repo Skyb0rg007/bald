@@ -1,5 +1,3 @@
-//! Output allocation, copy, and page-lifecycle routing.
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StreamingWriteRoute {
     pub workers: usize,

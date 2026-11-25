@@ -1,4 +1,3 @@
-//! Retain the independent content/target analysis of each code candidate.
 use bald_macho_icf_types::RefinementTarget;
 use bald_macho_ids::ObjectId;
 use bald_macho_input::{MachoObject, MachoSection};

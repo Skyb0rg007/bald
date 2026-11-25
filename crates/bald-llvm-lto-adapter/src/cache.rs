@@ -1,4 +1,3 @@
-//! Map adapter requests to the shared LTO code-generation cache namespace.
 use crate::adapter::Request;
 use bald_llvm_lto_core::cache::{CodegenOptions, namespace as codegen_namespace};
 use std::path::{Path, PathBuf};

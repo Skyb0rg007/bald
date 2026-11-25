@@ -1,4 +1,3 @@
-//! Output section flag aggregation for ordinary contributors.
 use bald_elf_types::{SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::OutputSection;
 #[inline]

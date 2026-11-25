@@ -15,23 +15,11 @@ fn input(rtype: u32, value: i64) -> ApplyInput {
     }
 }
 
-/// Severity: wrong-output (accepts-invalid), low.
-///
-/// Reference: GNU ld 2.42 (bfd `elfnn-aarch64.c`) checks `R_AARCH64_ABS32` and
+/// GNU ld 2.42 (bfd `elfnn-aarch64.c`) checks `R_AARCH64_ABS32` and
 /// `R_AARCH64_ABS16` with `complain_overflow_unsigned`: S + A must lie in
 /// [0, 2^32) / [0, 2^16). A negative value is "relocation truncated to fit".
 /// (LLD 23 accepts the signed-or-unsigned range; ld.lld mode is not affected.)
 ///
-/// Repro: `printf '.globl _start\n.text\n_start:\n.word x - 0x100000001\n.hword
-/// x - 0x100000001\n.data\nx: .word 0\n' | llvm-mc -triple aarch64 -filetype=obj
-/// -o n.o; aarch64-linux-gnu-ld --section-start=.data=0x100000000
-/// -Ttext=0x100100000 n.o` → GNU ld rc 1, "relocation truncated to fit:
-/// R_AARCH64_ABS32 against `.data'" (and ABS16); bald as `ld` rc 0 and writes
-/// `ffffffff ffff`. Same with `--defsym t=-1` and `.word t`.
-///
-/// Offending code: `bald-output-apply-aarch64/src/lib.rs` `apply_with_mode`,
-/// the `R_AARCH64_ABS32` / `R_AARCH64_ABS16` arms accept [i32::MIN, u32::MAX] /
-/// [i16::MIN, u16::MAX] whatever the driver personality.
 #[test]
 fn gnu_mode_refuses_negative_abs32_and_abs16() {
     let err = |message: &str| anyhow::anyhow!("{message}");

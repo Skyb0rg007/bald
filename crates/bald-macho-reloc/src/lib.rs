@@ -1,5 +1,3 @@
-//! Mach-O relocation application for arm64 and x86-64.
-
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 

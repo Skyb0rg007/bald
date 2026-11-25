@@ -1,4 +1,3 @@
-//! Removed output descriptions and their queryable geometry.
 #![forbid(unsafe_code)]
 use rustc_hash::FxHashMap;
 #[derive(Default)]

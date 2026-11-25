@@ -1,4 +1,3 @@
-//! Diagnostics for dynamically generated input relocation records.
 use anyhow::Result;
 use bald_input_types::{FileRef, SectionRelocationId};
 /// Refuse a dynamic relocation aimed at read-only bytes, as `-z text` (the

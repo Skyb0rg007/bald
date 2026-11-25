@@ -1,4 +1,3 @@
-//! Document reachability independent of parser and library representation.
 use std::ops::Range;
 
 pub fn reachable(

@@ -53,7 +53,6 @@ impl SectionGroup {
     }
 }
 
-/// One token of `--section-order`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OrderToken {
     /// `TEXT`, `DATA`, `RODATA`, `BSS`: the sections of that kind that no

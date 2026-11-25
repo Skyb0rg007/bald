@@ -1,4 +1,3 @@
-//! Partial-link table representation, including LLVM's target-independent REL pairs.
 use anyhow::Result;
 use bald_elf_abi::{Rela, put_reloc32};
 use bald_elf_types::SHT_LLVM_CALL_GRAPH_PROFILE;

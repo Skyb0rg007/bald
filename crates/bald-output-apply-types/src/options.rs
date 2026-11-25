@@ -1,4 +1,3 @@
-//! Option-derived policy consumed by relocation application and cache proofs.
 use crate::RelocationLayout;
 use bald_args_elf::{ArmOptions, CallNop};
 

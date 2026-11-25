@@ -1,5 +1,3 @@
-//! Output-file opening, copy planning, mapping, and page preparation.
-
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_error::InternalErrorExt as _;
@@ -355,7 +353,6 @@ pub fn subtract_covered(mut clear: Vec<(u64, u64)>, mut covered: Vec<(u64, u64)>
 /// Padding beyond which a mostly empty image is left sparse.
 const SPARSE_PADDING: u64 = 256 << 20;
 
-/// The bytes the output sections occupy in the file.
 pub fn section_file_bytes(outsecs: &[bald_layout_merge_types::OutputSection]) -> u64 {
     (outsecs.iter()).filter(|section| !section.is_nobits()).fold(0, |bytes, section| bytes.saturating_add(section.size))
 }
@@ -363,9 +360,7 @@ pub fn section_file_bytes(outsecs: &[bald_layout_merge_types::OutputSection]) ->
 /// Allocate what a fresh output's sections and its tables at `tail` store,
 /// leaving the padding between them unallocated (an `--incremental` link's
 /// room after its debug sections). Without it every first store to a page
-/// allocates its block under the inode's lock: the link after a declined
-/// patch of a 3.4 GB image spent a third of its write phase's CPU waiting
-/// there, 2.2 s where a reserved output takes 1.4.
+/// allocates its block under the inode's lock.
 pub fn allocate_sections(file: &std::fs::File, outsecs: &[bald_layout_merge_types::OutputSection], tail: (u64, u64)) {
     #[cfg(target_os = "linux")]
     if bald_output_policy::output::PRODUCTION.late_fallocate(false, false, tail.1)
@@ -396,7 +391,6 @@ pub fn allocate_sections(file: &std::fs::File, outsecs: &[bald_layout_merge_type
     let _ = (file, outsecs, tail);
 }
 
-/// The output bytes the merge write groups span.
 pub fn retained_merge_output_bytes(groups: &[bald_layout_merge_types::MergeWriteGroup<'_>]) -> u64 {
     groups.iter().fold(0u64, |bytes, group| {
         let (first, last) = group.first_and_last();
@@ -602,8 +596,7 @@ static ZERO_PAGE: [u8; 4096] = [0; 4096];
 /// `--incremental` link's room after a debug section) is a hole wherever
 /// nothing was stored since the link that made it, and a hole reads as the
 /// zeros wanted: only what the file holds there is cleared. Punching the
-/// rest out instead flushed and unmapped every prepared page of it, on one
-/// thread (1.6 s of a 2.8 GB image's link).
+/// rest out instead flushes and unmaps every prepared page of it, serially.
 fn stored_parts(file: &std::fs::File, start: usize, end: usize) -> Vec<(usize, usize)> {
     if end - start < ROOM {
         return vec![(start, end)];

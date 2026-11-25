@@ -1,5 +1,3 @@
-//! Plan the output relocation sections requested by `--emit-relocs`.
-
 use anyhow::Result;
 use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;

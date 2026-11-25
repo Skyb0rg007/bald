@@ -1,5 +1,3 @@
-//! Alias symbol attributes shared by full and incremental Mach-O links.
-
 use bald_macho_types::{N_EXT, N_PEXT, Nlist64};
 use rustc_hash::{FxHashMap, FxHashSet};
 

@@ -1,4 +1,3 @@
-//! Sparse writes into an output owned by the current transaction.
 use anyhow::Result;
 use memmap2::MmapMut;
 use std::ops::{Deref, DerefMut, Range};

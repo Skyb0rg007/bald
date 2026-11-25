@@ -1,5 +1,3 @@
-//! Boundary scanning and hashing for SHF_MERGE input sections.
-
 use std::hash::Hasher;
 
 use anyhow::{Result, bail};
@@ -235,8 +233,7 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
             // The scan read every string; its record reads none, which left
             // the first touch to the writers. Those copy a mapping's strings
             // in hash order from every worker at once and queued on its page
-            // tables: PyTorch's debug link spent 300 ms longer writing than
-            // the scan had saved, and 900 ms with its inputs not cached.
+            // tables, costing more than the cached scan saved.
             if section_len >= 4096 {
                 bald_memory_advice::pages::populate_read(obj.section_bytes(section.index()).ok()?);
             }
@@ -733,8 +730,7 @@ fn scan_merge_sections_large_pipelined<'link>(
     let hash2 = pipeline.hash2 || bald_performance_policy::merge::PRODUCTION.second_hash_for_merge(total_bytes);
     // Most sections arrive scanned from the archive parse; the rest (loose
     // objects on the command line, typically) cluster in one stretch of the
-    // input order. Short chunks keep that stretch from landing on one worker:
-    // ClickHouse debug rescans 486 MB here, which took 120 ms nearly alone.
+    // input order. Short chunks keep that stretch from landing on one worker.
     let sections =
         par_collect_ok(merge_inputs.par_iter().with_max_len(16).map(|&section| -> Result<LargeScan<'link>> {
             if let Some(&loaded_idx) = loaded_indices.get(section.file().index())

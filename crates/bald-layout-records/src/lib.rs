@@ -1,6 +1,3 @@
-//! Fixed-size records the layout hands to the output writers: GNU
-//! properties, AArch64 veneers and PT_NOTE segments.
-
 /// One merged GNU property, including the 16-byte AArch64 PAuth core identity.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

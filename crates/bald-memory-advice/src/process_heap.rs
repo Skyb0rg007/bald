@@ -1,5 +1,3 @@
-//! Entry-point callbacks for deferring and restoring initial allocator advice.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static DEFERRER: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();

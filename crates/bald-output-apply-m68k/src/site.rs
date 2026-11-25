@@ -1,6 +1,3 @@
-//! The link-state half of applying an m68k relocation: which GOT entry a
-//! type names, and whether a call routes through a PLT entry.
-
 use anyhow::Result;
 use bald_elf_m68k::{DTP_OFFSET, GOT_SYMBOL, Op, classify};
 use bald_input_types::SymbolId;

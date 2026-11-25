@@ -1,4 +1,3 @@
-//! Mach-O input routing and load coordination.
 use anyhow::{Context, Result};
 use bald_args_common::InputKind;
 use bald_input_load::{InputContext, mmap_input_meta};

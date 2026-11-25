@@ -1,4 +1,4 @@
-//! F162: simultaneous aliases must claim independent working directory entries.
+//! Simultaneous aliases must claim independent working directory entries.
 #[cfg(unix)]
 #[test]
 fn barrier_controlled_alias_claims_survive_failure_and_publication() {

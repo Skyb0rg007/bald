@@ -1,4 +1,3 @@
-//! RISC-V relocation byte formats.
 use anyhow::Result;
 
 /// Decode the ULEB128 at `o`, returning its value and encoded byte length.

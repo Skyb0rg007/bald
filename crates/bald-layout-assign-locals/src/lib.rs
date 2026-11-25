@@ -1,5 +1,3 @@
-//! Each input file's symbol values and its local `.symtab` records.
-
 use bald_got_types::GotTarget;
 use std::mem::MaybeUninit;
 
@@ -257,8 +255,7 @@ fn stripped_value(
 
 /// Local symbol `index` of file `file_index`: write its value and merge
 /// flag, and return its `.symtab` record when it has one. Inlined into both
-/// walks: as a call it reloaded the layout's tables for every symbol, 1% of
-/// a single-threaded mold link.
+/// walks: as a call it reloaded the layout's tables for every symbol.
 #[inline(always)]
 fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bool>(
     context: &FileSymbolContext<'a, 'link, '_>,
@@ -598,11 +595,8 @@ fn build_object_symbols_inner<'a, 'link, const CURSOR: bool, const IFUNCS: bool,
         }
     }
     // RISC-V and LoongArch assemblers retain many temporary labels (`.L`,
-    // `L0^A`) for paired relocations. They need values but never output
-    // symbol records. Start their output records small; price the remaining
-    // names only if actual emitted locals exhaust this space. Temporary
-    // labels need no extra counting pass and cannot overflow a compact
-    // worker arena.
+    // `L0^A`) that need values but never output symbol records, so start
+    // the record capacity small.
     let local_record_capacity =
         if relaxing_machine(object.e_machine) && context.prep.emit_symtab && !context.discard_locals {
             local_capacity.min(64)

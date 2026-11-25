@@ -1,5 +1,3 @@
-//! Build Mach-O dyld rebase, bind, export, chained-fixup, and function-start blobs.
-
 use std::collections::hash_map::Entry;
 
 use anyhow::{Context, Result};

@@ -1,4 +1,3 @@
-//! Mach-O linker-driver orchestration.
 use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;

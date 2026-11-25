@@ -1,4 +1,3 @@
-//! Dependency-keyed DWARF index planning and serialization.
 use bald_output_gdb_index::Index;
 use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_units::DebugSections;

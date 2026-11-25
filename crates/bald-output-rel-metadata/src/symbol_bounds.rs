@@ -1,4 +1,3 @@
-//! Checked symbol indices and string offsets for partial output.
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as integer;
 pub fn add_u64(left: u64, right: u64, what: &str) -> Result<u64> {

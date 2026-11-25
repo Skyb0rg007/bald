@@ -1,4 +1,3 @@
-//! Clear places emitted by deferred dynamic-relocation routing.
 use anyhow::Result;
 use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_SIZE32};
 use bald_input_types::ObjectFile;

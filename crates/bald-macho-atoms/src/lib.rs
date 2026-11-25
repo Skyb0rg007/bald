@@ -1,5 +1,3 @@
-//! Mach-O atom splitting and ICF mode types.
-
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::pairs::paired_relocations;

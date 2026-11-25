@@ -1,6 +1,3 @@
-//! One relocation of a copy job as the shared apply loop hands it to a
-//! target whose GOT and PLT lookups are the plain ones (m68k, SH-4).
-
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_got_types::GotEntry;

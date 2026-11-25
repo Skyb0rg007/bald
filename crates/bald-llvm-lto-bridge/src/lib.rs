@@ -1,4 +1,3 @@
-//! Synchronous C interface to the matching LLVM shared helper.
 mod abi;
 mod comdat;
 mod inputs;

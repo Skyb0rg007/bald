@@ -35,22 +35,8 @@ fn unit_with_type_unit_only_name(endian: Endian) -> Vec<u8> {
     bytes
 }
 
-/// Severity: wrong-output (malformed `.debug_names`; `llvm-dwarfdump --verify`
-/// reports "Name N (float) is not associated with any entries").
-///
-/// Rule: in a DWARF 5 name index every name in the name table owns a
-/// non-empty entry list (DWARF 5 §6.1.1.4.7; LLVM's verifier rejects empty
-/// lists). F1789 made bald skip type-unit entries, as LLD does, but the
-/// merger still registers the name before reading its entries, so a name that
-/// only a type unit defines is written with an empty list.
-///
-/// Repro: `clang++ -g -gdwarf-5 -gpubnames -fdebug-types-section` on a file
-/// whose `union U { int a; float b; }` lives in a type unit; `ld.lld
-/// --debug-names` (bald) then `llvm-dwarfdump --verify` → "Name 22 (float) is
-/// not associated with any entries".
-///
-/// Offender: `crates/bald-output-debug-names/src/read.rs` `unit` (the
-/// `out.by_name.entry(..).or_insert_with` before the type-unit `continue`).
+/// Every name in a DWARF 5 name index owns a non-empty entry list
+/// (DWARF 5 §6.1.1.4.7; LLVM's verifier rejects empty lists).
 #[test]
 fn type_unit_only_names_are_not_emitted_with_empty_entry_lists() {
     for endian in [Endian::Little, Endian::Big] {

@@ -1,4 +1,3 @@
-//! Existing chain-page geometry and first fixups in previously empty segments.
 use bald_binary_read::{read_u16_le, read_u32_le, read_u64_le};
 use bald_macho_chain_encoding::{
     DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_ARM64E_USERLAND, DYLD_CHAINED_PTR_START_MULTI,

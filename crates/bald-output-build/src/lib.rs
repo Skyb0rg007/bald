@@ -1,4 +1,3 @@
-//! Copy-job construction and debug-section compression.
 pub mod symbol_metadata;
 use anyhow::{Context, Result, bail};
 use bald_address_domains::FileOffset;
@@ -317,13 +316,6 @@ impl<'a, 'link> JobLayout<'a, 'link> {
 /// Build the copy jobs, grouped by output section, ascending in file order
 /// within each group — the flat list the write phase consumes, plus one
 /// [`JobSpan`] per non-empty group in ascending output-offset order.
-///
-/// This is a counting sort in three stages. Stage 1 fans out over input
-/// files: each file's kept sections become jobs in an arena slice, tagged
-/// with their output section and counted per output section. Stage 2 turns
-/// those per-file counts into exact destination slots (the prefix pass).
-/// Stage 3 scatters every file's jobs straight into their final positions,
-/// in parallel and with no intermediate per-section vectors to append.
 pub fn build_jobs<'link>(
     storage: &'link LinkStorage,
     cache_session: cache::CacheRecorder<'_>,

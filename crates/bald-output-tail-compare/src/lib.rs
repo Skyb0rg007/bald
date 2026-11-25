@@ -1,4 +1,3 @@
-//! Exact little-endian table-unit checks before the canonical tail writer.
 use bald_elf_abi::{Elf32RangeError, Sym, Sym32};
 use bald_elf_types::SHN_XINDEX;
 

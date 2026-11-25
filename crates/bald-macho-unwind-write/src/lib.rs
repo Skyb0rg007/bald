@@ -1,5 +1,3 @@
-//! Mach-O compact-unwind output emission.
-
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_error::implementation::integer_context as int_context;

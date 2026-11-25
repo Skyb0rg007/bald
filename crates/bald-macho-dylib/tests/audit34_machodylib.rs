@@ -1,20 +1,12 @@
-//! Audit 34 (round 2) text-stub regressions.
-
 use bald_macho_dylib::parse_tbd_text;
 
-/// Severity: wrong-output (accepts a device library in a simulator link).
-/// Input: hand-written TAPI v3 stub.
-///
 /// TAPI v1-v3 stubs name a platform and bare architectures; TextAPI maps
 /// `platform: ios` (or `tvos`, `watchos`) to the simulator only for the
 /// Intel architectures, so `archs: [ arm64 ]` with `platform: ios` is an
 /// iOS *device* library (`arm64-ios`). ld64.lld 23 refuses it in an
 /// `-platform_version ios-simulator` link ("... is incompatible with arm64
 /// (iOS Simulator14.0)"), as ld64 does ("building for iOS Simulator, but
-/// linking in ... built for iOS"). bald accepts the stub and links its
-/// symbols. `crates/bald-macho-tbd-syntax/src/lib.rs`, `matches_platform`
-/// (drops `-simulator` from the requested platform whatever the
-/// architecture), used by `bald_macho_tbd_policy::Yaml::platform`.
+/// linking in ... built for iOS").
 #[test]
 fn legacy_device_platform_stub_is_rejected_for_arm64_simulator() {
     for platform in ["ios", "tvos", "watchos"] {
@@ -69,16 +61,9 @@ fn dylib_command(cmd: u32, name: &str) -> Vec<u8> {
     bytes
 }
 
-/// Severity: wrong-output (malformed input accepted, broken load command).
-/// Input: hand-made binary dylib.
-///
 /// A dylib names itself with LC_ID_DYLIB; ld64.lld 23 (`DylibFile`
 /// constructor) rejects one without it ("dylib missing LC_ID_DYLIB load
-/// command"), as ld64 does. bald silently takes the path it was given on
-/// the command line as the install name, so the client's LC_LOAD_DYLIB
-/// records e.g. a relative build path that dyld cannot load.
-/// `crates/bald-macho-dylib/src/lib.rs`, `parse_dylib_bytes_impl`
-/// (`install_name` defaults to `name`).
+/// command"), as ld64 does.
 #[test]
 fn binary_dylib_without_id_command_is_rejected() {
     use bald_macho_dylib::parse_dylib_bytes;
@@ -95,18 +80,11 @@ fn binary_dylib_without_id_command_is_rejected() {
     assert_eq!(named.install_name, "/usr/lib/libnamed.dylib");
 }
 
-/// Severity: wrong-output (binds through a re-export dyld does not follow).
-/// Input: hand-made binary dylib.
-///
 /// MH_NO_REEXPORTED_DYLIBS promises that a dylib re-exports nothing:
 /// ld64.lld 23 (`DylibFile::parseLoadCommands`) only follows
 /// LC_REEXPORT_DYLIB when the flag is clear (ld64 refuses the
 /// contradiction outright), and dyld skips the re-export search for such an
-/// image. bald follows the LC_REEXPORT_DYLIB anyway, so a client binds the
-/// sub-library's symbols through this dylib (where dyld will not find
-/// them) instead of reporting them undefined.
-/// `crates/bald-macho-dylib/src/lib.rs`, `parse_dylib_bytes_impl` (records
-/// every LC_REEXPORT_DYLIB whatever the header flags).
+/// image.
 #[test]
 fn no_reexported_dylibs_flag_suppresses_reexports() {
     use bald_macho_dylib::parse_dylib_bytes;

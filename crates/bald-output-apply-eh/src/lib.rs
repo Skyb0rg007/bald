@@ -1,5 +1,3 @@
-//! Rebuild and relocate ELF exception-frame sections.
-
 use anyhow::Result;
 use bald_binary_write::{signed32, unsigned32, write_u32_le as write32, write_u64_le as write64};
 use bald_eh_frame_policy::errors::{absolute_in_pic, range_error};

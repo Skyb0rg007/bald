@@ -1,7 +1,3 @@
-//! The values of the GNU linker-plugin API (plugin-api.h) that the host
-//! exchanges with a plugin, and the symbol summary a plugin reports for a
-//! claimed file. Shared by the plugin host and the resolver that answers it.
-
 use std::ffi::c_int;
 #[cfg(unix)]
 use std::ffi::{CStr, c_char};

@@ -1,4 +1,3 @@
-//! Address-sensitive input positions for dynamic relocation accounting.
 use anyhow::Result;
 use bald_layout_bin_types::Bin;
 

@@ -1,4 +1,3 @@
-//! Output choices shared by dynamic section sizing.
 #[derive(Clone, Copy)]
 pub struct DynamicOutputOptions<'a> {
     pub noinhibit_exec: bool,

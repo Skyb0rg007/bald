@@ -1,6 +1,3 @@
-//! ld64 options whose effect depends on the output kind or target, checked
-//! and turned into what the backend takes.
-
 #[cfg(unix)]
 use anyhow::Context as _;
 use anyhow::{Result, bail};

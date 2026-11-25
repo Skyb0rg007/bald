@@ -1,4 +1,3 @@
-//! Validated, borrowed decoding shared by all helper callers.
 use crate::{
     CS_PROFILE_GENERATE, DISCARDED_COMDATS, EMIT_ASM, EMIT_LLVM, FORCE_MULTIPLE, MAGIC, NATIVE,
     PRESERVE_RELOCATION_MODEL, SAVE_MACHO_OBJECTS, STRING_COUNT,

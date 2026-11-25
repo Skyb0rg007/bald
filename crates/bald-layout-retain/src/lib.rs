@@ -1,7 +1,3 @@
-//! Layout state that address assignment retries reuse: the binning and
-//! dynamic shape decided before addresses, and its retention across
-//! thunk and erratum passes.
-
 use bald_input_storage::LinkStorage;
 use bald_layout_types::Layout;
 

@@ -1,4 +1,3 @@
-//! Debug relocation tombstones and reachable legacy location-list rows.
 use anyhow::{Context as _, Result};
 use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_input_types::ObjectFile;

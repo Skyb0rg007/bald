@@ -1,4 +1,3 @@
-//! Resolve aliases to local definitions, commons, or canonical dylib imports.
 use anyhow::{Result, bail};
 use bald_macho_core::Def;
 use bald_macho_ids::DylibOrdinal;

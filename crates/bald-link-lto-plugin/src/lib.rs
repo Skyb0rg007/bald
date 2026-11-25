@@ -1,4 +1,3 @@
-//! Plugin selection, compiler child setup and lifetime management for ELF LTO.
 #![cfg_attr(windows, allow(dead_code))]
 pub mod fat;
 pub mod generated;

@@ -1,4 +1,3 @@
-//! Encode with the full writer and publish changed section boundaries.
 use crate::Added;
 use bald_binary_read::read_u32_le;
 use bald_macho_core::Arch;

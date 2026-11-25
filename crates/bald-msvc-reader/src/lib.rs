@@ -1,4 +1,3 @@
-//! Bounded grammar reader with reusable scratch storage, without result caching.
 use bald_msvc_syntax::{Arena, Id, Kind, Name, Span, Suffix, operator};
 use std::fmt::Write;
 type Result<T> = Option<T>;

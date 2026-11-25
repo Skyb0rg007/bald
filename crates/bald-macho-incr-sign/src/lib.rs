@@ -1,7 +1,3 @@
-//! Re-sign a patched image: page hashes reused where nothing changed,
-//! the UUID derived from them as a full link derives it, and the whole
-//! signature rebuilt for the new code limit.
-
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::{Overlay, PAGE};
 use bald_macho_incr_linkedit::linkedit::Tail;
@@ -22,7 +18,6 @@ struct OldSignature {
     exec_base: u64,
     exec_limit: u64,
     main_binary: bool,
-    /// Its page hashes.
     hashes: Vec<[u8; 32]>,
 }
 

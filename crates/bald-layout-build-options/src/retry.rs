@@ -1,4 +1,3 @@
-//! Architecture retry policy, separate from orchestration state.
 use bald_aarch64_errata_types::Errata;
 use bald_elf_types::Arch;
 use bald_layout_errata as errata;

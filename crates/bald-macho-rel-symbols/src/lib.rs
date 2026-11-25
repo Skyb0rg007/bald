@@ -1,5 +1,3 @@
-//! External-symbol merging and output symbol-table construction for Mach-O -r.
-
 pub mod commons;
 
 use anyhow::{Context, Result, bail};

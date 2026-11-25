@@ -1,5 +1,3 @@
-//! Which sections keep a collecting link's tables as they are, for the
-//! re-placing patch (`bald_elf_replace_kept`).
 use bald_elf_replace_kept::Kept;
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_input_types::{FileRef, InputSectionId};

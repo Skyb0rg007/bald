@@ -232,8 +232,6 @@ pub struct Export<'a> {
     pub reexport: Option<&'a [u8]>,
 }
 
-// --- Export trie -----------------------------------------------------------
-//
 // The trie is a prefix tree over export names. Each node optionally carries
 // terminal info (flags + address ULEB for names that end there) and a list of
 // (edge-substring, child-node-offset) branches. Offsets are absolute within

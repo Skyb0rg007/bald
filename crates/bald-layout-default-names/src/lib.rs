@@ -1,4 +1,3 @@
-//! Canonical section names and architecture-specific default-script policy.
 #[inline(always)]
 fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
     name == prefix || name.starts_with(prefix) && name.get(prefix.len()) == Some(&b'.')

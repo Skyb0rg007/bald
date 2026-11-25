@@ -1,4 +1,3 @@
-//! Link-aware completion of pre-placement assignment diagnostics.
 mod readiness;
 use bald_layout_script_state::{ObjSym, PassInputs};
 struct Inputs<'a>(&'a PassInputs<'a>);

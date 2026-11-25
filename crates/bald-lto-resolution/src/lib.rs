@@ -293,7 +293,6 @@ impl<'a> NativeSymbols<'a> {
     }
 }
 
-/// One file the plugin claimed.
 pub struct ClaimedFile<'a> {
     pub handle: usize,
     /// Claimed while probing COMMON, without publishing archive definitions.

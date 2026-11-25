@@ -1,4 +1,3 @@
-//! Translate source debug coordinates through the current atom placements.
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_commands::out_sec_number;

@@ -1,4 +1,3 @@
-//! Defined-name checks and duplicate-assignment warnings for version scripts.
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
 use bstr::{BStr, ByteSlice};

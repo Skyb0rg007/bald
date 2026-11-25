@@ -1,4 +1,3 @@
-//! State transferred between ELF layout-assignment phases.
 use bald_layout_script_types::EhFrames;
 
 use bald_got_types::GotTable;
@@ -48,7 +47,6 @@ pub struct PreparedSections<'link> {
     pub link_order_targets: Vec<LinkOrderTarget>,
     pub link_warnings: Vec<LinkWarning<'link>>,
     pub order: Vec<OutputSectionId>,
-    /// `SectionLayout::linker_contents`.
     pub linker_contents: Vec<(OutputSectionId, u64, u64)>,
 }
 

@@ -1,4 +1,3 @@
-//! Bounded, atomic side-output records and proofs of their published identities.
 use bald_input_cache_io::stat_path;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

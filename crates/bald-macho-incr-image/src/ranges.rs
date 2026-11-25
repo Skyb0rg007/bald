@@ -1,6 +1,3 @@
-//! Address ranges a patch frees, for the many "is this address in one"
-//! questions every table it rewrites asks.
-
 /// Sorted, merged half-open ranges.
 pub struct Ranges(Vec<(u64, u64)>);
 

@@ -1,4 +1,3 @@
-//! References from Mach-O unwind records to code, personality routines and LSDAs.
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::RelocationInfo;

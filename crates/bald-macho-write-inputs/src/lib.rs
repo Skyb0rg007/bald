@@ -1,4 +1,3 @@
-//! Borrowed Mach-O symbol-table inputs and one phase's compiled visibility policies.
 use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{DylibOrdinal, OutputSectionId};
 use bald_macho_input::MachoObject;

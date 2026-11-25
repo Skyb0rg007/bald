@@ -1,4 +1,3 @@
-//! Replay native/IR archive discovery using cached symbol metadata.
 use anyhow::Result;
 use bald_llvm_lto::Session;
 use bald_llvm_lto::native::NativeInput;

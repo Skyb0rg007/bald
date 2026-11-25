@@ -1,4 +1,3 @@
-//! Group GDB pubnames by symbol without serializing all name hashing.
 pub mod table;
 pub mod units;
 use anyhow::{Result, bail};

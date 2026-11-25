@@ -1,4 +1,3 @@
-//! Convert live constructor pointers to read-only, header-relative offsets.
 use anyhow::Result;
 use bald_error::implementation::{message, missing};
 use bald_macho_core::{Arch, Imports};

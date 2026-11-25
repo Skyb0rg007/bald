@@ -1,4 +1,4 @@
-//! A34-TLSLAYOUT-07: what a TLS descriptor call relaxed to local-exec
+//! What a TLS descriptor call relaxed to local-exec
 //! becomes on cores without Thumb-2.
 
 use bald_elf_arm::R_ARM_THM_TLS_CALL;
@@ -34,20 +34,11 @@ fn relaxed_thumb_call(cpu_arch: u64) -> [u8; 4] {
     dst
 }
 
-/// Severity: wrong-output (runtime crash: SIGILL on ARMv5TE/ARMv6 Thumb).
-/// Reference: GNU ld (elf32-arm.c `elf32_arm_final_link_relocate`, TLS
+/// GNU ld (elf32-arm.c `elf32_arm_final_link_relocate`, TLS
 /// descriptor relaxation) replaces a relaxed `R_ARM_THM_TLS_CALL` `blx`
 /// with two 16-bit NOPs (`bf00 bf00`) unless the output may use Thumb-2,
 /// and with `nop.w` only for ARMv7 and later: GNU ld 2.44 writes
 /// `bf00 bf00` for `.arch armv5te`/`armv6` (and attribute-less) objects.
-/// Repro: a Thumb `ldr r0, 1f; blx v(tlscall)` / `.word v(tlsdesc) + ...`
-/// sequence against a local `.tdata` variable in a `.arch armv6` object,
-/// static `ld`: bald writes `nop.w` (`f3af 8000`), a Thumb-2 instruction, so
-/// the program dies with SIGILL under `qemu-arm -cpu arm1136` while GNU
-/// ld's output runs.
-/// Offending function: crates/bald-output-apply-arm/src/lib.rs `apply`
-/// (`R_ARM_THM_TLS_CALL` / `TlsDesc::Local` arm writes `THUMB_NOP_W`
-/// without checking `has_thumb2(cpu_arch)`).
 #[test]
 fn a34_tlslayout_07_relaxed_thumb_tls_call_uses_16_bit_nops_before_thumb2() {
     // Tag_CPU_arch 6 is ARMv6, 4 ARMv5TE; 10 (ARMv7) has Thumb-2.

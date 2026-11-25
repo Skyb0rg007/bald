@@ -1,4 +1,3 @@
-//! The inlined install names guessed ahead of a stub's parse.
 use bald_macho_tbd_syntax::guess_inlined_install_names;
 
 #[test]

@@ -1,4 +1,3 @@
-//! Stable input ordering, including late-created backend sections.
 pub mod own;
 
 use anyhow::Result;

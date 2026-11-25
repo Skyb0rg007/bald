@@ -1,5 +1,3 @@
-//! Universal native linker dispatch; each format owns its callable frontend.
-
 use bald_input_format::InputFormat;
 use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeBackend};
 

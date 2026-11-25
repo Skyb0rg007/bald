@@ -1,4 +1,3 @@
-//! Placement of rebuilt ELF unwind tables.
 use bald_elf_types::{SHF_ALLOC, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{EhFrames, OutSecs};

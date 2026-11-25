@@ -1,4 +1,3 @@
-//! Resolver records for address words in a static executable.
 use crate::DynamicLayout;
 use anyhow::Result;
 use bald_elf_types::{Arch, R_X86_64_64, R_X86_64_IRELATIVE};

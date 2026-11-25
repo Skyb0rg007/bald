@@ -14,12 +14,6 @@ const PHDR_SIZE: u64 = 56;
 const SHDR_SIZE: u64 = 64;
 
 /// The same three, and the symbol entry, at the width the target writes.
-///
-/// bald lays out and computes in 64 bits whatever the target is; these are
-/// the sizes of what actually reaches the file, which is where the two
-/// classes differ. Keeping them as functions of the architecture — rather
-/// than a second set of constants — means a 32-bit link cannot silently use
-/// a 64-bit size somewhere the compiler would not notice.
 pub const fn ehdr_size(arch: bald_elf_types::Arch) -> u64 {
     if arch.is_32bit() { 52 } else { EHDR_SIZE }
 }
@@ -419,14 +413,10 @@ mod section_remapper_tests {
     }
 }
 
-/// Instruction relaxation removes bytes from sections (a RISC-V
-/// `auipc+jalr` call collapses to `jal`, a `lui+addi` pair to a
-/// gp-relative `addi`, and R_RISCV_ALIGN padding shrinks to the minimum).
-/// This records, per input section, the byte ranges deleted — sorted, non
-/// overlapping — so every symbol value, relocation offset, and copied byte
-/// downstream maps through the same view. Empty for every non-relaxed
-/// section, where all maps are the identity. x86-64 basic-block relaxation
-/// uses the same ranges for deleted tail jumps.
+/// Byte ranges instruction relaxation deleted, per input section, sorted and
+/// non-overlapping, so every symbol value, relocation offset, and copied
+/// byte downstream maps through the same view. x86-64 basic-block
+/// relaxation uses the same ranges for deleted tail jumps.
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct Deletions {
     map: FxHashMap<InputSectionId, SectionDels>,
@@ -473,11 +463,7 @@ impl Deletions {
 
     /// Output offset of an input byte at `off`: subtract every deletion that
     /// ends at or before it. Bytes inside a deleted range never survive to be
-    /// referenced (deletions cover only removed instruction tails). Deletions
-    /// are sorted and non-overlapping, so `o + c` is monotonic — binary-search
-    /// the count of deletions ending at/before `off` and read the prefix sum.
-    /// Inline: on every non-relaxed link this is one load and a branch, and
-    /// it runs once per section symbol in layout.
+    /// referenced (deletions cover only removed instruction tails).
     #[inline(always)]
     pub fn remap(&self, section: InputSectionId, off: u64) -> u64 {
         // No relaxation: identity, no map lookup.

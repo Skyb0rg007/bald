@@ -1,5 +1,3 @@
-//! Mach-O universal-file slice selection.
-
 use anyhow::{Context, Result, bail};
 #[cfg(test)]
 use bald_macho_types::MH_MAGIC_64;

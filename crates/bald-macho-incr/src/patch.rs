@@ -1,6 +1,3 @@
-//! Patch an `--incremental` image: re-place the changed objects, rewrite
-//! the tables they appear in, re-sign, and record the new state.
-
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;

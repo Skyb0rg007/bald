@@ -24,16 +24,9 @@ fn section(name: &[u8]) -> OutputSection {
     }
 }
 
-/// Severity: crash (ld.lld-mode `-s` link panics: index out of bounds).
-/// Reference: LLD 23 links `ld.lld -s a.o` (also `-pie -s`, `-shared -s`,
+/// LLD 23 links `ld.lld -s a.o` (also `-pie -s`, `-shared -s`,
 /// and `clang/gcc -fuse-ld=lld -static -s`, whose glibc start-up names
 /// `__init_array_end`) and the program runs.
-/// Repro: an output with `.init_array` and a reference to
-/// `__init_array_end`; with `-s` no `.symtab` is written, so the
-/// section-index table passed here is empty.
-/// Offender: crates/bald-layout-symbol-range/src/lib.rs `lld_end_section`
-/// indexed `indices[id]` unconditionally (A34-FIXREGRESS9-01; e2e repro
-/// `crates/bald/tests/elf_options_output/strip_all_init_array_end.rs`).
 #[test]
 fn lld_end_section_without_a_symbol_table_has_no_index() {
     let outsecs = vec![section(b".init_array")];

@@ -1,6 +1,3 @@
-//! Changed objects split as in the full link, with names resolved against the recorded
-//! image, their live atoms found and placed in the room the image kept.
-
 use bald_macho_core::{Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, DylibOrdinal, OutputSectionId};
 use bald_macho_incr_changed::Changed;

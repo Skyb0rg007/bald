@@ -1,5 +1,3 @@
-//! Merge inputs indexed by file and section.
-
 use crate::MergeInputId;
 
 /// Merge inputs by file, each file's sorted by section: a lookup is a short

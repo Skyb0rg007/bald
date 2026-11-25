@@ -1,4 +1,3 @@
-//! Deferred Mach-O symbol-table records and their byte-name identities.
 use bald_macho_names::NameId;
 use bald_macho_types::Nlist64;
 

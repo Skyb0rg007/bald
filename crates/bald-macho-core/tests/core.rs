@@ -1,5 +1,3 @@
-//! The Mach-O core types' behaviour.
-
 use bald_macho_core::{OutputKind, OutputMode, checked_align_up, matches_symbol_pattern};
 
 #[test]

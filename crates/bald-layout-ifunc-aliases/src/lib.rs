@@ -1,4 +1,3 @@
-//! Preserve canonical IFUNC addresses through linker-defined aliases.
 pub mod exported;
 pub mod got;
 pub mod lld;

@@ -1,4 +1,3 @@
-//! Per-pass facts the script walker derives without per-section state.
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 use bald_error::implementation::{literal, message, missing};
 use bald_layout_merge_types::OutputSection;

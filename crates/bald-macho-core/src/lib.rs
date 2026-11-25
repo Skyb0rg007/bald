@@ -1,6 +1,3 @@
-//! Shared Mach-O linking model: target arch, output kinds, output
-//! sections and placements, import tables, stub emission, and the
-//! byte-level read/write helpers every Mach-O crate shares.
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write32;
 use bald_error::implementation::integer_context_message as int_context_message;

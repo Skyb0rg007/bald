@@ -1,4 +1,3 @@
-//! Calls overwritten by executable traditional TLS relaxation.
 use bald_elf_types::{
     R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_TLSGD_ADD_LO12_NC, R_AARCH64_TLSGD_ADR_PREL21,
     R_AARCH64_TLSGD_MOVW_G0_NC, R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PREL21,

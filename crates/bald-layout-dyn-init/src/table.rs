@@ -1,4 +1,3 @@
-//! Size the runtime loader's dynamic table.
 use bald_elf_types::{DF_TEXTREL, SHF_ALLOC, SHF_WRITE, SHT_DYNAMIC};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;

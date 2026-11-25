@@ -1,4 +1,3 @@
-//! Range-checked prefixed PowerPC64 relocation fields.
 use bald_elf_ppc64::{Abi, fits34, patch34};
 
 pub trait RelocationError {

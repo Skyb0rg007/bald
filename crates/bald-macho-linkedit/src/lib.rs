@@ -1,6 +1,3 @@
-//! Mach-O link-edit data: where each piece goes, and putting it there,
-//! either in memory after the image or straight into the output file.
-
 use anyhow::{Context, Result};
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use std::path::Path;

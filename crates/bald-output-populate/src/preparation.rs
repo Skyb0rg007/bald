@@ -1,5 +1,3 @@
-//! Own either an already retained mapping or its background preparation.
-
 pub enum Preparation {
     Mapped(std::fs::File, memmap2::MmapMut),
     Worker(std::thread::JoinHandle<(std::fs::File, memmap2::MmapMut)>),

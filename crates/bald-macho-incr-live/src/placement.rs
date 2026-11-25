@@ -1,4 +1,3 @@
-//! Placement rules shared by recording and changed-atom allocation.
 use bald_input_types::IncrementalSlack;
 use bald_macho_core::OutSec;
 use bald_macho_incr_state::AtomState;
@@ -16,7 +15,6 @@ pub fn patch_slack(size: u64) -> IncrementalSlack {
     IncrementalSlack { frames: bald_macho_core::eh_frame_slack(size), code: 0 }
 }
 
-/// Whether an atom defines an external symbol.
 pub fn defines_external(object: &MachoObject, symbols: &[usize]) -> bool {
     symbols.iter().any(|&index| object.symbols[index].is_ext())
 }

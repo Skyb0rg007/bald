@@ -1,6 +1,3 @@
-//! Removing working files a link leaves behind: its own when it is
-//! interrupted, and those of earlier links that were killed outright.
-
 use std::path::Path;
 
 // The high bit stops new changes once a handler begins cleanup. Each active

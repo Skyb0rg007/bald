@@ -1,4 +1,3 @@
-//! Shared script-declared PHDR membership, independent of layout consumers.
 use anyhow::Result;
 use bald_elf_types::{PT_INTERP, PT_LOAD, SHF_ALLOC};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

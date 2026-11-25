@@ -1,4 +1,3 @@
-//! Background preparation of writable output pages without changing old bytes.
 pub mod preparation;
 
 use memmap2::MmapMut;
@@ -81,9 +80,7 @@ impl Control {
     /// preparation can continue there. The caller must know the image needs
     /// at least that many bytes: pages past its final size are truncated
     /// again, serially.
-    /// `bytes` is only evaluated for a growable mapping. A preparing worker
-    /// extends the file once it reaches the old end: the `fallocate` took
-    /// 80 ms on Clang debug's 1.8 GB growth, with every link worker idle.
+    /// `bytes` is only evaluated for a growable mapping.
     pub fn grow_to(&self, bytes: impl FnOnce() -> usize) {
         if self.grow.is_some() {
             self.requested.fetch_max(bytes(), Ordering::AcqRel);

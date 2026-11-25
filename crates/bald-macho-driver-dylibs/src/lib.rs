@@ -1,5 +1,3 @@
-//! Mach-O dynamic-library parsing and re-export discovery.
-
 use anyhow::{Context, Result, bail};
 use bald_input_load::{InputContext, mmap_input_opened};
 use bald_input_storage::par_collect_ok;

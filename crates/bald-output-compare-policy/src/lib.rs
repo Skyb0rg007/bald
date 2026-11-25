@@ -1,4 +1,3 @@
-//! Resource routing for bounded reused-output comparison.
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
 // Saturating bounds also fit the 32-bit test model. Preparation keeps its
 // existing prefix cap; canonical comparison uses bounded scratch.

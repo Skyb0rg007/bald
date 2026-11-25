@@ -1,5 +1,3 @@
-//! Mach-O relocation target address resolution.
-
 pub mod liveness;
 
 use anyhow::{Result, bail};
