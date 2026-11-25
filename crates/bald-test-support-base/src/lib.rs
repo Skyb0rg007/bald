@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub mod cross;
 pub mod elf_core;
@@ -36,4 +36,13 @@ pub fn wait_child(child: &mut std::process::Child, timeout: std::time::Duration)
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// `dir/name`, a link to bald, so bald runs under the personality `name` selects.
+pub fn bald_as(dir: &Path, name: &str) -> PathBuf {
+    let link = dir.join(name);
+    if !link.exists() {
+        fs::make_file_link(bald_executable(), &link).unwrap();
+    }
+    link
 }
