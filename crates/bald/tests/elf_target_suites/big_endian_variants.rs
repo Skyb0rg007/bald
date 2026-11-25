@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use bald_test_support_base::cross::mold;
 use bald_test_support_base::elf_tools::{available, readelf};
 
 const RT_H: &str = r#"
@@ -434,7 +435,6 @@ const SH4EB: Variant = Variant {
 
 const VARIANTS: [&Variant; 5] = [&AARCH64_BE, &ARMEB, &RISCV64_BE, &RISCV32_BE, &SH4EB];
 
-const MOLD: &str = "/dev/shm/bald-mold-attribution-build/release/mold";
 const ARM_GCC: &str = "arm-linux-gnueabihf-gcc";
 
 fn arm_gcc() -> bool {
@@ -457,10 +457,6 @@ impl Variant {
     fn qemu(&self) -> Option<&'static str> {
         self.qemu.filter(|qemu| available(qemu))
     }
-}
-
-fn mold() -> bool {
-    Path::new(MOLD).exists()
 }
 
 struct T {
@@ -558,7 +554,7 @@ impl T {
             command
         } else {
             let emulation = if big { self.v.emulation } else { self.v.emulation_le };
-            let mut command = Command::new(MOLD);
+            let mut command = Command::new(mold().expect("the reference mold"));
             command.args(["-m", emulation]);
             command
         };
@@ -966,8 +962,8 @@ fn assert_gnu_tlsdesc_tags(file: &Path, expected: bool) {
 
 #[test]
 fn shared_libraries_and_their_users_match_reference_linkers() {
-    if !mold() {
-        eprintln!("skipping: no mold");
+    if mold().is_none() {
+        eprintln!("skipping: no reference mold (set BALD_MOLD)");
         return;
     }
     for v in VARIANTS {

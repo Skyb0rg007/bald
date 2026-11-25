@@ -1404,7 +1404,8 @@ Big-endian ELFCLASS64 with e_flags ABI 2, used by musl. ELFv1 `.opd` objects
 and explicit ABI mismatches are rejected; `-m elf64ppc` accepts both
 big-endian ABIs. Everything follows the ppc64le rules, including their
 limitations; static, dynamic, PIE, static PIE, shared, `-r` and LLVM LTO are
-supported. Tests with a real musl sysroot need `BALD_PPC64BE_MUSL_ROOT`.
+supported. Tests with a real musl sysroot need `BALD_PPC64BE_MUSL_ROOT`, which
+`scripts/build-ppc64be-musl.sh` builds.
 
 ## ppc64 ELF (big-endian, ELFv1)
 

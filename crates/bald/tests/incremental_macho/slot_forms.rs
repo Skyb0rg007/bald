@@ -84,10 +84,9 @@ fn patched_loads_relax_local_definitions_and_keep_weak_thread_cells() {
     if !have_tools() {
         return;
     }
-    let Some(sdk) = Sdk::probe() else {
-        eprintln!("skipping: thread variables need the SDK's libSystem");
-        return;
-    };
+    // The stand-in libSystem exports `__tlv_bootstrap`; only a Mach-O host
+    // runs the results.
+    let sdk = Sdk::or_stand_in();
     for platform in ["11.0", "14.0"] {
         let t = Md::new();
         let main = t.cc_with("main.c", MAIN, &["-O1"]);

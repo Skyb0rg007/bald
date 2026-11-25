@@ -63,11 +63,12 @@ pub fn run_glibc(gcc: &str, qemu: &str, exe: &Path, dynamic: bool, want: &str) {
     assert!(stdout.starts_with(want), "unexpected output: {stdout:?}");
 }
 
-/// The reference mold binary, when it exists (`BALD_MOLD` overrides the path).
+/// The reference mold binary, when it exists: `BALD_MOLD`, else the pinned
+/// build scripts/setup.sh makes under the default reference directory.
 pub fn mold() -> Option<PathBuf> {
     let mold = std::env::var_os("BALD_MOLD")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/dev/shm/bald-mold-attribution-build/release/mold"));
+        .unwrap_or_else(|| PathBuf::from("/home/user/reference/mold/target/release/mold"));
     mold.exists().then_some(mold)
 }
 

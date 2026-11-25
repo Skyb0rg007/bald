@@ -179,24 +179,35 @@ fn mingw_input_constructor_insert_and_delete_keep_runtime_behavior() {
     let directory = t.path("bald-bin");
     std::fs::create_dir(&directory).unwrap();
     bald_as(&directory, "ld.lld");
-    // A driver configured `--with-ld=<path>` (Ubuntu's) runs that ld whatever
-    // `-B` and `-fuse-ld` say; collect2 -v prints the linker it runs.
+    // A GCC configured `--with-ld=<path>` (Ubuntu's) runs that ld whatever
+    // `-B` and `-fuse-ld` say; collect2 -v prints the linker it runs. Clang's
+    // MinGW driver then links the same GCC runtime through ld.lld instead.
     let probe = Command::new("x86_64-w64-mingw32-gcc")
         .current_dir(t.dir.path())
         .arg(format!("-B{}/", directory.display()))
         .args(["-fuse-ld=lld", "-v", "main.o", "state.o", "empty.o", "-o", "probe.exe"])
         .output()
         .unwrap();
-    if !String::from_utf8_lossy(&probe.stderr).contains(&format!("{}/ld.lld", directory.display())) {
-        eprintln!("skipping: x86_64-w64-mingw32-gcc ignores -B/-fuse-ld=lld (built --with-ld)");
+    let gcc_uses_lld = String::from_utf8_lossy(&probe.stderr).contains(&format!("{}/ld.lld", directory.display()));
+    if !gcc_uses_lld && !has("clang") {
+        eprintln!("skipping: x86_64-w64-mingw32-gcc ignores -B/-fuse-ld=lld (built --with-ld) and clang is missing");
         return;
     }
+    let driver = || {
+        if gcc_uses_lld {
+            Command::new("x86_64-w64-mingw32-gcc")
+        } else {
+            let mut clang = Command::new("clang");
+            clang.arg("--target=x86_64-w64-mingw32");
+            clang
+        }
+    };
     for (shape, expected) in [("empty", 10), ("ctor", 30), ("empty", 10)] {
         std::fs::copy(t.path(&format!("{shape}.o")), t.path("selected.o")).unwrap();
         for (prefix, image, cached) in
             [(reference_lld_dir(), "reference.exe", false), (directory.as_path(), "warm.exe", true)]
         {
-            let mut command = Command::new("x86_64-w64-mingw32-gcc");
+            let mut command = driver();
             command.current_dir(t.dir.path()).arg(format!("-B{}/", prefix.display())).args([
                 "-fuse-ld=lld",
                 "main.o",

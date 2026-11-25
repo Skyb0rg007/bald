@@ -181,6 +181,8 @@ done
 for arch in aarch64 aarch64_be arm armeb i386 ppc ppc64 ppc64le riscv32 riscv64 s390x sparc64 sh4 sh4eb m68k loongarch64; do
     $SUDO ln -sf "/usr/bin/qemu-$arch-static" "/usr/local/bin/qemu-$arch"
 done
+# The ppc64be ELFv2 suite's musl sysroot, built with the cross compiler above.
+background ppc64be-musl $SUDO "$ROOT/scripts/build-ppc64be-musl.sh" "$TEST_PREFIX"
 
 # CREL and table64 fixture producers need newer clang without changing the
 # default compiler used with the native LLVM SDK. The feature-specific
@@ -238,9 +240,10 @@ done
 
 # Point cargo at GNU ld 2.44, its MinGW build and libctf through
 # BALD_REFERENCE_GNU_LD, BALD_REFERENCE_MINGW_LD and BALD_REFERENCE_LIBCTF,
-# and at LLVM 22 through BALD_TEST_NEWER_LLVM, in the user's cargo config:
-# setup runs once, outside the sessions' shells, so an exported variable would
-# not reach them.
+# at LLVM 22, the musl sysroot and mold through BALD_TEST_NEWER_LLVM,
+# BALD_PPC64BE_MUSL_ROOT and BALD_MOLD, in the user's cargo config: setup runs
+# once, outside the sessions' shells, so an exported variable would not reach
+# them.
 "$GNU_LD" --version | head -1
 "$MINGW_LD" --version | head -1
 CARGO_CONFIG="${CARGO_HOME:-$HOME/.cargo}/config.toml"
@@ -260,6 +263,10 @@ cargo_env BALD_REFERENCE_GNU_LD "$GNU_LD"
 cargo_env BALD_REFERENCE_MINGW_LD "$MINGW_LD"
 cargo_env BALD_REFERENCE_LIBCTF "$LIBCTF"
 cargo_env BALD_TEST_NEWER_LLVM /usr/lib/llvm-22
+cargo_env BALD_PPC64BE_MUSL_ROOT "$TEST_PREFIX/musl-1.2.4-powerpc64"
+# The pinned mold is built only with BALD_SETUP_BENCH=1 (about four minutes);
+# the big-endian and LoongArch suites compare with it when it is there.
+[ ! -x "$REF/mold/target/release/mold" ] || cargo_env BALD_MOLD "$REF/mold/target/release/mold"
 
 # The LTO tests build libbald-lto on first use and skip without a shared
 # LLVM SDK.

@@ -620,6 +620,7 @@ fn relaxation_matches_mold() {
         return;
     }
     let Some(mold) = mold() else {
+        eprintln!("skipping: no reference mold (set BALD_MOLD)");
         return;
     };
     let t = T::new();
