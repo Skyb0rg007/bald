@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub struct Selected<'a> {
-    objects: Vec<(String, [u8; 16])>,
+    /// Each object's digest, or none when it comes from a file whose
+    /// identity the cache proves unchanged: it is what the state recorded.
+    objects: Vec<(String, Option<[u8; 16]>)>,
     /// The archives the frontend read, compared with the patch's reads only
     /// where those changed: hashing them all took 0.13 s for Debug clang.
     archives: Vec<(String, &'a [u8])>,
@@ -28,20 +30,31 @@ impl<'a> Selected<'a> {
     pub fn has_imports(&self) -> bool {
         !self.imports.is_empty()
     }
+    /// `unchanged`: whether an input file still has the identity the cache
+    /// recorded for it, read when the link loaded it.
     pub fn capture(
         objects: &[CoffObject<'_>],
         paths: &[PathBuf],
         data: &[&'a [u8]],
         imports: &[bald_coff_archive::ShortImport],
+        unchanged: &(dyn Fn(&std::path::Path) -> bool + Sync),
     ) -> Self {
-        // Every object's digest: hundreds of megabytes in Debug links.
         use rayon::prelude::*;
+        // An object's input: a loose object's path, or its archive's.
+        let files: std::collections::HashMap<String, &std::path::Path> =
+            (paths.iter()).map(|path| (bald_input_file_name::of_path(path).into_owned(), path.as_path())).collect();
+        let file =
+            |name: &str| files.get(name).or_else(|| files.get(name.strip_suffix(')')?.rsplit_once('(')?.0)).copied();
         Self {
             imports: bald_pe_guid::codec::fields(imports),
+            // Digests of the rest: hundreds of megabytes in Debug links.
             objects: objects
                 .par_iter()
                 .filter(|o| semantic(&o.name))
-                .map(|o| (o.name.clone(), bald_pe_write_plan::coff_content_digest(o)))
+                .map(|o| {
+                    let digest = file(&o.name).is_none_or(|path| !unchanged(path));
+                    (o.name.clone(), digest.then(|| bald_pe_write_plan::coff_content_digest(o)))
+                })
                 .collect(),
             archives: paths
                 .iter()
@@ -63,7 +76,7 @@ impl<'a> Selected<'a> {
         };
         names
             && state.archives.iter().map(|a| a.0.as_str()).eq(self.archives.iter().map(|a| a.0.as_str()))
-            && self.archives.iter().all(|(name, read)| changed.get(name).is_none_or(|bytes| bytes.as_ref() == *read))
+            && self.archives.iter().all(|(name, read)| changed.get(name).is_none_or(|bytes| same(bytes.as_ref(), read)))
     }
     /// A matching selected name is insufficient when a loose source changes
     /// between frontend loading and the patch's stable reads.
@@ -95,6 +108,12 @@ impl<'a> Selected<'a> {
         }
     }
 }
+/// Whether two reads of an archive agree, hundreds of megabytes compared in parallel.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    use rayon::prelude::*;
+    const PIECE: usize = 1 << 20;
+    a.len() == b.len() && a.par_chunks(PIECE).zip(b.par_chunks(PIECE)).all(|(a, b)| a == b)
+}
 fn has_order(state: &State<'_>) -> bool {
     state.roots.as_ref().and_then(|r| r.selection_order.as_ref()).is_some_and(|o| o.owners.is_some())
 }
@@ -114,7 +133,7 @@ fn ordered_indices(state: &State<'_>) -> Option<Vec<usize>> {
         })
         .collect()
 }
-fn names_match<'a>(expected: &[(String, [u8; 16])], actual: impl Iterator<Item = &'a str>) -> bool {
+fn names_match<'a>(expected: &[(String, Option<[u8; 16]>)], actual: impl Iterator<Item = &'a str>) -> bool {
     actual.filter(|name| selectable(name)).eq(expected.iter().map(|o| o.0.as_str()))
 }
 /// What the frontend's selection can contain.
@@ -122,7 +141,7 @@ fn selectable(name: &str) -> bool {
     semantic(name) && !linker_made(name)
 }
 fn objects_match<'a>(
-    expected: &[(String, [u8; 16])],
+    expected: &[(String, Option<[u8; 16]>)],
     actual: impl Iterator<Item = (usize, &'a str, [u8; 16])>,
     found: &[(usize, &[u8])],
 ) -> bool {
@@ -134,7 +153,7 @@ fn objects_match<'a>(
         };
         if name != selected
             || changes.get(&index).map_or(Some(old), |bytes| bald_pe_write_plan::coff_bytes_digest(bytes))
-                != Some(*hash)
+                != Some(hash.unwrap_or(old))
         {
             return false;
         }
@@ -152,7 +171,7 @@ mod tests {
     }
     #[test]
     fn selected_membership_and_load_order_are_both_required() {
-        let expected = vec![("one".into(), [1; 16]), ("two".into(), [2; 16])];
+        let expected = vec![("one".into(), Some([1; 16])), ("two".into(), Some([2; 16]))];
         assert!(names_match(&expected, ["one", "<auto-import>", "two", "<incremental>"].into_iter()));
         for actual in [vec!["two", "one"], vec!["one"], vec!["one", "two", "extra"], vec!["one", "one"]] {
             assert!(!names_match(&expected, actual.into_iter()));
@@ -166,21 +185,33 @@ mod tests {
         let b = data(2);
         let old = bald_pe_write_plan::coff_bytes_digest(&a).unwrap();
         let new = bald_pe_write_plan::coff_bytes_digest(&b).unwrap();
-        let expected = vec![("one".into(), new)];
+        let expected = vec![("one".into(), Some(new))];
         assert!(objects_match(&expected, [(3, "one", old)].into_iter(), &[(3, &b)]));
         assert!(!objects_match(&expected, [(3, "one", old)].into_iter(), &[(3, &a)]));
         assert!(!objects_match(&expected, [(3, "one", old)].into_iter(), &[]));
         assert!(!objects_match(&expected, [(3, "one", old)].into_iter(), &[(3, &[])]));
         assert!(!objects_match(&expected, [(3, "one", new), (4, "extra", old)].into_iter(), &[]));
         assert!(!objects_match(&expected, std::iter::empty(), &[]));
+        // From a file the cache proves unchanged, the frontend read what the
+        // state recorded: the patch must not have found it changed.
+        let unchanged = vec![("one".into(), None)];
+        assert!(objects_match(&unchanged, [(3, "one", old)].into_iter(), &[]));
+        assert!(!objects_match(&unchanged, [(3, "one", old)].into_iter(), &[(3, &b)]));
     }
     #[test]
     fn capture_uses_semantic_coff_bytes_and_exact_archive_bytes() {
         let data = data(7);
         let object = bald_coff::CoffObject::parse("one", &data).unwrap();
         let archive = b"!<arch>\n";
-        let captured = Selected::capture(&[object], &["members.lib".into()], &[archive], &[]);
-        assert_eq!(captured.objects, vec![("one".into(), bald_pe_write_plan::coff_bytes_digest(&data).unwrap())]);
+        let captured = Selected::capture(std::slice::from_ref(&object), &["members.lib".into()], &[archive], &[], &|_| false);
+        assert_eq!(
+            captured.objects,
+            vec![("one".into(), bald_pe_write_plan::coff_bytes_digest(&data).unwrap().into())]
+        );
         assert_eq!(captured.archives, vec![("members.lib".into(), &archive[..])]);
+        // A loose object whose file kept its recorded identity is not hashed.
+        let captured =
+            Selected::capture(&[object], &["one".into()], &[&data], &[], &|path| path == std::path::Path::new("one"));
+        assert_eq!(captured.objects, vec![("one".into(), None)]);
     }
 }
