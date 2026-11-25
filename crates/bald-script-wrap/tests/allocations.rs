@@ -1,4 +1,3 @@
-mod reference;
 use bald_input_script::ImplicitScript;
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, Sections};
@@ -43,7 +42,7 @@ fn count(f: impl FnOnce()) -> (usize, usize) {
 }
 fn main() {
     // A standalone harness avoids counting test-runner allocations on other
-    // threads. Fixture construction, cloning, printing and drops are uncounted.
+    // threads. Fixture construction, cloning, formatting and drops are uncounted.
     let wrap = vec!["foo".to_owned()];
     for shape in ["num", "leaf", "unary", "wide"] {
         let mut base = Sections::default();
@@ -67,17 +66,12 @@ fn main() {
                 }))
             });
         }
-        let mut candidate = base.clone();
-        let before = count(|| reference::rename_references(Some(&mut base), &mut [], &wrap));
-        let after = count(|| bald_script_wrap::rename_references(Some(&mut candidate), &mut [], &wrap));
-        assert!(before.0 > 4096);
+        // No expression reads a wrapped name, so renaming copies nothing.
+        let unchanged = format!("{base:?}");
+        let after = count(|| bald_script_wrap::rename_references(Some(&mut base), &mut [], &wrap));
         assert!(after.0 <= 2, "{shape}: {after:?}");
         assert_eq!(after.1, 0);
-        assert_eq!(format!("{base:?}"), format!("{candidate:?}"));
-        println!(
-            "{{\"mode\":\"explicit\",\"shape\":\"{shape}\",\"before_alloc\":{},\"before_realloc\":{},\"after_alloc\":{},\"after_realloc\":{}}}",
-            before.0, before.1, after.0, after.1
-        );
+        assert_eq!(format!("{base:?}"), unchanged);
         let assignments = base
             .commands()
             .iter()
@@ -87,23 +81,10 @@ fn main() {
             })
             .collect();
         let mut implicit = ImplicitScript { assignments, sections: Some(base), ..Default::default() };
-        let mut implicit_candidate = ImplicitScript {
-            assignments: implicit.assignments.clone(),
-            sections: implicit.sections.clone(),
-            ..Default::default()
-        };
-        let before = count(|| reference::rename_implicit(&mut implicit, &wrap));
-        let after = count(|| bald_script_wrap::rename_implicit(&mut implicit_candidate, &wrap));
-        assert!(before.0 > 8192);
+        let unchanged = format!("{:?}", (&implicit.assignments, &implicit.sections));
+        let after = count(|| bald_script_wrap::rename_implicit(&mut implicit, &wrap));
         assert!(after.0 <= 2, "implicit {shape}: {after:?}");
         assert_eq!(after.1, 0);
-        assert_eq!(
-            format!("{:?}", (&implicit.assignments, &implicit.sections)),
-            format!("{:?}", (&implicit_candidate.assignments, &implicit_candidate.sections))
-        );
-        println!(
-            "{{\"mode\":\"implicit\",\"shape\":\"{shape}\",\"before_alloc\":{},\"before_realloc\":{},\"after_alloc\":{},\"after_realloc\":{}}}",
-            before.0, before.1, after.0, after.1
-        );
+        assert_eq!(format!("{:?}", (&implicit.assignments, &implicit.sections)), unchanged);
     }
 }

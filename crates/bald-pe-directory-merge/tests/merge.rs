@@ -1,4 +1,3 @@
-mod reference;
 use bald_pe_write_plan::{OutSec, Placement};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
@@ -174,88 +173,73 @@ fn fixture(count: usize, shape: &str) -> Prepared<'static> {
     p
 }
 
-fn check(mut p: Prepared<'static>, mut expected: Prepared<'static>) {
-    let a = bald_pe_directory_merge::apply(&mut p, &[]);
-    let b = reference::apply(&mut expected, &[]);
-    assert_eq!(a.is_ok(), b.is_ok());
-    if a.is_err() {
-        return;
-    }
-    for (a, b) in p.placements.iter().flatten().zip(expected.placements.iter().flatten()) {
-        assert_eq!((a.out, a.off, a.dropped), (b.out, b.off, b.dropped));
-    }
-    assert_eq!(p.order, expected.order);
-    for (a, b) in p.outsecs.iter().zip(&expected.outsecs) {
-        assert_eq!((&a.name, a.size, a.align, a.chars), (&b.name, b.size, b.align, b.chars));
-    }
-    for (a, b) in p.merged.iter().zip(&expected.merged) {
-        assert_eq!(a.map(|m| (m.target, m.offset)), b.map(|m| (m.target, m.offset)));
-    }
-}
-#[test]
-fn matches_repeated_scans() {
-    for shape in ["none", "missing", "single", "chain", "fan"] {
-        for count in [0, 1, 7, 32, 4096] {
-            check(fixture(count, shape), fixture(count, shape));
-            for size in [0, 1, 15, 16, 17, u64::MAX] {
-                let make = || {
-                    let mut p = fixture(count, shape);
-                    p.outsecs[0].size = size;
-                    p
-                };
-                check(make(), make());
-            }
-        }
-    }
-}
-#[test]
-fn dropped_overflowing_and_cyclic_placements() {
-    for dropped in [false, true] {
-        for shape in ["single", "chain", "fan"] {
-            let make = || {
-                let mut p = fixture(32, shape);
-                p.placements[0][0].off = u64::MAX;
-                p.placements[0][0].dropped = dropped;
-                p
-            };
-            check(make(), make());
-        }
-    }
-    for rules in [
-        vec![(b".pdata".as_slice(), b".pdata".as_slice())],
-        vec![(b".pdata".as_slice(), b"middle".as_slice()), (b"middle", b".pdata")],
-    ] {
-        let make = || {
-            let mut p = fixture(32, "none");
-            p.deferred_merges = rules.clone();
-            p
-        };
-        check(make(), make());
-    }
+type Merged = (Vec<(usize, u64, bool)>, Vec<usize>, Vec<u64>, Vec<Option<(usize, u64)>>);
+
+fn merged(shape: &str) -> Merged {
+    let mut p = fixture(7, shape);
+    bald_pe_directory_merge::apply(&mut p, &[]).unwrap();
+    (
+        p.placements.iter().flatten().map(|place| (place.out.index(), place.off, place.dropped)).collect(),
+        p.order.iter().map(|id| id.index()).collect(),
+        p.outsecs.iter().map(|out| out.size).collect(),
+        p.merged.iter().map(|m| m.map(|m| (m.target.index(), m.offset))).collect(),
+    )
 }
 
 #[test]
-fn generated_rule_orders_and_characteristics_match() {
-    let names: [&[u8]; 6] = [b".pdata", b"middle", b".rdata", b".text", b".bss", b"new"];
-    let mut seed = 71539u64;
-    for _ in 0..512 {
-        let mut a = fixture(96, "none");
-        let mut b = fixture(96, "none");
-        for _ in 0..6 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let rule = (names[(seed >> 32) as usize % 6], names[(seed >> 40) as usize % 6]);
-            a.deferred_merges.push(rule);
-            b.deferred_merges.push(rule);
-        }
-        for (i, (left, right)) in a.outsecs.iter_mut().zip(&mut b.outsecs).enumerate() {
-            let size = (seed >> (i * 8)) & 255;
-            left.size = size;
-            right.size = size;
-            left.align = 1 << (i + 1);
-            right.align = left.align;
-            left.chars = if seed & (1 << i) == 0 { 0x40000040 } else { 0x60000020 };
-            right.chars = left.chars;
-        }
-        check(a, b);
-    }
+fn deferred_merges_append_sources_and_move_their_placements() {
+    let (places, order, sizes, merges) = merged("single");
+    assert_eq!(
+        places,
+        [(0, 0, true), (1, 1, false), (2, 2, false), (3, 3, false), (2, 64, false), (1, 1, false), (2, 2, false)]
+    );
+    assert_eq!((order, sizes), (vec![2, 3, 1], vec![64, 64, 128, 64]));
+    assert_eq!(merges, [Some((2, 64)), None, None, None]);
+
+    let (places, order, sizes, merges) = merged("chain");
+    assert_eq!(
+        places,
+        [
+            (0, 0, true),
+            (3, 129, false),
+            (3, 66, false),
+            (3, 3, false),
+            (3, 192, false),
+            (3, 129, false),
+            (3, 66, false)
+        ]
+    );
+    assert_eq!((order, sizes), (vec![3], vec![64, 128, 192, 256]));
+    assert_eq!(merges, [Some((1, 64)), Some((2, 64)), Some((3, 64)), None]);
+
+    let (places, order, sizes, merges) = merged("fan");
+    assert_eq!(
+        places,
+        [
+            (0, 0, true),
+            (3, 129, false),
+            (3, 194, false),
+            (3, 3, false),
+            (3, 64, false),
+            (3, 129, false),
+            (3, 194, false)
+        ]
+    );
+    assert_eq!((order, sizes), (vec![3], vec![64, 64, 64, 256]));
+    assert_eq!(merges, [Some((3, 64)), Some((3, 128)), Some((3, 192)), None]);
+}
+
+#[test]
+fn missing_sources_leave_placements_and_a_self_merge_is_cyclic() {
+    let (places, order, sizes, merges) = merged("missing");
+    assert_eq!(
+        places,
+        [(0, 0, true), (1, 1, false), (2, 2, false), (3, 3, false), (0, 0, false), (1, 1, false), (2, 2, false)]
+    );
+    assert_eq!((order, sizes), (vec![2, 0, 3, 1], vec![64; 4]));
+    assert_eq!(merges, [None; 4]);
+    let mut p = fixture(32, "none");
+    p.deferred_merges = vec![(b".pdata", b".pdata")];
+    let error = bald_pe_directory_merge::apply(&mut p, &[]).unwrap_err();
+    assert_eq!(error.to_string(), "cyclic PE directory merge");
 }

@@ -1,22 +1,45 @@
-mod reference;
-use bald_wasm_incr_snapshot::Snapshot;
 use bald_wasm_incr_snapshot::record::{InputFile, InputKind, Placed, record};
+use bald_wasm_incr_snapshot::{FileKind, MemberKind, Snapshot};
 use bald_wasm_incr_state::stamp::OutputStamp;
+use std::collections::HashMap;
 const OBJECT: &[u8] = include_bytes!("fixtures/record-object.o");
 
-fn compare(files: &[InputFile<'_>], placed_names: &[&str]) {
-    let old_files: Vec<_> = files
+/// A member's name, whether the link used it, and its content hash.
+type Member = (String, bool, u64);
+
+/// What a snapshot should record for `files`: inputs and placements match by
+/// name, and a name given twice on either side cannot say which placement is
+/// whose, so its input stays opaque. Archive members carry a hash of their
+/// bytes (here, by which of the two fixtures they hold); loose objects zero.
+fn expected(files: &[InputFile<'_>], placed: &[&str]) -> Vec<(String, FileKind, Vec<Member>)> {
+    let mut inputs = HashMap::<&str, usize>::new();
+    for file in files {
+        match &file.kind {
+            InputKind::Archive(members) => members.iter().for_each(|&(name, _)| *inputs.entry(name).or_default() += 1),
+            InputKind::Object | InputKind::Opaque => *inputs.entry(&file.path).or_default() += 1,
+        }
+    }
+    let ambiguous = |name: &str| inputs[name] > 1 || placed.iter().filter(|&&p| p == name).count() > 1;
+    let linked = |name: &str| placed.contains(&name);
+    let hash = |data: &[u8]| if data.is_empty() { 1 } else { 2 };
+    files
         .iter()
-        .map(|file| reference::InputFile {
-            path: file.path.clone(),
-            data: file.data,
-            kind: match &file.kind {
-                InputKind::Object => reference::InputKind::Object,
-                InputKind::Opaque => reference::InputKind::Opaque,
-                InputKind::Archive(members) => reference::InputKind::Archive(members.clone()),
-            },
+        .map(|file| match &file.kind {
+            InputKind::Archive(members) if !members.iter().any(|&(name, _)| ambiguous(name)) => {
+                let members = members.iter().map(|&(name, data)| (name.to_owned(), linked(name), hash(data))).collect();
+                (file.path.clone(), FileKind::Archive, members)
+            }
+            InputKind::Object if !ambiguous(&file.path) => {
+                (file.path.clone(), FileKind::Object, vec![(String::new(), linked(&file.path), 0)])
+            }
+            InputKind::Object | InputKind::Archive(_) | InputKind::Opaque => {
+                (file.path.clone(), FileKind::Opaque, Vec::new())
+            }
         })
-        .collect();
+        .collect()
+}
+
+fn compare(files: &[InputFile<'_>], placed_names: &[&str]) {
     let placed: Vec<_> = placed_names
         .iter()
         .enumerate()
@@ -32,25 +55,35 @@ fn compare(files: &[InputFile<'_>], placed_names: &[&str]) {
             data: Vec::new(),
         })
         .collect();
-    let old_placed: Vec<_> = placed_names
+    let stamp = OutputStamp::from_words([8, 2, 3, 4, u64::MAX]);
+    let snapshot = record(b"\0asm\x01\0\0\0", stamp, files, placed).unwrap();
+    assert_eq!(snapshot.customs, (0..placed_names.len() as u64).collect::<Vec<_>>());
+    assert_eq!(snapshot.code_offsets, !placed_names.is_empty());
+    assert!(snapshot.offsets.is_empty());
+    let hashes = bald_wasm_incr_state::hashes::parallel_hashes(&[&[], OBJECT]);
+    let actual: Vec<_> = snapshot
+        .files
         .iter()
-        .enumerate()
-        .map(|(i, &name)| reference::Placed {
-            name: name.to_owned(),
-            structure: 0,
-            segments: Default::default(),
-            customs: vec![i as u64, 0],
-            code_offsets: i % 2 == 0,
-            offsets: Vec::new(),
-            code: Vec::new(),
-            data: Vec::new(),
+        .map(|file| {
+            let members = file
+                .members
+                .iter()
+                .map(|member| {
+                    let content = match member.content {
+                        0 => 0,
+                        hash if hash == hashes[0] => 1,
+                        hash if hash == hashes[1] => 2,
+                        hash => panic!("unexpected content hash {hash:#x}"),
+                    };
+                    (member.name.clone(), matches!(member.kind, MemberKind::Linked(_)), content)
+                })
+                .collect();
+            (file.path.clone(), file.kind, members)
         })
         .collect();
-    let stamp = OutputStamp::from_words([8, 2, 3, 4, u64::MAX]);
-    let expected = reference::record(b"\0asm\x01\0\0\0", stamp, &old_files, old_placed).unwrap().encode();
-    let actual = record(b"\0asm\x01\0\0\0", stamp, files, placed).unwrap().encode();
-    assert_eq!(actual, expected);
-    assert_eq!(Snapshot::decode(&actual).unwrap().encode(), actual);
+    assert!(actual == expected(files, placed_names), "{placed_names:?}");
+    let encoded = snapshot.encode();
+    assert_eq!(Snapshot::decode(&encoded).unwrap().encode(), encoded);
 }
 
 #[test]

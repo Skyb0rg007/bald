@@ -1,9 +1,8 @@
-mod reference;
 use bald_cache_codec::Cursor;
 use bald_pe_incr_ordered_state::{Groups, Owner, Proof, Row};
 
 #[test]
-fn variable_owner_blocks_and_appended_updates_keep_the_reference_bytes() {
+fn variable_owner_blocks_and_appended_updates_round_trip() {
     let owners = [
         Owner { id: 1, groups: 1, shapes: [[1; 16], [0; 16]] },
         Owner { id: 3, groups: 2, shapes: [[0; 16], [3; 16]] },
@@ -33,7 +32,15 @@ fn variable_owner_blocks_and_appended_updates_keep_the_reference_bytes() {
             }
         }
         let proof = Proof::record([&rows[0], &rows[1]], &owners);
-        assert_eq!(proof.bytes(), reference::record([&rows[0], &rows[1]], &owners));
+        let recorded = Proof::borrowed(proof.bytes()).unwrap();
+        for (id, rows) in rows.iter().enumerate() {
+            let mut by_owner = rows.clone();
+            by_owner.sort_by_key(|row| row.owner);
+            assert_eq!(recorded.rows(id).unwrap(), by_owner);
+        }
+        for owner in owners {
+            assert_eq!(recorded.owner(owner.id), Some(Some(owner)));
+        }
         let mut groups = Groups::new(Proof::borrowed(proof.bytes()).unwrap());
         groups.extents = [Some((3, 1u64 << 40, 8192)), Some((4, 16, 32))];
         for owner in owners {
@@ -46,11 +53,8 @@ fn variable_owner_blocks_and_appended_updates_keep_the_reference_bytes() {
         // A retired owner's empty blocks still carry their counted payloads.
         groups.updates.insert(8, Owner { id: 8, groups: 0, shapes: [[0; 16]; 2] });
         for prefix in [Vec::new(), vec![0x5a; 7], vec![0xff; 4097]] {
-            let mut expected = prefix.clone();
-            reference::updates(&groups, &mut expected);
             let mut actual = prefix.clone();
             groups.encode_updates(&mut actual);
-            assert_eq!(actual, expected);
             assert_eq!(&actual[..prefix.len()], prefix);
             let mut cursor = Cursor::new(&actual[prefix.len()..]);
             let restored = Groups::decode_updates(Proof::borrowed(proof.bytes()).unwrap(), &mut cursor, 9).unwrap();

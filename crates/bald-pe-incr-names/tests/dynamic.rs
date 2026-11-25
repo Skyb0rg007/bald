@@ -1,5 +1,3 @@
-mod reference;
-
 use bald_cache_codec::Cursor;
 use bald_pe_incr_names::dynamic::{put_names, read_names};
 
@@ -17,21 +15,42 @@ fn wire(count: usize) -> Vec<u8> {
     bytes
 }
 
+/// The wire rules a row must keep: kinds 0-3, no unused flag bits, a
+/// section only on a definition (one that fits `u32`), and no weak `Gone`.
+fn valid_tag(tag: u64) -> bool {
+    let kind = tag & 15;
+    kind <= 3
+        && tag & 0xe0 == 0
+        && if kind == 0 { tag >> 8 <= u64::from(u32::MAX) } else { tag >> 8 == 0 }
+        && !(kind == 3 && tag & 16 != 0)
+}
+
+/// Whether `bytes` holds a complete table of valid rows in increasing key order.
+fn well_formed(bytes: &[u8]) -> bool {
+    let Some(count) = bytes.get(..8).map(|b| u64::from_le_bytes(b.try_into().unwrap())) else {
+        return false;
+    };
+    let Some(rows) = usize::try_from(count).ok().and_then(|c| c.checked_mul(32)).and_then(|n| bytes.get(8..8 + n))
+    else {
+        return false;
+    };
+    let rows: Vec<_> = rows.chunks(32).collect();
+    rows.iter().all(|row| valid_tag(u64::from_le_bytes(row[16..24].try_into().unwrap())))
+        && rows.windows(2).all(|pair| pair[0][..16].iter().rev().lt(pair[1][..16].iter().rev()))
+}
+
 fn compare(bytes: &[u8]) {
-    let mut actual = Cursor::new(bytes);
-    let mut expected = Cursor::new(bytes);
-    let actual_rows = read_names(&mut actual).map(|rows| {
-        let mut bytes = Vec::new();
-        put_names(&mut bytes, &rows);
-        bytes
-    });
-    let expected_rows = reference::read_names(&mut expected).map(|rows| {
-        let mut bytes = Vec::new();
-        reference::put_names(&mut bytes, &rows);
-        bytes
-    });
-    assert_eq!(actual_rows, expected_rows);
-    assert_eq!(actual.remaining(), expected.remaining());
+    let mut cursor = Cursor::new(bytes);
+    match read_names(&mut cursor) {
+        Some(rows) => {
+            assert!(well_formed(bytes), "accepted a malformed table");
+            let mut encoded = Vec::new();
+            put_names(&mut encoded, &rows);
+            assert_eq!(encoded, &bytes[..encoded.len()]);
+            assert_eq!(cursor.remaining(), &bytes[encoded.len()..]);
+        }
+        None => assert!(!well_formed(bytes), "rejected a well-formed table"),
+    }
 }
 
 #[test]
@@ -51,7 +70,7 @@ fn all_row_paths_preserve_wire_values_and_trailing_bytes() {
 }
 
 #[test]
-fn tag_and_key_rejections_preserve_the_original_cursor_position() {
+fn tag_and_key_rules_decide_acceptance() {
     for flags in 0..=255u64 {
         for section in [0, 1, u64::from(u32::MAX), 1 << 32, (1 << 56) - 1] {
             for row in 0..3 {
@@ -75,7 +94,7 @@ fn tag_and_key_rejections_preserve_the_original_cursor_position() {
 }
 
 #[test]
-fn every_truncation_and_oversized_count_preserves_cursor_state() {
+fn every_truncation_and_oversized_count_is_rejected() {
     let bytes = wire(17);
     for end in 0..bytes.len() {
         compare(&bytes[..end]);

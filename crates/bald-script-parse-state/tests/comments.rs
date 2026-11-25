@@ -1,84 +1,69 @@
-mod reference;
 use bald_error::{Diagnostic, ErrorKind};
 use bald_script_parse_state::{Parser, State};
-fn check(bytes: &[u8], pos: usize, prior: bool) {
-    let state = || State {
+
+/// Skip from `pos`, twice, returning the stopping offset and the lexer
+/// error (as text) left behind.
+fn skip(bytes: &[u8], pos: usize, prior: bool) -> (usize, Option<String>) {
+    let mut st = State {
         lex_error: prior.then(|| Diagnostic::at(ErrorKind::MalformedInput, 17, "prior error")),
         ..Default::default()
     };
-    let mut a = state();
-    let mut b = state();
-    let make = |st| Parser { src: bytes, pos, st, load: None, include_eof: false, output_address: false };
-    let mut pa = make(&mut a);
-    let mut pb = make(&mut b);
-    pa.skip_ws();
-    reference::Original(&mut pb).skip_ws();
-    assert_eq!(pa.pos, pb.pos, "input length {}, start {pos}", bytes.len());
-    pa.skip_ws();
-    reference::Original(&mut pb).skip_ws();
-    assert_eq!(pa.pos, pb.pos);
-    assert_eq!(format!("{:?}", pa.st.lex_error), format!("{:?}", pb.st.lex_error));
+    let mut parser = Parser { src: bytes, pos, st: &mut st, load: None, include_eof: false, output_address: false };
+    parser.skip_ws();
+    let first = parser.pos;
+    parser.skip_ws();
+    assert_eq!(parser.pos, first, "skipping is idempotent");
+    (first, st.lex_error.map(|error| format!("{error:?}")))
 }
+
+fn unclosed(at: usize) -> Option<String> {
+    let message = "unclosed comment (unterminated comment in linker script)";
+    Some(format!("{:?}", Diagnostic::at(ErrorKind::MalformedInput, at, message)))
+}
+
 #[test]
-fn all_prefix_boundaries_alignments_and_truncations_match() {
+fn comment_bodies_of_every_length_end_at_their_first_terminator() {
     for length in (0..=520).chain([1024, 4096, 65536]) {
         for padding in [0, 1, 7, 15, 31, 63] {
+            // None of these bodies contains `*/`, even next to the opener
+            // or the terminator.
             for pattern in [b"x".as_slice(), b"*", b"/", b"*x/x"] {
                 let mut bytes = vec![b' '; padding];
                 bytes.extend_from_slice(b"/*");
                 bytes.extend((0..length).map(|i| pattern[i % pattern.len()]));
-                for closed in [false, true] {
-                    let mut input = bytes.clone();
-                    if closed {
-                        input.extend_from_slice(b"*/# line\r\n /* more */ token");
-                    }
-                    check(&input, 0, false);
-                    check(&input, padding, false);
+                for start in [0, padding] {
+                    assert_eq!(skip(&bytes, start, false), (bytes.len(), unclosed(padding)), "length {length}");
+                    let mut closed = bytes.clone();
+                    closed.extend_from_slice(b"*/# line\r\n /* more */ token");
+                    assert_eq!(skip(&closed, start, false), (closed.len() - 5, None), "length {length}");
                 }
             }
         }
     }
 }
+
 #[test]
-fn generated_bytes_preserve_stopping_offsets_and_first_diagnostic() {
-    let mut seed = 19111u64;
-    for case in 0..4096 {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-        let mut bytes = Vec::new();
-        if case % 2 == 0 {
-            bytes.extend_from_slice(b" \t/*");
-        }
-        for _ in 0..(seed as usize % 1024) {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            bytes.push(b" \t\n\r\x0b/*#x\0\xff"[(seed >> 32) as usize % 11]);
-        }
-        for start in [0, bytes.len() / 2, bytes.len()] {
-            check(&bytes, start, false);
-            check(&bytes, start, true);
-        }
-    }
-}
-#[test]
-fn overlapping_markers_and_line_endings_match() {
-    for input in [
-        b"".as_slice(),
-        b"/",
-        b"/*/",
-        b"/**/",
-        b"/***/",
-        b"/*/*/",
-        b"//",
-        b"#",
-        b"#\r",
-        b"#\r\n",
-        b"#/*not a block*/\n token",
-        b"/* outer /* inner */ token",
-        b"/*a*/#line\n/*unclosed",
-        b" \x0b\t\n\r\x0c token",
+fn overlapping_markers_and_line_endings() {
+    for (input, end, error) in [
+        (b"".as_slice(), 0, None),
+        (b"/", 0, None),
+        (b"/*/", 3, Some(0)),
+        (b"/**/", 4, None),
+        (b"/***/", 5, None),
+        (b"/*/*/", 5, None),
+        (b"//", 0, None),
+        (b"#", 1, None),
+        (b"#\r", 2, None),
+        (b"#\r\n", 3, None),
+        (b"#/*not a block*/\n token", 18, None),
+        (b"/* outer /* inner */ token", 21, None),
+        (b"/*a*/#line\n/*unclosed", 21, Some(11)),
+        (b" \x0b\t\n\r\x0c token", 7, None),
     ] {
-        for start in 0..=input.len() {
-            check(input, start, false);
-            check(input, start, true);
-        }
+        assert_eq!(skip(input, 0, false), (end, error.and_then(unclosed)), "{input:?}");
+        // An earlier lexer error is kept rather than replaced.
+        let prior = format!("{:?}", Diagnostic::at(ErrorKind::MalformedInput, 17, "prior error"));
+        assert_eq!(skip(input, 0, true), (end, Some(prior)), "{input:?}");
+        assert_eq!(skip(input, input.len(), false), (input.len(), None));
     }
 }

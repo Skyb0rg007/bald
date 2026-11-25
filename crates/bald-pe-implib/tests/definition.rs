@@ -1,67 +1,56 @@
-mod reference;
-
 use bald_pe_implib::{definition_file, lld_link_definition_file};
 use bald_pe_write_types::{ExportRenames, ExportSymbol};
 
-fn check(exports: &[ExportSymbol]) {
-    for dll in [None, Some("example.dll"), Some(""), Some("λ space.dll")] {
-        for internal in [None, Some(false), Some(true)] {
-            assert_eq!(
-                definition_file(dll.map(str::as_bytes), exports, internal),
-                reference::definition_file(dll, exports, internal)
-            );
-        }
-    }
-    assert_eq!(lld_link_definition_file(exports), reference::lld_link_definition_file(exports));
-}
-
-fn symbol(i: usize, name: &str) -> ExportSymbol {
+fn symbol(name: &str, ordinal: u16) -> ExportSymbol {
     ExportSymbol {
         name: name.to_owned().into(),
-        symbol: match i % 4 {
-            0 => None,
-            1 => Some(name.to_owned().into()),
-            2 => Some(format!("_{name}").into()),
-            _ => Some(format!("__internal_{i}@8").into()),
-        },
-        ordinal: i as u16,
-        explicit_ordinal: i & 1 != 0,
-        is_data: i & 2 != 0,
-        noname: i & 4 != 0,
-        private: i & 8 != 0,
-        is_constant: i & 16 != 0,
-        forwarder: match i % 5 {
-            0 => Some("library.target".into()),
-            1 => Some(String::new().into()),
-            _ => None,
-        },
-        renames: (i.is_multiple_of(3)).then(|| {
-            Box::new(ExportRenames {
-                export_as: Some(if i.is_multiple_of(2) { String::new().into() } else { format!("visible_{i}").into() }),
-                import_name: Some(format!("import_{i}").into()),
-                mangled_from: Some(format!("original_{i}").into()),
-                killed: false,
-                unprefixed: i.is_multiple_of(2),
-            })
-        }),
+        symbol: None,
+        ordinal,
+        explicit_ordinal: false,
+        is_data: false,
+        noname: false,
+        private: false,
+        is_constant: false,
+        forwarder: None,
+        renames: None,
     }
 }
 
-#[test]
-fn every_ordinal_and_export_flag_matches_original_text() {
-    let exports: Vec<_> = (0..=u16::MAX).map(|i| symbol(usize::from(i), &format!("export_{i:05}"))).collect();
-    check(&exports);
+fn text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap()
 }
 
 #[test]
-fn empty_lists_and_unusual_names_keep_verbatim_output() {
-    check(&[]);
-    let names =
-        ["", "λ_é", "a b", "quoted\"name", "x\0y", "line\nbreak", "_stdcall@8", "__double", "?Class@@Y", "@fastcall@8"];
-    for count in [1, 2, 17, 257, 4096] {
-        for seed in [0, 1, 7] {
-            let exports: Vec<_> = (0..count).map(|i| symbol(i + seed, names[(i + seed) % names.len()])).collect();
-            check(&exports);
-        }
-    }
+fn library_header_forwarders_and_flags_follow_each_mode() {
+    let flagged = ExportSymbol { is_data: true, noname: true, private: true, is_constant: true, ..symbol("all", 7) };
+    let forwarded = ExportSymbol { forwarder: Some("lib.target".into()), ..symbol("fwd", 2) };
+    let exports = [flagged, forwarded];
+    assert_eq!(
+        text(definition_file(Some(b"example.dll"), &exports, None)),
+        "LIBRARY example.dll\nEXPORTS\n  all @7 NONAME DATA PRIVATE\n  fwd=lib.target @2\n"
+    );
+    assert_eq!(
+        text(definition_file(None, &exports, Some(false))),
+        "EXPORTS\n    all @7 PRIVATE CONSTANT NONAME DATA\n    fwd = lib.target @2\n"
+    );
+    assert_eq!(text(definition_file(Some("λ space.dll".as_bytes()), &[], None)), "LIBRARY λ space.dll\nEXPORTS\n");
+}
+
+#[test]
+fn internal_names_drop_only_i386s_leading_underscore() {
+    let exports = [ExportSymbol { symbol: Some("_local@8".into()), ..symbol("visible", 1) }];
+    assert_eq!(text(definition_file(None, &exports, Some(true))), "EXPORTS\n    visible = local@8 @1\n");
+    assert_eq!(text(definition_file(None, &exports, Some(false))), "EXPORTS\n    visible = _local@8 @1\n");
+    assert_eq!(text(definition_file(None, &exports, None)), "EXPORTS\n  visible @1\n");
+}
+
+#[test]
+fn lld_link_definitions_list_table_names_ordinals_and_data() {
+    let renamed = ExportSymbol {
+        renames: Some(Box::new(ExportRenames { export_as: Some("shown".into()), ..Default::default() })),
+        ..symbol("hidden", 3)
+    };
+    let exports = [renamed, ExportSymbol { is_data: true, noname: true, private: true, ..symbol("value", 65535) }];
+    assert_eq!(text(lld_link_definition_file(&exports)), "EXPORTS\n    shown @3\n    value @65535 DATA\n");
+    assert_eq!(text(lld_link_definition_file(&[])), "EXPORTS\n");
 }

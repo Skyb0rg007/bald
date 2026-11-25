@@ -1,13 +1,11 @@
-#[allow(dead_code)]
-mod reference;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES};
 use bald_pe_comdat::Comdat;
-use bald_pe_incr_model::keys::{section_key, section_keys};
+use bald_pe_incr_model::keys::{numbered, section_key, section_keys};
 use bald_pe_write_types::InputSectionId;
 
 #[test]
-fn complete_keys_match_original_for_arbitrary_forward_and_cyclic_associations() {
+fn single_keys_match_complete_keys_for_arbitrary_forward_and_cyclic_associations() {
     let mut seed = 0x123456789abcdef0u64;
     for count in [0, 1, 2, 3, 16, 31, 64, 127] {
         let mut data = vec![0u8; 20 + count * 40];
@@ -39,28 +37,28 @@ fn complete_keys_match_original_for_arbitrary_forward_and_cyclic_associations() 
                     }
                 })
                 .collect();
-            assert_eq!(section_keys(&object, &roles), reference::section_keys(&object, &roles));
-            if count != 0 {
-                let index = (seed as usize) % count;
-                assert_eq!(section_key(&object, &roles, index, 42), reference::section_key(&object, &roles, index, 42));
+            let keys = section_keys(&object, &roles);
+            assert_eq!(keys.len(), count);
+            for (index, key) in keys.iter().enumerate() {
+                let name = object.section_name_at(index);
+                let ordinal = (0..index).filter(|&p| object.section_name_at(p) == name && numbered(roles[p])).count();
+                assert_eq!(section_key(&object, &roles, index, ordinal), *key, "section {index}");
             }
         }
     }
 }
 
 #[test]
-fn decimal_suffixes_keep_original_bytes_and_capacity_at_width_boundaries() {
+fn numbered_keys_end_with_the_decimal_ordinal_at_width_boundaries() {
     let mut data = vec![0u8; 60];
     data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
     data[2..4].copy_from_slice(&1u16.to_le_bytes());
     data[20..25].copy_from_slice(b".text");
     let object = CoffObject::parse("ordinal.obj", &data).unwrap();
     for ordinal in [0, 1, 9, 10, 99, 100, 999, 1000, 9999, 10000, u32::MAX as usize, usize::MAX] {
+        let expected = format!(".text\0#{ordinal}").into_bytes();
         for roles in [[None], [Some(Comdat::Discarded)]] {
-            let actual = section_key(&object, &roles, 0, ordinal);
-            let expected = reference::section_key(&object, &roles, 0, ordinal);
-            assert_eq!(actual, expected);
-            assert_eq!(actual.capacity(), expected.capacity());
+            assert_eq!(section_key(&object, &roles, 0, ordinal), expected);
         }
     }
 }

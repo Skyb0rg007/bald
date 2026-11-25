@@ -1,5 +1,3 @@
-mod reference;
-
 use bald_wasm_const_expr::global::GlobalRef;
 use bald_wasm_global_order::order;
 use bald_wasm_object::object::relocations::{Narrow, Representation, Wide};
@@ -65,56 +63,87 @@ fn fixture(count: usize, width: usize, shape: usize) -> Object<'static> {
     object
 }
 
-fn compare(objects: &[Object<'_>], original: Vec<(usize, usize)>) {
-    let mut expected = original.clone();
-    let expected_trace = RefCell::new(Vec::new());
-    let before = reference::order(objects, &mut expected, |r| {
-        expected_trace.borrow_mut().push(r);
+/// Order `input`, returning the result, the order and each resolved index.
+fn run(objects: &[Object<'_>], input: &[(usize, usize)]) -> (Result<(), String>, Vec<usize>, Vec<usize>) {
+    let mut globals = input.to_vec();
+    let trace = RefCell::new(Vec::new());
+    let result = order(objects, &mut globals, |r| {
+        trace.borrow_mut().push(r.1);
         r
     })
     .map_err(|e| e.to_string());
-    let mut actual = original;
-    let actual_trace = RefCell::new(Vec::new());
-    let after = order(objects, &mut actual, |r| {
-        actual_trace.borrow_mut().push(r);
-        r
-    })
-    .map_err(|e| e.to_string());
-    assert_eq!(after, before);
-    assert_eq!(actual, expected);
-    assert_eq!(actual_trace.into_inner(), expected_trace.into_inner());
+    (result, globals.into_iter().map(|r| r.1).collect(), trace.into_inner())
+}
+
+/// The globals the fixture's global `i` reads, in reference order. Shape 5
+/// matches a type relocation first, which names no global.
+fn targets(i: usize, width: usize, shape: usize) -> Vec<usize> {
+    let mut targets: Vec<_> = if shape == 5 { vec![] } else { (i.saturating_sub(width)..i).collect() };
+    if shape == 2 {
+        targets.reverse();
+    }
+    targets
 }
 
 #[test]
-fn relocation_matching_preserves_order_diagnostics_and_resolution_calls() {
+fn relocations_and_implicit_operands_name_the_globals_ordered_first() {
     for count in [0, 1, 2, 8, 32] {
         for width in [0, 1, 4, 8, 9, 16, 64] {
             for shape in 0..8 {
                 let objects = [fixture(count, width, shape)];
-                compare(&objects, (0..count).map(|i| (0, i)).collect());
-                compare(&objects, (0..count).rev().map(|i| (0, i)).collect());
-                compare(&objects, (1..count).map(|i| (0, i)).collect());
+                let case = format!("count={count} width={width} shape={shape}");
+                let resolved = |input: &[usize]| -> Vec<usize> {
+                    if width == 0 { vec![] } else { input.iter().flat_map(|&i| targets(i, width, shape)).collect() }
+                };
+                let forward: Vec<_> = (0..count).collect();
+                let refs = |order: &[usize]| order.iter().map(|&i| (0, i)).collect::<Vec<_>>();
+                assert_eq!(run(&objects, &refs(&forward)), (Ok(()), forward.clone(), resolved(&forward)), "{case}");
+                let reverse: Vec<_> = (0..count).rev().collect();
+                let (result, ordered, trace) = run(&objects, &refs(&reverse));
+                assert_eq!((result, &trace), (Ok(()), &resolved(&reverse)), "{case}");
+                // Dependencies come first; otherwise the input order stays.
+                let independent = width == 0 || shape == 5 || count < 2;
+                assert_eq!(ordered, if independent { reverse } else { forward }, "{case}");
+                let (result, ordered, _) = run(&objects, &refs(&(1..count).collect::<Vec<_>>()));
+                if independent {
+                    assert_eq!(result, Ok(()), "{case}");
+                } else {
+                    assert_eq!(result, Err("global initializer references a discarded global".into()), "{case}");
+                    assert_eq!(ordered, (1..count).collect::<Vec<_>>());
+                }
             }
         }
     }
 }
 
 #[test]
-fn repeated_queries_and_cycle_errors_keep_the_first_match() {
+fn repeated_queries_take_the_first_relocation_and_self_references_are_cycles() {
     let mut object = fixture(32, 16, 4);
     for refs in &mut object.global_refs {
         for reference in refs.iter_mut() {
             reference.start = 1;
         }
     }
-    compare(&[object], (0..32).rev().map(|i| (0, i)).collect());
+    // Every reference of global `i` now finds its first relocation, which
+    // names global `i - 16` (or 0), not the later one naming `i` itself.
+    let input: Vec<_> = (0..32).rev().map(|i| (0, i)).collect();
+    let (result, ordered, _) = run(&[object], &input);
+    assert_eq!(result, Ok(()));
+    let mut expected = vec![0];
+    for i in (1..16).rev() {
+        expected.extend([i, i + 16]);
+    }
+    expected.push(16);
+    assert_eq!(ordered, expected);
     let mut object = fixture(32, 16, 0);
     object.relocations = Wide::finish(
         (0..32)
             .flat_map(|i| (0..i.min(16)).map(move |j| Reloc { kind: 7, offset: 1 + j * 6, index: i as u32, addend: 0 }))
             .collect(),
     );
-    compare(&[object], (0..32).rev().map(|i| (0, i)).collect());
+    let (result, ordered, _) = run(&[object], &input);
+    assert_eq!(result, Err("cyclic global initializer in globals.o".into()));
+    assert_eq!(ordered, (0..32).rev().collect::<Vec<_>>());
 }
 
 #[test]
@@ -122,5 +151,10 @@ fn irrelevant_references_do_not_require_a_global_chunk() {
     let mut object = fixture(1, 0, 0);
     object.global_refs[0].push(GlobalRef { start: 1, end: 6, kind: 2, index: 0 });
     object.global_refs.push(vec![GlobalRef { start: 1, end: 6, kind: 0, index: u32::MAX }]);
-    compare(&[object], vec![(0, 0), (0, 1)]);
+    // Global 1's reference is not a global read, so its missing chunk is
+    // never consulted; global 0 reads itself.
+    assert_eq!(
+        run(&[object], &[(0, 0), (0, 1)]),
+        (Err("cyclic global initializer in globals.o".into()), vec![0, 1], vec![0])
+    );
 }

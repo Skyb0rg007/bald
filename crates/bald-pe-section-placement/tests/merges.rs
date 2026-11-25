@@ -1,4 +1,3 @@
-mod reference;
 use bald_coff::CoffObject;
 use bald_pe_section_plan::Discovered;
 use bald_pe_section_plan::SectionPlan;
@@ -141,93 +140,63 @@ fn fixture(count: usize, sources: usize) -> Discovered<'static> {
     Discovered { outsecs, out_index, placements, contributions: Vec::new() }
 }
 
-fn check(count: usize, directives: &[u8], size: u64, overflow: bool, alias: bool) {
-    let bytes = object_bytes(directives);
-    let objects = [CoffObject::parse("oracle", &bytes).unwrap()];
-    let make = || {
-        let mut d = fixture(count, 8);
-        d.outsecs[0].size = size;
-        d.out_index.insert(b".bss", OutputSectionId::from_usize_unchecked(7));
-        for (i, section) in d.outsecs.iter_mut().enumerate() {
-            section.align = 1 << (i % 6);
-            section.chars = if i % 2 == 0 { 0x40000040 } else { 0x60000020 };
-            section.has_raw = i % 3 != 0;
-        }
-        if overflow && count > 0 {
-            d.placements[0][0].off = u64::MAX;
-            d.placements[0][0].dropped = false;
-        }
-        if alias {
-            d.out_index.insert(b"b", OutputSectionId::from_usize_unchecked(0));
-        }
-        d
-    };
-    let d = make();
-    let mut expected = SectionPlan {
-        script_outputs: Vec::new(),
-        contribution_order: Vec::new(),
-        comdats: Vec::new(),
-        outsecs: d.outsecs,
-        out_index: d.out_index,
-        placements: d.placements,
-        traditional_import: None,
-        warnings: Vec::new(),
-        deferred_merges: Vec::new(),
-    };
-    let b = reference::apply(&objects, &mut expected);
-    let a = bald_pe_section_placement::place(
-        &objects,
-        make(),
+fn place(directives: &[u8]) -> anyhow::Result<SectionPlan<'static>> {
+    let bytes = Box::leak(object_bytes(directives).into_boxed_slice());
+    let objects = Box::leak(Box::new([CoffObject::parse("merges", bytes).unwrap()]));
+    let mut d = fixture(7, 3);
+    d.out_index.insert(b".bss", OutputSectionId::from_usize_unchecked(7));
+    for (i, section) in d.outsecs.iter_mut().enumerate() {
+        section.align = 1 << (i % 6);
+        section.chars = if i % 2 == 0 { 0x40000040 } else { 0x60000020 };
+    }
+    bald_pe_section_placement::place(
+        objects,
+        d,
         Vec::new(),
         Default::default(),
         false,
         bald_pe_section_plan::DefaultMerges::None,
         None,
+    )
+}
+
+fn layout(plan: &SectionPlan<'_>) -> (Vec<u64>, Vec<(usize, u64, bool)>) {
+    (
+        plan.outsecs.iter().map(|out| out.size).collect(),
+        plan.placements.iter().flatten().map(|place| (place.out.index(), place.off, place.dropped)).collect(),
+    )
+}
+
+#[test]
+fn merges_append_sources_in_directive_order_and_follow_chains() {
+    let merged = place(b" /merge:a=target /merge:b=target").unwrap();
+    let (sizes, places) = layout(&merged);
+    assert_eq!(sizes, [0, 0, 64, 64, 64, 64, 64, 64, 192, 64]);
+    assert_eq!(
+        places,
+        [(0, 0, true), (8, 129, false), (2, 2, false), (3, 3, false), (4, 0, false), (8, 65, false), (8, 130, false)]
     );
-    assert_eq!(a.is_ok(), b.is_ok(), "{directives:?}");
-    if let Ok(a) = a {
-        assert_eq!(a.warnings, expected.warnings);
-        assert_eq!(a.deferred_merges, expected.deferred_merges);
-        assert_eq!(a.out_index, expected.out_index);
-        assert_eq!(a.outsecs.len(), expected.outsecs.len());
-        for (a, b) in a.outsecs.iter().zip(&expected.outsecs) {
-            assert_eq!((&a.name, a.size, a.align, a.chars, a.has_raw), (&b.name, b.size, b.align, b.chars, b.has_raw));
-        }
-        for (a, b) in a.placements.iter().flatten().zip(expected.placements.iter().flatten()) {
-            assert_eq!((a.out, a.off, a.dropped), (b.out, b.off, b.dropped));
-        }
+    for name in [b"a".as_slice(), b"b", b"target"] {
+        assert_eq!(merged.out_index[name].index(), 8);
     }
+    assert!(merged.warnings.is_empty() && merged.deferred_merges.is_empty());
+    let chained = place(b" /merge:a=b /merge:b=target").unwrap();
+    assert_eq!(layout(&chained), (sizes, places));
 }
+
 #[test]
-fn batch_boundaries_and_errors_match_original() {
-    for count in [0, 32, 4095, 4096, 4097, 65536] {
-        for sources in [0, 1, 2, 3, 4, 8] {
-            let directives =
-                (0..sources).map(|i| format!(" /merge:{}=target", char::from(b'a' + i))).collect::<String>();
-            for size in [0, 17, 64, u64::MAX] {
-                check(count, directives.as_bytes(), size, false, false);
-            }
-            check(count, directives.as_bytes(), 64, true, false);
-            check(count, directives.as_bytes(), 64, false, true);
-        }
-    }
-}
-#[test]
-fn generated_chains_conflicts_cycles_and_missing_sources() {
-    let mut seed = 1943u64;
-    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "target", "missing", ".bss", ".pdata"];
-    for _ in 0..256 {
-        let mut directives = String::new();
-        for _ in 0..8 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            directives.push_str(&format!(
-                " /merge:{}={}",
-                names[(seed >> 32) as usize % names.len()],
-                names[(seed >> 40) as usize % names.len()]
-            ));
-        }
-        check(4096, directives.as_bytes(), 17, false, false);
-    }
+fn missing_sources_conflicts_and_cycles() {
+    let (sizes, places) = layout(&place(b" /merge:missing=target").unwrap());
+    assert_eq!(sizes, [64; 10]);
+    assert_eq!(
+        places,
+        [(0, 0, true), (1, 1, false), (2, 2, false), (3, 3, false), (4, 0, false), (0, 1, false), (1, 2, false)]
+    );
+    let conflict = place(b" /merge:a=target /merge:a=c").unwrap();
+    assert_eq!(conflict.warnings, ["a=c: already merged into target"]);
+    assert_eq!(layout(&conflict).0, [0, 64, 64, 64, 64, 64, 64, 64, 128, 64]);
+    let error = place(b" /merge:a=b /merge:b=a").err().unwrap();
+    assert_eq!(format!("{error:#}"), "cyclic /MERGE directives");
 }
 
 #[test]

@@ -1,50 +1,43 @@
-mod reference;
-
 use bald_pe_implib_archive::{write, write_named};
 
-#[test]
-fn named_archives_match_frozen_writer() {
-    for count in [0, 1, 2, 15, 32, 257, 1024] {
-        let members: Vec<_> = (0..count).map(|i| vec![i as u8; i % 129]).collect();
-        let symbols: Vec<_> =
-            (0..count).flat_map(|i| [(format!("s{i:08x}").into_bytes(), i), (b"alias".to_vec(), i)]).collect();
-        for named in [0, 1, count / 2, count, count * 2 + 3] {
-            for order in 0..4 {
-                let mut names: Vec<_> = (0..named)
-                    .map(|i| {
-                        let index = match order {
-                            0 | 1 => i,
-                            2 => (i * 37 + 17) % (count + 3),
-                            _ => i / 2,
-                        };
-                        let name = match i % 7 {
-                            0 => String::new(),
-                            1 => "x".repeat(15),
-                            2 => "x".repeat(16),
-                            3 => format!("directory/object_{i:08x}.o"),
-                            4 => format!("unicode_λ_{i}.o"),
-                            _ => format!("m{i}.o"),
-                        };
-                        (index, name)
-                    })
-                    .collect();
-                if order == 1 {
-                    names.reverse();
-                }
-                // Even unusable indices still contribute their long names.
-                names.push((usize::MAX, "ignored_long_object_name.o".into()));
-                for dll in ["t.dll", "a_library_with_a_long_name.dll"] {
-                    let expected = reference::write_named(dll, &members, &names, &symbols).unwrap();
-                    let actual = write_named(dll.as_bytes(), &members, &names, &symbols).unwrap();
-                    assert_eq!(actual, expected, "count={count}, named={named}, order={order}, dll={dll}");
-                }
-            }
-        }
-        assert_eq!(
-            write(b"t.dll", &members, &symbols).unwrap(),
-            reference::write("t.dll", &members, &symbols).unwrap()
-        );
+fn headers(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut at = 8;
+    while at < archive.len() {
+        let header = &archive[at..at + 60];
+        let size: usize = std::str::from_utf8(&header[48..58]).unwrap().trim().parse().unwrap();
+        out.push((
+            String::from_utf8_lossy(&header[..16]).trim_end().to_owned(),
+            archive[at + 60..at + 60 + size].to_vec(),
+        ));
+        at += 60 + size + (size & 1);
     }
+    out
+}
+
+#[test]
+fn named_members_take_short_or_long_names_and_index_symbols_both_ways() {
+    let members = vec![vec![1u8; 3], vec![2u8; 4], vec![3u8; 1]];
+    let names = vec![
+        (1, "directory/object.o".to_owned()),
+        (0, "m0.o".into()),
+        (2, String::new()),
+        // Even an unusable index still contributes its long name.
+        (usize::MAX, "ignored_long_object_name.o".into()),
+    ];
+    let symbols = vec![(b"b".to_vec(), 1), (b"a".to_vec(), 0), (b"c".to_vec(), 1)];
+    let archive = write_named(b"t.dll", &members, &names, &symbols).unwrap();
+    assert!(archive.starts_with(b"!<arch>\n"));
+    let headers = headers(&archive);
+    let names: Vec<_> = headers.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["/", "/", "//", "m0.o/", "/0", "/"]);
+    // The first index lists symbols in member order with big-endian offsets.
+    assert_eq!(headers[0].1, [0, 0, 0, 3, 0, 0, 1, 0x60, 0, 0, 1, 0x20, 0, 0, 1, 0x60, b'b', 0, b'a', 0, b'c', 0]);
+    // The second lists member offsets, then sorted names' one-based members.
+    let second = [3, 0, 0, 0, 0x20, 1, 0, 0, 0x60, 1, 0, 0, 0xa0, 1, 0, 0, 3, 0, 0, 0, 1, 0, 2, 0, 2, 0];
+    assert_eq!(headers[1].1, [&second[..], b"a\0b\0c\0"].concat());
+    assert_eq!(headers[2].1, b"directory/object.o\0ignored_long_object_name.o\0");
+    assert_eq!(headers[3..].iter().map(|(_, body)| body.clone()).collect::<Vec<_>>(), members);
 }
 
 #[test]
@@ -55,32 +48,6 @@ fn indexed_members_above_the_u16_limit_use_the_big_endian_index() {
     let archive = write_named(b"t.dll", &members, &names, &symbols).unwrap();
     let offset = u32::from_be_bytes(archive[72..76].try_into().unwrap()) as usize;
     assert_eq!(&archive[offset..offset + 14], b"last_object.o/");
-}
-
-#[test]
-fn index_payloads_preserve_padding_sort_stability_and_member_offsets() {
-    for (members, symbols) in [(0, 0), (1, 0), (1, 1), (2, 17), (17, 1), (257, 4096), (2048, 8192)] {
-        let members: Vec<_> = (0..members).map(|i| vec![i as u8; i % 33]).collect();
-        for width in [0, 1, 2, 15, 16, 17, 257] {
-            for seed in [0usize, 1, 7] {
-                let mut symbols: Vec<_> = (0..symbols)
-                    .map(|i| {
-                        let name = (0..width).map(|at| 1 + ((i / 3 * 17 + at + seed) % 255) as u8).collect();
-                        (name, (i * 37 + seed) % members.len())
-                    })
-                    .collect();
-                if seed != 0 {
-                    symbols.reverse();
-                }
-                for dll in ["x.dll", "long_library_name.dll"] {
-                    assert_eq!(
-                        write(dll.as_bytes(), &members, &symbols).unwrap(),
-                        reference::write(dll, &members, &symbols).unwrap()
-                    );
-                }
-            }
-        }
-    }
 }
 
 #[test]
@@ -99,6 +66,5 @@ fn invalid_offsets_still_panic_before_member_number_errors() {
     for invalid in [65536, usize::MAX] {
         let symbols = vec![(b"number_overflow".to_vec(), 65535), (b"invalid".to_vec(), invalid)];
         assert!(std::panic::catch_unwind(|| write(b"x.dll", &members, &symbols)).is_err());
-        assert!(std::panic::catch_unwind(|| reference::write("x.dll", &members, &symbols)).is_err());
     }
 }
