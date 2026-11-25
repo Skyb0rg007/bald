@@ -48,9 +48,9 @@ a pipe.
 
 | variable | default | meaning |
 |---|---|---|
-| `COFF_GRID_WORK` | the session scratchpad's `cgwork` | all outputs: `results/`, per-machine `common/` and `work/` |
+| `COFF_GRID_WORK` | `$TMPDIR/coff-grid` (`/tmp/coff-grid`) | all outputs: `results/`, per-machine `common/` and `work/` |
 | `BALD` | `<repo>/target/debug/bald` | binary under test; hard-linked into `$COFF_GRID_WORK/bin.<pid>/` (symlinks `lld-link`, `ld`, `ld.lld`) for the run |
-| `COFF_GRID_LLD` | rust 1.100.0's `rust-lld` (LLD 23.1.5) | as `-flavor link` and `-flavor gnu -m ...` |
+| `COFF_GRID_LLD` | the pinned toolchain's `rust-lld` (`rust-toolchain.toml`) | as `-flavor link` and `-flavor gnu -m ...` |
 | `COFF_GRID_GNU_LD_AMD64`, `_I386` | `x86_64-w64-mingw32-ld`, `i686-w64-mingw32-ld` | GNU ld |
 | `COFF_GRID_LLVM_MC`, `_DLLTOOL`, `_CLANG`, `_WINE` | from `PATH` | tools |
 | `COFF_GRID_RULES` | `known-differences.toml` here | rules file |

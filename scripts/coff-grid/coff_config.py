@@ -5,24 +5,26 @@ Every path can be overridden from the environment; see README.md.
 
 import os
 import shutil
+import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 # Shared code of the ELF grid (helpers only; nothing there is changed).
 RELOC_GRID = os.path.join(REPO, "scripts", "reloc-grid")
 
+def pinned_rust_lld():
+    """rust-lld of the toolchain rust-toolchain.toml pins (LLD as rustc ships it)."""
+    try:
+        sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd=REPO, capture_output=True,
+                                 text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "rust-lld"
+    return os.path.join(sysroot, "lib", "rustlib", "x86_64-unknown-linux-gnu", "bin", "rust-lld")
+
+
 BALD = os.environ.get("BALD", os.path.join(REPO, "target", "debug", "bald"))
-LLD = os.environ.get(
-    "COFF_GRID_LLD",
-    os.path.expanduser(
-        "~/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/"
-        "x86_64-unknown-linux-gnu/bin/rust-lld"
-    ),
-)
-WORK = os.environ.get(
-    "COFF_GRID_WORK",
-    "/tmp/claude-0/-home-user-bald/8c67761e-b869-523b-a184-ff24eb66fbb5/scratchpad/cgwork",
-)
+LLD = os.environ.get("COFF_GRID_LLD") or pinned_rust_lld()
+WORK = os.environ.get("COFF_GRID_WORK", os.path.join(os.environ.get("TMPDIR", "/tmp"), "coff-grid"))
 LLVM_MC = os.environ.get("COFF_GRID_LLVM_MC", shutil.which("llvm-mc") or "llvm-mc")
 DLLTOOL = os.environ.get("COFF_GRID_DLLTOOL", shutil.which("llvm-dlltool") or "llvm-dlltool")
 CLANG = os.environ.get("COFF_GRID_CLANG", shutil.which("clang") or "clang")

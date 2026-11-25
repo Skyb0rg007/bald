@@ -63,7 +63,7 @@ ELFv1.
 | `BALD` | `<repo>/target/debug/bald` | binary under test; hard-linked into `$RELOC_GRID_WORK/bin.<pid>/` for the run, so a concurrent rebuild does not change it mid-run |
 | `RELOC_GRID_BINUTILS` | `$RELOC_GRID_WORK/binutils-2.44` if present, else `system` | root of an extracted binutils (`usr/bin/<triple>-ld`); `system` uses the host's |
 | `RELOC_GRID_GNU_LD_X86_64` (`_AARCH64`, `_RISCV64`) | — | one GNU ld binary, overriding the above |
-| `RELOC_GRID_LLD` | rust 1.99.0's `rust-lld` (LLD 23.1.1) | run as `-flavor gnu` |
+| `RELOC_GRID_LLD` | the pinned toolchain's `rust-lld` (`rust-toolchain.toml`) | run as `-flavor gnu` |
 | `RELOC_GRID_AS_<ARCH>` | host `as` / `<triple>-as` (2.42) | assembler |
 | `RELOC_GRID_LLVM_MC` | `llvm-mc` | for cells naming relocations GNU as lacks |
 | `RELOC_GRID_SYSROOT_AARCH64`, `_RISCV64`, `_ARM`, `_PPC64LE`, `_LOONGARCH64` | `/usr/<triple>`, else `$RELOC_GRID_WORK/sysroots/usr/<triple>` | loader prefix for qemu |

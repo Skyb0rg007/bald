@@ -17,7 +17,7 @@ export BALD_PERSONALITY=gnu
 WORK=${RELOC_GRID_WORK:-${TMPDIR:-/tmp}/reloc-grid}
 BINUTILS=${RELOC_GRID_BINUTILS:-$WORK/binutils-2.44}
 BALD=${BALD:-$REPO/target/debug/bald}
-LLD="${RELOC_GRID_LLD:-$HOME/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld} -flavor gnu"
+LLD="${RELOC_GRID_LLD:-$(cd "$REPO" && rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld} -flavor gnu"
 EMUL=
 case $ARCH in
   i386) TRIPLE=i686-linux-gnu; EMUL="-m elf_i386" ;;

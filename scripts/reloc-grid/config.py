@@ -5,18 +5,23 @@ Every path can be overridden from the environment; see README.md.
 
 import os
 import shutil
+import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 
+def pinned_rust_lld():
+    """rust-lld of the toolchain rust-toolchain.toml pins (LLD as rustc ships it)."""
+    try:
+        sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd=REPO, capture_output=True,
+                                 text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "rust-lld"
+    return os.path.join(sysroot, "lib", "rustlib", "x86_64-unknown-linux-gnu", "bin", "rust-lld")
+
+
 BALD = os.environ.get("BALD", os.path.join(REPO, "target", "debug", "bald"))
-LLD = os.environ.get(
-    "RELOC_GRID_LLD",
-    os.path.expanduser(
-        "~/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/"
-        "x86_64-unknown-linux-gnu/bin/rust-lld"
-    ),
-)
+LLD = os.environ.get("RELOC_GRID_LLD") or pinned_rust_lld()
 WORK = os.environ.get(
     "RELOC_GRID_WORK", os.path.join(os.environ.get("TMPDIR", "/tmp"), "reloc-grid")
 )
