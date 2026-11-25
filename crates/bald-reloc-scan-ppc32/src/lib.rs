@@ -104,8 +104,10 @@ impl RelocScan for Ppc32 {
                     out.import(global, ImportKind::WeakCodeZero);
                 }
                 if !self.pic && !s.cx.common.lld && protected::imported(s.flags()) {
+                    // The scan loop has already recorded this absolute site;
+                    // `loader_word` would record it again, writing two records.
                     let global = s.dso().expect("protected dynamic data");
-                    out.loader_word(s, global);
+                    out.import(global, ImportKind::AbsRef);
                     out.import(global, ImportKind::TextWord);
                 } else if self.pic || s.cx.common.notext_words {
                     out.absolute_word(s);

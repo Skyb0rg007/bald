@@ -156,13 +156,32 @@ fn ppc32_notext_text_word_naming_protected_library_data_stays_symbolic() {
         success(link_as(&t, lld, &image, &[&input, &library], &["-no-pie", "-z", "notext"]));
         let word = sym_addr(&image, "word");
         let symbolic = records(&image, "R_PPC_ADDR32");
-        assert!(!symbolic.is_empty(), "lld={lld}: no record for the word");
-        for record in &symbolic {
-            assert_eq!(place_and_symbol(record), (word, "pd"), "lld={lld}: {symbolic:?}");
-        }
+        assert_eq!(symbolic.len(), 1, "lld={lld}: one record for the word: {symbolic:?}");
+        assert_eq!(place_and_symbol(&symbolic[0]), (word, "pd"), "lld={lld}: {symbolic:?}");
         assert!(records(&image, "COPY").is_empty(), "lld={lld}");
         assert_eq!(read_at_va(&image, word, 4), [0; 4], "lld={lld}: the place holds the zero addend");
         assert!(readelf_stdout(&["-dW"], &image).contains("TEXTREL"), "lld={lld}");
+    }
+}
+
+/// A ppc32 position-dependent executable's writable R_PPC_ADDR32 word naming
+/// a shared library's protected variable gets exactly one symbolic record,
+/// as GNU ld and LLD write it.
+#[test]
+fn ppc32_data_word_naming_protected_library_data_takes_one_record() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library =
+        library(&t, PPC32, "libpd", ".data\n.globl pd\n.protected pd\n.type pd,@object\n.size pd,4\npd: .long 7\n");
+    let input = object(&t, PPC32, "data.s", ".text\n.globl _start\n_start: blr\n.data\n.globl word\nword: .long pd\n");
+    let image = t.path("image");
+    for lld in [false, true] {
+        success(link_as(&t, lld, &image, &[&input, &library], &["-no-pie"]));
+        let symbolic = records(&image, "R_PPC_ADDR32");
+        assert_eq!(symbolic.len(), 1, "lld={lld}: one record for the word: {symbolic:?}");
+        assert_eq!(place_and_symbol(&symbolic[0]), (sym_addr(&image, "word"), "pd"), "lld={lld}");
     }
 }
 
