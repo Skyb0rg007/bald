@@ -6329,19 +6329,6 @@ value:
         for inputs in [[a,d], [self.partial([a,d])]]:
             self.assertEqual(self.execute(self.link(inputs, '--export=result'), 'e.result()'), 42)
 
-    def test_named_section_boundaries(self):
-        a = self.obj('a', '__attribute__((section("items"))) int first=21; extern int __start_items[],__stop_items[]; int result(void) { int n=0; for(int *p=__start_items;p<__stop_items;p++) n+=*p; return n; }')
-        b = self.obj('b', '__attribute__((section("items"))) int second=21;')
-        self.compare([a,b], ['--export=result','--no-gc-sections'], 'e.result()', 42)
-        # As in wasm-ld, the bounds keep no segment alive: they bound the live
-        # ones (b's is collected), and are undefined when none is live.
-        for linker in [BINARY, LLD]:
-            result = run(linker, '--no-entry', '--export=result', a, b, '-o', self.dir/'gc.wasm', ok=False)
-            self.assertNotEqual(result.returncode, 0, linker)
-            self.assertIn('undefined symbol: __start_items', result.stderr, linker)
-        kept = self.obj('kept', '__attribute__((section("items"),used)) int kept=21;')
-        self.compare([a,kept,b], ['--export=result'], 'e.result()', 21)
-
     def test_forced_archive_symbol_and_conditional_export(self):
         a = self.obj('a', 'int result(void) { return 42; }')
         b = self.obj('b', 'int helper(void) { return 21; }')

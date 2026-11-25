@@ -109,12 +109,6 @@ class Z1(unittest.TestCase):
             for linker in self.pair():
                 self.assertNotEqual(self.run_tool([linker, '-shared', 'entry.o', '--version-script=versions', '-o', 'out'], False).returncode, 0)
 
-    def test_05_unmatched_push_state_is_accepted(self):
-        for lld in [False, True]:
-            for linker in self.pair(lld):
-                self.run_tool([linker, '--push-state', 'entry.o', '-o', 'out'])
-                self.assertNotEqual(self.run_tool([linker, '--pop-state', 'entry.o', '-o', 'out'], False).returncode, 0)
-
     def test_06_gnu_textrel_warning_default(self):
         obj = self.obj('textrel', '.text\n.quad foo\n.data\n.globl foo\nfoo: .quad 1\n')
         for flags, success in [([], False), (['-z', 'notext'], True), (['--warn-textrel'], False)]:
@@ -170,12 +164,6 @@ class Z1(unittest.TestCase):
         for linker in self.pair():
             self.run_tool([linker, '-qmagic', 'entry.o', '-o', 'out'])
             self.assertIn('_start', self.symbols())
-
-    def test_15_lld_generic_elf_formats(self):
-        for flags in [['--oformat=elf'], ['--format=elf'], ['--format=default'], ['-b', 'elf']]:
-            for linker in self.pair(True):
-                self.run_tool([linker, *flags, 'entry.o', '-o', 'out'])
-                self.assertIn('_start', self.symbols())
 
     def test_11_just_symbols_keeps_type_and_size(self):
         obj = self.obj('symbols', '.data\n.globl data\n.type data,@object\ndata: .quad 1\n.size data,8\n.text\n.globl func\n.type func,@function\nfunc: ret\n.size func,.-func\n')

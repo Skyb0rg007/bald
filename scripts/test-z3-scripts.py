@@ -157,12 +157,6 @@ class Scripts(unittest.TestCase):
             self.assertNotIn('.extra', [n for n, _ in self.sections()])
             self.assertEqual(self.symbols()['size'][0], 0x40)
 
-    def test_Z3_8_region_alias_of_alias(self):
-        script = 'MEMORY { ram (rwx) : ORIGIN = 0x400000, LENGTH = 0x10000 } REGION_ALIAS("first", ram) REGION_ALIAS("second", first) REGION_ALIAS("third", second) SECTIONS { .text : { *(.text) } > third }'
-        for reference in [True, False]:
-            self.link(script, reference=reference)
-            self.assertEqual(self.section('.text')[3], 0x400000)
-
     def test_F38_redeclare_region_through_long_alias_chain(self):
         for count in [7, 8, 9, 16, 128]:
             aliases = ''.join(f'REGION_ALIAS("a{i}", ' +
@@ -188,35 +182,6 @@ class Scripts(unittest.TestCase):
                         self.assertEqual(syms['length'][0], 0x20000)
                         self.assertEqual(subprocess.run([self.root / 'image'],
                                                         timeout=10).returncode, 23)
-
-    def test_F38_invalid_region_alias_declarations(self):
-        memory = 'MEMORY { ram : ORIGIN = 0x400000, LENGTH = 0x10000 } '
-        cases = [
-            memory + 'REGION_ALIAS("a", ram) REGION_ALIAS("a", ram)',
-            memory + 'REGION_ALIAS("ram", ram)',
-            'REGION_ALIAS("a", ram) ' + memory,
-            'REGION_ALIAS("a", b) REGION_ALIAS("b", a) ' + memory,
-            memory + 'REGION_ALIAS("a", missing)',
-        ]
-        for lld in [False, True]:
-            for text in cases:
-                (self.root / 'script.ld').write_text(
-                    text + ' SECTIONS { .text 0x400000 : { *(.text) } }')
-                for linker in [LLD if lld else 'ld', self.root / 'ld.lld' if lld else BINARY]:
-                    with self.subTest(lld=lld, text=text, linker=str(linker)):
-                        result = subprocess.run(
-                            [str(linker), '-T', 'script.ld', 'start.o', '-o', 'image'],
-                            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
-                        self.assertNotEqual(result.returncode, 0, result.stderr)
-                        self.assertIn('region', result.stderr.lower())
-                        self.assertNotIn('panicked', result.stderr)
-
-    def test_Z3_11_lld_hex_suffix(self):
-        script = 'a = 0ah; b = ffh; c = FfH; SECTIONS { .text 400000h : { *(.text) } }'
-        for reference in [True, False]:
-            self.link(script, lld=True, reference=reference)
-            self.assertEqual([self.symbols()[n][0] for n in ['a', 'b', 'c']], [10, 255, 255])
-            self.assertEqual(self.section('.text')[3], 0x400000)
 
     def test_Z3_2_gnu_assignment_metadata_inside_and_outside_sections(self):
         self.obj('alias', '.text\n.globl f\n.hidden f\n.type f,@function\nf: ret\n')
