@@ -160,6 +160,22 @@ def arm_arguments(values: list[str], output: Path, arm: str, lib: str) -> list[s
     return out
 
 
+def wait_for_workers(executable: Path, limit: float = 120.0) -> float:
+    """Wait, untimed, for a Bald link's early-exit worker to finish its teardown
+    and deferred recording, so the next arm does not share the machine with it
+    (a build never runs another link of the same output alongside). Returns
+    the seconds waited."""
+    started = time.perf_counter()
+    name = executable.name
+    while time.perf_counter() - started < limit:
+        listed = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {name}', '/FO', 'CSV', '/NH'],
+                                capture_output=True, text=True, errors='replace').stdout
+        if f'"{name}"' not in listed:
+            break
+        time.sleep(0.1)
+    return time.perf_counter() - started
+
+
 def outcome(text: str) -> str:
     if 'null-link' in text:
         return 'null'
@@ -311,6 +327,10 @@ def main():
         order = args.arms[step % len(args.arms):] + args.arms[:step % len(args.arms)]
         for arm in order:
             out_dir = root / 'llvm-replay-out' / arm
+            if step == 0:
+                # A replay starts from fresh links: an earlier replay's
+                # output and relink cache would let step 0 patch.
+                shutil.rmtree(out_dir, ignore_errors=True)
             out_dir.mkdir(parents=True, exist_ok=True)
             executable = out_dir / f'{args.target}.exe'
             rsp = out_dir / 'link.rsp'
@@ -330,6 +350,8 @@ def main():
             seconds = time.perf_counter() - started
             (out_dir / f'link-{step}.log').write_text(process.stdout + process.stderr, encoding='utf-8')
             sample = {'seconds': seconds, 'exit_code': process.returncode}
+            if arm.startswith('bald'):
+                sample['worker_seconds'] = wait_for_workers(tools[arm])
             if arm.startswith('bald'):
                 sample['outcome'] = outcome(process.stderr)
             if process.returncode == 0 and not args.no_validate:

@@ -254,8 +254,11 @@ The edit kinds are `lines`, `body`, `helper` and `print` (an `#include` and
 a C library call); `--kinds call` adds the call without the `#include`. Each
 link is timed until the output is complete and the build's pipes are
 released, as Ninja or MSBuild would wait; `/INCREMENTAL` records the next
-patch's state after that, and the next link waits for it. Samples are
-diagnostic only: each link runs once.
+patch's state after that, and the next link waits for it. Before the next
+arm the harness waits, untimed, for that worker to finish: an arm that
+started beside it measured 0.6 s slow. Step 0 clears every arm's output, so
+it is a fresh link even after an earlier replay. Samples are diagnostic
+only: each link runs once.
 
 Read a Bald link's outcome from its `--stats` log (`link-<step>.log` in the
 arm's output directory): `patch-link` patched, otherwise the `declined:`

@@ -224,19 +224,19 @@ both.
 Incremental edits: `scripts/bench-incremental-windows.py` replays twelve
 source edits to a Debug Clang 22.1.8 build (four files, three edits each)
 and relinks `clang.exe` with each linker. 2026-11-26, Ryzen 9 9950X, Bald
-61322dfc4f; every output passed its checks. One replay, each link timed
-once and as a build sees it (until the output is complete and the build's
-pipes are released), so these are diagnostic samples, not a scored
-comparison; repeating the first three edits varied Bald's links by about
-0.3 s:
+61322dfc4f; every output passed its checks. One replay from fresh outputs,
+each link timed once and as a build sees it (until the output is complete
+and the build's pipes are released), with no arm running beside another's
+leftover work, so these are diagnostic samples, not a scored comparison;
+repeating the first three edits varied Bald's links by about 0.3 s:
 
 | | Fresh link | Edit a body, comment or new helper (9) | Edit adding an `#include` and a new import (3) | All 13 links |
 |---|---:|---:|---:|---:|
-| Bald `/INCREMENTAL` | 3.69 s | 0.64-0.91 s | 2.05-2.17 s | 17.0 s |
-| Bald `/INCREMENTAL:NO` | 3.75 s | 3.07-3.22 s | 3.19-3.31 s | 41.7 s |
-| RAD 0.9.28-alpha | 3.30 s | 3.32-3.42 s | 3.30-3.37 s | 43.4 s |
-| LLD 22.1.8 | 6.35 s | 6.30-6.32 s | 6.28-6.31 s | 82.0 s |
-| MSVC `link.exe /INCREMENTAL` (14.52) | 11.18 s | 2.42-11.26 s | 10.91-11.20 s | 127.1 s |
+| Bald `/INCREMENTAL` | 3.20 s | 0.53-0.87 s | 1.97-2.04 s | 15.6 s |
+| Bald `/INCREMENTAL:NO` | 3.05 s | 3.08-3.26 s | 3.07-3.18 s | 40.6 s |
+| RAD 0.9.28-alpha | 3.24 s | 3.30-3.37 s | 3.27-3.35 s | 43.2 s |
+| LLD 22.1.8 | 6.29 s | 6.28-6.33 s | 6.27-6.29 s | 81.8 s |
+| MSVC `link.exe /INCREMENTAL` (14.52) | 10.47 s | 2.43-11.68 s | 10.73-11.12 s | 126.1 s |
 
 Bald patched the image for every edit. Two of MSVC's relinks took 2.4-2.7 s,
 the rest about 11 s. An edit that adds an `#include` reorders the object's
