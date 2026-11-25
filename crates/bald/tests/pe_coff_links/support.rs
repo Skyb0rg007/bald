@@ -21,9 +21,13 @@ pub(crate) const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32
 pub(crate) fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
+    let link = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     if !link.exists() {
+        #[cfg(unix)]
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+        // Windows symlinks need a privilege: a hard link names the same file.
+        #[cfg(not(unix))]
+        std::fs::hard_link(bald_executable(), &link).unwrap();
     }
     link
 }
