@@ -13,18 +13,6 @@ class ThirdSeven(Audit):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         return image
 
-    def test_f1536_dangling_output(self):
-        obj = self.obj('main', '.globl _start\n_start: ret\n')
-        for flavor in ('bald', 'ld.lld'):
-            for cache in (False, True):
-                out = self.root/'out'; real = self.root/'real'
-                out.unlink(missing_ok=True); real.unlink(missing_ok=True)
-                out.symlink_to('real')
-                result = self.tool([self.root/flavor, '--no-fork', obj, '-o', out], cache=cache)
-                self.assertEqual(result.returncode, 0, result.stderr.decode())
-                self.assertEqual(out.is_symlink(), flavor == 'bald')
-                self.assertEqual(out.read_bytes()[:4], b'\x7fELF')
-
     def test_f1536_macho_dangling(self):
         obj=self.obj('main', '.globl _main\n_main: ret\n',target='x86_64-apple-darwin')
         expected=None

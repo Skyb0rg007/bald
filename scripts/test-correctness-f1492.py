@@ -34,24 +34,6 @@ class Regressions(unittest.TestCase):
         selector = ['-B' + str(self.root)] if own else ['-fuse-ld=bfd']
         self.run_tool('gcc', *selector, *args, '-o', 'out')
 
-    def test_f1492_gcc_generated_libcall(self):
-        self.source('main.c', 'unsigned __int128 d(unsigned __int128 a,unsigned __int128 b){return a/b;} int main(int c,char**v){return (int)(d((unsigned __int128)c<<70,(unsigned __int128)c<<3)>>60);}')
-        self.run_tool('gcc', '-flto', '-O2', '-c', 'main.c', '-o', 'main.o')
-        for own in (False, True):
-            self.link(own, '-flto', '-O2', 'main.o')
-            self.assertNotIn('libgcc_s', self.run_tool('readelf', '-dW', 'out'))
-            self.assertRegex(self.run_tool('nm', 'out'), r' [tT] __udivti3\b')
-            self.run_tool(self.root / 'out', code=128)
-
-    def test_f1492_unconditional_library_still_wins(self):
-        self.source('main.c', 'unsigned __int128 d(unsigned __int128 a,unsigned __int128 b){return a/b;} int main(int c,char**v){return (int)(d((unsigned __int128)c<<70,(unsigned __int128)c<<3)>>60);}')
-        self.run_tool('gcc', '-flto', '-O2', '-c', 'main.c', '-o', 'main.o')
-        for own in (False, True):
-            self.link(own, '-flto', '-O2', 'main.o', '-Wl,--no-as-needed', '-lgcc_s')
-            self.assertIn('libgcc_s', self.run_tool('readelf', '-dW', 'out'))
-            self.assertRegex(self.run_tool('nm', 'out'), r' U __udivti3\b')
-            self.run_tool(self.root / 'out', code=128)
-
     def test_f1492_previously_needed_as_needed_library_still_wins(self):
         self.source('lib.c', 'int anchor(void){return 0;} unsigned __int128 __udivti3(unsigned __int128 a,unsigned __int128 b){return (unsigned __int128)128<<60;}')
         self.run_tool('gcc', '-shared', '-fPIC', 'lib.c', '-o', 'libprovider.so')

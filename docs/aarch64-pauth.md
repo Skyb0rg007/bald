@@ -48,5 +48,3 @@ Pinned LLD 23.1.1 differs (and is not used as the oracle) for: relocation
 598, authenticated IFUNCs, mixed signed/unsigned slots (it rejects them),
 fixed absolute targets (it uses a base-relative record), unsigned weak
 addends (it predates the correction), and full-width attribute identities.
-`scripts/test-correctness-f649-relocs.py` and
-`scripts/test-correctness-f649-metadata.py` record those differences.
