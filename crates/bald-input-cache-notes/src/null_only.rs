@@ -8,10 +8,10 @@ use rustc_hash::FxHashSet;
 /// The raw name the recorder is given. `note_miss` stores a name starting
 /// with NUL hex-encoded, as [`RECORD`].
 pub const RAW: &[u8] = b"\0bald-null-only";
-pub(crate) const RECORD: &str = "\x000062616c642d6e756c6c2d6f6e6c792d7631";
+pub(crate) const RECORD: &str = "\x000062616c642d6e756c6c2d6f6e6c79";
 /// A tool record's raw name is this prefix, then the path.
 pub const TOOL_RAW: &[u8] = b"\0bald-tool\0";
-const TOOL_RECORD: &str = "\x000062616c642d746f6f6c2d763100";
+const TOOL_RECORD: &str = "\x000062616c642d746f6f6c00";
 
 pub fn is_marker(path: &str) -> bool {
     path == RECORD
@@ -40,4 +40,16 @@ pub(crate) fn tools(data: &[u8], file_offset: usize) -> FxHashSet<Vec<u8>> {
         }
     }
     (0..decoded.counts.misses).map_while(|_| decoded.cursor.next_path()).filter_map(|path| tool(path.path)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    /// The stored records are the raw names as `note_miss` encodes them: a
+    /// raw name renamed alone (c2f9641c81) left LTO links patchable.
+    #[test]
+    fn records_spell_the_raw_names() {
+        let encoded = |raw: &[u8]| format!("\0{}", raw.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+        assert_eq!(encoded(super::RAW), super::RECORD);
+        assert_eq!(encoded(super::TOOL_RAW), super::TOOL_RECORD);
+    }
 }
