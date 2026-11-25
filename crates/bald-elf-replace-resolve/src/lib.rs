@@ -384,17 +384,38 @@ pub fn resolve(
         plan.objects[k].targets = targets;
         plan.owned.push((plan.stubs.len(), plan.slots.len()));
     }
-    plan.gnu_call_deltas = options.hidden_call_targets.changes(&call_deltas)?;
+    let (deltas, turned) = options.hidden_call_targets.changes(&call_deltas)?;
     // A first call to a hidden name makes a GNU link write it local: the
     // patch does so for one a changed object defines, whose entry it
     // writes anew. One an unchanged object defines keeps the entry it has.
-    for &(_, _, first) in &plan.gnu_call_deltas {
+    for &(_, _, first) in &deltas {
         let Some(name) = first.and_then(|first| called.get(&first)) else { continue };
         if !plan.defined.iter().any(|defined| defined.contains_key(name)) {
             return Err("a first call to a hidden GNU PIE target needs a full link".into());
         }
-        plan.gnu_called.push(name.clone());
+        plan.gnu_called.push((name.clone(), true));
     }
+    // So for a target whose callers come from none, and back to global
+    // and hidden for one whose callers go: whoever defines it.
+    if !turned.is_empty() {
+        let mut named: FxHashMap<(u32, u64, u64), Vec<u8>> = FxHashMap::default();
+        if turned.iter().any(|(source, _)| !called.contains_key(source)) {
+            let wanted: FxHashSet<(u32, u64, u64)> = turned.iter().map(|&(source, _)| source).collect();
+            let table = image.symtab.ok_or("the image has no symbol table")?;
+            for symbol in image.symbols().ok_or("the image's symbols are malformed")? {
+                let name = image.elf.symbol_name(table, *symbol).unwrap_or_default();
+                if symbol.in_section() && wanted.contains(&identity(name)) {
+                    named.entry(identity(name)).or_insert_with(|| name.to_vec());
+                }
+            }
+        }
+        for (source, now) in turned {
+            let name = called.get(&source).or_else(|| named.get(&source));
+            let name = name.ok_or("changed calls to a hidden GNU PIE target need a full link")?;
+            plan.gnu_called.push((name.clone(), now));
+        }
+    }
+    plan.gnu_call_deltas = deltas;
     if options.shared.is_some() && plan.template.is_some() {
         plan.thread_own = refills.done(thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked)));
     }

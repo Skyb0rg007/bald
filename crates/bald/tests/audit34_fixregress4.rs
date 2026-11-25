@@ -617,7 +617,9 @@ fn partial_gc_admission_preserves_hidden_call_owner_counts() {
             assert_eq!(case.symtab_entry("gnu", "h"), expected, "GNU step {step}");
             assert_eq!(Command::new(case.dir.join("gnu")).status().unwrap().code(), Some(exit));
         }
-        if step == 1 || step == 2 {
+        // The last call going (step 3) is the patch's too: it writes `h`
+        // global and hidden again, as a full link and GNU ld do.
+        if step > 0 {
             assert!(route.contains("replace-link"), "step {step}: {route}");
         } else {
             assert!(!route.contains("patch-link") && !route.contains("replace-link"), "step {step}: {route}");

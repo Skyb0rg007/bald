@@ -38,7 +38,14 @@ impl Proof {
     /// A source the link had no call from is a first call to a target of
     /// its own (each with its identity), which the caller proves the patch
     /// localizes as a full link does: it is returned for that.
-    pub fn changes(&self, changes: &[(Identity, i32)]) -> Result<Vec<(u32, i32, Option<Identity>)>, String> {
+    /// Along with them, the sources of each target whose callers come to
+    /// none, or from none (`true`): a GNU link writes a called hidden name
+    /// local, and the caller writes it as that link would.
+    #[expect(clippy::type_complexity, reason = "the groups' changes, and the names whose binding turns")]
+    pub fn changes(
+        &self,
+        changes: &[(Identity, i32)],
+    ) -> Result<(Vec<(u32, i32, Option<Identity>)>, Vec<(Identity, bool)>), String> {
         let mut sources = BTreeMap::<Identity, i32>::new();
         for &(key, delta) in changes {
             *sources.entry(key).or_default() += delta;
@@ -58,6 +65,7 @@ impl Proof {
             }
         }
         let groups: Vec<_> = groups.into_iter().filter(|&(_, delta)| delta != 0).collect();
+        let mut turned = Vec::new();
         for &(id, delta) in &groups {
             let index = self
                 .groups
@@ -65,11 +73,16 @@ impl Proof {
                 .map_err(|_| "the GNU hidden-call group is missing")?;
             let (_, count, fixed) = self.groups[index];
             let next = i64::from(count) + i64::from(delta);
-            if next < 0 || next > i64::from(u32::MAX) || (!fixed && (count == 0) != (next == 0)) {
+            if next < 0 || next > i64::from(u32::MAX) {
                 return Err("changed calls to a hidden GNU PIE target need a full link".into());
             }
+            if !fixed && (count == 0) != (next == 0) {
+                let sources = self.aliases.iter().filter(|&&(_, group)| group == id);
+                turned.extend(sources.map(|&(source, _)| (source, next > 0)));
+            }
         }
-        Ok(groups.into_iter().map(|(id, delta)| (id, delta, None)).chain(fresh).collect())
+        let deltas = groups.into_iter().map(|(id, delta)| (id, delta, None)).chain(fresh).collect();
+        Ok((deltas, turned))
     }
     pub fn apply(&mut self, changes: &[(u32, i32, Option<Identity>)]) {
         for &(id, delta, fresh) in changes {
@@ -186,21 +199,23 @@ mod tests {
         assert!(!proof.is_empty());
         assert!(Proof::default().is_empty());
         // A first call is told, with a group of its own.
-        assert_eq!(Proof::default().changes(&[(a, 1)]).unwrap(), [(0, 1, Some(a))]);
+        assert_eq!(Proof::default().changes(&[(a, 1)]).unwrap().0, [(0, 1, Some(a))]);
         assert!(Proof::default().changes(&[(a, -1)]).is_err());
-        let changes = proof.changes(&[(a, -1)]).unwrap();
+        let (changes, turned) = proof.changes(&[(a, -1)]).unwrap();
+        assert!(turned.is_empty());
         proof.apply(&changes);
-        assert!(proof.changes(&[(b, -1)]).is_err());
-        assert!(proof.changes(&[(a, 1), (b, -1)]).is_ok());
+        // b is the last caller: the target's binding turns, and is told.
+        assert_eq!(proof.changes(&[(b, -1)]).unwrap().1, [(a, false), (b, false)]);
+        assert!(proof.changes(&[(a, 1), (b, -1)]).unwrap().1.is_empty());
         let fixed = Proof::new([(a, 7, 0, true)].into_iter()).unwrap();
         assert!(fixed.changes(&[(a, -1)]).is_ok());
         // A first call from b, which the fixed proof never saw, gets the
         // next group; applied, its source is one the proof knows.
         let mut fresh = fixed.clone();
-        let first = fresh.changes(&[(b, 1)]).unwrap();
+        let (first, _) = fresh.changes(&[(b, 1)]).unwrap();
         assert_eq!(first, [(8, 1, Some(b))]);
         fresh.apply(&first);
-        assert!(fresh.contains(&b) && fresh.changes(&[(b, -1)]).is_err());
+        assert!(fresh.contains(&b) && fresh.changes(&[(b, -1)]).unwrap().1 == [(b, false)]);
     }
     #[test]
     fn proofs_distinguish_empty_stale_truncated_and_damaged() {

@@ -568,7 +568,13 @@ impl Visibility {
             })
         };
         let unhidden = names.iter().find(|name| !views.contains_key(*name) && defines(name));
-        let unseen = unseen.or(unhidden);
+        // Nor is one that leaves the image: a changed object defined it,
+        // none does now, and nothing else names it (an instance of a
+        // generic an edit used, and the edit after did not).
+        let leaves = |name: &&Vec<u8>| {
+            !views.contains_key(*name) && !defines(name) && changed.iter().any(|c| c.old.globals.contains_key(*name))
+        };
+        let unseen = unseen.filter(|name| !leaves(name)).or(unhidden);
         match views.iter().find(|(_, hidden)| !**hidden).map(|(name, _)| name).or(unseen) {
             Some(name) => Err(format!("{} loses the view that hid it", String::from_utf8_lossy(name))),
             None => Ok(()),

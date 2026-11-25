@@ -171,9 +171,9 @@ pub enum Slot {
 }
 pub struct Plan {
     pub gnu_calls: Vec<Vec<(u32, u64, u64)>>,
-    pub gnu_call_deltas: Vec<(u32, i32, Option<(u32, u64, u64)>)>,
+    pub gnu_call_deltas: Vec<(u32, i32, Option<bald_elf_replace_state::calls::Identity>)>,
     pub gnu_calls_changed: bool,
-    pub gnu_called: Vec<Vec<u8>>,
+    pub gnu_called: Vec<(Vec<u8>, bool)>,
     /// A pinned name changed objects: later edits must prove storage ownership.
     pub shared_ownership: bool,
     pub objects: Vec<Laid>,

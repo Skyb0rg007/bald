@@ -14,9 +14,10 @@ use rayon::prelude::{ParallelIterator as _, ParallelSlice as _};
 /// own definitions, which `.symtab` shows as a full link does.
 pub struct Bindings<'a> {
     pub hidden: Hidden,
-    /// Hidden names a patch's first call to has a GNU link make local,
-    /// with their visibility cleared as a GNU link writes a local's.
-    pub called: &'a [Vec<u8>],
+    /// Hidden names whose callers the patch has come from none (`true`):
+    /// a GNU link writes them local, with their visibility cleared as it
+    /// writes a local's; or to none, global and hidden again.
+    pub called: &'a [(Vec<u8>, bool)],
     /// Hidden names a dynamic list asks for, which GNU links make local.
     pub localized: &'a rustc_hash::FxHashSet<Vec<u8>>,
     /// Names a version script makes local, whatever their visibility.
@@ -221,6 +222,22 @@ pub fn rewrite(
     let (were_local, were_global) = old.split_at(first_global.max(1).min(old.len()));
     let mut locals = kept(were_local.get(1..).unwrap_or_default(), false)?;
     let mut globals = kept(were_global, true)?;
+    // An unchanged object's definition whose callers came from none, or
+    // went: its one entry turns local, or global and hidden again.
+    for (name, now) in bindings.called {
+        let (from, to) = if *now { (&mut globals, &mut locals) } else { (&mut locals, &mut globals) };
+        let named = |symbol: &Symbol| symbol.in_section() && string(strings, symbol.name) == Some(name.as_slice());
+        let mut at = from.iter().enumerate().filter(|(_, symbol)| named(symbol)).map(|(i, _)| i);
+        let Some(i) = at.next() else { continue };
+        if at.next().is_some() {
+            return Err(format!("{} has several entries to bind anew", String::from_utf8_lossy(name)));
+        }
+        let mut entry = from.remove(i);
+        let binding = if *now { STB_LOCAL } else { bald_elf_types::STB_GLOBAL };
+        entry.info = (binding << 4) | entry.kind();
+        entry.other = if *now { entry.other & !3 } else { (entry.other & !3) | 2 };
+        to.push(entry);
+    }
     let mut defined = Vec::new();
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];
@@ -284,10 +301,14 @@ pub fn rewrite(
             // one stays global, and exported where the link exports.
             let form = match () {
                 () if bindings.localized.contains(name) => Hidden::LocalDefault,
-                () if bindings.called.iter().any(|called| called.as_slice() == name) => Hidden::LocalDefault,
+                () if bindings.called.iter().any(|(called, now)| *now && called.as_slice() == name) => {
+                    Hidden::LocalDefault
+                }
+                () if bindings.called.iter().any(|(called, now)| !*now && called.as_slice() == name) => Hidden::Global,
                 () => bindings.hidden,
             };
-            let kept = was_local.get(name).copied().filter(|_| !local);
+            let uncalled = bindings.called.iter().any(|(called, now)| !*now && called.as_slice() == name);
+            let kept = was_local.get(name).copied().filter(|_| !local && !uncalled);
             if let Some(&hidden) = was_hidden.get(name).filter(|_| !local && symbol.visibility() == 0) {
                 entry.other = (entry.other & !3) | hidden;
             }
