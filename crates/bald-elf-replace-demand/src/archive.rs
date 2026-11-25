@@ -267,7 +267,7 @@ fn unselected_defines(
     selected.extend(changed.iter().map(|c| c.key.clone()));
     let archives = recorded.iter().filter(|(_, entry)| entry.patch.starts_with(b"BELFAR"));
     for path in archives.filter_map(|(key, _)| std::str::from_utf8(key).ok()) {
-        let (_, data) = shelf.others.mapped(path);
+        let (_, data) = shelf.others.mapped(shelf.others.now(path));
         let data = data.ok_or_else(|| format!("{path} is unreadable"))?;
         let members = bald_elf_archive_patch::regular_members(data).ok_or("an archive is malformed")?;
         let defines = |&(name, member): &(&str, &[u8])| {
