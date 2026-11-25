@@ -160,8 +160,12 @@ pub fn commit(
             valid &= tx.write(*at, bytes);
         }
         valid &= tx.reseal_notes();
-        valid &=
+        let (finished, payload) =
             side_outputs.finish(c.cache.read(), request, if c.pdb.is_some() { Update::Pdb } else { Update::Image });
+        valid &= finished;
+        if let Some(payload) = payload {
+            c.context.defer_before_cache(move |context| payload.save(context.cache_read()));
+        }
         timer.phase("pe-patch-proof");
         // The old mapping may be overwritten by the bounded manifest rewrite.
         if let Some(plan) = &manifest {

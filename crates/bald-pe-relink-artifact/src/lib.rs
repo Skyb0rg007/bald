@@ -122,12 +122,18 @@ impl Proof {
         Ok(())
     }
 
-    /// Certify only outputs this fast link deliberately restored or patched.
-    pub fn finish(mut self, cache: CacheRead<'_>, request: &LinkRequest<'_, '_>, update: Update) -> bool {
+    /// Certify only outputs this fast link deliberately restored or patched;
+    /// with the replay payload to save once the build is released.
+    pub fn finish(
+        mut self,
+        cache: CacheRead<'_>,
+        request: &LinkRequest<'_, '_>,
+        update: Update,
+    ) -> (bool, Option<PendingPayload>) {
         // A proven null link leaves the payload's content manifest and image
         // digest unchanged. Retain that exact seal; only repairs need a write.
         if self.empty || matches!(update, Update::Null) && self.sealed && !self.rewrite_maps {
-            return true;
+            return (true, None);
         }
         let mut valid = true;
         if self.rewrite_maps {
@@ -153,21 +159,39 @@ impl Proof {
         // A failed refresh must not publish identities captured before replay
         // (which may legitimately describe a then-missing map).
         if !valid {
-            return false;
+            return (false, None);
         }
         // Replacing image bytes does not change untouched side identities.
         // Keep their existing record; restored maps and patched PDBs need one.
         if self.rewrite_maps || matches!(update, Update::Pdb) {
             valid = proof_path(cache).is_some_and(|p| save_bytes(&p, &self.sides.proof()).is_some());
         }
-        if valid
-            && !self.maps.is_empty()
-            && let (Some(path), Some(manifest), Some(payload)) =
-                (cache.cache_path(), bald_relink_artifact::input_manifest(cache), encode(&self.maps, self.args_hash))
-        {
-            let _ = bald_relink_artifact::save_payload(path, request.output, &payload, manifest);
+        let pending = (valid && !self.maps.is_empty())
+            .then(|| {
+                Some(PendingPayload {
+                    cache: cache.cache_path()?.to_path_buf(),
+                    output: request.output.to_path_buf(),
+                    payload: encode(&self.maps, self.args_hash)?,
+                })
+            })
+            .flatten();
+        (valid, pending)
+    }
+}
+
+/// A fast link's replay payload. Its input manifest hashes what the link
+/// read, which after a selection retry is every input (0.2 s for Debug
+/// clang): save it once the build is released, with the link's notes.
+pub struct PendingPayload {
+    cache: PathBuf,
+    output: PathBuf,
+    payload: Vec<u8>,
+}
+impl PendingPayload {
+    pub fn save(self, cache: CacheRead<'_>) {
+        if let Some(manifest) = bald_relink_artifact::input_manifest(cache) {
+            let _ = bald_relink_artifact::save_payload(&self.cache, &self.output, &self.payload, manifest);
         }
-        valid
     }
 }
 /// Retire the old map generation before a full link can replace its image.
