@@ -152,7 +152,6 @@ mod tests {
         assert_eq!(own.take(&[2], 1, 1), None);
     }
 
-    /// The answers are those of looking through every range.
     #[test]
     fn taken_ranges_answer_as_a_list_does() {
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;

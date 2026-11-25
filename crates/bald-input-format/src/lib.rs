@@ -1,5 +1,3 @@
-//! Object-format detection for linker backend dispatch.
-
 use bald_args_common::{Input, InputKind};
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;

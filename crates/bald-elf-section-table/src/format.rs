@@ -1,4 +1,3 @@
-//! ELF class and byte order for post-link rewriting.
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
 use bald_error::implementation::integer_context as int_context;

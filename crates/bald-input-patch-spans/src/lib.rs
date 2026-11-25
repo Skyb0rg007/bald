@@ -1,4 +1,3 @@
-//! Relocation windows and verbatim copy spans for relaxed section patches.
 pub mod relocations;
 pub mod union;
 #[repr(C)]

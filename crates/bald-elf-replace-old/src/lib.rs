@@ -40,8 +40,7 @@ pub fn stable(key: &str) -> String {
 /// records to tell the stable form of: on every core.
 pub fn recorded<'a, 'l>(loaded: &'a Loaded<'l>, key: &str) -> Option<&'a bald_input_cache_format::EntryView<'l>> {
     // The stable forms are told once for the link's cache, each with the
-    // key that has it first: an edit of a hundred objects asked for each
-    // three times over, a pass through every record a time.
+    // key that has it first.
     type Told = ((usize, [u8; 16]), FxHashMap<String, Vec<u8>>);
     static STABLE: std::sync::OnceLock<Told> = std::sync::OnceLock::new();
     let this = (std::ptr::from_ref(loaded) as usize, loaded.generation);

@@ -302,7 +302,6 @@ struct CacheRecording<'link> {
     finished: AtomicBool,
 }
 
-/// Record the settled output's identity (see `settled_output`).
 pub fn record_settled_output(cache: CacheCommit<'_>, identity: CacheOutputIdentity) {
     if let Some(session) = cache.0 {
         let _ = session.status.settled_output.set(identity);

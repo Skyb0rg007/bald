@@ -1,4 +1,3 @@
-//! Target-specific ELF header and loader defaults.
 #![forbid(clippy::pub_use)]
 use bald_args_elf::LinkArgs;
 use bald_elf_types::Arch;

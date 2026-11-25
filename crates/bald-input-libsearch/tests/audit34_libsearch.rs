@@ -7,10 +7,8 @@ use std::path::PathBuf;
 /// GNU ld (2.42 native, 2.44 x86-64) opens each search
 /// candidate with `bfd_openr`/`bfd_check_format`; a directory that happens to
 /// be named `libfoo.so` fails to open, so the search goes on to `libfoo.a` in
-/// the same directory and then to later `-L` directories (`--verbose`:
-/// "attempt to open d/libfoo.so failed", "attempt to open d/libfoo.a
-/// succeeded"). LLD 23 checks only `fs::exists` and fails ("cannot open
-/// d/libfoo.so: Is a directory"), which bald's ld.lld personality matches.
+/// the same directory and then to later `-L` directories. LLD 23 checks only
+/// `fs::exists` and fails, which bald's ld.lld personality matches.
 #[test]
 fn a34_libsearch_04_gnu_search_skips_a_directory_named_like_a_library() {
     let root = tempfile::tempdir().unwrap();

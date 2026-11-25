@@ -1,4 +1,3 @@
-//! Runtime-library search path option spelling.
 /// GNU ld deduplicates a colon-bounded sequence already in the joined
 /// path; LLD preserves each option value in encounter order.
 pub fn join(paths: &[String], lld: bool) -> Option<String> {

@@ -1,4 +1,3 @@
-//! Built-in and scripted output address assignment.
 mod insert;
 mod paged;
 use anyhow::Result;

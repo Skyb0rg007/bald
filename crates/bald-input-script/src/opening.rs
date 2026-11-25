@@ -1,4 +1,3 @@
-//! GNU script opening phases and nested GROUP rescan boundaries.
 use crate::{ImplicitScript, ProvidePhase};
 pub fn inherit(scripts: &mut [ImplicitScript], inherited: bool, lld: bool) -> bool {
     let after = !lld && (inherited || scripts.iter().any(|script| script.sections.is_some()));

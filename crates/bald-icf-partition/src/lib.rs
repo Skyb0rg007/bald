@@ -1,4 +1,3 @@
-//! Exact, deterministic partition refinement shared by native ICF backends.
 pub mod folds;
 pub mod retained;
 use bald_parallel_write::SharedMut;

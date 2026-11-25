@@ -213,7 +213,7 @@ fn file_far_targets(
                 // A PIC image never relaxes an ALU use to an immediate, so the
                 // scan gave it a slot already, wherever its target lands.
                 // Counting it far laid the whole link out again only to
-                // reorder its slots (ClickHouse debug: 1,508 targets).
+                // reorder its slots.
                 if pic && matches!(kind, GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate) {
                     continue;
                 }

@@ -177,7 +177,6 @@ pub fn open_regular(path: &std::path::Path, write: bool) -> std::io::Result<std:
     if file.metadata()?.is_file() { Ok(file) } else { Err(std::io::Error::other("not a regular file")) }
 }
 
-/// [`open_regular`]'s file, read whole.
 pub fn read_regular(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut open_regular(path, false)?, &mut bytes)?;
@@ -198,7 +197,6 @@ pub fn write_at(file: &std::fs::File, bytes: &[u8], offset: u64) -> std::io::Res
     }
 }
 
-/// Fill `bytes` from `offset`, on every platform.
 pub fn read_exact_at(file: &std::fs::File, mut bytes: &mut [u8], mut offset: u64) -> std::io::Result<()> {
     while !bytes.is_empty() {
         #[cfg(unix)]
@@ -218,7 +216,6 @@ pub fn read_exact_at(file: &std::fs::File, mut bytes: &mut [u8], mut offset: u64
     Ok(())
 }
 
-/// Write all of `bytes` at `offset`, on every platform.
 pub fn write_all_at(file: &std::fs::File, mut bytes: &[u8], mut offset: u64) -> std::io::Result<()> {
     while !bytes.is_empty() {
         match write_at(file, bytes, offset) {
@@ -407,8 +404,6 @@ mod stable_read_tests {
         }
     }
 
-    /// A candidate scanned in pieces is all of the file it was said to be,
-    /// in order, or nothing.
     #[test]
     fn a_scanned_patch_candidate_is_the_whole_file_or_none() {
         let directory = tempfile::tempdir().unwrap();
@@ -543,8 +538,6 @@ mod stable_read_tests {
 mod regular_tests {
     use super::{open_regular, read_regular};
 
-    /// A FIFO beside the cache is refused at once, for reading or for
-    /// writing, rather than waited on; a regular file reads as usual.
     #[test]
     fn a_fifo_beside_the_cache_is_refused_without_waiting() {
         let dir = std::env::temp_dir().join(format!("bald-cache-io-fifo-{}", std::process::id()));

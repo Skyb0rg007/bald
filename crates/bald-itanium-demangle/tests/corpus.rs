@@ -213,8 +213,6 @@ fn vendor_expressions_match_libiberty() {
     }
 }
 
-/// Mutations of real names never panic or hang, and pathologically deep or
-/// self-referencing names fail on a small stack instead of overflowing it.
 #[test]
 fn mutated_and_deep_names_are_refused_safely() {
     let text = corpus();

@@ -1,5 +1,3 @@
-//! Post-mark ELF section-liveness diagnostics.
-
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
 

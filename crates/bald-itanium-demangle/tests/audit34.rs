@@ -30,8 +30,7 @@ fn gnu_inheriting_constructor_base_type_is_optional() {
 /// LLVM names a constructor or destructor after the base name of
 /// the component just before it, so one in an unnamed type or a closure is
 /// `'unnamed'::()` / `'lambda'()::~()`, and one after an operator name
-/// repeats it. ICU 74 exports `_ZN6icu_746number4impl10MicroPropsUt_D1Ev`,
-/// which LLD 23 spells `icu_74::number::impl::MicroProps::'unnamed'::~()`.
+/// repeats it.
 #[test]
 fn llvm_ctor_dtor_names_follow_the_preceding_component() {
     llvm_cases(&[
@@ -76,10 +75,7 @@ fn llvm_member_like_friends_print_friend_prefix() {
 }
 
 /// LLVM prints an `L_Z <encoding> E` callee with its whole
-/// encoding, so the call reads `g(int)()`; libLLVM's
-/// `unique_function<...>::unique_function<...>` constructors contain
-/// `clL_ZSt7declvalI...EDTcl9__declvalI...ELi0EEEvEE` that LLD 23 spells
-/// `decltype(__declval<...>(0)) std::declval<...>()()`.
+/// encoding, so the call reads `g(int)()`.
 #[test]
 fn llvm_external_name_callees_keep_their_encoding() {
     llvm_cases(&[
@@ -93,9 +89,7 @@ fn llvm_external_name_callees_keep_their_encoding() {
 
 /// LLVM prints a braced initializer of a narrow character array
 /// as a string literal (escaping `\0`, `\n`, `\\`, `"`, and other
-/// unprintables as octal): GCC's `template<Str s>` with `"hi"` mangles
-/// `_ZTAXtl3StrILm3EEtlA3_cLc104ELc105EEEE`, which LLD 23 spells
-/// `template parameter object for Str<3ul>{"hi"}`.
+/// unprintables as octal).
 #[test]
 fn llvm_char_array_initializers_print_as_string_literals() {
     llvm_cases(&[
@@ -183,8 +177,7 @@ fn llvm_typeid_expressions() {
 
 /// LLVM demangles `rq <requirement>+ E` requires-expressions
 /// (`X` expression, `T` type, `Q` nested requirements, `N` noexcept, `R`
-/// return-type constraints). GCC 13's libstdc++ emits them for
-/// `__normal_iterator`'s `operator==`.
+/// return-type constraints).
 #[test]
 fn llvm_requires_expressions() {
     llvm_cases(&[
@@ -236,8 +229,7 @@ fn llvm_subobject_expressions() {
 /// a substitution keeps the node LLVM built when it parsed it, so
 /// a closure of `wrap<C, int, char>(T*, void (T::*)(A...))` referenced again
 /// from inside another template's lambda signature still prints
-/// `void (C::*)(int, char)`. Reduced from libLLVM's ORC
-/// `WrapperFunctionAsyncHandlerHelper<...>::callAsync` symbols (36 differ).
+/// `void (C::*)(int, char)`.
 #[test]
 fn llvm_substituted_pack_expansion_in_nested_lambda() {
     llvm_cases(&[(
@@ -245,9 +237,6 @@ fn llvm_substituted_pack_expansion_in_nested_lambda() {
         "void call<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&, void applyA<void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char), C>(C&&, C*)::'lambda'(void wrap<C, int, char>(C*, void (C::*)(int, char))::'lambda'(int, char)&)>(C&&, C&&)",
     )]);
 }
-
-// The rules below only change how malformed or unusual names fall out
-// (demangled vs left mangled, as LLD 23 does).
 
 /// LLVM treats a leading `v` as the whole (empty) parameter list,
 /// so `_Z1fvi` has trailing input and stays mangled.
@@ -340,8 +329,7 @@ fn gnu_initializer_and_scope_types_are_optional() {
 /// LLVM wraps a template argument that carries an explicit
 /// template-parameter declaration (`Tp Tn m J...E`, `Tp Ty J...E`) in a
 /// `TemplateParamQualifiedArg`, so a later expansion of that parameter finds
-/// no pack and prints `X...`. GCC's libstdc++ `std::pair` piecewise
-/// constructor ends `std::_Index_tuple<0ul>, std::_Index_tuple<...>)` in LLD 23.
+/// no pack and prints `X...`.
 #[test]
 fn llvm_declared_pack_arguments_do_not_expand() {
     llvm_cases(&[

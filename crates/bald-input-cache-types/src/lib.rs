@@ -1,4 +1,3 @@
-//! Compact records shared by cache recording, serialization, and patching.
 pub mod layout;
 pub mod note_hash;
 pub mod patch_header;

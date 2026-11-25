@@ -303,7 +303,6 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             None => member.path.clone(),
         }
     }
-    /// Every object's symbol tables.
     pub fn tables(&self) -> Tables<'_> {
         self.tables_of(self.maps())
     }

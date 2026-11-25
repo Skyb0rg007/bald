@@ -37,12 +37,9 @@ fn aliased_be64_library() -> Vec<u8> {
     d
 }
 
-/// GNU ld and LLD read a big-endian shared library's tables in
-/// place, so section headers that alias one byte range cost nothing beyond
-/// the mapped file. `bald_input_be64::partial` (crates/bald-input-be64/src/
-/// lib.rs), which builds a shared library's little-endian image, gives every
-/// kept section its own copy of its bytes, so `n` headers naming the same
-/// `m`-byte range demand an `n * m`-byte arena allocation.
+/// GNU ld and LLD read a big-endian shared library's tables in place:
+/// section headers that alias one byte range must not each get a copy of
+/// it in the partial image.
 #[test]
 fn aliased_library_sections_do_not_multiply_the_partial_image() {
     let data = aliased_be64_library();

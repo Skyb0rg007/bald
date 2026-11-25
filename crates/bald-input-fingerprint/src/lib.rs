@@ -31,10 +31,9 @@ const PIECE: usize = 8 << 20;
 /// high-bit edits.
 ///
 /// An input of [`WIDE`] bytes or more is the hash of its length and of
-/// each 8 MiB piece's XXH3-128, the pieces hashed on threads of their own:
-/// one core took 115 ms for a gigabyte archive, on every relink that read
-/// it. The threads are not the link's pool's, whose workers take other
-/// work while they wait and may then ask for what the caller is making.
+/// each 8 MiB piece's XXH3-128, the pieces hashed on threads of their own.
+/// The threads are not the link's pool's, whose workers take other work
+/// while they wait and may then ask for what the caller is making.
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     // An archive's is its members' (`archive`).
     let members = bytes.len() >= archive::LEAST && bytes.starts_with(b"!<arch>\n");

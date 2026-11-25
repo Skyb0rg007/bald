@@ -152,7 +152,7 @@ const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
 const _: [(); 112] = [(); std::mem::size_of::<GotTable>()];
 // GOT offsets and header shifts are multiples of the target word (4 or 8).
 // MAX is unaligned for both, so it cannot name a valid slot, including at
-// the aligned u64 boundary. One-word cells halve the old Option<u64> storage.
+// the aligned u64 boundary.
 const NO_ADDRESS: u64 = u64::MAX;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum AddendKind {
@@ -276,7 +276,7 @@ impl GotTable {
         self.reserve_with_hint(sample, num_globals, (sample.len(), sample.len()));
     }
     /// As [`Self::reserve`], sized for `total` slots across every file's table:
-    /// the merge otherwise regrows the map (Firefox debug libxul: 359k slots).
+    /// the merge otherwise regrows the map.
     pub fn reserve_total(&mut self, sample: &[GotEntry], num_globals: usize, total: usize) {
         let total = total.max(sample.len());
         self.reserve_with_hint(sample, num_globals, (total, total));

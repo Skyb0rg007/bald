@@ -1,7 +1,4 @@
 //! Typed environment configuration read at process-entry boundaries.
-//!
-//! Bald snapshots ordinary controls at process entry and passes those values
-//! through the linker.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

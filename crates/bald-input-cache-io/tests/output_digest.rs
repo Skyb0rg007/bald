@@ -109,8 +109,6 @@ fn editing_only_the_build_id_invalidates_output_reuse() {
     }
 }
 
-/// An output whose identity settles only after the build was released: the
-/// digest taken at release decides what teardown records.
 #[test]
 fn teardown_records_a_released_output_only_if_it_still_holds() {
     let path = scratch("released", &vec![5u8; (1 << 20) + 77]);
@@ -154,9 +152,6 @@ fn a_released_build_id_is_checked_against_the_whole_output() {
     std::fs::remove_file(&path).unwrap();
 }
 
-/// A digest noted from the bytes a link wrote is the one a read-back of the
-/// file gives, and recording it reads nothing: here the file is replaced
-/// behind the note's back, and the note still wins.
 #[test]
 fn a_written_digest_is_recorded_without_reading_the_output() {
     let bytes: Vec<u8> = (0..(3 << 20) + 5).map(|i| (i % 253) as u8).collect();
@@ -189,8 +184,6 @@ fn a_written_digest_is_recorded_without_reading_the_output() {
     std::fs::remove_file(&path).unwrap();
 }
 
-/// A patch's digest comes from the chunks the proof hashed, with only the
-/// patched ones read again, and equals a read-back of the patched file.
 #[test]
 fn a_patched_digest_rereads_only_the_patched_chunks() {
     let chunk = bald_output_digest::DIGEST_CHUNK;

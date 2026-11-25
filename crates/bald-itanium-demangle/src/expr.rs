@@ -1,5 +1,3 @@
-//! Expressions, literals and pack expansions.
-
 use bald_itanium_demangle_ast::{Id, Kind, LiteralStyle, operator_info};
 use bald_itanium_demangle_print::Printer;
 

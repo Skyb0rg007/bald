@@ -1,5 +1,3 @@
-//! Read-only warm-relink cache probes shared by linker backends.
-
 use bald_args_common::{Input, InputKind};
 use bald_fast_relink_cache::{
     fast_relink, fast_relink_with_routes, fast_relink_within, foreign_relink, null_relink, replace_relink,

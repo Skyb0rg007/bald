@@ -45,7 +45,7 @@ pub(crate) fn tools(data: &[u8], file_offset: usize) -> FxHashSet<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     /// The stored records are the raw names as `note_miss` encodes them: a
-    /// raw name renamed alone (c2f9641c81) left LTO links patchable.
+    /// raw name renamed alone left LTO links patchable.
     #[test]
     fn records_spell_the_raw_names() {
         let encoded = |raw: &[u8]| format!("\0{}", raw.iter().map(|byte| format!("{byte:02x}")).collect::<String>());

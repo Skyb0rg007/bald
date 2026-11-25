@@ -1,4 +1,3 @@
-//! Normalize ELF relocation tables into the linker's checked RELA representation.
 mod decoded;
 mod implicit;
 pub mod lazy;

@@ -38,9 +38,6 @@ pub fn probe(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf,
 }
 
 fn miss(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
-    // --verbose: the misses are the interesting half — this is the trace
-    // someone reads to find out why a -l did not resolve to the library
-    // they meant.
     if input_context.verbose() {
         eprintln!("bald: attempt to open {} failed", path.display());
     }

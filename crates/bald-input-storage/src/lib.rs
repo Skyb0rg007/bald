@@ -305,8 +305,7 @@ impl<'link> LinkArena<'_, 'link> {
     }
 
     /// Copy bytes into a link-owned 8-byte-aligned buffer. Used for archive members,
-    /// which the ar format only aligns to 2 bytes — our zero-copy `Pod` casts
-    /// need natural alignment. Members that happen to be aligned skip this.
+    /// which the ar format only aligns to 2 bytes.
     #[inline(always)]
     pub fn aligned_copy(&mut self, data: &[u8]) -> &'link [u8] {
         validate_arena_size(data.len());
@@ -322,7 +321,6 @@ impl<'link> LinkArena<'_, 'link> {
     /// let storage = LinkStorage::new();
     /// let local = std::rc::Rc::new(());
     /// storage.with_arena(|arena| { arena.boxed(local); });
-    /// // Before the Send bound, this could drop `local` on another thread.
     /// std::thread::spawn(move || drop(storage)).join().unwrap();
     /// ```
     #[cfg_attr(doctest, doc = include_str!("../tests/retained_lifetime.txt"))]
@@ -367,8 +365,6 @@ impl<'link> LinkArena<'_, 'link> {
     /// Bump-allocate a link-owned ZEROED slice without writing it: arena blocks are
     /// fresh anonymous mappings and the bump pointer never moves backwards, so
     /// every byte handed out is virgin kernel-zeroed memory. This skips the
-    /// userspace fill pass only — the kernel still zeroes each page at first
-    /// touch — so it saves one of two passes over the allocation, not both.
     pub fn slice_zeroed<T: Copy + bytemuck::Zeroable>(&mut self, len: usize) -> &'link mut [T] {
         const {
             assert!(align_of::<T>() <= 8, "LinkArena::slice_zeroed: alignment above 8 unsupported");
@@ -407,7 +403,7 @@ impl<'link> LinkArena<'_, 'link> {
         unsafe { std::slice::from_raw_parts_mut(bytes.as_mut_ptr().cast::<T>(), len) }
     }
 
-    /// Bump-allocate uninitialized slots for builders that write a prefix once
+    /// Bump-allocate uninitialized slots for builders that write a prefix once.
     pub fn slice_uninit<T>(&mut self, len: usize) -> &'link mut [MaybeUninit<T>] {
         const {
             assert!(align_of::<T>() <= 8, "LinkArena::slice_uninit: alignment above 8 unsupported");
@@ -465,9 +461,7 @@ impl<'link> LinkArena<'_, 'link> {
 ///
 /// Page backing is not a reason to move other collections here. Both this
 /// arena and the global allocator follow bald_memory_advice: with huge pages
-/// preferred, the global allocator's magazines are advised too, and wide
-/// pools keep arena blocks under 16 MiB on small pages. A mid-size x86-64
-/// link (LLVM driver, 4 threads) faulted 4 KiB pages in both.
+/// preferred, the global allocator's magazines are advised too.
 #[derive(Clone)]
 pub struct ArenaAlloc {
     storage: LinkStorage,

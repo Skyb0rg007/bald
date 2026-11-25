@@ -1,4 +1,3 @@
-//! Relocation windows shared by fingerprinting and byte-copy planning.
 use bald_binary_read::read_u64_le as rd_u64;
 use bald_elf_types::{
     Arch, R_386_32, R_386_NONE, R_386_PC32, R_386_PLT32, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64,

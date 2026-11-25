@@ -40,8 +40,7 @@ pub(super) fn sweep(
     // With no global defined in a non-allocated section, a debug relocation
     // reaches only its own file. A file without candidates in which every
     // non-allocated section a local symbol names is already reached or
-    // discarded can mark nothing: leave its sections out of the walk
-    // (Firefox debug libxul: 185 of 3169 files remain).
+    // discarded can mark nothing: leave its sections out of the walk.
     let local_only = !resolution.globals.par_iter().any(|global| {
         definition_section(files, global.def)
             .is_some_and(|t| !files[t.file().index()].sec_class[t.section().index()].alloc())

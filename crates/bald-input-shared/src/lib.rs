@@ -1,4 +1,3 @@
-//! Shared-object input expansion and its input-policy checks.
 #![forbid(clippy::pub_use)]
 use anyhow::{Result, bail};
 use bald_input_elf32 as elf32;

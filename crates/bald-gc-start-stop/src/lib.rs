@@ -439,9 +439,6 @@ impl<'a> StartStop<'a> {
     }
 }
 
-/// The allocated sections named as `names` are, as (name index, section):
-/// what their markers select. A SHF_LINK_ORDER section hangs off another
-/// instead, as in lld, and counts only with `link_order`.
 fn name_lengths(names: &[&[u8]]) -> u64 {
     names.iter().fold(0, |bits, name| bits | 1u64 << name.len().min(63))
 }

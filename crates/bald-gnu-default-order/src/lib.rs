@@ -1,4 +1,3 @@
-//! GNU default-script statement ordering shared by placement and fragments.
 const STATEMENTS: &[&[u8]] = &[
     b".interp",
     b".note",

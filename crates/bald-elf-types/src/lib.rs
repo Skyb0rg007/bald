@@ -1,9 +1,8 @@
 //! Zero-copy ELF64 little-endian definitions.
 //!
 //! Input files are mmapped and these `Pod` structs are cast directly onto the
-//! mapped bytes — no parsing into intermediate representations, no copies.
-//! A big-endian or 32-bit input is transcoded into this form first; see
-//! `bald-input-elf32`.
+//! mapped bytes. A big-endian or 32-bit input is transcoded into this form
+//! first; see `bald-input-elf32`.
 mod emulation;
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 pub const ELFCLASS32: u8 = 1;
@@ -178,7 +177,6 @@ impl Arch {
     pub const fn is_ppc64(self) -> bool {
         matches!(self, Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1)
     }
-    /// Calls may need range-extension thunks.
     pub fn calls_need_thunks(self) -> bool {
         self.is_aarch64() || self.is_arm() || self.is_ppc64() || self == Arch::Ppc32
     }
@@ -331,7 +329,6 @@ pub const SHT_REL: u32 = 9;
 pub const SHT_NOBITS: u32 = 8;
 pub const SHT_NOTE: u32 = 7;
 pub const SHT_GROUP: u32 = 17;
-/// Tables of function pointers the runtime walks before and after main.
 pub const SHT_INIT_ARRAY: u32 = 14;
 pub const SHT_FINI_ARRAY: u32 = 15;
 pub const SHT_PREINIT_ARRAY: u32 = 16;
@@ -493,8 +490,6 @@ pub const DT_PREINIT_ARRAY: i64 = 32;
 pub const DT_PREINIT_ARRAYSZ: i64 = 33;
 pub const DT_PLTREL: i64 = 20;
 pub const DT_DEBUG: i64 = 21;
-/// Relocations write to a non-writable segment; the loader must make it
-/// writable while it relocates.
 pub const DT_BIND_NOW: i64 = 24;
 pub const DT_TEXTREL: i64 = 22;
 pub const DT_JMPREL: i64 = 23;

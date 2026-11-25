@@ -1,5 +1,3 @@
-//! Cache and output bookkeeping committed after a fast-relink proof is accepted.
-
 pub mod transaction;
 
 use bald_fast_relink_plan::{CacheRenamePlan, CacheUpdatePlan, FastPatchPlan, ForeignChanges};

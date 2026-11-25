@@ -1,4 +1,3 @@
-//! Policy and structural checks shared by the ELF input readers.
 pub mod versions;
 pub mod warnings;
 use anyhow::{Result, bail};

@@ -10,12 +10,6 @@ use bald_elf_types::{ET_REL, STB_LOCAL};
 use bald_input_cache_format::Loaded;
 use rustc_hash::FxHashSet;
 
-/// Whether the image's export of `name` stands whatever the changed
-/// objects load now: none of them named it when it was last laid out, or
-/// a shared library uses or defines it, or an unchanged object loads it
-/// through the GOT from a section the image has. False where none does,
-/// and an error where that is not told: an object a patch laid out in
-/// part loads it from a section the patch kept no word of.
 /// What [`stands`] reads once for a patch, however many names it asks of.
 #[derive(Default)]
 pub struct Memo {
@@ -26,6 +20,12 @@ pub struct Memo {
     loads: std::cell::RefCell<rustc_hash::FxHashMap<String, FxHashSet<Vec<u8>>>>,
 }
 
+/// Whether the image's export of `name` stands whatever the changed
+/// objects load now: none of them named it when it was last laid out, or
+/// a shared library uses or defines it, or an unchanged object loads it
+/// through the GOT from a section the image has. False where none does,
+/// and an error where that is not told: an object a patch laid out in
+/// part loads it from a section the patch kept no word of.
 pub fn stands<'a>(
     loaded: &Loaded<'_>,
     image: &Image<'_>,

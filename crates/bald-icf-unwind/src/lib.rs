@@ -1,4 +1,3 @@
-//! Checked unwind records shared by ICF hashing, equality and reuse proofs.
 use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf_abi::Rela;
 use bald_icf_types::FdeRef;

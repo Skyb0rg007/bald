@@ -80,7 +80,6 @@ impl SymbolValue {
 
 const _: [(); 8] = [(); std::mem::size_of::<SymbolValue>()];
 
-/// A symbol in one regular input file.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InputSymbolId {
@@ -102,7 +101,6 @@ impl InputSymbolId {
 
 const _: [(); std::mem::size_of::<(u32, u32)>()] = [(); std::mem::size_of::<InputSymbolId>()];
 
-/// A section in one regular input file.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InputSectionId {
@@ -215,10 +213,8 @@ const EF_RISCV_RVE: u32 = 0x0008;
 const EF_RISCV_TSO: u32 = 0x0010;
 const EF_RISCV_RV64ILP32: u32 = 0x0020;
 
-/// Merge RISC-V processor flags according to the ELF psABI. Capability bits
-/// accumulate, while fields that select an incompatible calling convention
-/// must match. Unknown bits are deliberately treated as ABI selectors: until
-/// their merge rule is known, accepting a disagreement would be unsafe.
+/// Merge RISC-V processor flags according to the ELF psABI. Unknown bits
+/// are treated as ABI selectors: accepting a disagreement would be unsafe.
 pub fn merge_riscv_eflags(arch: Arch, flags: impl IntoIterator<Item = u32>) -> Result<u32> {
     // Bits no ABI defines are the first input's, as in GNU ld and lld.
     let union_mask = EF_RISCV_RVC | EF_RISCV_TSO;
@@ -249,8 +245,7 @@ pub fn merge_riscv_eflags(arch: Arch, flags: impl IntoIterator<Item = u32>) -> R
     Ok(merged)
 }
 
-/// The --incremental slot rule (see bald-layout-bin::incremental_slot,
-/// which delegates here). Lives in this lowest-layer crate because the
+/// The --incremental slot rule. Lives in this lowest-layer crate because the
 /// cache's size-drift patcher must recompute the exact same quantized
 /// slot: a patch is sound only while slot(new) == slot(old).
 pub fn incremental_slot_of(size: u64) -> u64 {
@@ -484,9 +479,7 @@ const _: [(); 4] = [(); std::mem::size_of::<Option<CacheRecordId>>()];
 /// A parsed relocatable object file. All slices point into link-owned storage.
 #[derive(Clone)]
 pub struct ObjectFile<'link> {
-    /// Display name (path, or "archive(member)"). Borrowed for the process
-    /// lifetime — command-line paths borrow process-lifetime argv and archive
-    /// member names use link-owned storage — so no per-file String.
+    /// Display name (path, or "archive(member)").
     pub name: &'link str,
     /// Direct identity of this object's pending cache record. Selected ELF
     /// archive members receive a record after extraction finishes.
@@ -537,11 +530,11 @@ pub struct ObjectFile<'link> {
     pub lazy_relas: &'link [LazyRelocations<'link>],
     /// Storage that receives lazily decoded relocation tables.
     pub storage: &'link LinkStorage,
-    /// Relocations in allocated or ungrouped-note graph sources. Counted while
+    /// Relocations in allocated or ungrouped-note graph sources.
     pub alloc_rela_count: usize,
-    /// COMDAT groups decoded at parse. COMDAT dedup consumes this instead of
+    /// COMDAT groups decoded at parse.
     pub comdat_groups: &'link [ComdatGroup<'link>],
-    /// Stable group indices partitioned by `ComdatGroup::shard`, plus shard
+    /// Stable group indices partitioned by `ComdatGroup::shard`.
     pub comdat_order: &'link [ComdatGroupId],
     pub comdat_offsets: &'link [u32; NAME_SHARDS + 1],
     /// Per `comdat_groups` entry, the copied bytes (`sec_class` copied
@@ -633,7 +626,7 @@ impl<'link> ObjectFile<'link> {
     }
 
     /// The section symbol `i` is defined in, or None when it has no real
-    /// section (UNDEF, ABS, COMMON, other reserved indices). This is the
+    /// section (UNDEF, ABS, COMMON, other reserved indices).
     #[inline]
     pub fn sym_real_section(&self, i: usize) -> Option<SectionId> {
         let raw = self.symbols[i].st_shndx;
@@ -862,7 +855,7 @@ pub enum RawInput<'link> {
 // archive collection and flattening copy a large payload for every member.
 const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<RawInput<'static>>()];
 
-/// Expanded inputs plus the object-like byte volume observed while flattening
+/// Expanded inputs plus the object-like byte volume observed while flattening.
 pub struct ExpandedInputs<'link> {
     /// Expanded-unit offset for each original command-line input.
     pub input_positions: Vec<u32>,

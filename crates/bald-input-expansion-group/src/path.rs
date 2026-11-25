@@ -1,4 +1,3 @@
-//! Link-retained native and textual opening paths.
 use bald_args_common::{Input, InputKind};
 use bald_input_load::InputContext;
 use bald_input_storage::LinkStorage;

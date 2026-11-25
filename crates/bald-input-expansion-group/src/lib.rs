@@ -1,4 +1,3 @@
-//! Inline expansion results and cold GNU script registrations.
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 use bald_input_script::ImplicitScript;

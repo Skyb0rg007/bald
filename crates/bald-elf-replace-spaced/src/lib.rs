@@ -1,8 +1,6 @@
 //! Attempts that keep being refused are spaced out.
 //!
-//! A build whose every edit is refused (DuckDB's) paid for the proof and the
-//! refusal on every link: 200 ms of each 480 ms link, where a link without
-//! `--incremental` takes 270. After three costly refusals in a row, the next
+//! After three costly refusals in a row, the next
 //! four links are not tried; refused again, the next eight, and so on to 64.
 //! A patch that is made starts the count again, unless it took longer than
 //! the last full link: then it counts as a refusal. An attempt that took

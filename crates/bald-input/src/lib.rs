@@ -1,4 +1,3 @@
-//! Input loading and borrowed parsing with mappings retained in [`bald_input_storage::LinkStorage`].
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind};
 use bald_error::{ErrorKind, ResultExt as _};

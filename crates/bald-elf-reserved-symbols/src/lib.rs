@@ -1,4 +1,3 @@
-//! Target and personality policy for ELF linker-provided symbols.
 pub mod dynamic;
 pub mod headers;
 use bald_elf_types::Arch;

@@ -1,5 +1,3 @@
-// Section sizes recorded where parsing walks the headers, for passes that
-// would otherwise reread scattered headers.
 use bald_elf_abi::Shdr;
 
 /// Section sizes, valid only for the exact header table they were recorded

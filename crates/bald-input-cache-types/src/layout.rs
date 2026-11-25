@@ -1,4 +1,3 @@
-//! Checked layout cursor and write ranges for serialized cache records.
 pub struct CacheLayout(usize);
 
 impl CacheLayout {

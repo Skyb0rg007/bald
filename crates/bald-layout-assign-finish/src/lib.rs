@@ -1,5 +1,3 @@
-//! Final layout assembly after sections and symbol tables are assigned.
-
 use anyhow::{Context, Result};
 use bald_got_types::GotTarget;
 use rustc_hash::FxHashMap;
@@ -17,8 +15,7 @@ use bald_layout_types::{
 };
 use bald_resolve_types::{Definition, Resolution};
 
-/// Final ELF metadata policy. Keeping this value local to final assembly
-/// prevents symbol-assignment code from depending on the root option bag.
+/// Final ELF metadata policy.
 #[derive(Clone, Copy)]
 pub struct FinishOptions<'a> {
     pub arch: Arch,

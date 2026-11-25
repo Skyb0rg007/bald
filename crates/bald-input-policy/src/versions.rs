@@ -1,4 +1,3 @@
-//! Bounded traversal of the ELF version dependency records.
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::Shdr;
 use bald_elf_types::{SHT_DYNSYM, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_STRTAB};

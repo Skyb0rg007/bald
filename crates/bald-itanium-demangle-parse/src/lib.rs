@@ -1,4 +1,3 @@
-//! Itanium names and types, with GNU and LLVM template binding rules.
 use bald_itanium_demangle_ast::{
     BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, Text, Tree, operator, standard_substitution,
 };

@@ -18,7 +18,7 @@ pub struct LazyRelocations<'link> {
     bytes: &'link [u8],
     count: usize,
     // An arena-owned view's address, without a lifetime: ObjectFile remains
-    // covariant in 'link, as it was for the original retained row pointer.
+    // covariant in 'link.
     decoded: OnceLock<usize>,
 }
 impl<'link> LazyRelocations<'link> {
@@ -41,7 +41,7 @@ impl<'link> LazyRelocations<'link> {
             crate::decoded::retained(storage, self.bytes, self.count).context("invalid CREL relocation table")?.0
         };
         let decoded: &'link Relocations<'link> = storage.with_arena(|arena| &arena.copy_slice(&[rows])[0]);
-        // Concurrent first users may produce equivalent copies, as before.
+        // Concurrent first users may produce equivalent copies.
         self.decoded.get_or_init(|| std::ptr::from_ref(decoded) as usize);
         Ok(self.kept().unwrap_or(decoded))
     }

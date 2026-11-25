@@ -1,5 +1,3 @@
-//! GCC LTO partition and LTRANS process routing.
-
 use std::path::{Path, PathBuf};
 
 use bald_gcc_lto_policy::{PRODUCTION as POLICY, Workload};
@@ -151,7 +149,6 @@ impl GccLtoWrapper {
         &self.proxy
     }
 
-    /// The `lto-wrapper` the proxy runs.
     #[cfg(unix)]
     pub fn real_wrapper(&self) -> &Path {
         &self.real_wrapper

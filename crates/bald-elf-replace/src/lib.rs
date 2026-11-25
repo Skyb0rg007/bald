@@ -92,7 +92,6 @@ pub struct Patched {
     pub length: u64,
     pub build_id: Option<(u64, usize)>,
     pub state: State,
-    /// The exported names the patch removed.
     pub unexported: Vec<Vec<u8>>,
 }
 fn cursor(area: Area) -> Cursor {

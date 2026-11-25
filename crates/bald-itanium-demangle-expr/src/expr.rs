@@ -1,5 +1,3 @@
-//! Expressions: template arguments, `decltype`, array bounds and literals.
-
 use bald_itanium_demangle_ast::{Id, Kind, NULLPTR, operator_info};
 use bald_itanium_demangle_parse::{Parser, R, UnresolvedSpelling};
 

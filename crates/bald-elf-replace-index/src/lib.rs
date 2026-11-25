@@ -91,7 +91,6 @@ impl Lookup {
     }
 }
 
-/// A name's hash in the index.
 pub fn name_hash(name: &[u8]) -> u64 {
     use std::hash::{BuildHasher as _, Hasher as _};
     let mut hasher = rustc_hash::FxBuildHasher.build_hasher();

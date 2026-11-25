@@ -86,16 +86,10 @@ pub fn script_keep_roots(files: &[FileRef], sc: &bald_script_sections::Sections)
 /// Resolution-independent gc precomputation, built CONCURRENTLY with
 /// symbol resolution on gc-sections links. The mark fixpoint's edge
 /// STRUCTURE — which sections reference which symbols — is fixed at parse;
-/// only the final symbol -> defining-section mapping needs resolution. So
-/// the expensive parts (walking every relocation into deduplicated
-/// per-section edge lists, parsing .eh_frame FDE structure, scanning every
-/// section name for pinned roots) all run inside resolve's window, and the
-/// gc phase itself shrinks to a table build plus a compact-edge drain.
+/// only the final symbol -> defining-section mapping needs resolution.
 ///
-/// [`GcEdge`] keeps the compact one-word graph representation behind typed
-/// constructors and accessors. Per-section lists are deduplicated through a
-/// small direct-mapped filter; surviving repeats only cost the drain an
-/// idempotent no-op mark.
+/// Per-section edge lists are deduplicated through a small direct-mapped
+/// filter; surviving repeats only cost the drain an idempotent no-op mark.
 pub struct GcPre<'link> {
     /// Per file: flat edge words + per-section offsets (len sections+1).
     pub per_file: Vec<GcFileEdges<'link>>,
@@ -129,9 +123,7 @@ pub struct GcPre<'link> {
 
 /// Per-loaded-file GC analyses completed while archive members are parsed.
 /// Failed speculative analyses record `None`; the ordinary final pass repeats
-/// them and preserves the original error timing. `get_or_init` makes a
-/// duplicate request explicitly idempotent instead of computing twice and
-/// silently discarding one completed analysis.
+/// them and preserves the original error timing.
 pub struct GcPipeline<'link> {
     slots: Vec<std::sync::OnceLock<Option<GcPre<'link>>>>,
 }

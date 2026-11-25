@@ -1,4 +1,3 @@
-//! Generic GNU metadata: maximum stack requirement and no-copy constraint.
 pub mod elf;
 pub mod notes;
 pub mod pauth;

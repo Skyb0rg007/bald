@@ -1,4 +1,3 @@
-//! Shared header for owned and borrowed ELF patch-blob readers.
 use bald_elf_types::Arch;
 use bald_input_types::SectionId;
 /// Patch blob: header, section flags, sizes and hashes, incremental relocation

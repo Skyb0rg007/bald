@@ -1,5 +1,3 @@
-//! Warm-relink cache entry points shared by linker backends.
-
 use anyhow::Result;
 use bald_fast_relink_commit as commit;
 use bald_input_cache_state::CacheCommit;

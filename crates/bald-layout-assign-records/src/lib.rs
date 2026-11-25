@@ -16,7 +16,6 @@ use bald_layout_types::{CopyRelocation, SymChunk};
 use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rustc_hash::FxHashSet;
 
-/// Global `index`'s record, if it has one.
 fn record_mut<'r>(records: &'r mut GlobalRecords<'_>, index: usize) -> Option<&'r mut Sym> {
     match records {
         GlobalRecords::General(records) => {

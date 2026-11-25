@@ -97,7 +97,6 @@ impl LinkStorage {
             ))
         }
     }
-    /// Whether `archive_symbols(path)` has names to return.
     pub fn has_archive_symbols(&self, path: &str) -> bool {
         self.parse.archive_symbols.get().is_some_and(|map| map.lock().unwrap().contains_key(path))
     }

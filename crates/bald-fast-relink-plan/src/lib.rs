@@ -1,5 +1,3 @@
-//! Owned transaction plans produced by a fast-relink proof.
-
 pub mod input;
 
 use bald_input_cache_patch::PatchPlan;

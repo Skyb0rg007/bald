@@ -161,7 +161,6 @@ impl Kind {
         matches!(self, Kind::ModuleName | Kind::ModulePartition)
     }
 
-    /// A cv-qualifier on a type.
     pub fn is_cv(self) -> bool {
         matches!(self, Kind::Restrict | Kind::Volatile | Kind::Const)
     }
@@ -307,7 +306,6 @@ pub const NULLPTR: i64 = 33;
 pub const FLOAT_N: i64 = 34;
 pub const BFLOAT16: i64 = 35;
 
-/// Operators: mangled code, printed name, operand count.
 /// The operator spelled by its two-byte ABI code.
 pub fn operator(code: &[u8]) -> Option<i64> {
     let bytes: [u8; 2] = code.try_into().ok()?;

@@ -1,4 +1,3 @@
-//! Bounded changed-input inspection shared by fast-relink backends.
 use bald_elf_archive_patch::resize::rejects_ordinary_resize;
 use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};

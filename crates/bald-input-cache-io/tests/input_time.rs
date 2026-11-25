@@ -1,8 +1,6 @@
 use bald_input_cache_io::time_now;
 use bald_input_name::note_time;
 
-/// An input rewritten in place, even to the same size, no longer
-/// vouches for the bytes the link read.
 #[test]
 fn rewritten_input_moves_its_times() {
     let path = std::env::temp_dir().join(format!(

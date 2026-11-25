@@ -1,4 +1,3 @@
-//! Archive expansion beside the object and lazy-member constructors.
 use crate::{eager_unit_at, lazy_indexed_unit_at, lazy_scanned_unit_at, pending};
 use anyhow::Result;
 use bald_error::implementation::integer_context as int_context;

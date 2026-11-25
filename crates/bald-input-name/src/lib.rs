@@ -123,8 +123,7 @@ pub fn c_str(strtab: &[u8], offset: u32) -> &[u8] {
     &rest[..nul_len(rest)]
 }
 
-/// Multiplier for the deterministic name-route sample (a random odd 64-bit
-/// constant, same spirit as FxHasher's).
+/// Multiplier for the deterministic name-route sample.
 const NAME_HASH_K: u64 = 0xf135_7aea_2e62_a9c5;
 
 #[inline]
@@ -241,7 +240,6 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
         return (b"", name_hash_finish(0, 0), name_confirm(keys, b""));
     }
     let rest = &strtab[offset..];
-    // Find the length first (SIMD), then run the keyed lane with no per-word
     let len = nul_len(rest);
     let name = &rest[..len];
     let confirm = if len < 16 {
@@ -352,7 +350,7 @@ impl NameHashKeys {
 
 /// Lazily initialized name-hash state owned by one link.
 /// A cache may install its persisted keys before the first symbol is parsed.
-/// Otherwise `keys` draws fresh process entropy on first use. Independent
+/// Otherwise `keys` draws fresh process entropy on first use.
 #[derive(Default)]
 pub struct NameHashContext {
     keys: std::sync::OnceLock<Box<NameHashKeys>>,
@@ -403,7 +401,7 @@ fn os_random(buf: *mut libc::c_void, bytes: usize) -> bool {
     }
 }
 
-/// Stable stat identity used by both cold input loading and the warm-relink
+/// Stable stat identity used by cold input loading and the warm-relink cache.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetadataIdentity {
@@ -566,7 +564,7 @@ fn fold_stamp(a: u64, b: u64) -> u32 {
     (mixed >> 32) as u32
 }
 
-/// Strong by-handle identity for race-sensitive cache proofs. The ordinary
+/// Strong by-handle identity for race-sensitive cache proofs.
 #[cfg(windows)]
 pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<MetadataIdentity> {
     let identity = windows_file_identity(file)?;
@@ -791,8 +789,7 @@ mod tests {
         }
     }
 
-    // xorshift so the test needs no dev-dependencies; coverage matters more
-    // than the quality of the randomness here.
+    // xorshift so the test needs no dev-dependencies.
     fn rng(state: &mut u64) -> u64 {
         let mut x = *state;
         x ^= x << 13;

@@ -1,4 +1,3 @@
-//! Existing object/member constructors shared by input expansion.
 pub mod archive;
 pub mod kind;
 mod pending;
