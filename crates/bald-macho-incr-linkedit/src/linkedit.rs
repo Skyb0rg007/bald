@@ -606,11 +606,21 @@ pub fn rebuild(
         Dyld::Classic { rebase, bind, weak_bind } => (rebase, bind, &[], weak_bind),
     };
 
-    let mut strings = overlay.read(u64::from(symtab.stroff), used as usize).ok_or("the string table cannot be read")?;
-    strings.extend_from_slice(&appended);
+    // An unchanged trie is borrowed from the old image, to stay in place.
+    let (map, read);
+    let at = usize::try_from(exports_old).ok().and_then(|at| Some((at, at.checked_add(exports_len)?)));
     let exports = match new_exports {
-        Some(trie) => trie.to_vec(),
-        None => OutputImage::read_at(file, exports_old, exports_len).ok_or("the export trie cannot be read")?,
+        Some(trie) => trie,
+        None => match (overlay.map(), at) {
+            (Some(mapped), Some((at, end))) if end <= mapped.len() => {
+                map = mapped;
+                &map[at..end]
+            }
+            _ => {
+                read = OutputImage::read_at(file, exports_old, exports_len).ok_or("the export trie cannot be read")?;
+                &read
+            }
+        },
     };
     crate::rewrite::rebuild(
         image,
@@ -620,13 +630,14 @@ pub fn rebuild(
             bind,
             weak_bind,
             chained,
-            export: &exports,
+            export: exports,
             function_starts: &function_starts,
             data_in_code: &data_in_code,
             symtab: &table,
             indirect: &indirect,
-            strtab: &strings,
+            strtab: &[],
         },
+        (used as usize, &appended, new_exports.is_none()),
         [new_nlocal, new_ndef, undefined.len() as u32],
     )
 }

@@ -510,7 +510,11 @@ fn emit_parts(
             indirect: indirect_bytes,
             strtab: &strtab,
         };
-        let layout = LinkeditLayout::new(linkedit_fileoff, &payload, signature_path, signed)?;
+        let mut layout = LinkeditLayout::new(linkedit_fileoff, &payload, signature_path, signed)?;
+        if options.commands.header.incremental {
+            let strings_at = layout.strtab + bald_macho_linkedit::incremental_strings_room(payload.symtab.len());
+            layout = LinkeditLayout::with_strings_at(linkedit_fileoff, &payload, signature_path, signed, strings_at)?;
+        }
         let file_end =
             usize::try_from(layout.file_end).map_err(|e| int_context(e, "Mach-O output size exceeds usize"))?;
         let code_signature = usize::try_from(layout.code_signature)

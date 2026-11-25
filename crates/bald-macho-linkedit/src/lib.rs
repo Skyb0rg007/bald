@@ -38,6 +38,12 @@ pub fn incremental_room(len: usize, old: usize) -> usize {
     }
 }
 
+/// The room an incremental image keeps before its string table for
+/// symbols a patch adds: a sixty-fourth of `symtab_len` and a page more.
+pub fn incremental_strings_room(symtab_len: usize) -> u32 {
+    u32::try_from(symtab_len / 64 + 4096).unwrap_or(u32::MAX) / 8 * 8
+}
+
 /// `bytes`, which end at a zero (or are read whole), in `len` bytes.
 pub fn pad_with_zeros(mut bytes: Vec<u8>, len: usize) -> Vec<u8> {
     bytes.resize(len.max(bytes.len()), 0);
@@ -76,6 +82,31 @@ impl LinkeditLayout {
     /// Standard dyld order: fixups, exports, function starts, data-in-code,
     /// symbols, indirect symbols, strings and an optional signature.
     pub fn new(fileoff: u64, payload: &LinkeditPayload<'_>, output: &Path, signed: bool) -> Result<Self> {
+        Self::with_strings_at(fileoff, payload, output, signed, 0)
+    }
+
+    /// As `new`, with the string table at `strings_at` or later: zeros fill
+    /// the room before it, which an incremental image keeps so that a patch
+    /// adding symbols does not move every string.
+    pub fn with_strings_at(
+        fileoff: u64,
+        payload: &LinkeditPayload<'_>,
+        output: &Path,
+        signed: bool,
+        strings_at: u32,
+    ) -> Result<Self> {
+        Self::with_strings(fileoff, payload, output, signed, (strings_at, payload.strtab.len()))
+    }
+
+    /// As `with_strings_at`, for a string table of `len` bytes, which the
+    /// caller writes (`payload.strtab` is ignored).
+    pub fn with_strings(
+        fileoff: u64,
+        payload: &LinkeditPayload<'_>,
+        output: &Path,
+        signed: bool,
+        (strings_at, len): (u32, usize),
+    ) -> Result<Self> {
         let size = |bytes: &[u8], name: &str| -> Result<u32> {
             u32::try_from(bytes.len()).map_err(|conversion_error| {
                 int_context_message(conversion_error, format!("Mach-O {name} payload exceeds 4 GiB"))
@@ -94,7 +125,8 @@ impl LinkeditLayout {
         };
         let start = u32::try_from(fileoff).map_err(|e| int_context(e, "Mach-O __LINKEDIT offset exceeds u32"))?;
         let p = payload;
-        let strtab_size = size(p.strtab, "string-table")?;
+        let strtab_size =
+            u32::try_from(len).map_err(|e| int_context(e, "Mach-O string-table payload exceeds 4 GiB"))?;
         let function_starts_size = size(p.function_starts, "function-starts")?;
         // (rebase, bind, weak bind, chained, export, function starts, data in
         // code, symbol table, indirect, string table, end)
@@ -107,7 +139,8 @@ impl LinkeditLayout {
             let data_in_code = after(function_starts, function_starts_size, false, "function-starts")?;
             let symtab = after(data_in_code, size(p.data_in_code, "data-in-code")?, false, "data-in-code")?;
             let indirect = after(symtab, size(p.symtab, "symbol-table")?, false, "symbol-table")?;
-            let strtab = after(indirect, size(p.indirect, "indirect-symbol")?, false, "indirect-symbol")?;
+            let strtab =
+                after(indirect, size(p.indirect, "indirect-symbol")?, false, "indirect-symbol")?.max(strings_at);
             let end = after(strtab, strtab_size, false, "string-table")?;
             [start, bind, weak_bind, chained, export, function_starts, data_in_code, symtab, indirect, strtab, end]
         };

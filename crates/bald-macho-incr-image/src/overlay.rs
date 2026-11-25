@@ -21,7 +21,7 @@ pub struct Overlay<'f, 'i> {
     limit: u64,
     /// The old file's length: pages past it read as zeros.
     file_len: u64,
-    mapped: Option<memmap2::Mmap>,
+    mapped: Option<std::sync::Arc<memmap2::Mmap>>,
     /// Read and compare a whole page an unmapped write replaces, rather
     /// than counting it changed unread.
     compare_unmapped: bool,
@@ -48,7 +48,14 @@ impl<'f, 'i> Overlay<'f, 'i> {
         let file_len = mapped
             .as_ref()
             .map_or_else(|| file.metadata().map_or(0, |metadata| metadata.len()), |mapped| mapped.len() as u64);
-        Self { file, limit, file_len, mapped, compare_unmapped, pages: BTreeMap::new() }
+        Self {
+            file,
+            limit,
+            file_len,
+            mapped: mapped.map(std::sync::Arc::new),
+            compare_unmapped,
+            pages: BTreeMap::new(),
+        }
     }
 
     /// The file under the overlay.
@@ -240,6 +247,12 @@ impl<'f, 'i> Overlay<'f, 'i> {
             out.extend_from_slice(&page[within..within + count]);
         }
         Some(out)
+    }
+
+    /// The old file's map, which outlives borrows of the overlay: `None`
+    /// unmapped.
+    pub fn map(&self) -> Option<std::sync::Arc<memmap2::Mmap>> {
+        self.mapped.clone()
     }
 
     /// `len` bytes at `at`, as `read` returns them, without loading pages:
