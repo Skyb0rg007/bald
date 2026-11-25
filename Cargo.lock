@@ -3289,6 +3289,7 @@ dependencies = [
  "bald-input-cache-format",
  "bald-input-cache-notes",
  "bald-input-load",
+ "bald-input-name",
  "bald-input-script",
  "bald-rayon",
  "rustc-hash",

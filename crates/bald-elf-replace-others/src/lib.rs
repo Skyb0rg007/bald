@@ -33,6 +33,10 @@ pub struct Others<'l, 'c, 'link> {
     /// The image's `e_machine`, once known: the link passed over every
     /// library of another machine that its search for a needed one met.
     pub machine: Option<u16>,
+    /// The inputs the command line names outright, by their stable names
+    /// (`bald_input_name::stable_input_name`): an object among them is no
+    /// `--start-lib` one, whether the cache records it or not.
+    pub outright: FxHashSet<String>,
     /// With the paths of the relocatable objects among them, left unmapped.
     read: OnceCell<(Vec<Mapped<'link>>, Vec<String>)>,
     noted: OnceCell<Option<FxHashSet<&'l str>>>,
@@ -40,7 +44,8 @@ pub struct Others<'l, 'c, 'link> {
 
 impl<'l, 'c, 'link> Others<'l, 'c, 'link> {
     pub fn new(loaded: &'l Loaded<'l>, changes: &'c ForeignChanges, context: &'c InputContext<'link>) -> Self {
-        Self { loaded, changes, context, machine: None, read: OnceCell::new(), noted: OnceCell::new() }
+        let outright = FxHashSet::default();
+        Self { loaded, changes, context, machine: None, outright, read: OnceCell::new(), noted: OnceCell::new() }
     }
 }
 
@@ -93,7 +98,7 @@ impl<'link> Others<'_, '_, 'link> {
             // and `--end-lib`) is told by its header and mapped only when
             // asked for: mapping thousands at once held the address
             // space's lock for a tenth of a second of a large patch.
-            let context = self.context;
+            let (context, outright) = (self.context, &self.outright);
             // A thin archive, of which a large link has thousands, holds
             // nothing itself: its members are inputs of their own.
             let read = |path: &str| {
@@ -104,6 +109,11 @@ impl<'link> Others<'_, '_, 'link> {
                     return None;
                 }
                 let relocatable = whole && head.starts_with(b"\x7fELF") && head[16..] == ET_REL.to_le_bytes();
+                // A codegen unit a re-placing patch added is in the manifest
+                // and not the cache's records, and is no object loaded when asked.
+                if relocatable && outright.contains(bald_input_name::stable_input_name(path).as_ref()) {
+                    return None;
+                }
                 Some((!relocatable).then(|| mapped(context, path)).ok_or_else(|| path.to_owned()))
             };
             let read: Vec<Result<Mapped<'link>, String>> = paths.into_par_iter().filter_map(read).collect();

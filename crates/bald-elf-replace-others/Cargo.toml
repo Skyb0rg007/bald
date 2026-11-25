@@ -15,6 +15,7 @@ bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-load = { path = "../bald-input-load" }
+bald-input-name = { path = "../bald-input-name" }
 bald-input-script = { path = "../bald-input-script" }
 rayon.workspace = true
 rustc-hash.workspace = true

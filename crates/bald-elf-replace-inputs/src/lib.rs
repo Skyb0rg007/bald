@@ -162,6 +162,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     pub fn of_image(mut self, image: &[u8], order: &FxHashMap<String, usize>) -> Self {
         self.others.machine = image.get(18..20).map(|field| u16::from_le_bytes([field[0], field[1]]));
         self.order = order.clone();
+        self.others.outright = order.keys().cloned().collect();
         self
     }
     /// Whether an input of the cached link may name one of `names`, other

@@ -319,7 +319,11 @@ pub fn transitions<'s>(
     weak::copies_still_read(image, changed, &|key, name| previously_named(shelf, key, name))?;
     let known =
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
-    new.retain(|name| !known.contains_key(name));
+    // Nor is one an object this patch lays out again or drops defined: rustc
+    // moved it to another codegen unit, and a hidden name is local to the
+    // image's symbol table, which an LLD link writes.
+    let before: FxHashSet<&[u8]> = changed.iter().flat_map(|c| c.old.globals.keys().map(Vec::as_slice)).collect();
+    new.retain(|name| !known.contains_key(name) && !before.contains(name.as_slice()));
     if localizes {
         weak::shadowed(image, changed, &new)?;
     }
