@@ -1,20 +1,6 @@
 use bald_elf_ppc64::field::{branch14, read32, write32};
 use bald_elf_ppc64::{V1, V2};
 
-/// Severity: wrong-output (low; a reserved BO bit set in a branch-always).
-///
-/// A34-PPC64-01. GNU ld 2.44 (`ppc64_elf_relocate_section`, the
-/// `R_PPC64_*14_BRTAKEN/BRNTAKEN` arms) only rewrites the prediction bits
-/// of a conditional branch whose BO field tests CR (`001at`/`011at`) or CTR
-/// (`1a00t`/`1a01t`); for any other BO (branch always, `1z1zz`) it leaves the
-/// instruction as assembled. LLD 23 never touches the BO field. bald sets
-/// the `t`/`y` bit (`1 << 21`) unconditionally first, so `bc 20,0,tgt` with
-/// `R_PPC64_REL14_BRTAKEN` becomes `0x42a0....` (BO `10101`, a `z` bit set,
-/// an invalid form) where both references keep `0x4280....`, and a
-/// BRNTAKEN on a branch-always assembled with that bit set clears it.
-/// Repro: `bc 20,0,tgt` + `.reloc .-4, R_PPC64_REL14_BRTAKEN, tgt`, link
-/// with GNU ld 2.44 and bald and compare `.text`.
-/// Offending code: `bald-elf-ppc64/src/field.rs` `branch14`.
 #[test]
 fn a34_ppc64_01_branch_hints_leave_branch_always_alone() {
     // bc 20,0,.+0 (branch always), bc 22,0,.+0 (branch always, z bit set),

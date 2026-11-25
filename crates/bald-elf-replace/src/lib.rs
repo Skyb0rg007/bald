@@ -45,7 +45,6 @@ pub struct Options<'a> {
     pub room: bald_elf_replace_room::Room,
     /// The link neither sorts nor shuffles an object's sections.
     pub several: bool,
-    /// The output is a shared library.
     pub shared: bool,
     /// Set to lay the thread-local template out afresh: the place in the
     /// link's order of each object that has thread-local data, by its key.

@@ -41,10 +41,8 @@ pub fn refusal(args: &LinkArgs<'_, '_>) -> Option<&'static str> {
 /// Whether an `--incremental` link of `files` for `arch` gives each
 /// `.text` section a slot: where its edits cannot be re-placed. A patch
 /// re-places only in an image with unwind tables, which no input without
-/// an `.eh_frame` makes. Slots double the code of a debug build (Chrome's
-/// 800 MB of it), and its link took 3.3 s where it takes 2.95 without; of
-/// 109 edits replayed from the histories of three builds none was patched
-/// within them.
+/// an `.eh_frame` makes. Slots double the code of a debug build, and edits
+/// to one were never seen to patch.
 pub fn slots(args: &LinkArgs<'_, '_>, arch: Arch, files: &[FileRef<'_>]) -> bool {
     let elf = args.elf;
     let unwinds = |file: &FileRef<'_>| {

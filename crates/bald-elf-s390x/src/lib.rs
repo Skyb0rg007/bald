@@ -73,7 +73,6 @@ pub const R_390_PLT12DBL: u32 = 63;
 pub const R_390_PC24DBL: u32 = 64;
 pub const R_390_PLT24DBL: u32 = 65;
 
-/// An s390x relocation's name, for diagnostics.
 pub fn rtype_name(rtype: u32) -> String {
     const NAMES: bald_indexed_names::IndexedNames<66> = bald_indexed_names::IndexedNames::new(concat!(
         "R_390_NONE\0",

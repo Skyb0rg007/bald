@@ -1,5 +1,3 @@
-//! Audit 34 (GNUOPTS): GNU ld option effects that bald's GNU personality
-//! decides differently at parse time.
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
@@ -14,17 +12,11 @@ fn parsed<'a>(program: &str, argv: &[&'a str]) -> Args<'a> {
     }
 }
 
-/// Severity: wrong-output (a link GNU ld completes is refused; the rpath is lost).
-/// Reference: GNU ld's lexsup.c maps `--just-symbols` to the same option code
+/// GNU ld's lexsup.c maps `--just-symbols` to the same option code
 /// as `-R` ("Just link symbols (if directory, same as --rpath)"): when the
 /// operand is a directory (or does not exist) it is an rpath, whichever
 /// spelling is used. GNU ld 2.42 `ld m.o libl.so --just-symbols=d1 -o x`
 /// writes `DT_RUNPATH [d1]`.
-/// Repro: `mkdir d1; ld m.o libl.so --just-symbols=d1` → bald "cannot read
-/// d1: Is a directory" (also `--just-symbols d1`).
-/// Offender: bald-args-parse-a/src/elf.rs `handle`, whose `--just-symbols`
-/// arms push the operand to `just_symbols` without the `-R` arm's
-/// `r_is_just_symbols` decision.
 #[test]
 fn a34_gnuopts_01_just_symbols_directory_is_an_rpath() {
     let dir = std::env::temp_dir();
@@ -37,19 +29,13 @@ fn a34_gnuopts_01_just_symbols_directory_is_an_rpath() {
     }
 }
 
-/// Severity: wrong-output (a different library directory or input file is used).
-/// Reference: GNU ld (ldfile.c `ldfile_add_library_path`, ldlang.c
+/// GNU ld (ldfile.c `ldfile_add_library_path`, ldlang.c
 /// `ldlang_sysrooted_script`/`=` inputs) replaces a leading `=` or
 /// `$SYSROOT` with the sysroot by plain string concatenation, and treats a
 /// sysroot of `/` as empty (ldmain.c `get_sysroot`). GNU ld 2.42:
 /// `--sysroot=/r/d -L=x` searches `/r/dx`; `--sysroot=/r/d =a3.o` opens
 /// `/r/da3.o` (not `/r/d/a3.o`); `--sysroot=/ -L=d` searches `d`. (LLD
 /// joins as paths; bald's ld.lld personality is right.)
-/// Repro: `mkdir dx; cp liba3.a dx/; ld m.o --sysroot=$PWD/d -L=x -la3` →
-/// GNU links, bald "cannot find -la3"; `ld m.o --sysroot=/ -L=d -la3` → GNU
-/// links (strace: `d/liba3.so`), bald "cannot find -la3".
-/// Offender: bald-args-values `expand_sysroot_path`, which joins
-/// `root.join(tail.trim_start_matches('/'))` in both personalities.
 #[test]
 fn a34_gnuopts_13_sysroot_prefix_is_string_concatenation() {
     let args = parsed("ld", &["--sysroot=/r/d", "-L=x", "-L$SYSROOTy", "a.o"]);

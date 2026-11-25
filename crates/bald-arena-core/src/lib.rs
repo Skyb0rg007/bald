@@ -54,9 +54,6 @@ struct Owned<T> {
 }
 
 /// Storage retained for exactly one link.
-///
-/// Cold block refills and retained objects join this owner's intrusive list;
-/// the hot arena path remains worker-local and lock-free.
 #[derive(Clone)]
 pub struct StorageOwner {
     // Kept beside the Arc to avoid a dependent load on every bump allocation.
@@ -120,7 +117,6 @@ impl StorageOwner {
         &self.inner.name_hash
     }
 
-    /// Retain one value for this link and return its stable address.
     pub fn retain<T: Send + 'static>(&self, value: T) -> &T {
         // SAFETY: an owned 'static value cannot borrow expired stack data.
         unsafe { self.retain_borrowed(value) }
@@ -250,8 +246,6 @@ mod exit;
 /// Archive members are only 2-byte aligned, so each object's structural
 /// tables must be copied to an aligned buffer before being `Pod`-cast; bumping
 /// from a few large blocks replaces thousands of heap allocations.
-/// `StorageOwner` retains and eventually releases the blocks. The bump
-/// pointers are plain `Cell`s because this is on the per-file hot path.
 pub struct AlignArena {
     /// Link owner whose block `cur..end` belongs to. A new link resets these
     /// pointers before allocating, so sequential in-process links cannot
@@ -260,7 +254,6 @@ pub struct AlignArena {
     /// Next free byte of the current block. Always 8-aligned; dangling (not
     /// null — zero-length allocs return it as a slice pointer) at startup.
     cur: Cell<*mut u8>,
-    /// One past the end of the current block.
     end: Cell<*mut u8>,
     /// Destructor chain for values allocated from the current block. Compact
     /// arenas give every worker its own head, so linking a value is a plain
@@ -564,9 +557,7 @@ impl AlignArena {
     }
 
     /// Windows equivalent of the anonymous mmap path above. `VirtualAlloc`
-    /// returns committed, demand-zero memory without eagerly touching it, so
-    /// the arena keeps the same one-pass behavior as Unix instead of paying
-    /// for `vec![0; size]` before the parser writes into the block.
+    /// returns committed, demand-zero memory without eagerly touching it.
     #[cfg(windows)]
     fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
@@ -669,8 +660,6 @@ pub fn map_anonymous(bytes: usize) -> Option<*mut u8> {
 
 pub struct Mapping {
     /// AtomicPtr preserves the mapping pointer's provenance while making its
-    /// transfer to the final owner explicit. It is loaded only on cold block
-    /// installation and destruction paths.
     address: AtomicPtr<u8>,
     next: AtomicPtr<Mapping>,
     size: usize,

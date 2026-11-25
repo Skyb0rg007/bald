@@ -61,7 +61,6 @@ pub const fn addend_in_place(rtype: u32) -> bool {
     )
 }
 
-/// An SH relocation's name, for diagnostics.
 pub fn rtype_name(rtype: u32) -> String {
     // Every number binutils names, as its readelf spells them.
     match rtype {

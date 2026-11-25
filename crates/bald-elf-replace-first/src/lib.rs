@@ -142,8 +142,7 @@ fn unwind(image: &Image<'_>, capacities: (u64, u64)) -> Option<(Area, Area)> {
 /// `.strtab` as a region where the full link wrote it, with room to grow
 /// past the end of the file: only its section names and section headers
 /// follow it there, and every patch writes those anew elsewhere. A debug
-/// build's names are tens of megabytes that the first patch copied to the
-/// end of the file (75 MB of a 1 GB image, 60 ms of its 140).
+/// build's names are tens of megabytes that the first patch would copy.
 fn names(image: &Image<'_>) -> Option<Region> {
     let elf = &image.elf;
     let names = *elf.sections.get(usize::try_from(elf.sections[image.symtab?].link).ok()?)?;

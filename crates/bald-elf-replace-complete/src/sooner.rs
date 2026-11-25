@@ -2,9 +2,8 @@
 //!
 //! Some refusals came late: a patch of RocksDB that added an object's
 //! first static constructor, or took its last, was refused once everything
-//! was planned (130 ms where the link takes 95), and one that changed the
-//! thread-local template once every object with such data had been laid
-//! out again (175 ms). What decides both is known when the changed objects
+//! was planned, and one that changed the thread-local template once every
+//! object with such data had been laid out again. What decides both is known when the changed objects
 //! are: what each has, and what the image had of it.
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;

@@ -634,9 +634,8 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
         path_cursor =
             path_cursor.checked_add(r.path.len()).ok_or_else(|| std::io::Error::other("cache path cursor overflow"))?;
     }
-    // Each record's tables fill their own stretch of the image, one after
-    // another: a debug link has gigabytes of them, which one thread took
-    // 0.6 s to copy while the next link waited for this cache.
+    // Each record's tables fill their own stretch of the image, copied in
+    // parallel: a debug link has gigabytes of them.
     let mut stretches = Vec::with_capacity(count);
     let mut rest = cache_range_mut(&mut *buf, 0, notes_off)?;
     for (i, plan) in plans.iter().enumerate().rev() {

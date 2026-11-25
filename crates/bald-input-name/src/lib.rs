@@ -19,9 +19,6 @@ fn nul_len(rest: &[u8]) -> usize {
             // SAFETY: the last-byte check proves a NUL exists within rest.
             return unsafe { libc::strlen(rest.as_ptr().cast()) };
         }
-        // Dispatch through a self-patching function pointer. Only the first
-        // call performs feature detection; subsequent calls are one relaxed
-        // load plus an indirect call to the selected implementation.
         let implementation = NUL_LEN_IMPL.load(Ordering::Relaxed);
         // SAFETY: NUL_LEN_IMPL is initialized and updated only from NulLenFn
         // values, whose code remains live for the duration of the process.
@@ -111,7 +108,6 @@ unsafe fn nul_len_sse2(rest: &[u8]) -> usize {
 }
 
 /// Find a NUL without accepting an unterminated suffix as a string.
-/// Reuses the bounded scanner used for object and dynamic-symbol names.
 #[inline]
 pub fn find_nul(bytes: &[u8]) -> Option<usize> {
     let len = nul_len(bytes);
@@ -141,14 +137,10 @@ fn name_hash_finish(h: u64, len: usize) -> u64 {
     h ^ (h >> 32)
 }
 
-/// Deterministic routing sample for symbol names.
-///
-/// Name identity is established by the independent keyed NH lane below; this
-/// value assigns a deterministic resolution/COMDAT partition and supports
-/// resolution's negative Bloom filter. Sample the beginning, middle, end and
-/// length instead of hashing every word. The keyed hash still establishes
-/// identity and hash-table bucket placement, so deliberately equal route
-/// samples cause filter false positives rather than a collision chain.
+/// Deterministic routing sample for symbol names: the resolution/COMDAT
+/// partition and resolution's negative Bloom filter. It samples the
+/// beginning, middle, end and length; identity and bucket placement come from
+/// the keyed NH lane, so equal samples only cause filter false positives.
 #[inline]
 fn name_route_hash(name: &[u8]) -> u64 {
     let len = name.len();
@@ -170,7 +162,6 @@ fn name_route_hash(name: &[u8]) -> u64 {
     name_hash_finish(sampled, len)
 }
 
-/// NUL-terminated name at `offset` plus its deterministic routing sample.
 #[cfg(test)]
 fn c_str_hash(strtab: &[u8], offset: u32) -> (&[u8], u64) {
     let offset = offset as usize;
@@ -241,10 +232,8 @@ fn short_confirm(keys: &NameHashKeys, name: &[u8]) -> u64 {
 /// confirm value must be bit-identical because probe-time equality compares
 /// values from both producers.
 ///
-/// Always inlined: archive-member scanning calls this once per global symbol,
-/// and the out-of-line call costs about as much as hashing a short C name.
-/// PGO inlined it only in some trainings, which moved the musl static link
-/// by about 6% between otherwise equal profiles.
+/// Always inlined: PGO inlined it only in some trainings, which moved the
+/// musl static link by about 6% between otherwise equal profiles.
 #[inline(always)]
 pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&'a [u8], u64, u64) {
     let offset = offset as usize;
@@ -253,8 +242,6 @@ pub fn c_str_hash2<'a>(keys: &NameHashKeys, strtab: &'a [u8], offset: u32) -> (&
     }
     let rest = &strtab[offset..];
     // Find the length first (SIMD), then run the keyed lane with no per-word
-    // NUL tests. The deterministic route value samples three words after the
-    // length is known instead of multiplying every word a second time.
     let len = nul_len(rest);
     let name = &rest[..len];
     let confirm = if len < 16 {
@@ -327,8 +314,6 @@ pub fn name_bytes_hash(name: &[u8]) -> u64 {
     name_route_hash(name)
 }
 
-// --- Keyed confirmation hash for symbol-name identity. ---------------------
-//
 // Every hash table keyed on symbol names uses the keyed lane below for bucket
 // placement and identity. Confirming with memcmp is a full pass over the name,
 // and on a large C++ link almost every confirmation of a ~100-byte mangled
@@ -357,10 +342,6 @@ const NH_CHUNK_WORDS: usize = 1024; // 8KB of name per NH level
 pub const NH_KEY_WORDS: usize = NH_CHUNK_WORDS + 2;
 
 /// Per-link key material for the symbol-name confirmation hash.
-///
-/// Keeping the keys behind a distinct type makes it impossible to hash a
-/// name without naming the link whose cache and resolution tables own that
-/// hash. The wrapper is transparent to the hot hashing loops.
 pub struct NameHashKeys([u64; NH_KEY_WORDS]);
 
 impl NameHashKeys {
@@ -370,10 +351,8 @@ impl NameHashKeys {
 }
 
 /// Lazily initialized name-hash state owned by one link.
-///
 /// A cache may install its persisted keys before the first symbol is parsed.
 /// Otherwise `keys` draws fresh process entropy on first use. Independent
-/// links therefore cannot accidentally inherit each other's cache identity.
 #[derive(Default)]
 pub struct NameHashContext {
     keys: std::sync::OnceLock<Box<NameHashKeys>>,
@@ -425,8 +404,6 @@ fn os_random(buf: *mut libc::c_void, bytes: usize) -> bool {
 }
 
 /// Stable stat identity used by both cold input loading and the warm-relink
-/// cache. Platform-specific implementations are compile-time selected so the
-/// established Unix hot path remains unchanged.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetadataIdentity {
@@ -590,7 +567,6 @@ fn fold_stamp(a: u64, b: u64) -> u32 {
 }
 
 /// Strong by-handle identity for race-sensitive cache proofs. The ordinary
-/// metadata helper above stays cheap for mtime-only input bookkeeping.
 #[cfg(windows)]
 pub fn file_identity(file: &std::fs::File, md: &std::fs::Metadata) -> Option<MetadataIdentity> {
     let identity = windows_file_identity(file)?;
@@ -654,9 +630,7 @@ fn generate_nh_keys(context_address: u64) -> [u64; NH_KEY_WORDS] {
 
 /// One NH word step: pair the word (⊞ its key word) with the previous
 /// unpaired one and accumulate the widening product, or hold it as the
-/// pending half of the next pair. Shared by `nh_chunk` and the direct
-/// `c_str_hash2` so their accumulation is the same code, not two copies
-/// that must be kept bit-identical by hand.
+/// pending half of the next pair.
 #[inline(always)]
 fn nh_push(w: u64, wi: &mut usize, pending: &mut Option<u64>, acc: &mut u128, keys: &NameHashKeys) {
     match pending.take() {

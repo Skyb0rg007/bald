@@ -45,7 +45,6 @@ pub fn prime_input_sizes(inputs: &[Input]) -> Option<PrimedSizes> {
     // down, so give each at least this many inputs. Chrome-sized command
     // lines still use every worker; a few hundred inputs are priced here.
     const INPUTS_PER_WORKER: usize = 512;
-    // Path lookup dominates: Chrome's 19k inputs took 10 ms on 16 workers.
     const MAX_WORKERS: usize = 64;
     if inputs.len() < MIN_INPUTS {
         return None;

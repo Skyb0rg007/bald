@@ -6,9 +6,6 @@
 //! which did. Gigabytes, twice, on every relink of a Rust program. The
 //! hash of an archive is that of its members' hashes and of every byte
 //! between them, and the members' are kept for who asks next.
-//!
-//! The members are hashed on several cores, where one took 12 ms for each
-//! of a program's 40 MiB libraries: half of what a small patch takes.
 
 use crate::probe_hash;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -50,8 +47,7 @@ pub(crate) fn hash(bytes: &[u8]) -> Option<u128> {
     let member = |&(start, size): &(usize, usize)| probe_hash(&bytes[start..start + size]);
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     // A thread for each 40 MiB of a very large archive, past the 16 of any
-    // other: 45 for DuckDB's 1.8 GiB library, whose hash was 53 ms of a
-    // 130 ms patch on 16 and is 46 so, the patch 20 ms sooner.
+    // other.
     let most = (bytes.len() / (40 << 20)).max(16);
     let threads = cores.min(most).min(extents.len()).min(bytes.len() / LEAST);
     if threads < 2 {

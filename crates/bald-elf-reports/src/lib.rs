@@ -31,12 +31,8 @@ fn member_source(name: &str, archive_name_len: u32) -> Source<'_> {
 
 /// `--why-extract` and `--print-archive-stats`, both answered from the
 /// extraction fixpoint's result: which units are live, and for each extracted
-/// member, the reference that reached it.
-///
-/// An archive member's name is `archive(member)` throughout the linker, which
-/// is what lets the archive report be a fold over the same list — a
-/// `--start-lib` object, lazy in exactly the same way, has no parentheses and
-/// belongs to no archive, so it is correctly left out.
+/// member, the reference that reached it. A `--start-lib` object has no
+/// `archive(member)` name and so belongs to no archive.
 #[derive(Clone, Copy)]
 pub struct ExtractionReports<'a> {
     pub why_extract: Option<&'a std::path::Path>,
@@ -303,10 +299,8 @@ fn archive_extraction_counts<'a>(
 ///
 /// gold counts a relocatable object's DEFINED globals as what it "read", and
 /// the definitions that won as what was "used"; bald's numbers agree there.
-/// For a shared object gold reports its whole dynamic symbol table twice
-/// over, which says nothing about the link — bald reports how many of its
-/// definitions this link actually bound, which is the question the flag is
-/// asked for.
+/// For a shared object gold reports its whole dynamic symbol table twice;
+/// bald reports how many of its definitions this link actually bound.
 pub fn write_symbol_counts(
     path: &std::path::Path,
     output_transaction: &bald_output_io::OutputTransaction,

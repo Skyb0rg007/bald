@@ -15,8 +15,7 @@
 //! the default) names a symbol in them, no input without such a table
 //! names one, and none is exported — matching lld. `all` folds identical
 //! code even so, and may legally change the observable result of
-//! function-pointer equality comparisons; that is the documented contract of
-//! the flag everywhere it exists. Read-only data with a significant address
+//! function-pointer equality comparisons. Read-only data with a significant address
 //! stays unfolded under `all` too, unless `--ignore-data-address-equality`.
 
 use anyhow::{Context, Result};

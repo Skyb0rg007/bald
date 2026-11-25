@@ -11,9 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// by the cache's. A member is extracted for a name nothing before it
 /// defines, so none was for these; a changed object's new definition of
 /// one, as rustc's moving a generic instance between codegen units makes,
-/// extracts or drops no member. (A ripgrep edit's 45 such names made 306
-/// rlib members' every symbol be read and their selection solved again,
-/// 12 ms.)
+/// extracts or drops no member.
 fn loose_definitions(shelf: &Shelf<'_, '_, '_>) -> FxHashSet<u64> {
     let placed: FxHashMap<&str, &bald_elf_replace_state::Object> =
         (shelf.state.iter().flat_map(|s| &s.objects)).map(|o| (o.key.as_str(), o)).collect();
@@ -40,7 +38,6 @@ fn loose_definitions(shelf: &Shelf<'_, '_, '_>) -> FxHashSet<u64> {
 /// (`note_order`), 0 until then.
 static FIRST_OTHER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Note the link's inputs, in order.
 pub fn note_order(inputs: &[bald_args_common::Input<'_>]) {
     let object = |i: &bald_args_common::Input<'_>| {
         !i.lazy && matches!(&i.kind, bald_args_common::InputKind::File(p) if p.ends_with(".o"))
@@ -163,7 +160,6 @@ pub fn transitions<'s>(
     // A round that lays out more of the unchanged objects asks what the
     // one before did: the names at risk are the changed objects', and an
     // unchanged one is in the tables whether it is laid out again or not.
-    // (The answer reads every member's names: 60 ms a round of DuckDB's.)
     // One laid out again whole, for data that moves, is what it was.
     let edited = changed.iter().filter(|c| c.old.present.is_none() && c.old.was.is_none());
     bald_elf_replace_old::archive_answer::check(

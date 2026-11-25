@@ -1,5 +1,3 @@
-//! Audit 34 (RAWFMT): `-b`/`--format` input-format state on the command
-//! line, checked against GNU ld 2.42/2.44 and ld.lld 23.
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_common::InputKind;
 use bald_args_diagnostics::Diagnostics;
@@ -15,7 +13,6 @@ fn parsed<'a>(program: &str, argv: &[&'a str]) -> Args<'a> {
     }
 }
 
-/// Whether the file input `name` is read as `-b binary`.
 fn binary(args: &Args<'_>, name: &str) -> bool {
     args.common
         .inputs
@@ -25,23 +22,11 @@ fn binary(args: &Args<'_>, name: &str) -> bool {
         .binary
 }
 
-/// Severity: wrong-output (an input is read in the wrong format).
-/// Reference: `--push-state`/`--pop-state` save and restore only the
+/// `--push-state`/`--pop-state` save and restore only the
 /// input-file flags (GNU ld: `input_flags` — `--as-needed`, `-Bstatic`,
 /// `--whole-archive`, `--copy-dt-needed-entries`; ld.lld 23: `asNeeded`,
 /// `isStatic`, `inWholeArchive`). Neither saves the `-b`/`--format` input
 /// format, so a `-b` inside the pair stays in effect after `--pop-state`.
-/// Repro: `ld a.o -b binary --push-state -b elf64-x86-64 --pop-state blob`
-/// (GNU 2.42 and 2.44: blob is read as ELF/script, "file format not
-/// recognized"); `ld a.o --push-state -b binary --pop-state blob` (GNU and
-/// ld.lld 23: blob is embedded as binary, defining `_binary_blob_start`);
-/// bald restores the format and reads both the other way.
-/// ld.lld 23 likewise leaves `--start-lib` (`inLib`) out:
-/// `ld.lld x1.o --start-lib --push-state --end-lib --pop-state x2.o` loads
-/// x2.o eagerly (duplicate-symbol error), bald keeps it lazy.
-/// Offender: crates/bald-args-state/src/lib.rs `InputScope::push_state` /
-/// `pop_state` (`binary_format` and `lazy_objects` are part of
-/// `SavedInputState`).
 #[test]
 fn a34_rawfmt_push_state_does_not_save_the_input_format() {
     for program in ["ld", "ld.lld"] {
@@ -63,16 +48,13 @@ fn parse_error(program: &str, argv: &[&str]) -> Option<String> {
     }
 }
 
-/// Severity: wrong-decision (accepts-invalid and rejects-valid, low).
-/// Reference: ld.lld 23 (`Driver.cpp`, `OPT_oformat`) sets binary output
+/// ld.lld 23 (`Driver.cpp`, `OPT_oformat`) sets binary output
 /// for `binary`, ignores every value that starts with `elf`, and refuses
 /// anything else: `ld.lld --oformat elfxyz a.o` and `--oformat elf_x86_64`
 /// link; `ld.lld --oformat default a.o` fails "unknown --oformat value:
 /// default".
 /// bald run as ld.lld applies GNU's name check: it refuses `elfxyz` /
 /// `elf_x86_64` ("not a format bald writes") and accepts `default`.
-/// Offender: crates/bald-args-parse-c/src/optimization.rs `--oformat` arms
-/// (ld.lld mode calls bald-args-values `check_oformat`).
 #[test]
 fn a34_rawfmt_lld_oformat_accepts_any_elf_prefix_and_refuses_default() {
     for name in ["elfxyz", "elf_x86_64", "elf", "elf64-bogus"] {

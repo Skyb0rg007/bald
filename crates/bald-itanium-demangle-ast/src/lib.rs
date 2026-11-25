@@ -256,7 +256,6 @@ impl<'a> Tree<'a> {
         self.node(id).right
     }
 
-    /// A component's text, as bytes.
     pub fn text(&self, id: Id) -> &[u8] {
         match self.node(id).text {
             Text::None => b"",

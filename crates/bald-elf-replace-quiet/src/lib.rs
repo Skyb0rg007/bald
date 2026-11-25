@@ -9,9 +9,7 @@
 //! same length) has a link lay the object out as before, and write other
 //! bytes between the fields it relocates: a patch of an object that an
 //! earlier patch laid out again writes those bytes where the object is,
-//! and nothing else of the image. A re-placing patch of a shared library
-//! of RocksDB took 60 to 110 ms for such an edit, which a link that
-//! re-places nothing patches in place in 14.
+//! and nothing else of the image.
 use bald_elf_replace_elf::Elf;
 use bald_elf_types::{
     Arch, EM_AARCH64, EM_X86_64, SHF_ALLOC, SHF_COMPRESSED, SHF_MERGE, SHF_STRINGS, SHF_TLS, SHT_CREL, SHT_NOBITS,

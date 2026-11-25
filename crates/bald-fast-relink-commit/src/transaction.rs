@@ -67,7 +67,6 @@ impl<'c> Transaction<'c> {
         }
     }
 
-    /// Write a header field.
     pub fn write_header<const N: usize>(&mut self, patch: &CacheHeaderPatch<N>) -> bool {
         self.write(patch.offset(), patch.bytes())
     }

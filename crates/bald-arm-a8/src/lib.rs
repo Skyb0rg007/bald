@@ -174,7 +174,6 @@ pub fn put(out: &mut [u8], at: usize, (first, second): (u16, u16), big: bool) {
     out[at + 2..at + 4].copy_from_slice(&order(second));
 }
 
-/// Whether an ARM `b` at `from` reaches `to`.
 pub fn arm_reaches(from: u64, to: u64) -> bool {
     (-ARM_BRANCH_RANGE..ARM_BRANCH_RANGE).contains(&(to.wrapping_sub(from + 8) as i64))
 }

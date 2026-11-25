@@ -155,7 +155,6 @@ impl<'a> Lookup<'a> {
         self.versym.and_then(|v| v.get(index).copied()).unwrap_or(0)
     }
 
-    /// The `.dynsym` entries.
     pub fn symbols(&self) -> &'a [Sym] {
         self.syms
     }

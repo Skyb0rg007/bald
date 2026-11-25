@@ -326,8 +326,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     }
     /// As [`Self::tables_for`], for the objects the link has that name one
     /// of `names` (`Tables::users`): an archive is read for a member it
-    /// selected that does, not for one it could. Data a ripgrep patch
-    /// moved had every rlib read for the two objects that use it, 5 ms.
+    /// selected that does, not for one it could.
     pub fn holding(&self, names: &FxHashSet<Vec<u8>>) -> Tables<'_> {
         let key = |n: &Vec<u8>| {
             (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n))

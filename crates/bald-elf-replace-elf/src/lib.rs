@@ -109,7 +109,6 @@ pub fn hashed(hash: &[u8], symbols: &[u8], names: &[u8], name: &[u8]) -> Option<
 /// calls' relocations. One link is all a process makes.
 pub static KEEPS_CALLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the patch is a shared library's.
 pub fn shared() -> bool {
     KEEPS_CALLS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -248,7 +247,6 @@ pub fn made<T>(cell: &std::sync::OnceLock<T>, make: impl FnOnce() -> T) -> &T {
     }
 }
 
-/// The NUL-terminated string at `at` of `table`.
 pub fn string(table: &[u8], at: u32) -> Option<&[u8]> {
     let tail = table.get(usize::try_from(at).ok()?..)?;
     Some(&tail[..memchr::memchr(0, tail)?])
@@ -464,7 +462,6 @@ impl<'a> Elf<'a> {
         string(names, self.sections.get(index)?.name)
     }
 
-    /// The first section named `name`.
     pub fn find(&self, name: &[u8]) -> Option<usize> {
         (0..self.sections.len()).find(|&i| self.section_name(i) == Some(name))
     }
@@ -502,7 +499,6 @@ impl<'a> Elf<'a> {
         (!failed.into_inner()).then_some(symbols)
     }
 
-    /// The name of `symbol` in table `index`.
     pub fn symbol_name(&self, index: usize, symbol: Symbol) -> Option<&'a [u8]> {
         let strings = self.bytes(usize::try_from(self.sections.get(index)?.link).ok()?)?;
         string(strings, symbol.name)

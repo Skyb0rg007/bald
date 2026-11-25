@@ -1,8 +1,4 @@
 //! The input sections ICF folded away, as one bit per input section.
-//!
-//! Address assignment used to collect them into a hash set, twice for a
-//! symbol-table layout and once more for each thunk planning layout: on
-//! Chrome release, with a million folds, each set took 4 ms on one thread.
 
 use bald_input_types::{InputSectionId, SectionFold};
 

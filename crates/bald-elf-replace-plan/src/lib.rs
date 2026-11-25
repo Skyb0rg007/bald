@@ -1,4 +1,3 @@
-//! Re-placed objects' section locations and symbols.
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
@@ -10,7 +9,6 @@ const SHF_GNU_RETAIN: u64 = 0x20_0000;
 /// A name a changed object defines in the image now.
 #[derive(Clone, Copy, Debug)]
 pub struct Pinned {
-    /// Its address, which everything that refers to it uses.
     pub address: u64,
     /// The bytes from there to the end of the section that holds it.
     pub room: u64,
@@ -148,11 +146,9 @@ pub struct Options<'a> {
 /// One changed object's layout.
 pub struct Laid {
     pub live: Vec<bool>,
-    /// Each live allocated section's address.
     pub address: Vec<Option<u64>>,
     /// Each symbol's resolution, for the symbols live relocations use.
     pub targets: Vec<Option<Target>>,
-    /// The object's `.eh_frame` records for its live functions.
     pub eh: Option<Selected>,
     pub eh_section: Option<usize>,
     /// Sections at an address folding made other sections' too, taken to be
@@ -207,7 +203,6 @@ pub struct Plan {
     /// Each object's accesses to thread-locals through the loader
     /// (`bald_elf_replace_tls::uses`, and the accesses it is of).
     pub thread_uses: Vec<(u64, Vec<bald_elf_replace_tls::Used>)>,
-    /// `Options::unfold`, for the layout.
     pub(crate) unfold: FxHashSet<Vec<u8>>,
     pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     /// A shared library's exports that its own references bind to through
@@ -357,7 +352,6 @@ pub fn plan(
             }
         }
     }
-    // The names each object defines now.
     let defines: Vec<FxHashSet<&[u8]>> = objects
         .iter()
         .zip(&discarded_sections)
@@ -439,7 +433,7 @@ pub fn plan(
     // A section rustc moved to another codegen unit may stay where it was
     // while the unit it left is laid out again too: that unit's places are
     // held free of its pinned names (`bald_elf_replace_own::places`), and
-    // every claim is `reused`. (A moved static cost ripgrep 8 ms of round.)
+    // every claim is `reused`.
     let released = bald_elf_replace_spans::holding(
         (objects.iter()).flat_map(|(_, old)| old.replaced()).map(|&(start, size, _)| (start, size)),
     );
@@ -465,7 +459,6 @@ pub fn plan(
         .iter()
         .enumerate()
         .any(|(k, names)| names.keys().any(|name| owner.get(name.as_slice()).is_some_and(|&before| before != k)));
-    // What the new layout no longer uses of the old one.
     let reused = reused.holds();
     for (_, old) in objects {
         for &(start, size, executable) in old.replaced() {
@@ -527,7 +520,6 @@ fn template(
     plan.template = Some(bald_elf_replace_tls::Rebuilt { start, ..laid });
     Ok(())
 }
-/// Every global name the objects define or use.
 /// A provided global: its section, value, whether it is a function and
 /// whether weak, and its size.
 type Provided = (usize, u64, (bool, bool, u8), u64);

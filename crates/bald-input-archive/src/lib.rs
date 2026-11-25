@@ -3,10 +3,6 @@
 //!
 //! Extraction ignores the armap, which lacks binding information. LLD
 //! preserves its name order separately for PLT and dynamic-symbol numbering.
-//! Every member is parsed up front
-//! (cheap: members are zero-copy slices of the already-mapped archive) and
-//! lazy extraction is decided later by a reachability fixpoint over symbol
-//! references (see resolve::select_live).
 
 pub mod index;
 mod index_offsets;
@@ -23,9 +19,7 @@ use bald_input_load::InputContext;
 use bald_input_storage::LinkStorage;
 use bald_performance_policy::extraction::{ArchiveParseRoute, PRODUCTION};
 
-/// A member's display name and raw contents. LinkStorage retains the name so
-/// every downstream structure carries a two-word borrow instead of an owned
-/// String.
+/// A member's display name and raw contents.
 pub struct Member<'link> {
     pub name: &'link str,
     pub data: &'link [u8],
@@ -90,7 +84,6 @@ pub fn parse_archive_at_path_with_stats<'link>(
 
 /// Include the member-header offset in each name. LLVM module identifiers and
 /// Wasm input-order lookups must distinguish members with identical basenames.
-/// Other consumers retain their existing display names and allocation sizes.
 pub fn parse_archive_with_unique_names<'link>(
     context: &InputContext<'link>,
     archive_path: &'link str,
@@ -102,8 +95,7 @@ pub fn parse_archive_with_unique_names<'link>(
 }
 
 /// Expand a small archive without initializing Rayon's global pool. Callers
-/// that have not yet found enough work for a local pool can defer that startup
-/// while retaining the same member identity, bounds checks and error order.
+/// that have not yet found enough work for a local pool can defer that startup.
 pub fn parse_archive_with_unique_names_serial<'link>(
     context: &InputContext<'link>,
     archive_path: &'link str,
@@ -146,7 +138,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
     // reading only the size field and records where each member starts; pass
     // two does the real per-member work — long-name resolution, the display
     // name, and for a thin archive an mmap of the member's own file — across
-    // every core. The serial walk can be the critical path of expansion.
+    // every core.
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut index = None;
     let mut has_index = false;
@@ -396,9 +388,7 @@ fn next_inline_member(data: &[u8], body_start: usize, size: usize, archive_name:
 }
 
 /// Build the `archive(member)` display name directly in one exactly-sized
-/// arena allocation. A linker keeps these names until exit, so a general-heap
-/// allocation per member only adds allocator bookkeeping for a lifetime that
-/// never ends before process exit.
+/// arena allocation.
 fn join_member_name<'link>(
     storage: &'link LinkStorage,
     archive: &str,

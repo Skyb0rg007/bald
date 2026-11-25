@@ -5,10 +5,6 @@
 //! apart from `bald_elf_types::Arch`: an edit to one architecture's definitions
 //! rebuilds the crates that write dynamic sections, not everything that
 //! reads ELF.
-//!
-//! Each target's numbers are one [`Dynamic`] row, and [`dynamic`] is the
-//! one place that matches on the architecture; the accessors below read a
-//! field of the row.
 
 use bald_elf_loongarch as la;
 use bald_elf_m68k as m68k;
@@ -299,7 +295,6 @@ const PPC32: Dynamic = Dynamic {
     plt_entry_size: ppc32::PLT_ENTRY_SIZE,
 };
 
-/// The target's dynamic-linking numbers.
 #[inline]
 pub(crate) const fn dynamic(arch: Arch) -> &'static Dynamic {
     match arch {
@@ -359,7 +354,6 @@ pub fn r_dtpmod(arch: Arch) -> u32 {
 pub fn r_dtpoff(arch: Arch) -> u32 {
     dynamic(arch).dtpoff
 }
-/// Bias applied to a DTV-relative TLS offset.
 pub fn dtv_bias(arch: Arch) -> u64 {
     dynamic(arch).dtv_bias
 }
@@ -369,7 +363,6 @@ pub fn plt0_size(arch: Arch) -> u64 {
 }
 /// GNU SH-4 PLT0 preserves r2, the hidden struct-return pointer.
 pub const SH4_ABSOLUTE_PLT0_SIZE: u64 = 28;
-/// Size of one lazy PLT entry.
 pub const fn plt_entry_size(arch: Arch) -> u64 {
     dynamic(arch).plt_entry_size
 }

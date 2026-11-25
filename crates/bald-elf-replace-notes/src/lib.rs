@@ -2,7 +2,6 @@
 use bald_elf_replace_elf::{Elf, u32_at};
 use rustc_hash::FxHashMap;
 
-/// A hash of an object's loaded note sections.
 pub fn notes(object: &Elf<'_>) -> u64 {
     let loaded = |(i, section): (usize, &bald_elf_replace_elf::Section)| {
         (section.kind == bald_elf_types::SHT_NOTE && section.flags & bald_elf_types::SHF_ALLOC != 0)

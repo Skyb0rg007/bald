@@ -82,9 +82,7 @@ pub fn prepare(
     let path = cache.cache_path()?;
     let file = bald_input_cache_io::open_loaded_cache(path, loaded.file)?;
     // SAFETY: a read-only view of the cache this link holds the lock of,
-    // dropped before the commit writes it. (Reading all of a 24 MB cache
-    // took a third of a ripgrep re-place's 16 ms commit, writing it back
-    // the rest.)
+    // dropped before the commit writes it.
     let data = unsafe { memmap2::Mmap::map(&file) }.ok()?;
     bald_input_cache_io::open_loaded_cache(path, loaded.file)?;
     rebuild(&data, repairs, direct, removed, extra)

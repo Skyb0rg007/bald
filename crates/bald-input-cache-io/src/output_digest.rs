@@ -280,11 +280,8 @@ pub fn matches_cached(loaded: &bald_input_cache_format::Loaded<'_>, path: &Path,
 
 /// The digest chunks of `file`, which must be `size` bytes, with `zeroed`
 /// read as zeros: hashed in parallel, in the build ID's chunks, read through
-/// the descriptor. Reading was never slower than faulting in a mapping: on
-/// ext4, from the page cache, 1.8 against 2.1 ms for 31 MB and 7.7 against
-/// 9.5 ms for 226 MB (median); on a FUSE mount, which drops a file's page
-/// cache at every open and serves a mapping page by page, 26 against 36 ms
-/// and 84-114 against 163-177 ms.
+/// the descriptor. Reading was never slower than faulting in a mapping, on
+/// ext4 or on a FUSE mount (which drops a file's page cache at every open).
 fn partials_of(
     file: &std::fs::File,
     size: u64,

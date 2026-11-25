@@ -1,4 +1,3 @@
-//! Staged ELF section-liveness marking and sweeping.
 use bald_gc_edges::{GcEdge, GcEdgeTarget, GcFileEdges};
 use bald_gc_pre::{GcPre, dense_idx, script_keep_roots};
 use bald_gc_start_stop::StartStop;
@@ -48,9 +47,7 @@ impl GcTarget {
 const _: [(); 8] = [(); std::mem::size_of::<GcTarget>()];
 
 /// Phase-entry proof coupling the validated per-file graph with the target
-/// table and the live input collection. Once constructed, the drain can use
-/// unchecked indexing in one place rather than re-proving four parallel-slice
-/// relationships at every call site.
+/// table and the live input collection, so the drain can index unchecked.
 #[derive(Clone, Copy)]
 struct GcGraphView<'a, 'link> {
     files: &'a [GcFileEdges<'link>],

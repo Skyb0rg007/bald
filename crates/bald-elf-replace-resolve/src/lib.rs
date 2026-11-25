@@ -1,5 +1,3 @@
-//! What each symbol a changed object's live relocations use resolves to,
-//! with the stubs and GOT slots imports and unrelaxable loads need.
 mod bounds;
 pub mod kept;
 use bald_elf_replace_arch::Machine;
@@ -83,8 +81,7 @@ pub fn resolve(
     let escaped_data = std::cell::OnceCell::new();
     let held = std::cell::OnceCell::new();
     // Each name's definition among the changed objects, the first that has
-    // one: looked up once for a name, not in every object's names in turn
-    // (a name of a hundred bytes was hashed for each of 42 objects).
+    // one: looked up once for a name, not in every object's names in turn.
     let mut defined: FxHashMap<Vec<u8>, bald_elf_replace_plan::Pinned> = FxHashMap::default();
     for (name, pinned) in plan.defined.iter().flatten() {
         defined.entry(name.clone()).or_insert(*pinned);
@@ -466,9 +463,7 @@ fn exported_thread_locals(
 /// of the image's own, by that address: `.got` up to the room a patch adds
 /// its slots in (`room`, if the link left any). No patch writes them
 /// again, and the loader makes of each the address it would make of
-/// another slot for the same symbol. A debug build of Rust loads through
-/// 740,000 of them, and a patch of 42 objects added 32,000 slots for
-/// addresses the table already held: the room for them lasted one patch.
+/// another slot for the same symbol.
 fn slots_held(image: &Image<'_>, room: u64) -> Vec<(u64, u64)> {
     let Some(table) = image.elf.find(b".got").map(|i| image.elf.sections[i]) else {
         return Vec::new();
@@ -482,8 +477,7 @@ fn slots_held(image: &Image<'_>, room: u64) -> Vec<(u64, u64)> {
         let packed = bald_elf_replace_relr::relatives(image, relative);
         let addressed = relocated.chain(packed.iter().filter(|rela| within(rela.offset)));
         let addressed = addressed.filter(|rela| rela.kind == relative && rela.sym == 0);
-        // In the order of the addresses, to look one up in: three quarters
-        // of a million, which a table of them took 14 ms to be made of.
+        // In the order of the addresses, to look one up in.
         let mut held: Vec<(u64, u64)> = addressed.map(|rela| (rela.addend as u64, rela.offset)).collect();
         held.par_sort_unstable();
         return held;

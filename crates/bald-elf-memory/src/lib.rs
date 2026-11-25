@@ -83,8 +83,7 @@ pub fn start_layout_prepopulate(
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
         let workers = if len < 512 << 20 { 4 } else { 16 };
         // Nor is a few inputs' mapping worth waiting for: begun after it, the
-        // advice for a 700 MiB image took resolution's and layout's cores
-        // instead, and its link on eight of them 290 ms where 275 does.
+        // advice takes resolution's and layout's cores instead.
         let defer = inputs.len() >= 256 && defer_output_until_inputs(link_workers);
         if let Some(prepared) =
             start_scheduled_preparation(output_transaction, output, (len, len), workers, false, (link_workers, defer))?
@@ -131,11 +130,9 @@ pub fn start_layout_prepopulate(
     let len = mib << 20;
     // Without GC, COMDAT dedup prices the live input before resolution, and
     // the reservation settles there: until then, prepare only a quarter. A
-    // command-line estimate can overshoot its image fourfold (libmergedlo
-    // release: 768 MiB for 190 MB), and preparing the excess slowed input
-    // loading on a 24-core host from 25 to 150 ms. Giant reservations sit
-    // below their images and keep preparing: held, Chrome's debug link
-    // wrote 90 ms later.
+    // command-line estimate can overshoot its image fourfold, and preparing
+    // the excess slowed input loading sixfold. Giant reservations sit below
+    // their images and keep preparing.
     let hold = if gc_sections || len >= bald_output_populate::GROWABLE_MIN {
         MEMORY_POLICY.prepopulate_hold(len)
     } else {

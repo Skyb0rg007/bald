@@ -355,9 +355,9 @@ pub fn transitions<'s>(
         return Err(format!("{} is bound in unchanged code", lossy(name)));
     }
     let queried: FxHashSet<Vec<u8>> = bounds.keys().cloned().collect();
-    // Reading every unchanged input's symbols for this took 300 ms of a Rust
-    // debug image's patch. Once a patch has, only the objects patches change
-    // can come to use a bound symbol, and each patch looks at its own.
+    // Reading every unchanged input's symbols for this is slow. Once a patch
+    // has, only the objects patches change can come to use a bound symbol,
+    // and each patch looks at its own.
     let unused = !changed.iter().any(|c| {
         (c.object.symbols.iter().enumerate())
             .any(|(i, s)| s.shndx == u32::from(SHN_UNDEF) && queried.contains(c.object.symbol_name(i)))
@@ -465,7 +465,6 @@ pub fn transitions<'s>(
         // Nor is it a name the image has in any form (a hidden definition
         // is a local there).
         let symbols = image.elf.symbols(table).ok_or("the image symbols are unreadable")?;
-        // A large image names millions: 130 ms of a patch on one thread.
         let elf = &image.elf;
         let has =
             |symbol: &bald_elf_replace_elf::Symbol| elf.symbol_name(table, *symbol).filter(|n| unbound.contains(n));

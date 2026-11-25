@@ -6,12 +6,6 @@
 //! reported, and are rebased only at the moment the filesystem is asked about
 //! them. That keeps `--sysroot`, `=`-prefixed names, linker-script INPUT
 //! names and the `--dependency-file`/`--reproduce` records in one namespace.
-//!
-//! The root belongs to one link. Files are read at every layer, from the
-//! argument parser (linker and version scripts) to the input loader, so the
-//! parser finds the root before reading anything, keeps it in its state and
-//! in `CommonArgs`, and the input layer carries it in its context. A link
-//! without a root pays one `Option` test per lookup.
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};

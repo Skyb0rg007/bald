@@ -66,8 +66,7 @@ pub(super) fn sweep(
         work.retain(|section| open[section.file().index()]);
     }
     // Reachability marks are atomic and order-independent: walk each level of
-    // the frontier in parallel. Firefox's debug libxul keeps hundreds of
-    // millions of debug relocations, which one thread took 330 ms to read.
+    // the frontier in parallel.
     let (reached, discarded_view): (&Live, &[Option<Vec<bool>>]) = (&reached, discarded);
     while !work.is_empty() {
         work = work

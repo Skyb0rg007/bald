@@ -2,9 +2,7 @@
 //! records.
 //!
 //! Every arena allocation adds to this counter, so a single shared atomic
-//! made those allocations contend on one cache line: with 32 workers,
-//! relocation parsing on a Chrome link took about five times its ordinary
-//! cycles whenever stats were requested. Each thread instead adds to its own
+//! made those allocations contend on one cache line. Each thread instead adds to its own
 //! padded shard, and the rare reader sums them.
 
 use std::cell::Cell;
@@ -54,7 +52,6 @@ impl ArenaCounter {
         self.shards[shard].0.fetch_add(bytes, Ordering::Relaxed);
     }
 
-    /// Bytes counted so far by every thread.
     pub fn total(&self) -> usize {
         self.shards.iter().map(|shard| shard.0.load(Ordering::Relaxed)).fold(0, usize::wrapping_add)
     }

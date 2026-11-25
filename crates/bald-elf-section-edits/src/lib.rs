@@ -1,7 +1,6 @@
 //! Input-section edits mold offers on the command line: `--zero-to-bss`
 //! turns all-zero data into BSS, and `--discard-section` leaves sections of
 //! a given name out. Script COMMON discards run after resolution and GC.
-//! Each pass returns early unless its option or script rule applies.
 
 use anyhow::Result;
 use rayon::prelude::*;
@@ -113,15 +112,11 @@ pub fn discard_common(
 /// section a script's `/DISCARD/` removed, or that a final link drops
 /// silently (any `SHF_EXCLUDE` section, a non-empty `.note.GNU-stack`, GCC
 /// LTO IR, and under GNU ld `.gnu.warning.*`), would otherwise resolve
-/// to zero. This is diagnosed rather than silently binding to zero. GNU ld
-/// refuses executable references, but accepts some shared links with a zero
-/// relative relocation; Bald deliberately retains the stricter diagnostic.
-/// `.eh_frame` and `.gcc_except_table` are exempt as in GNU ld. LLD partial
-/// links defer these references; GNU partial links still enforce /DISCARD/,
-/// while preserving ordinary SHF_EXCLUDE sections. Without a `/DISCARD/` or any
-/// such input this returns at once, and the relocations
-/// are read only when a winning definition really sits in a discarded
-/// section. Under
+/// to zero, and is diagnosed. GNU ld refuses executable references, but
+/// accepts some shared links with a zero relative relocation; Bald keeps the
+/// stricter diagnostic. `.eh_frame` and `.gcc_except_table` are exempt as in
+/// GNU ld. LLD partial links defer these references; GNU partial links still
+/// enforce /DISCARD/, while preserving ordinary SHF_EXCLUDE sections. Under
 /// `--noinhibit-exec` (`report_only`) each is reported and the link goes on
 /// to write its output, as GNU ld's does.
 pub fn check_script_discarded_references(

@@ -124,7 +124,6 @@ pub const fn type_data(rtype: u32) -> i32 {
     (rtype as i32) >> 8
 }
 
-/// A SPARC relocation's name, for diagnostics.
 pub fn rtype_name(rtype: u32) -> String {
     const NAMES: bald_indexed_names::IndexedNames<89> = bald_indexed_names::IndexedNames::new(concat!(
         "R_SPARC_NONE\0",

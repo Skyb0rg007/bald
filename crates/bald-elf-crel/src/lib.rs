@@ -133,7 +133,6 @@ pub fn has_addends(bytes: &[u8]) -> Result<bool> {
     Ok(leb(bytes, &mut 0, false)? & 4 != 0)
 }
 
-/// Decode a whole table.
 pub fn decode(bytes: &[u8]) -> Result<Vec<Rela>> {
     let mut out = vec![MaybeUninit::uninit(); count(bytes)?];
     decode_into(bytes, &mut out)?;

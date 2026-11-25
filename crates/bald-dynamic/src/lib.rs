@@ -90,7 +90,6 @@ pub struct SharedObject<'link> {
     pub provides_relr_ver: bool,
     /// DF_1_PIE distinguishes an executable from a shared-library input.
     pub is_pie: bool,
-    /// ELF machine for target inference and compatibility checks.
     pub e_machine: u16,
     /// Widened from ELFCLASS32: tells a riscv32 DSO from a riscv64 one.
     pub elf32: bool,

@@ -225,9 +225,8 @@ fn add_gdb_index_in_place(
         .context("rewritten ELF size overflows u64")?;
     file.set_len(length)
         .map_err(|error| io_msg(error, format!("cannot resize {} after .gdb_index", output.display())))?;
-    // Map just the new tail and serialize the index straight into it: a
-    // separate buffer cost Chrome debug 415 MB of zeroed pages and a 68 ms
-    // copy.
+    // Map just the new tail and serialize the index straight into it, with
+    // no separate buffer to zero and copy.
     let page = 4096u64;
     // The prepared mapping already holds the index's pages; a fresh one
     // would fault each of them again.
@@ -281,10 +280,10 @@ fn add_gdb_index_in_place(
     Ok(())
 }
 
-/// Fault in the start of `.gdb_index`'s pages while it is built. Copying the
-/// index afterwards populated 435 MB of new page cache in Chrome's debug link
-/// at the kernel's per-file rate, 160 ms after the 220 ms build. The index
-/// is not sized until the build ends, so prepare a tenth of the input
+/// Fault in the start of `.gdb_index`'s pages while it is built: copying the
+/// index afterwards populates the page cache serially at the kernel's
+/// per-file rate. The index is not sized until the build ends, so prepare a
+/// tenth of the input
 /// pubnames: indexes measured 13-27% of them, and pages past the final size
 /// would have to be truncated again.
 fn prepare_index_pages(

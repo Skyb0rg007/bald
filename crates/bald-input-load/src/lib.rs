@@ -213,7 +213,6 @@ impl<'a> InputContext<'a> {
             job(self);
         }
     }
-    /// Run every job [`InputContext::defer`] queued, in order.
     pub fn run_deferred(&self) {
         let jobs = std::mem::take(&mut *self.deferred.lock_ignoring_poison());
         for (_, job) in jobs {

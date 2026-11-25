@@ -119,7 +119,7 @@ fn unit_key<'link>(unit: &impl ExtractionInput<'link>) -> Option<[u8; 16]> {
             key.word(metadata.len() as u64);
             // Reuse the compact symbol facts, without retaining irrelevant
             // geometry. The parse already hashed every name twice over,
-            // which names it here: hashing Chrome's again took 40 ms.
+            // which names it here.
             for (index, symbol) in symbols.iter().enumerate() {
                 let name = obj.sym_name(symbol);
                 match metadata.get(index).filter(|named| hashed(named, name)) {

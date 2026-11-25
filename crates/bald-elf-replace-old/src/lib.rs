@@ -1,7 +1,3 @@
-//! Which objects of a relink's changed inputs changed, and where each is in
-//! the image now: as the last re-placing patch left it, or as the full link
-//! placed it.
-
 pub mod archive_answer;
 use bald_elf_archive_patch::{archive_blob, member_unchanged, regular_members};
 use bald_elf_archive_units::AllRecordedKeys;
@@ -319,9 +315,8 @@ pub fn from_cache(
     old.ranges.extend(noted.iter().map(|&(_, at, size)| (at, size, false)));
     old.tls.extend(blocks.iter().map(|&(_, at, size)| (at, size)));
     // Each global is looked for in the ranges: sorted once, where they are
-    // apart, for an object of thousands of sections and as many names (a
-    // unity build's: 55 ms of a 400 ms patch went to looking through them
-    // all for each). Those a zero-filled symbol adds below follow these.
+    // apart, for an object of thousands of sections and as many names.
+    // Those a zero-filled symbol adds below follow these.
     let placed = old.ranges.len();
     let mut sorted: Vec<(u64, u64)> = old.ranges.iter().map(|&(start, size, _)| (start, size)).collect();
     sorted.sort_unstable();
@@ -439,8 +434,7 @@ fn removed(
     let now: FxHashSet<String> = (members.iter()).map(|(name, _)| stable(&format!("{archive}({name})"))).collect();
     let stable_prefix = format!("{}(", stable(archive));
     // Which went, then whether so many leave the patch to a full link,
-    // before where each was is read: rustc renaming a dependency's 163
-    // codegen units took 20 ms to find that out.
+    // before where each was is read.
     let mut placed = Vec::new();
     let mut seen = FxHashSet::default();
     if let Some(state) = state {
@@ -667,7 +661,7 @@ pub fn changed_objects<'a>(
     };
     let placed: Vec<usize> = told.par_iter().filter(placed).map(|&(_, _, member)| member.len()).collect();
     sooner(loose(changes) + differing + placed.iter().sum::<usize>(), image.elf.data.len(), rustc)?;
-    // Or more of them: before where each was is found (20 ms of 190).
+    // Or more of them: before where each was is found.
     let objects = changes.files.iter().filter(|input| !input.data.starts_with(b"!<arch>\n")).count();
     let members = proved.values().filter(|&&same| !same).count() + placed.len();
     fewer(objects + members, image.elf.data.len(), loaded)?;
@@ -793,7 +787,7 @@ pub fn changed_objects<'a>(
         pending.push((found.len(), changes));
     }
     // Too many, with those that came and went, are told before where each
-    // was is found: that was 45 ms of an edit of 131, to be refused.
+    // was is found.
     let members: usize = pending.iter().map(|(_, changes)| changes.len()).sum();
     fewer(found.len() + members, image.elf.data.len(), loaded)?;
     // Each archive's go where they went: after what it lost.

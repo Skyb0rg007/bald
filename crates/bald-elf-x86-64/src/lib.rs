@@ -12,7 +12,6 @@ use bald_elf_types::{
     R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
 
-/// An x86-64 relocation's name.
 pub fn rtype_name(rtype: u32) -> String {
     #[rustfmt::skip]
     const NAMES: bald_indexed_names::IndexedNames<42> =

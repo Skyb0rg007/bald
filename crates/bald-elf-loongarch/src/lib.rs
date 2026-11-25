@@ -382,19 +382,16 @@ pub const ADDI_D: u32 = 0x02c0_0000;
 pub const B: u32 = 0x5000_0000;
 pub const BL: u32 = 0x5400_0000;
 
-/// Is this `addi.d`?
 #[inline(always)]
 pub const fn is_addi_d(insn: u32) -> bool {
     insn & 0xffc0_0000 == ADDI_D
 }
 
-/// Is this `ld.d`?
 #[inline(always)]
 pub const fn is_ld_d(insn: u32) -> bool {
     insn & 0xffc0_0000 == 0x28c0_0000
 }
 
-/// Is this `jirl`?
 #[inline(always)]
 pub const fn is_jirl(insn: u32) -> bool {
     insn & 0xfc00_0000 == 0x4c00_0000

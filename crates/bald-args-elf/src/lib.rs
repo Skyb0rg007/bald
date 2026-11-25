@@ -6,7 +6,6 @@ pub enum SectionOrder {
     #[default]
     Input,
     Reverse,
-    /// Shuffled deterministically from this seed.
     Shuffle(u64),
     /// lld's `--shuffle-sections=GLOB=SEED`, in order: the input sections
     /// whose names match each glob shuffle among their own places, by its
@@ -39,15 +38,12 @@ pub enum OrphanHandling {
     /// Place it, but say so — how a kernel build notices a section its
     /// script does not account for.
     Warn,
-    /// Refuse the link.
     Error,
     /// `discard`: drop it, as `/DISCARD/` would.
     Discard,
 }
-/// What an undefined reference does to the link.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum UndefAction {
-    /// The link fails and writes nothing, which is the default.
     #[default]
     Fail,
     /// `--warn-unresolved-symbols`: a warning, and the output is written
@@ -58,7 +54,6 @@ pub enum UndefAction {
     /// executable is more use than none.
     ReportOnly,
 }
-/// The .note.gnu.build-id descriptor to emit.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildId {
     /// A content hash of the output, this many bytes (sha1 => 20, md5
@@ -86,7 +81,6 @@ pub enum DebugCompress {
     Zstd,
 }
 impl BuildId {
-    /// Descriptor length in bytes.
     pub fn len(&self) -> usize {
         match self {
             BuildId::Hash(n) => *n,
@@ -122,7 +116,6 @@ pub enum Unresolved {
     IgnoreInSharedLibs,
 }
 impl Unresolved {
-    /// Whether shared libraries' undefined references are left alone.
     pub fn ignores_shared_libs(self) -> bool {
         matches!(self, Self::IgnoreAll | Self::IgnoreInSharedLibs)
     }
@@ -229,9 +222,6 @@ impl ElfArgs {
     }
 }
 /// Parsed ELF configuration, retained in concern-specific groups.
-///
-/// Keeping the validated output discriminant at the root makes the image
-/// shape visible without granting every phase access to unrelated settings.
 #[derive(Clone)]
 pub struct ElfArgs {
     pub output_kind: OutputKind,
@@ -242,12 +232,10 @@ pub struct ElfArgs {
     pub script: ScriptArgs,
     pub optimization: OptimizationArgs,
 }
-/// Section and whole-image layout controls.
 #[derive(Clone)]
 pub struct LayoutArgs {
     /// Separate execute-only inputs; unsupported inputs are diagnosed after selection.
     pub xosegment: bool,
-    /// Discard unreferenced sections.
     pub gc_sections: bool,
     /// PT_INTERP contents for dynamic executables.
     pub dynamic_linker: String,
@@ -357,7 +345,6 @@ pub struct ContentOptions {
     /// later: input sections of exactly these names are left out.
     pub discard_sections: Vec<String>,
 }
-/// Input selection and symbol-resolution controls.
 #[derive(Clone)]
 pub struct LinkingArgs {
     pub standard_library_dirs: bool,
@@ -368,7 +355,6 @@ pub struct LinkingArgs {
     pub late_static: bool,
     /// Final positional --as-needed state for implicit dependent libraries.
     pub late_as_needed: bool,
-    /// Undefined references: fail (default), warn, or keep output.
     pub undef_action: UndefAction,
     /// Explicit `--noinhibit-exec`, independent of diagnostic severity.
     pub noinhibit_exec: bool,
@@ -431,13 +417,11 @@ pub struct LinkingArgs {
     /// --spare-dynamic-tags=N: extra DT_NULL slots at the end of .dynamic,
     /// which post-link tools use to add tags without moving the section.
     pub spare_dynamic_tags: Option<u64>,
-    /// --unresolved-symbols=<mode>.
     pub unresolved: Unresolved,
     /// -fini: symbol whose address DT_FINI carries.
     pub fini: Option<String>,
     /// --incremental: lay out .text-class sections with growth slack so
-    /// future size-drifting edits can be patched in place. Deterministic;
-    /// costs output size.
+    /// future size-drifting edits can be patched in place.
     pub incremental: bool,
     /// `FORCE_COMMON_ALLOCATION`: allocate common symbols even under `-r`.
     pub force_common: bool,
@@ -539,7 +523,6 @@ pub struct DynamicArgs {
     /// archive member that defines a matching symbol.
     pub undefined_glob: Vec<String>,
 }
-/// Optional reports, diagnostics, and side outputs.
 #[derive(Clone)]
 pub struct DiagnosticsArgs {
     /// Executable stack and RWX-segment diagnostics. Warning is the default,
@@ -591,7 +574,6 @@ pub struct DiagnosticsArgs {
     /// file for which symbol.
     pub print_dependencies: bool,
 }
-/// Validated linker-script state retained for layout.
 #[derive(Clone)]
 pub struct ScriptArgs {
     pub script_position: Option<usize>,
@@ -628,7 +610,6 @@ pub struct ScriptArgs {
     /// `SEARCH_DIR`s are not searched for DT_NEEDED entries.
     pub replaces_default_script: bool,
 }
-/// Optional transformations and target-specific optimizations.
 #[derive(Clone)]
 pub struct OptimizationArgs {
     pub merge_sections: bool,
@@ -741,7 +722,6 @@ pub struct LinkArgs<'view, 'arg> {
 /// `--sort-common`: the alignment order common symbols are allocated in.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum SortCommon {
-    /// Input order.
     #[default]
     None,
     Ascending,
@@ -935,7 +915,6 @@ pub struct SymbolPolicy {
     pub weak_unresolved: bool,
 }
 
-/// Additional `-z` requests.
 #[derive(Clone, Default)]
 pub struct ZFlags {
     /// GNU_PROPERTY_MEMORY_SEAL, with last-option-wins overrides.
@@ -969,7 +948,6 @@ pub struct ZFlags {
     /// slot for a debugger to fill in.
     pub rodynamic: bool,
     pub cet: CetOptions,
-    /// Weak-undefined and `__start_`/`__stop_` policy.
     pub symbols: SymbolPolicy,
     /// `-z execstack-if-needed`: an input's executable `.note.GNU-stack`
     /// makes the stack executable, without the warning it otherwise earns.

@@ -160,9 +160,6 @@ pub fn handle_z_with_warning(kw: &str, z: &mut ZOptions, lld: bool, mut ignored:
             }
             z.max_page_size = (v != 0).then_some(v);
         }
-        // Bits the loader reads, and nothing for the linker to decide: the
-        // link line is asking for a promise about this object's lifetime,
-        // binding or search behaviour, and the tag carries it.
         "global" => z.flags.dt_flags_1 |= DF_1_GLOBAL,
         // DF_1_GLOBAUDIT: DT_AUDIT applies to every object the process loads.
         "globalaudit" => z.flags.dt_flags_1 |= 0x0100_0000,

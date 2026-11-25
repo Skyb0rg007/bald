@@ -46,8 +46,6 @@ struct PatchBlobLayout {
 }
 
 /// A patch-blob writer coupled to the exact validated wire layout it sized.
-/// The input slices, wire-width checks, snapshot bounds, and region offsets
-/// cannot diverge between a separate sizing pass and emission.
 #[derive(Clone, Copy)]
 pub struct PatchBlobPlan<'a> {
     input: PatchBlobInputs<'a>,

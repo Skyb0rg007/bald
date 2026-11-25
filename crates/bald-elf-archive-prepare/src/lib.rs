@@ -536,7 +536,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     }
     // A replayed closure skipped the extraction that feeds the scan
     // pipelines as it parses: feed them here, or the phases after pay for
-    // their scans on fewer threads (Chrome's resolve took 590 ms for 100).
+    // their scans on fewer threads.
     let lazy: Vec<bool> = if replayed && (merge_pipeline.is_some() || gc_pipeline.is_some()) {
         population.units().iter().map(|unit| P::eager_object(unit).is_none()).collect()
     } else {
@@ -573,7 +573,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         retained::order(&mut files, &mut file_indices, &extracted, options.reads.filter(|_| fresh));
     }
     // Each extracted member gets a copy of its object record carrying its
-    // order: 23,821 clones for Chrome release, 10 ms on one thread.
+    // order.
     let reorder = |(position, (object, &input)): (usize, (&mut &'link ObjectFile<'link>, &usize))| {
         if extracted[input] != 0 || load_order.is_some() {
             let extraction_order = if options.roots.ld_lld { position as u32 + 1 } else { extracted[input] };

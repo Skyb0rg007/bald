@@ -29,9 +29,7 @@
 //!   the system allocator on every platform.
 //!
 //! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
-//! fails, allocations use the same outside-region paths. To benchmark
-//! against the system allocator, comment out the `#[global_allocator]`
-//! attribute in main.rs.
+//! fails, allocations use the same outside-region paths.
 
 use bald_alloc_pages::{CHUNK, PAGE, SYS_BIG, outside_alloc, outside_dealloc, outside_realloc};
 use std::alloc::{GlobalAlloc, Layout};

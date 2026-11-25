@@ -239,7 +239,6 @@ pub struct Linked<'a> {
     pub veneers: Vec<Veneer<'a>>,
     /// `.gnu.sgstubs`' address, if the image has one.
     pub section: Option<u64>,
-    /// The image's `e_flags`.
     pub flags: u32,
 }
 

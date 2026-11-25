@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Default)]
 pub struct LinkStorage {
     owner: StorageOwner,
-    /// Shared by every clone: the policy is the link's, set once.
     parse: Arc<ParsePolicy>,
 }
 impl LinkStorage {
@@ -85,7 +84,6 @@ impl LinkStorage {
     pub fn has_dependent_libraries(&self) -> bool {
         self.parse.dependent_libraries.load(Ordering::Relaxed)
     }
-    /// Record that an input defines a global ifunc.
     pub fn note_ifunc_definition(&self) {
         if !self.has_ifunc_definitions() {
             self.parse.ifunc_definitions.store(true, Ordering::Relaxed);
@@ -99,7 +97,6 @@ impl LinkStorage {
             self.parse.ifunc_definitions.store(true, Ordering::Relaxed);
         }
     }
-    /// Whether any input parsed or scanned so far defines a global ifunc.
     pub fn has_ifunc_definitions(&self) -> bool {
         self.parse.ifunc_definitions.load(Ordering::Relaxed)
     }
@@ -232,12 +229,6 @@ thread_local! {
 }
 
 /// Thread-scoped access to one link's monotonic allocation arena.
-///
-/// The capability cannot leave [`LinkStorage::with_arena`]. Its mutable
-/// borrow makes allocation explicit at call sites instead of presenting a
-/// shared `&LinkStorage -> &mut T` interface. Allocated values still borrow
-/// the link owner rather than this short-lived capability, so callers retain
-/// the arena's existing zero-copy lifetime and allocation strategy.
 #[cfg_attr(doctest, doc = include_str!("../tests/arena_contracts.md"))]
 pub struct LinkArena<'arena, 'link> {
     state: &'arena AlignArena,
@@ -246,9 +237,6 @@ pub struct LinkArena<'arena, 'link> {
 
 impl LinkStorage {
     /// Run `f` with this thread's arena capability for the current link.
-    ///
-    /// Keeping the TLS access at this boundary lets a caller perform several
-    /// allocations through one capability without repeating the lookup.
     #[inline(always)]
     pub fn with_arena<'link, R>(&'link self, f: impl for<'arena> FnOnce(&mut LinkArena<'arena, 'link>) -> R) -> R {
         ALIGN_ARENA.with(|state| {
@@ -328,9 +316,6 @@ impl<'link> LinkArena<'_, 'link> {
     }
 
     /// Move a value into the arena and return a link-lifetime reference to it.
-    /// This is the malloc-free equivalent of boxing one value and retaining it,
-    /// used for per-file `ObjectFile`s that travel through the input pipeline
-    /// while their enums stay pointer-sized.
     /// Values must be `Send`: the last storage owner may drop on another thread.
     /// ```compile_fail,E0277
     /// use bald_input_storage::LinkStorage;
@@ -423,9 +408,6 @@ impl<'link> LinkArena<'_, 'link> {
     }
 
     /// Bump-allocate uninitialized slots for builders that write a prefix once
-    /// and expose only that initialized prefix. Keeping the element type wrapped
-    /// in `MaybeUninit` makes the allocation itself safe; the caller must prove
-    /// initialization before casting any part to `T`.
     pub fn slice_uninit<T>(&mut self, len: usize) -> &'link mut [MaybeUninit<T>] {
         const {
             assert!(align_of::<T>() <= 8, "LinkArena::slice_uninit: alignment above 8 unsupported");
@@ -522,8 +504,7 @@ unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
 impl<'link> LinkArena<'_, 'link> {
     /// Bump-allocate a link-owned slice of `len` copies of `fill`: the
     /// malloc-free replacement for per-file `vec![fill; n]` tables that live
-    /// for the rest of the link anyway. Thread-local under rayon, so parallel
-    /// builders never contend.
+    /// for the rest of the link anyway.
     pub fn slice<T: Copy>(&mut self, len: usize, fill: T) -> &'link mut [T] {
         const {
             assert!(align_of::<T>() <= 8, "LinkArena::slice: alignment above 8 unsupported");
@@ -534,7 +515,6 @@ impl<'link> LinkArena<'_, 'link> {
         unsafe { self.slice_trusted_len_impl(len, bytes, fill) }
     }
 
-    /// Bump-allocate a copy of `source`, writing each element once.
     pub fn copy_slice<T: Copy>(&mut self, source: &[T]) -> &'link mut [T] {
         let copy = self.slice_uninit::<T>(source.len());
         // SAFETY: `copy` is a fresh allocation of exactly `source.len()`
@@ -607,7 +587,6 @@ fn unwrap_results<T>(tmp: Vec<Result<T>>) -> Result<Vec<T>> {
 /// Compared by content, as member bytes may be copied to realign them.
 pub static MISSING_THIN_MEMBER: [u8; 32] = *b"\0bald: missing thin member \0\0\0\0\0";
 
-/// Whether `data` is [`MISSING_THIN_MEMBER`].
 pub fn is_missing_thin_member(data: &[u8]) -> bool {
     data.len() == MISSING_THIN_MEMBER.len() && data == MISSING_THIN_MEMBER
 }

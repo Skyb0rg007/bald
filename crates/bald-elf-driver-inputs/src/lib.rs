@@ -102,21 +102,16 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
 /// defines: `--no-allow-shlib-undefined`, which is the default when the
 /// output is an executable.
 ///
-/// A library's own references are bound at load time, so an executable that
-/// links against one has to be able to satisfy them — from its own
-/// definitions, from another library on the line, or from the libraries
-/// those pull in by DT_NEEDED. That last group is why this is more than a
-/// set difference: glibc references the dynamic loader's private symbols,
-/// and one library commonly leans on another it names itself. Following the
-/// chain is what keeps the check from reporting things that are perfectly
-/// resolvable. GNU ld loaded that chain before the link: `kept` holds the
-/// libraries it keeps, on the line or loaded for DT_NEEDED, which are
-/// checked, and what none of them defines is reported, found or not. Run
-/// as ld.lld (`lld`), `kept` holds the libraries on the line whose every
-/// DT_NEEDED entry names one on the line too, which is all LLD checks:
-/// it loads nothing for DT_NEEDED, and an unseen dependency may define
-/// anything. Any library on the line answers their references. Under `warn` (`--warn-unresolved-symbols`) what is missing is
-/// reported as warnings.
+/// The DT_NEEDED chain matters: glibc references the dynamic loader's private
+/// symbols, and one library commonly leans on another it names itself. GNU ld
+/// loaded that chain before the link: `kept` holds the libraries it keeps, on
+/// the line or loaded for DT_NEEDED, which are checked, and what none of them
+/// defines is reported, found or not. Run as ld.lld (`lld`), `kept` holds the
+/// libraries on the line whose every DT_NEEDED entry names one on the line
+/// too, which is all LLD checks: it loads nothing for DT_NEEDED, and an
+/// unseen dependency may define anything. Any library on the line answers
+/// their references. Under `warn` (`--warn-unresolved-symbols`) what is
+/// missing is reported as warnings.
 pub fn check_shlib_undefined<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     dynamic_linker: &str,
@@ -295,12 +290,9 @@ pub fn catalog_undefined_globs<'link, T: bald_resolve_extract_types::ExtractionI
     bald_resolve_extract_globs::catalog_inputs(lld, undefined, patterns, inputs)
 }
 
-/// `.deplibs`: the libraries an object asks the link to include.
-///
-/// clang writes one for `#pragma comment(lib, "m")`, and the request is a
-/// library specifier — resolved the way `-l` is, unless it names a path.
-/// bald appends them after the command line's own inputs, which is where a
-/// library that satisfies a reference has to be.
+/// `.deplibs`: the libraries an object asks the link to include, resolved the
+/// way `-l` is unless one names a path, and appended after the command line's
+/// own inputs.
 ///
 /// Only selected archive members contribute requests. Repeat selection when
 /// those requests add new inputs, before LTO replaces any bitcode metadata.

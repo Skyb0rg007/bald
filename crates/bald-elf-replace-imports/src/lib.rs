@@ -1,4 +1,3 @@
-//! Prove that a re-placing edit preserves the loader's import binding.
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::{Shelf, Tables};

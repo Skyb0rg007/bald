@@ -14,7 +14,6 @@ pub enum UndefinedTreatment {
     Warning,
 }
 impl UndefinedTreatment {
-    /// Whether undefined symbols are left for dyld to look up.
     pub fn dynamic(self) -> bool {
         match self {
             Self::Error => false,
@@ -114,9 +113,7 @@ pub struct MachoArgs {
     pub oso_prefix: Option<String>,
     /// `-add_empty_section`: (segment, section) to create empty.
     pub empty_sections: Vec<(String, String)>,
-    /// `-application_extension`.
     pub app_extension_safe: bool,
-    /// `-mark_dead_strippable_dylib`.
     pub dead_strippable_dylib: bool,
     /// `-stack_size`: the main thread's stack size, in bytes.
     pub stack_size: Option<u64>,
@@ -197,9 +194,7 @@ pub struct MachoArgs {
     /// `-arch_errors_fatal`: an object for another architecture than
     /// `-arch` is an error, not skipped with a warning.
     pub arch_errors_fatal: bool,
-    /// `--warn-dylib-install-name`.
     pub warn_dylib_install_name: bool,
-    /// `--print-dylib-search`.
     pub print_dylib_search: bool,
     /// `-export_dynamic`: an executable's globals are dead-strip and LTO
     /// roots, as a dylib's are.
@@ -503,7 +498,6 @@ impl MachoArgs {
 /// Select a raw order record for the final target, retaining its object
 /// qualifier for placement. Symbol-name colons remain part of the record.
 fn order_file_record<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
-    // The CPU type each architecture name selects.
     fn cpu(name: &str) -> Option<&str> {
         match name {
             "arm64" | "arm64e" => Some("arm64"),

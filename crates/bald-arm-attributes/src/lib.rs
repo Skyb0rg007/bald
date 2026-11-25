@@ -405,7 +405,6 @@ fn merge_for(
     Ok(())
 }
 
-/// The merged `.ARM.attributes` of `inputs`.
 pub fn merge_attributes_for(
     files: &[FileRef],
     inputs: &[InputSectionId],

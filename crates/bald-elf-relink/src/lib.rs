@@ -283,7 +283,7 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
 
 /// Runs a re-placing patch on as many workers as the image has megabytes.
 /// The process's own pool has one for every core, and starting those cost
-/// a small link's patch 8 ms of its 12, more than its full link takes.
+/// a small link's patch more than its full link takes.
 fn sized<R: Send>(output: &std::path::Path, run: impl FnOnce() -> R + Send) -> R {
     let megabytes = std::fs::metadata(output).map_or(usize::MAX, |file| (file.len() >> 20) as usize);
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
@@ -355,7 +355,7 @@ pub fn complete(
     let Some(result) = result else {
         // The output restored for a patch that was then refused is written
         // over like any other: its pages are in memory, where a fresh file's
-        // are yet to be made (a 3 GB Rust image: 0.9 s for 1.5).
+        // are yet to be made.
         cache.read().recover();
         return None;
     };

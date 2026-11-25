@@ -23,7 +23,6 @@ pub struct Attempt {
     localizes: bool,
     named_order: bool,
     shared: bool,
-    /// The link folds identical sections.
     icf: bool,
     /// The link rewrites code by what its bytes are: branches to branches; errata or landing pads.
     coded: (bool, bool),

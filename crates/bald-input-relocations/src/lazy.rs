@@ -1,7 +1,6 @@
 //! Relocation tables decoded only when a consumer asks for them.
 //!
-//! DWARF relocations are most of a `-g` link's relocations (Chrome: 90M of
-//! 150M CREL records) and have one real consumer: the writer applying them.
+//! DWARF relocations are most of a `-g` link's relocations and have one real consumer: the writer applying them.
 //! Decoding them all while parsing cost gigabytes of arena and page faults
 //! on the input phase's critical path, including for COMDAT copies that
 //! are later discarded unread.

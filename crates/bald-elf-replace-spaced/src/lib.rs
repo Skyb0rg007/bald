@@ -1,16 +1,12 @@
 //! Attempts that keep being refused are spaced out.
 //!
-//! A build whose every edit is refused (one that compiles a directory at a
-//! time into objects no patch places sooner than a link, DuckDB's) paid
-//! for the proof and the refusal on every link: 200 ms of each 480 ms
-//! link, where a link without `--incremental` takes 270. After three
-//! refusals in a row that each took long enough to matter, the next four
-//! links are not tried; refused again, the next eight, and so on to 64. A
-//! patch that is made starts the count again, unless it took longer than
-//! the link in full last did: it is counted with the refusals, for the
-//! link it kept waiting would have been sooner (a 12 MiB edit of DuckDB
-//! took a patch 630 ms and takes a link 260). An attempt that took twice
-//! what the link in full does, patched or refused, is spaced out at once.
+//! A build whose every edit is refused (DuckDB's) paid for the proof and the
+//! refusal on every link: 200 ms of each 480 ms link, where a link without
+//! `--incremental` takes 270. After three costly refusals in a row, the next
+//! four links are not tried; refused again, the next eight, and so on to 64.
+//! A patch that is made starts the count again, unless it took longer than
+//! the last full link: then it counts as a refusal. An attempt that took
+//! twice what the full link does is spaced out at once.
 //!
 //! And an edit as large as one whose patch took longer than the link in
 //! full is not tried: what a patch costs for its size is the project's (a
@@ -115,12 +111,10 @@ impl Record {
     }
 
     /// Whether this link is one not to try that is not the last of them:
-    /// such a link is made as one no patch is asked of. What a link keeps
-    /// for the patch after it costs a build with few cores a sixth of the
-    /// link (DuckDB's, on eight: 300 ms for 255), in each of up to 64 links
-    /// that no patch follows. The last of them keeps it, for the link that
-    /// is tried next. The link is counted where it would have been tried
-    /// ([`rested`]): one patched in place was never one to count.
+    /// such a link is made as one no patch is asked of, since what a link
+    /// keeps for the next patch costs a sixth of the link on few cores. The
+    /// last of them keeps it, for the link that is tried next. The link is
+    /// counted where it would have been tried ([`rested`]).
     pub fn rests(&self) -> Option<u32> {
         let left =
             self.skip.checked_sub(1).filter(|&left| left != 0 && self.refused >= if eager() { 3 } else { RESTED })?;
@@ -138,11 +132,9 @@ impl Record {
 
     /// A thread-local template that changed is to be laid out again, with
     /// every object that has such data or reads it. Where that is refused
-    /// in the end, finding so took the patch most of what a link takes
-    /// (DuckDB's: 265 ms before a link of 370, for a read of a shared
-    /// library's variable in one of 23 objects), and the program's next
-    /// such edit would find the same: the next 32 are told so at once,
-    /// unless this one's patch is made.
+    /// in the end, finding so took the patch most of what a link takes,
+    /// and the program's next such edit would find the same: the next 32
+    /// are told so at once, unless this one's patch is made.
     pub fn template_tried(mut self) {
         TEMPLATE.store(true, std::sync::atomic::Ordering::Relaxed);
         self.template = 32;
@@ -163,10 +155,8 @@ impl Record {
     /// A link whose options no re-placing patch takes found no patch in
     /// place either: it was made in full, with a slot for each function to
     /// grow in and all a patch needs kept, for nothing. Such links are
-    /// spaced as refused attempts are, whatever they took: what they cost
-    /// is the link's own time (mold's, 272 ms for 254, in each of 46 links
-    /// of which none was patched). One that is among those not to try, the
-    /// last of them, is counted off.
+    /// spaced as refused attempts are, whatever they took. One that is
+    /// among those not to try, the last of them, is counted off.
     pub fn unserved(mut self) {
         match self.skip.checked_sub(1) {
             Some(left) => self.skip = left,
@@ -190,11 +180,9 @@ impl Record {
     /// for what its edit reaches is of an object whose code is one section
     /// that moves whole (a build without `-ffunction-sections`): what
     /// refers into it is laid out with it, or the thread-local data it
-    /// carries is. Finding that took an edit of DuckDB 150 to 230 ms before
-    /// a link of 250, and the object's next edit finds the same, while
-    /// eleven of fourteen other objects as large are patched in half the
-    /// link's time: so it is the object that is remembered, for its next
-    /// 32 edits.
+    /// carries is. The object's next edit finds the same, while other
+    /// objects as large usually patch fine: so it is the object that is
+    /// remembered, for its next 32 edits.
     pub fn refused_for(mut self, took: Duration, reason: &str) {
         if reason.contains(REACHES) && took >= 2 * COSTLY {
             let edited = lock(&EDITED).clone();
@@ -232,7 +220,6 @@ impl Record {
         waited
     }
 
-    /// An attempt was refused after `took`.
     pub fn refused(mut self, took: Duration) {
         if let Some(link) = link().as_mut() {
             link.1 = took;
@@ -282,7 +269,6 @@ impl Record {
         )
     }
 
-    /// A patch was made, in `took`.
     pub fn placed(mut self, took: Duration) {
         if let Some(link) = link().as_mut() {
             link.2 = true;
@@ -307,7 +293,6 @@ impl Record {
         }
     }
 
-    /// A link in full was made, in `took`.
     pub(crate) fn linked(mut self, took: Duration) {
         self.full = u32::try_from(took.as_millis()).unwrap_or(u32::MAX).max(1);
         self.write();

@@ -67,8 +67,7 @@ pub fn objects<'a>(
     // kept waiting for it, unless this one's patch is made.
     bald_elf_replace_spaced::Record::of(shelf.context.cache_read().cache_path()).template_tried();
     let tables = tables.get_or_init(|| shelf.tables());
-    // Told before one is read: laying them out is most of what this costs
-    // (DuckDB's 23, of 26 MB: 180 ms, where the link takes 370).
+    // Told before one is read: laying them out is most of what this costs.
     let most = PRODUCTION.replace_sooner_bytes(image.elf.data.len() as u64, bald_elf_replace_old::rustc(loaded));
     let sooner = |changed: &[Changed<'_>], more: &[(String, &[u8])]| {
         let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();

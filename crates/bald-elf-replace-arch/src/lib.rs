@@ -1,7 +1,3 @@
-//! What a re-placing patch does differently on each machine it supports:
-//! the relocation types it reads and writes, the stubs and branches it
-//! adds, and where the thread pointer is.
-
 use bald_elf_replace_reloc::{Context, Dynamic, Paired, Resolved, Target, ThreadUse};
 use bald_elf_replace_reloc_aarch64::code;
 use bald_elf_replace_reloc_riscv64::code as riscv;

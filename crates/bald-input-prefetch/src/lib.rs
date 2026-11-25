@@ -2,12 +2,10 @@
 //!
 //! Expansion opens and reads every input on a fixed pool of CPU workers, and
 //! an uncached object costs its worker a synchronous disk read. With tens of
-//! thousands of small inputs (Chrome: 45,000 files, 44,000 of them read
-//! whole) the pool keeps too few reads in flight to use the drive: Chrome
-//! release x86-64 spent 340 ms expanding cold against 113 ms warm. Asking the
-//! kernel to read each file ahead, from threads that only issue the advice,
-//! in command-line order with thin-archive members after their archive, cut
-//! that cold link from 0.87 to 0.75 s on devbox and changed no warm link.
+//! thousands of small inputs the pool keeps too few reads in flight to use
+//! the drive. So the kernel is asked to read each file ahead, from threads
+//! that only issue the advice, in command-line order with thin-archive
+//! members after their archive.
 //!
 //! A warm link pays for one probing thread. It reads each file's first byte
 //! with `RWF_NOWAIT`, which fails rather than waits when the page is not
@@ -57,8 +55,7 @@ mod linux {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
-    /// Threads issuing advice once a miss shows the inputs are cold. Chrome
-    /// release took 711-760 ms with 32 or 64 and 771-777 ms with 8.
+    /// Threads issuing advice once a miss shows the inputs are cold.
     const WIDTH: usize = 32;
     /// Cached first pages, with no miss, after which the link is warm.
     const WARM_PROBES: usize = 64;

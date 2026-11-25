@@ -24,7 +24,6 @@ pub enum PcField {
 }
 
 impl PcField {
-    /// Bytes the field occupies.
     pub const fn width(self) -> usize {
         match self {
             PcField::ThumbPc8 => 2,

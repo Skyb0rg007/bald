@@ -23,7 +23,6 @@ use bald_input_patch_spans::union::WindowUnion;
 use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
-/// How one drifted section is patched.
 pub enum PatchMode {
     /// Same size: copy the new bytes, restore the previously-applied
     /// output bytes over every window range (section-relative). `zero_to`
@@ -90,7 +89,6 @@ pub struct PatchSec {
 }
 
 impl PatchSec {
-    /// Refresh a section's stored hashes without writing to the output.
     fn refresh_only(
         sechash_field_off: Option<usize>,
         new_sechash: u64,
@@ -124,7 +122,6 @@ pub struct PatchFile {
     pub secs: Vec<PatchSec>,
     /// Every section whose bytes or size drifted, placed in the output or not.
     pub drifted: Vec<SectionId>,
-    /// Stored section and symbol size refreshes.
     pub symsize_commits: Vec<SymbolSizeCommit>,
     // Semantic cache-field offsets supplied by the wire-format decoder.
     pub note_size_off: usize,
@@ -174,7 +171,6 @@ pub fn is_gdb_index_source(name: &[u8]) -> bool {
 
 impl PatchFile {
     /// Option-specific facts are needed only by the corresponding ELF guard.
-    /// Ordinary edits and every null link avoid classification entirely.
     pub fn facts(&self) -> bald_elf_drift::Facts {
         let Some(members) = self.member_drifts.as_deref() else {
             return bald_elf_drift::Facts::classify(&self.data, &self.drifted);
@@ -247,7 +243,6 @@ impl PatchPlan {
     }
 }
 
-/// One decoded input-note record during the fast-relink sweep.
 pub struct CachedPatch<'a> {
     pub patch: &'a [u8],
     pub patch_file_off: usize,
@@ -264,13 +259,9 @@ pub struct PatchCandidate<'a> {
     pub size: u64,
     pub mtime_ns: u64,
     pub chash: u64,
-    /// Absolute cache-file offset of this note's size field.
     pub size_field_off: usize,
-    /// Absolute cache-file offset of this note's mtime field.
     pub mtime_field_off: usize,
-    /// Absolute cache-file offset of this note's content-hash field.
     pub chash_field_off: usize,
-    /// Absolute cache-file offset of this note's path bytes.
     pub path_field_off: usize,
 }
 
@@ -289,7 +280,6 @@ fn secs_symsize_commits(blob_file_off: usize, pb: &PatchBlobView, fp: &Fingerpri
 }
 
 /// A bounded rejection hint; accepted proofs keep their original hash order.
-/// Large raw x86-64 inputs with compact fingerprints amortize the extra decode.
 pub fn rejects_ordinary_resize(loaded: &bald_input_cache_format::Loaded<'_>, path: &str, data: &[u8]) -> bool {
     rejects_ordinary_geometry(loaded, path, data)
 }
@@ -365,7 +355,6 @@ pub fn build_patch_file(
     let mut route_changes = Vec::new();
     let mut secs = Vec::new();
     let mut drifted = Vec::new();
-    // Stored section and symbol sizes to refresh on commit.
     let mut symsize_commits = Vec::new();
     let mut symbol_sizes_changed = false;
     let mut resized: Vec<bool> = vec![false; nsec];

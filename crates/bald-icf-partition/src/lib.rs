@@ -272,16 +272,15 @@ fn prefix_sums(values: &mut [usize]) {
     values.par_chunks_mut(CHUNK).zip(bases).for_each(|(chunk, base)| chunk.iter_mut().for_each(|value| *value += base));
 }
 
-/// Hash groups are compared serially within a shard; Chrome's initial
-/// ICF round spent 20-50 ms in each of 32 shards on 40 workers.
+/// Hash groups are compared serially within a shard.
 pub const SHARDS: usize = 256;
 
 /// Hashes nodes `0..n` in parallel batches, each splitting its `(hash,
 /// node)` pairs by the hash's top byte into [`SHARDS`] shards. Batches are in
 /// node order, as are the nodes within each batch's shards.
 pub fn hash_shards(n: usize, hash: &(impl Fn(usize) -> u64 + Sync)) -> Vec<[Vec<(u64, u32)>; SHARDS]> {
-    // Hashing a candidate walks its relocation targets: Chrome's 64k-node
-    // second round hashed on four threads with fixed 16k-node batches.
+    // Hashing a candidate walks its relocation targets, so batches scale
+    // with the thread count.
     let batch = n.div_ceil(rayon::current_num_threads() * 4).max(1024);
     (0..n)
         .into_par_iter()

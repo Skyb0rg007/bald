@@ -155,7 +155,6 @@ pub fn field(rtype: u32) -> Option<Field> {
 }
 
 impl Field {
-    /// Bytes the field occupies.
     pub const fn width(self) -> usize {
         match self {
             Field::None => 0,

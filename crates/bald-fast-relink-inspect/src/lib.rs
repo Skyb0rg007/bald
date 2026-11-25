@@ -80,8 +80,8 @@ fn read_candidate(
 
 /// When a rebuilt object is what the cache has it as, the time it was read
 /// at: found by hashing it piece by piece through storage its thread keeps.
-/// A header's edit rebuilds hundreds of objects to what they were (417 of
-/// 1.4 GB), and mapping each had every thread wait for the address space.
+/// A header's edit rebuilds hundreds of objects to what they were, and
+/// mapping each had every thread wait for the address space.
 fn unchanged(check: &FileCheck<'_>, observed: Option<MetadataIdentity>) -> Option<NoteTime> {
     thread_local!(static PIECE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) });
     let path = std::path::Path::new(check.disk_path.as_ref());
@@ -129,10 +129,7 @@ fn loose(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> bool {
 ///
 /// `rustc` names a codegen unit's object after the session that built it,
 /// so every member of a library it rebuilds has another name than the link
-/// recorded: such a member is told by its name in every build. (None was
-/// told, and an edit of ruff that rebuilt 13 MiB of a library, or 193 of
-/// its objects, had the library hashed to learn it: 15 to 40 ms before
-/// each such link of 115.)
+/// recorded: such a member is told by its name in every build.
 fn resized(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> (u64, usize) {
     let mapped = bald_input_patch_bytes::InputBytes::map(&candidate.check.disk_path, candidate.observed, u64::MAX);
     let Some((bytes, _)) = mapped else {
@@ -192,7 +189,7 @@ pub fn inspect<P: Send>(
         let mut bytes = inspection_bytes_of(candidates.iter().filter(rebuilt));
         // An archive's members of another size than they were changed too,
         // which its headers say: a build that archives its objects is told
-        // so before the archive is read (120 ms of DuckDB's every link).
+        // so before the archive is read.
         let archived = |c: &&Candidate<'_, '_>| c.kind == CandidateKind::SizeChanged && !loose(loaded, c);
         let mut members = 0;
         for candidate in candidates.iter().filter(archived) {
@@ -210,7 +207,7 @@ pub fn inspect<P: Send>(
         // A loose object of the size it was changed too, unless it hashes
         // as it did. Where they may be too many, or too much, they are
         // hashed before any archive is: a Rust build rewrites gigabytes of
-        // libraries, which were read whole (30 to 100 ms) to be told what
+        // libraries, which were read whole to be told what
         // megabytes of objects say.
         let told = |c: &&Candidate<'_, '_>| {
             let check = c.check;
@@ -324,7 +321,7 @@ fn inspect_serial<P: Send>(
     // Candidates are taken in order, each after the last. Those that are
     // what they were are found some at a time first: a header's edit
     // rebuilds hundreds of objects so, and hashing them one by one was
-    // most of such a relink (200 ms of 250 for 417 objects).
+    // most of such a relink.
     for some in candidates.chunks(32) {
         let same: Vec<Option<Inspected<P>>> = some.par_iter().map(|c| repaired(loaded, c, false)).collect();
         for (candidate, same) in some.iter().zip(same) {

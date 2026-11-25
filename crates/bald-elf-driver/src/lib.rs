@@ -148,8 +148,7 @@ fn link_inner<'arg: 'link, 'link>(
     // The fast-relink check: a null link when nothing changed (stat sweep +
     // content re-verification of timestamp churn), or a shape-preserving
     // patch when changed objects drifted only in relocation-free bytes.
-    // Both cost milliseconds where the full link costs tens to hundreds;
-    // a patch that fails midway falls through to the full link, which
+    // A patch that fails midway falls through to the full link, which
     // rewrites the output from scratch.
     if let Some(result) = complete_fast_relink(
         input_context,
@@ -294,9 +293,6 @@ fn link_full<'arg: 'link, 'link>(
 ) -> Result<()> {
     let args = &configuration.view();
     let FullLinkExecution { runtime, input_estimate, layout_tuning, compact_wide_arena } = execution;
-    // Phase 1: mmap and expand inputs; run LTO if any input is IR and a
-    // plugin is available (splicing the plugin's machine-code objects back
-    // into the input list); then parse everything in parallel.
     timer.phase("startup");
     if args.elf.linking.incremental
         && let Some(cache) = input_context.cache_read().cache_path()
@@ -429,11 +425,8 @@ struct TwoStageExecution<'a> {
 ///
 /// The bootstrap pool is dropped before post-expand work begins when the
 /// route changes width. A route whose bootstrap and post widths match retains
-/// that pool instead of rebuilding an identical executor. Automatic links use
-/// a retained precreated post pool. Every lifecycle prices its construction
-/// in total time. The active post pool is leaked after the write, matching
-/// Bald's one-shot global-pool lifecycle and keeping teardown off the critical
-/// path.
+/// that pool instead of rebuilding an identical executor. The active post
+/// pool is leaked after the write, keeping teardown off the critical path.
 fn link_full_two_stage<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,
@@ -551,9 +544,6 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let script = args.elf.script.script_sections.as_deref();
     bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     // Measure the fixed-width expansion itself before dropping its executor.
-    // The following `expand` boundary preserves the routing objective: it is
-    // still after bootstrap teardown, while this sample can diagnose whether
-    // idle precreated post workers interfere with the actual input work.
     timer.phase("expand-work");
     let retain_bootstrap = plan.bootstrap_workers == plan.post_workers && precreated_post_pool.is_none();
     let mut retained_bootstrap_pool = if retain_bootstrap {

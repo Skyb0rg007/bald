@@ -10,7 +10,6 @@ pub const ELFCLASS32: u8 = 1;
 pub const ELFCLASS64: u8 = 2;
 pub const ELFDATA2LSB: u8 = 1;
 pub const ELFDATA2MSB: u8 = 2;
-/// Index of EI_DATA (the byte order) in e_ident.
 pub const EI_DATA: usize = 5;
 pub const EV_CURRENT: u8 = 1;
 pub const ET_REL: u16 = 1;
@@ -36,8 +35,7 @@ pub enum Arch {
     X86_64,
     Aarch64,
     Riscv64,
-    /// 32-bit x86 (EM_386): ELFCLASS32 with REL relocations, which is why so
-    /// many of the answers below are asked of the architecture at all.
+    /// 32-bit x86 (EM_386): ELFCLASS32 with REL relocations.
     X86,
     /// RV32 (EM_RISCV in an ELFCLASS32 file): riscv64's instruction set and
     /// relocations at half the word, and — unlike i386 — RELA.
@@ -47,8 +45,7 @@ pub enum Arch {
     Sh4,
     /// 32-bit ARM, little-endian EABI5 (ELFCLASS32, REL): ARM and Thumb code.
     Arm,
-    /// IBM z/Architecture (EM_S390 in an ELFCLASS64 file): RELA, and the
-    /// first big-endian target — everything bald writes is byte-swapped.
+    /// IBM z/Architecture (EM_S390 in an ELFCLASS64 file): RELA, big-endian.
     S390x,
     /// LoongArch LA64 (EM_LOONGARCH, ELFCLASS64, LP64D).
     LoongArch64,
@@ -201,7 +198,6 @@ impl Arch {
             Arch::Ppc32 => EM_PPC,
         }
     }
-    /// Either LoongArch width.
     pub const fn is_loongarch(self) -> bool {
         matches!(self, Arch::LoongArch64 | Arch::LoongArch32)
     }
@@ -215,15 +211,12 @@ impl Arch {
     pub const fn gnu_plt_symbol(self) -> bool {
         self.is_loongarch() || self.is_riscv() || matches!(self, Arch::Sparc64)
     }
-    /// aarch64 in either byte order.
     pub const fn is_aarch64(self) -> bool {
         matches!(self, Arch::Aarch64 | Arch::Aarch64Be)
     }
-    /// 32-bit ARM in either byte order.
     pub const fn is_arm(self) -> bool {
         matches!(self, Arch::Arm | Arch::ArmBe)
     }
-    /// SH-4 in either byte order.
     pub const fn is_sh4(self) -> bool {
         matches!(self, Arch::Sh4 | Arch::Sh4Be)
     }
@@ -325,7 +318,6 @@ impl Arch {
     }
 }
 
-// Section types
 pub const SHT_NULL: u32 = 0;
 pub const SHT_PROGBITS: u32 = 1;
 pub const SHT_SYMTAB: u32 = 2;
@@ -359,7 +351,6 @@ pub const SHT_X86_64_UNWIND: u32 = 0x7000_0001;
 /// AArch64 build attributes (`.ARM.attributes`, in the AArch64 format).
 pub const SHT_AARCH64_ATTRIBUTES: u32 = 0x7000_0003;
 
-// Section flags
 pub const SHF_WRITE: u64 = 1 << 0;
 pub const SHF_ALLOC: u64 = 1 << 1;
 pub const SHF_EXECINSTR: u64 = 1 << 2;
@@ -381,22 +372,18 @@ pub const SHF_COMPRESSED: u64 = 1 << 11;
 pub const ELFCOMPRESS_ZLIB: u32 = 1;
 pub const ELFCOMPRESS_ZSTD: u32 = 2;
 
-// Section group flags
 pub const GRP_COMDAT: u32 = 1;
 
-// Special section indexes
 pub const SHN_UNDEF: u16 = 0;
 pub const SHN_LORESERVE: u16 = 0xff00;
 pub const SHN_ABS: u16 = 0xfff1;
 pub const SHN_COMMON: u16 = 0xfff2;
 pub const SHN_XINDEX: u16 = 0xffff;
 
-// Symbol binding
 pub const STB_LOCAL: u8 = 0;
 pub const STB_GLOBAL: u8 = 1;
 pub const STB_WEAK: u8 = 2;
 
-// Symbol types
 pub const STT_NOTYPE: u8 = 0;
 pub const STT_OBJECT: u8 = 1;
 pub const STT_FUNC: u8 = 2;
@@ -419,7 +406,6 @@ pub const EI_WIDENED_ELF32: usize = 15;
 pub const EI_TRANSCODED_MSB: usize = 14;
 pub const ELFOSABI_GNU: u8 = 3;
 
-// Dynamic section types
 pub const SHT_HASH: u32 = 5;
 pub const SHT_DYNAMIC: u32 = 6;
 pub const SHT_DYNSYM: u32 = 11;
@@ -437,7 +423,6 @@ pub const VER_FLG_BASE: u16 = 1;
 pub const DT_VERDEF: i64 = 0x6fff_fffc;
 pub const DT_VERDEFNUM: i64 = 0x6fff_fffd;
 
-// Dynamic tags
 pub const DT_NULL: i64 = 0;
 pub const DT_NEEDED: i64 = 1;
 pub const DT_PLTRELSZ: i64 = 2;
@@ -529,8 +514,7 @@ pub const DF_STATIC_TLS: u64 = 0x10;
 pub const DF_1_NOW: u64 = 0x0000_0001;
 pub const DF_1_PIE: u64 = 0x0800_0000;
 /// The DT_FLAGS_1 bits a link line can ask for by name (`-z nodelete` and
-/// friends). Each is a promise to the loader about this object's lifetime or
-/// binding, so the linker's only job is to carry the request through.
+/// friends).
 pub const DF_1_GLOBAL: u64 = 0x0000_0002;
 pub const DF_1_GROUP: u64 = 0x0000_0004;
 pub const DF_1_NODELETE: u64 = 0x0000_0008;
@@ -546,7 +530,6 @@ pub const DF_ORIGIN: u64 = 0x0000_0001;
 /// DT_FLAGS twin of DT_TEXTREL.
 pub const DF_TEXTREL: u64 = 0x0000_0004;
 
-// Program header types
 pub const PT_NULL: u32 = 0;
 pub const PT_LOAD: u32 = 1;
 pub const PT_DYNAMIC: u32 = 2;
@@ -602,12 +585,10 @@ pub const GNU_PROPERTY_X86_OR_HI: u32 = 0xc000_ffff;
 pub const GNU_PROPERTY_X86_OR_AND_LO: u32 = 0xc001_0000;
 pub const GNU_PROPERTY_X86_OR_AND_HI: u32 = 0xc001_7fff;
 
-// Program header flags
 pub const PF_X: u32 = 1 << 0;
 pub const PF_W: u32 = 1 << 1;
 pub const PF_R: u32 = 1 << 2;
 
-// x86-64 relocation types
 pub const R_X86_64_NONE: u32 = 0;
 pub const R_X86_64_64: u32 = 1;
 pub const R_X86_64_PC32: u32 = 2;
@@ -730,7 +711,6 @@ pub const R_X86_64_CODE_6_GOTPCRELX: u32 = 49;
 pub const R_X86_64_CODE_6_GOTTPOFF: u32 = 50;
 pub const R_X86_64_CODE_6_GOTPC32_TLSDESC: u32 = 51;
 
-// aarch64 relocation types.
 pub const R_AARCH64_NONE: u32 = 0;
 pub const R_AARCH64_ABS64: u32 = 257;
 pub const R_AARCH64_ABS32: u32 = 258;
@@ -781,8 +761,7 @@ pub const R_AARCH64_ADR_GOT_PAGE: u32 = 311;
 pub const R_AARCH64_LD64_GOT_LO12_NC: u32 = 312;
 /// GOT slot offset from the GOT's *page*, 15 bits, scaled by 8: the second
 /// half of an `adrp`/`ldr` pair that addresses the GOT itself rather than the
-/// symbol. GCC emits it for ordinary GOT access, so refusing it rejects
-/// perfectly normal aarch64 objects.
+/// symbol.
 pub const R_AARCH64_LD64_GOTPAGE_LO15: u32 = 313;
 // TLS general-dynamic, traditional dialect: the address of a GOT tls_index
 // pair passed to __tls_get_addr, by adrp/add (small), adr (tiny) or

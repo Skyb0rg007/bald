@@ -153,14 +153,12 @@ pub struct SecFp {
     pub executable: bool,
     /// File range of the section's bytes (zero-length for NOBITS/empty).
     pub body: FileSpan,
-    /// The section's relocation records, if it has any.
     pub rela: Option<RelaRecords>,
     /// SHF_ALLOC: whether relocations may relax the bytes around them.
     pub alloc: bool,
     /// Whether a relocation table targets the section. Only these can have
     /// a non-zero `winhash`, and the section headers fix the set.
     pub relocated: bool,
-    /// How a patch detects that the section changed.
     pub check: SectionCheck,
 }
 
@@ -169,7 +167,6 @@ pub struct SecFp {
 /// is `Hashed`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SectionCheck {
-    /// By its own stored hash.
     Hashed,
     /// Placed and eligible, so its bytes in the output are its input's
     /// outside relocation windows: compared with the output.
@@ -198,7 +195,6 @@ impl RelaRecords {
         }
     }
 
-    /// RELA-format bytes of decoded CREL records.
     fn from_crel(relas: &[Rela]) -> Self {
         let mut bytes = Vec::with_capacity(relas.len() * 24);
         for rela in relas {
@@ -316,7 +312,6 @@ pub struct Fingerprint {
     /// Sizes exceeding u32 remain hashed because the compact table cannot
     /// distinguish their full values.
     pub masked_symtab_hash: u64,
-    /// Section index of the symtab, when the input has one.
     pub symtab_idx: Option<SectionId>,
     /// Every symbol's st_size, saturated to u32.
     pub sym_sizes: Vec<u32>,
@@ -333,9 +328,7 @@ pub struct Fingerprint {
     pub rela_target: Vec<Option<SectionId>>,
     /// `aggregate_hash` over the `SectionCheck::Aggregate` sections.
     pub aggregate_hash: u64,
-    /// [`tls_shape`] of its thread-local sections.
     pub tls_shape: u64,
-    /// [`notes`] of its loaded note sections.
     pub notes: u64,
 }
 
@@ -424,7 +417,6 @@ pub fn fingerprint_for_patch_reusing(
 
 /// Cross-object size dependencies survive even when an object's patch
 /// fingerprint is unavailable (for example, compressed relocation targets).
-/// Only the rare failed-fingerprint path needs this independent table walk.
 pub fn size_dependencies(data: &[u8]) -> Option<bool> {
     let view = Elf64View::parse(data).ok()?;
     if view.machine() != bald_elf_types::EM_X86_64 {

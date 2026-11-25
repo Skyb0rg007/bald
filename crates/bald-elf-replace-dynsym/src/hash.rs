@@ -2,7 +2,6 @@
 
 use bald_elf_replace_elf::{u32_at, u64_at};
 
-/// The GNU hash of a symbol name.
 pub fn of(name: &[u8]) -> u32 {
     name.iter().fold(5381, |hash: u32, &byte| hash.wrapping_mul(33).wrapping_add(u32::from(byte)))
 }

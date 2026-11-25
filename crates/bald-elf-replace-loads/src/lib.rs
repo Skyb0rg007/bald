@@ -16,9 +16,7 @@ use rustc_hash::FxHashSet;
 /// through the GOT from a section the image has. False where none does,
 /// and an error where that is not told: an object a patch laid out in
 /// part loads it from a section the patch kept no word of.
-/// What [`stands`] reads once for a patch, however many names it asks of:
-/// a RISC-V edit of ripgrep asked of 158, each of which read every shared
-/// library and the objects that name it again (69 ms).
+/// What [`stands`] reads once for a patch, however many names it asks of.
 #[derive(Default)]
 pub struct Memo {
     /// What the shared libraries say of every name the image exports.

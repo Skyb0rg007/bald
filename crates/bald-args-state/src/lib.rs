@@ -104,7 +104,6 @@ pub struct InputState<'arg> {
     pub lazy_objects: bool,
     /// How deeply `--start-group` ... `--end-group` brackets are open.
     pub group_depth: u32,
-    /// How many groups have started.
     pub groups: u32,
     /// LLD bracket policy and its first misuse; GNU ignores it.
     pub lld_in_lib: bool,

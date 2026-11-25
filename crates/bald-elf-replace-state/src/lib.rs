@@ -180,14 +180,12 @@ pub struct State {
 pub struct Fetching(std::sync::Mutex<Option<Wait>>);
 type Wait = Box<dyn FnOnce() -> Result<Option<State>, String> + Send>;
 impl Fetching {
-    /// What was read, once.
     pub fn take(&self) -> Result<Option<State>, String> {
         let read = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         read.ok_or("the re-placement state was taken already")?()
     }
 }
 impl State {
-    /// The end of the file data the segments and regions take.
     pub fn end(&self) -> u64 {
         let segments = [self.code, self.rodata, self.data].map(|a| a.offset + a.capacity);
         (self.regions.iter()).map(|r| r.offset + r.capacity).chain(segments).max().unwrap_or(0)

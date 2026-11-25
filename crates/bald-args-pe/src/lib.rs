@@ -1,10 +1,6 @@
 use std::path::PathBuf;
 
 /// Options consumed only by the PE/COFF backend.
-///
-/// Keeping these out of the format-neutral argument object gives the PE
-/// driver a stable, narrow input and prevents unrelated ELF and Mach-O option
-/// work from leaking into its API.
 pub struct PeArgs {
     pub force_exe_suffix: bool,
     pub auto_import: bool,

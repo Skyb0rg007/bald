@@ -418,7 +418,7 @@ pub fn prepare_link_expanded<'link>(
     if args.elf.linking.ld_lld && needs_lazy {
         use rayon::prelude::*;
         // Every member's lazy definitions, in input order, gathered and joined
-        // in parallel: joining Chrome's 1.5 million serially took 10 ms.
+        // in parallel.
         let unit = |unit| lazy_unit_symbols(unit).into_iter().flatten().filter_map(lazy_definition).filter(wanted);
         let runs: Vec<Vec<&[u8]>> = raw.par_chunks(256).map(|units| units.iter().flat_map(unit).collect()).collect();
         bald_parallel_write::append_runs(None, &mut lazy_definitions, runs.iter().map(Vec::as_slice));

@@ -107,7 +107,7 @@ fn collect(
 /// Each edge's final destination, dropping edges in or into cycles. Real
 /// jump chains are a few links long, so every edge walks its own chain in
 /// parallel; should any exceed the bound (or loop), the whole graph is
-/// collapsed serially instead. Chrome has about a million edges.
+/// collapsed serially instead.
 fn resolve_chains(edges: VeneerRoutes) -> VeneerRoutes {
     const STEPS: usize = 64;
     let overflow = std::sync::atomic::AtomicBool::new(false);

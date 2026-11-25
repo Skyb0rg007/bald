@@ -217,7 +217,6 @@ fn symbol_key(elf: &Elf<'_>, table: &Symbols, i: usize) -> String {
     )
 }
 
-/// Extract the canonical model of `data`.
 pub(crate) fn model(data: &[u8]) -> Result<Model> {
     let elf = Elf::parse(data)?;
     let mut m = Model::default();
@@ -481,7 +480,6 @@ fn contents(
     Ok(())
 }
 
-/// Read and model the file at `path`.
 pub fn model_file(path: &std::path::Path) -> Result<Model> {
     let file = std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     // SAFETY: a read-only private mapping of a file this tool does not write.

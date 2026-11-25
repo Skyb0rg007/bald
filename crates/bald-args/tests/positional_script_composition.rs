@@ -120,9 +120,8 @@ fn explicit_and_positional_insert_groups_keep_independent_source_ranges() {
         let result = bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, scripts);
         result.unwrap();
         let layout = args.elf.script.script_sections.as_ref().unwrap();
-        // GNU accepts this syntax too. The reference JSON in
-        // docs/audit34/fixes66-2026-11-09 records its separate output projection;
-        // this parser test retains every source command with a distinct identity.
+        // GNU accepts this syntax too. This parser test retains every source
+        // command with a distinct identity.
         let data: Vec<_> = layout
             .commands()
             .iter()

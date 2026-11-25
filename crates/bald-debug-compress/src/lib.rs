@@ -10,9 +10,6 @@
 //!   shards' checksums.
 //! - zstd: each shard is an independent frame; a zstd stream may be any
 //!   sequence of frames.
-//!
-//! Compressing serially cost a Rust debug link (w10) 1.2 s with zlib and
-//! 0.4 s with zstd, against about 0.1 s for the rest of the link.
 
 pub mod reuse;
 mod store;

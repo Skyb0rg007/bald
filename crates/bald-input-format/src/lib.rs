@@ -241,9 +241,7 @@ fn detect_inner<'input>(
     let mut first_bitcode: Option<&Path> = None;
     let mut saw_module_definition = false;
     // The first object normally decides, so the first inputs are read in
-    // turn. TensorFlow's link names 2,415 archives first, and opening them
-    // one by one took 33 ms: the rest are read in parallel, then judged in
-    // order as before.
+    // turn; the rest are read in parallel, then judged in order.
     const SERIAL: usize = 16;
     let mut later: Vec<Option<std::io::Result<Header>>> = Vec::new();
     for (index, input) in inputs.iter().enumerate() {

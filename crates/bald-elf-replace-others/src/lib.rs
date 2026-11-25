@@ -19,7 +19,6 @@ pub fn mapped<'link>(context: &InputContext<'link>, path: &str) -> Mapped<'link>
     (path.to_owned(), bald_input_load::shared::read_raw(context, std::path::Path::new(path)).ok())
 }
 
-/// Whether the file at `path` is a thin archive.
 pub fn thin(path: &std::path::Path) -> bool {
     use std::io::Read as _;
     let mut magic = [0; 8];
@@ -144,7 +143,6 @@ impl<'link> Others<'_, '_, 'link> {
         let renamed = self.changes.cache.rename.iter().flat_map(|rename| &rename.renamed);
         renamed.into_iter().find(|(from, _)| from == cached).map_or(cached, |(_, now)| now.as_str())
     }
-    /// The input at `path`, mapped.
     pub fn mapped(&self, path: &str) -> Mapped<'link> {
         mapped(self.context, path)
     }

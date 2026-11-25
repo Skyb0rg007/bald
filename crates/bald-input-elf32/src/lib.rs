@@ -1,15 +1,9 @@
 //! Read an ELFCLASS32 object by widening it into an ELFCLASS64 one.
 //!
-//! bald's parser, resolver, garbage collector and layout all speak 64-bit
-//! ELF: a section header is 64 bytes, a symbol 24, a relocation 24, and the
-//! hot paths cast the mapped file directly into those shapes. Teaching every
-//! one of them a second width would put a branch in each, for a target most
-//! links never see.
-//!
-//! So the width is dealt with once, here: a 32-bit input is transcoded into
-//! the 64-bit object it would have been, in the arena, before the parser
-//! sees it. Section contents are copied verbatim — they are the same bytes at
-//! either width — and only the tables change shape.
+//! bald's parser, resolver, garbage collector and layout cast the mapped file
+//! directly into 64-bit ELF shapes, so a 32-bit input is transcoded once, here,
+//! into the 64-bit object it would have been. Section contents are copied
+//! verbatim; only the tables change shape.
 //!
 //! The one real conversion is REL to RELA. i386 stores a relocation's addend
 //! in the bytes it will overwrite rather than in the relocation, so widening

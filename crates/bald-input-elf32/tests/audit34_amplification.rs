@@ -37,17 +37,13 @@ fn aliased_elf32() -> Vec<u8> {
     d
 }
 
-/// Severity: unbounded-allocation (hostile input).
-///
-/// Reference: GNU ld and LLD read ELFCLASS32 tables in place, so section
+/// GNU ld and LLD read ELFCLASS32 tables in place, so section
 /// headers that alias one byte range cost nothing beyond the mapped file.
 /// bald's widening (`bald_input_elf32::widen_in`, crates/bald-input-elf32/
 /// src/lib.rs) lays the 64-bit image out with a fresh copy of every
 /// section's bytes, so `n` headers naming the same `m`-byte range demand an
 /// `n * m`-byte arena allocation: a 1 MiB object with 25,000 such headers
 /// asks for ~25 GiB. Here a 66 KiB object widens to a 16 MiB image.
-///
-/// Repro: 256 SHT_PROGBITS headers all pointing at one 64 KiB blob.
 #[test]
 fn aliased_sections_do_not_multiply_the_widened_image() {
     let data = aliased_elf32();

@@ -1,5 +1,3 @@
-//! Round-34 audit (DSOIN): shared-library inputs with unusual `.dynsym` shapes.
-
 use bald_dynamic::SharedObject;
 use bald_elf_abi::{Ehdr, Shdr, Sym};
 use bald_elf_types::{DT_SONAME, SHT_DYNAMIC, SHT_DYNSYM, SHT_STRTAB};
@@ -45,22 +43,6 @@ fn library(first_global: u32) -> Vec<u8> {
     bytes
 }
 
-/// Severity: wrong-output (binding to a symbol the references do not see).
-///
-/// GNU ld 2.42/2.44 (`elf_link_add_object_symbols`: `extsymoff = sh_info`
-/// for a dynamic object) and LLD 23 (`SharedFile::parse` walks
-/// `getGlobalELFSyms`, from `firstGlobal = sh_info`) read a shared library's
-/// symbols from `.dynsym`'s `sh_info` onwards: a `STB_GLOBAL` entry in the
-/// local part is ignored, so `call fa` against such a library reports
-/// "undefined reference to `fa'" in both.
-///
-/// Repro: a library whose `.dynsym` has `sh_info = 2` with `fa` at index 1;
-/// `ld c.o lib.so` / `ld.lld c.o lib.so` fail, bald (both personalities)
-/// binds `fa` and emits a `JUMP_SLOT` for it.
-///
-/// Offending code: `crates/bald-dynamic/src/lib.rs`
-/// `SharedObject::parse_with_policy` (the `.dynsym` loop starts at index 1,
-/// not `sh_info`).
 #[test]
 fn globals_before_dynsym_sh_info_are_not_definitions() {
     let bytes = library(2);
@@ -75,18 +57,6 @@ fn globals_before_dynsym_sh_info_are_not_definitions() {
     }
 }
 
-/// Severity: accepts-invalid (low).
-///
-/// LLD 23 (`ELFFileBase::init`) refuses a symbol table whose `sh_info` is 0
-/// or beyond its symbol count: "invalid sh_info in symbol table" (the null
-/// entry is always local). bald's ld.lld personality rejects `sh_info` past
-/// the end but accepts 0.
-///
-/// Repro: a library whose `.dynsym` has `sh_info = 0`; `ld.lld c.o lib.so`
-/// fails, bald as `ld.lld` links.
-///
-/// Offending code: `crates/bald-dynamic/src/lib.rs`
-/// `SharedObject::parse_with_policy` (`sh_info > count` is the only check).
 #[test]
 fn lld_refuses_dynsym_sh_info_zero() {
     let bytes = library(0);
@@ -121,19 +91,6 @@ fn library_with_soname(soname: u64) -> Vec<u8> {
     bytes
 }
 
-/// Severity: wrong-output (an empty `DT_NEEDED` the loader cannot open).
-///
-/// GNU ld 2.42/2.44 treat a shared library's empty `DT_SONAME` as no
-/// soname: the output's `DT_NEEDED` is the name the library was given by
-/// (`./libse.so`, or `libse.so` for `-lse`). bald's GNU personality records
-/// an empty `DT_NEEDED`. (LLD 23 records the empty string, which bald's
-/// ld.lld personality matches.)
-///
-/// Repro: patch a library's `DT_SONAME` to `.dynstr` offset 0;
-/// `ld c.o ./libse.so` → `DT_NEEDED [./libse.so]` in GNU ld, `[]` in bald.
-///
-/// Offending code: `crates/bald-dynamic/src/lib.rs`
-/// `SharedObject::parse_with_policy` (`DT_SONAME` arm keeps an empty value).
 #[test]
 fn gnu_empty_soname_falls_back_to_the_file_name() {
     let bytes = library_with_soname(0);

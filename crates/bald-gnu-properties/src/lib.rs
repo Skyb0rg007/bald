@@ -63,8 +63,8 @@ pub fn merge(
         if riscv && lld { (0xc000_0000, riscv_reports(cet)) } else { feature_reports(cet, x86, aarch64, lld) };
     let report = !reports.is_empty();
     let mut feature_bits = if report { vec![0u32; files.len()] } else { Vec::new() };
-    // Every object's note is cold: read and parse them in parallel (Chrome
-    // arm64: 10 ms on one thread), then merge in input order.
+    // Every object's note is cold: read and parse them in parallel, then
+    // merge in input order.
     // Payloads of other sizes in the properties merged as 4-byte words make a
     // note corrupt; the processor-specific ones are only the target's.
     let four_byte = |kind: u32| {
@@ -344,11 +344,8 @@ pub fn merge(
 /// contributor population the merge follows.
 #[derive(Clone, Copy)]
 pub struct Target {
-    /// x86-64 or i386 output.
     pub(crate) x86: bool,
-    /// AArch64 output.
     pub(crate) aarch64: bool,
-    /// ld.lld rather than GNU ld.
     pub(crate) lld: bool,
 }
 

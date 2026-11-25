@@ -1,6 +1,3 @@
-//! The image a re-placing patch changes, read from the output itself: its
-//! globals by name, its imports and their GOT slots, its dynamic entries and
-//! its loaded extent.
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, made, string, u64_at};
 use bald_elf_types::{
@@ -18,7 +15,6 @@ fn eligible(symbol: &Symbol) -> bool {
     !(symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT) && symbol.shndx != u32::from(SHN_UNDEF)
 }
 
-/// A symbol table's entries with their names.
 type Named<'a> = Vec<(&'a [u8], Symbol)>;
 
 /// Where the link's records put the global definitions of some names that
@@ -39,9 +35,8 @@ pub struct Image<'a> {
     pub tls: Option<Tls>,
     /// Decoded once per immutable output image, only when a query needs it.
     symbols: OnceLock<Option<Vec<Symbol>>>,
-    /// The symbols `globals` answers from, named once. A patch asks half a
-    /// dozen times, and finding the end of every name of a debug image's
-    /// 780,000 symbols took 30 ms each time.
+    /// The symbols `globals` answers from, named once: a patch asks half a
+    /// dozen times.
     named: OnceLock<Option<Named<'a>>>,
     relocations: OnceLock<Vec<Rela>>,
     indirect: OnceLock<Vec<u64>>,
@@ -188,7 +183,6 @@ impl<'a> Image<'a> {
             looked: std::sync::Mutex::default(),
         })
     }
-    /// `.symtab`'s entries, decoded once.
     pub fn symbols(&self) -> Option<&[Symbol]> {
         made(&self.symbols, || self.elf.symbols(self.symtab?)).as_deref()
     }
@@ -376,7 +370,6 @@ impl<'a> Image<'a> {
         (found.into_iter()).filter_map(|(name, at)| Some((name, at?))).collect()
     }
 
-    /// The names `.dynsym` imports.
     pub fn import_names(&self) -> FxHashSet<&'a [u8]> {
         let Some(table) = self.dynsym else {
             return FxHashSet::default();
@@ -398,7 +391,7 @@ impl<'a> Image<'a> {
         };
         let symbols = self.elf.symbols(table).unwrap_or_default();
         // Each once, by its place in the table: the bindings are tens of
-        // thousands, and telling names apart by their bytes took 10 ms.
+        // thousands.
         let mut seen = vec![false; symbols.len()];
         let mut first = |sym: u32| seen.get_mut(sym as usize).is_some_and(|seen| !std::mem::replace(seen, true));
         let defined = |sym: u32| symbols.get(sym as usize).filter(|s| sym != 0 && s.shndx != u32::from(SHN_UNDEF));
@@ -417,7 +410,6 @@ impl<'a> Image<'a> {
         bald_elf_replace_elf::hashed(self.elf.bytes(self.elf.find(b".gnu.hash")?)?, symbols, names, name)
     }
 
-    /// The imports among `names`, with their GOT slots.
     pub fn imports(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, Import> {
         self.bound(names, false)
     }
@@ -683,7 +675,6 @@ impl<'a> Image<'a> {
         Some(self.dynamic.as_ref()?.get(DT_RELACOUNT as u64)?.1)
     }
 
-    /// The end of the highest loaded address.
     pub fn loaded_end(&self) -> u64 {
         self.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.vaddr + s.memsz).max().unwrap_or(0)
     }
@@ -697,13 +688,11 @@ impl<'a> Image<'a> {
         (0..self.elf.segments.len()).find(|&i| self.elf.segments[i].kind == PT_GNU_EH_FRAME)
     }
 
-    /// The size of the jump a moved function leaves at its old address.
     pub fn thunk_size(&self) -> u64 {
         self.machine.map_or(u64::MAX, |machine| machine.thunk_size(self.ibt))
     }
 }
 
-/// A hash of an object's loaded note sections.
 pub fn notes(object: &Elf<'_>) -> u64 {
     bald_elf_replace_notes::notes(object)
 }

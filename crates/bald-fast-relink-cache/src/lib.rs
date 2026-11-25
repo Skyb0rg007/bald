@@ -336,10 +336,6 @@ fn output_is_current(loaded: &Loaded<'_>, output: &std::path::Path) -> bool {
 }
 
 /// Whether the previous invocation completed a null or patch relink.
-///
-/// The advisory hint lets the automatic router optimize repeated warm relinks
-/// while the first warm check after every full link retains the established
-/// full-link pool construction order.
 pub fn recent_fast_relink(cache: CacheRead<'_>) -> bool {
     cache.loaded().is_some_and(|loaded| loaded.recent_relink)
 }

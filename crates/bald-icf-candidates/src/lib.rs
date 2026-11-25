@@ -99,12 +99,10 @@ impl AddressSignificance {
     }
 }
 enum Addrsig {
-    /// The symbol indexes the table lists.
     Symbols(Vec<usize>),
     /// A table whose sh_link (here with its section index) is not the symbol
     /// table: `ld -r` and objcopy keep the section but not its indexes.
     Stale(usize, u32),
-    /// No table, or one that does not decode.
     Missing,
 }
 /// A file's SHT_LLVM_ADDRSIG table. Without a usable one nothing in the file
@@ -363,8 +361,7 @@ pub struct RelocationContext<'a> {
 /// identical words, so a reader that sees the ready bit reads a valid value.
 pub struct GlobalTargets {
     /// Fresh anonymous pages for large tables: the allocator may hand back
-    /// reused memory and zero all of it on one thread first (Chrome release:
-    /// ~9 ms of serial memset and page faults ahead of ICF), while only the
+    /// reused memory and zero all of it on one thread first, while only the
     /// entries candidates reference are ever touched.
     mapped: Option<memmap2::MmapMut>,
     words: Vec<AtomicU64>,

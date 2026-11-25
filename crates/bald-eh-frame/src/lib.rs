@@ -43,9 +43,7 @@ fn cie_fragment(_key: &CieKey<'_>, rec: &Rec) -> Result<FragKind> {
 /// index, output offset) is left to the fold in `collect`.
 ///
 /// Kept to 16 bytes and free of owned allocations: there is one of these per
-/// input record (tens of thousands on a large link) and the fold walks them
-/// all. CIE dedup keys, which do own a Vec, live in a separate per-section
-/// list — there are only one or two CIEs per section.
+/// input record. CIE dedup keys live in a separate per-section list.
 struct Rec {
     in_off: u32,
     len: u32,
@@ -224,7 +222,7 @@ pub fn collect_with_policy<'link>(
         // one `.eh_frame_hdr` row per address. Reserve a row for every FDE:
         // the writer drops the repeats and records the real count, so a
         // settled layout fits whatever the addresses alias, without a walk
-        // of every FDE to count them first (decided 2026-11-11).
+        // of every FDE to count them first.
         eh.count_estimated = true;
         eh.table = bald_eh_frame_policy::Table::Unique;
     }
@@ -499,7 +497,7 @@ fn parse_section<'link, const HEADER: bool>(
 }
 type ParsedRecords<'link> = (Vec<Rec>, Vec<CieKey<'link>>, Option<Box<bald_eh_frame_plan::Tracker>>);
 type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, Found, Option<Box<bald_eh_frame_plan::Tracker>>);
-// No-header inputs retain only one empty optional pointer beyond the old result.
+
 const _: () = assert!(std::mem::size_of::<ParsedRecords<'static>>() <= 56);
 const _: () = assert!(std::mem::size_of::<Parsed<'static>>() <= 64);
 /// `parse_section` over relocations in offset order, which the record walk

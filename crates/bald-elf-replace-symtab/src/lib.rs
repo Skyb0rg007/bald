@@ -54,8 +54,8 @@ pub fn rewrite(
         .bytes(usize::try_from(section.link).map_err(|_| "bad .strtab")?)
         .ok_or("the image's .strtab is malformed")?;
     // The image's names stay where they are, in memory and (while the
-    // table has room) in the file: a debug image has 187 MB of them, and
-    // each patch copied them twice. Only the changed objects' are added.
+    // table has room) in the file: a debug image has hundreds of MB of them.
+    // Only the changed objects' are added.
     let mut added: Vec<u8> = Vec::new();
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
     let replaced_spans = replaced(objects, false);

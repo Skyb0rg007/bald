@@ -128,7 +128,6 @@ pub struct GotTable {
     global_addr: Option<Box<local::Addresses>>,
     /// Entries with their offsets, in allocation order.
     pub entries: Vec<(GotEntry, u64)>,
-    /// Total .got size in bytes.
     pub size: u64,
     /// The target's word size: 4 on i386, 8 elsewhere. A GOT of the wrong
     /// stride is a table the code indexes past.

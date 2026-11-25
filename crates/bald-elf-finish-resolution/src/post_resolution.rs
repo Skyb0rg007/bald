@@ -320,7 +320,7 @@ pub fn align_icf_members<'link>(files: &mut [FileRef<'link>], folds: &[SectionFo
         return false;
     }
     // Every fold reads two cold section headers, and few are stricter than
-    // the member kept: find those in parallel (Chrome release: 10 ms serial).
+    // the member kept: find those in parallel.
     let stricter: Vec<_> = {
         use rayon::prelude::*;
         let files: &[FileRef<'link>] = files;

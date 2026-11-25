@@ -187,7 +187,6 @@ impl<'a> Object<'a> {
         self.symbols.get(index).and_then(|&symbol| self.elf.symbol_name(self.symtab, symbol)).unwrap_or_default()
     }
 
-    /// The relocations against section `index`.
     pub fn relocations_of(&self, index: usize) -> Vec<Rela> {
         self.relocations.get(index).copied().flatten().and_then(|table| self.elf.relas(table)).unwrap_or_default()
     }

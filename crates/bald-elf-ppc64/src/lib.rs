@@ -529,7 +529,6 @@ pub const fn iplt_toc_shift(count: u64) -> u64 {
 pub const fn iplt_notoc_shift(count: u64) -> u64 {
     32 * count + 48
 }
-/// Bytes of an `.iplt` holding `count` IFUNCs.
 pub const fn iplt_size(count: u64) -> u64 {
     48 * count + 48
 }
@@ -575,7 +574,6 @@ pub const fn dt_glink(plt_addr: u64) -> u64 {
     plt_addr + PLT_GLINK - 32
 }
 
-/// The name of a ppc64 relocation, for diagnostics.
 pub fn rtype_name(rtype: u32) -> Option<&'static str> {
     use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
     #[rustfmt::skip]

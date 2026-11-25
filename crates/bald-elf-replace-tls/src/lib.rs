@@ -1,5 +1,3 @@
-//! Where a re-placing patch puts a changed object's thread-local sections.
-
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{RELA_SIZE, Rela, Symbol, Writes, u64_at};
 use bald_elf_replace_image::Image;

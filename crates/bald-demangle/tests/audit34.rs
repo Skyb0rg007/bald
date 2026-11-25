@@ -1,16 +1,11 @@
-//! Audit 34 regressions for the frontend demangling dispatch. GNU spellings
-//! come from binutils 2.42's `bfd_demangle (NULL, name, DMGL_PARAMS |
+//! GNU spellings come from binutils 2.42's `bfd_demangle (NULL, name, DMGL_PARAMS |
 //! DMGL_ANSI)` (what GNU ld's diagnostics, `--cref` and version scripts use);
 //! LLVM spellings come from the pinned LLD 23 (`llvm::demangle`).
 use bald_demangle::{gnu, llvm};
 
-/// Severity: wrong-output (diagnostics, `--cref`, `extern "C++"` matching).
-/// Reference: `bfd_demangle` cuts the name at its first `@`, demangles the
+/// `bfd_demangle` cuts the name at its first `@`, demangles the
 /// rest and appends the `@VERSION` / `@@VERSION` suffix again, so GNU ld's
 /// cross reference table lists `foo(int)@@V1`.
-/// Repro: `bald -o a m.o libl.so --cref` where libl.so versions `foo(int)`
-/// prints `_Z3fooi@@V1` and `_Z3fooi@V1` raw.
-/// Offending function: `bald_demangle::gnu` (crates/bald-demangle/src/lib.rs).
 #[test]
 fn gnu_demangles_before_a_symbol_version_suffix() {
     for (name, expected) in [
@@ -23,14 +18,9 @@ fn gnu_demangles_before_a_symbol_version_suffix() {
     }
 }
 
-/// Severity: wrong-output.
-/// Reference: libiberty's rust_demangle stops a v0 (`_R`) symbol at its first
+/// libiberty's rust_demangle stops a v0 (`_R`) symbol at its first
 /// `.`, so LLVM's `.llvm.<n>`, `.cold` and similar suffixes vanish from
 /// GNU ld's spelling (`rustc_parse::unwrap_or_emit_fatal::<...>`).
-/// Repro: `_RNvCs1234_7mycrate3foo.cold` is spelled `mycrate::foo.cold`
-/// (rustc-demangle keeps the suffix); 15,204 of the 133,841 v0 names in the
-/// Rust 1.99 sysroot and bald's own rlibs differ this way.
-/// Offending function: `bald_demangle::gnu` / `rust` (crates/bald-demangle/src/lib.rs).
 #[test]
 fn gnu_drops_rust_v0_dot_suffixes() {
     for name in
@@ -40,14 +30,9 @@ fn gnu_drops_rust_v0_dot_suffixes() {
     }
 }
 
-/// Severity: wrong-output.
-/// Reference: libiberty's legacy Rust demangler trims a trailing
+/// libiberty's legacy Rust demangler trims a trailing
 /// `.suffix` back to the closing `E`, so ThinLTO-promoted
 /// `_ZN...17h<hash>E.llvm.1234` symbols still demangle (`mycrate::foo`).
-/// Repro: bald's `legacy_rust` requires the name to end in `17h<hash>E`, so
-/// the name falls through to Itanium, which rejects a suffixed data name,
-/// and the symbol stays mangled.
-/// Offending function: `bald_demangle::legacy_rust` (crates/bald-demangle/src/lib.rs).
 #[test]
 fn gnu_demangles_legacy_rust_with_dot_suffixes() {
     for name in [
@@ -59,13 +44,9 @@ fn gnu_demangles_legacy_rust_with_dot_suffixes() {
     }
 }
 
-/// Severity: wrong-output.
-/// Reference: libiberty only treats `17h<hash>` as a legacy Rust hash when
+/// libiberty only treats `17h<hash>` as a legacy Rust hash when
 /// all 16 digits are lowercase hex and at least 5 distinct digits occur;
 /// otherwise the name is C++ and keeps its last component.
-/// Repro: `_ZN7mycrate3foo17h0000000000000000E` is `mycrate::foo::h0000000000000000`
-/// to GNU ld but `mycrate::foo` to bald (rustc-demangle accepts any hex).
-/// Offending function: `bald_demangle::legacy_rust` / `rust` (crates/bald-demangle/src/lib.rs).
 #[test]
 fn gnu_legacy_rust_hash_needs_lowercase_varied_digits() {
     for (name, expected) in [
@@ -79,12 +60,8 @@ fn gnu_legacy_rust_hash_needs_lowercase_varied_digits() {
     assert_eq!(gnu(b"_ZN7mycrate3foo17h0123aaaaaaaaaaaaE").as_deref(), Some("mycrate::foo"));
 }
 
-/// Severity: wrong-output (LLD diagnostics, wasm name section).
-/// Reference: LLVM's Rust demangler demangles a v0 symbol up to its first `.`
+/// LLVM's Rust demangler demangles a v0 symbol up to its first `.`
 /// and prints the rest as ` (.suffix)`: `mycrate::foo (.llvm.1234ABCD)`.
-/// Repro: bald drops all-hex `.llvm.` suffixes and glues others on raw
-/// (`mycrate::foo.cold`); 17,077 of 133,841 real v0 names differ.
-/// Offending function: `bald_demangle::non_microsoft` / `rust` (crates/bald-demangle/src/lib.rs).
 #[test]
 fn llvm_prints_rust_v0_dot_suffixes_in_parentheses() {
     for (name, expected) in [
@@ -96,13 +73,10 @@ fn llvm_prints_rust_v0_dot_suffixes_in_parentheses() {
     }
 }
 
-/// Severity: wrong-output (LLD diagnostics, wasm name section).
-/// Reference: LLVM 23's D demangler prints a variable's basic type before
+/// LLVM 23's D demangler prints a variable's basic type before
 /// its name (`_D3foo3bari` is `int foo.bar`; `b`, `h`, `s`, `t`, `v`, `f`,
 /// `e`, `w`, `u`, `g`, `a`, `k`, `l`, `m`, `d` are accepted too, and `n`
 /// prints no type). `ld.lld` 23 reports `undefined symbol: int foo.bar`.
-/// Repro: bald follows LLVM 18 (`foo.bar`) and rejects the other types.
-/// Offending function: `dlang::demangle` (crates/bald-demangle/src/dlang.rs).
 #[test]
 fn llvm_d_variables_print_their_basic_type() {
     for (name, expected) in [
@@ -136,14 +110,8 @@ fn llvm_d_variables_print_their_basic_type() {
     }
 }
 
-/// Severity: wrong-output (malformed input).
-/// Reference: libiberty and LLVM reject a v0 symbol that does not parse,
+/// libiberty and LLVM reject a v0 symbol that does not parse,
 /// leaving it mangled.
-/// Repro: rustc-demangle reports such errors inline while printing, so bald
-/// spelled `<[u8; 62] as {invalid syntax}::Adler32Hash>::hash` and, for a
-/// backreference loop, `<[u8; 92] as <[u8; 92] as ... {recursion limit reached}`
-/// (470 of 48,320 mutated real v0 names).
-/// Offending function: `rust` (crates/bald-demangle/src/lib.rs).
 #[test]
 fn rust_v0_errors_reject_the_symbol() {
     for name in [
@@ -155,13 +123,10 @@ fn rust_v0_errors_reject_the_symbol() {
     }
 }
 
-/// Severity: wrong-output (GNU, malformed input).
-/// Reference: libiberty's `parse_integer_62` wraps a base-62 number past
+/// libiberty's `parse_integer_62` wraps a base-62 number past
 /// 64 bits instead of failing, so a crate disambiguator of 12 or more
 /// digits still demangles: `_RNvNtCsgHYydB3hU8Ec_3std3env4args` is
 /// `std::env::args` to GNU ld (LLVM rejects it).
-/// Repro: rustc-demangle rejects the overflow and bald leaves it mangled.
-/// Offending function: `rust` (crates/bald-demangle/src/lib.rs).
 #[test]
 fn gnu_rust_v0_base62_numbers_wrap() {
     assert_eq!(gnu(b"_RNvNtCsgHYydB3hU8Ec_3std3env4args").as_deref(), Some("std::env::args"));

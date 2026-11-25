@@ -195,7 +195,6 @@ impl CacheOutputIdentity {
         Self { size: u64::MAX, digest: None, ..self }
     }
 
-    /// The output at `metadata` (see `bald_input_cache_io::stat_path`).
     pub fn of(metadata: &std::fs::Metadata, identity: MetadataIdentity) -> Self {
         Self::new(identity, bald_input_name::change_time_ns(metadata))
     }
@@ -652,7 +651,6 @@ pub struct Loaded<'link> {
 }
 
 impl Loaded<'_> {
-    /// The command the previous link recorded, decoded from its hashes.
     pub fn recorded_command(&self) -> recorded::RecordedCommand {
         recorded::RecordedCommand::decode(self.args_hash, self.rename_args_hash)
     }
@@ -662,7 +660,6 @@ impl Loaded<'_> {
         let check = rd_u32(self.entries, offset.checked_sub(ENTRIES_OFFSET)?)?;
         Some((offset, check ^ blob_check(old) ^ blob_check(new)))
     }
-    /// The output identity this cache recorded.
     pub fn output(&self) -> CacheOutputIdentity {
         CacheOutputIdentity {
             size: self.out_size,
@@ -676,7 +673,6 @@ impl Loaded<'_> {
 }
 
 impl EntryView<'_> {
-    /// Whether the entry's derived tables are as written.
     pub fn tables_intact(&self, key_seed: u32) -> bool {
         let as_bytes = bytemuck::cast_slice::<GsymMeta, u8>;
         self.table_check
@@ -692,7 +688,6 @@ impl EntryView<'_> {
             )
     }
 
-    /// Whether the entry's patch blob is as last written.
     pub fn patch_intact(&self) -> bool {
         self.patch_check == blob_check(self.patch)
     }

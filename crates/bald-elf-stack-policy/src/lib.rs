@@ -50,7 +50,6 @@ pub struct GnuStack<'link> {
     /// Some contributor has a `.note.GNU-stack`, or a stack size was given:
     /// the output has a stack header.
     pub header: bool,
-    /// The stack header says executable.
     pub exec: bool,
     /// The last contributor without the note, when that alone made the
     /// stack executable (GNU ld names it in its warning).

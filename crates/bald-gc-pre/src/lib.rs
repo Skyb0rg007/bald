@@ -215,10 +215,8 @@ fn symbol_ids(words: &[u32]) -> &[SymbolId] {
     unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len()) }
 }
 
-/// Cursor-only writer for a preallocated edge table. The allocation is sized
-/// from the parser's relocation count, and callers can only append: the one
-/// initialized-prefix proof therefore lives here instead of at every emit
-/// site.
+/// Cursor-only writer for an edge table sized from the parser's relocation
+/// count.
 struct EdgeWriter<'a> {
     edges: &'a mut [GcEdge],
     initialized: usize,
@@ -413,7 +411,6 @@ impl Sink for Writers<'_, '_> {
         self.personalities.push(symbol);
     }
 }
-/// Copy `values` into the link arena.
 fn arena_copy<'link>(arena: &mut LinkArena<'_, 'link>, values: &[u32]) -> &'link [u32] {
     // SAFETY: the element count and type come directly from a valid slice.
     let copy = unsafe { arena.slice_zeroed_trusted_len::<u32>(values.len()) };
@@ -572,9 +569,7 @@ pub fn precompute<'link>(
             group_companions(obj, collectable);
             // Renumber global edges to DENSE per-file indices (the rank of
             // the symbol's bit in `referenced`): the target table then packs
-            // one slot per referenced global — a couple of MB, cache-resident
-            // in the drain — instead of one sparse, fault-heavy slot per
-            // symbol.
+            // one slot per referenced global instead of one per symbol.
             // SAFETY: the output is at most half the byte length of the
             // already-valid referenced slice, plus one u32 sentinel.
             let rank = unsafe { arena.slice_zeroed_trusted_len::<u32>(referenced.len() + 1) };

@@ -1,13 +1,11 @@
-//! A shared library's definitions by name: the eager map callers have always
-//! seen, built only when a pass walks or edits it. Until then a name is
+//! A shared library's definitions by name: an eager map built only when a
+//! pass walks or edits it. Until then a name is
 //! answered from the library's `.gnu.hash` (see `bald_dso_gnu_hash`), and only
 //! the records looked up are filled in.
 //!
 //! Records live in one array per library, at the address the eager map holds,
 //! so a record reached by lookup is the record a later walk yields and
-//! `SharedObject::definition_index` stays pointer arithmetic. Building the map
-//! replays the inserts the parse used to make, in the same order and after the
-//! same reservation.
+//! `SharedObject::definition_index` stays pointer arithmetic.
 //!
 //! An *exact* library (its table covers every definition and no two claim one
 //! key; see `Lookup::distinct`) is walked in symbol order from a key list, never
@@ -448,7 +446,6 @@ impl<'link> Definitions<'link> {
         self.exact().is_some()
     }
 
-    /// The source of an exact library.
     fn exact(&self) -> Option<&Source<'link>> {
         self.source.as_deref().filter(|source| source.exact())
     }

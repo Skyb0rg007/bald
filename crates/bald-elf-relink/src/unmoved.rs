@@ -6,18 +6,14 @@
 //! sections. What it leaves where the link put it is every other object's
 //! loaded sections. So an edit of such an object that only changes bytes
 //! of those, each section the size it was and its relocations the ones it
-//! had, is still patched where the object is; any other is re-placed, as
-//! every edit was once one patch had been (a changed constant in a shared
-//! library of RocksDB: 112 ms, which a link that re-places nothing patches
-//! in 14).
+//! had, is still patched where the object is; any other is re-placed.
 use bald_fast_relink_plan::FastPatchPlan;
 use bald_input_cache_patch::PatchMode;
 use bald_input_cache_state::CacheRead;
 
 /// The most bytes of changed inputs such a patch is looked for in: the
 /// proof of one fingerprints them all, which for a rebuilt library is
-/// every member (20 to 30 ms of a 45 ms patch of an optimized RocksDB),
-/// and it is an object or two that an edit of this kind changes.
+/// every member, and it is an object or two that an edit of this kind changes.
 pub(crate) const MOST: u64 = 8 << 20;
 
 /// Whether `plan` writes only what no re-placing patch has moved.

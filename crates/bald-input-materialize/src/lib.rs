@@ -23,9 +23,7 @@ fn with_archive_origin<'link>(
 }
 
 /// Convert expanded units into loaded files. Expansion already did the heavy
-/// per-unit work (parse / summarize / DSO parse), so the common case is a
-/// cheap serial repack. Only unclaimed LTO candidates still need real work —
-/// a rare case, handled in parallel when present.
+/// per-unit work, so only unclaimed LTO candidates still need real work.
 pub fn materialize_raw<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
@@ -238,8 +236,6 @@ pub fn materialize_pre_indexed<'link>(
     }
     // Only extracted lazy members still need parsing; an all-eager list (the
     // common object-only link) skips the parallel pass and its barrier.
-    // The dense table holds borrows of the arena-resident objects — nothing
-    // is moved or copied out of the arena.
     let indexed: Vec<(usize, FileRef<'link>)> = if objs.iter().any(|(_, f)| matches!(f, LoadedFile::Lazy(_))) {
         par_collect_ok(objs.into_par_iter().map(|(i, f)| {
             let obj = match f {
@@ -273,9 +269,7 @@ pub fn materialize_pre_indexed<'link>(
 ///
 /// Large sparse archives should not first expand every pointer-sized
 /// `RawInput::Member` into a wide `LoadedFile` only to discard almost all of
-/// them after extraction. The raw summaries are already sufficient for the
-/// fixpoint; this consumes its live mask and parses just the selected rows,
-/// retaining original indices for the parse/merge/GC pipelines.
+/// them after extraction.
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn materialize_selected_raw<'link>(
     storage: &'link LinkStorage,

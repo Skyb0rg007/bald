@@ -591,9 +591,7 @@ pub fn note_warning(cache: CacheRecorder<'_>, text: &str) {
 }
 
 /// Whether the successful full-link teardown is about to rewrite the cache
-/// and therefore needs the positional-input manifest. Keeping this lazy
-/// avoids allocating and filling a second many-object vector on every strict
-/// null link.
+/// and therefore needs the positional-input manifest.
 pub fn needs_direct_inputs(cache: CacheCommit<'_>) -> bool {
     let Some(session) = cache.0 else {
         return false;
@@ -871,8 +869,6 @@ pub fn push_records<'link>(cache: CacheRecorder<'link>, records: Vec<Record<'lin
     Some(first)
 }
 /// Check failures published by parallel recording workers after they join.
-/// This keeps error plumbing out of per-file hot loops while still refusing
-/// to report a successful link whose cache phase violated its contract.
 pub fn validate_recording(cache: CacheCommit<'_>) -> Result<(), CacheInvariantError> {
     match cache.0.and_then(CacheSession::invariant_error) {
         Some(error) => Err(error),
@@ -973,9 +969,7 @@ pub fn open_for_output<'link>(
     let name_hash_keys = storage.name_hash().keys();
     Some(CacheSession::new(path, output.to_path_buf(), name_hash_keys, loaded, arguments, incremental))
 }
-/// Update a routing hint that never affects link correctness. Failure merely
-/// leaves the previous hint in place, so this operation is deliberately
-/// best-effort.
+/// Update a routing hint that never affects link correctness.
 pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
     let Some(session) = cache.0 else {
         return;

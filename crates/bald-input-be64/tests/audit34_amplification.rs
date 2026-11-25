@@ -37,17 +37,12 @@ fn aliased_be64_library() -> Vec<u8> {
     d
 }
 
-/// Severity: unbounded-allocation (hostile input). Same root cause as
-/// A34-BINFMT-01, in the big-endian 64-bit transcoder.
-///
-/// Reference: GNU ld and LLD read a big-endian shared library's tables in
+/// GNU ld and LLD read a big-endian shared library's tables in
 /// place, so section headers that alias one byte range cost nothing beyond
 /// the mapped file. `bald_input_be64::partial` (crates/bald-input-be64/src/
 /// lib.rs), which builds a shared library's little-endian image, gives every
 /// kept section its own copy of its bytes, so `n` headers naming the same
 /// `m`-byte range demand an `n * m`-byte arena allocation.
-///
-/// Repro: 256 SHT_NOTE headers all pointing at one 64 KiB blob.
 #[test]
 fn aliased_library_sections_do_not_multiply_the_partial_image() {
     let data = aliased_be64_library();

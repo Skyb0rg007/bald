@@ -94,8 +94,7 @@ fn told<'a>(image: &Image<'_>, exports: &Exports<'a>, count: usize) -> Option<To
 /// Where the patch exports the names the image does, the entries whose
 /// definitions changed: each with what it is now. Most patches are of
 /// those, and what tells one is the changed objects' few names, each found
-/// by the table the loader finds a name by: reading the exports in turn to
-/// learn it took a patch of a library with 92,000 of them 16 ms of its 100.
+/// by the table the loader finds a name by, not by reading the exports in turn.
 /// None where a name comes or goes, or the image has no such table.
 fn same_names(
     image: &Image<'_>,
@@ -158,8 +157,6 @@ pub fn rewrite(
     }
     // What the image's own table tells of its exports without their names
     // read: each one's hash, and which of them the changed objects defined.
-    // Reading and hashing the 92,000 names of a shared library to add one
-    // took 20 ms of a 90 ms patch.
     let told = told(image, exports, symbols.len());
     let mut entries: Vec<Entry> = Vec::with_capacity(symbols.len() + exports.defined.len());
     let mut present: FxHashSet<&[u8]> = FxHashSet::default();
