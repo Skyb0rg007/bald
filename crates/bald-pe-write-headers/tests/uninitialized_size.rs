@@ -71,17 +71,8 @@ fn uninitialized_size(gnu_ld: bool) -> u32 {
     u32::from_le_bytes(file[optional + 12..optional + 16].try_into().unwrap())
 }
 
-/// Severity: wrong-output (optional-header field). LLD's `Writer::writeHeader`
-/// (lld-link and the `ld.lld` MinGW driver, LLD 18 and 23) sets
-/// `SizeOfCode` and `SizeOfInitializedData` but never
-/// `SizeOfUninitializedData`, which stays 0 whatever uninitialized output
-/// sections the image has. Repro: an object with a custom `"bw"` section
-/// `.zz` (0x10 bytes) and `.bss` linked with `/section:.data,s` (so `.bss`
-/// stays a section of its own) -> LLD 23 `SizeOfUninitializedData: 0`, bald
-/// 1536 (each section's file-aligned virtual size); without `/section` bald
-/// still writes 512 for `.zz`. GNU ld does count them (bald's GNU personality
-/// keeps that). Offending code: `write_headers_inner`,
-/// crates/bald-pe-write-headers/src/lib.rs (the `size_uninit` aggregate).
+/// LLD's `writeHeader` never sets `SizeOfUninitializedData`; GNU ld counts
+/// uninitialized sections.
 #[test]
 fn lld_leaves_size_of_uninitialized_data_zero() {
     assert_eq!(uninitialized_size(false), 0);

@@ -1,8 +1,6 @@
-//! Fork early-exit: the parent process returns to the build system the
-//! moment the output file is written, while teardown (dropping data
-//! structures, unmapping a few GB of inputs on big links) happens in an
-//! orphaned child the caller never waits for. mold and wild both do this;
-//! it removes exit latency from the caller-visible link time.
+//! Fork early-exit: the parent returns to the build system once the output
+//! is written, while teardown (dropping data structures, unmapping inputs)
+//! happens in an orphaned child nobody waits for, as in mold and wild.
 //!
 //! Must run before any threads are spawned (fork does not carry them).
 
@@ -176,10 +174,8 @@ pub fn early_exit(output: &std::path::Path, worth: bool) -> Option<i32> {
 #[cfg(unix)]
 pub fn notify_parent(fd: i32) -> std::io::Result<()> {
     // A caller that captures linker output waits for EOF on these pipes as
-    // well as for the parent PID. Leaving the teardown child holding them
-    // open silently defeats early exit in Cargo and benchmark harnesses that
-    // collect diagnostics. Flush first so -M and any successful-link output
-    // are complete, then release the descriptors after the success byte.
+    // well as for the parent PID, so the teardown child must not hold them.
+    // Flush first so -M and other successful-link output is complete.
     use std::io::Write as _;
 
     let result = (|| {

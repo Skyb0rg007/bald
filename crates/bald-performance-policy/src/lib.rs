@@ -1,9 +1,5 @@
-//! Pure, allocation-free decisions for measured cross-phase performance routes.
-//!
-//! Algorithm constants such as wire-format sizes and allocator block geometry
-//! stay with their implementations. This crate owns workload cutoffs that
-//! select between complete execution strategies, making those decisions
-//! reviewable without searching unrelated implementation crates.
+//! Pure, allocation-free workload cutoffs that select between complete
+//! execution strategies. Algorithm constants stay with their implementations.
 
 pub mod estimate;
 pub mod extraction;

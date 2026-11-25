@@ -650,7 +650,6 @@ impl<'link> Resolution<'link> {
         at.ok().map(|at| &self.script_symbols[at])
     }
 
-    /// Whether `global` is a `--defsym` alias.
     #[inline]
     pub fn is_defsym_alias(&self, global: GlobalId) -> bool {
         !self.defsym_aliases.is_empty() && self.defsym_aliases.binary_search(&global).is_ok()
@@ -702,14 +701,13 @@ pub struct ScriptSymbol {
 pub enum ScriptSection {
     /// As the script evaluation places it.
     Evaluated,
-    /// `SHN_ABS`.
     Absolute,
     /// The output section of this global's definition (ld.lld's
     /// `f + 1`, which is relative to `f`'s section).
     RelativeTo(GlobalId),
 }
 
-/// Look up a name's global index in the sharded table (post-resolution, when the shard maps already hold absolute `globals` indices).
+/// Look up a name's global index (post-resolution).
 pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option<GlobalId> {
     let h = name_hash(name);
     let c = name_confirm(keys, name);

@@ -682,7 +682,7 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
         return Ok(Vec::new());
     }
     let mut sorted = sites.to_vec();
-    // Stable, like sort_by_key: Godot's 300k sites took 8 ms on one thread.
+    // Stable, like sort_by_key.
     sorted.par_sort_by_key(|&(rva, _)| rva);
     let mut out = Vec::new();
     let (mut i, mut entries) = (0, Vec::<u16>::new());

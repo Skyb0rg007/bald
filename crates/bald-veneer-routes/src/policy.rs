@@ -18,10 +18,7 @@ pub(super) fn preferred<P: AsRef<[(u64, u64)]> + Sync>(parts: &[P]) -> bool {
             topology.logical_per_core(),
             topology.performance_cores().is_some() || bald_pool_topology::linux_hybrid_host(),
         ) {
-            // Elsewhere (SMT or several cache domains), only maps no cache
-            // can hold: on Chrome debug arm64 (6.8M calls, a 96 MiB L3 on
-            // a two-domain SMT host) ranked rows wrote 48 ms faster, and
-            // with a quarter of the calls they were even.
+            // Elsewhere (SMT or several cache domains), only maps no cache can hold.
             return len.checked_mul(16).is_none_or(bald_pool_topology::cache::exceeds_every_last_level);
         }
         bald_pool_topology::cache::shared_last_level_bytes().is_some_and(|cache| large_payload(len, cache))

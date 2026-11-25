@@ -148,8 +148,8 @@ pub fn relink<'a>(
 /// The state a re-placing patch left, to save after the build is released.
 static PENDING: std::sync::Mutex<Option<(std::path::PathBuf, State)>> = std::sync::Mutex::new(None);
 
-/// Save the state a re-placing patch in this process left, if any. A
-/// 5.5 MB state took a third of ripgrep's 16 ms patch.
+/// Save the state a re-placing patch in this process left, if any: saving
+/// it is a large share of a patch's time.
 pub fn settle() {
     if let Some((cache, state)) = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
         state.save(&cache);

@@ -142,13 +142,10 @@ impl Timer {
         pre_fork_usage: Option<Usage>,
         arena_total: Option<Arc<bald_arena_counter::ArenaCounter>>,
     ) -> Self {
-        // Kernel resource counters start at exec (and therefore include the
-        // loader/pre-main work that `start`'s wall clock cannot observe). In a
-        // forked link they restart in the child, so a negative baseline adds
-        // coordinator work through the snapshot immediately before fork to
-        // phase one. The samples exclude the coordinator after
-        // that snapshot; recovering those few instructions would require a
-        // second parent-to-child accounting pipe on a diagnostic-only path.
+        // Kernel resource counters start at exec, so they include pre-main work
+        // `start`'s wall clock cannot see. In a forked link they restart in the
+        // child, so a negative baseline adds the coordinator's pre-fork work to
+        // phase one.
         let mut last_usage = ResourceUsage::default();
         if (print || trace)
             && let Some(startup) = pre_fork_usage

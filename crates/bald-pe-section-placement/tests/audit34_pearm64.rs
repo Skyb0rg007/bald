@@ -1,4 +1,4 @@
-//! Audit 34 (PEARM64): lld-link's default /MERGE rules.
+//! lld-link's default /MERGE rules.
 use bald_coff::CoffObject;
 use bald_pe_section_plan::{DefaultMerges, Discovered};
 
@@ -37,17 +37,9 @@ fn warnings(directives: &[u8], defaults: DefaultMerges) -> Vec<String> {
     plan.warnings
 }
 
-/// Severity: wrong-output (missing diagnostic).
-/// Reference: lld-link 23 adds every default merge rule (`.idata`,
-/// `.didat`, `.edata`, `.xdata`, `.00cfg` into `.rdata`, `.bss` into
-/// `.data`, and for MinGW `.ctors`/`.dtors`/`.CRT` into `.rdata`) with
-/// `parseMerge` after the user's /MERGE options, which warns
-/// "<from>=<to>: already merged into <user target>" for each conflict.
-/// Repro: `lld-link e.obj g.obj /merge:.xdata=.pdata` (ARM64 objects with
-/// unwind data): LLD 23 warns ".xdata=.rdata: already merged into .pdata";
-/// bald warned only for `.bss`.
-/// Offender: crates/bald-pe-section-placement/src/merge.rs `apply`
-/// (default rules inserted with a silent `or_insert`).
+/// lld-link adds its default merge rules with `parseMerge` after the user's
+/// /MERGE options, warning "<from>=<to>: already merged into <target>" for
+/// each conflict.
 #[test]
 fn a34_pearm64_02_conflicting_default_merges_warn() {
     assert_eq!(

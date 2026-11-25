@@ -1,8 +1,6 @@
-//! A small, dependency-free SHA-256 (FIPS 180-4). Used to hash code pages for
-//! Mach-O ad-hoc code signatures — the dominant cost of a Mach-O link, so the
-//! block compression works over fixed-size `[u8; 64]` blocks borrowed straight
-//! from the input (no per-call copy, and the fixed sizes let the bounds checks
-//! in the round loops fall away).
+//! A small, dependency-free SHA-256 (FIPS 180-4) for Mach-O code signatures,
+//! the dominant cost of a Mach-O link: fixed-size `[u8; 64]` blocks borrowed
+//! from the input avoid copies and let the round loops' bounds checks go.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
@@ -105,10 +103,8 @@ fn digest_bytes(h: &[u32; 8]) -> [u8; 32] {
     out
 }
 
-/// SHA-256 digest of `msg`. Uses hardware SHA instructions when the host CPU
-/// has them — x86 SHA-NI or the ARMv8 crypto extensions — and falls back to the
-/// portable scalar path everywhere else. Code signing hashes every page of a
-/// Mach-O output, so this is the dominant cost of a Mach-O link.
+/// SHA-256 digest of `msg`, using x86 SHA-NI or the ARMv8 crypto extensions
+/// when the host has them.
 pub fn sha256(msg: &[u8]) -> [u8; 32] {
     #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     {

@@ -166,8 +166,7 @@ pub fn order(
     // field (offset 4) is the tail's symbol. GNU ld groups them by member
     // name, which keeps the same header, members, tail order.
     let mut delay_heads: FxHashMap<Vec<u8>, Vec<u8>> = FxHashMap::default();
-    // Few objects are import headers: find them in parallel, as reading every
-    // symbol and section name serially cost Godot 15 ms.
+    // Few objects are import headers: find them in parallel.
     let delay_descriptors: Vec<(usize, &bald_coff_types::Symbol)> = (objects.par_iter().enumerate())
         .filter_map(|(oi, object)| {
             (object.symbols.iter())
@@ -322,11 +321,9 @@ pub fn order(
     }
 
     phase("pe-section-import-groups");
-    // A `$` suffix controls contribution order even when the objects arrived
-    // in the opposite command-line order. Use a stable sort so every block of
-    // identical full section names remains contiguous while retaining input
-    // order within that block, except for the GNU import groups above. Parallel
-    // sorting only pays off for large contribution sets.
+    // A `$` suffix controls contribution order whatever the command-line order.
+    // The stable sort keeps input order within each block of identical names,
+    // except for the GNU import groups above.
     let compare = |&(a_input, a_out, a_key): &(InputSectionRef, OutputSectionId, u64),
                    &(b_input, b_out, b_key): &(InputSectionRef, OutputSectionId, u64)| {
         let a_object = a_input.object().index();

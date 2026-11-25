@@ -1,16 +1,7 @@
-//! Low-level building blocks for disjoint parallel writes.
-//!
-//! These types centralize two contracts used throughout the linker:
-//!
-//! - workers may share a mutable allocation when every write is in bounds and
-//!   no two live writes overlap; and
-//! - uninitialized storage may become `T` only after every exposed slot has
-//!   been written exactly once.
-//!
-//! The operations remain unsafe because those facts come from linker-specific
-//! prefix sums, shards, or output placements. Keeping the pointer-to-reference,
-//! `Sync`, allocation, and type-conversion machinery here means call sites only
-//! need to document those domain facts.
+//! Disjoint parallel writes. Workers may share a mutable allocation when
+//! every write is in bounds and no two live writes overlap; uninitialized
+//! storage may become `T` only after every exposed slot has been written
+//! exactly once. Call sites document the domain facts that prove this.
 
 use std::marker::PhantomData;
 use std::mem::{ManuallyDrop, MaybeUninit};
@@ -21,14 +12,8 @@ union SeededOnceSlot<S: Copy, T: Copy> {
     value: T,
 }
 
-/// A once-initialized value that reuses its cold seed's storage.
-///
-/// This is the compact counterpart of storing a seed beside `OnceLock<T>`:
-/// initialization consumes the seed logically and overwrites those same
-/// bytes with the immutable result. It is useful in hot descriptors where an
-/// extra pointer solely for cold initialization would enlarge every record.
-/// `Once` is the capability that serializes the only mutation and publishes
-/// the resulting value to readers.
+/// A once-initialized value that overwrites its cold seed's storage with the
+/// result, avoiding a seed pointer in hot records.
 pub struct SeededOnce<S: Copy, T: Copy> {
     once: std::sync::Once,
     slot: std::cell::UnsafeCell<SeededOnceSlot<S, T>>,
@@ -91,7 +76,6 @@ impl<'a, T> SharedMut<'a, T> {
         self.len == 0
     }
 
-    /// Return the allocation's base pointer without creating a reference.
     #[inline(always)]
     pub fn as_mut_ptr(self) -> *mut T {
         self.ptr

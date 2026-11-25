@@ -9,9 +9,6 @@
 //! keeps the FDEs of live functions, stores their start addresses relative
 //! to the output section, sorts them by address (`SFRAME_F_FDE_SORTED`) and
 //! copies their FREs; `PT_GNU_SFRAME` names it.
-//!
-//! Binning plans the table once liveness is known; output writes it once
-//! addresses are.
 
 use anyhow::{Context, Result, bail};
 use bald_elf_types::{Arch, R_AARCH64_PREL32, R_X86_64_PC32};

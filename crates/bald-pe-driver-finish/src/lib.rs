@@ -299,11 +299,9 @@ pub fn finish<'link>(
             let loose: rustc_hash::FxHashSet<_> =
                 paths.iter().map(|path| bald_input_name::stable_input_name(&native_name(path)).into_owned()).collect();
             let hot = relink_files::hot_objects(input_context);
-            // Every loose object recorded in detail, with growth slots, costs
-            // tens of KiB of state and image each: Chromium links 20,000.
-            // Past a few thousand only the objects recent patches changed
-            // are; the rest are recorded where they lie, which a first edit
-            // rebuilds from.
+            // Every loose object recorded in detail costs tens of KiB of state and
+            // image; past a few thousand only those recent patches changed are, and
+            // the rest are recorded where they lie, which a first edit rebuilds from.
             let loose_hot = loose.len() <= MAX_DETAILED_LOOSE_OBJECTS;
             objects
                 .iter()
@@ -509,10 +507,9 @@ pub fn finish<'link>(
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| extensions.iter().any(|allowed| e.eq_ignore_ascii_case(allowed)))
     };
-    // Windows application links and Linux COFF benchmarks support bounded
-    // overlap. Chromium-sized images regressed in native trials, so keep
-    // their established late-write path. Without a PDB, the image is
-    // written while the next patch's state is recorded.
+    // Very large images regressed with overlapped writes, so they keep the
+    // late-write path. Without a PDB, the image is written while the next
+    // patch's state is recorded.
     const MAX_PARALLEL_IMAGE_BYTES: usize = 256 * 1024 * 1024;
     let overlap_image = cfg!(any(windows, target_os = "linux"))
         && rayon::current_num_threads() > 1

@@ -124,8 +124,7 @@ pub fn main_definitions(
         }
     };
     let or = |a: [bool; 4], b: [bool; 4]| std::array::from_fn(|i| a[i] | b[i]);
-    // Proving the absent entries absent reads every symbol: in parallel, as
-    // a serial scan cost Godot's 4.2M symbols ~40 ms.
+    // Proving the absent entries absent reads every symbol: in parallel.
     let eager = eager.get_or_insert_with(|| {
         (cache.object_slots.par_iter())
             .map(|&slot| {

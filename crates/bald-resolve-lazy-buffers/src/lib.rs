@@ -23,11 +23,8 @@ pub struct Slots<T> {
 }
 impl<T: Copy + Send + Sync> Slots<T> {
     pub fn new(count: usize) -> Self {
-        // The two global buffers are initialized before the shard jobs. For
-        // small tables, scheduling a parallel collect for each delays those
-        // jobs more than a linear fill; shard insertion touches its own
-        // records next. Chrome's 1.5 million slots (15 MB) took 7 ms to fill
-        // and fault on one thread, so large tables fill in parallel.
+        // For small tables a linear fill beats scheduling parallel collects ahead
+        // of the shard jobs; large tables fill in parallel.
         if count >= PARALLEL_FILL {
             return Self {
                 states: (0..count).into_par_iter().map(|_| StatePair::default()).collect(),

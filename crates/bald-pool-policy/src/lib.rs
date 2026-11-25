@@ -1,10 +1,5 @@
-//! Pure, allocation-free worker-routing policy.
-//!
-//! Host discovery, affinity changes, environment overrides, and Rayon pool
-//! construction live in `bald-pool`. Keeping the production decision table in
-//! this crate makes its workload and capacity boundaries reviewable and lets
-//! tests exercise arbitrary host capacities without pretending that one host
-//! can reproduce another host's cache or memory system.
+//! Pure, allocation-free worker-routing policy, testable with arbitrary host
+//! capacities. Host discovery and pool construction live in `bald-pool`.
 
 /// Physical-core budget for an already-priced large, non-GC link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -145,12 +140,8 @@ struct LatePostThresholds {
     volume_only_bytes: u64,
 }
 
-/// One coherent production routing policy.
-///
-/// Its fields stay private deliberately: callers describe a workload and ask
-/// for an action instead of coupling themselves to individual cutoffs. The
-/// value is plain immutable data and every method is small enough to inline;
-/// this abstraction adds no allocation, indirection, or hot-loop work.
+/// One coherent production routing policy. Fields stay private: callers
+/// describe a workload and ask for an action rather than read cutoffs.
 #[derive(Clone, Copy)]
 pub struct RoutingPolicy {
     widths: WorkerWidths,
@@ -323,10 +314,9 @@ impl RoutingPolicy {
                 },
                 min_expanded_units: self.late.min_units,
                 min_expanded_bytes: self.late.min_bytes,
-                // The pre-expansion estimate stops at 24 MiB. Use actual
-                // expanded bytes before widening the ordinary 12-worker route.
-                // The article corpus benefits on multi-GiB Godot inputs;
-                // widening sub-GiB Clang inputs regresses full-link latency.
+                // The pre-expansion estimate stops at 24 MiB, so use actual expanded bytes
+                // before widening the ordinary 12-worker route: multi-GiB inputs benefit,
+                // sub-GiB ones regress.
                 volume_only_bytes: if post_workers == self.widths.narrow {
                     self.late.volume_only_bytes
                 } else {
@@ -381,10 +371,8 @@ impl RoutingPolicy {
     /// bootstrap/post transitions chosen from a short prefix.
     #[inline]
     pub fn full_input_single_pool(self, bytes: u64, inputs: usize, capacity: usize) -> Option<usize> {
-        // Staged routing kept 1-2 GiB Chrome release links at 16 workers; 32
-        // measured 15% faster. Tens of thousands of small objects keep 40
-        // busy (1-7% faster); byte-heavy links of that shape lose to memory
-        // bandwidth (Chrome debug, 5.6 GiB: 4-11% slower at 40).
+        // 1-2 GiB links and tens of thousands of small objects repay wider pools;
+        // byte-heavy links of that shape lose to memory bandwidth.
         let workers = if bytes >= 1 << 30 {
             if inputs >= 16_384 && bytes < 4 << 30 { 40 } else { 32 }
         } else if bytes >= 512 << 20 {

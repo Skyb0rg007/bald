@@ -34,10 +34,9 @@ pub const PRODUCTION: FastRelinkPolicy = FastRelinkPolicy {
     // A Rust edit rewrites its crate's whole rlib, tens of megabytes, and a
     // backend patching its own output then hashes its members once more.
     max_foreign_rehash_bytes: 1 << 30,
-    // An edit deep in a Rust crate graph rewrites every dependent rlib:
-    // 2.7 GB for a 1,200-crate debug build, of which 40 members differ.
-    // Hashing them all takes 180 ms and the patch 0.95 s, against 1.8 s for
-    // the full link, which reads every input whatever changed.
+    // An edit deep in a Rust crate graph rewrites every dependent rlib,
+    // of which few members differ; hashing them all still beats the full
+    // link, which reads every input whatever changed.
     max_replace_rehash_bytes: 16 << 30,
     // Many small objects can patch profitably without preparing them again.
     // The independent 64 MiB inspection ceiling still bounds changed bytes.
@@ -72,23 +71,10 @@ impl FastRelinkPolicy {
     }
 
     /// The changed objects an ELF re-placing patch lays out sooner than a
-    /// full link writes an image of `image` bytes. Under 1 MiB either takes
-    /// too little to tell apart.
-    ///
-    /// A patch of a C++ debug build's objects took 6 to 12 ms for each MiB
-    /// of them, and a link in full, written over its last output, 0.25 ms
-    /// for each MiB of image: a forty-eighth of the image is patched
-    /// sooner (edits of mold a twenty-seventh of its image took a patch
-    /// and a link the same 240 ms; ones a seventeenth, half as long again).
-    /// `rustc`'s objects are code and symbols in thousands of sections,
-    /// 20 ms a MiB to patch, and its link in full writes over the copy
-    /// kept of the output at 0.3 ms a MiB: a sixty-fourth. But under 5 MiB
-    /// what a patch of them costs is its objects' (`replace_sooner_objects`)
-    /// more than their bytes: x86-64 ripgrep's edits that rustc spread over
-    /// 12 to 63 codegen units, 3.8 to 4 MiB of a 66 MiB image, re-placed in
-    /// 28 to 54 ms where the link in full takes 60 to 70, and RISC-V
-    /// ripgrep's 4.06 MiB std API edit in 93 ms where it takes 120. Its
-    /// closure edit, some 6 MiB, took 186 ms against 118.
+    /// full link writes an image of `image` bytes. Measured, a patch costs
+    /// about 48 times a full link per MiB (64 for `rustc`'s many-section
+    /// objects); under 1 MiB (5 MiB for `rustc`, where object count dominates,
+    /// see `replace_sooner_objects`) the two are indistinguishable.
     #[inline]
     pub fn replace_sooner_bytes(self, image: u64, rustc: bool) -> u64 {
         (image / if rustc { 64 } else { 48 }).max(if rustc { 5 << 20 } else { 1 << 20 })
@@ -96,15 +82,9 @@ impl FastRelinkPolicy {
 
     /// The changed objects a re-placing patch lays out sooner than a full
     /// link writes an image of `image` bytes, however small they are: each
-    /// costs a patch some 5 ms to find, read and place, and a full link
-    /// writes 12 MiB of image in that. ruff's 196 MiB image links in
-    /// 125 ms: its edits of 16 to 20 objects took a patch 140 to 160 ms,
-    /// and ones of 160 to 190, half a second. Under 64 objects the patch
-    /// is tried whatever the image, and over 2,048 never. `rustc`'s cost
-    /// more each, and its link in full less: 42 of mold's took a patch of
-    /// its 3.2 GiB image 640 ms where the link in full takes 950, and 133
-    /// (which had 63 unchanged ones laid out again) 1.5 s. An object for
-    /// each 40 MiB of image.
+    /// costs a patch some 5 ms to find, read and place, in which a full link
+    /// writes about 12 MiB of image (40 MiB for `rustc` objects, which cost a
+    /// patch more and a full link less).
     #[inline]
     pub fn replace_sooner_objects(self, image: u64, rustc: bool) -> usize {
         ((image >> 20) / if rustc { 40 } else { 12 }).clamp(64, 2048) as usize

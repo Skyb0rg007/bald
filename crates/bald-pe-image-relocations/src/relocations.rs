@@ -337,8 +337,8 @@ fn apply_section(
                 target_absolute,
             )?;
         }
-        // Applied directly: a retained memo per field made Rust's MinGW
-        // std link 30x slower through the cache than without it.
+        // Applied directly: a retained memo per field made cached links
+        // many times slower.
         let input = RelocInput {
             target_absolute,
             machine: opts.machine,

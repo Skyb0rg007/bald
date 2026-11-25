@@ -197,9 +197,6 @@ impl State {
     }
 }
 
-/// Keep the state of the link that wrote `output`, whose objects are
-/// `objects` by input name, beside `cache`; with none, drop any older one,
-/// which describes another output.
 /// The memory room of an image whose data starts at `global_base`, or after
 /// a stack of `stack_first` bytes, or at 1024, and ends at `data_end`
 /// (`bald_wasm_room::memory_end`).

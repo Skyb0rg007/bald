@@ -146,7 +146,7 @@ impl VeneerRoutes {
 }
 
 /// A group's distinct targets, ordered by their first branch. A group has
-/// few distinct targets (Chrome: under 20k for 1.4M calls), so each part
+/// few distinct targets, so each part
 /// records its targets' first positions and parts merge in order.
 pub fn first_use_targets(parts: &[Vec<(u64, u64)>]) -> Vec<u64> {
     let locals: Vec<Vec<(u64, usize)>> = parts

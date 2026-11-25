@@ -82,12 +82,10 @@ fn stored_search_path(value: &str, base: &Base<'_>) -> String {
 }
 
 /// Write a tar holding every file the link read and a response file that
-/// re-runs it. The layout matches lld because tooling and bug-report habits
-/// already assume that shape. An `elf` link's response file is rewritten as
-/// ld.lld 23 rewrites it: it starts with `--chroot .`, so that absolute
-/// paths the link reads at run time (a GROUP in libc.so) find their copies
-/// in the tar, and the reports it writes (`-o`, `-Map`, `--why-extract`,
-/// `--print-archive-stats`) keep only their file names, written beside it.
+/// re-runs it, in lld's layout. An `elf` link's response file is rewritten
+/// as ld.lld 23 does: it starts with `--chroot .`, so absolute paths read at
+/// run time (a GROUP in libc.so) find their copies, and the reports it
+/// writes (`-o`, `-Map`, `--why-extract`, ...) keep only their file names.
 #[expect(
     clippy::too_many_arguments,
     reason = "the reproducer needs these independent inputs and streams dependencies without collecting them"
@@ -166,10 +164,8 @@ pub fn write(
     let mut seen = rustc_hash::FxHashSet::default();
     files.retain(|f| f != output && seen.insert(f.clone()));
 
-    // Every rewritten path uses one working-directory snapshot. Besides
-    // avoiding a syscall per input, this prevents a relative command line
-    // from being interpreted against different directories if process state
-    // changes while the archive is assembled.
+    // One working-directory snapshot for every rewritten path, so a relative
+    // command line cannot resolve against different directories.
     let base = Base { cwd: std::env::current_dir().context("cannot resolve paths for --reproduce")?, _chroot: chroot };
     let rewritten: rustc_hash::FxHashMap<String, String> =
         files.iter().map(|f| (bald_input_file_name::of_path(f).into_owned(), stored_path(f, &base))).collect();
@@ -502,9 +498,6 @@ pub fn write(
     Ok(())
 }
 
-/// An option whose value is a file the link writes, which ld.lld's
-/// reproduction names without its directories: the replay's tar holds no
-/// empty directories to write into.
 /// How the replay stores the value of an option that keeps it.
 #[derive(Clone, Copy)]
 enum KeptValue {
@@ -547,9 +540,7 @@ fn file_name(path: &str) -> &str {
 }
 
 /// One ustar member. Names too long for the 100-byte field use the ustar
-/// prefix split first and a GNU long-name record only when even that is not
-/// enough — a 155/100 split covers nearly every real path, and GNU's
-/// extension covers the rest without inventing a third convention.
+/// prefix split first and a GNU long-name record only when that is not enough.
 fn tar_append(tar: &mut Vec<u8>, name: &str, data: &[u8]) {
     let native_name = bald_input_file_name::restore(name.as_bytes());
     let name = native_name.as_ref();

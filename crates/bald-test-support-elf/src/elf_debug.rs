@@ -4,12 +4,8 @@ use std::process::Command;
 use crate::elf_core::run;
 use crate::elf_tools::readelf_stdout;
 
-/// The source for every RELR test: a program dense in R_*_RELATIVE relocs —
-/// an array of function pointers plus a parallel array of string-literal
-/// pointers, both of which the loader must relocate by the load bias. If any
-/// RELR bit is wrong, a pointer lands at the wrong address and the run's
-/// result changes (or it segfaults) — so a correct exit code under ASLR is a
-/// strong end-to-end check that the bitmap encodes exactly the right sites.
+/// The source for every RELR test: arrays of function and string pointers
+/// the loader must relocate, so a wrong RELR bit changes the result.
 pub const RELR_PROG: &str = r#"
 static int a(void){return 1;} static int b(void){return 2;} static int c(void){return 3;}
 static int (*fns[])(void) = {a,b,c,a,b,c,a,b,c,a,b,c};

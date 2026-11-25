@@ -1,14 +1,10 @@
 //! Output paths that are not regular files: `-o /dev/null`, a FIFO, a
 //! character device.
 //!
-//! bald writes its output through a memory mapping of a regular file and
-//! renames a previous output aside first. Done to `/dev/null` that replaces
-//! the system's device node with a regular file, which breaks everything else
-//! on the machine that reads it. Build systems link to `-o /dev/null` to probe
-//! the toolchain, and GNU ld and mold both write through such a path. So a
-//! non-regular output is linked into a private temporary file and its bytes
-//! are then written through the path the command line named, leaving the
-//! node itself alone.
+//! bald writes through a memory mapping of a regular file and renames a
+//! previous output aside first, which would replace `/dev/null` with a
+//! regular file. So a non-regular output is linked into a private temporary
+//! file whose bytes are then written through the named path.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};

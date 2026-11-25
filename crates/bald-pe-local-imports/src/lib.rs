@@ -23,13 +23,12 @@ pub struct LocalImports<'a> {
     slots: Vec<(&'a [u8], u64)>,
 }
 
+type Names<'a> = Vec<&'a [u8]>;
+
 /// Each undefined `__imp_X` an `/INCLUDE` or an input's symbol table names,
 /// that no import, alias or definition supplies while the link defines X
 /// (or X is an alias). lld-link makes such a pointer for every one, before
 /// it collects unreferenced sections.
-/// Symbol names an object yields.
-type Names<'a> = Vec<&'a [u8]>;
-
 fn local_imports<'a>(objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>, imports: &[ShortImport]) -> Vec<&'a [u8]> {
     let slots = import_addresses(prepared).slots;
     let imported: FxHashSet<&[u8]> =
@@ -40,7 +39,7 @@ fn local_imports<'a>(objects: &'a [CoffObject<'a>], prepared: &Prepared<'a>, imp
     let local =
         |name: &[u8]| name.strip_prefix(b"__imp_").is_some_and(|target| !aliased(name) && !imported.contains(target));
     // Every undefined reference is read: per object in parallel, then merged
-    // in input order (Godot: 4.2M symbols serially).
+    // in input order.
     let undefined: Vec<Vec<&[u8]>> = (objects.par_iter())
         .map(|object| {
             (object.symbols.iter())

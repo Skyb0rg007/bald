@@ -21,11 +21,9 @@ fn byte_chunks_match_the_public_fold_at_every_boundary() {
 
 #[test]
 fn preoptimization_snapshots_preserve_all_four_identities() {
-    // Captured from the unchanged old implementation with exe=[11,22,33],
-    // aux=77. Only its cwd/umask suffix is removed and reapplied below.
-    // Owned tokens preserve distinct pointers for the equal-spelling ignored
-    // option and literal operand. Cases include early/late name divergence,
-    // normalized directories, unchanged rcgu names, Unicode and empty values.
+    // Expected hashes from the previous implementation with exe=[11,22,33],
+    // aux=77, without the cwd/umask suffix (reapplied below). Owned tokens keep
+    // distinct pointers for the equal-spelling ignored option and operand.
     type Case<'a> = (&'a [&'a str], &'a [usize], &'a [usize], [u64; 4]);
     let cases: &[Case<'_>] = &[
         (

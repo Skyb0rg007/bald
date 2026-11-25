@@ -183,14 +183,10 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
             if *whole || (!eager.0.is_empty() && !eager.substantial()) {
                 flush!()?;
             }
-            // The shared parser owns GNU/BSD names, thin-member loading and
-            // archive fan-out policy. Keep its work in bald's bounded local
-            // pool rather than implicitly starting Rayon's global executor.
-            // A small inline archive cannot repay pool startup by itself.
-            // Count preceding archives as well so interleaved small archives
-            // still activate the requested pool once their combined work grows.
-            // Thin headers alone do not prove substantial work. Defer pool
-            // startup until the mapped members reveal their actual bytes.
+            // Run the shared archive parser in bald's bounded local pool, not Rayon's
+            // global one. A small archive cannot repay pool startup, so preceding
+            // archives count too, and thin headers defer startup until the mapped
+            // members show their bytes.
             if archive_pool.is_none() {
                 archive_work = archive_work.saturating_add(bytes.len());
             }

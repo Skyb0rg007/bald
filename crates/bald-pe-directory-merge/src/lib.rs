@@ -131,7 +131,7 @@ fn apply_impl<const BATCH: bool>(
                 target.chars = (target.chars | IMAGE_SCN_CNT_INITIALIZED_DATA) & !IMAGE_SCN_CNT_UNINITIALIZED_DATA;
             }
             if !BATCH {
-                // Every object's contributions, in parallel (Godot: 14 ms serially).
+                // Every object's contributions, in parallel.
                 prepared.placements.par_iter_mut().try_for_each(|placements| -> Result<()> {
                     for placement in
                         placements.iter_mut().filter(|placement| !placement.dropped && placement.out == source)
@@ -196,7 +196,7 @@ fn repack_native(
         return Ok(false);
     }
     // The first contribution at offset 0, in input order, searched in
-    // parallel: Godot's .idata has none, and a serial scan took 9 ms.
+    // parallel.
     let first = objects.par_iter().zip(&prepared.placements).find_map_first(|(object, places)| {
         (object.sections.iter().zip(places))
             .find(|(_, place)| !place.dropped && !place.folded && place.out == source && place.off == 0)

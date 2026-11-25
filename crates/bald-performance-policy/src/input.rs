@@ -12,9 +12,7 @@ pub struct InputPolicy {
     /// medium objects then costs more than the lock does.
     narrow_pool_workers: usize,
     /// Links whose objects total at least this run the lookahead prefetch
-    /// walks. They paid on ClickHouse and Chrome release (2-4 GiB), while
-    /// the gate links (16-175 MB) spent up to 15% more instructions on
-    /// them for no measurable wall time.
+    /// walks; smaller links spend instructions on them for no wall time.
     prefetch_ahead_min_object_bytes: u64,
     /// Tiny inputs' ordinary section metadata is cheap to revisit in a
     /// small private cache; avoid parse-time callbacks and their extra table
@@ -23,11 +21,8 @@ pub struct InputPolicy {
 }
 
 // Reading avoids mmap_lock contention for many medium objects, but copying
-// multi-GiB debug inputs costs more than mapping them: at 4 GiB and above,
-// 16 KiB measured 2-10% faster on every large debug link; below, 256 KiB
-// measured 2-10% faster on the release links with wide pools. With 8-16
-// workers on a hybrid desktop CPU, 16 KiB was 2-4% faster on the 700-object
-// mold links (expand 5.6 -> 4.2 ms at 8 workers).
+// multi-GiB debug inputs costs more than mapping them (measured 2-10%
+// either way across the 4 GiB boundary).
 pub const PRODUCTION: InputPolicy = InputPolicy {
     optimistic_read_max_bytes: 4 << 10,
     known_read_max_bytes: 256 << 10,

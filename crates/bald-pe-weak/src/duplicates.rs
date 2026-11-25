@@ -15,10 +15,8 @@ pub fn definitions(objects: &[CoffObject<'_>], live: impl Fn(usize, usize) -> bo
     }
     let is_weak =
         |symbol: &bald_coff_types::Symbol| symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL;
-    // Only names with a weak definition are looked up below: a large link has
-    // millions of strong names, which hashed serially cost Godot 40 ms.
-    // Each object's weak externals, found once in parallel; the ordered pass
-    // below visits only these instead of every symbol again.
+    // Only names with a weak definition are looked up: hashing millions of
+    // strong names serially is expensive.
     let weak_by_object: Vec<Vec<usize>> = (objects.par_iter())
         .map(|object| (object.symbols.iter().enumerate()).filter(|(_, s)| is_weak(s)).map(|(i, _)| i).collect())
         .collect();

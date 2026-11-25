@@ -63,10 +63,8 @@ impl UnrebasedPositionalHistory {
 pub const SHARD_SHIFT: u32 = 28;
 pub const LOCAL_MASK: u32 = (1 << SHARD_SHIFT) - 1;
 // A global reference packs (shard, index-within-shard) into one u32, so the
-// shard count must fit in the bits above SHARD_SHIFT. Raising NSHARDS without
-// lowering SHARD_SHIFT silently overwrites the index field — release builds
-// have only a debug_assert to catch it, and it manifests as an out-of-bounds
-// panic far from the cause. Fail the build instead.
+// shard count must fit above SHARD_SHIFT; otherwise the index is silently
+// overwritten. Fail the build instead.
 const _: () =
     assert!(NSHARDS <= 1 << (32 - SHARD_SHIFT), "NSHARDS exceeds the shard bits above SHARD_SHIFT: lower SHARD_SHIFT");
 

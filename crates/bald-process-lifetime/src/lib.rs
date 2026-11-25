@@ -2,12 +2,8 @@
 
 use std::mem::ManuallyDrop;
 
-/// Owns a value whose destructor must not run before process exit.
-///
-/// Bald's CLI is a one-shot process, and tearing down worker pools or walking
-/// a completed link graph can be measurable after the caller-visible work is
-/// finished. Wrapping those values here keeps that policy explicit and
-/// searchable.
+/// Owns a value whose destructor must not run before process exit: tearing
+/// down pools or link graphs after the visible work is wasted time.
 #[repr(transparent)]
 pub struct ProcessLifetime<T> {
     value: ManuallyDrop<T>,

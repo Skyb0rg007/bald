@@ -12,7 +12,7 @@ pub(super) enum Bucket {
 }
 /// Equal inputs. A path repeated on the command line is mapped once, so its
 /// copies share bytes: comparing a large library with itself read all of it
-/// on one thread (Blender's repeated libraries, ~150 ms).
+/// on one thread.
 fn same(a: &[u8], b: &[u8]) -> bool {
     std::ptr::eq(a, b) || a == b
 }

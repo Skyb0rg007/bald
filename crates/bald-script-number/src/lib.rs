@@ -7,7 +7,6 @@
 /// The number at the start of `src`, which begins with a digit or `$`: its
 /// value and length. None when `src` is a `$` that starts a symbol name
 /// instead, which ld decides by which reading is longer.
-/// Read a script integer using the selected linker's literal grammar.
 pub fn scan_for(src: &[u8], lld: bool) -> Result<Option<(u64, usize)>, String> {
     if !lld {
         return scan(src);

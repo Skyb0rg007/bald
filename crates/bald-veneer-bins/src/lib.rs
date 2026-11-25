@@ -125,8 +125,8 @@ impl Call {
 }
 
 /// Consecutive file ranges of about `size` calls each, given each file's
-/// first call index and the total (`bases`). Flattening Chrome's nine
-/// million calls cost more than walking them in place.
+/// first call index and the total (`bases`): flattening millions
+/// of calls costs more than walking them in place.
 #[must_use]
 pub fn call_chunks(bases: &[usize], size: usize) -> Vec<std::ops::Range<usize>> {
     let files = bases.len().saturating_sub(1);

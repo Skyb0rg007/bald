@@ -6,8 +6,7 @@ pub struct UnwindPolicy {
 }
 
 // The parallel build counts, plans and emits in three passes with
-// per-section vectors, which repays itself on Chrome-sized debug links
-// (2.04 s -> 1.84 s of layout); a few thousand small objects' records are
+// per-section vectors, which repays itself on huge debug links; a few thousand small objects' records are
 // cheaper in the one serial pass.
 pub const PRODUCTION: UnwindPolicy = UnwindPolicy { parallel_min_records: 1 << 16 };
 

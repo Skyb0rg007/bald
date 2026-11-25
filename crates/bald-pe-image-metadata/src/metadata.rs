@@ -380,8 +380,6 @@ pub fn pdb(
     phase("pe-pdb-collect-modules");
     // Keep module/input-section order while each object's contribution scan
     // runs independently. The first contribution still identifies its module.
-    // Whether object `object`'s section `index` has a contribution: it is
-    // in the image.
     let contributes = |object: usize, index: usize| {
         let placement = &prepared.placements[object][index];
         !placement.dropped && !placement.folded && section_numbers[placement.out.index()] != 0
@@ -744,7 +742,7 @@ pub(crate) fn set_tls_alignment(
     let Some(_) = prepared.out_index.get(b".tls".as_slice()) else {
         return providers;
     };
-    // Each object's sections in parallel (Godot: 7 ms serially), in order.
+    // Each object's sections in parallel, in order.
     let alignments: Vec<_> = (prepared.placements.par_iter().zip(objects))
         .map(|(placements, object)| {
             placements

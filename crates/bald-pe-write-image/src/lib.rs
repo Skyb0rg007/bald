@@ -18,7 +18,7 @@ pub fn build(prepared: &Prepared<'_>, layout: &ImageLayout) -> Result<Vec<u8>> {
         usize::try_from(layout.next_file_offset).map_err(|e| int_context(e, "PE file size exceeds usize"))?;
     // Spare zeroed room for the base-relocation table appended after
     // relocation: growing a full image by it reallocates and copies the
-    // whole image (Godot: 148 MB, 58 ms). Untouched spare pages are never
+    // whole image. Untouched spare pages are never
     // faulted in; a larger table still grows the image, correctly.
     let mut file = vec![0; file_size + file_size / 32 + (64 << 10)];
     file.truncate(file_size);

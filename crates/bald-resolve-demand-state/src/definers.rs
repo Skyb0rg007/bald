@@ -1,12 +1,10 @@
 //! Which shared libraries define a name, remembered across demand queries.
 //!
-//! GNU --as-needed demand asks, for each candidate reference, whether any
-//! library before the one under query defines the name; on libmergedlo
-//! that is 360k questions about 1.3k names over a hundred libraries each.
-//! The answer depends only on the name and each library's definitions, so
-//! it is computed once per name. A library recorded here is trusted only
-//! while it is the same library (by source identity) at the same position
-//! and its definitions have not been edited since; otherwise it is asked.
+//! GNU --as-needed demand asks, per candidate reference, whether any library
+//! before the one under query defines the name, which can be hundreds of
+//! thousands of questions. A library recorded here is trusted only while it
+//! is the same library (by source identity) at the same position and its
+//! definitions are unedited.
 use bald_dynamic::SharedObject;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Mutex};

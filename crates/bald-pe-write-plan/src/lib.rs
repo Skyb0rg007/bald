@@ -504,11 +504,8 @@ impl Default for PeOptions {
 /// and the per-object digests it mixes, which an incremental snapshot records
 /// too.
 pub fn codeview_guid_and_digests(objects: &[CoffObject], imports: &[ShortImport]) -> ([u8; 16], Vec<[u8; 16]>) {
-    // Objects dominate the work and are independent. Hashing each one's
-    // semantic content separately lets the linker use its worker pool without
-    // making the final identity depend on scheduling: `collect` retains input
-    // order and the small reduction below remains serial. This deliberately
-    // excludes the COFF timestamp, preserving reproducible-build behavior.
+    // `collect` keeps input order, so the identity does not depend on
+    // scheduling. The COFF timestamp is excluded for reproducible builds.
     let object_digests: Vec<[u8; 16]> = objects.par_iter().map(coff_content_digest).collect();
 
     let mut hash = GuidHash::new();
@@ -542,12 +539,7 @@ pub fn coff_bytes_digest(data: &[u8]) -> Option<[u8; 16]> {
         let header_identity = u64::from_le_bytes(data.get(..8)?.try_into().ok()?);
         return Some(twox_hash::XxHash3_128::oneshot_with_seed(header_identity, data.get(12..)?).to_le_bytes());
     }
-    // Hash the file's representation directly (past a complete 20-byte file
-    // header) instead of revisiting every parsed section and symbol. Besides
-    // avoiding many tiny hash calls, this covers relocation records and
-    // section attributes that also affect the linked image. TimeDateStamp
-    // occupies bytes 4..8 and is the one intentionally excluded input to a
-    // reproducible debug ID.
+    // TimeDateStamp (bytes 4..8) is excluded for a reproducible debug ID.
     if data.len() < 20 {
         return None;
     }

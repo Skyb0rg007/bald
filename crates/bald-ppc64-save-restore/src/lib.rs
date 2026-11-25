@@ -1,16 +1,8 @@
-//! The ppc64 register save and restore routines GCC calls at `-Os`.
-//!
-//! A function that saves many callee-saved registers may call
-//! `_savegpr0_N` in its prologue and branch to `_restgpr0_N` in its
-//! epilogue instead of spelling out a `std`/`ld` per register. These
-//! routines are in no library: the psABI makes the linker provide them. bald
-//! provides them the way a library would, as an archive member appended to
-//! every ppc64 link and extracted only if some object names one of them —
-//! so a link that does not use them carries neither their code nor their
-//! symbols. The instructions are mold's (and GCC's `crtsavres`). ELFv1
-//! calls them the same way, straight to their code: a big-endian link gets
-//! the same member with big-endian instructions, already in the transcoded
-//! form every big-endian input takes.
+//! The ppc64 register save and restore routines GCC calls at `-Os`
+//! (`_savegpr0_N`, `_restgpr0_N`, ...). The psABI makes the linker provide
+//! them; bald appends them as an archive member extracted only if some
+//! object names one. The instructions are mold's (and GCC's `crtsavres`).
+//! A big-endian link gets the same member already in transcoded form.
 
 use anyhow::Result;
 use bald_elf_abi::{Ehdr, Shdr, Sym};

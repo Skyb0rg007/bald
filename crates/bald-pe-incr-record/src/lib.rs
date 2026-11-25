@@ -658,8 +658,6 @@ fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
     groups
 }
 
-/// Each object's contributions as runs no other object's interrupts:
-/// (output section, offset, length).
 /// `.pdata` sections: a patch sorts the image's exception table again, so
 /// their records have no place an object keeps, and freeing one by its old
 /// offset would wipe other objects' records.

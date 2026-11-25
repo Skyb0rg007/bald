@@ -13,7 +13,7 @@ pub fn collect<'a>(
     max_align: u64,
 ) -> Vec<Chunk<'a>> {
     // Only names some object makes COMMON matter: hashing every strong name
-    // serially cost Godot 43 ms. Each object's relevant symbols, in order.
+    // serially is expensive. Each object's relevant symbols, in order.
     let common: FxHashSet<&[u8]> = (objects.par_iter())
         .flat_map_iter(|object| {
             (object.symbols.iter())

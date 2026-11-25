@@ -12,7 +12,6 @@ use std::collections::hash_map::Entry;
 pub const NO_CONTRIBUTION: [u8; 28] =
     [0xff, 0xff, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-/// One DBI module record.
 pub struct DbiModule<'a> {
     pub module_name: &'a str,
     pub obj_name: &'a str,

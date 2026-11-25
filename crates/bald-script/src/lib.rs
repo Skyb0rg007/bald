@@ -1,23 +1,13 @@
 //! Linker scripts (`-T`/`--script`), and the `SECTIONS` command in particular.
 //!
-//! A linker script replaces the linker's built-in idea of where output
-//! sections come from and where they go: which input sections each output
-//! section collects, in what order, at what address, and which symbols the
-//! script defines along the way. Kernels, bootloaders and firmware are linked
-//! this way; so is anything that needs a section at a fixed address.
+//! Constructs whose semantics we cannot honor are rejected by name rather
+//! than parsed and ignored: a silently half-applied script produces an image
+//! that looks right and boots wrong.
 //!
-//! The grammar here is the one real scripts use — `SECTIONS` with output
-//! section descriptions, input section patterns, `.` arithmetic, symbol
-//! assignments and the expression functions those need, plus `MEMORY`,
-//! `PHDRS`, `OVERLAY` and data commands. Constructs whose semantics we
-//! cannot honor are rejected with a message that names them, rather than
-//! parsed and quietly ignored: a script that is silently half-applied
-//! produces an image that looks right and boots wrong.
-//!
-//! Parsing is one pass over the text with a hand-written scanner. The scanner
-//! is mode-switched the way GNU ld's is: `*` is a glob where a file or
-//! section pattern is expected and multiplication where an expression is,
-//! and `-` likewise splits between a filename character and an operator.
+//! The scanner is mode-switched the way GNU ld's is: `*` is a glob where a
+//! file or section pattern is expected and multiplication where an
+//! expression is, and `-` likewise splits between a filename character and
+//! an operator.
 
 use bald_script_types::{IncludeLoader, Script};
 

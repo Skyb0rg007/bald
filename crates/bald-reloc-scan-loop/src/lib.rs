@@ -1,10 +1,4 @@
-//! The relocation-scan loop every ELF target shares, and the vocabulary its
-//! per-target parts speak.
-//!
-//! Each target classifies placed relocations, validates support, resolves
-//! symbols, and requests IFUNC stubs, GOT/PLT slots and dynamic symbols.
-//! [`RelocScan`] hooks specialize [`scan_file`]'s shared loop by target;
-//! its small inline hooks use no dynamic dispatch.
+//! The relocation-scan loop every ELF target shares.
 //!
 //! The order of the loop's steps is part of the contract: demands are pushed
 //! in relocation order (first occurrences decide the link-wide slot order),
@@ -49,7 +43,6 @@ pub trait RelocScan {
     /// `classify` then sees with `alloc == false`. Otherwise those sections
     /// are skipped without reading their relocations.
     const DEBUG: bool = false;
-    /// The IFUNC policy.
     const IFUNC: Ifunc = Ifunc::Collect;
     /// Authenticated pointers call their resolver directly, without a canonical IPLT.
     #[inline(always)]

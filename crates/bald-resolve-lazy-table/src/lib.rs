@@ -362,8 +362,7 @@ pub(crate) fn build_lazy_table_query_for<'link, T: ExtractionInput<'link>, F: Fn
         order.choose_as_lld();
     }
     let definitions = lazy_metadata.iter().map(|(_, count)| *count).sum();
-    // Twice the workers in shards: with NSHARDS / 2 (8), the table took 3 ms
-    // with eight of Godot's 24 workers busy.
+    // Twice the workers in shards: with fewer, most workers sat idle.
     let wide = (rayon::current_num_threads() * 2).next_power_of_two().clamp(NSHARDS / 2, 128);
     let shards = bald_performance_policy::extraction::PRODUCTION.lazy_shards(definitions, wide);
     if shards == 1 {
@@ -514,7 +513,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         add_default_version_aliases(keys, files, &versioned, &mut shards, &bloom, &mut slots, (&order, &mut providers));
     }
     // Entries stay where they are from here on: key the lists by them.
-    // Chrome has 41,590 such names: find and box each shard's in parallel.
+    // Find and box each shard's in parallel.
     let lists: Vec<Vec<(usize, Box<[Provider]>)>> = (shards.par_iter().zip(providers))
         .map(|(shard, providers)| {
             let keyed = providers.into_iter().filter_map(|((confirm, name_len), list)| {

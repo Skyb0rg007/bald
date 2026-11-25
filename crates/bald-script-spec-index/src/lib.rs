@@ -169,11 +169,9 @@ impl Iterator for Candidates<'_> {
     }
 }
 
-/// A 64-bit filter over what a set of section patterns can match. The bit
-/// comes from the first few bytes of a pattern's literal prefix, so a
-/// section whose bit is missing cannot match any of them and the whole
-/// scan is skipped — which is what keeps a 200-spec script (ld's own is
-/// that big) from costing 200 comparisons per input section.
+/// A 64-bit filter over what a set of section patterns can match, from the
+/// first bytes of each pattern's literal prefix: a section whose bit is
+/// missing skips the whole scan.
 #[inline]
 pub fn name_bit(name: &[u8]) -> u64 {
     // Three bytes distinguish `.te`xt from `.ro`data from `.da`ta; fewer

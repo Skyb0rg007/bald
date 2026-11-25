@@ -280,8 +280,8 @@ pub fn retain_optional_definitions<'a, 'root>(
 
 /// `bald_input_probe::is_file` for a link's inputs, with every named file
 /// input probed up front in parallel: lld-link checks each before searching
-/// the library paths (Chromium: 20k probes, 270 ms one by one on Windows).
-/// An absent path is probed again when asked, which records its miss.
+/// the library paths. An absent path is probed again when asked, which
+/// records its miss.
 pub fn file_probe<'i, 'arg, 'c>(
     inputs: &'i [bald_args_common::Input<'arg>],
     prefetch: bool,

@@ -1,8 +1,6 @@
-//! A re-placing patch's debug strings: those of the placed inputs that the
-//! image already holds are referred to where they are, and only the rest
-//! are appended. Without it every patch appended each changed unit's whole
-//! `.debug_str`, most of it what the pool held, and ripgrep's room was used
-//! up in seven edits.
+//! A re-placing patch's debug strings: those the image already holds are
+//! referred to where they are; only the rest are appended, or the room runs
+//! out within a few edits.
 use hashbrown::HashMap;
 
 /// The strings a patch may refer to, by their bytes (without the NUL).

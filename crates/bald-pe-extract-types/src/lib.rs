@@ -197,11 +197,9 @@ impl<'a> ExtractionCache<'a> {
         imports: &[coff_archive::ShortImport],
         native: impl Fn(&[u8]) -> bool,
     ) {
-        // Optional includes have already run against the selected IR symbols.
-        // Codegen can satisfy their ordinary callers itself, so an archive's
-        // original IR member need not be extracted again. Do not let replay
-        // of the optional include pull a competing member in that restart.
-        // Keep unresolved requests for default libraries discovered later.
+        // Optional includes already ran against the selected IR symbols, and
+        // codegen can satisfy their callers, so replaying them must not pull a
+        // competing member. Keep unresolved requests for later default libraries.
         if !self.optional_roots.is_empty() {
             let mut pending: rustc_hash::FxHashSet<&[u8]> = self.optional_roots.iter().map(Vec::as_slice).collect();
             for object in objects.iter().filter(|object| !native(object.data)) {
@@ -386,11 +384,8 @@ impl<'a> SymbolPlan<'a> {
                 push(Cow::Borrowed(o.symbol_name_at(id)), false);
             }
         }
-        // `/INCLUDE:name` in `.drectve` is an artificial undefined reference.
-        // Its main purpose is to pull registration/metadata objects that no
-        // code relocation names. Directives in a newly extracted member
-        // participate in the same fixpoint, so forced references can be
-        // transitive.
+        // `/INCLUDE:name` in `.drectve` is an artificial undefined reference;
+        // directives in newly extracted members join the same fixpoint.
         for name in o.directive_values(b"include").filter(|name| !name.is_empty()) {
             push(Cow::Owned(name.to_vec()), false);
         }
@@ -404,12 +399,10 @@ impl<'a> SymbolPlan<'a> {
                 push(Cow::Owned(name), false);
             }
         }
-        // A local `/EXPORT:public=target` is also a reachability root. This
-        // is observable when `target` lives only in a static library:
-        // link.exe/LLD extract that member even though no relocation
-        // references it. Forwarded exports deliberately do not create a local
-        // undefined reference.
-        // GNU processes .drectve exports after archive extraction.
+        // A local `/EXPORT:public=target` is a reachability root: link.exe/LLD
+        // extract `target`'s archive member though no relocation names it.
+        // Forwarded exports do not. GNU processes .drectve exports after
+        // archive extraction.
         if gnu {
             for name in o.export_directives(true).filter_map(coff_local_export_target) {
                 push(Cow::Owned(name.to_vec()), false);

@@ -22,20 +22,8 @@ fn object_with_features(features: &[(u8, &str)]) -> Vec<u8> {
     bytes
 }
 
-/// Severity: accepts-invalid (wrong decision).
-///
-/// Reference rule: LLVM's wasm object reader, which wasm-ld 23 (LLD 23.1.1)
-/// uses for every input, rejects a `target_features` section that names a
-/// feature twice, whatever the prefixes:
-/// `target features section contains repeated feature "sign-ext"`.
-///
-/// Repro: an llvm-mc object whose `.custom_section.target_features` lists
-/// `+sign-ext` twice (or `+sign-ext` and `-sign-ext`, linked with
-/// `--no-check-features`); wasm-ld fails, bald links it.
-///
-/// Offending code: `crates/bald-wasm-parse/src/parse.rs` (`parse`, the
-/// `"target_features"` arm), which checks the prefix but not repeats. The
-/// `producers` arm next to it does reject repeats.
+/// LLVM's wasm object reader rejects a `target_features` section naming a
+/// feature twice, whatever the prefixes.
 #[test]
 fn target_features_section_rejects_repeated_feature() {
     for features in [[(b'+', "sign-ext"), (b'+', "sign-ext")], [(b'+', "sign-ext"), (b'-', "sign-ext")]] {

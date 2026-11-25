@@ -87,7 +87,7 @@ pub fn patch_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
 }
 /// The largest re-placing state and in-place snapshot a patch reads. A
 /// full link writes neither when bigger: a stale one goes instead, since
-/// no patch could use it (a Chromium-sized link records gigabytes).
+/// no patch could use it.
 pub const STATE_LIMIT: usize = 1 << 30;
 pub(crate) const SNAPSHOT_LIMIT: usize = 128 << 20;
 

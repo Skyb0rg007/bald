@@ -1,5 +1,4 @@
-//! Audit 34 (PEARM64): the COFF objects in lld-link `/implib` (and
-//! `ld.lld -m arm64pe --out-implib`) import libraries, against LLVM's
+//! The COFF objects in lld-link `/implib` import libraries, against LLVM's
 //! import-library writer as LLD 23 uses it.
 
 use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
@@ -70,16 +69,8 @@ fn symbols(object: &[u8]) -> Vec<(String, i16, u8)> {
     out
 }
 
-/// Severity: wrong-output (import-library bytes).
-/// Reference: LLVM's `ObjectFactory` (lld-link 23 `/implib`, `ld.lld -m
-/// arm64pe --out-implib`, llvm-lib, llvm-dlltool) writes each import
-/// descriptor, null descriptor and null thunk object with COFF header
-/// Characteristics 0 for 64-bit machines (`IMAGE_FILE_32BIT_MACHINE`
-/// only for 32-bit ones). Repro: `lld-link /dll /noentry en.obj
-/// /export:exp1 /implib:x.lib` (ARM64 or x64): LLD 23's three object
-/// members have Characteristics 0x0; bald's 0x20
-/// (`IMAGE_FILE_LARGE_ADDRESS_AWARE`).
-/// Offender: crates/bald-pe-implib/src/descriptor.rs `object`.
+/// LLVM's `ObjectFactory` writes import descriptor, null descriptor and null
+/// thunk objects with Characteristics 0 on 64-bit machines.
 #[test]
 fn a34_pearm64_10_import_library_objects_have_no_characteristics() {
     for machine in [IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_AMD64] {
@@ -91,16 +82,9 @@ fn a34_pearm64_10_import_library_objects_have_no_characteristics() {
     }
 }
 
-/// Severity: wrong-output (import-library bytes).
-/// Reference: LLVM's `createImportDescriptor` writes two sections,
-/// `.idata$2` (the descriptor, three ADDR32NB relocations) and `.idata$6`
-/// (the DLL name), and names `.idata$4`/`.idata$5` with undefined
-/// (section 0) `IMAGE_SYM_CLASS_SECTION` (0x68) symbols, which the
-/// linker binds to the import's grouped `.idata$4`/`.idata$5` chunks.
-/// Repro: as A34-PEARM64-10: LLD 23's `__IMPORT_DESCRIPTOR_x` member has
-/// 2 sections (352 bytes); bald's has 4 (empty 8-aligned `.idata$4` and
-/// `.idata$5` sections, symbols STATIC in them; 432 bytes).
-/// Offender: crates/bald-pe-implib/src/descriptor.rs `members` (`anchor`).
+/// LLVM's `createImportDescriptor` writes only `.idata$2` and `.idata$6`,
+/// naming `.idata$4`/`.idata$5` with undefined `IMAGE_SYM_CLASS_SECTION`
+/// symbols the linker binds to the grouped chunks.
 #[test]
 fn a34_pearm64_11_import_descriptor_names_idata4_and_idata5_by_section_symbols() {
     let archive = lld_link_import_library(IMAGE_FILE_MACHINE_ARM64, b"x.dll", &[symbol("exp1")], false).unwrap();

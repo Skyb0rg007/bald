@@ -86,12 +86,10 @@ fn attempt(
             return None;
         }
     }
-    // A changed command line may differ only in rustc's codegen units,
-    // which the patch can add and remove.
-    // A link map describes the full link's layout, which a patch would move
-    // out from under it. A null or in-place relink keeps the layout, and the
-    // side-output proof above has checked the map is the one it wrote.
-    // So does a base file.
+    // A changed command line may differ only in rustc's codegen units, which
+    // the patch can add and remove. A link map or base file describes the full
+    // link's layout, which a patch would move; a null or in-place relink keeps
+    // it, and the side-output proof above checked the map is the one it wrote.
     let maps = !request.map_files().is_empty() || request.options.base_file.is_some();
     // A prior CGU birth keeps the cold positional manifest. Its count no
     // longer matches; invite the independent native proof only when the

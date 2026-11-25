@@ -52,12 +52,9 @@ enum Program {
     Environment(std::ffi::OsString),
 }
 
-/// Owned command-line and response-file storage.
-///
-/// Arguments are represented as ranges into a handful of whole-file buffers,
-/// so a large ordinary command line still costs one allocation and one UTF-8
-/// validation pass. Only response tokens that contain quoting or escapes are
-/// copied, and all such tokens share one decoded buffer.
+/// Owned command-line and response-file storage: arguments are ranges into
+/// whole-file buffers; only tokens with quoting or escapes are copied, into
+/// one shared decoded buffer.
 #[derive(Default)]
 pub struct Arguments {
     program: Option<Program>,
@@ -358,12 +355,9 @@ impl Arguments {
         let buffer = self.buffers.len();
         self.buffers.push(data);
         // A command line all in a response file (`bald @link.rsp`): the first
-        // one read decides, by whether it names an lld-link output. The
-        // option is looked for among the file's tokens as Windows quoting
-        // reads them: rustc writes `"/out:a b.exe"` for a path with a space.
-        // Unquoting never creates a colon, so a file without one names no
-        // `/out:` and needs no Windows-quoting pass (Chrome's 1.9 MB file:
-        // a whole extra tokenization, serial at startup).
+        // one read decides, by whether it names an lld-link output under Windows
+        // quoting (rustc writes `"/out:a b.exe"`). Unquoting never creates a
+        // colon, so a file without one needs no Windows-quoting pass.
         if self.quoting == Quoting::Undecided && !self.buffers[buffer].contains(':') {
             self.quoting = Quoting::Posix;
         }
@@ -616,11 +610,7 @@ pub fn names_lld_link_output(text: &[u8]) -> bool {
 }
 
 fn nul_separated_spans(buffer: usize, bytes: &[u8]) -> Vec<Span> {
-    // A compiler-driver invocation nearly always crosses Vec's first
-    // four-element growth boundary (argv[0], inputs/response, and `-o out`).
-    // Seed the tiny common case once instead of allocating four slots and
-    // immediately reallocating eight; larger direct command lines still grow
-    // normally.
+    // argv[0], inputs and `-o out` nearly always cross Vec's first growth.
     let mut spans = Vec::with_capacity(8);
     let mut start = 0;
     while start < bytes.len() {

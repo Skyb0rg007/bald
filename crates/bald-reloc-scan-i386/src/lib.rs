@@ -20,13 +20,9 @@ use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult, dynamic_pc32, i
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 
-/// i386 relocation scan: what each relocation needs from the link — a GOT
-/// slot, a PLT entry, a dynamic relocation — and a refusal, by name, for
-/// every type bald's 32-bit target does not carry out.
-///
-/// The refusal is the point. A relocation type this pass lets through is a
-/// relocation the writer has to get right, and an i386 image with a
-/// mis-applied GOT reference is a program that runs until it does not.
+/// i386 relocation scan: what each relocation needs from the link (a GOT
+/// slot, a PLT entry, a dynamic relocation), refusing by name every type
+/// the writer does not carry out.
 pub fn scan_file_i386(
     context: &ScanInputs<'_>,
     options: (bool, Option<&FxHashSet<GotTarget>>),

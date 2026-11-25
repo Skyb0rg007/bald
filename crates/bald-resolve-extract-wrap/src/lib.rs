@@ -330,7 +330,6 @@ fn originals(wrap: &[String]) -> rustc_hash::FxHashMap<&[u8], usize> {
 struct RealFacts {
     /// The originals it reads through `__real_` references.
     reads: Vec<usize>,
-    /// The originals it defines.
     defines: Vec<usize>,
 }
 

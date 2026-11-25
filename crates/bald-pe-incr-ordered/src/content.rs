@@ -30,11 +30,10 @@ pub fn repair(
             return Ok(false);
         }
         let output = state.outputs.get(out as usize).ok_or("ordered content has no output")?;
-        // These are image-wide input summaries, including foreign contributions
-        // merged into this output. Their current content classes are therefore
-        // sufficient even when the ordered group's namespace is not the output
-        // name. Permission changes remain excluded above.
-        // /MERGE into executable output preserves the full writer's code class.
+        // These image-wide input summaries include foreign contributions merged
+        // into this output, so their content classes suffice even when the group's
+        // namespace is not the output name. /MERGE into executable output keeps
+        // the full writer's code class.
         let chars = if output.chars & IMAGE_SCN_CNT_CODE != 0 {
             output.chars
         } else {

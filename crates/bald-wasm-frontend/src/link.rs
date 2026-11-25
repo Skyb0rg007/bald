@@ -64,8 +64,8 @@ pub fn link(
         None,
         None,
     );
-    // The fast paths prove and patch on a few workers: a thread for each of
-    // 96 cores took a null relink 28-40 ms of its 30-40, where eight take 16.
+    // The fast paths prove and patch on a few workers: a thread per
+    // core on a large host costs a null relink most of its time.
     let fast = |timer: &mut bald_timing::Timer| crate::relink::try_fast(opts, argv, &context, cache.commit(), timer);
     let few = bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(8)).ok();
     let relinked = match few {

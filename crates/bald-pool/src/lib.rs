@@ -1,10 +1,5 @@
-//! Worker-pool sizing and lifecycle.
-//!
-//! Explicit thread options take precedence over `RAYON_NUM_THREADS`, then
-//! automatic policy. `bald-pool-policy` chooses widths from workload shape;
-//! `bald-pool-topology` supplies the available CPUs and physical-core count.
-//! Narrow pools limit wake-up and spin costs between short parallel phases.
-//! Input expansion can refine the estimate before later phases begin.
+//! Worker-pool sizing and lifecycle. Explicit thread options take precedence
+//! over `RAYON_NUM_THREADS`, then automatic policy.
 
 use bald_pool_policy::{AutomaticRoute, ExpandedWorkload, PRODUCTION, PeRoute, SinglePoolWorkload, Workload};
 use bald_pool_topology::TopologySnapshot;
@@ -36,14 +31,11 @@ pub fn pe_small_route(
 
 /// Bound an explicitly very wide pool on moderate and large fan-in links.
 ///
-/// Opening and faulting hundreds of independent files saturates well before
-/// the later compute-heavy phases do, so a wide pool makes expansion pay a
-/// kernel-contention cliff (W8: 18 ms at 96 workers versus 11 ms at 24). A
-/// two-stage route expands narrow; large fan-in links then restore the
-/// requested width, which their later phases repay, while moderate links
-/// finish at twelve workers. Command fan-in rather than the direct-byte
-/// estimate admits the lower band, since archive-heavy links can estimate only
-/// a few MiB before expanding to hundreds.
+/// Opening and faulting many files saturates well before the compute-heavy
+/// phases do, so expansion runs narrow; large fan-in links then restore the
+/// requested width, moderate ones finish at twelve workers. Command fan-in
+/// rather than the byte estimate selects the band, since archive-heavy links
+/// estimate only a few MiB before expanding.
 pub fn explicit_wide_route(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
@@ -67,10 +59,7 @@ fn automatic_route_for_capacity(inputs: usize, bytes: Option<u64>, capacity: usi
 }
 
 /// Select the normal automatic ELF route when no explicit width overrides it.
-///
-/// `--threads=N` and any `RAYON_NUM_THREADS` setting retain their historical
-/// single-pool meaning. The two-stage policy is therefore automatic rather
-/// than opt-in, while existing build configurations remain authoritative.
+/// `--threads=N` and `RAYON_NUM_THREADS` keep their single-pool meaning.
 pub fn automatic_route(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
@@ -121,8 +110,7 @@ pub fn fresh_output_widths(post_workers: usize) -> Option<(usize, usize)> {
 
 /// Widen a route for inputs of at least 256 MiB when its output is reused:
 /// rewriting existing pages scales with workers, allocating a fresh output's
-/// does not. Godot release (404 MB) otherwise gets the 12-worker byte-large
-/// width; 24 measured 5.5% faster reused and 3% slower fresh.
+/// does not.
 fn reused_output_route(route: AutomaticRoute, bytes: Option<u64>, widest: usize) -> Option<AutomaticRoute> {
     (bytes.is_some_and(|bytes| bytes >= 256 << 20) && widest > route.post_workers).then_some(AutomaticRoute {
         post_workers: widest,
@@ -132,10 +120,7 @@ fn reused_output_route(route: AutomaticRoute, bytes: Option<u64>, widest: usize)
 }
 
 /// Whether invocation-level controls leave the automatic router authoritative.
-///
-/// This deliberately does not inspect host capacity or workload shape. The
-/// pre-expansion estimator uses it only to avoid archive-rescue metadata probes
-/// when an explicit width will suppress automatic routing regardless.
+/// Lets the estimator skip archive probes an explicit width would make moot.
 pub fn allows_automatic_route(environment: bald_env::WorkerConfig, requested: Option<usize>) -> bool {
     requested.is_none() && !environment.configured()
 }
@@ -164,9 +149,8 @@ pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) ->
 
 /// Restrict eligible automatic non-GC links before any worker pools exist.
 pub fn prefer_output_placement(input_bytes: u64, inputs: usize, output: &std::path::Path) {
-    // Tens of thousands of objects keep every core of a hybrid host busy:
-    // Chrome release (1.3 GB, 19k inputs) linked 8-15% faster on the i9's
-    // 24 cores than on its performance cores alone.
+    // Tens of thousands of objects keep every core of a hybrid host busy,
+    // efficiency cores included.
     if inputs >= 16_384 && input_bytes >= 1 << 30 {
         TopologySnapshot::welcome_efficiency_cores();
     }
@@ -396,11 +380,9 @@ pub fn sized_builder(
     // explicit worker count suppresses both placement and topology discovery.
     let topology = (!explicit).then(TopologySnapshot::place_on_performance_cores);
     let mut full = topology.map_or_else(|| threads(environment, requested), automatic_threads);
-    // Two shapes have enough sustained parallel work to repay SMT siblings:
-    // a byte-large/archive-heavy link, or hundreds of non-trivial objects.
-    // The density gate deliberately excludes W1's 2000 ultra-tiny objects
-    // (1.5 KiB each), where extra workers only amplify open/fault contention,
-    // while admitting W6/W8's 715 relocation-heavy objects (~6 KiB each).
+    // Two shapes repay SMT siblings: a byte-large/archive-heavy link, or
+    // hundreds of non-trivial objects. Thousands of ultra-tiny objects only
+    // amplify open/fault contention.
     let workload = workload(inputs, bytes);
     let smt_worthy = PRODUCTION.smt_worthy(workload);
     if let Some(topology) = topology {

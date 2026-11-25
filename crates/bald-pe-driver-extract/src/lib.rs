@@ -27,10 +27,8 @@ pub fn extract_coff_inputs<'a>(
         bald_pe_extract_load::Prepared::Eager(objects) => {
             exports.i386 |=
                 objects.iter().any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
-            // Proving a retained selection parsed and hashed every member of
-            // every archive, while extraction parses only the members the
-            // archive index selects: Rust's MinGW std link spent 118M
-            // instructions on the proof against 65M on all of extraction.
+            // Proving a retained selection parses and hashes every member of every
+            // archive, costing more than extraction, which parses only selected members.
             bald_pe_extract_traverse::extract(bald_pe_extract_traverse::Input {
                 paths,
                 datas,

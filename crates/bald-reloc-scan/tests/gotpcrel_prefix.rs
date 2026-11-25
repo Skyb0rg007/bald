@@ -20,8 +20,8 @@ fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
     }
 }
 
-// b85e446716 deliberately retains operand-size-prefixed legacy loads:
-// their 16-bit immediate encoding cannot hold the relaxed 32-bit address.
+// Operand-size-prefixed legacy loads keep their slot: a 16-bit immediate
+// cannot hold the relaxed 32-bit address.
 fn retained_mov16_form(kind: u32, bytes: &[u8], offset: u64) -> bool {
     if !matches!(kind, R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX) {
         return false;
@@ -36,10 +36,8 @@ fn retained_mov16_form(kind: u32, bytes: &[u8], offset: u64) -> bool {
         || before.len() >= 2 && before[before.len() - 2] == 0x66 && (0x40..=0x4f).contains(before.last().unwrap())
 }
 
-// A34-X86_64-01 deliberately adds these 32-bit loads to the frozen oracle.
 // GNU 2.44 and LLD 23 turn the REX/REX2 forms into `lea`; GNU also converts
-// the legacy GOTPCREL form in code. Decode their width separately so the
-// differential test checks both the new decisions and every unchanged one.
+// the legacy GOTPCREL form in code.
 fn added_mov32_form(kind: u32, bytes: &[u8], offset: u64, addend: i64, executable: bool) -> bool {
     let Ok(off) = usize::try_from(offset) else { return false };
     if addend != -4 || off < 2 || off > bytes.len() || bytes.len() - off < 4 {

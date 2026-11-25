@@ -285,7 +285,7 @@ impl Security {
             if self.recording {
                 table.owners.reserve(table.entries.len());
             }
-            // Every entry's target in parallel (Chromium: 1M), recorded in order.
+            // Every entry's target in parallel, recorded in order.
             let shared: &Symbols<'_> = symbols;
             let resolved: Vec<Option<u64>> = (table.entries.par_iter())
                 .map(|entry| target_rva(entry, kind, objects, prepared, shared, &local_weak, imports))

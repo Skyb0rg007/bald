@@ -17,8 +17,8 @@ const SHARDS: usize = 64;
 type At = (usize, usize);
 
 /// Each section's external names, flat: section `si`'s are
-/// `names[starts[si]..starts[si + 1]]` (one vector per section of
-/// Chromium's objects cost millions of allocations).
+/// `names[starts[si]..starts[si + 1]]` (one vector per section
+/// costs millions of allocations).
 #[derive(Default)]
 struct SectionNames<'a> {
     starts: Vec<u32>,
@@ -147,16 +147,15 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
         aliases.entry(from).or_default().push(to);
     }
     // Each object's marks, significant names, definitions and aliases are
-    // its own: scan them in parallel (Godot: 4.2M symbols took 170 ms
-    // serially) and merge in object order. The fixed point below does not
-    // depend on the merge order.
+    // its own: scan them in parallel and merge in object order. The fixed
+    // point below does not depend on the merge order.
     let scans =
         (objects.par_iter().enumerate()).map(|(oi, object)| scan(oi, object, options)).collect::<Result<Vec<_>>>()?;
-    // Merging 450k definitions into one map serially cost Godot 67 ms.
+    // Merging definitions into one map serially is expensive.
     let definitions: Vec<Definitions<'_>> = (0..SHARDS)
         .into_par_iter()
         .map(|index| {
-            // Sized up front: growing Chromium's shards rehashed millions of names.
+            // Sized up front: growing shards rehashed millions of names.
             let count = scans.iter().map(|scan| scan.definitions[index].len()).sum();
             let mut shard = Definitions {
                 first: FxHashMap::with_capacity_and_hasher(count, Default::default()),
@@ -196,7 +195,7 @@ pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -
     }
     // The closure in rounds: each round's names are looked up in parallel,
     // the sections they define are marked, and the names new to the set are
-    // the next round. A serial worklist cost Blender 55 ms.
+    // the next round.
     let mut frontier: Vec<&[u8]> = significant.iter().flat_map(|set| set.iter().copied()).collect();
     while !frontier.is_empty() {
         let (mut names, sections) = (frontier.par_iter())

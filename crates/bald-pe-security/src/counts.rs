@@ -60,7 +60,7 @@ pub(super) fn direct<'a, 'p: 'a>(
     tables: &'a [Table; 5],
     imports: &ImportAddresses,
 ) -> Option<Vec<usize>> {
-    // The names to look up, from every entry in parallel (Chromium: 1M).
+    // The names to look up, from every entry in parallel.
     let names: Vec<Option<Option<&'a [u8]>>> = (tables.par_iter().flat_map(|table| &table.entries))
         .map(|entry| match entry {
             Target::Named(name) => Some(Some(name.as_slice())),
@@ -106,8 +106,7 @@ pub(super) fn direct<'a, 'p: 'a>(
         }
     }
     let lengths = wanted.iter().fold((usize::MAX, 0), |(min, max), name| (min.min(name.len()), max.max(name.len())));
-    // Each object's live definitions of the wanted names, in parallel
-    // (Chromium: 1M CFG entries naming other objects' functions).
+    // Each object's live definitions of the wanted names, in parallel.
     let found: Vec<Option<Definitions<'a>>> = if wanted.is_empty() {
         Vec::new()
     } else {

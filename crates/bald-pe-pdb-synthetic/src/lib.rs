@@ -127,7 +127,7 @@ pub fn synthetic(inputs: &Inputs<'_>) -> Synthetic {
     for c in inputs.inputs {
         taken.entry(c.section).or_default().push((c.offset, c.offset.saturating_add(c.size)));
     }
-    // A few sections hold hundreds of thousands of ranges (Godot: 6 ms serially).
+    // A few sections hold hundreds of thousands of ranges.
     for ranges in taken.values_mut() {
         ranges.par_sort_unstable();
     }

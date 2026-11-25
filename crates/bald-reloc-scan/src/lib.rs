@@ -595,15 +595,9 @@ pub fn tlsgd_form(sec: &[u8], r_offset: u64) -> Option<GdForm> {
 /// Validate a TLSDESC code sequence (-mtls-dialect=gnu2, small model):
 ///   REX.W [+REX.R] 8d /r    lea x@tlsdesc(%rip), %reg
 ///
-/// The call convention mandates that the descriptor reach %rax, and the
-/// paired R_X86_64_TLSDESC_CALL does sit on `call *(%rax)` (ff 10), but the
-/// `lea` may land in any register with a `mov` to %rax after it: GCC emits
-/// exactly that under register pressure. Requiring %rax here rejected code
-/// GNU ld relaxes happily, turning a valid `-mtls-dialect=gnu2` link into an
-/// error. Only the addressing form matters — RIP-relative with a 32-bit
-/// displacement — because the rewrite preserves whichever register it finds.
-/// With `apx` (R_X86_64_CODE_4_GOTPC32_TLSDESC) the prefix is REX2 — `d5`
-/// and a payload with W set — reaching %r16-%r31.
+/// The `lea` may target any register, with a `mov` to %rax after it (GCC
+/// does this under register pressure, and GNU ld relaxes it); the rewrite
+/// preserves the register. With `apx` the prefix is REX2 (`d5`, W set).
 pub fn tlsdesc_relaxable(sec: &[u8], r_offset: u64, apx: bool) -> bool {
     let off = r_offset as usize;
     if off < 3 + usize::from(apx) || off + 4 > sec.len() {

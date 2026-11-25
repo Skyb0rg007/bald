@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 mod lld_order;
-/// Serial threshold tuned on Godot release archive queues.
+/// Serial threshold.
 const SPECULATION_MIN: usize = 256;
 /// Drain state; `causes` tracks `queue` when `want_why` is set.
 pub struct DrainState<'s, 'link, 'table> {

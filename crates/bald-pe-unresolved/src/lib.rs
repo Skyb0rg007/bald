@@ -141,8 +141,8 @@ fn unresolved<'a>(
                 .map(|symbol| object.symbol_name(symbol))
         })
         .collect();
-    // Every scanned relocation's target is resolved: in parallel per object
-    // (Godot: 4.2M relocations serially), keeping the first-seen order.
+    // Every scanned relocation's target is resolved: in parallel per object,
+    // keeping the first-seen order.
     let failed: Vec<Vec<&[u8]>> = (objects.par_iter().enumerate())
         .map(|(object_index, object)| {
             let mut failed = Vec::new();

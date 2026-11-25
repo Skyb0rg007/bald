@@ -82,10 +82,9 @@ impl TopologySnapshot {
         }
     }
 
-    /// [`Self::prefer_distinct_physical_cores`] for the output write alone:
-    /// until [`Self::enter_output_placement`], workers spread over every
-    /// physical core. Clang's debug link resolved 90 ms sooner on 48 cores,
-    /// but its write, bound by page-cache locks, took 120 ms longer.
+    /// [`Self::prefer_distinct_physical_cores`] for the output write alone
+    /// (bound by page-cache locks): until [`Self::enter_output_placement`],
+    /// workers spread over every physical core.
     pub fn prefer_distinct_physical_cores_for_output(cores: usize) {
         if bald_execution::embedded() {
             return;
@@ -94,10 +93,9 @@ impl TopologySnapshot {
         #[cfg(target_os = "linux")]
         {
             if performance_cpu_mask().is_some() {
-                // A hybrid host keeps small links on its performance cores,
-                // where efficiency cores only straggle, but a giant link's
-                // front end is throughput-bound: on an i9-14900K, Godot's
-                // debug link took 7% less time with its 16 efficiency cores.
+                // A hybrid host keeps small links on its performance cores, where
+                // efficiency cores only straggle, but a giant link's front end is
+                // throughput-bound.
                 EFFICIENCY_CORES_WELCOME.store(true, std::sync::atomic::Ordering::Relaxed);
                 return;
             }
@@ -566,10 +564,8 @@ fn snapshot_from_resolution(resolution: PlacementResolution) -> TopologySnapshot
 
 #[cfg(target_os = "linux")]
 fn current_topology() -> TopologySnapshot {
-    // With the efficiency cores in play, one worker per core: they have no
-    // SMT siblings, so the first CPU's sibling count (two, on a performance
-    // core) halved the i9-14900K's 24 cores to a 16-worker pool. Clang's
-    // debug link took 5% less time with 24; 32 only added stragglers.
+    // With the efficiency cores in play, one worker per core: they have no SMT
+    // siblings, so the first CPU's sibling count would halve the pool.
     if EFFICIENCY_CORES_WELCOME.load(std::sync::atomic::Ordering::Relaxed)
         && let Some(cores) =
             CpuMask::current().and_then(|current| distinct_core_mask(&current, usize::MAX, thread_siblings))

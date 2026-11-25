@@ -65,7 +65,6 @@ pub struct Chosen<'link> {
     /// A reference took, or found, another provider of such a name than
     /// the one chosen, and GNU ld's scan may have met it first.
     contested: AtomicBool,
-    /// The order the drain extracts members in.
     pub order: DrainOrder,
     /// Native equal-rank ownership needs the eager input frontier of a load.
     pub lld_frontiers: Option<Vec<usize>>,
@@ -125,7 +124,6 @@ type Unproved = (usize, Option<(usize, usize)>);
 /// sweep then reaches it with the name undefined: only later members
 /// provide it. What the queue shows only grows, and so does the sweep.
 struct FirstSweep {
-    /// The queue length it was found at.
     found_at: usize,
     archive: usize,
     first: Vec<bool>,
@@ -230,8 +228,8 @@ impl<'tracking> Chosen<'tracking> {
             .clone();
         chosen
     }
-    /// Note that the regular input at `file` defines `entry`'s name
-    /// strongly, including before the first archive's COMMON provider.
+    /// The regular input at `file` defines `entry`'s name strongly, including
+    /// before the first archive's COMMON provider.
     pub fn note_strong_definer(&mut self, entry: EntryRef<'_>, file: usize) {
         let first = self.strong_definers.entry(entry.key()).or_insert(file);
         *first = (*first).min(file);
@@ -355,12 +353,10 @@ impl<'tracking> Chosen<'tracking> {
         self.lld_conflict.load(Ordering::Relaxed)
     }
 
-    /// Whether the drain follows GNU ld's scan order.
     pub fn in_order(&self) -> bool {
         matches!(self.order, DrainOrder::Scan(_))
     }
 
-    /// Draining in lld's depth-first order.
     pub fn lld_order(&self) -> bool {
         matches!(self.order, DrainOrder::LldDepthFirst)
     }
@@ -542,7 +538,6 @@ impl<'tracking> Chosen<'tracking> {
         }
     }
 
-    /// Note that a drain starts with `queued` references left to settle.
     pub fn start_drain(&mut self, queued: usize) {
         if let Some(index) = &mut self.reasons {
             index.clear();
@@ -679,8 +674,6 @@ impl<'tracking> Chosen<'tracking> {
             self.claim_name(order, member, claim, key);
         }
     }
-    /// Ordered extraction has no speculative weak-definer bookkeeping.
-    /// Classify the member once, before sharing its definition-state walk.
     /// The claim depends on immutable metadata, not definition states.
     #[inline]
     pub fn ordered_claim(&self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) -> OrderedClaim {

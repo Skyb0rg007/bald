@@ -1,12 +1,9 @@
 //! Repeated plain references that LLD's ordered drain need not take up.
 //!
-//! A plain reference to a name that one archive provides extracts that
-//! name's only provider, unless the name is defined or the provider live by
-//! then. Whichever way an earlier such reference was decided, a later one to
-//! the same name is decided as a no-op: the name is defined, the provider is
-//! live, or the same default-version guard still blocks it. Chrome's link
-//! queues 780,000 of these beside the 160,000 references that decide
-//! anything.
+//! A plain reference to a name one archive provides extracts that only
+//! provider unless the name is defined or the provider live by then; a later
+//! reference to the same name is then a no-op. Large links queue several
+//! times more of these than references that decide anything.
 use crate::QueueEntry;
 
 /// The names with a plain reference pending no later than their provider.

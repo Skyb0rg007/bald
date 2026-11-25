@@ -4,19 +4,10 @@ use bald_pe_write_types::InputSectionRef;
 use rustc_hash::FxHashMap;
 use std::process::Command;
 
-/// Severity: wrong-output (code/data layout order). LLD's MinGW mode
-/// (`ld.lld -m i386pep`, `lld-link -lldmingw`) strips the `$suffix` of a
-/// COMDAT section named `.text$x`, `.data$x`, `.rdata$x`, `.pdata$x`,
-/// `.xdata$x` or `.eh_frame$x` before forming its partial section
-/// (`shouldStripSectionSuffix` in lld/COFF/Writer.cpp: for MinGW the suffix
-/// is only the COMDAT group name), so such sections stay in input order with
-/// the plain `.text`; non-COMDAT `$` sections are still sorted by name.
-/// Repro: `c1.o` = COMDAT `.text$zz` (0x01), plain `.text$mm` (0x02), COMDAT
-/// `.text$aa` (0x03); `c2.o` = `.text` (0x04, entry); `ld.lld -m i386pep c1.o
-/// c2.o` -> LLD 23 and 18: `01 03 .. 04 .. 02`; bald `04 .. 03 02 01`
-/// (every `-ffunction-sections` / inline-function COMDAT of a MinGW object
-/// is reordered alphabetically). Offending code: the `mingw_names` key in
-/// `discover`, crates/bald-pe-section-discovery/src/lib.rs.
+/// LLD's MinGW mode strips the `$suffix` of a COMDAT `.text$x`, `.data$x`,
+/// `.rdata$x`, `.pdata$x`, `.xdata$x` or `.eh_frame$x` (`shouldStripSectionSuffix`:
+/// the suffix is only the group name), so such sections keep input order
+/// with plain `.text`; non-COMDAT `$` sections are still sorted by name.
 #[test]
 fn mingw_comdat_dollar_sections_keep_input_order() {
     let dir = std::env::temp_dir().join(format!("bald-mingw-comdat-order-{}", std::process::id()));

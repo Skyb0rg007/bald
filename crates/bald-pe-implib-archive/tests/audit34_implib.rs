@@ -1,5 +1,5 @@
-//! Round-34 audit (IMPLIB) of the COFF import-library container against
-//! the archives LLD 23's lld-link `/implib` and llvm-lib `/def:` write.
+//! The COFF import-library container against the archives lld-link
+//! `/implib` and llvm-lib `/def:` write.
 
 /// The `(name, size field, body)` of each member, walking the headers.
 fn members(archive: &[u8]) -> Vec<(String, usize, &[u8])> {
@@ -16,20 +16,9 @@ fn members(archive: &[u8]) -> Vec<(String, usize, &[u8])> {
     out
 }
 
-/// Severity: wrong-output (archive bytes differ from LLD's; low).
-/// Reference: LLVM's archive writer (`computeSymbolTableSize` /
-/// `writeSymbolTable` and the string-table member in ArchiveWriter.cpp)
-/// pads the `/` linker members to an even size with NUL bytes *inside*
-/// the recorded member size, and the `//` long-name member with `\n`
-/// inside its size, so every special member's size field is even. GNU
-/// BFD (x86_64-w64-mingw32-ld --out-implib) also writes an even `/` size
-/// with a trailing NUL. Repro: `printf 'EXPORTS\n f2\n d1 DATA\n' >
-/// x.def; lld-link /dll /noentry a.obj /def:x.def /out:abcdefghijkl.dll`
-/// -> LLD 23: first `/` size 224 ending `\0`, `//` = `abcdefghijkl.dll\0\n`
-/// (size 18); bald: `/` size 223 and `//` size 17, each followed by an
-/// outside `\n` pad. Offending code: `write_named` in
-/// crates/bald-pe-implib-archive/src/lib.rs (`first_size`/`second_size`
-/// and the `//` body exclude the pad that `push_padding` adds after them).
+/// LLVM's archive writer pads the `/` linker members with NUL and the `//`
+/// member with `\n` *inside* the recorded size, so every special member's
+/// size field is even (GNU BFD's `/` too).
 #[test]
 fn a34_implib_03_special_members_include_their_padding_like_llvm() {
     // One member and one 4-byte symbol: the first linker member is

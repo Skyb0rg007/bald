@@ -1,15 +1,11 @@
 //! A mark that a forked link is still tearing down: writing its relink
-//! cache and the copy of its output the next link patches.
+//! cache and the copy of its output the next link patches. Without it a
+//! quick rebuild found neither and linked in full, so an edit loop faster
+//! than the teardown never patched; a link that finds the mark waits for
+//! about as long as a full link of that output would take.
 //!
-//! A build that links again within that time found neither, and linked in
-//! full; with a large output its own teardown then outlasted the next
-//! rebuild too, so an edit loop faster than the teardown never patched. A
-//! link that finds the mark waits for the teardown instead, for about as
-//! long as a full link of that output would take.
-//!
-//! The mark is `<cache>.busy`, locked by the process that made it and
-//! removed when it is done. One left by a process that died is not locked,
-//! and is not waited for.
+//! The mark is `<cache>.busy`, locked by the process that made it. One left
+//! by a process that died is not locked, and is not waited for.
 use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;

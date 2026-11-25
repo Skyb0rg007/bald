@@ -24,9 +24,8 @@ pub const PRODUCTION: ExtractionPolicy = ExtractionPolicy {
     parsed_spawn_min_extracted_bytes: 8 << 20,
     parsed_spawn_min_member_bytes: 4 << 10,
     // Resolving every lazy member's symbols up front repays itself only when
-    // the table is large enough that the drain's own probes dominate
-    // (Chrome); below it, members resolve when the drain first scans them,
-    // and the many never extracted (most of a libc.a) cost nothing.
+    // the drain's own probes dominate; below it, members resolve when first
+    // scanned, and the many never extracted cost nothing.
     eager_resolution_min_symbols: 1 << 16,
     // The per-file parallel seed merge builds and concatenates per-file
     // vectors; below this many seeds the single serial pass is less work.

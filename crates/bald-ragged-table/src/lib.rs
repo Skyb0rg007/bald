@@ -4,10 +4,7 @@ use std::ops::{Index, IndexMut};
 
 pub mod dense;
 
-/// A rectangular-in-ownership, ragged-in-shape table.
-///
-/// All entries share one allocation. `starts` preserves each row's natural
-/// length, while indexing remains `table[row][column]`.
+/// A ragged table in one allocation; `starts` keeps each row's length.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RaggedTable<T> {
     starts: Box<[usize]>,

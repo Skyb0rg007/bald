@@ -1,6 +1,5 @@
-//! Round-34 audit of PowerPC `.gnu.attributes` merging against GNU ld 2.42
-//! (`powerpc-linux-gnu-ld`, `_bfd_elf_ppc_merge_fp_attributes` and
-//! `ppc_elf_merge_obj_attributes`).
+//! PowerPC `.gnu.attributes` merging against GNU ld 2.42
+//! (`_bfd_elf_ppc_merge_fp_attributes`, `ppc_elf_merge_obj_attributes`).
 
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
@@ -52,18 +51,9 @@ fn merge(inputs: &[&[(u64, u64)]]) -> anyhow::Result<Attributes> {
     object_attributes::parse(&merged, b"gnu", true, object_attributes::is_string, &mut BTreeMap::new())
 }
 
-/// Severity: wrong-output (and a valid link refused).
 /// GNU ld reads only the defined fields of the three PowerPC tags
 /// (Tag_GNU_Power_ABI_FP & 0xf, Vector & 3, Struct_Return 1 or 2), ignores
-/// the unknown struct-return value 3 (a warning), and passes no other tag
-/// on: an output never carries Tag_unknown_6 or undefined value bits.
-/// Repro: `.gnu_attribute 6, 1` in o0.o: GNU's output has no
-/// `.gnu.attributes` tag, bald's Tag_unknown_6. `.gnu_attribute 4, 16` with
-/// `4, 1`: GNU "hard float", bald "(0x11), hard float". `.gnu_attribute 12, 3`
-/// with `12, 1`: GNU links (r3/r4), bald refuses "different small-struct
-/// return ABI".
-/// Offending code: bald-ppc32-attributes/src/lib.rs `merge` (copies every
-/// input tag, merges whole values).
+/// struct-return value 3 (a warning), and passes no other tag on.
 #[test]
 fn a34_attrs_14_ppc_attributes_keep_only_the_known_fields() {
     if !have_llvm_mc() {

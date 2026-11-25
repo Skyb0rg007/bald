@@ -238,14 +238,9 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         }
         eager.undefined.extend(runtime_roots.iter().copied());
 
-        // Snapshot shared summaries so the loader can append newly selected
-        // members without copying millions of IDs on every fixpoint restart.
-        // Alias activation only adds roots against the same archive index.
-        // Continue the completed graph instead of rebuilding every loaded
-        // member's definitions and references. Default-library discovery calls
-        // this function anew, so entry changes and new definers still restart.
-        // A malformed index can lie about definitions; preserve the original
-        // full restart and claim handling for that case.
+        // Continue the completed graph instead of rebuilding every loaded member's
+        // definitions and references. A malformed index can lie about
+        // definitions, so it keeps the full restart.
         let previous = previous_state.take().filter(|state| state.can_extend());
         let initial = if previous.is_some() { Vec::new() } else { summaries.clone() };
         if !exports.gnu {
@@ -613,9 +608,6 @@ fn weak_definitions(
     first_weak.into_keys().collect()
 }
 
-/// A regular COFF archive member's bytes: the members speculation parses.
-/// Selection itself loads imports and thin or bitcode members, and reparses a
-/// malformed object to report its diagnostic.
 /// A member's name and bytes for a speculative parse, named as its load
 /// names it; for a thin member (read only when `thin`), also its path and
 /// unrewritten bytes, which its load then takes rather than read it again.

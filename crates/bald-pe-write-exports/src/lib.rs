@@ -342,11 +342,9 @@ fn add_all_symbols<const ELIGIBLE_COMDATS: bool>(
     i386: bool,
     replace_directives: &mut rustc_hash::FxHashSet<BString>,
 ) {
-    // Specialize at the call site so ordinary links do not test COMDAT
-    // eligibility for every exported symbol or build an eligibility set.
-    // A symbol an import library defines comes with its `__imp_` pointer:
-    // it is the DLL's import, not its export. When GNU --exclude-libs needs
-    // eligible discarded COMDAT names too, collect both in one traversal.
+    // A symbol an import library defines comes with its `__imp_` pointer: it
+    // is the DLL's import, not its export. GNU --exclude-libs also needs the
+    // eligible discarded COMDAT names, collected in the same traversal.
     let (imported, eligible_comdats) = if ELIGIBLE_COMDATS {
         let mut imported = rustc_hash::FxHashSet::default();
         let mut eligible = rustc_hash::FxHashSet::default();

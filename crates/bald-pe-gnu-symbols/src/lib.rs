@@ -1,10 +1,9 @@
 //! The symbols GNU ld's PE linker script and emulation define in every
 //! image: section bounds (`__data_start__`, `__bss_end__`, `__IAT_start__`,
-//! the `.CRT` and `.tls` markers, ...) and the header settings as absolute
+//! the `.CRT` and `.tls` markers, ...) and header settings as absolute
 //! values (`__major_os_version__`, `__dll__`, ...). `__end__` stays
-//! undefined: GNU ld discards the empty section that would hold it. Programs may reference
-//! them, and GNU ld's symbol table lists them. A definition from the inputs
-//! or from bald itself takes precedence.
+//! undefined: GNU ld discards the empty section that would hold it. A
+//! definition from the inputs or from bald itself takes precedence.
 
 use bald_coff::CoffObject;
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
@@ -71,7 +70,7 @@ fn mingw_bounds<'a>(symbols: &mut Symbols<'a>, objects: &'a [CoffObject<'a>], pr
     };
     let data = named(prepared, b".data");
     let sections = [b".data".as_slice(), b".bss"];
-    // Each object's spans of both, in parallel (Chromium: 135 ms serially),
+    // Each object's spans of both, in parallel,
     // combined in input order: the first contribution names the section.
     let spans: Vec<[Range; 2]> = (objects.par_iter().enumerate())
         .map(|(oi, object)| {

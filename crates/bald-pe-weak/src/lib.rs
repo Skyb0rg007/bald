@@ -105,8 +105,7 @@ impl<'a> Selection<'a> {
         Ok(())
     }
     /// [`Self::add_object`] for every object in order. The weak externals are
-    /// found in parallel (every symbol of every object, serially, cost Godot
-    /// 10 ms) and inserted in input order.
+    /// found in parallel and inserted in input order.
     pub fn add_objects<const ORDERED: bool>(
         &mut self,
         objects: &'a [CoffObject<'a>],

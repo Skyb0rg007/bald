@@ -324,12 +324,11 @@ pub fn replace_global_references(
     Ok(out)
 }
 
+/// Which names' public symbols go.
+pub type Retired<'a> = &'a (dyn Fn(&[u8]) -> bool + Sync);
 /// The publics stream (PSI) with these names' public records replaced:
 /// any old S_PUB32 of the same name leaves its hash and address map, and a
 /// new record, appended to the symbol records, takes its place in both.
-/// Which names' public symbols go.
-pub type Retired<'a> = &'a (dyn Fn(&[u8]) -> bool + Sync);
-
 pub fn replace_publics(
     psi: &[u8],
     global: &mut Vec<u8>,

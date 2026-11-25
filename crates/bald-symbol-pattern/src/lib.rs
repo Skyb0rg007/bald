@@ -12,10 +12,8 @@ pub enum Pattern {
     Raw(Box<raw::RawPattern>),
     /// A literal name, matched exactly (the common case).
     Exact(String),
-    /// `prefix*`: the shape almost every real pattern has — `.text.*`,
-    /// `_ZTS*`, `crtbegin*`. Matching it is a `starts_with`, where running
-    /// the general matcher over it measured 8.6% of a link whose script was
-    /// GNU ld's own.
+    /// `prefix*`: the shape almost every real pattern has, matched with a
+    /// `starts_with`.
     Prefix(String),
     /// `*suffix`.
     Suffix(String),
@@ -226,9 +224,7 @@ fn escaped_literal(b: &[u8]) -> Option<String> {
 }
 
 /// A star-only glob with its middle runs' substring searchers built once:
-/// every exported name is tested against every such pattern, and building a
-/// searcher per test dominated classification (TensorFlow: 1.5M names, 24
-/// `*literal*` patterns).
+/// every exported name is tested against every such pattern.
 #[derive(Debug, Clone)]
 pub struct StarGlob {
     text: String,

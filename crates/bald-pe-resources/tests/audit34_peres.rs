@@ -1,6 +1,5 @@
-//! Audit 34 (PERES): resource merging and manifests against lld-link 23.1.1
-//! and GNU ld 2.44 (`bfd/peXXigen.c` `rsrc_process_section`; GNU 2.41.90
-//! output was checked where it does not crash).
+//! Resource merging and manifests against lld-link 23.1.1 and GNU ld 2.44
+//! (`bfd/peXXigen.c` `rsrc_process_section`).
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRecorder;
@@ -131,17 +130,8 @@ fn hex(text: &str) -> Vec<u8> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
 }
 
-/// Severity: wrong-output (resource layout).
-/// lld-link (WindowsResourceParser / WindowsResourceCOFFWriter) keeps a
-/// string table and a data list in the order the resources are first read
-/// and writes both in that order; only the directory entries are sorted.
-/// Bald's in-process converter writes the name strings and the data blobs
-/// in sorted tree order instead (its llvm-cvtres fallback gets them right).
-/// Repro: one `.res` with RCDATA zeta, Alpha, beta, _u, B, é, 5;
-/// `lld-link main.obj s.res`; compare `.rsrc` (data RVAs rebased to the
-/// section). Offender: crates/bald-pe-resources/src/resources/coff.rs
-/// `object` (strings and `data_entries` collected while walking the
-/// sorted BTreeMaps).
+/// lld-link keeps the string table and data list in first-read order; only
+/// the directory entries are sorted.
 #[test]
 fn a34_peres_01_strings_and_data_keep_input_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -176,15 +166,8 @@ fn a34_peres_01_strings_and_data_keep_input_order() {
     assert_eq!(section(&object), expected);
 }
 
-/// Severity: wrong-output (invalid link accepted).
-/// lld's MinGW mode (WindowsResourceParser::cleanUpManifests) allows one
-/// RT_MANIFEST ID 1 besides a language-0 default: with two non-zero
-/// languages left it reports "duplicate non-default manifests with
-/// languages 1031 in m2.res and 1033 in m1.res" (GNU ld 2.44: ".rsrc merge
-/// failure: multiple non-default manifests"). Bald links both.
-/// Repro: `lld-link -lldmingw main.obj m1.res m2.res`, manifests ID 1 in
-/// languages 1033 and 1031. Offender: crates/bald-pe-resources/src/resources/coff.rs
-/// `object` (the `mingw` RT_MANIFEST clean-up only removes language 0).
+/// lld's MinGW mode allows one RT_MANIFEST ID 1 besides a language-0
+/// default; two non-zero languages are "duplicate non-default manifests".
 #[test]
 fn a34_peres_02_mingw_rejects_two_non_default_manifests() {
     let dir = tempfile::tempdir().unwrap();
@@ -196,13 +179,8 @@ fn a34_peres_02_mingw_rejects_two_non_default_manifests() {
     assert_eq!(error.to_string(), expected);
 }
 
-/// Severity: wrong-output (resource dropped).
-/// lld's MinGW clean-up only looks at RT_MANIFEST name ID 1
-/// (CREATEPROCESS_MANIFEST_RESOURCE_ID); other manifest IDs keep their
-/// language-0 entry. Bald drops language 0 under every manifest name.
-/// Repro: `lld-link -lldmingw main.obj m3.res` with RT_MANIFEST ID 2 in
-/// languages 0 and 1033: lld keeps both. Offender:
-/// crates/bald-pe-resources/src/resources/coff.rs `object` (`for languages in names.values_mut()`).
+/// lld's MinGW clean-up only looks at RT_MANIFEST name ID 1; other manifest
+/// IDs keep their language-0 entry.
 #[test]
 fn a34_peres_03_mingw_keeps_language_zero_of_other_manifest_ids() {
     let dir = tempfile::tempdir().unwrap();
@@ -216,14 +194,8 @@ fn a34_peres_03_mingw_keeps_language_zero_of_other_manifest_ids() {
     assert_eq!(languages, [0, 1033]);
 }
 
-/// Severity: wrong-output (valid link refused).
-/// lld's MinGW mode ignores a repeated default manifest (RT_MANIFEST ID 1,
-/// language 0; `shouldIgnoreDuplicate`), as every mingw-w64 object built
-/// with the CRT's default-manifest.o may bring one; GNU ld drops it too.
-/// Bald reports "duplicate resource" for it.
-/// Repro: `lld-link -lldmingw main.obj m0.res m0b.res` (two copies of a
-/// language-0 manifest): lld links. Offender:
-/// crates/bald-pe-resources/src/resources/coff.rs `object` (`default_manifest` only when `gnu`).
+/// lld's MinGW mode ignores a repeated default manifest (ID 1, language 0;
+/// `shouldIgnoreDuplicate`), as mingw-w64's default-manifest.o may bring one.
 #[test]
 fn a34_peres_04_mingw_ignores_repeated_default_manifest() {
     let dir = tempfile::tempdir().unwrap();
@@ -235,14 +207,8 @@ fn a34_peres_04_mingw_ignores_repeated_default_manifest() {
     assert_eq!(leaves(&section(&object)).len(), 1);
 }
 
-/// Severity: wrong-output (wrong resource kept, diagnostic order).
-/// lld (`convertResToCOFF`) parses the `.res` files first and the resource
-/// objects after them, so with `/force:multipleres` the `.res` copy of a
-/// duplicate wins and the diagnostic reads "in r3.res and in r3.obj".
-/// Bald merges the objects first, keeping the object's copy.
-/// Repro: `lld-link -lldmingw main.obj r3.obj r3b.res /force:multipleres`,
-/// both defining RCDATA 3/1033. Offender: crates/bald-pe-resources/src/resources/coff.rs
-/// `object` (`let mut sources = precompiled;` then the `.res` inputs).
+/// lld parses `.res` files before resource objects, so with
+/// `/force:multipleres` the `.res` copy of a duplicate wins.
 #[test]
 fn a34_peres_05_mingw_res_files_merge_before_resource_objects() {
     let dir = tempfile::tempdir().unwrap();
@@ -260,15 +226,8 @@ fn a34_peres_05_mingw_res_files_merge_before_resource_objects() {
     );
 }
 
-/// Severity: wrong-output (resource directory order).
-/// GNU ld 2.44 sorts named entries with `rsrc_cmp`, a case-insensitive
-/// comparison (`towlower` of each UTF-16 unit, then length), so `_x`
-/// (0x5f) precedes `b`, and `b` precedes `Ba`. Bald's GNU-style merge sorts by
-/// UTF-16 ordinal (`A`-`Z` before `_` before `a`-`z`).
-/// Repro: windres objects for `b`/`_x` and `Ba` RCDATA (names kept as
-/// written via a `.res`), `x86_64-w64-mingw32-ld -e start gm.o c1.o c2.o`:
-/// GNU lists `_x`, `b`, `Ba`. Offender: crates/bald-pe-resources/src/resources/coff.rs
-/// `Name` (derived `Ord`) used by the GNU merge in `object`.
+/// GNU ld sorts named entries case-insensitively (`rsrc_cmp`: `towlower` of
+/// each UTF-16 unit, then length), so `_x` precedes `b` precedes `Ba`.
 #[test]
 fn a34_peres_06_gnu_merge_sorts_names_case_insensitively() {
     let dir = tempfile::tempdir().unwrap();
@@ -283,16 +242,8 @@ fn a34_peres_06_gnu_merge_sorts_names_case_insensitively() {
     assert_eq!(names, ["_x", "b", "Ba"]);
 }
 
-/// Severity: wrong-output (resource layout).
-/// GNU ld 2.44 `rsrc_process_section` writes the merged `.rsrc` as all
-/// directory tables, then every data entry (`next_leaf`), then the name
-/// strings (padded to 8), then the data. Bald's GNU-style merge writes the
-/// strings before the data entries.
-/// Repro: `x86_64-w64-mingw32-ld -e start gm.o g1.o g2.o` with two windres
-/// objects holding named RCDATA (GNU 2.41.90: data entries at 0x100,
-/// strings at 0x160; bald: strings at 0x100, entries at 0x120).
-/// Offender: crates/bald-pe-resources/src/resources/coff.rs `object` (`if gnu { append_strings }`
-/// before the data entries).
+/// GNU ld writes all directory tables, then every data entry, then the name
+/// strings (padded to 8), then the data.
 #[test]
 fn a34_peres_07_gnu_merge_writes_data_entries_before_strings() {
     let dir = tempfile::tempdir().unwrap();
@@ -307,16 +258,8 @@ fn a34_peres_07_gnu_merge_writes_data_entries_before_strings() {
     assert_eq!(u32_at(&tree, 24 + 16) & 0x7fff_ffff, (tables + 2 * 16) as u32, "strings follow the data entries");
 }
 
-/// Severity: wrong-output (resource dropped).
-/// GNU ld 2.44 drops a language-0 (default) manifest only while merging two
-/// RT_MANIFEST ID 1 directories (`rsrc_sort_entries`: the one holding just
-/// language 0 goes). One object's own ID 1 with languages 0 and 1033 is
-/// kept whole (GNU 2.41.90: both languages after linking it with an
-/// unrelated RCDATA object). Bald drops language 0 whenever ID 1 ends up
-/// with exactly two languages.
-/// Repro: `x86_64-w64-mingw32-ld -e start gm.o mb.o r3.o`, mb.o holding
-/// RT_MANIFEST 1 in languages 0 and 1033. Offender:
-/// crates/bald-pe-resources/src/resources/coff.rs `object` (`languages.len() == 2`).
+/// GNU ld drops a language-0 manifest only while merging two RT_MANIFEST
+/// ID 1 directories; one object's own ID 1 with languages 0 and 1033 is kept.
 #[test]
 fn a34_peres_08_gnu_merge_keeps_one_objects_default_manifest() {
     let dir = tempfile::tempdir().unwrap();
@@ -331,18 +274,8 @@ fn a34_peres_08_gnu_merge_keeps_one_objects_default_manifest() {
     assert_eq!(manifests, [0, 1033]);
 }
 
-/// Severity: wrong-output (valid link refused).
-/// lld-link converts every `.res` in-process and ignores DataVersion, so a
-/// `.res` with a non-zero DataVersion links like any other: duplicates obey
-/// `/force:multipleres` and, in MinGW mode, it merges with resource objects.
-/// Bald sends such a file to the external converter, which fails the link
-/// on any duplicate ("resource tool llvm-cvtres failed: duplicate
-/// resource") and cannot merge with objects ("cannot merge precompiled COFF
-/// resources with .res inputs that need cvtres").
-/// Repro: `lld-link main.obj dv1.res r2.res /force:multipleres` and
-/// `lld-link -lldmingw main.obj dv1.res r3.obj` (dv1.res: DataVersion 1).
-/// Offender: crates/bald-pe-resources/src/resources/coff.rs `res_resources`
-/// (`u32_at(header, pos)? != 0` rejects the file) and resources.rs `build`.
+/// lld-link ignores DataVersion: such a `.res` obeys `/force:multipleres`
+/// and merges with resource objects in MinGW mode.
 #[test]
 fn a34_peres_09_data_version_does_not_need_the_external_converter() {
     let dir = tempfile::tempdir().unwrap();
@@ -357,15 +290,7 @@ fn a34_peres_09_data_version_does_not_need_the_external_converter() {
     assert_eq!(leaves(&section(&merged)).len(), 2);
 }
 
-/// Severity: wrong-output (valid link refused).
-/// A COFF resource directory entry's integer ID is 32 bits (PE format,
-/// "Resource Directory Entries"); lld's MinGW merge (WindowsResourceParser,
-/// `addIDChild(uint32_t)`) keeps an ID above 0xffff. Bald refuses the object:
-/// "malformed .rsrc resource directory: resource ID is too large".
-/// Repro: patch a cvtres object's RCDATA name ID 3 to 0x10003,
-/// `lld-link -lldmingw main.obj big.obj r4.obj`: lld lists name ID 65539.
-/// Offender: crates/bald-pe-resources/src/resources/tree.rs `directory`
-/// (`u16::try_from(id)`), `coff::Name::Id(u16)`.
+/// Resource IDs are 32 bits; lld's MinGW merge keeps an ID above 0xffff.
 #[test]
 fn a34_peres_10_merge_keeps_32_bit_resource_ids() {
     let dir = tempfile::tempdir().unwrap();
@@ -379,13 +304,8 @@ fn a34_peres_10_merge_keeps_32_bit_resource_ids() {
     assert_eq!(names, ["#4", "#65539"]);
 }
 
-/// Severity: wrong-output (resource data entry).
-/// lld's WindowsResourceCOFFWriter writes every data entry's CodePage as 0,
-/// also for resources read from resource objects in a MinGW merge (GNU ld
-/// keeps the input's). Bald copies the object's code page.
-/// Repro: patch a cvtres object's data entry CodePage to 1252,
-/// `lld-link -lldmingw main.obj cp.obj r4.obj`: lld's entry has Codepage 0.
-/// Offender: crates/bald-pe-resources/src/resources/coff.rs `object` (data entry writer).
+/// lld writes every data entry's CodePage as 0, also for MinGW-merged
+/// resource objects (GNU ld keeps the input's).
 #[test]
 fn a34_peres_11_mingw_merge_writes_zero_code_pages() {
     let dir = tempfile::tempdir().unwrap();

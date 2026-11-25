@@ -34,8 +34,7 @@ pub fn build_reusing<'a>(
     let mut target_count = 0usize;
     let mut alignment_and = u32::MAX;
     let mut alignment_or = 0;
-    // Each object's candidates in parallel (every section of every object,
-    // serially, cost Godot 17 ms); ids and target ranges follow input order.
+    // Each object's candidates in parallel; ids and target ranges follow input order.
     let candidates: Vec<Vec<usize>> = (objects.par_iter().enumerate())
         .map(|(oi, object)| {
             (0..object.sections.len())
@@ -81,8 +80,7 @@ pub fn build_reusing<'a>(
         let input = nodes[i].input;
         objects[input.object().index()].relocs(input.section().index()).map(|r| (r.virtual_address, r.rtype))
     };
-    // Hashed in parallel, as partition hashed them before the retained seeds:
-    // serially, this was Godot's slowest ICF step (34 ms became 215 ms).
+    // Hashed in parallel, as partition hashed them before the retained seeds.
     let seeds: Vec<u64> = nodes
         .par_iter()
         .map(|node| {

@@ -205,8 +205,7 @@ pub fn in_range(site: u64, target: u64, range: i64) -> bool {
 
 /// Pass each of file `file_idx`'s branches to `push` in relocation order,
 /// the order that associates a call with its pessimistic plan after layout
-/// changes its address. Neither planning nor routing stores every branch:
-/// Chrome has nine million, and keeping them cost 200 MB of writes per pass.
+/// changes its address. Storing every branch would be too costly.
 pub fn file_calls(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,

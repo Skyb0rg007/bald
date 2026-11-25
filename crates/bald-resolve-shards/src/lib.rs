@@ -128,14 +128,9 @@ pub fn resolve_phase1<'link>(
                 // name before its symbol or strtab line is read.
                 if m.len != 0 && renamed.sampled(m.len, m.h) && obj.symbols[sym_idx].is_undef() {
                     let sym = &obj.symbols[sym_idx];
-                    // SAFETY: a non-zero `m.len` means parse reached the
-                    // scanning path in `c_str_hash2`, so `st_name` is inside
-                    // `strtab` and the NUL scan bounded the length by the
-                    // remainder: `st_name + m.len <= strtab.len()`. The string
-                    // table is immutable after parse. A zero length is the
-                    // out-of-range early return, whose empty range would be
-                    // out of bounds here; no `--wrap` name is empty, so
-                    // skipping the lookup is also semantically identical.
+                    // SAFETY: a non-zero `m.len` means `c_str_hash2` bounded the NUL
+                    // scan inside the immutable `strtab`. A zero length (out of range)
+                    // is skipped; no `--wrap` name is empty.
                     let name = unsafe {
                         obj.strtab.get_unchecked(sym.st_name as usize..sym.st_name as usize + m.len as usize)
                     };
@@ -263,11 +258,9 @@ const SYMBOL_AHEAD: usize = 16;
 const FILE_AHEAD: usize = 8;
 
 /// A second walk over one shard's occurrences, kept a fixed distance ahead
-/// of the resolving walk. That walk is memory-latency bound: each occurrence
-/// reads a symbol record scattered through its file's table, each file
-/// starts a fresh occurrence slice, and definitions read the file's COMDAT
-/// discard flags. The cursors request those lines early. Only large links
-/// run it (`prefetch_ahead`): it cost 7% of w1's instructions.
+/// of the memory-latency-bound resolving walk, prefetching the symbol
+/// records, occurrence slices and COMDAT flags it will read. Only large
+/// links run it (`prefetch_ahead`).
 struct Cursor<'a, 'link> {
     files: &'a [FileRef<'link>],
     per_file: &'a [FileOccurrences<'link>],
@@ -421,10 +414,8 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
         .collect();
     let fg_out = &fg_out;
     let resolve_shard = |s: usize| {
-        // Exact occurrence count for THIS shard (hash imbalance made the
-        // average-based capacity grow-and-rehash the unlucky shards).
-        // The final input count and every per-file offset are u32-bounded,
-        // so their sum cannot overflow usize on Bald's 64-bit hosts.
+        // Exact occurrence count for this shard; per-file offsets are u32-bounded,
+        // so the sum cannot overflow usize on 64-bit hosts.
         let cap: usize = per_file.iter().map(|(_, off)| (off[s + 1] - off[s]) as usize).sum();
         // A file-global entry packs the shard-local GlobalId below the
         // shard tag. The occurrence count is an upper bound on distinct
@@ -468,15 +459,9 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     }
                     OccName::Original { len: 0, confirm } => (b"", confirm),
                     OccName::Original { len: name_len, confirm } => {
-                        // SAFETY: this non-zero `occ.len` was copied from the
-                        // parse-time `GsymMeta` row, which is only non-zero
-                        // when `c_str_hash2` found `st_name` inside `strtab`
-                        // and bounded its NUL scan by the remainder — hence
-                        // `st_name + occ.len <= strtab.len()`. The string
-                        // table is immutable after parse, so that proof still
-                        // holds here; the zero case took the branch above.
-                        // Reuse it instead of checking both slice bounds
-                        // again for every occurrence.
+                        // SAFETY: a non-zero `occ.len` from `GsymMeta` means
+                        // `c_str_hash2` bounded the NUL scan inside the immutable
+                        // `strtab`; the zero case took the branch above.
                         let name =
                             unsafe { obj.strtab.get_unchecked(sym.st_name as usize..sym.st_name as usize + name_len) };
                         (name, confirm)

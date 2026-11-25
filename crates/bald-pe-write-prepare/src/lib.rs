@@ -172,7 +172,6 @@ pub struct PrepareOptions<'a> {
     pub safe_seh: bool,
     /// Duplicate weak definitions: error, or warning under `/FORCE:MULTIPLE`.
     pub duplicate_weak: Option<bool>,
-    /// The entry symbol, if any.
     pub entry: &'a str,
 }
 #[derive(Clone, Copy)]

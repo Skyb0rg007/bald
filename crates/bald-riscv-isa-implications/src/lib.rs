@@ -220,11 +220,9 @@ mod tests {
         assert_eq!(entry("p").map(|e| e.version), Some((0, 21)));
     }
 
-    /// Expands every extension alone, every pair, and every combination's
-    /// parts (alone and with each base) and fingerprints the expansions and
-    /// dependency verdicts; the value was taken from the original
-    /// `(name, major, minor, implied)` table implementation, which the
-    /// packed table replaced.
+    /// Fingerprints the expansions and dependency verdicts of every extension
+    /// alone, every pair, and every combination's parts (alone and with each
+    /// base).
     #[test]
     fn expansions_and_dependency_verdicts_are_unchanged() {
         let mut text = String::new();

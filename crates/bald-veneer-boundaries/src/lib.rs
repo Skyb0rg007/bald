@@ -109,7 +109,7 @@ pub struct Prebuilt<'a>(Index<'a>);
 
 /// Where the last nonempty input of each of `outputs` ends (the output's
 /// size when it has none), and each output's boundary index: one pass over
-/// the placements serves both (Chrome debug arm64: 41M placements).
+/// the placements serves both.
 pub fn inputs_ends<'view>(
     layout: VeneerLayout<'view, '_>,
     files: &[FileRef<'_>],
@@ -118,7 +118,7 @@ pub fn inputs_ends<'view>(
     let slot = |output: OutputSectionId| outputs.iter().position(|&o| o == output);
     let fresh = || (vec![None::<u64>; outputs.len()], outputs.iter().map(|_| Part::new()).collect::<Vec<_>>());
     // Each fold keeps its own 64-bucket part per output, and boundary queries
-    // walk every part: let a fold span many files (Chrome arm64: ~10k folds).
+    // walk every part: let a fold span many files.
     let folds: Vec<(Vec<Option<u64>>, Vec<Part<'view>>)> = (layout.placements.par_iter().zip(files))
         .with_min_len(64)
         .fold(fresh, |(mut ends, mut parts), (placements, file)| {

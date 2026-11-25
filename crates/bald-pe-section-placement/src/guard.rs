@@ -37,8 +37,7 @@ fn classify<'a>(
     roots: &[&'a [u8]],
     imports: bool,
 ) -> (Vec<Vec<bool>>, FxHashMap<&'a [u8], bool>) {
-    // Every object's relocations or `.gfids` tables, in parallel (Chromium:
-    // half a second serially), merged in input order: the names enter the
+    // Every object's relocations or `.gfids` tables, in parallel, merged in input order: the names enter the
     // map in the same order as a serial walk's.
     let marks: Vec<Marks<'a>> = (objects.par_iter().enumerate())
         .map(|(oi, object)| object_marks(oi, object, placements, &roles[oi], folds))

@@ -10,11 +10,8 @@ use bald_parallel_write::{prefetch_ahead, prefetch_read};
 use bald_resolve_types::{NSHARDS, same_name};
 
 /// COMDAT group deduplication: for each GRP_COMDAT signature, the first file
-/// (in link order) owns the group; every other file's group members are
-/// discarded before layout. Runs after archive extraction (only live files
-/// can own a group — mold's ordering lesson) and before layout.
-///
-/// Returns, for each file, an optional per-section discard mask.
+/// in link order owns the group; other files' members are discarded. Runs
+/// after archive extraction: only live files can own a group.
 pub fn dedup_comdats<'link>(storage: &'link LinkStorage, files: &[FileRef<'link>], lld: bool) -> Result<Discards> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
@@ -24,19 +21,12 @@ pub fn dedup_comdats<'link>(storage: &'link LinkStorage, files: &[FileRef<'link>
         return Ok(Discards { masks, dropped_bytes: dropped });
     }
 
-    // A C++ link carries tens of thousands of COMDAT groups (66k on a mold
-    // self-link, ~10 ms serial), and the per-group work — decoding + hashing
-    // a long mangled signature, a scattered read of the group content — is
-    // exactly the shape everything else here shards by name route. Ownership
-    // is "first file in command-line order defining the signature"; a
-    // signature's occurrences all land in one shard, and each shard walks
-    // files in order, so the winner per signature is identical to the
-    // serial scan's.
+    // Sharded by name route: a signature's occurrences all land in one shard
+    // and each shard walks files in command-line order, so the winner matches
+    // the serial scan's.
 
-    // Phase A (parallel per shard): first occurrence wins, later ones lose.
-    // Parse already built each file's stable shard partition while its group
-    // descriptors were hot; this phase only streams the selected ranges.
-    // losers keep their content slice for the mask fill.
+    // Phase A (parallel per shard): first occurrence wins, later ones lose and
+    // keep their content slice for the mask fill.
     let read_order = bald_resolve_load_order::group_files(files);
     let prefetch = prefetch_ahead();
     let reordered_prefetch: Option<Vec<FileRef<'link>>> =
@@ -45,15 +35,10 @@ pub fn dedup_comdats<'link>(storage: &'link LinkStorage, files: &[FileRef<'link>
     let losers: Vec<Vec<LostGroup<'link>>> = (0..NSHARDS)
         .into_par_iter()
         .map(|sh| {
-            // The occurrences routed to this shard bound the distinct
-            // signatures it can hold, and parse already recorded each file's
-            // per-shard range. Sizing once avoids rehashing while the table
-            // grows, otherwise the dominant cost here on a C++ link. C++
-            // links repeat each signature about three times (Chrome debug:
-            // 14.8M occurrences, 4.9M distinct), so half the bound still
-            // avoids rehashing while faulting in half the pages. The loser
-            // list reserves the full bound: untouched capacity costs no
-            // faults, and it never reallocates.
+            // Size once from the shard's occurrence count to avoid rehashing. C++
+            // links repeat each signature about three times, so half the bound still
+            // avoids rehashing while faulting in half the pages. The loser list
+            // reserves the full bound: untouched capacity costs no faults.
             let cap: usize = files.iter().map(|o| (o.comdat_offsets[sh + 1] - o.comdat_offsets[sh]) as usize).sum();
             let mut table: hashbrown::HashTable<(u64, u32), ArenaAlloc> =
                 hashbrown::HashTable::with_capacity_in(cap / 2, ArenaAlloc::new(storage));
@@ -94,12 +79,8 @@ pub fn dedup_comdats<'link>(storage: &'link LinkStorage, files: &[FileRef<'link>
         })
         .collect();
 
-    // Phase B: fill each file's discard mask in parallel. Every shard's
-    // losers are already in file order, so a file finds its own by binary
-    // search instead of a serial regrouping pass. Member indices are
-    // validated for losing groups only.
-    // Each file's dropped copied bytes come from the losing groups' parse-time
-    // sums, so the live-size estimate need not read every losing header.
+    // Every shard's losers are already in file order, so a file finds its own
+    // by binary search. Member indices are validated for losing groups only.
     let filled = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| -> Result<_> {
         let file = FileId::from_usize_unchecked(fi);
         let mut mask: Option<Vec<bool>> = None;

@@ -67,12 +67,9 @@ impl AssignedExport {
     }
 }
 
-/// Parse the common grammar used by command-line and `.drectve` `/EXPORT:`
-/// requests. Options after a comma (`DATA`, `NONAME`, `PRIVATE`, or an
-/// ordinal) do not change which COFF definition supplies an alias's RVA.
-/// `EXPORTAS,name`, as in lld-link 23, takes the rest of the value and so
-/// comes last. `==name` retains the legacy serialized import-name option;
-/// DEF statements construct the same request fields directly.
+/// Parse the common grammar of command-line and `.drectve` `/EXPORT:`
+/// requests. `EXPORTAS,name`, as in lld-link 23, takes the rest of the value
+/// and so comes last.
 pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
     // Ordinary names have neither delimiter. Scan them once; for an alias,
     // resume at its target rather than scanning the public name again.

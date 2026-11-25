@@ -1,5 +1,5 @@
-//! Round-34 audit (COFFIN): optional-header aggregates for unusual COFF
-//! section flags, against LLD 23.1.1's lld-link.
+//! Optional-header aggregates for unusual COFF section flags, against
+//! lld-link 23.1.1.
 use bald_pe_write_headers::{
     CoffOptions, HeaderInputs, HeaderOptions, OptionalHeaderOptions, pe_offset_for, write_headers,
 };
@@ -71,20 +71,9 @@ fn code_and_initialized_sizes(sections: &[OutSec]) -> (u32, u32) {
     (field(4), field(8))
 }
 
-/// Severity: wrong-output (optional-header field). LLD's
-/// `Writer::getSizeOfInitializedData` sums `getRawSize()` of every output
-/// section whose characteristics include `IMAGE_SCN_CNT_INITIALIZED_DATA`,
-/// whether or not it is also code, and nothing else; `SizeOfCode` is the
-/// `.text` section's raw size. bald files sections by their *first* content
-/// flag instead: a code section flagged code + initialized data (`.text` or
-/// another, 0x60500060) is never counted as initialized data, and a section
-/// with no content flags at all (characteristics 0) is. Repro (x86-64 COFF
-/// objects, `lld-link /entry:main /nodefaultlib`): `.text` flagged
-/// 0x60500060 -> LLD 23 `SizeOfInitializedData: 512`, bald 0; plain `.text`
-/// plus a `.foo` code section flagged 0x60500060 -> LLD 512, bald 0; plain
-/// `.text` plus an 8-byte `.foo` with characteristics 0 -> LLD 0, bald 512.
-/// Offending code: `write_headers_inner`, crates/bald-pe-write-headers/src/lib.rs
-/// (the `size_init` aggregate).
+/// LLD's `getSizeOfInitializedData` sums the raw size of every section
+/// flagged `IMAGE_SCN_CNT_INITIALIZED_DATA`, code or not, and nothing else;
+/// `SizeOfCode` is `.text`'s raw size.
 #[test]
 fn a34_coffin_03_lld_initialized_data_size_follows_the_section_flag() {
     let text_init = section(b".text", 0x6050_0060, 0x1000, 1, 0x400);

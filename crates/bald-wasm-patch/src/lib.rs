@@ -82,7 +82,7 @@ impl Patcher<'_, '_> {
         bytes: &mut [u8],
     ) -> Result<()> {
         // Applied directly: proving and replaying a retained chunk cost twice
-        // the relocation it skips (a Rust program's emit: 127 ms against 46).
+        // the relocation it skips.
         self.apply(oi, c, data_index, tombstone, code_offsets, Destination { bytes, offsets: None })
     }
     fn apply(

@@ -59,19 +59,13 @@ fn run_emulated(qemu: &str, sysroot: &str, exe: &Path, lib_dir: &Path) -> Output
     command.env("LD_LIBRARY_PATH", lib_dir).output().expect("run linked program")
 }
 
-/// A C++ program that throws across a recursive call and catches by reference —
-/// exercises the full unwinder: `.eh_frame` CFI, the `.eh_frame_hdr` search
-/// table, the personality routine, and the `.gcc_except_table` LSDA (whose
-/// typeinfo/personality pointers, on a PIE, resolve through `DW.ref.*` data
-/// slots that need symbolic dynamic relocations against libstdc++).
+/// A C++ program that throws across a recursive call and catches by
+/// reference. On a PIE the LSDA's `DW.ref.*` slots need symbolic dynamic
+/// relocations against libstdc++.
 pub const EXC_CPP: &str = include_str!("fixtures/exc_cpp.cpp");
 
 /// Cross-compile EXC_CPP with `<prefix>g++` using bald as `ld`, then run the
-/// PIE under qemu-user. Skips cleanly when the cross toolchain or emulator is
-/// absent. Covers the aarch64/riscv64 unwinder paths that x86-64 does not: the
-/// symbolic `R_AARCH64_ABS64` / `R_RISCV_*` dynamic relocations for the
-/// `DW.ref.*` exception slots, and (riscv64) the `R_RISCV_SET_ULEB128` /
-/// `R_RISCV_SUB_ULEB128` label differences in `.gcc_except_table`.
+/// PIE under qemu-user; skips when the toolchain or emulator is absent.
 pub fn cross_cxx_exceptions(prefix: &str, qemu: &str, sysroot: &str) {
     let Some(gxx) = cross_gxx(prefix, qemu) else {
         return;
@@ -85,11 +79,8 @@ pub fn cross_cxx_exceptions(prefix: &str, qemu: &str, sysroot: &str) {
 }
 
 /// A polymorphic type whose vtable/typeinfo live in a shared library, used
-/// across the DSO boundary (a virtual call, a `dynamic_cast`, and an exception
-/// thrown from the library and caught in the executable). The library link is
-/// what this exercises: the vtable is a preemptible vague-linkage export, so
-/// its own GOT slot (the constructor loads the vtable address through it) needs
-/// a GLOB_DAT — a locally-defined-but-preemptible symbol, not a plain import.
+/// across the DSO boundary. The vtable is a preemptible vague-linkage export,
+/// so its own GOT slot needs a GLOB_DAT.
 pub const DSO_LIB_CPP: &str = include_str!("fixtures/dso_lib_cpp.cpp");
 
 pub const DSO_MAIN_CPP: &str = include_str!("fixtures/dso_main_cpp.cpp");
@@ -124,12 +115,8 @@ pub fn cross_dso_polymorphism(prefix: &str, qemu: &str, sysroot: &str) {
     assert_eq!(res.status.code(), Some(0));
 }
 
-/// A shared library whose `compute` calls its own exported `helper`. Under
-/// default (non-`-Bsymbolic`) ELF semantics that call is preemptible, so an
-/// `LD_PRELOAD` must be able to redirect it: the intra-DSO call has to route
-/// through `helper`'s PLT entry, not bind straight to the local definition.
-/// This is what verifies the CALL26 / CALL_PLT scan+apply keyed on
-/// interposable_gidx (a preemptible export, not just a cross-DSO import).
+/// A shared library whose `compute` calls its own exported `helper`: without
+/// `-Bsymbolic` that call is preemptible, so it must route through the PLT.
 pub fn interpose_intra_dso_call(prefix: &str, qemu: &str, sysroot: &str) {
     let Some(gxx) = cross_gxx(prefix, qemu) else {
         return;

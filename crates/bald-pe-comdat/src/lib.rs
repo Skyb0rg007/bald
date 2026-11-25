@@ -48,12 +48,10 @@ impl Comdat<'_> {
 }
 
 /// Classify each of an object's sections that participates in a COMDAT. The
-/// section-definition symbol (a static symbol with an aux record) carries the
-/// selection; the COMDAT's identity is the *next* symbol — its leader (e.g.
-/// the inline function or vtable). Associative sections point at their parent
-/// section via the aux `Number` field.
-/// Probe codegen can lower an IR alias leader to a weak external whose
-/// private fallback names the real COMDAT. Restore its public selection key.
+/// section-definition symbol carries the selection; the COMDAT's identity is
+/// the *next* symbol, its leader. Associative sections name their parent via
+/// the aux `Number` field. Probe codegen can lower an IR alias leader to a
+/// weak external whose private fallback names the real COMDAT.
 pub fn lto_roles<'a>(objects: &'a [CoffObject<'_>], probes: &[usize]) -> Result<Vec<Vec<Option<Comdat<'a>>>>> {
     let mut roles = objects.iter().map(comdat_info).collect::<Result<Vec<_>>>()?;
     for &index in probes {
@@ -210,13 +208,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         }
     }
     // GNU PE objects do not consistently emit section-definition symbols for
-    // per-function unwind fragments. Their `$` suffix still names the owning
-    // `.text$...` COMDAT exactly, so model `.pdata$...` and `.xdata$...` as
-    // associative with that code section. This also strengthens GNU objects
-    // that encode these fragments as independent ANY COMDATs: the unwind
-    // record must follow the selected function body. Build the suffix index
-    // lazily: most MSVC objects do not need this fallback, while repeatedly
-    // scanning a large Clang/GNU object here would make this pass quadratic.
+    // per-function unwind fragments, but their `$` suffix names the owning
+    // `.text$...` COMDAT, so model `.pdata$...`/`.xdata$...` as associative
+    // with it. The suffix index is lazy: rescanning large objects would be
+    // quadratic.
     let mut text_sections = None;
     for (section, role) in info.iter_mut().enumerate() {
         if o.sections[section].characteristics & IMAGE_SCN_LNK_COMDAT == 0 {
@@ -435,11 +430,9 @@ pub fn select_with_displaced<'a>(
         }
         kept[oi][si] = true;
     }
-    // Only objects holding a displaced leader change: the others' kept bits
-    // and roles are as the selection above resolved them, and resolving is
-    // idempotent (Chromium: every object twice took 350 ms). Those objects
-    // in parallel; the newly displaced sections follow in object order, and
-    // so does any error.
+    // Only objects holding a displaced leader change; resolving is idempotent
+    // and redoing every object is expensive. Newly displaced sections, and
+    // any error, follow in object order.
     let mut changed = vec![false; objects.len()];
     for input in &displaced {
         changed[input.object().index()] = true;

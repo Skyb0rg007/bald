@@ -34,8 +34,8 @@ pub fn identity_aliases(paths: &[PathBuf], data: &[&[u8]]) -> Aliases {
     let mut next = None;
     let mut identities = rustc_hash::FxHashMap::default();
     let mut aliases = Aliases::default();
-    // Reading each mapped input's tail faults its last page in: thousands of
-    // inputs cost Blender ~150 ms on one thread, so sample them in parallel.
+    // Reading each mapped input's tail faults its last page in: so sample
+    // them in parallel.
     let tails: Vec<[u8; 16]> = data
         .par_iter()
         .map(|bytes| {

@@ -29,11 +29,10 @@ use std::cell::Cell;
 /// c.lui's 6-bit high part; not in bald-elf-types.
 const R_RISCV_RVC_LUI: u32 = 46;
 
-/// RISC-V relocation scan: collect GOT slots and imports, and validate that
-/// every relocation type is one bald implements. Mirrors scan_file_aarch64.
-/// `RV32` swaps the machine word: R_RISCV_32 is then the pointer that takes
-/// a dynamic relocation; RV32's R_RISCV_64 is a fixed eight-byte field.
-/// `pie` matters only to refuse references no dynamic relocation can fix up.
+/// RISC-V relocation scan. `RV32` swaps the machine word: R_RISCV_32 is then
+/// the pointer that takes a dynamic relocation; RV32's R_RISCV_64 is a fixed
+/// eight-byte field. `pie` matters only to refuse references no dynamic
+/// relocation can fix up.
 pub fn scan_file_riscv64<const RV32: bool>(
     context: &ScanInputs<'_>,
     (pie, diagnostics): (bool, Option<&bald_args_diagnostics::Diagnostics>),
@@ -189,13 +188,10 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
         Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words)
     }
 
-    /// These relocations cannot request a GOT entry or dynamic binding. In
-    /// particular, RISC-V debug information contains many paired ADD/SUB
-    /// relocations. Avoid resolving their symbol and global flags merely to
-    /// discard both. Keep the general path when IFUNC discovery still needs
-    /// to inspect otherwise inert references. PC-relative fields need
-    /// binding checks in a PIC image and demands for executable imports;
-    /// local-exec fields matter to libraries and imported thread-locals.
+    /// These relocations cannot request a GOT entry or dynamic binding (RISC-V
+    /// debug info is full of paired ADD/SUB), so skip resolving their symbols.
+    /// IFUNC discovery, PC-relative fields in PIC and local-exec fields still
+    /// take the general path.
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();

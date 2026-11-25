@@ -1,12 +1,7 @@
 //! Expand explicit pattern roots against complete archive/IR summaries.
-/// `--undefined-glob=<pattern>`: every symbol an archive member DEFINES that
-/// matches becomes a `-u` name, which is what forces the member in and keeps
-/// the symbol afterwards.
-///
-/// The patterns are expanded against the member summaries before extraction
-/// rather than threaded into the fixpoint, because the fixpoint deliberately
-/// works in hashes: it has no names to match against, and giving it some
-/// would cost every link that never asked.
+/// `--undefined-glob=<pattern>`: every symbol an archive member defines that
+/// matches becomes a `-u` name. Expanded before extraction because the
+/// fixpoint works in hashes and has no names to match.
 pub fn expand<'link>(
     lld: bool,
     undefined: &[bald_script_name::Name],

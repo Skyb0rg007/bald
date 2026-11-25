@@ -321,11 +321,7 @@ pub fn refresh_bounds(state: &mut State) {
         state.add(key, resolved);
     }
 }
-/// Present zero-length input sections retain GNU bounds, as in a full link.
-/// Spare output storage alone does not keep bounds alive.
 /// Prove retirement against the recorded users and this patch's references.
-// Keep absent-feature checks in the caller: entering the full repair routine
-// needlessly faults in its code and stack on ordinary warm links.
 #[inline(always)]
 pub fn retire_bounds(
     state: &mut State,

@@ -138,11 +138,9 @@ pub fn sites<'a>(
             .and_then(|value| value.checked_add(section_align.max(section.align)))
             .context("PE virtual image size overflow")
     })?;
-    // The span already charges each contribution a full alignment quantum.
-    // Concatenating deferred merges consumes at most that padding; the mere
-    // presence of a default directory merge does not require a thunk.
-    // The safety margin applies only after an actual out-of-range branch exists.
-    // Keep small ordinary images out of target indexing entirely.
+    // The span already charges each contribution a full alignment quantum,
+    // which concatenating deferred merges cannot exceed. The safety margin
+    // applies only once an actual out-of-range branch exists.
     if !sites.iter().any(|site| {
         matches!(site.target, Target::Absolute(..))
             || upper.saturating_add(u64::from(site.addend().unsigned_abs())) >= 1u64 << (site.bits - 1)

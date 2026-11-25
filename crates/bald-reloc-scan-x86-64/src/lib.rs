@@ -882,10 +882,9 @@ pub fn scan_file_x86_64(
         scan_sections(&mut { scan }, &cx, placements, 0..placements.len(), &mut demands)?;
         return Ok(demands.finish());
     }
-    // One large object (Firefox has a few) held a worker for 10 ms after
-    // the rest had finished. Its section ranges scan in parallel; their
-    // demands concatenate in section order, so the first-occurrence
-    // deduplication in `finish` gives the serial result.
+    // A single large object's section ranges scan in parallel; their demands
+    // concatenate in section order, so `finish`'s first-occurrence dedup gives
+    // the serial result.
     let parts = ranges
         .into_par_iter()
         .map(|sections| {

@@ -1,22 +1,10 @@
-//! Audit 34 (GNUOPTS): GOTPCRELX instruction forms GNU ld relaxes.
+//! GOTPCRELX instruction forms GNU ld relaxes.
 use bald_elf_types::R_X86_64_GOTPCRELX;
 use bald_x86_got_relax::{GotUse, classify_gotpcrel_for};
 
-/// Severity: wrong-output (low: a GOT slot and a memory load where GNU ld
-/// writes an immediate).
-/// Reference: GNU ld (bfd elf64-x86-64.c `elf_x86_64_convert_load_reloc`)
-/// converts a non-PIC `R_X86_64_GOTPCRELX` (no REX prefix) `test`/binop
-/// (`testl %ecx, foo@GOTPCREL(%rip)`, `xorl foo@GOTPCREL(%rip), %ecx`,
-/// `addl`, `cmpl`, ...) to the immediate form `test $foo, %ecx` /
-/// `xor $foo, %ecx` with `R_X86_64_32`, as it does for the REX forms.
-/// GNU ld 2.42 and 2.44 both do it; LLD does not (its "test/binop
-/// instructions without a REX prefix" are left alone).
-/// Repro: `printf '.globl _start\n_start: testl %%ecx, g@GOTPCREL(%%rip)\n
-/// xorl g@GOTPCREL(%%rip), %%ecx\ng: ret\n' | as -mrelax-relocations=yes
-/// -o t.o; ld t.o -o x; objdump -d x` → GNU `f7 c1 <imm32>` / `81 f1
-/// <imm32>`, no `.got`; bald keeps `85 0d`/`33 0d` GOT loads and a `.got`.
-/// Offender: bald-x86-got-relax `classify_gotpcrel`, whose
-/// `RelaxAluToImmediate` arms only accept a REX/REX2 prefix.
+/// GNU ld (`elf_x86_64_convert_load_reloc`) converts a non-PIC, non-REX
+/// `R_X86_64_GOTPCRELX` test/binop to its immediate form with
+/// `R_X86_64_32`, as for the REX forms. LLD leaves non-REX forms alone.
 #[test]
 fn a34_gnuopts_06_gnu_relaxes_non_rex_test_and_binop() {
     // testl %ecx, g@GOTPCREL(%rip); xorl g@GOTPCREL(%rip), %ecx; addl ...,%eax; cmpl ...,%edx

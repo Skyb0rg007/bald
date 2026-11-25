@@ -11,8 +11,7 @@ pub struct MachoPolicy {
 pub const PRODUCTION: MachoPolicy = MachoPolicy {
     definition_filter_min_stub_bytes: 512 << 10,
     lazy_archive_min_members: 64,
-    // Calibrated on rust-analyzer (debug, 644 MB of objects): a patch costs
-    // ~49 ms plus ~1.7 ms per changed MB, a full link ~250 ms, so they meet
+    // A patch's cost grows with the changed bytes and meets a full link's
     // near 18%. A full link also restores the reserves a large patch
     // drains, so patches stop short of that.
     incremental_patch_max_permille: 150,

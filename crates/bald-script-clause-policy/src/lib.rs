@@ -1,10 +1,6 @@
-//! Frontend contracts for repeated and ordered linker-script clauses.
-//!
-//! Script commands are reduced to compact scalar fields early. Before an
-//! occurrence is folded into such a field, its cardinality, order and
-//! precedence must be checked against the frontend that wrote the contract.
-//! Parsers keep their own token handling; the policy itself lives here so
-//! that clauses with the same contract share one implementation.
+//! Frontend contracts for repeated and ordered linker-script clauses: the
+//! cardinality, order and precedence checks before an occurrence is folded
+//! into a compact scalar field.
 
 pub mod constraints;
 
