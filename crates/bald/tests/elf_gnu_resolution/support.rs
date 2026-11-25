@@ -1,6 +1,5 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -100,16 +99,6 @@ pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
     let out = command.env("BALD_CACHE", "0").output().expect("spawn tool");
     assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
     out
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn works(program: &str, args: &[&str]) -> bool {

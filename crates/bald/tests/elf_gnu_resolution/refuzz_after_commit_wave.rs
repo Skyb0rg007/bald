@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::support::{linker_dir, run_ok, tools};
+use crate::support::{linker_dir, run_ok};
 use bald_test_support_base::bald_executable;
 
 fn reference_gnu_ld() -> Option<PathBuf> {
@@ -14,7 +15,7 @@ fn reference_gnu_ld() -> Option<PathBuf> {
 
 #[test]
 fn gnu_later_hidden_reference_keeps_the_weak_definition_that_replaced_a_shared_override_of_a_common() {
-    if !tools(&["gcc"]) {
+    if !tools_available(&["gcc"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -87,7 +88,7 @@ fn gnu_later_hidden_reference_keeps_the_weak_definition_that_replaced_a_shared_o
 
 #[test]
 fn gnu_positional_provide_with_an_ir_defined_operand_keeps_the_rescanned_member_out() {
-    if !tools(&["gcc", "ar"]) {
+    if !tools_available(&["gcc", "ar"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -143,7 +144,7 @@ fn gnu_positional_provide_with_an_ir_defined_operand_keeps_the_rescanned_member_
 
 #[test]
 fn gnu_defined_conditional_provide_with_an_undefined_untaken_branch_leaves_an_as_needed_library_unneeded() {
-    if !tools(&["gcc", "readelf"]) {
+    if !tools_available(&["gcc", "readelf"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -204,7 +205,7 @@ fn gnu_defined_conditional_provide_with_an_undefined_untaken_branch_leaves_an_as
 /// yet; a DSO arriving after the PROVIDE cannot affect that opening decision.
 #[test]
 fn gnu_positional_provide_predicates_keep_script_and_dso_chronology() {
-    if !tools(&["gcc", "readelf"]) {
+    if !tools_available(&["gcc", "readelf"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {
