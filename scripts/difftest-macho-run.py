@@ -2,11 +2,6 @@
 """Runtime differential for Mach-O: random programs linked by bald and by Apple
 ld must BEHAVE the same when run.
 
-difftest-macho.py compares what __text refers to. It cannot see data fixups,
-weak binding, TLS templates, constructor order or lazy archive extraction,
-which only show up when dyld loads the image. This links each program both
-ways, runs both, and compares stdout and exit status.
-
 Each program is an executable plus a library group that is linked one of three
 ways: as an archive (members are pulled lazily; unreferenced members must not
 run their constructors), as plain objects, or as a dylib. In dylib mode the

@@ -3,40 +3,22 @@
 
     scripts/bench-det.py <binary-A> <binary-B> w6,w8 [threads]
 
-Round 161 measured this box's wall-clock floor with an A/A test (the same
-binary as both arms, where every ratio must be 1.000): `bench-ab.py` came
-back 1.061 / 0.961 on W8 / W6. Nothing below ~6% can be judged by wall clock
-here, pinned or not — this is a 14900K, and which of its P-cores (5.7 GHz)
-or E-cores (4.4 GHz) a worker lands on is the scheduler's business, not ours.
-
-So judge with instruments that do not care what else is running. Simulation
-under valgrind is unaffected by load by construction, and the same-run
-repeatability measured in round 161 is:
+An A/A wall-clock test on this 14900K (P/E cores) is off by ~6%, so this
+judges with valgrind, which load does not affect. Same-run repeatability on W8:
 
     Ir                    0.003%     branch mispredicts   0.0007%
     LL misses (DLmr/DLmw) 0.004%     page faults          ~1%
     D1 misses             ~2.4%      wall clock           ~6%
 
-Those figures are W8's. They do NOT transfer to small links: musl's Ir spans
-0.31% across five runs of the SAME binary, because fixed effects (ASLR moving
-the bump allocator's alignment padding) are a far larger fraction of a 5.7M
-run than of a 592M one. So the floor is measured, not assumed — arm A runs
-twice and the A/A' spread for that workload, in that session, is the bar a
-delta has to clear.
+Small links are noisier (musl's Ir spans 0.31% across runs of one binary), so
+arm A runs twice and the A/A' spread is the bar a delta must clear.
 
-LL misses are the point. Ir cannot see the write phase — ~47% of W8's CPU but
-~14% of its instructions, because it is fault- and memory-bound — and LL
-misses are exactly what that phase spends. A change worth 1% of LL misses is
-resolvable here; a change worth 1% of wall time is not.
+LL misses matter most: the write phase is ~47% of W8's CPU but ~14% of its
+instructions, and LL misses are what it spends.
 
-Caveats, so nobody reads more into this than it holds:
-  - valgrind's cache model is a simple 2-level LRU with no prefetcher and no
-    SMT sharing. TRENDS are meaningful, absolute cycle predictions are not.
-  - AVX-512 is masked from CPUID under valgrind (round 44), so a
-    feature-dispatched path may measure its fallback. Irrelevant on this host,
-    which has no AVX-512, but not on the box rounds 44-45 used.
-  - Everything runs at --threads=1: contention and wake-ups are invisible
-    here, and remain wall clock's business.
+Caveats: valgrind's cache model has no prefetcher or SMT sharing (trust trends,
+not cycles); it masks AVX-512 from CPUID, so dispatched paths may measure their
+fallback; everything runs at --threads=1.
 """
 import os, re, subprocess, sys, glob, statistics, tempfile
 
@@ -131,18 +113,9 @@ def faults(binary, wl, threads):
     return statistics.median(vals)
 
 
-# Floors are NOT hardcoded, because a hardcoded one was wrong. Round 161 set
-# Ir's floor at 0.05% from W8 (which repeats to 0.003%) and then reported a
-# musl change as WORSE at +0.235% — but the same binary run five times on musl
-# spans 0.31%, so the "regression" was noise. Small links carry fixed effects
-# (ASLR moving the bump allocator's alignment padding, chiefly) that are a
-# larger fraction of a 5.7M-instruction run than of a 592M one.
-#
-# So measure the floor instead of assuming it: arm A runs TWICE, and the A/A'
-# spread is that workload's empirical noise for this run. A delta only counts
-# when it clears the floor the very same session just measured. MIN_FLOOR is a
-# backstop for the metrics that really are bit-exact, so a lucky pair of
-# identical A runs cannot make a 0.001% delta look meaningful.
+# Floors are measured per session (A/A'), not hardcoded: a fixed W8-derived
+# floor misreported musl noise (ASLR moving allocator padding) as regressions.
+# MIN_FLOOR keeps identical A runs from making a tiny delta look meaningful.
 MIN_FLOOR = {"Ir": 0.02, "D1m": 0.5, "LLm": 0.02, "Bcm": 0.5, "flt": 0.5}
 LABEL = {"Ir": "instructions", "D1m": "D1 misses", "LLm": "LL misses",
          "Bcm": "branch misses", "flt": "page faults"}

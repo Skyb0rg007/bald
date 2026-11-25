@@ -1,21 +1,9 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz a linker script that OWNS the layout (`-T`, no INSERT).
 
-`scripts/fuzz-script-sections.py` fuzzes the additive form — a SECTIONS block
-INSERTed into the linker's own layout. This one fuzzes the other form, where
-the script replaces the layout outright: it names the load address, walks `.`
-between the output sections, aligns them, and defines symbols from wherever
-the counter has reached. Nothing else decides an address, so every arithmetic
-mistake in that walk lands in the image.
-
-Each case builds a freestanding program (its own `_start`, raw syscalls, no
-libc — a script this absolute cannot lay a C runtime out), a script that
-distributes uniquely named input sections across output sections at addresses
-the case chose, and a runtime check of what the script promised: every chunk
-readable through its own symbol, every group's span exactly the modeled size,
-every group at the modeled ADDRESS — an absolute number the model computes
-from the script's own arithmetic, not from the linker's — and the groups in
-the script's order.
+Each case builds a freestanding program (no libc: a script this absolute
+cannot lay out a C runtime) and checks every chunk, every group's span and
+every group's modeled ADDRESS at runtime.
 
 GNU ld must reproduce the model before Bald is judged against it.
 

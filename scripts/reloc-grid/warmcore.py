@@ -46,7 +46,6 @@ def short_reason(why):
     return s[:90]
 
 
-# ---------------------------------------------------------------- sampling
 def sample(cells, features, limit, seed=0):
     """Greedy maximum coverage: the order in which to run cells so that each
     prefix covers as many distinct features (features(cell) -> iterable of
@@ -76,7 +75,6 @@ def coverage(cells, keys):
     return {k: len({f(c) for c in cells}) for k, f in keys.items()}
 
 
-# ---------------------------------------------------------------- judging
 def divergence(seed, warm, cold, equal, wrun, crun):
     """The divergence kind of one seed/warm/cold triple, or None.
 
@@ -99,7 +97,6 @@ def divergence(seed, warm, cold, equal, wrun, crun):
     return "+".join(kinds) or None
 
 
-# ---------------------------------------------------------------- rules
 def load_rules(path):
     if not os.path.exists(path):
         return []
@@ -162,7 +159,6 @@ def signature(d):
                                                  "path")) + "|" + detail
 
 
-# ---------------------------------------------------------------- report
 def report(recs, arches, divs_of, rules, metas, verbose=False):
     """Text report. recs: stored cell records; divs_of(rec) -> divergence
     dicts (arch, kind, edit, mode, personality, path, out, type, sym, ...)."""

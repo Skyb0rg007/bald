@@ -1,24 +1,10 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz thread-local storage: models, relaxation and isolation.
 
-A linker rewrites thread-local accesses. General-dynamic becomes initial-exec
-or local-exec in an executable, local-dynamic becomes local-exec, and each
-rewrite edits the instruction stream to match a different addressing sequence.
-Getting one wrong does not usually crash: it reads the wrong offset from the
-thread pointer, which is another live variable, or another thread's copy.
-
-Every case builds a shared library and an executable, each defining
-thread-local variables under an explicitly requested TLS model, and links them
-with GNU ld and Bald. The program starts several threads; each writes a value
-derived from its own index into every variable it can reach, reads all of them
-back, and accumulates a checksum. An independent model computes what that
-checksum must be, which pins three things at once: every access reached the
-variable it named, each thread saw its own copy and no other's, and the
-initial image was what the definition asked for.
-
-GNU ld must reproduce the model before Bald is judged against it. Cases vary
-PIE, the TLS dialect (`-mtls-dialect=gnu2` produces TLSDESC sequences), which
-side defines each variable, alignment, and how many threads run.
+A shared library and an executable define thread-locals under explicit TLS
+models; several threads write and read every reachable variable, and a model
+predicts the checksum. Cases vary PIE, the TLS dialect (gnu2 = TLSDESC), the
+defining side, alignment and thread count.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`

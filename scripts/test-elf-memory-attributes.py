@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F183: decode MEMORY placement against GNU ld, including overflow policy.
+"""Decode MEMORY placement against GNU ld, including overflow policy.
 
 Usage: python3 scripts/test-elf-memory-attributes.py /path/to/bald -v
 """

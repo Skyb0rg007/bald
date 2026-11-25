@@ -1,21 +1,10 @@
 #!/usr/bin/env python3
 """Run Wild's integration tests against Bald, differentially.
 
-Wild's tests (wild/tests/sources/elf, about 630 x86-64 cases and 400-500 for
-each of AArch64, RISC-V, LoongArch and POWER little-endian) compile
-small programs, link each with Wild and with GNU ld and/or LLD, and then
-check every output: symbol and section assertions from directives in the
-source, the program's exit status, the linkers' messages, and with
-`run_all_diffs` linker-diff, which compares the outputs instruction by
-instruction, relocation by relocation, against the reference linkers'.
-
-This script runs the suite twice: with Wild, as a baseline, and with Bald
-standing in for Wild (scripts/wild-testsuite-linker.py, run as `ld`, Bald's
-GNU ld mode). A test that passes with Wild and fails with Bald is a finding.
-The assertions apply to the reference linkers' outputs too, so an assertion
-failure is a property GNU ld or LLD has and Bald lacks. Tests that use
-Wild-only options or Wild's own wording for a diagnostic are findings too,
-but not bugs; causes.txt groups them so they read as such.
+The suite runs with Wild as a baseline, then with Bald standing in for Wild
+(scripts/wild-testsuite-linker.py, as `ld`). A test that passes with Wild and
+fails with Bald is a finding (Wild-only options and wording included;
+causes.txt groups those).
 
     scripts/difftest-wild-testsuite.py WORK [--bald PATH] [--revision REV]
         [--arch x86_64,aarch64,...|all] [--expect FILE [--update]]
@@ -39,9 +28,7 @@ Two changes are made to Wild's harness, both switched on only by
 BALD_WILD_UNDER_TEST: links that it would run in-process through libwild go
 through the `wild` binary instead (so through Bald), and the check that the
 output's .comment names Wild is skipped. linker-diff runs with the keys in
-scripts/expectations/wild-testsuite/diff-ignore.txt ignored: differences already
-recorded in ff79dcc5d:CORRECTNESS-BACKLOG.md, or ones that are Bald's choice (its PLT
-format, which linker-diff cannot parse, or its relaxations).
+scripts/expectations/wild-testsuite/diff-ignore.txt ignored.
 
 --expect FILE fails the run only when a test listed in FILE stops passing
 (the nightly gate, as for the other difftest scripts); --update rewrites

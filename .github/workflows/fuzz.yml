@@ -39,11 +39,8 @@ jobs:
           cargo +nightly install cargo-fuzz --version 0.13.2 --locked
       - name: Run bounded fuzz targets
         run: |
-          # libFuzzer's max_total_time starts after corpus initialization.
-          # Keep a second, hard wall-clock bound so a pathological seed cannot
-          # hold a runner indefinitely before that timer becomes effective.
-          # Function-name reporting is disabled because it invokes a separate
-          # symbolizer and does not add coverage or crash information.
+          # libFuzzer's max_total_time starts after corpus initialization, so
+          # keep a hard wall-clock bound too.
           wall_seconds=$((FUZZ_SECONDS + 120))
           for target in ${{ matrix.targets }}
           do

@@ -737,9 +737,8 @@ def main():
                         raise AssertionError("unexpected GNU difference: its source closure is intact") from difference
                     source_closure_proof(api, oracle, proof_inputs, native, prefix)
                     comparison = "exact-source-closure-after-proven-gnu-loss"
-                # Nominal sharing now matches GNU for ordinary layout
-                # conflicts; keep the independent source and mutation checks
-                # even when no GNU-difference fallback was needed.
+                # Keep the source and mutation checks even when no
+                # GNU-difference fallback was needed.
                 if mode == 1 and stage == "merge" and not source_guards_checked:
                     source_closure_proof(api, oracle, raws, native, prefix)
                     check_source_controls(api, oracle, raws, native, prefix)

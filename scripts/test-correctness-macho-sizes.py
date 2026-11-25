@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F55-R5/R6: size grammar, bounded artifacts, retained edits and nonpublication."""
+"""Size grammar, bounded artifacts, retained edits and nonpublication."""
 from pathlib import Path
 import shlex
 import sys

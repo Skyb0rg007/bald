@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F649: AArch64 PAuth notes/build attributes remain one checked ABI contract.
+"""AArch64 PAuth notes/build attributes remain one checked ABI contract.
 
 Requires a clang with AArch64 .aeabi_subsection assembly support (LLVM 23).
 An extracted SDK may require its lib directories in LD_LIBRARY_PATH.

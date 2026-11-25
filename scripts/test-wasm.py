@@ -3997,8 +3997,7 @@ helper:
 
     def test_wrapper_defined_in_selected_bitcode_extracts_no_other_member(self):
         # Once a bitcode member defines the wrapper, a second member that
-        # also defines it is not selected (Bald used to select it, find
-        # wasm-ld never extracts it, return it and select it again forever).
+        # also defines it is not selected.
         original = self.obj('wrap_twice_original', 'int value(void){return 1;}', '-flto')
         caller = self.obj('wrap_twice_caller', 'int value(void); int result(void){return value();}')
         wrappers = [self.obj(f'wrap_twice_{n}', f'int __real_value(void); int __wrap_value(void){{return __real_value()+{n};}}', '-flto')

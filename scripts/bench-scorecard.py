@@ -6,26 +6,18 @@ switches. A competitive result is only comparable when every invocation runs
 the same matrix:
 
 * "trained" set: the six workloads the performance gate and the PGO corpus
-  use (the label predates switching PGO off; it keeps recorded results
-  comparable);
+  use;
 * held-out set: C++ release/function-sections, Rust release, a shared library,
   custom output sections, and 1/25/100-percent archive extraction;
 * fixed four-thread headline standings over the complete matrix;
 * native-default policy diagnostics plus matched 1, 4, and all-CPU scaling on
   the representative large workloads.
 
-Every competitive sample is a cold full link: it gets a unique output and
-BALD_CACHE=0. Incremental results are omitted because Wild and Mold
-expose no compatible incremental-link mode. Seeded cyclic/reverse arm order is
-balanced and recorded per cell. Every output is run (or loaded and called for
-the DSO). Caller
-latency stops at linker-parent exit; completion time and total cgroup CPU
-continue through descendant drain. Cgroup
-memory peak is preferred when delegated, with explicitly labelled sampled
-aggregate RSS retained as a fallback. Untimed tracing content-addresses every
-regular file the linkers actually open, including resolved libraries, scripts,
-plugins, and thin-archive members. Inputs are intentionally warm in the kernel
-page cache: this measures the linker, not storage latency.
+Every sample is a cold full link (unique output, BALD_CACHE=0) with balanced
+seeded arm order, and every output is run. Caller latency stops at
+linker-parent exit; completion time and cgroup CPU continue through descendant
+drain. Untimed tracing content-addresses every file the linkers open. Inputs
+are warm in the page cache.
 """
 
 from __future__ import annotations
@@ -324,13 +316,8 @@ def rss_monitor(
 ) -> None:
     """Sample aggregate resident pages for every live cgroup member.
 
-    The fork/exec handshake moves the child into the cgroup and blocks it until
-    this monitor is running, so even a ~2 ms link is sampled. Summing process
-    RSS intentionally includes forked teardown and counts shared pages once
-    per process, matching conventional aggregate peak-RSS tools. Sampling does
-    not begin until a cgroup member has execed the measured linker: before
-    that, the forked child is still a copy of this Python harness and would
-    impose a false ~13 MiB floor on every result.
+    Sampling starts only once a member has execed the linker: before that the
+    child is a copy of this Python harness (a false ~13 MiB floor).
     """
     page_size = os.sysconf("SC_PAGE_SIZE")
     executable = executable.resolve()
@@ -463,10 +450,7 @@ def resolved_input_manifest(wl: Workload) -> dict:
     """Trace both untimed linkers and content-address every opened input.
 
     Parsing argv alone cannot see ``-L``/``-l`` resolution, linker scripts,
-    plugins, or members of thin archives.  The trace is outside all recorded
-    intervals. ``strace -f`` follows the production-default fork behavior and
-    waits for traced descendants, while the measured argv template substitutes
-    only a stable output placeholder.
+    plugins, or members of thin archives.
     """
     OUTD.mkdir(parents=True, exist_ok=True)
     arms = {}
@@ -558,12 +542,9 @@ class Runner:
                   ]:
         """Prepare a small cgroup-joined launcher, arm sampling, then exec.
 
-        A ready/go pipe keeps the child blocked after joining the cgroup. The
-        parent starts the sampler before releasing it, so short links cannot
-        finish before their RSS is observed and every descendant inherits the
-        measured cgroup. The shared small shell avoids charging teardown of
-        the Python driver image to the linker. No Python code runs in the
-        child before exec.
+        A ready/go pipe holds the child until the sampler runs, so short links
+        are observed. The small shell avoids charging the Python image's
+        teardown to the linker.
         """
         ready_r, ready_w = os.pipe()
         go_r, go_w = os.pipe()

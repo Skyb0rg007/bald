@@ -1,14 +1,7 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fuzz incremental relinks against scratch structure, metadata and execution.
 
-`soak-incremental.py` drives six fixed target shapes through one kind of edit
-— a function body grows or shrinks. That covers the resize ladder, and it is
-how the patch paths were built, but almost every other edit a real rebuild
-makes is outside it: a symbol appearing or disappearing, a definition changing
-binding or visibility, a data object changing size or alignment, a new call
-creating a relocation to a symbol that had none.
-
-Each case here builds a random program, links it through the cache, and then
+Each case builds a random program, links it through the cache, and then
 applies random edits one at a time. After every edit the same inputs are
 linked from scratch with the cache disabled. Full links and in-place patches
 must be byte-identical; re-placing patches may retain owned reserves and move
@@ -16,9 +9,7 @@ code. Both outputs must be structurally valid, expose equivalent loader facts
 and globals, retain generated integer data, and execute identically. A null
 link must also preserve every byte of the previous output.
 
-Verdicts are tallied. A run where every cycle fell back to a full link proves
-nothing about patching, so the summary reports how many cycles actually took
-the patch and null paths.
+The summary reports how many cycles took the patch and null paths.
 
 Usage: uv run --script scripts/fuzz-incremental.py [seconds] [seed] [--bald PATH]
 """

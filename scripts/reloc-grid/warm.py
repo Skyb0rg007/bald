@@ -11,10 +11,7 @@ start objects):
   4. cold: the same command with BALD_CACHE=0, in `cold/`, so the output's
      own name is the same,
 
-and the warm and cold outputs must be byte-identical (the contract of
-scripts/fuzz-incremental.py and docs/compatibility.md "Parse cache and
-incremental relinking": fast paths are taken only when the result is
-byte-identical to a full relink). Both outputs then go through the grid's
+and the warm and cold outputs must be byte-identical. Both outputs then go through the grid's
 run step (GNU ld's loading PIE for -shared, its final link for -r); the
 cold output is run only when the bytes differ. Every link passes --no-fork
 (the cache is written before the process exits, so the next link sees it)
@@ -73,7 +70,6 @@ def link_state(rc, err):
     return "OK" if rc == 0 else "REFUSE"
 
 
-# ---------------------------------------------------------------- sources
 def defs_module(mod):
     """The module whose *_def helpers generated mod's sources (ppc64 reuses
     ppc64le's)."""
@@ -235,7 +231,6 @@ def block_sym(block, fn, sym):
     return sym if f"{sym}:" in block else "gs_d"
 
 
-# ---------------------------------------------------------------- building
 def build(ctx, st, d, prev=None):
     """Assembles the state's sources into d (only those that differ from
     prev, a state already built there). (ok, error)."""
@@ -297,7 +292,6 @@ def put(src, dst):
         f.truncate()
 
 
-# ---------------------------------------------------------------- ELF diff
 def elf_sections(b):
     try:
         f = grid.elfshape._Elf(b)
@@ -336,7 +330,6 @@ def elf_diff(a, b):
     return " ".join(parts)
 
 
-# ---------------------------------------------------------------- one relink
 def relink(ctx, cell, root, base_st, edit_st, edit, mode, lname, edit_dir, keep):
     """Seed, edit, warm, cold, compare and run in root/<edit>-<mode>-<lname>."""
     d = os.path.join(root, f"{edit}-{mode}-{lname}")
@@ -460,7 +453,6 @@ def do_cell(ctx, cell, edits, modes, pers, keep=False):
     return rec
 
 
-# ---------------------------------------------------------------- sampling
 def target_class(mod, sym):
     k = defs_module(mod).kind_of(sym)
     if sym.startswith("dso_"):
@@ -490,7 +482,6 @@ def axes(mod):
             "type×out": lambda c: (c.get("form", c["rtype"]), c["out"])}
 
 
-# ---------------------------------------------------------------- commands
 def results_path(arch, ext="jsonl"):
     return os.path.join(grid.RESULTS, f"{arch}.warm.{ext}")
 

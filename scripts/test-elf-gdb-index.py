@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --script
-"""F75: independent index decoding, capacity transitions and real GDB lookups."""
+"""Independent index decoding, capacity transitions and real GDB lookups."""
 import atexit
 import json
 import os

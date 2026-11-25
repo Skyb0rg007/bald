@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-object regressions for the post-F1496 correctness repairs."""
+"""Real-object regressions."""
 from pathlib import Path
 import re
 import sys

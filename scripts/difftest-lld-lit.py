@@ -183,7 +183,6 @@ def cmd_run(opts):
     return subprocess.run(cmd, env=env).returncode
 
 
-# ---------------------------------------------------------------- report
 
 def crashed(side):
     rc = side["rc"]

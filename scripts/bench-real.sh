@@ -1,22 +1,8 @@
 #!/usr/bin/env bash
-# Real-world linking benchmark, using the methodology mold and wild document:
-# build a real program, capture the exact linker invocation the compiler
-# driver issues, then replay just that link across every linker with
-# a direct-exec interleaved harness. This measures linking alone (not
-# compilation), on realistic
-# input — archives, --gc-sections, debug info, thousands of sections — which
-# is far more representative than a synthetic many-objects micro-benchmark.
-#
-# Default target is ripgrep (wild's own canonical example). Output goes to a
-# tmpfs so disk write-back doesn't pollute the timings (see wild's
-# BENCHMARKING.md). The wild "run-with" capture bakes fair flags into the
-# invocation (--gc-sections, -z now, --eh-frame-hdr) that every linker replays
-# identically.
-#
-# The measurement is a COLD link for every linker: every sample has a fresh
-# output, Bald's cache child is disabled, outputs are executed, and linker
-# order rotates each round. The direct harness reports min and median without
-# charging capture-script parsing to the link.
+# Real-world linking benchmark: capture a real program's link with wild's
+# WILD_SAVE_BASE and replay it across every linker with a direct-exec,
+# order-rotating harness. Default target is ripgrep. Output goes to a tmpfs.
+# Every sample is a cold link (fresh output, BALD_CACHE=0) and is executed.
 #
 # Usage:
 #   scripts/bench-real.sh                 # build ripgrep, benchmark the rg link
@@ -37,7 +23,6 @@ CRATE="${1:-/tmp/bench-ripgrep}"
 log() { echo "==> $*"; }
 
 "$ROOT/scripts/build-release.sh" >/dev/null 2>&1
-# Plain release builds of every linker: no PGO on either side.
 BALD_WILD_REPO="$REF/wild" "$ROOT/scripts/build-reference-linker.sh" wild >/dev/null 2>&1 \
     || { echo "wild checkout missing or failed to build; run scripts/setup.sh" >&2; exit 1; }
 [ -x "$WILD" ] || { echo "wild not built; run scripts/setup.sh" >&2; exit 1; }
@@ -49,10 +34,7 @@ printf '    wild sha256 %s  git %s\n' "$(sha256sum "$WILD" | awk '{print $1}')" 
 if [ -n "${RUNWITH:-}" ]; then
     RW="$RUNWITH"
 else
-    # Build the target crate with wild's WILD_SAVE_BASE capture. wild must be
-    # on PATH and used as the linker (via clang --ld-path) for the capture to
-    # trigger; the resulting binary itself is irrelevant, we only want the
-    # recorded invocation.
+    # wild must be the linker (via clang --ld-path) for the capture to trigger.
     if [ ! -d "$CRATE" ]; then
         log "cloning ripgrep into $CRATE"
         git clone --depth 1 https://github.com/BurntSushi/ripgrep.git "$CRATE"
@@ -75,9 +57,8 @@ fi
 [ -n "$RW" ] && [ -f "$RW" ] || { echo "no captured link found" >&2; exit 1; }
 log "replaying link: $RW"
 
-# The old version passed the capture shell script to hyperfine, adding the
-# same multi-millisecond bash/parser cost that once contaminated the captured
-# corpus. Reconstruct argv once and launch each linker directly instead.
+# Reconstruct argv and exec each linker directly: running the capture script
+# adds milliseconds of bash per sample.
 log "direct-exec COLD links (output on $OUTDIR)"
 BALD="$BALD" WILD="$WILD" MOLD="$MOLD" OUTD="$OUTDIR/bald-real" \
     uv run --managed-python --script "$ROOT/scripts/bench-stand-rw.py" "$RW" "${RUNS:-15}"

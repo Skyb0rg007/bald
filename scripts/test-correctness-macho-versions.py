@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F55: complete Mach-O version records, reference grammar and restarted edits."""
+"""Complete Mach-O version records, reference grammar and restarted edits."""
 import os
 from pathlib import Path
 import shlex

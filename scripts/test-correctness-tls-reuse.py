@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F360-F362: frontend reuse policy and TLS addends on actual linked fields."""
+"""Frontend reuse policy and TLS addends on actual linked fields."""
 import os
 from pathlib import Path
 import struct
@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='bald-tls-reuse-') as tmp:
         return Elf(path) if ok else result
 
     tls = '\n.section .tbss,"awT",@nobits\n.p2align 4\n.globl tv\n.type tv,@tls_object\ntv: .zero 32\n.size tv,32\n'
-    # F362: the real -4 PC bias is removed before preserving the LLD symbol
+    # The real -4 PC bias is removed before preserving the LLD symbol
     # addend. GNU deliberately drops that symbol addend on these rewrites.
     for addend in [0, 8, -8]:
         for kind in ['gd', 'desc']:
@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='bald-tls-reuse-') as tmp:
                 assert value == -32 + (0 if driver == gnu else addend), (kind, addend, driver, value)
     print('F362: x86-64 GD/DESC local-exec positive, zero and negative addends pass')
 
-    # F361: i386 GOTIE is rewritten to an immediate, never a neighboring slot.
+    # i386 GOTIE is rewritten to an immediate, never a neighboring slot.
     for addend in [0, 8, -8]:
         obj = assemble('i386-linux-gnu', f'.text\n.globl _start\n_start: movl tv@gotntpoff{addend:+}(%ebx),%eax\nret\n'+tls)
         for driver in [gnu, lld, 'reference']:
@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix='bald-tls-reuse-') as tmp:
         assert b'nonzero symbol addend' in result.stderr, result.stderr
     print('F361: LoongArch imported DESC-to-IE refuses unsupported addends before emitting a neighboring-slot access')
 
-    # F360: force a full retained relink rather than a null-link shortcut.
+    # Force a full retained relink rather than a null-link shortcut.
     # The same args/output are reused while only argv[0] changes personality.
     source = '.text\n.globl fn\nfn: adrp x0,:tlsdesc:tv+8\nldr x1,[x0,:tlsdesc_lo12:tv+8]\nadd x0,x0,:tlsdesc_lo12:tv+8\n.tlsdesccall tv\nblr x1\nret\n'+tls
     obj = assemble('aarch64-linux-gnu', source)

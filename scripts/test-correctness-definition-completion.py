@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F39/F46 provider histories: independent symbols, payloads and native execution."""
+"""Provider histories: independent symbols, payloads and native execution."""
 import itertools
 import os
 from pathlib import Path

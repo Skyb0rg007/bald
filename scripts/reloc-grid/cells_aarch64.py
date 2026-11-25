@@ -75,7 +75,6 @@ def expr(sym, a):
     return f"{sym}+{a}" if a > 0 else f"{sym}-{-a}"
 
 
-# ---------------------------------------------------------------- data words
 FIELD = {
     "ABS64": (8, False, "abs"),
     "ABS32": (4, False, "abs"),
@@ -164,7 +163,6 @@ def field_cell(t, sym, a, place):
         site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 GOTBASE = "    adrp x2, _GLOBAL_OFFSET_TABLE_\n    add x2, x2, :lo12:_GLOBAL_OFFSET_TABLE_\n"
 TP = "    mrs x1, tpidr_el0\n"
 NOREL = DATA_S + FUNC_S + ["wu", "abs_sym"]
@@ -271,7 +269,6 @@ INSN = {
                  "call", [0]),
     "tstbr14": ("TSTBR14", CALL_T, "    adr x30, 1f\n    mov x2, #0\n    tbz x2, #0, {S}\n1:\n",
                 "call", [0]),
-    # ---- TLS
     "le_add": ("TLSLE_ADD_TPREL_HI12+LO12_NC", TLS,
                TP + "    add x0, x1, #:tprel_hi12:{S}, lsl #12\n"
                "    add x0, x0, #:tprel_lo12_nc:{S}\n", "tls", [0]),

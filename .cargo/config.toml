@@ -1,13 +1,11 @@
-# Most integration tests run `bald` under its own name and were written
-# against GNU ld's behaviour, which ELF links now take only when asked.
-# Tests of the default personality remove this variable themselves.
+# Most integration tests expect GNU ld's behaviour from `bald`; tests of the
+# default personality remove this variable themselves.
 [env]
 BALD_PERSONALITY = "gnu"
 # An `--incremental` link stops trying patches for a while after ones that
 # were refused or slow. Tests compare links, not their times: not here.
 BALD_REPLACE_SPACING = "0"
 
-# The bald binary's link places its hot functions first and together; every
-# other link is plain `cc`. See scripts/link-ordered.sh.
+# See scripts/link-ordered.sh.
 [target.x86_64-unknown-linux-gnu]
 linker = "scripts/link-ordered.sh"

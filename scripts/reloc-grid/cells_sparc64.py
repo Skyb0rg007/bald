@@ -49,7 +49,6 @@ def pcaddr(reg, label):
             f"    or %g1, %pc10({label}+8), %g1\n    add %g5, %g1, {reg}\n")
 
 
-# ---------------------------------------------------------------- data words
 FIELD = {
     "64": (8, False, "abs"),
     "32": (4, False, "abs"),
@@ -152,7 +151,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 IMM13_ADDS = [-0x1000, -ABS_VALUE, 0xFFF - ABS_VALUE, 0x1000 - ABS_VALUE, -0x1000 - ABS_VALUE,
               -0x1001 - ABS_VALUE]
@@ -207,7 +205,6 @@ INSN = {
     "brz16": ("WDISP16", NEAR_F,
               "    call 81f\n    nop\n    ba 82f\n    nop\n81: brz %g0, {S}\n    nop\n82:\n",
               "call", [0]),
-    # ---- TLS
     "le": ("TLS_LE_HIX22+LOX10", TLS,
            "    sethi %tle_hix22({S}), %o0\n    xor %o0, %tle_lox10({S}), %o0\n" + TPADD, "fin",
            [0]),

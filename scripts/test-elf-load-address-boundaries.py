@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --script
-"""F21: inclusive last-byte load addresses and bounded invalid neighbors."""
+"""Inclusive last-byte load addresses and bounded invalid neighbors."""
 import os
 from pathlib import Path
 try:

@@ -1,5 +1,3 @@
-//! Bounded CTF decode, graph merge, and canonical serialization contracts.
-
 use bald_ctf_link::{Input, merge};
 use bald_ctf_read::read;
 use bald_ctf_types::{Container, Limits, ReadContext};

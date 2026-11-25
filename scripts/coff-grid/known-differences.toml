@@ -34,13 +34,9 @@
 # backlog (a ff79dcc5d:CORRECTNESS-BACKLOG.md id), documented, reference-bug (GNU ld
 # or LLD is wrong), version, equivalent, harness. Narrow rules first.
 
-# ======================================================================
 # Confirmed new bugs
-# ======================================================================
 
-# ======================================================================
 # Reference bugs
-# ======================================================================
 
 [[rule]]
 id = "REF-LLD-addr32-truncated"
@@ -130,9 +126,7 @@ gnu_msg = "0-bit reloc in dll"
 reason = "GNU ld fails ('0-bit reloc in dll') on an IMAGE_REL_*_ABSOLUTE against a section-defined symbol: its base-relocation generator does not skip type 0"
 ref = "binutils ld/pe-dll.c generate_reloc"
 
-# ======================================================================
 # Documented differences
-# ======================================================================
 
 [[rule]]
 id = "DOC-arm64-absolute-adrp-movz"

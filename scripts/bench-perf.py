@@ -3,8 +3,8 @@
 
 callgrind counts instructions but models no machine; cachegrind counts misses
 against an idealised cache with **no hardware prefetcher**, so a streamed first
-touch and a random dependent chase score identically (round 142 lost a build to
-exactly that). Only the PMU can say whether a cycle retired or stalled.
+touch and a random dependent chase score identically. Only the PMU can say
+whether a cycle retired or stalled.
 
 Two things make this harder than `perf stat -- linker`:
 

@@ -48,7 +48,6 @@ TP = "    move.l %d0, %d5\n    move.l #333, %d0\n    trap #0\n"  # %d0 = TP
 TPADD = TP + "    add.l %d5, %d0\n"
 
 
-# ---------------------------------------------------------------- data words
 FIELD = {
     "32": (4, False, "abs"),
     "16": (2, False, "narrow"),
@@ -154,7 +153,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 
 
@@ -186,7 +184,6 @@ INSN = {
               "fin", [0]),
     "got_pc": ("GOT32(lea)", ADDR_T, "    lea (%pc,{S}@GOTPC), %a0\n    move.l (%a0), %d0\n",
                "fin", [0]),
-    # ---- TLS
     "le": ("TLS_LE32", TLS, "    move.l #{S}@TLSLE, %d0\n" + TPADD, "fin", [0]),
     "le16": ("TLS_LE16", TLS,
              TP + "    move.l %d0, %a0\n" + raw("TLS_LE16", 2, [0x41E8, 0], "{S}")

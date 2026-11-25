@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F294/F224-R4/R5/R6/R9: native reference links and retained script edits."""
+"""Native reference links and retained script edits."""
 import argparse
 import hashlib
 import json

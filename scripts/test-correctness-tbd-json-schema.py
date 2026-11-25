@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F7 JSON schemas: complete LLVM/Bald links and retained/fresh comparisons."""
+"""JSON schemas: complete LLVM/Bald links and retained/fresh comparisons."""
 import argparse
 import gzip
 import hashlib

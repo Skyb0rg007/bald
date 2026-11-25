@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent readers and runtime/reference controls for F146–F150."""
+"""Independent readers and runtime/reference controls."""
 from pathlib import Path
 import struct
 import sys

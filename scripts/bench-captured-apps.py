@@ -333,11 +333,8 @@ def discover(root: Path) -> list[dict[str, Any]]:
             )
             for group in groups.values()
         ]
-        # A sealed population can retain metadata for sibling executables even
-        # though it copied inputs for only the intended application link. Once
-        # a project has any preserved capture, treat that set as its explicit
-        # manifest instead of rediscovering ephemeral siblings that merely
-        # happen to remain reachable on this host.
+        # A preserved capture set is the project's manifest: sibling metadata
+        # in a sealed population has no copied inputs.
         if any(
             candidate[3].get("preserved_input_directory") is not None
             for candidate in candidates

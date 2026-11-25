@@ -1,8 +1,5 @@
 #!/bin/sh
-# Plain release build: the build that benchmarks and the performance gate
-# measure. PGO is switched off for now (see pgo/README.md); scripts/build-pgo.sh
-# still builds with the committed profile on request, but nothing here depends
-# on it.
+# Plain release build: what benchmarks and the performance gate measure.
 set -e
 cd "$(dirname "$0")/.."
 STAMP=target/release/bald.release-stamp

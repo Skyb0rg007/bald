@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F59: selected-input property aggregation, partial links and forced features."""
+"""Selected-input property aggregation, partial links and forced features."""
 from pathlib import Path
 import struct
 import sys

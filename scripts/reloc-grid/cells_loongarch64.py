@@ -78,7 +78,6 @@ def pcaddr(reg, label):
     return f"{NOREL}    la.pcrel {reg}, {label}\n{POP}"
 
 
-# ---------------------------------------------------------------- data words
 FIELD = {
     "64": (8, False, "abs"),
     "32": (4, False, "abs"),
@@ -205,7 +204,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 NEAR_T = DATA_S + FUNC_S
 CALL_T = FUNC_S + ["wu"]
@@ -236,7 +234,6 @@ INSN = {
             False),
     "align": ("ALIGN", ["loc_d", "gs_f"],
               "    la.pcrel $a0, {E}\n    .p2align 4\n    nop\n    .p2align 5\n", "fin", True),
-    # ---- TLS
     "le_r": ("TLS_LE_HI20_R+ADD_R+LO12_R", TLS,
              "    lu12i.w $a0, %le_hi20_r({S})\n    add.d $a0, $a0, $tp, %le_add_r({S})\n"
              "    addi.d $a0, $a0, %le_lo12_r({S})\n", "fin", True),

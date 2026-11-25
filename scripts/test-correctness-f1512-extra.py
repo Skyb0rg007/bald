@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GNU script claims of per-input dynamic relocations (F1512)."""
+"""GNU script claims of per-input dynamic relocations."""
 from pathlib import Path
 import struct
 import sys

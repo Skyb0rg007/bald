@@ -1,16 +1,9 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differentially fuzz MEMORY regions and load addresses against GNU ld.
 
-The firmware shape — code in flash, data that RUNS from RAM but is STORED in
-flash after the code, a vector table the script writes itself — turns on the
-distinction between a section's address and its load address. Nothing about
-it can be checked by running the result on the host, and every mistake is
-silent: the image links, flashes, and copies the wrong bytes.
-
-So GNU ld is the oracle, and the comparison is exact: the same script and
-objects through both linkers must produce the same section addresses, the
-same p_paddr on every segment, the same script symbols, and — the thing that
-is actually burned — the same `objcopy -O binary` image, byte for byte.
+Firmware-shaped scripts (data stored in flash, run from RAM) cannot be run on
+the host, so GNU ld is the oracle: section addresses, every p_paddr, script
+symbols and the `objcopy -O binary` image must match exactly.
 
 Cases vary the regions, the number of sections and which region each takes
 its address and its load address from, alignments, data commands, fills and
@@ -19,8 +12,7 @@ NOLOAD.
 Usage: uv run --script scripts/fuzz-script-lma.py [seconds] [seed] [--bald PATH]
 
 BALD_REFERENCE_GNU_LD selects the GNU ld executable (default: ld on PATH).
-The selected path and version are printed: MEMORY/LMA policies differ between
-binutils releases, and a finding must identify the reference it compared.
+Its path and version are printed: MEMORY/LMA policies differ between releases.
 """
 
 import os

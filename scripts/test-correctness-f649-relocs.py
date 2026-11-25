@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F649: authenticated pointers, GOT and TLSDESC records and real PAC execution.
+"""Authenticated pointers, GOT and TLSDESC records and real PAC execution.
 
 Uses LLVM23 assembly and pinned LLD for implemented reference routes. The
 runtime carrier consumes standard PAuthABI relocations and executes all four

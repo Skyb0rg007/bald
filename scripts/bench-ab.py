@@ -3,21 +3,12 @@
 
     scripts/bench-ab.py <binary-A> <binary-B> w6,w8 21 [threads]
 
-Uses a seeded, balanced and printed A/B order, reports min / p10 /
-median for each plus the geometric median of the paired ratio and its paired
-bootstrap interval. Pairing reduces shared host drift, but these intervals
-are conditional on the two saved executable files. They do not account for
-persistent differences between byte-identical file copies. For sub-percent
-acceptance decisions, use bald-bench confirm and its independent-copy blocks.
-Every output is executed and its exit code checked, so a fast-but-broken
-link fails loudly rather than winning the A/B.
-The cache child is disabled: every output path is unique, so it cannot help
-either arm and would otherwise overlap the following measurement.
+Seeded balanced order; reports min / p10 / median and the paired ratio's
+geometric median with a bootstrap interval. The intervals ignore persistent
+differences between byte-identical file copies: for sub-percent decisions use
+`bald-bench confirm`. Every output is run. The cache is disabled.
 
-Snapshot the binary you are comparing against BEFORE editing (the workflow
-is: cp target/release/bald /tmp/base, change, rebuild with build-release.sh,
-A/B against /tmp/base). Do not interpret an interval overlapping zero as
-proof of no regression; declare a slowdown budget against a fixed baseline.
+Snapshot the baseline BEFORE editing (cp target/release/bald /tmp/base).
 """
 import os, sys, statistics, glob
 

@@ -3,39 +3,13 @@
 bald and by ld64.lld must agree on what every instruction in __text REFERS TO,
 once each image's own layout is accounted for.
 
-Mach-O was the only backend with no differential. It is also the one with the
-most recent churn, and the existing ld64.lld test is a CONSUMABILITY check —
-"the real linker accepts bald's dylib" — not "link the same objects both ways
-and compare", which is a much weaker statement.
+Addresses are resolved through each image's own section table into
+<segment,section+offset>. Both linkers get `-ignore_optimization_hints`, so
+LOH relaxation is not tested here.
 
-Two things make a naive comparison useless, both worth recording:
-
-1. LAYOUT. bald and ld64.lld put __text at different addresses, so every
-   absolute operand differs while meaning the same thing. Fixed the same way
-   difftest-pe.py fixes it: resolve each address through that image's own
-   section table into <segment,section+offset> and compare the symbolic form.
-
-2. LINKER OPTIMIZATION HINTS. clang emits LOHs, and ld64.lld applies them:
-   an `adrp x8, page` + `ldr w0, [x8]` pair becomes `nop` + `ldr w0, _gdata`
-   (a PC-relative literal load) when the target is within +/-1MB. Both linkers
-   implement these relaxations, but this differential deliberately passes
-   `-ignore_optimization_hints` to each of them so relocation arithmetic is
-   compared independently of the optimizer.
-
-What this therefore does NOT test: bald's behaviour against an LOH-optimising
-linker. It tests symbol resolution, section placement and relocation
-arithmetic, which is what a differential is for.
-
-Weak and common symbols are deliberately absent from the generator, though a
-weak/strong pair is exactly what exposed a real bug (see
-weak_definition_yields_to_strong_in_either_order in tests/macho_fixups.rs). Two
-further LEGITIMATE differences make them unusable here: ld64.lld discards the
-atom of a weak definition that lost, where bald keeps its bytes in __text, and
-ld64.lld relaxes a GOT load of an image-local symbol into adrp+add where bald
-emits the indirection. Both change the instruction stream without either
-linker being wrong, and at this level of comparison that is indistinguishable
-from a resolution bug. They belong in targeted tests, and that is where they
-are.
+The generator has no weak or common symbols: ld64.lld discards a losing weak
+definition's atom where bald keeps its bytes, and relaxes local GOT loads to
+adrp+add where bald keeps the indirection. Both are legitimate.
 
 Usage: difftest-macho.py [iterations] [--seed N] [--bald PATH] [--keep]
 
@@ -120,10 +94,8 @@ def normalized_text(path):
         reconstructed (page + offset) and reported as one resolved target
         rather than two layout-dependent numbers
 
-    `--no-symbolic-operands` is essential: objdump prints a symbol NAME where
-    the image has one, and bald emits far fewer local symbols than ld64.lld
-    (13 vs 44 on one sample), so symbolised output compares symbol tables
-    rather than code. Raw addresses put both sides on the same footing.
+    `--no-symbolic-operands` is essential: bald emits far fewer local symbols
+    than ld64.lld, so symbolised output would compare symbol tables.
     """
     secs = macho_sections(path)
 

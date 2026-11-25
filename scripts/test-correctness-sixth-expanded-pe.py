@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F140–F144 production input/metadata audit, without a Windows SDK."""
+"""Production input/metadata audit, without a Windows SDK."""
 import importlib.util
 from pathlib import Path
 import struct

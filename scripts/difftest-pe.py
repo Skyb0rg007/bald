@@ -12,22 +12,10 @@ computes its expected exit code, and both bald's and lld-link's images must
 return it. This catches loader-visible defects that a structural comparison
 cannot. --no-wine skips execution.
 
-Comparing the bytes directly does NOT work, and the way it fails is worth
-recording. bald and lld-link lay sections out differently by design — bald
-emits .xdata and .idata separately where lld-link folds .xdata into .rdata —
-so `.data` sits at a different RVA in each image and a RIP-relative reference
-to it encodes a different displacement while meaning exactly the same thing.
-Round 161's first attempt compared raw bytes and reported 30 mismatches out of
-30 iterations, every one false; the disassembly showed identical instructions
-whose only difference was `0x2ff0(%rip) # 0x140004000` against
-`0x1ff0(%rip) # 0x140003000`, each correctly naming its own .data.
-
-So compare the resolved TARGET instead: disassemble, drop the layout-dependent
-displacement, and rewrite every absolute address through that image's own
-section table into `<section+offset>`. Two linkers that resolved a symbol the
-same way produce the same normalized stream whatever addresses they chose.
-Sensitivity is not assumed: flipping one byte of a linked .text makes the
-comparison fail, which is the check that this is testing anything at all.
+Raw bytes cannot be compared: the section layouts differ by design (lld-link
+folds .xdata into .rdata), so equivalent RIP-relative references encode
+different displacements. Instead each absolute address is rewritten through
+that image's section table into `<section+offset>`.
 
 Usage: difftest-pe.py [iterations] [--seed N] [--bald PATH] [--keep] [--no-wine]
 
@@ -43,9 +31,6 @@ BALD = os.path.join(ROOT, "target", "release", "bald" + (".exe" if os.name == "n
 TARGET = "x86_64-pc-windows-msvc"
 
 
-# --- a minimal PE reader: section name -> (rva, vsize, raw bytes) ------------
-# Parsing the image directly rather than scraping llvm-readobj keeps the
-# comparison independent of a tool's output format.
 def pe_sections(path):
     d = open(path, "rb").read()
     if len(d) < 0x40 or d[:2] != b"MZ":
@@ -238,17 +223,7 @@ SYMBOL_RE = re.compile(r"\s*<[^>]*>")
 
 
 def normalized_text_addressed(path):
-    """Disassembly of .text with every address rewritten to `section+offset`.
-
-    Raw bytes cannot be compared directly: bald and lld-link lay sections out
-    differently by design (bald emits .xdata/.idata separately where lld folds
-    .xdata into .rdata), so a RIP-relative reference to .data encodes a
-    different displacement in each image while meaning exactly the same thing.
-    Round 161 saw that report all 30 iterations as mismatches — false, every
-    one. What must agree is the resolved TARGET, so resolve it: map each
-    absolute address back through that image's own section table and compare
-    the symbolic form.
-    """
+    """Disassembly of .text with every address rewritten to `section+offset`."""
     secs, base = pe_sections(path), pe_image_base(path)
 
     def sym(addr):
@@ -270,26 +245,18 @@ def normalized_text_addressed(path):
         lead = LEAD_RE.match(line)
         if not lead:
             continue
-        # Offset within .text, so a function's identity does not depend on
-        # where the section itself landed.
         addr = int(lead.group(0).strip().rstrip(":"), 16) - base - text_rva
         line = LEAD_RE.sub("", line)
-        # The displacement itself is layout-dependent; the comment objdump
-        # appends resolves it, and that is what gets compared.
         line = RIP_RE.sub("RIP", line)
-        # Bald retains COFF names that LLD strips. Remove objdump's optional
-        # name annotations before inserting our address-based identities.
+        # Bald retains COFF names that LLD strips.
         line = SYMBOL_RE.sub("", line)
         line = ADDR_RE.sub(lambda m: sym(int(m.group(1), 16)), line)
         if line.strip():
-            # Objdump pads comments according to the raw operand width; after
-            # replacing a layout-dependent displacement that spacing is noise.
             out.append((addr, " ".join(line.split())))
     return out
 
 
 def normalized_text(path):
-    """Just the instruction text, for callers that do not need addresses."""
     return [i for _, i in normalized_text_addressed(path)]
 
 
@@ -299,18 +266,9 @@ CALL_RE = re.compile(r"^(callq|jmp)\s+<\.text\+(0x[0-9a-f]+)>")
 def normalized_functions(path, normalize_insn=None):
     """`.text` split into functions, each normalized, returned SORTED.
 
-    Comparing the concatenated stream assumes both linkers emit functions in
-    the same ORDER, and they do not: pull two members out of an archive and
-    bald lays them out one way, lld-link the other. Both resolve their calls
-    correctly — round 161 watched bald call .text+0x40 for a_fn while lld-link
-    called .text+0x30, each right about its own layout — so a positional
-    comparison reports a design difference as a bug.
-
-    Sorting the FUNCTIONS removes order. Identifying a callee by its ADDRESS
-    would put the order straight back in, so a callee is identified by its
-    CONTENT: pass one hashes each body with every call operand blanked, pass
-    two rewrites each call to the pass-one hash of its target. Two linkers that
-    resolved a call to the same body agree whatever address it landed at.
+    The linkers order functions differently, so a callee is identified by its
+    CONTENT: pass one hashes each body with call operands blanked, pass two
+    rewrites each call to its target's pass-one hash.
     """
     lines = normalized_text_addressed(path)
     if normalize_insn:
@@ -650,10 +608,8 @@ def main():
         os.makedirs(d, exist_ok=True)
         srcs, expected = gen_program(rng, d)
         # Archives and function-section COMDATs reorder .data contributions,
-        # whose sizes a stripped PE image does not retain. Putting those shapes
-        # into this random positional-data comparison creates false positives;
-        # the deterministic semantic matrix above covers them with programs
-        # and comparators designed to be independent of contribution order.
+        # which this positional comparison cannot tell apart from bugs; the
+        # semantic matrix covers them.
         extra = rng.choice([["-O1"], ["-O2"], ["-O0"]])
         objs = compile_objs(d, srcs, extra)
         if objs is None:
@@ -663,11 +619,8 @@ def main():
         be, le = os.path.join(d, "bald.exe"), os.path.join(d, "lld.exe")
         rb = subprocess.run([bald, "--no-fork", "-e", "mainCRTStartup", "-o", be] + link_inputs,
                             capture_output=True)
-        # /opt:noref — lld-link dead-strips unreferenced COMDATs by default and
-        # bald does not, so with -ffunction-sections every function becomes a
-        # COMDAT and the two .text sections legitimately differ in size. This is
-        # the PE analogue of Mach-O's -ignore_optimization_hints: turn off the
-        # optimisation bald has not implemented, or compare nothing useful.
+        # /opt:noref: lld-link dead-strips unreferenced COMDATs by default and
+        # bald does not.
         rl = subprocess.run([reference_lld("lld-link"), "/entry:mainCRTStartup", "/subsystem:console",
                              "/nodefaultlib", "/opt:noref", f"/out:{le}"] + link_inputs,
                             capture_output=True)

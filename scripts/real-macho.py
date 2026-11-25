@@ -1,68 +1,31 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Link REAL macOS programs with bald, run them, and compare against Apple ld.
 
-The synthetic corpora are all the same program written many ways: C, one
-translation unit shape, no frameworks. Every bug found so far that mattered
-came from linking something real instead — a program against LLVM's static
-libraries turned up three link-stopping bugs (a missing `___dso_handle`, a
-mach-header symbol that was emitted but not resolvable, and a thread-local
-layout check stricter than the layout ld64 itself produces) in one afternoon.
-This is that idea as a harness: a table of programs that use the parts of the
-platform a linker actually has to get right.
-
-What each target exercises that the fuzzers and differentials do not:
-
-  objc          Objective-C metadata — __objc_classlist, __objc_selrefs,
-                __objc_const and friends, plus a framework link. dyld and the
-                ObjC runtime both walk these at load; getting a section name
-                or an ordering wrong is invisible until a class fails to
-                register.
-  objc_cat      Categories and protocols, which add more of those sections
-                and are the classic place a linker drops a list.
+  objc          Objective-C metadata (__objc_classlist, __objc_selrefs, ...)
+                plus a framework link.
+  objc_cat      Categories and protocols.
   swift         Swift metadata sections and libswiftCore.
   cpp_thread    std::thread + exceptions across threads: unwind tables and
                 thread-locals together.
-  openssl       A large C static archive (libcrypto.a) — thousands of members
-                and a reachability fixpoint that has to agree with reality.
-  sqlite        One huge C translation unit, the opposite input shape.
+  openssl       A large C static archive (libcrypto.a).
+  sqlite        One huge C translation unit.
   zstd          A C archive with lots of literal/rodata.
 
-Every target is also linked a second time THROUGH `-r`: merged with a
-companion object into one relocatable object, which is then linked and run.
-That is the only coverage `-r` gets against Objective-C metadata, Swift
-runtime sections, thread-locals and unwind tables, and it is where the
-relocation rewriting — the one part of the linker that has to get relocations
-right twice — is exercised on real inputs. The oracle is the final program's
-behaviour, not a byte comparison against another linker's relocatable output.
+Every target is also linked THROUGH `-r` (merged with a companion object),
+then linked and run. Exit code and stdout are compared with the Apple-linked
+program.
 
-Every target is RUN, and its exit code and stdout compared against the same
-program linked by the host's Apple linker. A link that "succeeds" and produces a program
-that crashes is the failure mode this exists to catch — it is what the LLVM
-link did.
+A target that fails with chained fixups but passes with `-no_fixup_chains` is
+reported separately. That is a triage aid, not a diagnosis: the modes differ
+in load-command count, which shifts every address by 16 bytes, so it means
+"passes at that layout".
 
-Failures are classified, because one known bug otherwise masks every other:
-a target that fails with bald's default chained fixups but passes with
-`-no_fixup_chains` is reported apart from a target that fails both ways.
-
-That split is a triage aid, NOT a claim about the cause. It was first read as
-"a bug in the chained-fixups writer", and that reading is wrong: on the LLVM
-link the classic build also fails once its layout shifts (adding one padding
-object to it turns a working binary into a killed one). What the two modes
-really differ in is the number of load commands, which moves __text by 16
-bytes and moves every address with it. So "passes with -no_fixup_chains"
-means "passes at that layout", not "the fixups are the problem".
-
-KNOWN-BROKEN targets report but do not fail the run, so the harness stays
-usable as a gate while a real defect stays visible. The set is empty: the
-Swift metadata defect it was created for is fixed (an extern UNSIGNED
-relocation was dropping its implicit addend, which cost Swift class metadata
-the SWIFT_CLASS_IS_SWIFT_MASK bit).
+KNOWN-BROKEN targets report but do not fail the run.
 
 Usage: real-macho.py [--keep] [--only NAME] [--require NAME ...]
 
-Skips loudly off macOS, and per target when its library is not installed.
-`--require` turns those environment-dependent skips into failures, so CI can
-state exactly which toolchain/application lanes it promises to exercise.
+Skips loudly off macOS, and per target when its library is not installed;
+`--require` turns those skips into failures.
 """
 import argparse, os, platform, shlex, shutil, subprocess, sys, tempfile
 
@@ -145,8 +108,6 @@ def llvm_libs():
             + cfg("--system-libs", "--link-static") + ["-lc++"])
 
 
-# Targets whose failure is a KNOWN, characterised defect: reported every run
-# so it cannot be forgotten, but not counted as a regression.
 KNOWN_BROKEN: set = set()
 
 
@@ -279,28 +240,18 @@ func run() -> Int32 {
 exit(run())
 ''',
             cflags=[],
-            # Only -lswiftCore is named: everything else the runtime needs
-            # arrives through the objects' LC_LINKER_OPTION autolink requests,
-            # which is exactly the path this target exists to cover.
+            # Only -lswiftCore is named: the rest arrives through
+            # LC_LINKER_OPTION autolink requests.
             libs=["-L/usr/lib/swift", "-lswiftCore", "-framework", "Foundation"],
             want=42,
         )
-    # A genuinely large C++ link: LLVM's static libraries are ~770 MB of
-    # archives and produce a ~190 MB image. Nothing else here is within two
-    # orders of magnitude of that, and the bugs it found (a missing
-    # ___dso_handle, a mach-header symbol that resolved nowhere, an
-    # over-strict thread-local check, and __LINKEDIT's bytes leaking into
-    # __bss) were all invisible at small scale.
+    # LLVM's static libraries: ~770 MB of archives, a ~190 MB image.
     #
-    # NOTE on the manager declaration order below: it is LLVM's documented
-    # one — lam, fam, cam, mam — so that the ModuleAnalysisManager is
-    # destroyed FIRST. Declared the other way round its proxy results outlive
-    # the FunctionAnalysisManager they point at, which is a use-after-free in
-    # the PROGRAM. That reads exactly like a linker bug (heap corruption at
-    # teardown, works under one linker and not another, because the layout
-    # decides whether the stale read faults) and cost a long investigation
-    # here before it was recognised. If this target ever crashes in a
-    # destructor, suspect this file first.
+    # The managers are declared lam, fam, cam, mam (LLVM's documented order)
+    # so the ModuleAnalysisManager is destroyed FIRST. The other order is a
+    # use-after-free in the PROGRAM that looks exactly like a linker bug
+    # (layout decides whether it faults). If this crashes in a destructor,
+    # suspect this file first.
     if shutil.which("llvm-config"):
         t["llvm"] = dict(
             ext="cpp",
@@ -493,11 +444,8 @@ def main():
     )
 
     new_bugs, chained_only, ok, known = [], [], [], []
-    # rustc drives the whole link itself (it knows where its rlibs and its
-    # own runtime live), so this one is staged the way selfhost.sh stages the
-    # ELF self-host: a directory holding an `ld` that IS bald, handed to the
-    # compiler with -B. rustc also links with `-Wl,-dead_strip`, which is how
-    # the 25x size difference below shows up.
+    # rustc drives the link, so bald is staged as `ld` in a -B directory, as
+    # in selfhost.sh. rustc links with `-Wl,-dead_strip`.
     if rust_selected:
         rd = os.path.join(work, "rust")
         os.makedirs(rd, exist_ok=True)
@@ -522,12 +470,8 @@ def main():
         rr, rb = res.get("ref"), res.get("bald")
         if rr and rr[0] == 42 and rb and rb[0] == 42:
             grow = rb[1] / rr[1] if rr[1] else 0
-            # SIZE IS PART OF CORRECTNESS HERE. Dead-stripping this program is
-            # the only coverage for atom splitting at scale: a single missed
-            # cut keeps a whole object alive, and the binary still runs, so
-            # nothing else in the suite notices. The two regressions this
-            # caught were worth 261 KB and 123 KB, both from ARM64_RELOC_ADDEND
-            # being read as a section index. Measured 0.99x when set.
+            # SIZE IS PART OF CORRECTNESS HERE: a missed atom split keeps a
+            # whole object alive and the binary still runs.
             LIMIT = 1.05
             if grow > LIMIT:
                 print(f"  {'rust':12s} FAILS     bald {rb[1]/1e6:.2f} MB is {grow:.2f}x "
@@ -577,16 +521,8 @@ def main():
         libdir = f"{sdk}/usr/lib"
         common = [obj, *spec["libs"], "-lSystem", "-L", libdir, "-F", f"{sdk}/System/Library/Frameworks"]
 
-        # -r on the same program: merge it with a second object into ONE
-        # relocatable object, then link THAT instead. Everything the final
-        # link needs has to survive the merge — section placement, the symbol
-        # table, and above all the relocations, which are rewritten rather
-        # than applied and so are the only ones in the linker written twice.
-        #
-        # The companion object is what makes it a real test: with a single
-        # input, every merged section has one contributor and nothing moves.
-        # It carries code, data and a string so __text, __data and __cstring
-        # each get a second contributor at a non-zero offset.
+        # The companion object gives __text, __data and __cstring a second
+        # contributor at a non-zero offset; with one input nothing moves.
         pad_src = os.path.join(d, "pad.c")
         open(pad_src, "w").write(
             'static const char pad_s[] = "pad";\n'
@@ -615,11 +551,8 @@ def main():
                      min_version, sdk_version,
                      "-syslibroot", sdk, "-o", os.path.join(d, "ref"), *common]),
             ("bald", [BALD, "--no-fork", "-syslibroot", sdk, "-o", os.path.join(d, "bald"), *common]),
-            # -dead_strip is where a linker most easily removes something the
-            # program still needs, and Objective-C is the worst case: the
-            # runtime finds classes and categories by scanning sections, so a
-            # wrongly-stripped list fails silently at load rather than at link
-            # time. Every target is therefore also linked WITH the flag.
+            # The ObjC runtime finds classes by scanning sections, so a
+            # wrongly dead-stripped list fails only at load.
             ("bald-strip", [BALD, "--no-fork", "-dead_strip", "-syslibroot", sdk,
                             "-o", os.path.join(d, "stripped"), *common]),
             ("bald-nochain", [BALD, "--no-fork", "-no_fixup_chains", "-syslibroot", sdk,
@@ -657,9 +590,6 @@ def main():
             continue
         b, nc = runs["bald"], runs["bald-nochain"]
         ds = runs.get("bald-strip")
-        # A known-broken target is classified before anything else, so its
-        # defect is reported once rather than re-diagnosed as whichever
-        # comparison happens to notice it first.
         if name in KNOWN_BROKEN and b[0] != ref[0]:
             print(f"  {name:12s} KNOWN-BROKEN  bald={b[0]!r} (ref {ref[0]}) "
                   f"— see the note at the top of this file")

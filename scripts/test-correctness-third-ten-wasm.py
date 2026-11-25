@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F171--F179 independent-engine and reference-linker investigation matrices.
+"""Independent-engine and reference-linker investigation matrices.
 
 Usage: python3 scripts/test-correctness-third-ten-wasm.py /path/to/bald-wasm
 Requires clang, llvm-ar, Node 22+, and the pinned wasm-ld reference.

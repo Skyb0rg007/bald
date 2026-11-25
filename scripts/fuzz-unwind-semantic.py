@@ -1,24 +1,11 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz C++ unwinding through GC, ICF and partial links.
 
-A throw walks `.eh_frame` to find the frame that handles it, and consults
-`.gcc_except_table` to decide which catch clause matches. Both are linker
-output: the linker rebuilds the frame table, drops entries for sections it
-collects, and — when it folds identical functions — has to keep one function's
-tables describing every address that now maps to it. Getting any of that wrong
-is silent until something throws, and then the wrong handler runs, or none
-does and the program aborts.
-
-Each case builds a call chain across several translation units. A leaf throws
-one of several exception types; each frame in the chain either catches that
-type, catches a different one, or has no handler at all, and the first frame
-whose clause matches is the one that must run. The program reports which frame
-caught, so an independent model of that chain predicts the exit status exactly.
-
-Every case is linked four ways — plain, `--gc-sections`, `--icf=all`, and
-through a relocatable partial link — by GNU ld and by Bald. All eight images
-must agree with the model: folding, collecting and merging must not change
-which handler runs.
+A leaf throws one of several types through a call chain across units whose
+frames catch it, catch another type, or have no handler; the exit status says
+which frame caught. Each case is linked plain, with `--gc-sections`, with
+`--icf=all` and through -r, by both linkers, and all images must match the
+model.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
@@ -128,11 +115,7 @@ def generate(case, rng, target, mode):
         )
 
     # The innermost matching frame wins, and the throwing frame counts: it
-    # throws inside its own try, so `try { throw E{}; } catch (const E &)`
-    # catches. Walking outwards and stopping at the first match is the whole
-    # rule — an earlier version kept walking and recorded the outermost match,
-    # and a version before that excluded the thrower, both of which disagreed
-    # with what the program actually did.
+    # throws inside its own try.
     winner = None
     for frame in reversed(frames):
         if frame["catches"] == thrown:

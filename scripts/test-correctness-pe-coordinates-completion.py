@@ -2,7 +2,7 @@
 # /// script
 # dependencies = ["unicorn==2.1.4"]
 # ///
-"""F69: independent file/RVA/debug/TLS validation through successive growth edits."""
+"""Independent file/RVA/debug/TLS validation through successive growth edits."""
 from pathlib import Path
 import struct
 import sys

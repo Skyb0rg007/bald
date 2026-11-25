@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F398–417: complete-link frontend matching, relative reports and PE names.
+"""Complete-link frontend matching, relative reports and PE names.
 
 BALD_TEST_FORMAT=elf|pe restricts standalone runs. --reference-only qualifies
 fixtures before a candidate build; --emit-performance DIR writes a reproducible

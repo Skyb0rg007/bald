@@ -95,7 +95,6 @@ def pcaddr(reg, label):
             f"    addi {reg}, {reg}, ({label}-91b)@l\n")
 
 
-# ---------------------------------------------------------------- data words
 FIELD = {
     "ADDR64": (8, False, "abs"),
     "ADDR32": (4, False, "abs"),
@@ -195,7 +194,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 NOREL = DATA_S + FUNC_S + ["wu", "abs_sym"]
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 CALL_T = FUNC_S + ["wu"]
@@ -242,7 +240,6 @@ INSN = {
                   "    pld 12, {S}@plt@pcrel(0), 1\n"
                   "    .reloc ., R_PPC64_PLTSEQ_NOTOC, {S}\n    mtctr 12\n"
                   "    .reloc ., R_PPC64_PLTCALL_NOTOC, {S}\n    bctrl\n", "call", [0]),
-    # ---- TLS
     "le": ("TPREL16_HA+LO", TLS, "    addis 3, 13, {S}@tprel@ha\n    addi 3, 3, {S}@tprel@l\n",
            "fin", [0]),
     "le16": ("TPREL16", TLS, "    addi 3, 13, {S}@tprel\n", "fin", [0]),

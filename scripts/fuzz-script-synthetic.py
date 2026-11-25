@@ -1,10 +1,8 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differentially fuzz linker scripts that place the linker's own sections.
 
-The other script fuzzers model where input data lands. This one covers what
-they never write: descriptions of the sections a linker makes itself
-(`.eh_frame_hdr`, `.got`, `.plt`, `.dynamic`, `.interp`, `.dynsym`, ...), in
-the forms real scripts use. Each case shuffles a random subset into a
+Covers linker-made sections (`.eh_frame_hdr`, `.got`, `.plt`, `.dynamic`,
+`.interp`, `.dynsym`, ...). Each case shuffles a random subset into a
 replacing SECTIONS script, giving each one a body (its own pattern, nothing
 at all, a dot-only assignment, a symbol, KEEP), an alignment or an explicit
 `. = ALIGN(...)`, and leaves the rest to orphan placement.

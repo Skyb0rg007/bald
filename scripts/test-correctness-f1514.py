@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F1514: GNU INSERT groups follow the eager/lazy RELRO boundary."""
+"""GNU INSERT groups follow the eager/lazy RELRO boundary."""
 from pathlib import Path
 import signal
 import sys

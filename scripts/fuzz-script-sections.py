@@ -1,24 +1,12 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz linker-script SECTIONS layout.
 
-A SECTIONS block decides which input sections land in which output section,
-in what order, at what alignment, and what the symbols defined between them
-are worth. Every one of those is a silent failure mode: the program still
-links and still runs, it just reads the wrong bytes, or a `end - start` span
-covers the wrong range.
+A script distributes uniquely named data chunks across output sections with
+`.`-based symbols around each group; the program checks each chunk, each
+group's modeled span and the group order at runtime. Cases vary section
+count and order, alignments and /DISCARD/.
 
-Each case generates data chunks in uniquely named input sections, a script
-that distributes them across output sections in a chosen order with `.`-based
-symbols around each group, and a program that checks at runtime what the
-script promised: every chunk readable through its own symbol, every group's
-span exactly the modeled size, and the groups themselves in the modeled
-order. An independent model computes each span from the chunk sizes and
-alignments, so a mistake in placement, padding or symbol assignment shows up
-as a wrong exit status rather than as a diff nobody reads.
-
-GNU ld must reproduce the model before Bald is judged against it. Cases vary
-the number of output sections, their order, per-chunk alignment, the alignment
-requested on an output section, and whether a chunk is sent to /DISCARD/.
+GNU ld must reproduce the model before Bald is judged against it.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`

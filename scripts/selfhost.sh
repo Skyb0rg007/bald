@@ -3,18 +3,12 @@
 # linker, then prove the self-hosted binary links byte-identically to the
 # reference-built one.
 #
-# rustc quirks this navigates: modern rustc links with its bundled
-# rust-lld via `-fuse-ld=lld` plus a sysroot -B shim dir.
-# -C link-self-contained=-linker drops the shim dir but keeps -fuse-ld=lld,
-# so the stage must answer to BOTH `ld` and `ld.lld`. The .bald-cache files
-# the link steps leave beside their outputs are the proof bald really ran.
+# -C link-self-contained=-linker drops rustc's rust-lld shim dir but keeps
+# -fuse-ld=lld, so the stage must answer to BOTH `ld` and `ld.lld`. The
+# .bald-cache files beside the outputs prove bald really ran.
 #
-# Both halves need the x86-64 Linux corpus: bald has to be able to link
-# rustc's own output, and the equivalence proof links musl objects that only
-# exist there. Missing prerequisites SKIP LOUDLY (round 74's rule) instead of
-# failing — on macOS this used to die under `set -e` on an absent
-# /usr/lib/x86_64-linux-musl, taking the corpus check and the perf gate down
-# with it. Self-hosting on Mach-O is a separate capability, not this check.
+# Needs the x86-64 Linux musl corpus; without it this SKIPS LOUDLY rather than
+# failing (so macOS runs of the other checks survive).
 set -e
 cd "$(dirname "$0")/.."
 BENCH=${BENCH:-/home/user/reference/bench}

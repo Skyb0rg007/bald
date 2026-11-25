@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F345–F349: independently decoded PE headers against GNU and LLVM drivers."""
+"""Independently decoded PE headers against GNU and LLVM drivers."""
 from pathlib import Path
 import os
 import struct

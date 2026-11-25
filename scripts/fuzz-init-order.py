@@ -1,25 +1,10 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz static initialization and finalization order.
 
-Nothing about `.init_array` ordering is checkable by eye. The linker sorts
-prioritized sections (`.init_array.00101`) ahead of the plain ones, keeps
-input order inside each priority, builds `.fini_array` the same way for the
-runtime to walk backwards, and does all of that through archive extraction,
-partial links and `--gc-sections`. Get any of it wrong and a C++ program
-initializes in the wrong order — it still links, still runs, and reads
-uninitialized state at some later point that looks nothing like a linker bug.
-
-Each case generates translation units whose constructors and destructors
-announce themselves, links them in a shuffled order through a randomly chosen
-combination of archives, a relocatable staging step and section GC, and
-compares the program's actual output against a model that computes the exact
-expected sequence from the priorities and the link order. Archive members are
-only extracted when something references them, so a unit whose only content is
-a constructor contributes nothing unless it is referenced or pulled in whole —
-which the model tracks, because getting that wrong silently drops
-initialization.
-
-GNU ld must reproduce the model before Bald is judged against it.
+Constructors and destructors (with and without priorities) announce
+themselves; units are linked in shuffled order through archives, a -r step and
+--gc-sections, and the output is compared with a model of the expected
+sequence (including archive members that are never extracted).
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`

@@ -48,10 +48,8 @@
 # take their twin architecture's rules where no twin cell answers
 # (triage.TWIN_RULES).
 
-# ======================================================================
 # Options axis (options.py; grid.py --options). These rules match option
 # cells only (an opt key that excludes "none").
-# ======================================================================
 
 # ---- aarch64 options: documented, equivalent, reference, harness
 
@@ -357,9 +355,7 @@ bald_sig = "val"
 reason = "A PC-relative (or GOT-relative) field to an undefined weak symbol settled to 0 in a PIC image measures from the link-time place, so the observed value is the load base: no layout-independent value"
 ref = "README.md (options axis)"
 
-# ======================================================================
 # Confirmed new bugs
-# ======================================================================
 
 [[rule]]
 id = "REF-lld-riscv-add-sub-loader-bound"
@@ -396,9 +392,7 @@ addend = ["small", "extreme"]
 reason = "Fixed in bald (Y30-3: RELATIVE to the .iplt stub + A, as LLD). What remains: GNU ld 2.44's own output for a PIC word naming its IFUNC with an addend crashes or is wrong, plus GNU's extra JUMP_SLOT for a library's global IFUNC"
 ref = "bald-output-dyn-relocs/src/lib.rs:610-621"
 
-# ======================================================================
 # x86-64: reference bugs and version differences
-# ======================================================================
 
 [[rule]]
 id = "VER-riscv-tlsdesc-runtime"
@@ -547,9 +541,7 @@ bald_sig = ["ok", "ref"]
 reason = "LLD's output computes the wrong value or crashes"
 ref = "LLD bug"
 
-# ======================================================================
 # x86-64: documented choices
-# ======================================================================
 
 [[rule]]
 id = "DOC-gotpcrel64-gotplt64"
@@ -646,9 +638,7 @@ gnu_msg = "copy relocation"
 reason = "A size the loader binds becomes a dynamic SIZE record (LLD); GNU ld copies"
 ref = "docs/compatibility.md#relocations-and-tls-x86-64 (SIZE32/SIZE64)"
 
-# ======================================================================
 # x86-64: dynamic shape
-# ======================================================================
 
 [[rule]]
 id = "EQ-gnu-symbolic-for-bound-symbol"
@@ -736,9 +726,7 @@ shape_diff = "^\\+JUMP_SLOT:S@got$"
 reason = "bald keeps a JUMP_SLOT for an undefined weak symbol nothing calls (the stray slot Y28-2 mentions); harmless"
 ref = "ff79dcc5d:CORRECTNESS-BACKLOG.md Y28-2 (stray JUMP_SLOT)"
 
-# ======================================================================
 # aarch64
-# ======================================================================
 
 [[rule]]
 id = "REF-lld-crash"
@@ -907,9 +895,7 @@ shape_diff = "^([-+]JUMP_SLOT:S@got|-CANON_PLT:S)$"
 reason = "Whether a PLT entry exists or is made canonical for a call-only or never-called target differs; calls behave the same"
 ref = "PLT bookkeeping"
 
-# ======================================================================
 # riscv64
-# ======================================================================
 
 [[rule]]
 id = "EQ-riscv-gd-dtpmod"
@@ -982,9 +968,7 @@ bald_sig = "ok"
 reason = "GNU ld refuses (with no message) a JAL to an IFUNC in a static link"
 ref = "GNU ld limitation"
 
-# ======================================================================
 # i386
-# ======================================================================
 
 [[rule]]
 id = "REF-lld-i386-le-imported-tls"
@@ -1168,9 +1152,7 @@ shape_diff = "^\\+SYM:S@text$"
 reason = "Under -z notext a PIE's word naming an undefined weak symbol is a symbolic record the loader fills, as in LLD (GNU ld writes 0)"
 ref = "docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
 
-# ======================================================================
 # 32-bit ARM
-# ======================================================================
 
 [[rule]]
 id = "EQ-arm-exec-dtpmod"
@@ -1242,9 +1224,7 @@ shape_diff = "^\\+SYM:S@data -(CANON_PLT:S -JUMP_SLOT:S@got|COPY:S@data)$"
 reason = "A position-dependent executable's writable word naming an import is a symbolic record, as in LLD; GNU ld makes a canonical PLT entry or a copy"
 ref = "docs/compatibility.md#core-linking (writable pointer is symbolic too)"
 
-# ======================================================================
 # ppc64le / ppc64
-# ======================================================================
 
 [[rule]]
 id = "H-ppc64-dtprel64-imported-shared"
@@ -1461,9 +1441,7 @@ bald_sig = "ok"
 reason = "LLD 23 lacks these types; ld.lld mode resolves a use GNU ld refuses (an import's copy, an IFUNC)"
 ref = "cells_ppc64le.py GNU_ONLY"
 
-# ======================================================================
 # loongarch64
-# ======================================================================
 
 [[rule]]
 id = "REF-lld-loongarch-add-sub-preemptible"
@@ -1558,9 +1536,7 @@ gnu_msg = "overflow"
 reason = "GNU ld 2.44 computes R_LARCH_PCREL20_S2 to a copied or canonical import from address 0 and reports an overflow"
 ref = "GNU ld bug"
 
-# ======================================================================
 # Harness limits
-# ======================================================================
 
 [[rule]]
 id = "H-plt-of-undef-weak-or-absolute"
@@ -1572,10 +1548,7 @@ ref = "README.md (limitations)"
 
 
 
-# ======================================================================
-# Third round (Z2): s390x, sparc64, ppc32, m68k, sh4 (cellkit.py), and the
-# big-endian twins aarch64_be and armeb. Every rule names its arch.
-# ======================================================================
+# s390x, sparc64, ppc32, m68k, sh4 (cellkit.py), aarch64_be and armeb.
 
 # ---- s390x
 
@@ -2514,8 +2487,6 @@ shape_diff = '^\+RELATIVE@(data|text) -IRELATIVE@(data|text)$'
 reason = "A PIC word naming an IFUNC points at its canonical .iplt stub (RELATIVE); GNU ld puts the IRELATIVE on the word"
 ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (IFUNC: 16-byte canonical .iplt stubs)"
 
-# Z2 findings are repaired; the bug rules above remain regression sentinels.
-# These two residual differences were checked after the repairs.
 [[rule]]
 id = "EQ-s390x-nopie-pc64-canonical"
 class = "equivalent"

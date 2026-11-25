@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pinned native Mach-O output and option regressions for F578–F605."""
+"""Pinned native Mach-O output and option regressions."""
 import os
 from pathlib import Path
 import struct
@@ -317,7 +317,6 @@ class MachoCases(unittest.TestCase):
             self.assertEqual(image['sections'][('__DATA','__cs')][3],b'rename\0')
             self.assertNotIn(('__DATA','__mydata'),image['sections'])
             self.assertNotIn(('CUSTOM','__data'),image['sections'])
-        # F596 explicitly permits retaining the header-segment rename refusal.
         self.link([obj],['-rename_segment','__TEXT','MOVED'],False,False)
         (self.root/'extra').write_bytes(b'END!')
         output=self.link([obj],['--incremental','-rename_section','__DATA','__mydata','__DATA','__data','-sectcreate','__DATA','__mydata','extra','-no_fixup_chains'])

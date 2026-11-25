@@ -1,61 +1,22 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz positional --as-needed decisions over DSO graphs.
 
-Whether a shared object receives a DT_NEEDED entry is decided at the point it
-appears on the link line.  A strong undefined reference from the program can
-retain it; a weak one cannot.  Once retained, the DSO's own strong undefined
-references can retain later DSOs, while its weak references still cannot.
-`--no-as-needed` retains a DSO unconditionally and makes its strong imports
-part of the same forward dependency graph.
+GNU ld decides DT_NEEDED where a DSO appears on the link line: a strong
+undefined reference retains it, a weak one cannot, and a retained DSO's own
+strong references can retain later DSOs. Providers loaded only through an
+input DT_NEEDED do not become direct dependencies unless the executable
+references them strongly.
 
-The symbol-reference graph and input DT_NEEDED graph are independent.  A DSO
-may carry an unreferenced dependency, and that dependency may occur before or
-after it on the final command line.  Its providers are loaded transitively and
-must not also become direct dependencies merely because they are repeated
-under --as-needed.  A strong executable reference still promotes one to a
-direct dependency.
+Cases repeat libraries with independent --as-needed switches, place the
+executable's references (object or archive member) and COMMON/weak/strong
+definitions at independent positions, and give a naked entry an OBJECT
+regular declaration against FUNC DSO definitions, so final resolution cannot
+stand in for positional history. A one-pass model computes the retained set
+and runtime checksum; GNU ld must match it before Bald is judged. Libraries
+from both linkers are consumed in all four producer/consumer combinations.
 
-Each case generates several small libraries and an independent command-line
-occurrence sequence.  A library may appear more than once, with each
-occurrence independently switching --as-needed: a dropped early occurrence
-can be retained later, and an already-indirect occurrence can activate its own
-dependencies.  The executable's references live in another positional input,
-randomly either a named object or an extracted archive member, so an early DSO
-cannot see a demand introduced later.  Other regular inputs define a DSO root
-or introduce a tentative COMMON symbol at independent positions.  A late real
-definition cannot undo an already-retained provider, while COMMON optionally
-retains a later real definition.  The generator also replaces early weak and
-COMMON definitions with later strong winners, and can put a strong regular
-reference before that winner, so final global resolution cannot stand in for
-positional history.  A second naked entry is isolated from the ordinary graph
-and placed before, between, or after two distinct DSO providers of the same
-name.  This checks which provider survives and whether the import appears in
-`.dynsym`.  Its regular declaration is deliberately OBJECT while every DSO
-definition/reference is FUNC, so a retained direct DSO must supply the emitted
-type rather than resolution's first, possibly dropped provider. A transitive
-reference makes the name participate but leaves the regular OBJECT type.
-Every case also retains an isolated DSO with a naked strong FUNC import, then
-supplies only a later naked OBJECT declaration from the executable. GNU keeps
-the DSO demand live for provider selection but forgives it if none exists and
-publishes the executable declaration with the direct DSO's type.
-
-Every library otherwise exports a unique root, probe, and common candidate; a
-probe may call roots in later libraries through strong or weak references.
-The executable likewise calls some probes strongly and observes some roots
-weakly.  An independent one-pass model computes the exact de-duplicated
-retained-library set and runtime checksum.  GNU ld must match that model before
-Bald is judged against it.
-
-Libraries are produced by both linkers, then consumed in all four GNU/Bald
-producer-consumer combinations.  This checks the candidate's DSO writer and
-reader as well as its final --as-needed decision.
-
-`--mode lld` (both modes by default) judges Bald as `ld.lld` against LLD,
-which does not decide --as-needed by position: an occurrence of a library
-counts if anything in the link references it. The model is GNU ld's
-positional rule, so in LLD mode the oracle is what LLD's own
-library-and-program build records and computes. The generators write
-x86-64 assembly; which libraries are needed does not depend on the target.
+`--mode lld` judges Bald as `ld.lld` against LLD, which counts any reference
+anywhere in the link, so there the oracle is LLD's own result.
 
 Usage: uv run --script scripts/fuzz-as-needed-semantic.py [seconds] [seed] [--bald PATH]
            [--mode gnu,lld]

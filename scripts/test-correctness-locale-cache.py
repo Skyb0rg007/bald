@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F399: GNU-style links match patterns by bytes, whatever locale the environment names.
+"""GNU-style links match patterns by bytes, whatever locale the environment names.
 
 BALD_TEST_FORMAT=elf selects ELF-only shipping coverage; other formats skip.
 """

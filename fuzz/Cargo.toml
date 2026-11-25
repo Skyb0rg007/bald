@@ -1,4 +1,3 @@
-# Coverage-guided fuzzing of the input parsers (cargo fuzz, nightly).
 # Not a workspace member: builds only under `cargo fuzz`.
 [package]
 name = "bald-fuzz"
@@ -10,9 +9,6 @@ edition = "2024"
 
 [package.metadata]
 cargo-fuzz = true
-
-# This package is outside the main workspace, so it has its own committed
-# lockfile. The ordinary validation gate checks it with `--locked`.
 
 [dependencies]
 bald-ctf-read = { path = "../crates/bald-ctf-read" }
@@ -56,8 +52,7 @@ bald-symbol-pattern = { path = "../crates/bald-symbol-pattern" }
 bald-itanium-demangle = { path = "../crates/bald-itanium-demangle" }
 bald-wasm-frontend = { path = "../crates/bald-wasm-frontend", features = ["fuzzing"] }
 
-# This is a separate cargo-fuzz workspace, so it does not inherit the root
-# workspace's development-only oracle patch automatically.
+# Not inherited from the root workspace.
 [patch.crates-io]
 wasmparser = { path = "../third-party/wasmparser" }
 

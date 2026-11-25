@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F233: actual cold/null/edited depfiles, ordered replay and Make parsing."""
+"""Actual cold/null/edited depfiles, ordered replay and Make parsing."""
 import os
 from pathlib import Path
 import subprocess

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F41 personality encodings, shared CIE ownership and executable unwinding."""
+"""Personality encodings, shared CIE ownership and executable unwinding."""
 import itertools
 import os
 from pathlib import Path

@@ -40,9 +40,7 @@ codegen-units = 1
 # Keep symbols for profiling the linker itself.
 debug = "line-tables-only"
 
-# Preserve release-mode semantics in the test suite without repeating ThinLTO
-# for every crate's test harness. The production binary is still built once
-# with the real release profile by scripts/test-all.sh.
+# Release semantics for tests without repeating ThinLTO per test harness.
 [profile.ci-test]
 inherits = "release"
 lto = false

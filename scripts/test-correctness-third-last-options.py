@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent emitted-output matrices for F130--F133. Usage: script BALD."""
+"""Independent emitted-output matrices. Usage: script BALD."""
 import itertools
 import os
 from pathlib import Path

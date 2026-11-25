@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F39: preserve pre-codegen COMDAT ownership when every IR member disappears."""
+"""Preserve pre-codegen COMDAT ownership when every IR member disappears."""
 import itertools
 import os
 from pathlib import Path

@@ -4,8 +4,7 @@
 Every generated case is valid source, not damaged bytes.  Bald and GNU ld
 each combine the same objects into a ``-r`` partial object; both partials are
 then final-linked by both linkers.  All four executables must satisfy an
-independently calculated runtime oracle.  Crossing the producer and consumer
-prevents matching bugs in one linker from making its own output look healthy.
+independently calculated runtime oracle.
 
 The corpus varies compiler, optimization, PIC and debug policy while keeping
 COMDAT functions/data, C++ exceptions and unwind tables, COMMON, TLS,

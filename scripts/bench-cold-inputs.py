@@ -6,14 +6,10 @@
         [--workload clang-debug ...] [--rounds 6] [--json report.json] \\
         [--fail-above 1.05]
 
-Every other harness keeps inputs warm, which hid a 5.5x cold-input
-regression for six weeks: per-file MADV_RANDOM turned each uncached fault
-into a synchronous 4 KiB read (Clang debug 13.9 s against 2.5 s), while warm
-links moved 0-3.5%. This harness evicts one workload's input files with
-POSIX_FADV_DONTNEED before every timed link, checks with mincore that they
-really left the cache, and times a fresh ext4 output with the cache off in
-the linker's default (forking) mode. Nothing outside the workload directory is
-evicted; the linker binaries and system libraries stay warm.
+Every other harness keeps inputs warm (which once hid a 5.5x MADV_RANDOM
+regression). Before every timed link this evicts the workload's inputs with
+POSIX_FADV_DONTNEED and checks with mincore that they left the cache; linker
+binaries and system libraries stay warm.
 
 BENCH_ROOT is the Mold README corpus: each workload directory holds an `rsp`
 response file whose paths are relative to it. An arm whose binary is named

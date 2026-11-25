@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Full-link structural/reference regressions for correctness findings F440–F451.
+"""Full-link structural/reference regressions.
 
 Accepts a universal bald, or --format plus a matching standalone. Artifacts and
 reference diagnostics are retained under --out; no network or SDK is needed.

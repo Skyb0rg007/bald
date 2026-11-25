@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F61: dead-range traversal, COMDAT twins and emitted Wasm debug locations."""
+"""Dead-range traversal, COMDAT twins and emitted Wasm debug locations."""
 from pathlib import Path
 import struct
 import re

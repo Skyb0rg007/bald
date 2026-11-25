@@ -1,7 +1,6 @@
 #!/bin/sh
-# Plain release build of a reference linker for benchmarks, so Bald is
-# compared against the others without profile-guided optimisation on either
-# side. Prints the path of the built executable.
+# Plain (no PGO) release build of a reference linker for benchmarks. Prints
+# the path of the built executable.
 #
 #   scripts/build-reference-linker.sh wild|mold
 #

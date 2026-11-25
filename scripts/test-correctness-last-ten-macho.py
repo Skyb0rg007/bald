@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F205/F206/F207 image-byte and retained-layout checks; no Darwin runtime."""
+"""Image-byte and retained-layout checks; no Darwin runtime."""
 import importlib.util
 from pathlib import Path
 import struct

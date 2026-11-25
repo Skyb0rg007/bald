@@ -1,25 +1,10 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Mach-O link benchmark for macOS: bald vs ld64.lld vs Apple ld (ld-prime).
 
-This benchmark applies the same direct-execution, output-validation, and
-order-balancing rules as the canonical ELF scorecard:
-
-  * exec each linker DIRECTLY. A bash `run-with` wrapper adds a fixed ~4.5 ms
-    to every sample, which pulls every ratio toward 1 (round 114).
-  * verify the link WORKED before believing a number. A failed link is fast
-    and its timings look entirely plausible (round 132). Every linker's
-    output from every sample is executed and must return the workload's known
-    exit code.
-  * rotate arm order every round so machine drift does not favor the linker
-    measured first or last.
-  * report best-of-N and median. Best-of-N is the low-noise estimator; the
-    median says whether the best was a fluke.
-  * name the regime. These are many-input links, which is bald's design
-    target, not a claim about every link shape.
-
-Unlike the ELF harness this does NOT compare byte-identical outputs: the
-three linkers make different (all legal) layout choices, so only behaviour
-is comparable.
+Linkers are exec'd directly (a bash wrapper adds ~4.5 ms per sample), every
+sampled output is run and must return the known exit code (a failed link is
+fast and plausible), and arm order rotates each round. Outputs are compared by
+behaviour only: the layouts legitimately differ.
 
 Usage:
     scripts/bench-macho.py [--n 500] [--runs 11] [--corpus DIR] [--bald PATH] [--keep]
@@ -50,10 +35,6 @@ def controlled_env(overrides=None) -> dict:
 
 
 def expected_exit(n: int) -> int:
-    """What the linked chain must return: step0(1) accumulates one `val` per
-    object, so the result is (1 + n) & 63 — a function of the corpus size, not
-    a constant. Getting this wrong is the same class of error the exit-code
-    check exists to catch, so it is derived rather than hardcoded."""
     return (1 + n) & 63
 
 
@@ -70,12 +51,7 @@ def sdk_version() -> str:
 
 
 def build_corpus(d: Path, n: int, clang: str) -> None:
-    """A chain of n objects that call each other, plus data and rodata.
-
-    The chain matters: it makes every object genuinely reachable, so no
-    linker can win by dropping work, and main returns a value derived from
-    the whole chain — a link that silently lost an object cannot produce it.
-    """
+    """A call chain through n objects, so a link that drops one changes main's result."""
     if (d / f"s{n - 1}.o").exists():
         return
     d.mkdir(parents=True, exist_ok=True)
@@ -104,12 +80,6 @@ def build_corpus(d: Path, n: int, clang: str) -> None:
 
 def linkers(sdk: str, sdk_ver: str, objs: list, out_stem: Path,
             apple_ld: str, bald: Path, ld64_lld: str) -> dict:
-    """argv per linker. Each gets the minimal set it needs for the same job.
-
-    The flag sets differ because the drivers differ (bald infers the arch and
-    platform from the inputs; ld64 and lld want them spelled out). The WORK
-    is the same: same objects, same libSystem, same kind of output.
-    """
     libdir = f"{sdk}/usr/lib"
     common_ld64 = ["-syslibroot", sdk, "-arch", "arm64",
                    "-platform_version", "macos", "11.0", sdk_ver]
@@ -126,7 +96,6 @@ def linkers(sdk: str, sdk_ver: str, objs: list, out_stem: Path,
 
 
 def verify(name: str, argv: list, out: str, want: int) -> None:
-    """Link once, then RUN the result. Timing a broken link is the trap."""
     environment = controlled_env()
     r = subprocess.run(argv, capture_output=True, text=True, env=environment)
     if r.returncode != 0:
@@ -141,7 +110,6 @@ def verify(name: str, argv: list, out: str, want: int) -> None:
 
 
 def warm(argv: list, output: Path, want: int, environment: dict) -> None:
-    """Warm input pages and reject a broken arm before measurement."""
     completed = subprocess.run(argv, capture_output=True, env=environment)
     if completed.returncode != 0:
         raise SystemExit(f"timing warm-up failed: {argv[0]}")
@@ -153,7 +121,6 @@ def warm(argv: list, output: Path, want: int, environment: dict) -> None:
 
 def sample(argv: list, output: Path, want: int, environment: dict,
            *, fresh: bool) -> float:
-    """Measure one direct exec and behaviorally validate it outside the clock."""
     if fresh:
         output.unlink(missing_ok=True)
     elapsed, returncode, drained, diagnostic = bench_exec.run(
@@ -175,15 +142,8 @@ def bench(argv: list, runs: int, output: Path, want: int, env=None,
           *, fresh: bool) -> list:  # env: Optional[dict], 3.9-compatible
     """Time one arm when there is no competing arm to interleave.
 
-    `env` is not optional decoration for bald: this loop re-runs the SAME
-    command to the SAME output with the SAME inputs, which is precisely the
-    condition bald's null-link fast path exists to detect. Without
-    BALD_CACHE=0 the warm-up run populates `<output>.bald-cache` and every
-    timed run afterwards is a cache hit doing no linking at all — 3.5 ms
-    against a real cold link's 17.1 ms on the 2000-object corpus, while
-    ld64.lld and ld, which have no such cache, do full work every time. The
-    resulting "9.7x" was comparing a cache lookup against two linkers. Cold
-    links here mean cache off, as they do in perf-gate.sh.
+    Repeating one link is exactly what bald's null-link cache detects, so cold
+    timings need BALD_CACHE=0 in `env`; otherwise every sample is a cache hit.
     """
     e = controlled_env(env)
     warm(argv, output, want, e)
@@ -269,10 +229,7 @@ def main() -> int:
         for name, (b, m) in sorted(results.items(), key=lambda kv: kv[1][0]):
             print(f"    {name:<15} {b:>7.2f}ms {m:>7.2f}ms   {b / base:>5.2f}x")
 
-        # The warm path is a real and separately interesting number — it is
-        # what an edit-compile-link loop sees — but it is not a link, and
-        # putting it in the table above would compare it against linkers that
-        # cannot do it.
+        # Reported separately: the other linkers have no warm path.
         warm_samples = bench(cmds["bald --no-fork"], args.runs,
                              Path(outs["bald --no-fork"]), expected_exit(args.n),
                              fresh=False)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F204: live zero, weak null, and discarded definitions in real ELF links."""
+"""Live zero, weak null, and discarded definitions in real ELF links."""
 import os
 from pathlib import Path
 import subprocess

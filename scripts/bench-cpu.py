@@ -1,30 +1,17 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Total CPU time per link, including work the linker forks off.
 
-Wall clock says who finishes first; it cannot say whether the loser is doing
-more work or the same work with less parallelism. Those need opposite fixes,
-so the distinction decides where to look.
-
-`/usr/bin/time` cannot answer it here: bald, wild and mold all fork a child to
-carry the teardown (munmap of the arenas and the output mapping) off the
-critical path, and getrusage only accounts for children that were waited for.
-Measured that way wild reports 0.00s of CPU for a 25 ms link.
-
-So each link runs in its own cgroup. Descendants inherit it, the counter keeps
-running after the parent exits, and cpu.stat's usage_usec is the true total.
-The run is not complete until cgroup.procs drains — that is the forked
-teardown still working. Both caller-visible parent wall and full completion
-wall are reported; average-core utilization uses completion wall so its
-numerator and denominator cover the same interval.
+bald, wild and mold fork their teardown off the critical path, and getrusage
+counts only waited-for children (wild shows 0.00s CPU that way). So each link
+runs in its own cgroup and is complete only when cgroup.procs drains.
+Utilization uses completion wall, not parent wall.
 
 Usage: bench-cpu.py <workload>[,<workload>...] [runs] [arm[,arm...]]
 
 An arm is a linker name, optionally with a bald worker count: "bald",
 "bald@24", "wild", "mold". Default arms are bald,wild,mold.
 
-Every arm is a cold full link: each sample has a fresh output and Bald's cache
-is disabled. This keeps total CPU comparisons from charging Bald for building
-incremental state that the other linkers cannot consume.
+Every arm is a cold full link (fresh output, BALD_CACHE=0).
 """
 import os
 import statistics
@@ -123,7 +110,7 @@ def main():
             c = statistics.median(r[2] for r in res[l])
             u = statistics.median(r[3] for r in res[l])
             s_ = statistics.median(r[4] for r in res[l])
-            # Both numerator and denominator now end after descendant drain.
+            # Both numerator and denominator end after descendant drain.
             util = statistics.median(r[2] / r[1] for r in res[l])
             rel = "" if base_cpu is None else f"  {c / base_cpu:5.2f}x {arms[0]} cpu"
             if base_cpu is None:

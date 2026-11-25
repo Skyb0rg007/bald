@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Full ELF reference and retained-edit checks for F295, F296 and ignored-fill F298."""
+"""Full ELF reference and retained-edit checks."""
 import importlib.util
 import os
 from pathlib import Path

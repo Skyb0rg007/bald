@@ -1,20 +1,13 @@
 #!/bin/bash
-# Execute-what-you-link corpus checks. Byte-identity against stored refs
-# proves determinism; these prove the outputs actually WORK, on real
-# programs, through the real loader:
+# Execute-what-you-link corpus checks:
 #
-#   1. Transitive linker test: link mold with bald, run the resulting
-#      linker, use IT to link a C program, run that, and byte-compare
-#      against the same link done by the reference mold. A linker linked
-#      by bald must be indistinguishable from the original.
-#   2. sqlite (250k-line amalgamation, one huge object — the opposite
-#      shape of mold's many small objects) linked by bald as an
-#      executable: run real SQL including an integrity check.
-#   3. sqlite linked by bald as a shared library: load through the real
-#      dynamic loader (uv-managed Python ctypes) and run a query.
+#   1. Link mold with bald, use that mold to link a C program, and
+#      byte-compare against the reference mold's link.
+#   2. sqlite (one huge object) linked as an executable: run SQL.
+#   3. sqlite linked as a shared library: load it through ctypes and query.
 #
-# Missing prerequisites SKIP LOUDLY per part (round 74's rule); any
-# executed part that fails fails the script.
+# Missing prerequisites SKIP LOUDLY per part; any executed part that fails
+# fails the script.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -93,14 +86,8 @@ else
 fi
 
 echo "== 3b. ICF at scale: template-heavy C++ folds and still runs correctly =="
-# This test is ELF-SHAPED, not a statement about where ICF exists: it drives
-# the GNU toolchain (-Wld,--icf=all through g++) and reads GNU `size` output,
-# where $1 of line 2 is .text. On Mach-O `size` reports page-rounded SEGMENTS
-# instead, so the fold assertion has no resolution at all — it read
-# "text 16384 -> 16384" and failed even once folding worked.
-# Mach-O ICF is real and covered elsewhere: tests/macho_icf_dynamic.rs for
-# the specific guarantees, and scripts/difftest-macho-icf.py for randomized
-# with/without-folding runs.
+# ELF only: Mach-O `size` reports page-rounded SEGMENTS, which cannot show a
+# small fold.
 elfcc=0
 if command -v g++ >/dev/null; then
     printf 'int probe(void){return 0;}\n' > "$T/probe.c"
@@ -153,23 +140,11 @@ else
 fi
 
 echo "== 3c. ICF at scale, Mach-O: many TUs of template clones fold and still run =="
-# The counterpart to 3b, which cannot run here: it drives the GNU toolchain
-# and reads GNU `size`, whose line-2 $1 is .text. On Mach-O `size` reports
-# page-rounded SEGMENTS, so a fold of a few KB is invisible to it — that is
-# why this measures the __text SECTION with llvm-objdump instead.
-#
-# Scale matters and is the point of this part: the unit tests fold two
-# functions, and difftest-macho-icf.py folds a handful across a few TUs. This
-# links ~24 translation units of duplicated template instantiations, which is
-# the shape real C++ has, and asserts BOTH that the program still runs and
-# that the fold was material rather than incidental.
+# Mach-O counterpart to 3b, measuring the __text SECTION with llvm-objdump.
 if [ "$(uname -s)" = "Darwin" ] && command -v clang++ >/dev/null \
    && command -v llvm-objdump >/dev/null && SDK=$(xcrun --show-sdk-path 2>/dev/null); then
     M="$T/machoicf"; mkdir -p "$M"
     NTU=24
-    # Every TU instantiates the same templates over the same types: the
-    # instantiations are identical bodies under different mangled names,
-    # which is exactly what ICF exists to collapse.
     cat > "$M/shared.h" <<'EOF'
 #include <vector>
 #include <map>

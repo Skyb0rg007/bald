@@ -14,12 +14,8 @@ B=$1
 SHARD=${BALD_CORPUS_SHARD:-}
 LARGE_CPP_ROOT=${BALD_LARGE_CPP_ROOT:-}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# A normal Bald invocation releases its caller before the teardown child has
-# flushed its raw LLVM profile and cache. Training immediately reuses and then
-# cleans the same output directory, so those children can race the next pass
-# and the final profdata merge. Keep the linker in the foreground here: this
-# profiles the same core link and makes every warm-cache and profraw boundary
-# deterministic.
+# Keep the linker in the foreground: a forked teardown child flushes its
+# profile and cache after the caller returns and would race the next pass.
 run_bald() {
     cache_set=${BALD_CACHE+x}
     cache_value=${BALD_CACHE-}
@@ -38,9 +34,6 @@ run_bald() {
     export LANG=C LC_ALL=C TZ=UTC
     "$B" --no-fork "$@"
 }
-# Scratch space: $BALD_SCRATCH if set, else a fresh temp dir. (This used to be
-# one session's hardcoded scratchpad path, which made the script unrunnable
-# anywhere else.)
 S=${BALD_SCRATCH:-$(mktemp -d)}
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
 W6_DIR=${BALD_W6_DIR:-$BENCH/llvm-driver}
@@ -75,11 +68,8 @@ run_bald @$BENCH/llvm-gc-link.rsp -o $T/w8
 run_bald @$BENCH/llvm-gc-link.rsp -o $T/w8
 BALD_CACHE=0 run_bald @$BENCH/llvm-gc-link.rsp -o $T/w8c
 
-# W10: a real Rust debug link. Most input arrives as rlib archive members,
-# so extraction, gc and SHF_MERGE have a materially different hot-path mix
-# from either LLVM driver link above. One cold pass is deliberate: two full
-# W10 passes over-weighted Rust enough to regress W6/W8 by 1-4%, while this
-# weight retained the W10 code-placement win without that trade.
+# W10: a real Rust debug link. One cold pass: two over-weighted Rust and
+# regressed W6/W8 by 1-4%.
 cd $BENCH
 run_bald @"$W10_RSP" -o $T/w10
 
@@ -91,11 +81,8 @@ else
     echo "pgo-corpus: skipping musl (set BALD_MUSL_ROOT to its crt/lib directory)" >&2
 fi
 
-# Giant static/dynamic symbol surface. The canonical workloads top out at a
-# few hundred dynamic symbols, so without one deliberately low-weight sample
-# LLVM never observes the scale-specialized global/dynsym paths used by SDKs
-# and generated API servers. Share the exact fixture with difftest-scale.py so
-# training cannot drift away from the correctness oracle.
+# Giant symbol surface (low weight): the canonical workloads never reach the
+# scale-specialized dynsym paths. Same fixture as difftest-scale.py.
 mkdir -p "$T/scale"
 uv run --managed-python --script "$SCRIPT_DIR/gen-scale-symbols.py" "$T/scale/scale.s" >/dev/null
 cc -c -fPIC "$T/scale/scale.s" -o "$T/scale/scale.o"
@@ -126,8 +113,7 @@ cc -c $CFLAGS f.c -o f.o
 run_bald --incremental -o inc f.o main.o        # patch-shrink
 fi
 
-# These are now known corpus workloads, not unseen holdouts. Capture the root
-# before run_bald clears routing environment variables. Fresh and reused full
+# Capture the root before run_bald clears routing environment variables. Fresh and reused full
 # links cover both output paths without weighting null/patch cache hits.
 #
 # The reused-output path is generic, and the two fast x86 links below cover

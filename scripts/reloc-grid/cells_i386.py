@@ -69,7 +69,6 @@ def expr(sym, a):
     return f"{sym}+{a}" if a > 0 else f"{sym}-{-a}"
 
 
-# ---------------------------------------------------------------- data words
 # type -> (width, signed load, reconstruct kind)
 FIELD = {
     "32": (4, False, "abs"),
@@ -196,7 +195,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 TP = "    movl %gs:0, %eax\n"
 # name -> (reloc label, targets, template ({S} symbol, {E} symbol+addend), how, addends)
@@ -220,7 +218,6 @@ INSN = {
                   "fin", [0]),
     "lea_gotoff": ("GOTOFF(lea)", ADDR_T, "    leal {E}@GOTOFF(%ebx), %eax\n", "fin", [0, 8]),
     "mov_abs": ("32(mov)", ADDR_T, "    movl ${E}, %eax\n", "fin", [0, 8]),
-    # ---- TLS
     "le_ntpoff": ("TLS_LE", TLS, TP + "    leal {S}@ntpoff(%eax), %eax\n", "fin", [0]),
     "le_ntpoff_gs": ("TLS_LE(gs)", TLS, "    movl %gs:{S}@ntpoff, %eax\n", "loaded", [0]),
     "le_tpoff": ("TLS_LE_32", TLS, TP + "    subl ${S}@tpoff, %eax\n", "fin", [0]),

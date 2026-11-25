@@ -3,7 +3,7 @@
 # requires-python = ">=3.13"
 # dependencies = ["unicorn==2.1.4"]
 # ///
-"""F153: empty ELF string tables and independent bounds mutations."""
+"""Empty ELF string tables and independent bounds mutations."""
 import os
 import platform
 from pathlib import Path

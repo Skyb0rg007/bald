@@ -20,9 +20,8 @@ section bodies) while the reference and bald still disagree on NAME's value
 (or, with `--symbol rc`, while only bald refuses), and prints the result.
 
 Exit status: by default only crash-class findings fail (bald's internal
-errors, panics, signals, links that hang past 60 seconds): the layouts still differ from the references on a
-few percent of random scripts for reasons docs/audit34/DIFFUZZ.md lists
-(and LLD 23 itself fails some scripts bald lays out), so a sweep would never
+errors, panics, signals, links that hang past 60 seconds): layouts still differ
+from the references on a few percent of random scripts, so a sweep would never
 pass. `--strict` fails on every disagreement. Disagreeing cases stay in
 --work either way.
 """

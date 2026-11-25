@@ -140,7 +140,6 @@ class Ctx:
             if rc:
                 sys.exit(f"common build failed: {cmd}\n{e}")
 
-    # ------------------------------------------------------------ linking
     def link_cmd(self, lname, cell, outdir, tls, f=None, extra=()):
         """(arguments, product path) of the cell's link by lname, run in
         outdir. f overrides the t.o and other.o paths and adds options

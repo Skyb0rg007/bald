@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F123/F126--F129 LTO acceptance matrices. Usage: script BALD."""
+"""LTO acceptance matrices. Usage: script BALD."""
 import itertools
 import os
 from pathlib import Path

@@ -1,8 +1,7 @@
 #!/bin/bash
 # Soak the test suites in a loop, archiving the FULL output of any failing
-# run — a one-off flake whose output scrolls away is undebuggable; this
-# makes the next one durable evidence. Optionally restrict cores (SOAK_CPUS)
-# or add background link load (SOAK_LOAD=1) to vary interleavings.
+# run. Optionally restrict cores (SOAK_CPUS) or add background link load
+# (SOAK_LOAD=1) to vary interleavings.
 #
 # Usage: scripts/soak.sh [iterations]   (default 20)
 set -u

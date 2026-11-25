@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F339: ordered script searches and retained negative probes through INPUT/GROUP."""
+"""Ordered script searches and retained negative probes through INPUT/GROUP."""
 from pathlib import Path
 import sys
 import unittest

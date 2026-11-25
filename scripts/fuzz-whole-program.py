@@ -1,10 +1,7 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differentially fuzz whole programs: many features, many link shapes.
 
-The other semantic fuzzers each isolate one feature and model it exactly.
-This one models nothing. It generates a random C++ program of several
-translation units that uses, all at once, what a linker has to get right
-between objects:
+Generates a random multi-TU C++ program that uses, all at once:
 
   - globals across units: initialised, zero, read-only, weak definitions
     with strong ones elsewhere, and tentative (COMMON) definitions;
@@ -19,16 +16,11 @@ between objects:
     need long-branch stubs, and around 1 MB on RISC-V, the edge of `jal`
     relaxation.
 
-Each unit goes, at random, into the executable's objects, a static archive
-or a shared library, with dependencies pointing executable -> archive ->
-library only, so every partition is a valid program. The build flags are
-random too: optimisation, PIC/PIE/static/static-PIE, section splitting with
---gc-sections, -fno-plt, code models, -z now, --as-needed, identical-code
-folding and LTO (GNU mode, where GNU ld's plugin is the reference's).
-
-The oracle is the reference linker's program from the same build: Bald must
-link what the reference links, and the program must print the same thing
-and exit the same way. A build the reference refuses is skipped.
+Each unit goes into the executable, a static archive or a shared library
+(dependencies point executable -> archive -> library only). Build flags are
+random too (PIC/PIE/static, --gc-sections, -fno-plt, code models, -z now,
+--as-needed, ICF, LTO in GNU mode). The program must print and exit as the
+reference linker's does; builds the reference refuses are skipped.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`

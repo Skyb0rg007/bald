@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F366: lazy PROVIDE RHS, frontend guards, and positional GNU archive demand."""
+"""Lazy PROVIDE RHS, frontend guards, and positional GNU archive demand."""
 import os
 from pathlib import Path
 import subprocess

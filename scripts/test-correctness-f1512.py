@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GNU per-input dynamic relocation ownership, tags, and REL addends (F1512)."""
+"""GNU per-input dynamic relocation ownership, tags, and REL addends."""
 from pathlib import Path
 import re
 import struct

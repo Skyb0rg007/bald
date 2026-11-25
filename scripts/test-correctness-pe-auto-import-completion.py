@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F67: DLL/ILT ownership, rebasing and independent pseudo-relocation application."""
+"""DLL/ILT ownership, rebasing and independent pseudo-relocation application."""
 from pathlib import Path
 import struct
 import sys

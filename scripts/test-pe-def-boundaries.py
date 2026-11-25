@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F263/F264 reference comparisons of DEF whitespace and VERSION contracts."""
+"""Reference comparisons of DEF whitespace and VERSION contracts."""
 import os
 from pathlib import Path
 import struct

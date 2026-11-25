@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F155: hermetic search-source precedence and runtime path identity."""
+"""Hermetic search-source precedence and runtime path identity."""
 import itertools
 import os
 import platform

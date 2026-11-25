@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F372–F375, F383, F385–F387, F389–F393: full-link frontend contracts."""
+"""Full-link frontend contracts."""
 import os
 from pathlib import Path
 import struct

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F16: GNU archive demand observes actual as-needed DSO activation."""
+"""GNU archive demand observes actual as-needed DSO activation."""
 import os
 import itertools
 from pathlib import Path

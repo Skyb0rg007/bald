@@ -1,21 +1,10 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fuzz `--emit-relocs`: every kept record must describe the bytes written.
 
-`--emit-relocs` keeps the input relocations in the output, rewritten against
-the output's sections and symbols. A consumer — the kernel's relocation
-pass, an instrumentation tool, a verifier — reads a record and expects to
-find exactly what it says at that address: for an absolute record the stored
-value is `symbol + addend`, for a PC-relative one that minus the site's own
-address. Nothing about a wrong record is visible in a program that runs, so
-the check has to be made deliberately.
-
-Each case generates a program with the shapes that make this interesting —
-merged string constants (their fragments move), local symbols the linker
-drops (their relocations fall back to a section plus an offset), function
-pointers, imported calls through the PLT, --gc-sections — links it, and
-reads every record back against the bytes. GNU ld's output is put through
-the same check, so a disagreement about what the contract means shows up as
-the oracle failing rather than as a finding against bald.
+An absolute record's stored value must be `symbol + addend`, a PC-relative
+one's that minus the site address. Cases use merged strings, dropped local
+symbols (records fall back to section + offset), function pointers, PLT calls
+and --gc-sections; GNU ld's output must pass the same check.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`

@@ -6,23 +6,14 @@
 #   # edit, then rebuild the candidate with scripts/build-release.sh
 #   scripts/perf-gate.sh /tmp/bald-control
 #
-# The candidate is always target/release/bald and the control is always the
-# single positional argument. Both binaries are callgrinded against the same
-# machine-local corpus, with RAYON_NUM_THREADS pinned to one. This is
-# deliberate: callgrind counts every instruction retired by rayon's idle
-# workers, whose spin duration depends on worker count, host scheduling and
-# load. Parallel performance belongs in the paired wall-clock harnesses; this
-# gate answers only whether the candidate does more deterministic user-space
-# work than its control.
+# RAYON_NUM_THREADS=1: callgrind counts the instructions of rayon's idle
+# spinning, which depends on scheduling and load.
 #
-# Large mmap outputs use a sufficiently spacious /dev/shm when available;
-# Valgrind has produced SIGBUS on this host when instrumented shared mappings
-# were backed by /tmp's regular filesystem.
+# Large mmap outputs go to /dev/shm when it has room: Valgrind has SIGBUSed
+# on instrumented shared mappings backed by /tmp's filesystem.
 #
-# A checked-in absolute Ir ledger used to live in perf/baselines.txt. It was
-# invalid across machines because neither worker count, compiler pairing,
-# nor the external corpus was fixed. Never replace the control below with
-# another absolute ledger.
+# Absolute Ir baselines do not transfer between machines; always compare
+# against a same-run control.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

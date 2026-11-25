@@ -1,4 +1,4 @@
-"""Independent binary readers and retained/fresh controls for F36--F74 audits."""
+"""Independent binary readers and retained/fresh controls."""
 import json
 import os
 import shutil

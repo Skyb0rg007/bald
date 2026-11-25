@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F170: unchanged function-offset consumers across CODE body/LEB edits."""
+"""Unchanged function-offset consumers across CODE body/LEB edits."""
 import os
 import json
 from pathlib import Path

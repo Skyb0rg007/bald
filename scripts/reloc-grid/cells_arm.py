@@ -93,7 +93,6 @@ def pcaddr(reg, label):
 
 TP = "    mrc p15, 0, r1, c13, c0, 3\n"
 
-# ---------------------------------------------------------------- data words
 # type -> (width, signed load, kind)
 FIELD = {
     "ABS32": (4, False, "abs"),
@@ -212,7 +211,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 NOREL = DATA_S + FUNC_S + ["wu", "abs_sym"]
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 CALL_T = ["loc_f", "gs_f", "go_f", "dso_f", "dso_pf", "tf_l", "tf_s", "tf_o", "dso_tf", "if_l",
@@ -270,7 +268,6 @@ INSN = {
     "desc": ("TLS_GOTDESC+TLS_CALL", TLS,
              lit("    ldr r0, 63f\n64: bl {S}(tlscall)\n" + TP + "    add r0, r0, r1\n",
                  "{S}(tlsdesc)+(.-64b)"), "fin", [0], False),
-    # ---- Thumb state
     "thm_call": ("THM_CALL", CALL_T, "    bl {S}\n", "call", [0], True),
     "thm_jump24": ("THM_JUMP24", CALL_T, "    bl 73f\n    b 74f\n73: b.w {S}\n74:\n", "call", [0],
                    True),

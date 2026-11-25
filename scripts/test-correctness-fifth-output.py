@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F156: destination identity, stream publication and both Wasm writer routes."""
+"""Destination identity, stream publication and both Wasm writer routes."""
 import json
 import os
 import platform

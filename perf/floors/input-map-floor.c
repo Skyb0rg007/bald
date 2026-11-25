@@ -1,18 +1,12 @@
 // How much of `expand` is the kernel? Opens + mmaps + touches every page of
 // every file listed on stdin, with N threads.
 //
-// RUN IT FROM THE DIRECTORY THE PATHS ARE RELATIVE TO. A workload's response
-// file may hold paths relative to its working directory (the historical
-// W6/W8 ones were relative to mold's build directory); run this from
-// anywhere else and every open fails, the loop measures an empty list, and
-// it reports a beautiful sub-millisecond "floor" that is nothing at all.
-// Round 100 published such a number before catching it. Sanity-check the
-// implied bandwidth against the machine before believing any result.
+// RUN IT FROM THE DIRECTORY THE PATHS ARE RELATIVE TO. Failed opens are
+// skipped, so a wrong directory measures an empty list and reports a
+// meaningless sub-millisecond "floor". Sanity-check the implied bandwidth.
 //
-// MAPTEST_UNMAP=1 adds a munmap per file — which bald does NOT do, since it
-// keeps every input mapped for the life of the link. That unmap was most of
-// the cost in the first version of this benchmark and pointed at the wrong
-// conclusion, so it is opt-in and off by default.
+// MAPTEST_UNMAP=1 adds a munmap per file, which bald does NOT do (inputs stay
+// mapped for the whole link); the unmap dominates the cost, so it is opt-in.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <pthread.h>

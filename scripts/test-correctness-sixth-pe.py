@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F140-F144: declared name bounds, target metadata and selection matrices.
+"""Declared name bounds, target metadata and selection matrices.
 
 Uses the existing raw-object and independent PE reader fixture infrastructure.
 """

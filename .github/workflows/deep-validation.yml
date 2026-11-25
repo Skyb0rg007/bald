@@ -138,11 +138,6 @@ jobs:
             ${{ runner.temp }}/rad-suite/bald/**
 
   reloc-grid:
-    # The enumerated four-way relocation grid (scripts/reloc-grid): every
-    # relocation form x target x output kind on eight architectures, linked
-    # by bald as ld and as ld.lld, GNU ld 2.44 and LLD, and run under qemu.
-    # It fails on a bald panic or on any mismatch no known-differences rule
-    # explains.
     if: ${{ !inputs.wasm_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120

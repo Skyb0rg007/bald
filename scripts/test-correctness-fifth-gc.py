@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F151: root closure through two relocatable GC stages and final execution."""
+"""Root closure through two relocatable GC stages and final execution."""
 import os
 import platform
 from pathlib import Path

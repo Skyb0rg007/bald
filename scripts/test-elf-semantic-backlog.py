@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --script
-"""F1-F10: driver-specific ELF contracts, using real objects and pinned LLD."""
+"""Driver-specific ELF contracts, using real objects and pinned LLD."""
 import os
 from pathlib import Path
 import re

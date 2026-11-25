@@ -1,22 +1,11 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz symbol version definition and binding.
 
-A versioned shared library publishes several implementations under one name
-and lets the loader pick. Which one a caller gets is decided by three
-independent mechanisms: the `@@` default a link records in DT_VERNEED, an
-explicit `@` request in the caller's own object, and `dlvsym` at runtime.
-Getting any of them wrong substitutes one working function for another —
-the program runs, returns a plausible number, and nothing reports an error.
-
 Each case builds a library whose versions form an inheritance chain, with
-symbols spread across them: some defined once, some in several versions with
-exactly one default, some left out of the version script entirely. Every
-implementation returns a distinct value, so the model can state exactly what
-each caller must observe: the executable's normal calls, an explicit
-`.symver` request for an older version, `dlsym` (which follows the default)
-and `dlvsym` for each version a symbol has. The library's VERDEF chain and
-the executable's VERNEED are compared against the model too, since a correct
-runtime answer can still come from a table that says the wrong thing.
+symbols defined once, in several versions with one default, or unversioned.
+Every implementation returns a distinct value, so the model predicts normal
+calls, explicit `.symver` requests, `dlsym` and `dlvsym`; VERDEF and VERNEED
+are compared too.
 
 GNU ld must reproduce the model before Bald is judged against it.
 

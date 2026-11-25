@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F367/368/369/382/384/388/394/396 complete-link frontend regressions."""
+"""Complete-link frontend regressions."""
 import os
 from pathlib import Path
 import re

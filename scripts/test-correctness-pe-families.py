@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F211/F217/F253 reference matrices; no Windows SDK required.
+"""Reference matrices; no Windows SDK required.
 
 Usage: python scripts/test-correctness-pe-families.py BALD [unittest options]
 """

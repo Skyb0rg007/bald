@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F335/F336/F337/F359: decode actual ELF fields and instruction destinations."""
+"""Decode actual ELF fields and instruction destinations."""
 import os
 from pathlib import Path
 import struct
@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
             return result
         return Elf(image)
 
-    # F335: PLT-relative words are valid in data as well as in code.
+    # PLT-relative words are valid in data as well as in code.
     provider = assemble('aarch64-linux-gnu', '.text\n.globl provider\n.type provider,%function\nprovider: ret\n')
     shared_path = root / 'provider.so'
     run([LLD, '-flavor', 'gnu', '-shared', provider, '-o', shared_path])
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
                 assert place + delta == expected, (target, driver, mode, hex(place + delta), hex(expected))
     print('F335: weak/defined/preemptible AArch64 data PLT32 destinations pass')
 
-    # F337: ignored strong references retain branch instructions and frontend policy.
+    # Ignored strong references retain branch instructions and frontend policy.
     arm_source = '.syntax unified\n.text\n.globl _start\n_start: bl missing\nbx lr\n.thumb\n.globl thumb\n.thumb_func\nthumb: bl missing\nbx lr\n'
     for weak in [False, True]:
         obj = assemble('arm-linux-gnueabihf', arm_source + ('.weak missing\n' if weak else ''))
@@ -155,7 +155,7 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
         assert words == (0xb4000020, 0x36080020, 0x54000020), words
     print('F337: ARM/Thumb strong and weak calls, PPC32 direct/thunk targets, AArch64 conditional policy pass')
 
-    # F336: a symbol addend must change the TLS value, never the slot address.
+    # A symbol addend must change the TLS value, never the slot address.
     x86 = assemble('x86_64-linux-gnu', '.text\n.globl _start\n_start: movq x@gottpoff+8(%rip),%rax\nret\n.section .tdata,"awT",@progbits\n.p2align 3\n.globl x\nx: .quad 3,7\n')
     for driver in [gnu, lld, 'reference']:
         for mode in ['-pie', '-no-pie']:
@@ -217,7 +217,7 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
     assert b'initial-exec TLS GOT relocation' in result.stderr
     print('F336: x86-64 TLS execution, PPC64 keyed slots/loader addends, LoongArch IE relaxation/refusals pass')
 
-    # F359: GNU's x86-64 stack header alignment is frontend-specific.
+    # GNU's x86-64 stack header alignment is frontend-specific.
     for note in ['', '.section .note.GNU-stack,"",@progbits\n']:
         obj = assemble('x86_64-linux-gnu', '.text\n.globl _start\n_start: ret\n' + note)
         for driver in [gnu, lld, 'reference']:

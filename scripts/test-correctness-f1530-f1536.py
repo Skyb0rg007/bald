@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-object regressions for the frozen third seven open findings."""
+"""Real-object regressions."""
 from pathlib import Path
 import os
 import sys

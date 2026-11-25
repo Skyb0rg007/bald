@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F199/F200/F201/F203/F210 reference and retained-link probes.
+"""Reference and retained-link probes.
 Usage: python3 scripts/test-correctness-last-ten-pe.py BALD
 """
 import importlib.util

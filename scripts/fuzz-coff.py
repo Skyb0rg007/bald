@@ -6,11 +6,6 @@ binary and flags any run that crashes (signal), panics (Rust unwind, exit
 101), or hangs. A linker must reject bad input with a clean error and never do
 any of those.
 
-Round 161 audited the 158 panic-capable sites and found the fuzzers covered
-ELF (fuzz.py, fuzz-semantic, fuzz-archive, fuzz-dso, fuzz-text) and Mach-O
-(fuzz-macho, fuzz-macho-semantic) — and nothing at all covered COFF, which is
-the NEWEST reader and therefore the least walked. This closes that gap.
-
 Two input shapes, because they reach different parsers:
 
   objects (.obj)  section headers, symbol table, relocations, COMDAT
@@ -217,9 +212,7 @@ def classify(args, data, suffix=".obj"):
             except OSError: pass
     if rc == "TIMEOUT":
         return "HANG", b""
-    # Panic before signal: an aborting panic would otherwise be filed as a
-    # signal and the two failure classes would stop being distinguishable
-    # (round 161 — the reason panic = "abort" was rejected).
+    # Panic before signal: an aborting panic would otherwise be filed as a signal.
     if b"panicked" in err:
         return "PANIC", err
     if isinstance(rc, int) and rc < 0:

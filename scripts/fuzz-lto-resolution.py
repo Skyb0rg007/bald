@@ -3,16 +3,9 @@
 
 Every case mixes IR objects, ordinary objects and an archive of IR members,
 then links them with GNU ld and Bald and runs the result. The plugin deletes
-any prevailing definition the linker does not claim as a root, so the question
-this fuzzer asks is the one three defects have hidden behind: does the linker's
-claim match the set of symbols the link actually needs?
-
-The interesting references are the ones that do not look like references at
-the moment the plugin asks. An ordinary object's call reaches an IR definition
-across the boundary. `--wrap` renames a reference after resolutions are
-reported, so the wrapper and the `__real_` alias are needed under names
-nothing mentions. `-u` names a root no object references. An archive member is
-pulled in only if something still needs it once IR is in play.
+any prevailing definition the linker does not claim as a root. Hard cases:
+ordinary-to-IR calls, `--wrap` (renamed after resolutions are reported), `-u`
+roots, and archive members needed only once IR is in play.
 
 An independent model computes archive extraction, the winning definition for
 every symbol, the effect of each wrap, and therefore the program's exact exit

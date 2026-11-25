@@ -1,38 +1,16 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential fuzzing for Mach-O identical code folding.
 
-The oracle here cannot be another linker: ld64 folds a different set, so
-comparing images against it says nothing. What must hold is that folding
-changes NOTHING a program can observe — so each random program is linked
-twice by bald, with and without `--icf=all`, and the two are RUN and
-compared. A fold that merged two functions that were not really identical
-shows up as a different exit code or different output.
+ld64 folds a different set, so the oracle is bald itself: each random program
+is linked with and without `--icf=all`, both are RUN and must behave the same.
+Each iteration checks that something WAS folded.
 
-The generator is shaped to make folding actually happen: several translation
-units share deliberately duplicated function bodies, so there is something to
-fold, and each program is checked to confirm something WAS folded rather than
-assuming it. An iteration where nothing folded proves nothing, and the run
-reports how many did.
+  - Half the programs throw across folded code: `__compact_unwind` names its
+    LSDA with SECTION-based relocations, which atom splitting renumbers.
+  - Function pointers are never compared: `--icf=all` may legally merge them.
 
-Two things this is careful about, both learned from real bugs:
-
-  - EXCEPTIONS. A `__compact_unwind` record names its function and its LSDA
-    with SECTION-based relocations, which atom splitting renumbers. Getting
-    that wrong points the LSDA at code and the first throw aborts — invisible
-    to any structural check, and caught only by running the program. Half the
-    programs therefore throw and catch across folded code.
-
-  - FUNCTION POINTER IDENTITY. `--icf=all` may legally make two functions
-    share an address, so the generator never compares function pointers; that
-    is the documented contract of the flag, not a bug to find.
-
-BOTH ARCHITECTURES, because they exercise different code. arm64 relocations
-are almost all extern (symbol-referencing); x86-64 leans far more on
-SECTION-based ones, which is exactly the case the splitter treats
-conservatively — a target it cannot resolve to an atom leaves that section
-unsplit. Testing only the host architecture would leave the half where the
-rule actually fires unmeasured. x86-64 images run here through Rosetta;
-without it those iterations skip loudly rather than silently not happening.
+x86-64 (run through Rosetta) is covered as well as arm64 because it uses far
+more SECTION-based relocations, which the splitter treats conservatively.
 
 Usage: difftest-macho-icf.py [iterations] [--seed N] [--bald PATH] [--keep]
                              [--arch arm64|x86_64]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F224-R8/R10: retained expressions, partial-link rebasing and relocation users."""
+"""Retained expressions, partial-link rebasing and relocation users."""
 from pathlib import Path
 import shlex
 import struct

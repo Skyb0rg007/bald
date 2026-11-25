@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Complete-link and retained-edit regressions for F340/F341/F350–F356."""
+"""Complete-link and retained-edit regressions."""
 import os
 from pathlib import Path
 import struct

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-object regression coverage for F1567--F1571."""
+"""Real-object regression coverage."""
 import argparse
 import os
 from pathlib import Path

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F167--F169: transformation interactions, SIZE observations and branch graphs."""
+"""Transformation interactions, SIZE observations and branch graphs."""
 import itertools
 import json
 import os

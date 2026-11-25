@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --script
-"""F108: later LLVM modules participate in direct, archive and partial routes."""
+"""Later LLVM modules participate in direct, archive and partial routes."""
 import ast
 import os
 import re

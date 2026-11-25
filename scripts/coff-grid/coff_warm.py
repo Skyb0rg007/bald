@@ -76,7 +76,6 @@ def link_state(rc, err, product):
     return "OK" if rc == 0 and os.path.exists(product) else "REFUSE"
 
 
-# ---------------------------------------------------------------- sources
 SECTION_LINE = re.compile(r"^(\.data|\.text|\.section [^\n]*)$", re.M)
 
 
@@ -192,7 +191,6 @@ def apply_edit(cell, st, edit):
     raise ValueError(edit)
 
 
-# ---------------------------------------------------------------- building
 def build(ctx, st, d, prev=None):
     os.makedirs(d, exist_ok=True)
     if prev is None or st["t"] != prev["t"] or st["cell"] != prev["cell"]:
@@ -270,7 +268,6 @@ def pe_diff(a, b):
     return " ".join(parts)
 
 
-# ---------------------------------------------------------------- one relink
 def relink(ctx, cell, root, base, st, edit, mode, lname, edir, keep, tls):
     fam = grid.LINKERS[lname][0]
     d = os.path.join(root, f"{edit}-{mode}-{lname}")
@@ -372,7 +369,6 @@ def do_cell(ctx, cell, edits, modes, pers, keep=False):
     return rec
 
 
-# ---------------------------------------------------------------- commands
 def features(c):
     t = f"{c['rtype']}/{c['form']}"
     k, o = c["sym"], c["out"]

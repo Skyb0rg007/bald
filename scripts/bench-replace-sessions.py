@@ -25,7 +25,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MARK = "/*bald-edit-{}*/"
 
 
-# ---- Edits -----------------------------------------------------------------
 
 RUST_FN = re.compile(r"^(\s*)(pub(\([\w: ]+\))?\s+)?((async|unsafe|extern \"C\")\s+)*fn\s+\w+")
 
@@ -158,7 +157,6 @@ def pick(rng, lang):
     return rng.choices([k for k, _ in kinds], [w for _, w in kinds])[0]
 
 
-# ---- Workloads -------------------------------------------------------------
 
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -410,7 +408,6 @@ class Zstd(Workload):
         return r.returncode == 0, r.stderr
 
 
-# ---- The session -----------------------------------------------------------
 
 def main():
     p = argparse.ArgumentParser()

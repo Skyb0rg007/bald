@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F74-R1/F261: real CodeView constants and response-file input identity."""
+"""Real CodeView constants and response-file input identity."""
 import itertools
 import os
 from pathlib import Path

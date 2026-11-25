@@ -52,7 +52,6 @@ def pool(label, directive):
     return f"    .pushsection .data\n    .balign 8\n{label}: {directive}\n    .popsection\n"
 
 
-# ---------------------------------------------------------------- data words
 # type -> (width, signed load, reconstruct kind)
 FIELD = {
     "64": (8, False, "abs"),
@@ -190,7 +189,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 LA12_ADDS = [-0x1000, -ABS_VALUE, 0xFFF - ABS_VALUE, 0x1000 - ABS_VALUE, -ABS_VALUE - 1]
 LAY20_ADDS = [0, 8, -0x2000, 0x7FFFF - ABS_VALUE, 0x80000 - ABS_VALUE, -0x80000 - ABS_VALUE,
@@ -219,7 +217,6 @@ INSN = {
                  "91: .byte 0xe3, 0x20, 0xc0, 0, 0, 0x04\n", "fin", [0]),
     "la12": ("12", ["abs_sym"], "    la %r2, {E}\n", "fin", LA12_ADDS),
     "lay20": ("20", ["abs_sym", "wu"], "    lay %r2, {E}\n", "fin", LAY20_ADDS),
-    # ---- TLS
     "le": ("TLS_LE64(pool)", TLS, "    lgrl %r2, 81f\n" + pool("81", ".quad {S}@NTPOFF") + TPADD,
            "fin", [0]),
     "ie_ent": ("TLS_IEENT", TLS, "    lgrl %r2, {S}@INDNTPOFF\n" + TPADD, "fin", [0]),

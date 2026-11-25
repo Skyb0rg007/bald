@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F7 R14/R16/R18: target policy, document ownership and root reachability."""
+"""R14/R16/R18: target policy, document ownership and root reachability."""
 import json
 from pathlib import Path
 import struct

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F1515: emitted static relocation tables are not LLD script orphans."""
+"""Emitted static relocation tables are not LLD script orphans."""
 from pathlib import Path
 import sys
 import unittest

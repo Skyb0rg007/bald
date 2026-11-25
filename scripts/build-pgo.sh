@@ -1,7 +1,5 @@
 #!/bin/sh
-# Release build with the committed PGO profile. Its acceptance measurements
-# reduced instructions on both small static links and the mold self-link and
-# improved wall-clock minimums at one and four threads.
+# Release build with the committed PGO profile.
 # A profile is valid only for the source and toolchain recorded beside it.
 # Refuse stale counters: LLVM's partial fallback has caused double-digit
 # instruction regressions after otherwise small control-flow changes.
@@ -89,22 +87,15 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR MAKEFLAGS MFLAGS 
     NUM_JOBS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTFLAGS RUST_BACKTRACE \
     RUST_LIB_BACKTRACE RUST_MIN_STACK
 export LANG=C LC_ALL=C TZ=UTC
-# Bald already requires the host glibc used to build it (currently 2.39), so
-# GNU's compact RELR encoding does not raise its runtime floor. It replaces
-# roughly nineteen thousand startup relocations with a 4 KiB bitmap and cuts
-# deterministic loader work on every invocation. Other hosts keep their
-# native linker defaults.
+# Bald already requires the build host's glibc, so RELR does not raise its
+# runtime floor; it replaces ~19k startup relocations with a 4 KiB bitmap.
 SELF_LINK_FLAGS=
 case $(rustc -vV | sed -n 's/^host: //p') in
     *-linux-gnu) SELF_LINK_FLAGS=' -Clink-arg=-Wl,-z,pack-relative-relocs' ;;
 esac
-# Cargo fingerprints the -Cprofile-use path, not the bytes stored there.
-# Retraining in place therefore used to reuse release objects carrying the old
-# LLVM ProfileSummary; ThinLTO could either consume stale optimization data or
-# fail when old/new summaries met in one link. Invalidate the release profile
-# exactly when the profile content changes. Normal repeated PGO builds stay
-# incremental, and plain release/test builds are still detected by the stamp's
-# mtime below.
+# Cargo fingerprints the -Cprofile-use path, not its bytes, so a retrained
+# profile would reuse objects carrying the old ProfileSummary (stale data, or
+# ThinLTO failures when summaries meet). Invalidate when the content changes.
 if [ -n "$CUSTOM_PROFILE" ]; then
     # A candidate directory is built once from a profile file that is never
     # rewritten in place, so there is no stale release object to clean.

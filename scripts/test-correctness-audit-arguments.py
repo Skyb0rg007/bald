@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F425–F436: GNU/LLVM ELF argument contracts, full links and retained controls.
+"""GNU/LLVM ELF argument contracts, full links and retained controls.
 
 BALD_TEST_FORMAT=elf selects this suite; other format filters select no tests.
 BALD_AUDIT_REFERENCE_ONLY=1 qualifies fixtures against GNU ld and pinned LLVM.

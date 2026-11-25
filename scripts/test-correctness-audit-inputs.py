@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F418–F423, F437–F439 and withdrawn F424: pinned LLVM input contracts.
+"""Pinned LLVM input contracts.
 
 BALD_TEST_FORMAT=macho|wasm selects standalone coverage. ELF/PE select no tests.
 BALD_AUDIT_REFERENCE_ONLY=1 validates fixtures against installed LLVM references.
@@ -294,8 +294,7 @@ class Inputs(Audit):
 
     def test_macho_withdrawn_F424_keeps_pinned_output_client_policy(self):
         obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'arm64-apple-macos11')
-        # Pinned LLD 23 derives the client from the output basename. F424 was
-        # withdrawn after LLD 18 (which lacked these checks) proved misleading.
+        # Pinned LLD 23 derives the client from the output basename.
         for representation in ['yaml3', 'yaml4', 'properties', 'json', 'binary']:
             if representation == 'yaml3':
                 text = '--- !tapi-tbd-v3\narchs: [ arm64 ]\nplatform: macosx\ninstall-name: /restricted\nparent-umbrella: System\nexports:\n  - archs: [ arm64 ]\n    allowable-clients: [ Foo ]\n    symbols: [ _foo ]\n...\n'

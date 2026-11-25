@@ -1,10 +1,8 @@
 // How should a linker get an image into the output file on macOS?
 //
 // The Mach-O writer is a serial memcpy into an anonymous buffer followed by a
-// single write(2). That looks obviously improvable — parallelise the copy, or
-// build straight in a mapping of the output the way the ELF writer does — and
-// round 159 tried both. Both lose. This probe is why, in a form that can be
-// re-run in seconds without rebuilding the linker.
+// single write(2). Parallelising the copy, or building in a mapping of the
+// output as the ELF writer does, both lose; this probe shows why.
 //
 //   cc -O2 -o owf output-write-floor-macos.c && ./owf
 //
@@ -26,8 +24,6 @@
 //   Renaming a temp file into place does not clear it; copying the bytes to a
 //   fresh inode does. See the comment on `bald_output_io::write_file`.
 //
-// Numbers here are for the machine you run it on. Re-measure before changing
-// the writer.
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>

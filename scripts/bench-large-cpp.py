@@ -412,8 +412,7 @@ def main():
     icf_capabilities = {name: validate_icf_support(binary, env)
                         for name, binary in {"reference": reference_binary, **bins}.items()}
     inputs = args.inputs.resolve()
-    # Re-hashing the whole 133 GB corpus took minutes at each end of a run;
-    # digests persist beside it, keyed by unchanged file identity.
+    # Digests persist beside the 133 GB corpus, keyed by file identity.
     digest_cache = inputs / ".bald-digest-cache.json.gz"
     load_digest_cache(digest_cache)
     print("Verifying pinned input contents", flush=True)
@@ -470,9 +469,8 @@ def main():
         "timing": timing,
     }
 
-    # The traced input listing is most of the report's bytes (over 100 MB for
-    # the full suite) and changes once per workload arm, so it lives beside
-    # the report and is rewritten only when it changes.
+    # The traced input listing (over 100 MB) lives beside the report and is
+    # rewritten only when it changes.
     inputs_path = args.json.with_name(args.json.name + ".inputs.gz")
     if args.resume:
         previous = json.loads(args.json.read_text())
@@ -503,13 +501,8 @@ def main():
     if changed_file_identities(resolved_inputs):
         raise RuntimeError("cannot resume: resolved inputs changed")
     completed = {cell["key"] for cell in report["cells"]}
-    # Setup checks repeat identical untimed work whenever a binary is measured
-    # again. Their results persist per workload, keyed by the binary's
-    # SHA-256, the pinned corpus, the controlled environment and the output
-    # filesystem, so a new Bald build is always checked and a rerun of the
-    # same one (a second session) is not.
-    # One small file per entry: a miss writes only its own entry, where one
-    # shared archive was rewritten whole (about 45 s once it reached 2.6 GiB).
+    # Setup check results persist per workload, keyed by the binary's SHA-256,
+    # corpus, environment and output filesystem; one small file per entry.
     cache_dir = inputs / ".bald-validation-cache"
     # The environment is hashed without session noise (tmux scopes, SHLVL,
     # prompt state): only the variables that can change a pinned result count.
@@ -806,9 +799,8 @@ def main():
                                     {"round": timed - 1, "arm": arm, "ms": ms,
                                      "busy_cores": busy}
                                 )
-                                # Validate before unlinking: retaining a giant
-                                # rival image only at looks4/8 penalized the
-                                # second arm with extra cache/writeback pressure.
+                                # Validate before unlinking, so no arm inherits
+                                # another's cache/writeback pressure.
                                 if not reuse:
                                     output.unlink()
                             if args.fixed_rounds and timed > 0 and timed % 8 == 0:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F107: binary-input names retain original byte spelling across link routes."""
+"""Binary-input names retain original byte spelling across link routes."""
 import os
 from pathlib import Path
 import subprocess

@@ -81,7 +81,6 @@ def compare(reference, candidate, keys, ignore=lambda _key, _ref, _cand: False):
     return found
 
 
-# ---------------------------------------------------------------- ELF objects
 
 class ElfTarget:
     """How to write and read probes for one ELF target."""

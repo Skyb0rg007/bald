@@ -1,36 +1,16 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Concurrent links: makespan and total machine CPU under contention.
 
-Every workload in this repo (W1/W5/W6/W7/W8/W10/musl/MID) is a *solo* link on
-an idle box. Linkers do not run that way — they run under `make -j`, sharing
-the machine with compile jobs and with each other. That blind spot has already
-shaped decisions:
-
-  * round 147 priced the `--build-id` digest (6-19% of the link's CPU) and the
-    warm-relink cache (8-10%) as nearly *hidden*: work moved off the critical
-    path, free on an idle box, "not free during a parallel build, which is
-    where a linker actually runs". Named, never measured under contention.
-  * round 163 measured thread PLACEMENT at 23% and declined to land it,
-    because pinning to P-cores "makes bald a worse citizen under `make -j`".
-    That was a judgement call with no instrument behind it.
-
-This script is that instrument. It runs `jobs` links at once and reports the
-two numbers a solo benchmark structurally cannot produce:
+The other workloads are solo links on an idle box, which hides work moved off
+the critical path (build-id digest, cache writes) and thread-placement costs.
+This runs `jobs` links at once and reports:
 
   makespan     wall from releasing every ready linker process together to the
                last original linker process exiting -- what a build waits for.
   total CPU    machine-seconds charged to the whole batch, split user/system,
                INCLUDING forked teardown descendants (the cgroup keeps
                counting after the parent exits; see bench-cpu.py).
-
-and the derived number that exposes a latency-for-CPU trade:
-
-  CPU/link     compare the jobs=1 row against the jobs=N row. Work that is
-               hidden when you own the machine shows up here as CPU/link that
-               barely falls -- or rises -- while makespan/link balloons.
-
-A jobs=1 reference row is always run for each arm, so every table carries its
-own solo baseline and the comparison needs no separate invocation.
+  CPU/link     compare the jobs=1 row (always run) against the jobs=N row.
 
 Usage: bench-parallel.py [workload] [jobs] [rounds] [arm,arm...] [compile-jobs]
        bench-parallel.py w5 8 7 default,pcore+t12 16
@@ -40,16 +20,9 @@ Arms are `+`-joined specs, interleaved round by round so drift cancels:
   tN        --threads=N
   pcore     pin to the performance cores (/sys/devices/cpu_core/cpus);
             on a non-hybrid host this is unavailable and the arm is skipped
-e.g. `pcore+t12` is the round-163 candidate: P-cores only, 12 workers.
 
-Every output is verified (trap 1: a failed link is fast and its timings look
-plausible). CPU is sampled after the cgroup drains but before verification, so
-the checks are not charged to the measurement.
-
-Every arm is a cold full link: outputs are fresh and BALD_CACHE=0. Incremental
-cache construction is excluded because this harness can compare arbitrary
-linker binaries, and charging only Bald for reusable state would not be a
-like-for-like contention measurement.
+Every output is verified; CPU is sampled before verification. Every arm is a
+cold full link (fresh outputs, BALD_CACHE=0).
 """
 import glob
 import os
@@ -79,33 +52,16 @@ WORKLOADS = {
 
 
 def safe(name):
-    """Flatten an arm into one cgroup directory component.
-
-    A `bin=<path>` arm contains slashes; unsanitised, os.makedirs would
-    turn them into nested cgroups and the leaf's parents would be left
-    behind on cleanup.
-    """
+    """Flatten an arm (which may hold `bin=<path>` slashes) into one cgroup name."""
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
 
 
 def make_cgroup(parent, name):
-    """A fresh empty child cgroup to charge one batch to.
+    """A fresh child cgroup for one batch.
 
-    bench-cpu.py uses one shared child cgroup for every run and takes deltas
-    around each link, which is correct for its sequential single-link
-    measurements. A batch here holds N concurrent links plus their forked
-    teardown descendants, so a fresh cgroup per batch is easier to
-    reason about: counters start at zero (no delta arithmetic), and the drain
-    check has an unambiguous answer because nothing else was ever in it.
-
-    Either way the cgroup must be a *child*. The scope the harness itself runs
-    in holds the shell and the harness, so its `cgroup.procs` never empties
-    and a drain check against it could not pass.
-
-    `cpu.stat` is present in a v2 cgroup whether or not the cpu controller is
-    enabled for the subtree, which matters here: this scope delegates only
-    `memory` and `pids`, and enabling `+cpu` is refused because the scope
-    already holds processes.
+    It must be a child: the harness's own scope never drains. `cpu.stat`
+    exists in a v2 cgroup even without the cpu controller, which this scope
+    cannot enable.
     """
     path = os.path.join(parent, name)
     os.makedirs(path, exist_ok=True)
@@ -113,14 +69,7 @@ def make_cgroup(parent, name):
 
 
 def pcore_cpus():
-    """CPU list for the performance cores, or None on a uniform machine.
-
-    Intel hybrid parts expose their two core classes as separate PMUs:
-    cpu_core is the P-cores, cpu_atom the E-cores. One read, no topology walk
-    -- the same shape pool.rs already uses. macOS answers this via
-    hw.perflevel0.physicalcpu; Linux had no equivalent wired up, which is why
-    the pool counts efficiency cores as full workers.
-    """
+    """CPU list for the performance cores, or None on a uniform machine."""
     try:
         with open("/sys/devices/cpu_core/cpus") as f:
             return f.read().strip() or None
@@ -140,8 +89,6 @@ def arm_spec(arm):
                 return None
             prefix = ["taskset", "-c", cpus]
         elif part.startswith("bin="):
-            # Comparing two binaries needs them interleaved, not run as two
-            # separate invocations minutes apart.
             binary = part[4:]
             if not os.access(binary, os.X_OK):
                 sys.exit(f"bench-parallel: {binary} is not executable")
@@ -153,15 +100,9 @@ def arm_spec(arm):
 
 
 def start_load(parent, k, tag):
-    """Background compile jobs: the other half of a real `make -j`.
+    """Background compile jobs in their own cgroup, to show whether bald starves them.
 
-    Concurrent *links* only measure bald contending with itself. A build is
-    mostly compile jobs, and the citizenship question round 163 declined on is
-    specifically whether bald starves them. So the load runs in its own cgroup
-    (kept out of the link CPU total) and its completed-TU count is sampled
-    across the link window: if pinning bald to the P-cores steals from the
-    compilers, their throughput drops here. A TU is ~31 ms, the same order as
-    a link, so neither side is a rounding error against the other.
+    Completed TUs (~31 ms each) are sampled across the link window.
     """
     tag = safe(tag)
     cg = make_cgroup(parent, f"bparload-{os.getpid()}-{tag}")
@@ -189,7 +130,6 @@ def start_load(parent, k, tag):
 
 
 def compiles_done(load):
-    """TUs finished so far (one appended byte each, across all workers)."""
     return sum(os.path.getsize(f) for f in glob.glob(f"{load['dir']}/*")
                if not f.endswith("STOP"))
 
@@ -211,7 +151,6 @@ def stop_load(load):
 
 
 def verify(out, check, cwd, env):
-    """Trap 1: a link that failed is fast, and its timings look plausible."""
     if not os.path.exists(out) or os.path.getsize(out) == 0:
         return False
     try:

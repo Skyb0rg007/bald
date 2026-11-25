@@ -76,17 +76,9 @@ def mutate(data):
     b = bytearray(data)
     if len(b) < 32:
         return bytes(b)
-    # A universal index gets a mutation of its own: SLIDE every slice by a
-    # byte or three, index and payload together.
-    #
-    # The interesting case is a slice that is still a perfectly good Mach-O
-    # and still inside the file, but no longer 4-aligned — that is what
-    # reaches the header reads, which took a slice's alignment for granted
-    # (every earlier caller was handed a page-aligned mapping) and panicked
-    # on it. Merely corrupting the offset does NOT get there: the slice then
-    # points at something whose magic no longer matches, and the parser
-    # rejects it long before the header is read. The payload has to move with
-    # the offset, which no byte-flip is ever going to manage by chance.
+    # SLIDE every universal slice by a byte or three, index and payload
+    # together, to reach the header reads with a valid but misaligned slice.
+    # Corrupting only the offset is rejected at the magic check.
     if b[:4] == b"\xca\xfe\xba\xbe" and len(b) > 28 and random.random() < 0.3:
         try:
             n = struct.unpack_from(">I", b, 4)[0]

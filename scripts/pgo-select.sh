@@ -3,48 +3,23 @@
 #
 #   scripts/pgo-select.sh <control-binary> [candidates]
 #
-# Training is not reproducible, and its spread is larger than most rounds'
-# real effect. Instrumentation counts every instruction a rayon worker
-# retires, including the spin loops idle workers run while waiting for work,
-# and those counts are scheduling artifact rather than work: two runs of the
-# training corpus disagree by about 1.5% at the default worker count (6% at 8
-# workers, 18% at 4, and 0.011% at one). LLVM turns small counter differences
-# into different inlining and block-layout decisions, so the same source
-# trained twice has produced binaries up to 2% apart on W10 — and every round
-# that retrained was accepting one unlabelled sample from that distribution.
+# Training is not reproducible: instrumentation counts rayon workers' idle
+# spinning, so two runs differ by ~1.5% in counts and the same source has
+# produced binaries up to 2% apart on W10. Single-worker training is
+# reproducible but slower (W10 +1.50%), and merging passes barely helps. So
+# this trains N candidates, gates each against the control, and keeps the one
+# with the best worst row, the incumbent included.
 #
-# Removing the noise directly does not work. Pinning training to a single
-# worker makes the profile reproducible to 0.0015% and the resulting binary
-# measurably worse (W10 +1.50%, over the gate's ceiling): the spinning goes,
-# but so does the parallel execution the profile is supposed to describe.
-# Merging three training passes barely helps either (W10 +0.65% against
-# +0.73% for one pass), so this is not averageable noise.
+# Unchanged functions (same normalized Rust symbol and LLVM CFG hash) keep the
+# incumbent's counters, so unrelated edits do not re-lay out hot loops.
 #
-# What is left is to draw more than once and keep the best, with the incumbent
-# profile in the running. This script trains N candidates, builds each, gates
-# each against the control, and keeps whichever wins — including the incumbent
-# when nothing beats it, which is the outcome to expect when the committed
-# profile came from a good draw. The scoring is the worst row each candidate
-# produces, because the gate's ceiling is a per-row rule.
-#
-# Across same-toolchain source edits, unchanged functions keep the incumbent's
-# counters when both their normalized Rust symbol and LLVM control-flow hash
-# still match. Changed functions always use fresh counters. This prevents an
-# unrelated edit from randomly re-laying out established hot loops while still
-# making stale records structurally ineligible.
-#
-# The instruction gate runs small links on one thread, so it cannot see how a
-# profile lays out a large link's parallel phases. On 2026-09-27 a profile
-# that passed it made Chrome links 2-5% slower than no PGO, while a fresh
-# profile trained on the large-C++ links recovered them and failed the gate by
-# 0.6 points on its smallest row. With BALD_LARGE_CPP_ROOT set, training also
-# links the large-C++ set, every other candidate is trained without retained
-# counters (retention alone would carry old layouts forward indefinitely), and
-# scripts/pgo_wall_score.py times the incumbent and every candidate on large
-# links. A candidate is then eligible below the gate's 1.5% ceiling, or below
-# 2.5% when it is at least 3% faster there; the fastest eligible candidate
-# displaces a current incumbent only when at least 2% faster. Without the
-# corpus, selection is by instruction count alone, as before.
+# The instruction gate cannot see large parallel links (a gate-passing profile
+# once made Chrome links 2-5% slower than no PGO). With BALD_LARGE_CPP_ROOT,
+# training also links the large-C++ set, every other candidate is trained
+# without retained counters, and scripts/pgo_wall_score.py times candidates
+# on large links. A candidate is then eligible below the gate's 1.5% ceiling,
+# or below 2.5% when at least 3% faster there; it displaces a current
+# incumbent only when at least 2% faster.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -146,22 +121,15 @@ build_and_gate() { # name profile gate
 # Candidates gate against one control: measure it once per selection.
 export BALD_GATE_CONTROL_CACHE="$WORK/gate-control"
 
-# Best candidate outright: they are all equally fresh draws, so there is no
-# reason to prefer the earlier one. The margin belongs on the decision to
-# displace the incumbent, not on the choice among candidates — applying it to
-# both kept a 0.65% draw over a 0.47% one on this script's second use.
+# Best candidate outright; the margin applies only to displacing the incumbent.
 BEST=""
 BEST_PROFILE=""
 BEST_KEY=""
 BEST_TOOLCHAIN=""
 REJECTED=0
-# Training is three quarters of a selection and the candidates are independent
-# draws, so train them together: one instrumented build, then every corpus run
-# at once. Each run takes about 10% longer than it would alone, and the four
-# raw profiles' total counts spread the same 30-40% as sequential runs do.
-# The incumbent's build and gate need no quiet machine, so they overlap the
-# training. A stale incumbent can never be kept, so its gate score is unused;
-# it is built only as the wall-time baseline.
+# Candidates train concurrently from one instrumented build (their counts
+# spread as much as sequential runs do). A stale incumbent is built only as
+# the wall-time baseline.
 T_START=$(date +%s)
 phase() { echo "pgo-select: $1 after $(( $(date +%s) - T_START ))s" >&2; }
 # With the large-C++ corpus the slowest instrumented links train in parallel
@@ -205,11 +173,8 @@ while [ "$i" -le "$CANDIDATES" ]; do
     [ "$WALL" = 1 ] && [ $((i % 2)) = 0 ] && RETAIN=0
     if [ "$RETAIN" = 1 ] && [ "$INCUMBENT_FRESH" != 1 ] \
         && [ "$INCUMBENT_TOOLCHAIN_FRESH" = 1 ]; then
-        # A source edit changes Rust crate disambiguators even for functions
-        # whose control flow is byte-for-byte unchanged. Throwing away their
-        # counters made retraining randomly perturb established hot loops.
-        # Keep an old record only when its normalized symbol and LLVM function
-        # hash both match; changed functions retain this run's fresh counters.
+        # A source edit changes Rust crate disambiguators even for unchanged
+        # functions; keep a record whose normalized symbol and hash match.
         ./scripts/pgo_retain_unchanged.py \
             "$INCUMBENT" "$WORK/raw-$i.profdata" "$WORK/candidate-$i.profdata"
     else
@@ -246,11 +211,9 @@ while [ "$i" -le "$CANDIDATES" ]; do
     i=$((i + 1))
 done
 
-# Displace the incumbent only on a margin. An early use returned 1.29% against
-# an incumbent 1.30%: switching profiles for a hundredth of a point is churn
-# dressed as a decision, and well inside the spread between two draws. Crossing
-# from any positive worst row to a non-positive one is the exception: preserving
-# the no-regression boundary is a decision, even when the magnitude is tiny.
+# Displace the incumbent only on a margin (well inside draw-to-draw spread
+# otherwise), except when it crosses from a positive worst row to a
+# non-positive one.
 if [ "$INCUMBENT_FRESH" = 1 ] \
     && [ "$(awk -v a="$BEST" -v b="$INCUMBENT_SCORE" \
         'BEGIN { print (a <= 0 && b > 0) ? "yes" : "no" }')" != yes ] \

@@ -65,7 +65,6 @@ def expr(sym, a):
     return f"{sym}+{a}" if a > 0 else f"{sym}-{-a}"
 
 
-# ---------------------------------------------------------------- data words
 # type -> (width, signed load, kind). "diff" types are ADD/SUB pairs against
 # the field's own label: S + A - P.
 FIELD = {
@@ -219,7 +218,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 NOREL = ".option push\n    .option norelax\n"
 POP = ".option pop\n"
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
@@ -262,7 +260,6 @@ INSN = {
     "rvc_lui": ("RVC_LUI", ["abs_sym"],
                 "    .reloc ., R_RISCV_RVC_LUI, {E}\n    .half 0x6505\n"  # c.lui a0, 1
                 "    addi a0, a0, %lo({E})\n", "fin"),
-    # ---- TLS
     "le": ("TPREL_HI20+TPREL_ADD+TPREL_LO12_I", TLS,
            "    lui a0, %tprel_hi({S})\n    add a0, a0, tp, %tprel_add({S})\n"
            "    addi a0, a0, %tprel_lo({S})\n", "tls"),

@@ -11,12 +11,9 @@ uncached link of the same inputs, what changed and why a patch was
 declined. A link that is not full is also checked against a fresh
 `--incremental` link with `readelf`: the two must import and export alike.
 
-The tally is what tells whether allowing `--incremental` still pays for
-such a project: a check added elsewhere can turn every edit that adds a
-call into a full link without one test failing. `--expect-patched M` fails
-the run when fewer than M links were patched. rustc splits a crate into
-codegen units by its incremental history, so the objects an edit rebuilds
-vary from run to run: expect a number somewhat under what a run shows.
+`--expect-patched M` fails the run when fewer than M links were patched.
+rustc's CGU split varies with incremental history, so set M somewhat below
+what a run shows.
 
 Each binary name cargo uses takes the output's size three times over on
 disk (the binary, bald's copy of it and its cache); this script removes

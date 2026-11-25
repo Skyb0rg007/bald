@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F146-F150: independent metadata decoding and reference comparisons."""
+"""Independent metadata decoding and reference comparisons."""
 import os
 import hashlib
 import shutil

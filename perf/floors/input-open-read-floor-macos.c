@@ -1,29 +1,18 @@
 // What does the KERNEL cost to open and read N input files on macOS?
 //
-// The other floors here are Linux-shaped (_GNU_SOURCE, MAP_POPULATE). This
-// one answers the question the Mach-O rounds needed: a many-small-files link
-// spends most of its time in open/read syscalls, and this is the wall below
-// which no linker on this machine can go.
+// Mirrors bald_input::mmap_input for a SMALL file (open, one pread into a
+// staging buffer, close; only files above the 4 KB PROBE reach mmap). A floor
+// measured with a different access pattern is not a floor.
 //
-// It mirrors what bald_input::mmap_input actually does for a SMALL file —
-// open, one pread into a staging buffer, close — because that is the path a
-// 2-4 KB object takes (PROBE is 4 KB; only larger files reach mmap). Copying
-// bald's shape is the point: a floor measured with a different access pattern
-// is not a floor, it is a different program.
-//
-// RUN IT FROM THE DIRECTORY THE PATHS ARE RELATIVE TO. Every failed open is
-// silently skipped, so a wrong working directory measures an empty list and
-// reports a beautiful sub-millisecond "floor" that means nothing. Round 100
-// published such a number before catching it; the same trap is one line of
-// shell away here. Sanity-check the file count it prints against what you
-// passed.
+// RUN IT FROM THE DIRECTORY THE PATHS ARE RELATIVE TO. Failed opens are
+// skipped, so a wrong directory reports a meaningless sub-millisecond
+// "floor". Check the printed file count.
 //
 //   cc -O2 -o floor input-open-read-floor-macos.c
 //   cd <corpus dir> && ./floor 10 *.o
 //
-// Round 156 measured 11.7-12.0 ms for 2001 objects at 8-10 threads on an
-// M4, against bald's own 12.26 ms of per-file overhead on the same corpus —
-// i.e. at the floor, with nothing left to win in that path.
+// On an M4: 11.7-12.0 ms for 2001 objects at 8-10 threads, against bald's
+// 12.26 ms of per-file overhead on the same corpus.
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>

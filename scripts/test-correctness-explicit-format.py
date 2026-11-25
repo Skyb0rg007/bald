@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F184–F196 selected explicit-format, binning and dynamic-binding audits."""
+"""Selected explicit-format, binning and dynamic-binding audits."""
 import os
 from pathlib import Path
 import shutil

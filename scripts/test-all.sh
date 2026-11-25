@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # One entry point for the validation set.
 #
-# Default: the full cargo test suite with a SKIP CENSUS — test bodies that
-# bail early ("skipping: ...") are invisible in normal runs because passing
-# tests suppress their output, so a green suite can overstate what actually
-# ran (in a container without osxcross/mingw, every Mach-O and PE test
-# skip-passes). The census counts and lists them so a skip is a visible,
-# deliberate state instead of a silent pass.
+# Default: the full cargo test suite with a SKIP CENSUS listing the tests that
+# bailed early ("skipping: ..."), which would otherwise pass silently.
 #
 # --full additionally runs the native and cross-architecture differential
 # sweeps, fuzzers, the incremental soak, and the self-host build (bald links
@@ -113,10 +109,7 @@ uv run --managed-python --script scripts/test-route-replay-compiler.py || exit 1
 echo
 
 echo "== native fuzz harness check =="
-# The cargo-fuzz package is intentionally outside the workspace, so ordinary
-# workspace checks cannot notice when parser ownership or crate boundaries
-# change underneath it. Compilation is cheap and requires neither nightly nor
-# the cargo-fuzz command itself.
+# The cargo-fuzz package is outside the workspace, so check it here.
 cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked || exit 1
 cargo test --manifest-path fuzz/Cargo.toml --test codec_contracts --locked || exit 1
 echo
@@ -234,7 +227,7 @@ for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-f1588-f1591.py "$binary" || exit 1
 done
 
-# F398–F451: test both the dispatcher and the shipping format-specific drivers.
+# Test both the dispatcher and the shipping format-specific drivers.
 for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-audit-arguments.py "$binary" || exit 1
     python3 scripts/test-correctness-locale-cache.py "$binary" || exit 1
@@ -375,10 +368,6 @@ if [ "$FULL" = 1 ]; then
     echo "== differential sweep (Mach-O, 30 iterations vs ld64.lld) =="
     uv run --managed-python --script scripts/difftest-macho.py 30 || exit 1
     echo
-    # ICF has no reference linker to compare against — ld64 folds a different
-    # set — so the oracle is the program itself: same sources, linked with and
-    # without --icf=all, run both, compare. It also reports how many programs
-    # actually folded, because one that folded nothing proves nothing.
     echo "== differential sweep (Mach-O ICF, 30 iterations, run with/without folding) =="
     uv run --managed-python --script scripts/difftest-macho-icf.py 30 || exit 1
     echo
@@ -400,8 +389,7 @@ if [ "$FULL" = 1 ]; then
         echo "$out" | tail -1
         echo "$out" | grep -E "^(skipping|\[)" | head -3 | sed 's/^/      /'
     done
-    # Layout-independent resolution probes (DIFFUZZ), exact script layouts
-    # (gating on crashes and hangs only) and Lua incremental relinks.
+    # Exact script layouts gate on crashes and hangs only.
     for f in fuzz-symbolized-elf.py fuzz-symbolized-pe.py fuzz-symbolized-macho.py \
              fuzz-script-exact.py fuzz-incremental-lua.py; do
         printf '  %-24s ' "$f"

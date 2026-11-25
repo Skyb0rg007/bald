@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F338/F342/F343/F358: native paths and YAML document ownership, cold and retained."""
+"""Native paths and YAML document ownership, cold and retained."""
 import os
 from pathlib import Path
 import struct

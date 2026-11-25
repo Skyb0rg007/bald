@@ -1,44 +1,17 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Semantically fuzz ELF dynamic-symbol export and interposition.
 
-Every case builds one shared library and one executable from generated x86-64
-assembly, then runs the program under the real dynamic loader.  The library
-defines each symbol and also *reads* it through its own PLT/GOT reference, so
-the value a probe returns reveals which definition that reference bound to.
-The executable independently defines, references, or ignores the same symbols.
+Each case builds a shared library that defines each symbol and reads it
+through its own PLT/GOT, and an executable that defines, references or ignores
+the same symbols, then runs it. A model predicts exports, interposition
+(-Bsymbolic[-functions], protected), which executable definitions become
+dynamic, copy relocations and canonical PLTs, and so the exit status and
+readelf view. GNU ld must match the model before Bald is judged as library
+producer, executable producer and both.
 
-An independent model predicts, per symbol, whether the library exports it
-(default and protected are exported, hidden is not), whether the library's own
-reference is interposable (`-Bsymbolic`, `-Bsymbolic-functions` and protected
-visibility each bind it locally), whether the executable's competing definition
-is dynamic (an executable definition that shadows a symbol the library exports
-becomes dynamic on its own; `--export-dynamic` only adds the ones whose library
-twin is hidden), whether a non-PIE data reference becomes a copy relocation —
-which moves the definition into the executable and makes the library see the
-executable's storage — and whether an address-taken function needs a canonical
-PLT, an undefined entry whose non-zero value is the symbol's process-wide
-address.  The model therefore knows the exact runtime value behind every
-reference, whether the two sides agree on every function's address, and the
-exact program exit status.
-
-GNU ld must reproduce the model before its result is accepted as a reference.
-Bald must then match it as the library producer, as the executable producer,
-and as both.  `readelf` must expose exactly the modeled dynamic-symbol exports,
-`R_X86_64_COPY` set and canonical-PLT set.
-
-Roughly a third of cases are LTO links: the sources are C compiled to slim IR
-and the link runs through the compiler driver, because the GCC plugin needs
-the lto-wrapper argv only a driver supplies.  Those cases reach a decision no
-assembled case can — whether the linker claims a definition as a root, and so
-whether the plugin keeps it at all — and a compiler addresses extern data
-directly under `-fpie`, so they also produce copy relocations in PIE links.
-
-Both dynamic-list families take part: `--dynamic-list`, `--dynamic-list-data`
-and the two C++ variants, which also bind a library's unlisted exports
-directly, and `--export-dynamic-symbol[-list]`, which names the same kind of
-exception without that binding.  Export comparisons are restricted to
-generated names (`sym_*`, `probe_*`), so linker-provided symbols such as
-`__bss_start`/`_edata`/`_end` are out of scope here.
+About a third of cases are LTO links through the compiler driver (the GCC
+plugin needs the driver's lto-wrapper argv). Both dynamic-list families take
+part; only generated names (`sym_*`, `probe_*`) are compared.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
@@ -535,7 +508,6 @@ def model_case(
     # Which imports get one is the architecture's business. x86-64 and aarch64
     # publish for an address-taken function only; RISC-V publishes the stub for
     # any non-weak reference, so every imported function it calls carries one.
-    # Both rules were measured against the reference linker in round 321.
     if arch == "riscv64":
         canonical = {probe_name(symbol) for symbol in symbols} | {
             symbol["name"]

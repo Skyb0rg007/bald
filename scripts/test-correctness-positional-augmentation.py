@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F328 GNU positional default-script placement and assignment precedence gate."""
+"""GNU positional default-script placement and assignment precedence gate."""
 import argparse
 import importlib.util
 import hashlib

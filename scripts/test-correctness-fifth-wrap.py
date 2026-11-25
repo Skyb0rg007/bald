@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F152: one wrap mapping across calls, script reads, archives and LTO."""
+"""One wrap mapping across calls, script reads, archives and LTO."""
 import os
 import platform
 from pathlib import Path

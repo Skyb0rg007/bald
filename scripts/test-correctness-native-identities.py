@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F363-F365, F377-F381 and F397: native identities at load and output boundaries."""
+"""Native identities at load and output boundaries."""
 import os
 import json
 import shutil

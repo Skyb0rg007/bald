@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F50: table eligibility, contributor retirement and malformed SafeSEH rows."""
+"""Table eligibility, contributor retirement and malformed SafeSEH rows."""
 from pathlib import Path
 import struct
 import sys

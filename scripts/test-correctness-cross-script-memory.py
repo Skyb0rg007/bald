@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F344: independent MEMORY/REGION_ALIAS identities across explicit/input scripts."""
+"""Independent MEMORY/REGION_ALIAS identities across explicit/input scripts."""
 from pathlib import Path
 import os
 import struct

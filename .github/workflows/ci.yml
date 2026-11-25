@@ -88,10 +88,8 @@ jobs:
         run: scripts/test-all.sh
 
   linux-cross:
-    # Cross compilers and QEMU turn the AArch64/RISC-V integration tests from
-    # green skip-passes into real links and executions. Keep this separate
-    # from the multilib job because Ubuntu's cross-GCC and multilib packages
-    # conflict with one another.
+    # Separate from the multilib job: Ubuntu's cross-GCC and multilib packages
+    # conflict.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -103,8 +101,6 @@ jobs:
       - name: Install uv-managed Python
         run: uv python install
       - name: Install cross and PE toolchains
-        # The reference LLD is the pinned Rust toolchain's rust-lld, which the
-        # tests find themselves; no LLD package is needed.
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
@@ -157,10 +153,7 @@ jobs:
         run: cargo test --locked -p bald-sha256 --target aarch64-unknown-linux-gnu
 
   newer-llvm:
-    # bald is built against Ubuntu's LLVM 18, and links bitcode from the
-    # newest LLVM release on apt.llvm.org: ELF through that LLVM's LLVMgold
-    # (GNU-style and as ld.lld), Wasm, PE and Mach-O through its libLTO and
-    # a helper bald builds for it on first use. Skips are failures here.
+    # Skips are failures here.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -215,8 +208,6 @@ jobs:
             ${{ runner.temp }}/lto-helpers/*/*/*
 
   linux-compat:
-    # The hosted image does not promise either musl or 32-bit glibc. Install
-    # both explicitly and reject skips in the tests assigned to this lane.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -251,10 +242,7 @@ jobs:
           fi
 
   install-without-llvm:
-    # `cargo install` as a user without LLVM runs it: a bare Ubuntu container
-    # with only GCC and binutils (the hosted image ships clang and LLVM).
-    # Default builds must explain the missing SDK. The explicit LTO opt-out
-    # must install and link with no LLVM tools or development files.
+    # A bare container (the hosted image ships clang and LLVM).
     runs-on: ubuntu-24.04
     container: ubuntu:24.04
     timeout-minutes: 120
@@ -302,7 +290,6 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin" --no-lto
-          # The LTO opt-out reports the disabled feature, even without LLVM.
           printf 'BC\xc0\xde' >bitcode.o
           if "$RUNNER_TEMP/bald/bin/bald-wasm" --no-entry bitcode.o -o out.wasm 2>lto.log; then
             exit 1
@@ -311,8 +298,6 @@ jobs:
           grep -q "built without LTO support" lto.log
 
   install-with-llvm:
-    # With an LLVM SDK, cargo install embeds the LTO helper that Wasm,
-    # Mach-O and PE LTO use, and ELF LTO loads LLVMgold.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -352,9 +337,7 @@ jobs:
           "$GITHUB_WORKSPACE/scripts/test-installed-linkers.sh" "$RUNNER_TEMP/bald/bin" --lto
 
   macos:
-    # The unsuffixed macos-15 GitHub runner is Apple silicon. Pinning the OS
-    # keeps the Xcode/SDK baseline deliberate while still executing Bald's
-    # arm64 output natively and its x86-64 output through Rosetta.
+    # Apple silicon: arm64 output runs natively, x86-64 through Rosetta.
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -366,9 +349,7 @@ jobs:
       - name: Install uv-managed Python
         run: uv python install
       - name: LLVM tools
-        # llvm@18 is part of the hosted image but keg-only. It supplies the
-        # structural oracles without a network install. The reference
-        # ld64.lld is the pinned Rust toolchain's rust-lld.
+        # llvm@18 is in the hosted image but keg-only.
         run: echo "$(brew --prefix llvm@18)/bin" >> "$GITHUB_PATH"
       - name: Toolchain
         run: |
@@ -393,10 +374,6 @@ jobs:
             --require swift_dynamic
 
   windows:
-    # Pin the OS/toolchain baseline. The hosted image supplies MSVC and the
-    # standalone LLVM tools used as PE/COFF structural oracles and to build the
-    # LTO runtime. The reference lld-link is the pinned Rust toolchain's
-    # rust-lld, which the tests copy under that name.
     runs-on: windows-2025
     # An uncached PE LTO runtime build adds about 20 minutes on a 4-core runner.
     timeout-minutes: 90

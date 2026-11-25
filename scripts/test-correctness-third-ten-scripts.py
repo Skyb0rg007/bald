@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F180--F182 script composition and ordering reference matrices."""
+"""Script composition and ordering reference matrices."""
 from pathlib import Path
 import subprocess
 import unittest

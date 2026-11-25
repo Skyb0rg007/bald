@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F28-R5: file-ending DEF whitespace, complete DLLs and import consumers."""
+"""File-ending DEF whitespace, complete DLLs and import consumers."""
 import argparse
 import hashlib
 import json

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F299/F289-R1/F300: large scripts and exact native output destinations."""
+"""Large scripts and exact native output destinations."""
 import os
 from pathlib import Path
 import subprocess

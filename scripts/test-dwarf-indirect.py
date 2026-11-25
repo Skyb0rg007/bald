@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F49: indirect indexed forms keep their semantic class in .gdb_index."""
+"""Indirect indexed forms keep their semantic class in .gdb_index."""
 import os
 import platform
 from pathlib import Path

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F287 byte symbol/version identities through full ELF links and file edits."""
+"""Byte symbol/version identities through full ELF links and file edits."""
 import argparse
 import sys
 import json

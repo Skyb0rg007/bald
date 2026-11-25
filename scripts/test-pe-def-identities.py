@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F28: preserve DEF delimiter and byte identities through DLLs and consumers."""
+"""Preserve DEF delimiter and byte identities through DLLs and consumers."""
 import argparse
 import hashlib
 import json

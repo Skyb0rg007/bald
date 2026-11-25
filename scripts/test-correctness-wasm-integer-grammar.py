@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F357 complete wasm links reject signed and padded integer operands."""
+"""Complete wasm links reject signed and padded integer operands."""
 import os
 from pathlib import Path
 import subprocess

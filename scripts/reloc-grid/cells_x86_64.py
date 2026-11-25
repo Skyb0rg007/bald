@@ -65,7 +65,6 @@ def finisher(sym):
     raise ValueError(sym)
 
 
-# ---------------------------------------------------------------- fields
 # type -> (width, signed load, reconstruct kind)
 FIELD = {
     "64": (8, False, "abs"),
@@ -249,7 +248,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- instructions
 # name -> (reloc label for reports, targets, body template, finish by target?)
 INSN = {
     "call_plt": ("PLT32", FUNC + ["wu"], "    call {S}@PLT\n", "raw_magic"),

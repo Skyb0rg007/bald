@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""F71: selected provider bytes and suppression identity across retained searches."""
+"""Selected provider bytes and suppression identity across retained searches."""
 import os
 from pathlib import Path
 import sys

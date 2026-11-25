@@ -298,7 +298,6 @@ def report(recs, arches, verbose=False, twin_recs=(), opts=False):
     if stale:
         w("rules that matched nothing (fixed, or out of this run's scope): " + ", ".join(stale))
     w("")
-    # ---- untriaged clusters first
     groups = defaultdict(list)
     for m in ms:
         key = (m["rule"]["class"] + " " + m["rule"]["id"]) if m["rule"] else "UNTRIAGED"

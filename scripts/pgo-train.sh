@@ -11,16 +11,10 @@
 # its two key files (<file>.source-key, <file>.toolchain-key) instead of
 # installing into pgo/. Concurrent runs cost about 10% each in wall time.
 #
-# Training is not reproducible: rerunning this on unchanged source produces a
-# different profile and a measurably different binary, because instrumentation
-# counts rayon's idle spin loops along with real work. scripts/pgo-select.sh
-# retrains as a measured choice among several draws, with the committed
-# profile in the running, rather than accepting one unlabelled sample.
+# Training is not reproducible (instrumentation counts rayon's idle spinning);
+# scripts/pgo-select.sh chooses among several draws.
 #
-# Train on links that look like your real ones —
-# the committed x86-64 Linux profile was trained on the benchmark suite's six workloads
-# (many-object, archive, C++ -g, mold self-link with and without
-# --gc-sections), one giant-symbol DSO, and the incremental ladder.
+# Train on links that look like your real ones.
 set -e
 if [ "$#" -eq 0 ]; then
     echo "usage: scripts/pgo-train.sh <linker-invocation> [...]" >&2
@@ -102,11 +96,8 @@ if [ -n "${BALD_PGO_SHARDS:-}" ]; then
 else
     for cmd in "$@"; do LLVM_PROFILE_FILE="$PROF/run/%p-%m.profraw" sh -c "$cmd"; done
 fi
-# The profraw files carry the LLVM version of the rustc that BUILT the
-# instrumented binary, so the merge must use that same toolchain's
-# llvm-profdata. Globbing the toolchain dir and taking the first hit picked
-# whatever sorted first — here a 1.89-era Solana toolchain (LLVM 20) merging
-# profiles emitted by stable (LLVM 21). Ask rustc where it lives instead.
+# The merge must use the llvm-profdata of the rustc that BUILT the
+# instrumented binary (globbing toolchains once picked the wrong LLVM).
 PROFDATA="$(rustc --print sysroot)/lib/rustlib/$PGO_HOST/bin/llvm-profdata"
 [ -x "$PROFDATA" ] || { echo "no llvm-profdata in $(rustc --print sysroot) — rustup component add llvm-tools"; exit 1; }
 # --sparse drops functions that never ran in training (about 90% of the

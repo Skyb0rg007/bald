@@ -112,7 +112,6 @@ class Checker:
                 return p
         return hits[0] if hits else None
 
-    # ---------------------------------------------------------- structure
 
     def structure(self):
         elf, size = self.elf, len(self.elf.data)
@@ -177,7 +176,6 @@ class Checker:
                 self.bad("note", f"{where}: note runs past the end of its section")
                 return
 
-    # ----------------------------------------------------------- segments
 
     def segments(self):
         elf = self.elf
@@ -351,7 +349,6 @@ class Checker:
                    and offset % self.ptr == 0
                    for offset, kind, symbol, _ in records)
 
-    # ------------------------------------------------------------ symbols
 
     def symbols(self):
         elf = self.elf
@@ -413,7 +410,6 @@ class Checker:
                 and s["type"] != SHT_NOBITS:
             self.bad("function-in-data", f"{where} is a function in non-executable {s['name']}")
 
-    # ------------------------------------------------------------ dynamic
 
     def dynamic(self):
         elf = self.elf
@@ -515,7 +511,6 @@ class Checker:
                 break
         return out
 
-    # ------------------------------------------------------- hash tables
 
     def hashes(self):
         elf = self.elf
@@ -574,7 +569,6 @@ class Checker:
                 if not found:
                     self.bad("gnu-hash", f".gnu.hash cannot find {name}")
 
-    # ----------------------------------------------------------- versions
 
     def versions(self):
         elf = self.elf
@@ -625,7 +619,6 @@ class Checker:
             if v not in known:
                 self.bad("versym", f"{syms[i]['name']} has version index {v}, defined nowhere")
 
-    # ---------------------------------------------------------- eh_frame
 
     def eh_frame(self):
         elf = self.elf
@@ -685,7 +678,6 @@ class Checker:
                 break
             prev = loc
 
-    # ------------------------------------------------- static relocations
 
     def static_relocs(self):
         elf = self.elf

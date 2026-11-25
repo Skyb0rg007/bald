@@ -63,7 +63,6 @@ def pcaddr(reg, label):
 
 TPADD = "    stc gbr, r1\n    add r1, r0\n"
 
-# ---------------------------------------------------------------- data words
 # type -> (word directive template (S: symbol, E: symbol+addend), reconstruct kind)
 FIELD = {
     "DIR32": ("{E}", "abs"),
@@ -168,7 +167,6 @@ def field_cell(t, sym, a, place):
     return code, site if place == "text" else None, site if place == "data" else None, expected
 
 
-# ---------------------------------------------------------------- sequences
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 CALL_PLT = ("    mova 81f, r0\n    mov.l 81f, r1\n    add r0, r1\n    jsr @r1\n    nop\n"
             "    bra 82f\n    nop\n    .align 2\n81: .long {S}@PLT\n82:\n")

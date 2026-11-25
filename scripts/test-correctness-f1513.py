@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wasm64 table ABI users outweigh data-only table32 placeholders (F1513)."""
+"""Wasm64 table ABI users outweigh data-only table32 placeholders."""
 from pathlib import Path
 import sys
 import unittest

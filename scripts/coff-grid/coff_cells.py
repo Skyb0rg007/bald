@@ -62,7 +62,6 @@ def magic_of(sym, m):
     return magic({"imp_f": "dso_f"}.get(sym, sym), m)
 
 
-# ---------------------------------------------------------------- types
 # name -> (width, how the field is read back)
 FIELD = {
     "amd64": {
@@ -207,7 +206,6 @@ def cell_id(c):
     return f"{c['arch']}-{c['fam']}-{c['rtype']}-{c['form']}-{c['sym']}-{at}-{c['place']}-{c['out']}"
 
 
-# ---------------------------------------------------------------- sources
 def sym_name(sym, m):
     u = "_" if m == "i386" else ""
     return {
@@ -436,7 +434,6 @@ def cell_source(c):
     return src, exp, patches
 
 
-# ---- AMD64
 def _fin_amd64(sym):
     k = kind_of(sym)
     if k == "data":
@@ -564,7 +561,6 @@ def _body_amd64(c):
     return {"code": code, "tail": tail}, patches
 
 
-# ---- i386
 def _fin_i386(sym):
     k = kind_of(sym)
     if k == "data":
@@ -656,7 +652,6 @@ def _body_i386(c):
     return {"code": code, "tail": tail}, patches
 
 
-# ---------------------------------------------------------------- ARM64
 # Structural only: nothing runs. Each cell puts a signature, an ADDR64 word
 # naming the target (`ref`) and the field after it; arm64eval.py finds them
 # in the linked image and decodes the field against `ref` (0 when right).

@@ -20,8 +20,7 @@ fi
 OUT=$1 BALD=$2 MOLD=$3 INPUTS=$4 REFERENCE=$5
 shift 5
 cd "$(dirname "$0")/.."
-# The scorecard builds Bald and its rivals; on devbox a non-login PATH finds a
-# broken system rustc first, which used to surface only as a failed setup.
+# On devbox a non-login PATH finds a broken system rustc first.
 if [ "${SCORECARD:-1}" = 1 ] && ! rustc --version >/dev/null 2>&1; then
     echo "bench-qualify: rustc on PATH ($(command -v rustc)) does not run;" \
         "put a working toolchain first (e.g. ~/.cargo/bin)" >&2

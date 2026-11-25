@@ -4,19 +4,13 @@
 Set ``BALD_CAPTURE_COMPILER`` to the real compiler and
 ``BALD_CAPTURE_DIR`` to an external record directory, then use this script as
 ``CC``, ``CXX``, or Cargo's target linker.  Each invocation writes one atomic
-JSON record before replacing itself with the real compiler.  Successful build
-completion is therefore the status check; the records intentionally contain
+JSON record before replacing itself with the real compiler. Records contain
 no source contents or environment values.
 
 Set ``BALD_CAPTURE_PRESERVE`` to one or more shell globs separated by the
 platform path separator (``:`` on Unix).  Globs match either the complete
 output path or its basename, so a multi-binary Rust package can preserve, for
-example, ``pueue-*:*pueued-*`` without depending on its target directory.
-
-``route-replay-compiler.py`` replays the recorded argv after removing its
-original ``-o`` output pair and placing Bald at the front of the compiler's
-linker search path.
-"""
+example, ``pueue-*:*pueued-*`` without depending on its target directory."""
 
 from __future__ import annotations
 
