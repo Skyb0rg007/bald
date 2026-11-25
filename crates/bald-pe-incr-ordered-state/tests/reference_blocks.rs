@@ -3,7 +3,7 @@ use bald_cache_codec::Cursor;
 use bald_pe_incr_ordered_state::{Groups, Owner, Proof, Row};
 
 #[test]
-fn variable_owner_blocks_and_appended_updates_keep_the_legacy_bytes() {
+fn variable_owner_blocks_and_appended_updates_keep_the_reference_bytes() {
     let owners = [
         Owner { id: 1, groups: 1, shapes: [[1; 16], [0; 16]] },
         Owner { id: 3, groups: 2, shapes: [[0; 16], [3; 16]] },

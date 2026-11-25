@@ -12,7 +12,7 @@ fn session(path: &Path) -> Arc<Session> {
             .unwrap();
     Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "address-test").unwrap()
 }
-fn legacy_key(domain: &[u8], start: u64, shape: &[(u64, u64)]) -> [u8; 16] {
+fn reference_key(domain: &[u8], start: u64, shape: &[(u64, u64)]) -> [u8; 16] {
     let mut key = Key::default();
     key.bytes(b"layout-sequence");
     key.bytes(domain);
@@ -26,13 +26,13 @@ fn legacy_key(domain: &[u8], start: u64, shape: &[(u64, u64)]) -> [u8; 16] {
 }
 
 #[test]
-fn legacy_plan_keys_and_payloads_replay_without_rebuilding() {
+fn plan_keys_and_payloads_replay_without_rebuilding() {
     let temporary = tempfile::tempdir().unwrap();
     for count in [0, 1, 8, 64] {
         let path = temporary.path().join(format!("cache{count}"));
         let shape = vec![(3, 5); count];
         let domain = b"layout\0\xff";
-        let key = legacy_key(domain, 7, &shape);
+        let key = reference_key(domain, 7, &shape);
         let saved = (0xbeef, (0..count).map(|i| 0x10000 + i as u64 * 13).collect::<Vec<_>>());
         let bytes: Vec<_> =
             std::iter::once(saved.0).chain(saved.1.iter().copied()).flat_map(u64::to_le_bytes).collect();
@@ -58,7 +58,7 @@ fn malformed_plan_lengths_rebuild_and_failures_are_not_recorded() {
         [vec![(3, 5)], vec![(0, 1)], vec![(1, u64::MAX)], vec![(u64::MAX, 0), (2, 0)]].into_iter().enumerate()
     {
         let path = temporary.path().join(format!("bad{i}"));
-        let key = legacy_key(b"test", 3, &shape);
+        let key = reference_key(b"test", 3, &shape);
         let cold = session(&path);
         cold.record(key, &[1, 2, 3]);
         cold.save();

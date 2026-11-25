@@ -2,21 +2,21 @@ mod reference;
 use super::{identity, update};
 
 #[test]
-fn serialized_legacy_identities_reuse_unchanged_nodes() {
-    let old_ids: Vec<_> = (0..4)
+fn identities_match_their_key_formula_and_reuse_unchanged_nodes() {
+    let key_ids: Vec<_> = (0..4)
         .map(|i| {
             let mut key = bald_relink_reuse::Key::default();
-            key.bytes(b"legacy/object.o");
+            key.bytes(b"dir/object.o");
             key.word(i);
             key.finish()
         })
         .collect();
     let edges = [vec![1, 1], vec![2], vec![1], vec![]];
     let roots = [true, false, false, false];
-    let (old, _) = update(&[], &old_ids, &edges, &roots);
+    let (old, _) = update(&[], &key_ids, &edges, &roots);
     let bytes = serde_json::to_vec(&old).unwrap();
     let restored: Vec<super::Node> = serde_json::from_slice(&bytes).unwrap();
-    let ids: Vec<_> = (0..4).map(|i| identity(b"legacy/object.o", i)).collect();
+    let ids: Vec<_> = (0..4).map(|i| identity(b"dir/object.o", i)).collect();
     let (next, reused) = update(&restored, &ids, &edges, &roots);
     assert_eq!(reused, 4);
     assert_eq!(serde_json::to_vec(&next).unwrap(), bytes);

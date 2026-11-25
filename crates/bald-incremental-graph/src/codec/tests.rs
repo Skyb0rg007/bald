@@ -101,9 +101,9 @@ fn binary_roundtrip_preserves_json_node_semantics() {
     for count in [0, 1, 32, 4096] {
         for shape in ["empty", "chain", "fanout"] {
             let nodes = fixture(count, shape);
-            let legacy = serde_json::to_vec(&nodes).unwrap();
+            let json = serde_json::to_vec(&nodes).unwrap();
             let restored = decode(&encode(&nodes).unwrap()).unwrap();
-            assert_eq!(serde_json::to_vec(&restored).unwrap(), legacy);
+            assert_eq!(serde_json::to_vec(&restored).unwrap(), json);
         }
     }
 }

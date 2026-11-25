@@ -1,16 +1,6 @@
-//! Compare the established AES-NI loop with runtime dispatch in one binary.
+//! Compare runtime dispatch with the AES-NI loop it selects, in one binary.
 use bald_output_digest::{DigestPartial, digest_chunk_partial};
 use std::{hint::black_box, time::Instant};
-
-#[cfg(target_arch = "x86_64")]
-fn legacy(ci: usize, chunk: &[u8]) -> DigestPartial {
-    if bald_x86_features::has_aes() {
-        // SAFETY: guarded by the runtime AES-NI test, as in the old dispatcher.
-        unsafe { bald_output_digest::digest_chunk_aes(ci, chunk) }
-    } else {
-        bald_output_digest::digest_chunk_scalar(ci, chunk)
-    }
-}
 
 fn main() {
     let args: Vec<_> = std::env::args().filter(|arg| arg != "--bench").collect();
@@ -19,8 +9,6 @@ fn main() {
     let iterations: usize = args.get(3).map(|s| s.parse().unwrap()).unwrap_or(4096);
     let digest: fn(usize, &[u8]) -> DigestPartial = match mode {
         "dispatch" => digest_chunk_partial,
-        #[cfg(target_arch = "x86_64")]
-        "legacy" => legacy,
         #[cfg(target_arch = "x86_64")]
         "aes" => {
             assert!(bald_x86_features::has_aes());

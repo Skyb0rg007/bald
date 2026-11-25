@@ -13,7 +13,7 @@ fn session(path: &Path) -> Arc<Session> {
             .unwrap();
     Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "address-bench").unwrap()
 }
-fn legacy_key(domain: &[u8], start: u64, shape: &[(u64, u64)]) -> [u8; 16] {
+fn reference_key(domain: &[u8], start: u64, shape: &[(u64, u64)]) -> [u8; 16] {
     let mut key = Key::default();
     key.bytes(b"layout-sequence");
     key.bytes(domain);
@@ -71,7 +71,7 @@ pub fn run() {
         } else {
             vec![0; (count + 1) * 8 + 1]
         };
-        cold.record(legacy_key(&domain, start, &shape), &bytes);
+        cold.record(reference_key(&domain, start, &shape), &bytes);
         cold.save();
     }
     let warm = session(&path);
@@ -96,7 +96,7 @@ pub fn run() {
     if let Ok((end, addresses)) = result
         && let Some(reuse) = reuse
     {
-        let recorded = reuse.recorded(legacy_key(&domain, start, &shape)).unwrap();
+        let recorded = reuse.recorded(reference_key(&domain, start, &shape)).unwrap();
         let expected: Vec<_> = std::iter::once(end).chain(addresses).flat_map(u64::to_le_bytes).collect();
         assert_eq!(recorded.as_ref(), expected);
     }
