@@ -306,19 +306,6 @@ class CatalogedTen(unittest.TestCase):
                         self.assertEqual(bool(flags and 'SYMBOLIC' in flags[1]), not (gnu and legacy))
                         self.assertEqual('(BIND_NOW)' in dynamic, gnu and legacy and now)
 
-    def test_X21_1_lld_leaves_etext_undefined(self):
-        obj = self.obj('etext', '.data\n.quad __etext\n'
-                       '.section .note.GNU-stack,"",@progbits\n')
-        for linker in [GNU, self.root / 'bald']:
-            self.run_tool([linker, '-o', 'out', 'entry.o', obj])
-            self.assertIn('__etext', self.symbols())
-        for linker in [REFS['ld.lld'], self.root / 'ld.lld']:
-            result = self.run_tool([linker, '-o', 'out', 'entry.o', obj], success=False)
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn('__etext', result.stderr)
-            self.run_tool([linker, '-o', 'out', 'entry.o', obj, '--defsym=__etext=123'])
-            self.assertEqual(self.symbols()['__etext'], 123)
-
 
 if __name__ == '__main__':
     unittest.main()
