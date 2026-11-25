@@ -515,36 +515,43 @@ impl Shelf<'_, '_, '_> {
         let risked: Vec<_> = tables.tables.par_iter().map(risked).collect();
         let mut selected = None;
         // GNU ld takes a name from the first archive after what asks for it,
-        // not from the first there is. A member another archive has a copy
-        // of stays this archive's while an object ahead of the archive asks
-        // for a name of it and no copy's archive is ahead of this one:
-        // otherwise who asks first is a full link's to find out.
+        // not from the first there is. A member stays this archive's while
+        // an object ahead of the archive asks strongly for a name of it that
+        // no object ahead defines and no copy in this or an earlier archive
+        // has: GNU ld meets that name undefined here and takes this member.
+        // Otherwise who asks first is a full link's to find out.
         let disputed = |k: usize| {
             let (globals, at) = (&tables.lookup().globals, |key: &str| self.order.get(&stable(key)).copied());
+            let Some(place) = at(&tables.tables[k].member.path) else { return true };
+            let ahead = |key: &str| at(key).is_some_and(|key| key < place);
             let mine: FxHashSet<u64> =
                 globals[k].iter().filter(|global| global.defined).map(|global| global.hash).collect();
-            let place = at(&tables.tables[k].member.path);
-            let ahead = |key: &str| at(key).is_some_and(|key| place.is_some_and(|place| key < place));
-            let copy = |&(j, other): &(usize, bald_elf_replace_index::Global)| {
-                j != k && other.defined && tables.tables[j].member.name.is_some()
+            let changed_keys: FxHashSet<String> = changed.iter().map(|c| stable(&c.key)).collect();
+            let (mut asked, mut met) = (FxHashSet::default(), FxHashSet::default());
+            let loose = tables.tables.iter().zip(globals).filter(|(t, _)| {
+                t.member.name.is_none() && ahead(&t.member.path) && !changed_keys.contains(&stable(&t.member.path))
+            });
+            for global in loose.flat_map(|(_, globals)| globals).filter(|global| mine.contains(&global.hash)) {
+                let _ =
+                    if global.defined { met.insert(global.hash) } else { !global.weak && asked.insert(global.hash) };
+            }
+            for c in changed.iter().filter(|c| !c.key.ends_with(')') && ahead(&c.key)) {
+                let named = c.object.symbols.iter().enumerate().filter(|(_, symbol)| symbol.binding() != STB_LOCAL);
+                for (hash, symbol) in named.map(|(i, s)| (name_hash(c.object.symbol_name(i)), s)) {
+                    if mine.contains(&hash) && symbol.shndx != u32::from(SHN_UNDEF) {
+                        met.insert(hash);
+                    } else if mine.contains(&hash) && symbol.binding() == bald_elf_types::STB_GLOBAL {
+                        asked.insert(hash);
+                    }
+                }
+            }
+            let later = |&(j, other): &(usize, bald_elf_replace_index::Global)| {
+                j == k
+                    || !other.defined
+                    || tables.tables[j].member.name.is_none()
+                    || at(&tables.tables[j].member.path).is_some_and(|there| place < there)
             };
-            let copies: Vec<usize> =
-                mine.iter().flat_map(|&hash| tables.named(hash)).filter(copy).map(|(j, _)| j).collect();
-            let wants = |hash: u64, strong: bool| strong && mine.contains(&hash);
-            let loose =
-                tables.tables.iter().zip(globals).filter(|(t, _)| t.member.name.is_none() && ahead(&t.member.path));
-            let asked = || {
-                loose.flat_map(|(_, globals)| globals).any(|global| wants(global.hash, !global.defined && !global.weak))
-                    || changed.iter().filter(|c| !c.key.ends_with(')') && ahead(&c.key)).any(|c| {
-                        let strong = |symbol: &Symbol| {
-                            symbol.shndx == u32::from(SHN_UNDEF) && symbol.binding() == bald_elf_types::STB_GLOBAL
-                        };
-                        (c.object.symbols.iter().enumerate())
-                            .any(|(i, symbol)| wants(name_hash(c.object.symbol_name(i)), strong(symbol)))
-                    })
-            };
-            let first = copies.iter().all(|&j| place < at(&tables.tables[j].member.path));
-            !copies.is_empty() && !(first && asked())
+            !asked.iter().any(|&hash| !met.contains(&hash) && tables.named(hash).all(|copy| later(&copy)))
         };
         for (k, (table, risked)) in tables.tables.iter().zip(risked).enumerate() {
             let goes = table.member.recorded.as_deref().is_some_and(|key| defined.contains(&stable(key)));

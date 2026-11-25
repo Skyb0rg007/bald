@@ -1238,6 +1238,47 @@ fn a_member_still_demanded_stays_selected() {
     assert!(!log.contains("bald: replace-inputs:"), "{log}");
 }
 
+/// An earlier archive has a copy of one of a selected member's names, and
+/// an edit stops calling another: GNU ld still meets the member's unique
+/// name undefined at its archive and selects it, so the edit is re-placed.
+#[test]
+fn a_member_with_an_earlier_copy_of_another_name_stays_selected() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let early = t.obj("early.c", "__attribute__((weak)) int first(int x) { return x + 5; }\n", FLAGS);
+    let earlier = t.path("libe.a");
+    output_ok(Command::new("ar").arg("rcs").arg(&earlier).arg(early), "pack the earlier archive");
+    let member = t.obj(
+        "m.c",
+        "int first(int x) { return x + 11; }\nint second(int x) { return x * 13; }\nint third(int x) { return x - 3; }\n",
+        FLAGS,
+    );
+    let archive = t.path("libm.a");
+    output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack the archive");
+    let lib = |body: &str| {
+        format!(
+            "int first(int), second(int), third(int);\nint value(int x) {{ {body} }}\n\
+             const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("return first(x) + second(x) + third(x);"), FLAGS);
+    let inputs = [main, t.path("lib.o"), earlier, archive];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj(
+        "lib.c",
+        &lib("static int calls = 1; calls += x; return first(calls) + second(calls) + third(calls);"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    t.obj("lib.c", &lib("static int calls = 1; calls += x; return first(calls) + second(calls);"), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn refused_restored_output_is_written_over_and_rearms() {
