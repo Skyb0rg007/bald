@@ -138,6 +138,12 @@ impl<'link> Others<'_, '_, 'link> {
         let may = |path: &&String| defines_none(path, machine, defines) != Some(true);
         Ok(paths.par_iter().filter(may).map(|path| mapped(context, path)).collect())
     }
+    /// Where the input the cache records at `cached` is now: rustc names a
+    /// session's codegen units anew.
+    pub fn now<'a>(&'a self, cached: &'a str) -> &'a str {
+        let renamed = self.changes.cache.rename.iter().flat_map(|rename| &rename.renamed);
+        renamed.into_iter().find(|(from, _)| from == cached).map_or(cached, |(_, now)| now.as_str())
+    }
     /// The input at `path`, mapped.
     pub fn mapped(&self, path: &str) -> Mapped<'link> {
         mapped(self.context, path)

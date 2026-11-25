@@ -26,7 +26,8 @@ fn lossy(name: &[u8]) -> String {
 /// The bytes of the object the cache records as `key`.
 pub fn object<'link>(shelf: &Shelf<'_, '_, 'link>, key: &str) -> Option<&'link [u8]> {
     let member = key.strip_suffix(')').and_then(|key| key.rsplit_once('('));
-    let (_, file) = bald_elf_replace_others::mapped(shelf.others.context, member.map_or(key, |(archive, _)| archive));
+    let path = shelf.others.now(member.map_or(key, |(archive, _)| archive));
+    let (_, file) = bald_elf_replace_others::mapped(shelf.others.context, path);
     match member {
         Some((_, name)) => {
             let members = bald_elf_archive_patch::regular_members(file?)?;

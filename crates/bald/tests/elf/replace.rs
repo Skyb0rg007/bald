@@ -1002,6 +1002,46 @@ fn a_binary_crates_codegen_units_come_and_go() {
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
 
+/// An edit drops the last call to a function of a codegen unit rustc
+/// renamed with the rest of the session's: what a full link drops with it
+/// is read from the unit where it is now.
+#[test]
+fn a_renamed_units_function_loses_its_last_use() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let build = |t: &mut TestDir, session: &str, units: &[(&str, &str)]| {
+        let mut inputs = Vec::new();
+        for (unit, source) in units {
+            let object = t.obj(&format!("{unit}.c"), source, FLAGS);
+            let named = t.path(&format!("prog-0123456789abcdef.{unit}.{session}.rcgu.o"));
+            std::fs::rename(object, &named).unwrap();
+            inputs.push(named);
+        }
+        for stale in std::fs::read_dir(t.path("")).unwrap() {
+            let stale = stale.unwrap().path();
+            if stale.to_string_lossy().ends_with(".rcgu.o") && !inputs.contains(&stale) {
+                std::fs::remove_file(stale).unwrap();
+            }
+        }
+        inputs
+    };
+    let main = "#include <stdio.h>\nint f(int);\nint main(int c, char **v) { printf(\"%d\\n\", f(c)); return 0; }\n";
+    let helper = "int helper(int x) { return x * 3; }\nint other(int x) { return x - 1; }\n";
+    let inputs = build(
+        &mut t,
+        "aaaaaaa",
+        &[("main", main), ("unita", helper), ("unitb", "int helper(int);\nint f(int x) { return helper(x) + 1; }\n")],
+    );
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    let inputs =
+        build(&mut t, "bbbbbbb", &[("main", main), ("unita", helper), ("unitb", "int f(int x) { return x + 2; }\n")]);
+    let (_, log) = link(&t, &inputs, false);
+    assert!(!log.contains("is not told"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
 /// One newly reached unchanged provider calls another; closure must grow
 /// through both before the changed code can be placed.
 #[test]
