@@ -95,6 +95,14 @@ uv run --managed-python --script scripts/test-bench-cross-elf.py || exit 1
 uv run --managed-python --script scripts/test-bench-many-core.py || exit 1
 uv run --managed-python --script scripts/test-bench-mold-readme.py || exit 1
 uv run --managed-python --script scripts/test-bench-cold-inputs.py || exit 1
+uv run --managed-python --script scripts/test-bench-article.py || exit 1
+uv run --managed-python --script scripts/test-bench-host.py || exit 1
+uv run --managed-python --script scripts/test-bench-relink-payback.py || exit 1
+uv run --managed-python --script scripts/test-bench-scorecard-family.py || exit 1
+uv run --managed-python --script scripts/test-incremental-perf-policy.py || exit 1
+uv run --managed-python --script scripts/test-relink-vs-cold.py || exit 1
+uv run --managed-python --script scripts/test-replace-sessions.py || exit 1
+uv run --managed-python --script scripts/test-wasm-size-report.py || exit 1
 uv run --managed-python --script scripts/test-bench-iterate-windows-apps.py || exit 1
 uv run --managed-python --script scripts/test-bench-iterate-chromium-windows.py || exit 1
 uv run --managed-python --script scripts/test-bench-windows-apps.py || exit 1
@@ -196,6 +204,7 @@ for binary in target/release/bald target/release/bald-elf; do
 done
 for binary in target/release/bald target/release/bald-macho; do
     python3 scripts/test-correctness-macho-siblings.py "$binary" || exit 1
+    uv run --managed-python --script scripts/test-correctness-f578-macho.py "$binary" || exit 1
 done
 for binary in target/release/bald target/release/bald-pe; do
     python3 scripts/test-correctness-pe-numeric-policies.py "$binary" || exit 1
