@@ -115,23 +115,29 @@ fn attempt(
         }
         return None;
     }
-    if matches!(&verdict, FastVerdict::Full(miss) if miss.kind() == bald_relink_reason::Kind::Performance) {
-        bald_input_cache_state::veto_replan(context.cache_read());
-    }
+    // A performance decline keeps the full link from replanning. A patch
+    // still reads the derived facts it needs, so veto only on falling back.
+    let performance =
+        matches!(&verdict, FastVerdict::Full(miss) if miss.kind() == bald_relink_reason::Kind::Performance);
     if patchable {
         if !request.section_starts.is_empty() {
+            if performance {
+                bald_input_cache_state::veto_replan(context.cache_read());
+            }
             return None;
         }
+        let first = selected.is_none();
         match patch(context, cache, request, timer, stats, &warned, selected) {
             Ok(result) => return Some(result),
             Err(miss) => {
-                if miss.kind == bald_relink_reason::Kind::Performance {
-                    bald_input_cache_state::veto_replan(context.cache_read());
-                }
                 *retry_selection = miss.kind == bald_relink_reason::Kind::Proof
                     && (miss.reason.contains("may now select different members")
                         || miss.reason.contains("a new import changes the build ID")
                         || miss.reason.contains("archive selection dependencies changed"));
+                // A retry with the archives' selection patches again.
+                if (performance || miss.kind == bald_relink_reason::Kind::Performance) && !(first && *retry_selection) {
+                    bald_input_cache_state::veto_replan(context.cache_read());
+                }
                 mark_hot(context, &miss.changed);
                 grow_reserve(context, &miss.reason);
                 if stats {
@@ -143,6 +149,8 @@ fn attempt(
                 return None;
             }
         }
+    } else if performance {
+        bald_input_cache_state::veto_replan(context.cache_read());
     }
     if !matches!(verdict, FastVerdict::Full(_)) {
         context.record_cached_dependencies();
