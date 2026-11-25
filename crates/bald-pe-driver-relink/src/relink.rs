@@ -171,8 +171,14 @@ fn attempt(
         let replay = proof.stage(request).and_then(|()| request.output_transaction.publish());
         if let Err(error) = replay {
             result = Some(Err(error));
-        } else if !proof.finish(cache.read(), request, update) {
-            veto_null(context.cache_recorder());
+        } else {
+            let (finished, payload) = proof.finish(cache.read(), request, update);
+            if !finished {
+                veto_null(context.cache_recorder());
+            }
+            if let Some(payload) = payload {
+                context.defer_before_cache(move |context| payload.save(context.cache_read()));
+            }
         }
     }
     if relinked && matches!(result, Some(Ok(()))) {

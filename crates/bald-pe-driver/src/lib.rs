@@ -43,8 +43,25 @@ fn link_inner<'link>(
         return Ok(false);
     }
     if request.retry_archive_selection {
-        let selected =
-            bald_pe_incr_selection::Selected::capture(&loaded.objects, &loaded.paths, &loaded.datas, &loaded.imports);
+        // The inputs this load read with the identity the cache recorded:
+        // their objects are the ones the state describes.
+        let cache = input_context.cache_read();
+        let known = (cache.loaded())
+            .and_then(|loaded| bald_input_cache_notes::retained::RetainedNotes::decode(loaded.notes, loaded.notes_off));
+        let unchanged: std::collections::HashSet<String> = known.map_or_else(Default::default, |known| {
+            (cache.recorded_inputs().into_iter())
+                .filter(|note| !note.racy && known.content_hash(&note.path, note.size, note.time).is_some())
+                .map(|note| note.path)
+                .collect()
+        });
+        let unchanged = |path: &std::path::Path| path.to_str().is_some_and(|path| unchanged.contains(path));
+        let selected = bald_pe_incr_selection::Selected::capture(
+            &loaded.objects,
+            &loaded.paths,
+            &loaded.datas,
+            &loaded.imports,
+            &unchanged,
+        );
         if let Some(result) =
             bald_pe_driver_relink::relink::try_selected(input_context, cache_commit, &request, timer, selected)
         {

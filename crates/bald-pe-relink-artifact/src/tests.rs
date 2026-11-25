@@ -156,14 +156,18 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         if tamper {
             std::fs::write(&pdb, b"edited pdb generation").unwrap();
         }
-        assert_eq!(proof.finish(cache, &request, Update::Null), !tamper);
+        let (finished, payload) = proof.finish(cache, &request, Update::Null);
+        payload.into_iter().for_each(|payload| payload.save(cache));
+        assert_eq!(finished, !tamper);
         if tamper {
             assert_eq!(std::fs::read(&proof_file).unwrap(), old_proof);
             assert!(Proof::read(cache, &request).is_none());
         } else {
             assert_eq!(std::fs::read(&proof_file).unwrap(), output_proof(&paths).unwrap());
             let next = Proof::read(cache, &request).expect("refreshed identity must support the next null link");
-            assert!(next.finish(cache, &request, Update::Null));
+            let (finished, payload) = next.finish(cache, &request, Update::Null);
+            payload.into_iter().for_each(|payload| payload.save(cache));
+            assert!(finished);
         }
     }
 }
@@ -237,7 +241,9 @@ fn a_deleted_implicit_manifest_requires_its_sealed_generation() {
             proof.stage(&request).unwrap();
             transaction.publish().unwrap();
             assert_eq!(std::fs::read(&manifest).unwrap(), b"dependency generation");
-            assert!(proof.finish(cache, &request, Update::Null));
+            let (finished, payload) = proof.finish(cache, &request, Update::Null);
+            payload.into_iter().for_each(|payload| payload.save(cache));
+            assert!(finished);
         }
     }
 }

@@ -168,6 +168,10 @@ fn once<D: AsRef<[u8]>>(
         state.objects[index].remove();
     }
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
+    // Say so before pulling members for a selection the patch must work out again.
+    if bald_pe_incr_selection_order::stale(&state, &objects, source.cache, selection_proven) {
+        return Err("archive selection dependencies changed".into());
+    }
     let ordered_users = bald_pe_incr_ordered::affected(&mut state, &objects)?;
     if !ordered_users.is_empty() {
         let mut miss = Miss::from("ordered contributors need their current sources");

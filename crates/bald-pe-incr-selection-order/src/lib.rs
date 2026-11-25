@@ -321,6 +321,34 @@ fn begin_present(
     state.roots.as_mut().unwrap().selection_order.as_mut().unwrap().owners = Some(owners.into_boxed_slice());
     Ok(())
 }
+/// Whether the changed objects alone show that [`prepare`] will ask for a
+/// current selection, before the patch pulls members it would not use: a
+/// changed owner's declarations differ from its recorded ones, and a changed
+/// owner's selection is not native-order-independent. The members a patch
+/// pulls are dirty owners too, which can make independence no likelier.
+pub fn stale(state: &State<'_>, objects: &[(usize, CoffObject<'_>)], cache: CacheRead<'_>, proven: bool) -> bool {
+    let Some(active) = active(state).filter(|_| !proven) else {
+        return false;
+    };
+    let owners: Vec<_> = objects.iter().filter(|(oi, _)| semantic(&state.objects[*oi].name)).collect();
+    if owners.iter().all(|(_, object)| namespace::native_order_independent(object)) {
+        return false;
+    }
+    let session = matches!(active, Active::Tree(_)).then(|| Session::open_proven(cache, "pe")).flatten();
+    let rows = session.as_deref().and_then(|session| match active {
+        Active::Tree(root) => Tree::new(session, id(&directory(session, root, state.generation)?, 2)?),
+        Active::Inline => None,
+    });
+    owners.into_iter().any(|(oi, object)| {
+        let recorded: Option<Vec<u8>> = match active {
+            Active::Inline => small::row(state, *oi as u32).map(|row| row.to_vec()),
+            Active::Tree(_) => rows.as_ref().and_then(|rows| rows.get(*oi as u128)).flatten().map(|r| r.to_vec()),
+        };
+        recorded.is_some_and(|row| {
+            row.len() == 48 && row[..16] == state.objects[*oi].digest && row[32..] != namespace::dependencies(object)
+        })
+    })
+}
 /// Validate only dirty namespaces. Shared Pending preserves COMMON source facts.
 #[inline(always)]
 pub fn prepare(

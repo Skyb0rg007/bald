@@ -125,6 +125,11 @@ pub(super) fn record(
     }
     .encode(generation)
 }
+/// The owner's recorded row: its digest, namespace guard and dependencies.
+pub(super) fn row(state: &State<'_>, owner: u32) -> Option<[u8; 48]> {
+    let small = Small::read(state.roots.as_ref()?.selection_order.as_ref()?.inline()?, state.generation)?;
+    small.rows.binary_search_by_key(&owner, |r| r.0).ok().map(|at| small.rows[at].1)
+}
 pub(super) fn prior(state: &State<'_>) -> Option<(Vec<u32>, bool)> {
     let order = state.roots.as_ref()?.selection_order.as_ref()?;
     let small = Small::read(order.inline()?, state.generation)?;

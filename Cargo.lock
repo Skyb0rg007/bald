@@ -12715,6 +12715,7 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-execution",
+ "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-output-io",
@@ -14046,10 +14047,11 @@ version = "1.0.0"
 dependencies = [
  "bald-coff",
  "bald-coff-archive",
+ "bald-input-file-name",
  "bald-pe-guid",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
- "twox-hash",
+ "bald-rayon",
 ]
 
 [[package]]
