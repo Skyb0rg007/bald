@@ -1,9 +1,0 @@
-{
-  "source_commit": "9c296c35757d070f31da7a16b431a70ff3cd8f6a",
-  "binary": "/workspace/newest20-artifacts/candidate-9c296-opt",
-  "sha256": "75d208611b59907aff8d5be3b823b27ae9e5f2bc905665949e5404b08e95e9df",
-  "profile": "ci-test",
-  "CARGO_PROFILE_CI_TEST_DEBUG": "0",
-  "CARGO_INCREMENTAL": "0",
-  "git_clean": true
-}

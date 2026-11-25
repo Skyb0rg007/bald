@@ -1,9 +1,0 @@
-{
-  "source": "b5ea201e87f392c22bef55756c0f0655b346f566",
-  "binary_sha256": "7fe6d7fccfcc9954c4f7e36cb40336b2847bc5e2edf9c7350fc3557bcfab7a44",
-  "test_executable_sha256": "c5e5eaae8959192ed100b4e797babb5cd0cedfc78c10fee08485c6503a2f6280",
-  "runtime_override": "/workspace/newest20-artifacts/candidate-b5ea-opt",
-  "test": "small_pic_ifunc_slots_remain_unsigned_reachable_across_multiple_pages",
-  "result": "1 passed; four ordinary/incremental lazy/now links",
-  "log": "aarch64-multipage-final.log"
-}

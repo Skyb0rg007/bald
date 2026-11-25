@@ -1,5 +1,0 @@
-elf-common64 +0.497722% equal
-elf-common32 +0.723347% equal
-elf-native-archive4096 -3.805294% equal
-elf-dso512-library-first +0.933097% equal
-elf-i386-shared-ie1024 +0.984432% equal

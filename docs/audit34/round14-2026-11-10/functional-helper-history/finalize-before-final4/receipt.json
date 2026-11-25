@@ -1,7 +1,0 @@
-{
-  "status": "prepared-history",
-  "helper_sha256": "60378338971f230740a0ebb8cbdda4ffda28867c9abce831451b8626278bef86",
-  "previous_default_tag": "final3",
-  "previous_finalizer_executed": false,
-  "purpose": "Preserve final3 draft before fixed-baseline final4 publication update."
-}

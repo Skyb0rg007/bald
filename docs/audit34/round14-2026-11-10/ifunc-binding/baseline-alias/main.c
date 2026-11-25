@@ -1,1 +1,0 @@
-extern void*lib_word,*alias_word;extern void*lib_addr(void),*alias_addr(void);int run(void){return(lib_word!=alias_word)|((lib_addr()!=alias_addr())<<1)|((((int(*)(void))lib_word)()!=7)<<2)|((((int(*)(void))alias_word)()!=7)<<3);}

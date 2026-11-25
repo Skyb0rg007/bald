@@ -1,8 +1,0 @@
-{
-  "source": "5a14812f26e2a4d3d88320c5a63d2d3efbda37a4",
-  "binary": "/tmp/open53-baseline-debug-bald",
-  "binary_sha256": "216de8ba1760096528585f851d8f9bc496aaa04a7940eb661c80ca463445b841",
-  "build_log": "/tmp/open53-baseline-debug-build.log",
-  "build_log_sha256": "8a53e17aa19f6081a27932d594994367d2ab63ebcf03232a12080e0489dfb593",
-  "profile": "dev debug0 assertions enabled, incremental off"
-}

@@ -1,7 +1,0 @@
-The final source guard now covers native adapter files, included runtime data, the standalone Rust shim, and root `.cargo` configuration. It classifies the whole repository and retains every previously covered path, while conservatively adding crate package resources outside standard test, benchmark, and example directories.
-
-The baseline explicit manifest expands from 3,813 to 3,843 files. The extra 30 Git blob hashes are bound to the original exact-main commit and its recorded clean whole-tree build-end witness. Historical rejected measurement guards did not individually hash these extra files; their original reports and helper versions are preserved. The unchanged baseline executable remains SHA256 `0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343`.
-
-The measurement program is AST-identical outside its three source-guard functions. Workloads, inputs, executable arguments, pair order, correctness oracles, and the strict 1% instruction budget are unchanged. Read-only preflight exercises ten rejection cases, including adapter bytes, newly added headers, runtime data, the shim, and `.cargo` configuration. It uses a synthetic receipt against the clean isolated checkout and is explicitly not binary qualification; the final prepared candidate will run the same checks against its actual receipt.
-
-See [the extension receipt](build-input-guard-extension.json), [expanded baseline manifest](baseline-build-inputs-extension.json), and [negative preflight](source-guard-extension-preflight.json).

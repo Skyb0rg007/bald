@@ -1,7 +1,0 @@
-{
-  "status": "prepared-history",
-  "previous_helper_sha256": "2a4921517400e5d133a5a383da612d29a265992919bda6eff2453ac97da210ce",
-  "previous_default_tag": "final4",
-  "finalizer_executed": false,
-  "purpose": "Preserve final4 draft before frozen published checkpoint final5 update."
-}

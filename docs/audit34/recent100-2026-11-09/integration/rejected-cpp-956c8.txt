@@ -1,7 +1,0 @@
-0 baseline 25412895
-0 candidate 25977544
-1 candidate 25976029
-1 baseline 25416413
-2 baseline 25416584
-2 candidate 25979611
-recent100-cpp-archive-diagnostic diagnostic-rejected +2.215195% byteequal True

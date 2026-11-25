@@ -1,7 +1,0 @@
-{
-  "reason": "Resource bound only: RAYON_NUM_THREADS=1 and candidate --no-fork --threads=1; same24fixtures/oracles/relative-coordinatecomparisons. No production or performance helper edits.",
-  "original_helper": "verify-before-bounded.py",
-  "original_sha256": "d6fbdb05679d5283d67157c6db0ae3d9a00e545adbfcb01911d7b3dc4ed86066",
-  "active_helper": "verify.py",
-  "active_sha256": "8b9cc653188dc57c4adafc985508e209d590481d04237c36bd0ab59bc91342ef"
-}

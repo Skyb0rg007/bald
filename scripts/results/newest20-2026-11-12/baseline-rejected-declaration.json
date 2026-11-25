@@ -1,5 +1,0 @@
-{
-  "accepted": false,
-  "reason": "The first run missed a silent early return in audit34_pegnu::mingw(): i686 assembler/dlltool were absent. Actual i686 binutils2.44 were installed; the strict preflight and full rerun in baseline supersede this attempt.",
-  "superseded_by": "baseline/summary.json"
-}

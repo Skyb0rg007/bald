@@ -1,7 +1,0 @@
-0 baseline 10518135
-0 candidate 11237077
-1 candidate 11230865
-1 baseline 10539402
-2 baseline 10598266
-2 candidate 11231401
-LONGNAME diagnostic-rejected +6.560742% byteequal True

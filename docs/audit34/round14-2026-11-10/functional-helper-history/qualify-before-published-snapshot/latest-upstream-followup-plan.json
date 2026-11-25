@@ -1,9 +1,0 @@
-{
-  "purpose": "Positive regression fixed by concurrent upstream032f1bae; retain in merged snapshot.",
-  "methods": [
-    {
-      "suite": "audit34_relroall",
-      "method": "a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links"
-    }
-  ]
-}

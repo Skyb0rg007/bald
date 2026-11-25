@@ -1,8 +1,0 @@
-{
-  "build": "cargo build --locked -p bald-elf --no-default-features --profile ci-test",
-  "rust": "1.99.0",
-  "sha256": {
-    "baseline": "b3202258f20e57d90153d2ea1301ee6300f431158299f8d9f44adc5d24b447d7",
-    "patched": "ff4a20d16e9812269012844c90c780f1474cf4654fb57a353828b26d134695e8"
-  }
-}

@@ -1,9 +1,0 @@
-{
-  "binary": "/dev/shm/round17-checkpoint-2026b",
-  "sha256": "580acf29ef0cba0e94f745bf5451ef934c3feb2b993596d10ef452a3483fadb7",
-  "bytes": 389308400,
-  "scope": "All-cohort chronology checkpoint, before final pending-only performance gate and root GNURES05 correction",
-  "gnures_tests_passed": 7,
-  "gnures_tests_failed": 1,
-  "owned_gnures03_and06": "passed"
-}

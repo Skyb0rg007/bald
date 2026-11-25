@@ -1,1 +1,0 @@
-static int impl(void){return 7;} static void *res(void){return (void*)impl;}  int g(void)__attribute__((ifunc("res"))); void *lib_word=(void*)g; void *lib_addr(void){void *x=(void*)g; __asm__ volatile(""::"r"(x));return x;}

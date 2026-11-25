@@ -1,7 +1,0 @@
-{
-  "binary": "/tmp/bald-remaining-latest",
-  "binary_sha256": "698bf2d961c5844dfd5b90f71778d2d552738b4067402aeb7637f6c7fb468189",
-  "returncode": 101,
-  "status": "failed",
-  "output": "\nrunning 1 test\ntest gnu_discard_statement_phdrs_are_inherited ... FAILED\n\nfailures:\n\nfailures:\n    gnu_discard_statement_phdrs_are_inherited\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s\n\n\nthread 'gnu_discard_statement_phdrs_are_inherited' (888275) panicked at crates/bald/tests/audit34_fixregress4.rs:49:9:\nld [\"a.o\", \"-T\", \"p3.ld\", \"-o\", \"p3\"]: bald: error[malformed-input]: no sections assigned to phdrs\n\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"
-}

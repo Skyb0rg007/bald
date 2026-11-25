@@ -1,9 +1,0 @@
-{
-  "source": "80b81388053ac3400d449b1bb4c4852a826bd4fb",
-  "binary_sha256": "6e4e462fedbe818ffdc98f79c3eeb88b8648f7ecf54681852fafb8b843cc4331",
-  "candidate_execution": "pending root build",
-  "first_party_src_line_counts": {
-    "bald-layout-input-placement": 82,
-    "bald-layout-assign-relocs": 872
-  }
-}

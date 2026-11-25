@@ -1,8 +1,0 @@
-{
-  "candidate_commit": "24d4b4bc63a60dbad984e52cb3e8b086d12fc293",
-  "binary_sha256": "25e1852ff098225d0504f7e2e7114d6e7bc565a2d67d6cd5f6209e1cf35e2469",
-  "candidate_runs": 8,
-  "reference_runs": 8,
-  "returncode": 0,
-  "output": "reference-lld23 riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nbald-ld riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nbald-ld.lld riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nreference-gnu244 riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nreference-lld23 riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nbald-ld riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nbald-ld.lld riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nreference-gnu244 riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nreference-lld23 loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nbald-ld loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nbald-ld.lld loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nreference-gnu244 loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nreference-lld23 loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\nbald-ld loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\nbald-ld.lld loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\nreference-gnu244 loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\ncontrols passed: /tmp/bald-fix99-subalign-control-olxs293h\n"
-}

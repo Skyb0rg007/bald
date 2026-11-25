@@ -1,8 +1,0 @@
-{
-  "status": "notqualified",
-  "reason": "Two source files changed after candidate3 build start; sourceguard detected mismatch. No tests or counters accepted for this binary. Fresh frozen candidate4 rebuild follows.",
-  "changed_files": [
-    "crates/bald-layout-insert-contract/src/bounds.rs",
-    "crates/bald-layout-script-order/src/lib.rs"
-  ]
-}

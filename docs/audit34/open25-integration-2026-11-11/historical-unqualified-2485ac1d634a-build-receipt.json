@@ -1,8 +1,0 @@
-{
-  "candidate_build_status": "not-built",
-  "baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
-  "qualified_source_commit": null,
-  "report_directory": "/workspace/bald/docs/audit34/open25-integration-2026-11-11",
-  "status": "Previous a9 candidate and every pass/rejection receipt retained in history. Fresh candidate10 formal preparation/build/capture required; no new acceptance.",
-  "previous_frozen_attempt": "/workspace/bald/docs/audit34/open25-integration-2026-11-11/history-candidate9-finala9-before-common-fastpath"
-}

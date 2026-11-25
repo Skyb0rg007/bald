@@ -1,7 +1,0 @@
-{
-  "audit41_gnures::gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member": {
-    "path_prefix": [
-      "/dev/shm/open35-reference-sdk/bin-gcc13"
-    ]
-  }
-}

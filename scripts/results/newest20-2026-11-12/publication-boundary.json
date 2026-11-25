@@ -1,9 +1,0 @@
-{
-  "qualified_source": "b5ea201e87f392c22bef55756c0f0655b346f566",
-  "pushed_production_commit": "b5ea201e87f392c22bef55756c0f0655b346f566",
-  "remote_main_verified_at_publication": "b5ea201e87f392c22bef55756c0f0655b346f566",
-  "crates_tree": "5d2feb638f6ab9402e61bcafb25418bd21141d60",
-  "cargo_lock_blob": "123eef249459aa36aa5e1c4c4044f1a82e0371fa",
-  "evidence_commit_changes_confined_to": "scripts/results/newest20-2026-11-12/",
-  "production_source_unchanged": true
-}
