@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,10 +23,6 @@ const TARGETS: [Target; 3] = [
         runner: &["qemu-riscv64-static", "-L", "/usr/riscv64-linux-gnu"],
     },
 ];
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// A directory holding an `ld` symlink, for `gcc -B<dir>/`.
 fn linker_dir(root: &Path, name: &str, program: &Path) -> PathBuf {
@@ -70,7 +67,7 @@ fn each_target(
 ) {
     let mut ran = false;
     for target in &TARGETS {
-        if !have(target.cc) || target.runner.first().is_some_and(|runner| !have(runner)) {
+        if !available(target.cc) || target.runner.first().is_some_and(|runner| !available(runner)) {
             eprintln!("skipping {}: toolchain or qemu missing", target.cc);
             continue;
         }

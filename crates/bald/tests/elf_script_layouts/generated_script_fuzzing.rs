@@ -1,22 +1,14 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::run_ok;
+use crate::support::{run_ok, write};
 use bald_test_support_base::elf_core::TestDir;
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
-
 fn x86_64_tools() -> bool {
-    cfg!(target_arch = "x86_64") && have("gcc") && have("readelf") && have("nm")
-}
-
-fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, text).expect("write file");
-    path
+    cfg!(target_arch = "x86_64") && available("gcc") && available("readelf") && available("nm")
 }
 
 /// Compile `source` with gcc into `<name>.o`.
@@ -28,10 +20,7 @@ fn gcc_object(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf 
 }
 
 fn bald_gnu(t: &TestDir, args: &[&Path]) {
-    let ld = t.path("ld");
-    if !ld.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &ld).expect("symlink bald");
-    }
+    let ld = bald_as(t.dir.path(), "ld");
     run_ok(Command::new(&ld).env("BALD_CACHE", "0").args(args), "bald (GNU personality)");
 }
 

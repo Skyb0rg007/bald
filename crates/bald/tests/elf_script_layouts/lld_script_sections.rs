@@ -1,35 +1,10 @@
 #![cfg(target_os = "linux")]
+use crate::lld_script_relro::{link, link_both};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
-use bald_test_support_lld::{Flavor, reference_lld};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-/// Link with bald run as ld.lld (`lld == false`) or the reference LLD, in
-/// `t`'s directory.
-fn link(t: &TestDir, lld: bool, args: &[&str], out: &str) -> PathBuf {
-    let mut command = if lld {
-        reference_lld(Flavor::LdLld)
-    } else {
-        let ld_lld = t.path("ld.lld");
-        if !ld_lld.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
-        }
-        let mut command = Command::new(ld_lld);
-        command.env("BALD_CACHE", "0").arg("--no-fork");
-        command
-    };
-    let image = t.path(out);
-    let output = command.current_dir(t.path("")).args(args).arg("-o").arg(&image).output().unwrap();
-    let who = if lld { "ld.lld" } else { "bald" };
-    assert!(output.status.success(), "{who} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    image
-}
-
-fn link_both(t: &TestDir, args: &[&str], stem: &str) -> (PathBuf, PathBuf) {
-    (link(t, true, args, &format!("{stem}.lld")), link(t, false, args, &format!("{stem}.bald")))
-}
 
 /// The name of the section a `.symtab` symbol is defined in (its st_shndx).
 fn symbol_section(image: &Path, name: &str) -> String {

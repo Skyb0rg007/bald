@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald_as, have, link_ok, write};
+use crate::support::{bald_as, link_ok, write};
 use bald_test_support_base::elf_core::TestDir;
 
 /// Compile (or assemble) `source` with clang for `target`.
@@ -107,7 +108,7 @@ SECTIONS
 /// faults; LLD's image works.
 #[test]
 fn lld_heap_after_a_bss_holding_only_the_linker_bss_stays_writable() {
-    if !have("clang") || !have("readelf") {
+    if !available("clang") || !available("readelf") {
         eprintln!("skipping: clang or readelf is missing");
         return;
     }
@@ -140,7 +141,7 @@ fn lld_heap_after_a_bss_holding_only_the_linker_bss_stays_writable() {
 /// a non-empty one) bald matches LLD.
 #[test]
 fn lld_section_after_an_empty_bss_loads_at_its_vma_not_the_data_lma() {
-    if !have("clang") || !have("readelf") {
+    if !available("clang") || !available("readelf") {
         eprintln!("skipping: clang or readelf is missing");
         return;
     }
@@ -176,7 +177,7 @@ fn lld_section_after_an_empty_bss_loads_at_its_vma_not_the_data_lma() {
 /// `AT`. GNU mode links.
 #[test]
 fn lld_overlay_after_text_at_sizeof_headers_links() {
-    if !have("clang") {
+    if !available("clang") {
         eprintln!("skipping: clang is missing");
         return;
     }
@@ -212,7 +213,7 @@ fn lld_overlay_after_text_at_sizeof_headers_links() {
 /// mode).
 #[test]
 fn gnu_skipped_provide_does_not_need_its_provided_operand() {
-    if !have("as") || !have("nm") {
+    if !available("as") || !available("nm") {
         eprintln!("skipping: as or nm is missing");
         return;
     }

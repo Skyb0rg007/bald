@@ -1,18 +1,11 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::run_ok;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 /// The `(value, type, name)` of every `.symtab` entry of `file`.
 fn symbols(file: &Path) -> Vec<(u64, String, String)> {

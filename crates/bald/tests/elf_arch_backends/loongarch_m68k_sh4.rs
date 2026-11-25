@@ -1,14 +1,11 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn tools() -> bool {
-    have("llvm-mc") && have("llvm-readelf")
+    available("llvm-mc") && available("llvm-readelf")
 }
 
 struct Case {

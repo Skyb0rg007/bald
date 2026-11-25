@@ -1,24 +1,15 @@
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use crate::support::tools;
-use bald_test_support_base::bald_executable;
 
 fn run_ok(command: &mut Command, what: &str) -> Output {
     let out = command.output().expect("spawn tool");
     assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
     out
-}
-
-/// bald invoked through a symlink called `name`, which picks the personality.
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 fn reference_gnu_ld() -> Option<PathBuf> {

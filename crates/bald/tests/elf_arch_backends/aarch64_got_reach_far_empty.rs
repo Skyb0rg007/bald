@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
 use crate::support::{run, symbol};
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// GNU ld 2.44 (never relaxes) and LLD 23 (`tryRelaxAdrpLdr` checks the final
 /// distance) keep the `adrp`/`ldr` GOT load of a target more than ±4 GiB from
@@ -14,7 +11,7 @@ fn have(tool: &str) -> bool {
 #[test]
 fn aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot() {
     for tool in ["aarch64-linux-gnu-as", "nm"] {
-        if !have(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} is not available");
             return;
         }
@@ -48,7 +45,7 @@ fn aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot() {
             "assemble",
         );
     }
-    let qemu = ["qemu-aarch64", "qemu-aarch64-static"].into_iter().find(|tool| have(tool));
+    let qemu = ["qemu-aarch64", "qemu-aarch64-static"].into_iter().find(|tool| available(tool));
     for personality in ["ld", "ld.lld"] {
         std::os::unix::fs::symlink(bald_executable(), dir.join(personality)).unwrap();
         for (placement, arguments) in
@@ -81,7 +78,7 @@ fn aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot() {
 #[test]
 fn gnu_section_start_of_empty_orphan_keeps_its_symbol_address() {
     for tool in ["as", "nm", "objdump"] {
-        if !have(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} is not available");
             return;
         }

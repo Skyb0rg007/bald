@@ -1,16 +1,14 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::{TestDir, output_ok};
+use crate::support::clang;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// Run bald under `personality` (`ld` or `ld.lld`) with `args`.
 fn bald(t: &TestDir, personality: &str, args: &[&str]) -> Output {
-    let linker = t.path(personality);
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
+    let linker = bald_as(t.dir.path(), personality);
     Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().expect("run bald")
 }
 
@@ -23,18 +21,6 @@ fn link(t: &TestDir, personality: &str, script: &str, args: &[&str], out: &str) 
     let output = bald(t, personality, &all);
     assert!(output.status.success(), "{personality} failed:\n{}", String::from_utf8_lossy(&output.stderr));
     t.path(out)
-}
-
-/// Compile or assemble `source` (named `name`) with clang for `target`.
-fn clang(t: &TestDir, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let src = t.path(name);
-    std::fs::write(&src, source).unwrap();
-    let obj = src.with_extension("o");
-    output_ok(
-        Command::new("clang").arg(format!("--target={target}")).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj),
-        "clang",
-    );
-    obj
 }
 
 /// `(stdout, stderr)` of `llvm-readelf <args> <image>`.

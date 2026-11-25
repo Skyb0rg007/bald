@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_as, have, link, nm_values, write};
+use crate::support::{bald_as, link, nm_values, write};
 use bald_test_support_base::elf_core::TestDir;
 
 const OVERLAY_SCRIPT: &str = "MEMORY
@@ -31,7 +32,7 @@ SECTIONS
 /// with 2.42).
 #[test]
 fn orphan_between_overlay_members_does_not_corrupt_the_load_region() {
-    if !have("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc is missing");
         return;
     }
@@ -66,7 +67,7 @@ fn orphan_between_overlay_members_does_not_corrupt_the_load_region() {
 /// only one of the pair is such an alias.
 #[test]
 fn gnu_alias_in_an_empty_output_section_is_not_relocated_twice() {
-    if !have("gcc") || !have("nm") {
+    if !available("gcc") || !available("nm") {
         eprintln!("skipping: gcc or nm is missing");
         return;
     }
@@ -126,7 +127,7 @@ fn loads(image: &Path) -> Vec<(u64, u64, u64)> {
 /// GNU mode, is fine.
 #[test]
 fn lld_ram_section_after_an_overlay_loads_at_its_vma() {
-    if !have("clang") || !have("readelf") {
+    if !available("clang") || !available("readelf") {
         eprintln!("skipping: clang or readelf is missing");
         return;
     }

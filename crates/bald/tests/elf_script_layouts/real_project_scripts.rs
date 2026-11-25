@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use std::path::{Path, PathBuf};
@@ -7,10 +7,7 @@ use std::process::{Command, Output};
 
 /// Run bald under `personality` (`ld` or `ld.lld`) with `args`.
 fn bald(t: &TestDir, personality: &str, args: &[&str]) -> Output {
-    let linker = t.path(personality);
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
+    let linker = bald_as(t.dir.path(), personality);
     Command::new(&linker).env("BALD_CACHE", "0").args(args).output().expect("run bald")
 }
 

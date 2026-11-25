@@ -1,22 +1,12 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::{llc, run_la32};
 use bald_test_support_base::cross::{Cross, Ld};
 use bald_test_support_lld::{Flavor, reference_lld_dir, reference_lld_path};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 /// LA32 startup code reaching a thread-local through a TLS descriptor
 /// (`la.tls.desc`, the sequence LLVM 23 emits for every thread-local access
@@ -107,7 +97,7 @@ fn la32_tls_descriptor_pcadd_relocations_link() {
 /// `V`, unlike the ABS forms `__Thumbv7ABSLongThunk_`).
 #[test]
 fn lld_armv7_position_independent_thunks_are_named_like_lld() {
-    if !have("clang") || !have("readelf") {
+    if !available("clang") || !available("readelf") {
         eprintln!("skipping: needs clang and readelf");
         return;
     }

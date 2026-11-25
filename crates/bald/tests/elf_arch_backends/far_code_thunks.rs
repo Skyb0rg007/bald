@@ -1,20 +1,9 @@
 #![cfg(target_os = "linux")]
 use crate::support::assemble;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
+use std::path::PathBuf;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 const BTI_NOTE: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.word 4, 16, 5\n.asciz \"GNU\"\n\
                         .word 0xc0000000, 4, 1, 0\n";
@@ -25,7 +14,7 @@ const BTI_NOTE: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.word 4, 
 /// runs and exits 42 under `qemu-aarch64 -cpu max`.
 #[test]
 fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }
@@ -44,7 +33,7 @@ fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
     );
     for flavor in ["ld", "ld.lld"] {
         let so = d.join("libext.so");
-        let out = Command::new(driver(d, flavor))
+        let out = Command::new(bald_as(d, flavor))
             .env("BALD_CACHE", "0")
             .args(["-shared", "-soname", "libext.so"])
             .arg(&lib)
@@ -55,7 +44,7 @@ fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
             .unwrap();
         assert!(out.status.success(), "{flavor} -shared: {}", String::from_utf8_lossy(&out.stderr));
         let exe = d.join("a.out");
-        let out = Command::new(driver(d, flavor))
+        let out = Command::new(bald_as(d, flavor))
             .env("BALD_CACHE", "0")
             .args(["-z", "force-bti", "-dynamic-linker", "/lib/ld-linux-aarch64.so.1"])
             .arg(&main)
@@ -69,7 +58,7 @@ fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
         let sysroot = std::env::var_os("BALD_TEST_AARCH64_SYSROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|| bald_test_support_base::cross::sysroot_path("/usr/aarch64-linux-gnu"));
-        if have("qemu-aarch64-static") && sysroot.join("lib/ld-linux-aarch64.so.1").exists() {
+        if available("qemu-aarch64-static") && sysroot.join("lib/ld-linux-aarch64.so.1").exists() {
             let run = Command::new("qemu-aarch64-static")
                 .args(["-cpu", "max", "-L"])
                 .arg(&sysroot)
@@ -88,7 +77,7 @@ fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
 /// exiting 42 under qemu-aarch64.
 #[test]
 fn lld_static_far_call_with_init_array_end_links_and_runs() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }
@@ -107,7 +96,7 @@ fn lld_static_far_call_with_init_array_end_links_and_runs() {
          .section .text.far,\"ax\",@progbits\n.type farfn,%function\nfarfn:\n mov x0, #34\n ret\n",
     );
     let exe = d.join("a.out");
-    let out = Command::new(driver(d, "ld.lld"))
+    let out = Command::new(bald_as(d, "ld.lld"))
         .env("BALD_CACHE", "0")
         .args(["-static", "-e", "_start"])
         .arg(&obj)
@@ -116,7 +105,7 @@ fn lld_static_far_call_with_init_array_end_links_and_runs() {
         .output()
         .unwrap();
     assert!(out.status.success(), "link failed: {}", String::from_utf8_lossy(&out.stderr));
-    if have("qemu-aarch64-static") {
+    if available("qemu-aarch64-static") {
         let run = Command::new("qemu-aarch64-static").arg(&exe).output().unwrap();
         assert_eq!(run.status.code(), Some(42), "{}", String::from_utf8_lossy(&run.stderr));
     }

@@ -1,15 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{have, link, linked};
+use crate::support::{link, linked};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-versions-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -48,7 +43,7 @@ fn dynsym_names(image: &Path) -> Vec<String> {
 const TOOLS: [&str; 2] = ["llvm-mc", "llvm-readelf"];
 
 fn tools() -> bool {
-    TOOLS.iter().all(|tool| have(tool))
+    TOOLS.iter().all(|tool| available(tool))
 }
 
 /// GNU ld 2.42 does not fold a plain global `foo` into its own `.symver
@@ -63,14 +58,15 @@ fn gnu_plain_name_beside_its_own_default_version_alias_keeps_its_script_version(
     if !tools() {
         return;
     }
-    let dir = scratch("own-default");
-    assemble(&dir, "a", ".text\n.globl foo\n.type foo,@function\nfoo:\n ret\n.symver foo,foo@@V3\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "a", ".text\n.globl foo\n.type foo,@function\nfoo:\n ret\n.symver foo,foo@@V3\n");
     std::fs::write(dir.join("v1.map"), "V1 { global: foo; }; V3 {};\n").unwrap();
-    linked(&dir, "ld", &["-shared", "a.o", "--version-script=v1.map", "-o", "a.so"]);
+    linked(dir, "ld", &["-shared", "a.o", "--version-script=v1.map", "-o", "a.so"]);
     assert_eq!(dynsym_names(&dir.join("a.so")), ["foo@@V1", "foo@@V3"], "GNU ld 2.42 exports both spellings");
     // With plain foo in V3 itself, GNU ld 2.42 refuses the pair.
     std::fs::write(dir.join("v3.map"), "V3 { global: foo; };\n").unwrap();
-    let out = link(&dir, "ld", &["-shared", "a.o", "--version-script=v3.map", "-o", "b.so"]);
+    let out = link(dir, "ld", &["-shared", "a.o", "--version-script=v3.map", "-o", "b.so"]);
     assert!(!out.status.success(), "GNU ld 2.42: multiple definition of `foo'");
 }
 
@@ -83,13 +79,14 @@ fn gnu_non_pie_weak_versioned_reference_without_the_version_is_refused() {
     if !tools() {
         return;
     }
-    let dir = scratch("weak-versioned-ref");
-    assemble(&dir, "l", ".text\n.globl qux\n.type qux,@function\nqux:\n ret\n");
-    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
-    assemble(&dir, "m", ".text\n.globl _start\n_start:\n call q@PLT\n ret\n.weak q\n.symver q,qux@V3\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "l", ".text\n.globl qux\n.type qux,@function\nqux:\n ret\n");
+    linked(dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
+    assemble(dir, "m", ".text\n.globl _start\n_start:\n call q@PLT\n ret\n.weak q\n.symver q,qux@V3\n");
     // -pie is already refused, as GNU ld refuses it.
-    assert!(!link(&dir, "ld", &["-pie", "m.o", "l.so", "-o", "m.pie"]).status.success());
-    let out = link(&dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
+    assert!(!link(dir, "ld", &["-pie", "m.o", "l.so", "-o", "m.pie"]).status.success());
+    let out = link(dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
     if out.status.success() {
         let names = dynsym_names(&dir.join("m.exe"));
         panic!("GNU ld 2.42 refuses the unprovided qux@V3; bald linked it, importing {names:?}");
@@ -109,24 +106,25 @@ fn gnu_executable_version_overrides_match_library_versions_the_gnu_way() {
     if !tools() {
         return;
     }
-    let dir = scratch("exe-nondefault");
-    assemble(&dir, "l", ".text\n.globl b1,b2\nb1:\n ret\nb2:\n ret\n.symver b1,baz@V1\n.symver b2,baz@@V3\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "l", ".text\n.globl b1,b2\nb1:\n ret\nb2:\n ret\n.symver b1,baz@V1\n.symver b2,baz@@V3\n");
     std::fs::write(dir.join("l.map"), "V1 {}; V3 {};\n").unwrap();
-    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
-    assemble(&dir, "m", ".text\n.globl _start, d\n_start:\n ret\nd:\n ret\n.symver d,baz@V3\n");
-    linked(&dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
+    linked(dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    assemble(dir, "m", ".text\n.globl _start, d\n_start:\n ret\nd:\n ret\n.symver d,baz@V3\n");
+    linked(dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
     assert!(dynsym_names(&dir.join("m.exe")).is_empty(), "GNU ld 2.42 exports nothing");
     // An exact match of the library's non-default version is exported.
-    assemble(&dir, "m1", ".text\n.globl _start, d\n_start:\n ret\nd:\n ret\n.symver d,baz@V1\n");
-    linked(&dir, "ld", &["m1.o", "l.so", "-o", "m1.exe"]);
+    assemble(dir, "m1", ".text\n.globl _start, d\n_start:\n ret\nd:\n ret\n.symver d,baz@V1\n");
+    linked(dir, "ld", &["m1.o", "l.so", "-o", "m1.exe"]);
     assert_eq!(dynsym_names(&dir.join("m1.exe")), ["baz@V1"]);
     // The converse: an executable's default `qux@@V3` does override the
     // library's non-default `qux@V3` (GNU looks `qux@@V3` up as `qux@V3`
     // too), so GNU ld 2.42 exports it; bald exports nothing.
-    assemble(&dir, "l2", ".text\n.globl q1,q3\nq1:\n ret\nq3:\n ret\n.symver q1,qux@V1\n.symver q3,qux@V3\n");
-    linked(&dir, "ld", &["-shared", "l2.o", "-soname", "l2.so", "--version-script=l.map", "-o", "l2.so"]);
-    assemble(&dir, "m2", ".text\n.globl _start, d\n_start:\n ret\nd:\n ret\n.symver d,qux@@V3\n");
-    linked(&dir, "ld", &["m2.o", "l2.so", "-o", "m2.exe"]);
+    assemble(dir, "l2", ".text\n.globl q1,q3\nq1:\n ret\nq3:\n ret\n.symver q1,qux@V1\n.symver q3,qux@V3\n");
+    linked(dir, "ld", &["-shared", "l2.o", "-soname", "l2.so", "--version-script=l.map", "-o", "l2.so"]);
+    assemble(dir, "m2", ".text\n.globl _start, d\n_start:\n ret\nd:\n ret\n.symver d,qux@@V3\n");
+    linked(dir, "ld", &["m2.o", "l2.so", "-o", "m2.exe"]);
     assert_eq!(dynsym_names(&dir.join("m2.exe")), ["qux@@V3"], "GNU ld 2.42 exports the overriding default");
 }
 
@@ -142,16 +140,17 @@ fn lld_executable_default_version_absorbs_a_library_nondefault_spelling() {
     if !tools() {
         return;
     }
-    let dir = scratch("lld-redirect-shared");
-    assemble(&dir, "l", ".text\n.globl dat_v1, other\ndat_v1:\n ret\nother:\n ret\n.symver dat_v1,dat@V1\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "l", ".text\n.globl dat_v1, other\ndat_v1:\n ret\nother:\n ret\n.symver dat_v1,dat@V1\n");
     std::fs::write(dir.join("l.map"), "V1 {}; V3 { global: other; };\n").unwrap();
-    linked(&dir, "ld.lld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
-    assemble(&dir, "m", ".text\n.globl _start, dat_d\n_start:\n ret\ndat_d:\n ret\n.symver dat_d,dat@@V1\n");
+    linked(dir, "ld.lld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    assemble(dir, "m", ".text\n.globl _start, dat_d\n_start:\n ret\ndat_d:\n ret\n.symver dat_d,dat@@V1\n");
     // Without a version script there is no V1 node to redirect through.
-    linked(&dir, "ld.lld", &["m.o", "l.so", "-o", "plain.exe"]);
+    linked(dir, "ld.lld", &["m.o", "l.so", "-o", "plain.exe"]);
     assert!(dynsym_names(&dir.join("plain.exe")).is_empty());
     std::fs::write(dir.join("m.map"), "V1 { global: _start; };\n").unwrap();
-    linked(&dir, "ld.lld", &["m.o", "l.so", "--version-script=m.map", "-o", "m.exe"]);
+    linked(dir, "ld.lld", &["m.o", "l.so", "--version-script=m.map", "-o", "m.exe"]);
     assert_eq!(dynsym_names(&dir.join("m.exe")), ["dat@@V1"], "LLD 23 exports the redirected definition");
 }
 
@@ -166,16 +165,17 @@ fn gnu_export_dynamic_keeps_a_versioned_override_matched_by_its_node_locals() {
     if !tools() {
         return;
     }
-    let dir = scratch("gnu-e-local");
-    assemble(&dir, "l", ".text\n.globl dat_v1, other\ndat_v1:\n ret\nother:\n ret\n.symver dat_v1,dat@V1\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "l", ".text\n.globl dat_v1, other\ndat_v1:\n ret\nother:\n ret\n.symver dat_v1,dat@V1\n");
     std::fs::write(dir.join("l.map"), "V1 {}; V3 { global: other; };\n").unwrap();
-    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
-    assemble(&dir, "m", ".text\n.globl _start, dat_d\n_start:\n ret\ndat_d:\n ret\n.symver dat_d,dat@V1\n");
+    linked(dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    assemble(dir, "m", ".text\n.globl _start, dat_d\n_start:\n ret\ndat_d:\n ret\n.symver dat_d,dat@V1\n");
     std::fs::write(dir.join("m.map"), "V1 { global: _start; local: *; };\n").unwrap();
     // -shared -E already keeps it, as GNU ld does.
-    linked(&dir, "ld", &["-shared", "-E", "m.o", "l.so", "--version-script=m.map", "-o", "m.so"]);
+    linked(dir, "ld", &["-shared", "-E", "m.o", "l.so", "--version-script=m.map", "-o", "m.so"]);
     assert_eq!(dynsym_names(&dir.join("m.so")), ["_start@@V1", "dat@V1"]);
-    linked(&dir, "ld", &["-E", "m.o", "l.so", "--version-script=m.map", "-o", "m.exe"]);
+    linked(dir, "ld", &["-E", "m.o", "l.so", "--version-script=m.map", "-o", "m.exe"]);
     assert_eq!(dynsym_names(&dir.join("m.exe")), ["_start@@V1", "dat@V1"], "GNU ld 2.42 keeps dat@V1 under -E");
 }
 
@@ -203,13 +203,14 @@ fn gnu_executable_unexported_versioned_definition_adds_no_verdef() {
     if !tools() {
         return;
     }
-    let dir = scratch("unexported-verdef");
-    assemble(&dir, "l", ".text\n.globl ext\next:\n ret\n");
-    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "l", ".text\n.globl ext\next:\n ret\n");
+    linked(dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
     let source =
         ".text\n.globl _start, q, other\n.hidden q\n_start:\n call ext@PLT\nq:\n ret\nother:\n ret\n.symver q,qux@V2\n";
-    assemble(&dir, "m", source);
-    linked(&dir, "ld", &["-E", "m.o", "l.so", "-o", "m.exe"]);
+    assemble(dir, "m", source);
+    linked(dir, "ld", &["-E", "m.o", "l.so", "-o", "m.exe"]);
     assert!(!dynsym_names(&dir.join("m.exe")).iter().any(|name| name.starts_with("qux")));
     assert_eq!(verdef_names(&dir.join("m.exe")), Vec::<String>::new(), "GNU ld 2.42 writes no version definitions");
 }
@@ -223,14 +224,15 @@ fn gnu_defsym_plain_name_beside_a_nondefault_twin_is_hidden() {
     if !tools() {
         return;
     }
-    let dir = scratch("gnu-defsym-twin");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "b",
         ".text\n.globl bar, foo_v1\nbar:\n nop\n ret\nfoo_v1:\n nop\n nop\n ret\n.symver foo_v1,foo@V1\n",
     );
     std::fs::write(dir.join("v.map"), "V1 { global: foo; bar; local: *; };\n").unwrap();
-    linked(&dir, "ld", &["-shared", "b.o", "--version-script=v.map", "--defsym=foo=bar", "-o", "b.so"]);
+    linked(dir, "ld", &["-shared", "b.o", "--version-script=v.map", "--defsym=foo=bar", "-o", "b.so"]);
     assert_eq!(dynsym_names(&dir.join("b.so")), ["bar@@V1", "foo@V1"], "GNU ld 2.42 hides the defsym foo");
 }
 
@@ -243,11 +245,12 @@ fn lld_defsym_plain_name_beside_a_nondefault_twin_is_exported() {
     if !tools() {
         return;
     }
-    let dir = scratch("lld-defsym-twin");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let source = ".text\n.globl foo, bar, foo_v1\nfoo:\n ret\nbar:\n nop\n ret\nfoo_v1:\n nop\n nop\n ret\n.symver foo_v1,foo@V1\n";
-    assemble(&dir, "a", source);
+    assemble(dir, "a", source);
     std::fs::write(dir.join("v.map"), "V1 { global: foo; bar; local: *; };\n").unwrap();
-    linked(&dir, "ld.lld", &["-shared", "a.o", "--version-script=v.map", "--defsym=foo=bar", "-o", "a.so"]);
+    linked(dir, "ld.lld", &["-shared", "a.o", "--version-script=v.map", "--defsym=foo=bar", "-o", "a.so"]);
     assert_eq!(dynsym_names(&dir.join("a.so")), ["bar@@V1", "foo@@V1", "foo@V1"], "LLD 23 exports the defsym");
 }
 
@@ -264,13 +267,14 @@ fn gnu_versioned_reference_follows_a_plain_override_of_the_library_default() {
     if !tools() {
         return;
     }
-    let dir = scratch("override-default-ref");
-    assemble(&dir, "l", ".text\n.globl foo\nfoo:\n ret\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "l", ".text\n.globl foo\nfoo:\n ret\n");
     std::fs::write(dir.join("l.map"), "V1 { global: foo; }; V2 {};\n").unwrap();
-    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
+    linked(dir, "ld", &["-shared", "l.o", "-soname", "l.so", "--version-script=l.map", "-o", "l.so"]);
     let source = ".text\n.globl _start\n_start:\n call foo@PLT\n.globl foo\nfoo:\n ret\n.globl q\n.symver q,foo@V1\n call q@PLT\n";
-    assemble(&dir, "m", source);
-    linked(&dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
+    assemble(dir, "m", source);
+    linked(dir, "ld", &["m.o", "l.so", "-o", "m.exe"]);
     assert_eq!(dynsym_names(&dir.join("m.exe")), ["foo"], "GNU ld 2.42 binds foo@V1 to the executable's foo");
 }
 
@@ -288,13 +292,14 @@ fn gnu_shared_defsym_to_a_library_symbol_is_refused_even_with_a_plt_slot() {
     if !tools() {
         return;
     }
-    let dir = scratch("defsym-dso-plt");
-    assemble(&dir, "l", ".data\n.globl baz\n.type baz,@object\n.size baz,8\nbaz:\n .quad 7\n");
-    linked(&dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
-    assemble(&dir, "b", ".text\n.globl f\nf:\n movq baz@GOTPCREL(%rip), %rax\n ret\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "l", ".data\n.globl baz\n.type baz,@object\n.size baz,8\nbaz:\n .quad 7\n");
+    linked(dir, "ld", &["-shared", "l.o", "-soname", "l.so", "-o", "l.so"]);
+    assemble(dir, "b", ".text\n.globl f\nf:\n movq baz@GOTPCREL(%rip), %rax\n ret\n");
     // Without a PLT slot bald already refuses, as GNU ld does.
-    assert!(!link(&dir, "ld", &["-shared", "b.o", "l.so", "--defsym=bar=baz", "-o", "b.so"]).status.success());
-    assemble(&dir, "c", ".text\n.globl f\nf:\n call baz@PLT\n ret\n");
-    let out = link(&dir, "ld", &["-shared", "c.o", "l.so", "--defsym=bar=baz", "-o", "c.so"]);
+    assert!(!link(dir, "ld", &["-shared", "b.o", "l.so", "--defsym=bar=baz", "-o", "b.so"]).status.success());
+    assemble(dir, "c", ".text\n.globl f\nf:\n call baz@PLT\n ret\n");
+    let out = link(dir, "ld", &["-shared", "c.o", "l.so", "--defsym=bar=baz", "-o", "c.so"]);
     assert!(!out.status.success(), "GNU ld 2.42: unresolvable symbol `baz' referenced in expression");
 }

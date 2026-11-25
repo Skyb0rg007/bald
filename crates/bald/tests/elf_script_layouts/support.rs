@@ -1,8 +1,8 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::elf_x86_64_host;
+use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::path::PathBuf;
@@ -10,21 +10,14 @@ use std::process::Command;
 use std::process::Output;
 
 pub(crate) fn bald(t: &TestDir, args: &[&str]) -> Output {
-    let linker = t.path("ld");
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
+    let linker = bald_test_support_base::bald_as(t.dir.path(), "ld");
     Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().expect("run bald")
 }
 
 pub(crate) fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
+    bald_test_support_base::bald_as(&dir, name)
 }
 
 /// A directory holding `ld` (GNU personality) and `ld.lld` symlinks to
@@ -33,12 +26,28 @@ pub(crate) fn bald_bin(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
+        bald_test_support_base::bald_as(&bin, name);
     }
     bin
+}
+
+/// `dir/bin/ld.lld`, a symlink to bald (selects the ld.lld personality).
+pub(crate) fn bald_lld(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    bald_test_support_base::bald_as(&bin, "ld.lld")
+}
+
+/// Compile `source` (named `name`) with clang for `target`.
+pub(crate) fn clang(t: &TestDir, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let src = t.path(name);
+    std::fs::write(&src, source).unwrap();
+    let obj = src.with_extension("o");
+    output_ok(
+        Command::new("clang").arg(format!("--target={target}")).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj),
+        "clang",
+    );
+    obj
 }
 
 pub(crate) fn driver_dir(t: &TestDir) -> PathBuf {
@@ -63,10 +72,6 @@ pub(crate) fn gcc(t: &TestDir, args: &[&str]) -> Output {
 pub(crate) fn gcc_ok(t: &TestDir, args: &[&str]) {
     let out = gcc(t, args);
     assert!(out.status.success(), "gcc {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-pub(crate) fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 pub(crate) fn hex(s: &str) -> u64 {
@@ -124,4 +129,12 @@ pub(crate) fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
     let path = t.path(name);
     std::fs::write(&path, text).unwrap();
     path
+}
+
+pub(crate) fn x86_64_tools() -> bool {
+    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| available(t));
+    if !ok {
+        eprintln!("skipping: needs an x86-64 host with gcc and readelf");
+    }
+    ok
 }

@@ -1,17 +1,10 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::{run_ok, tools, write};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
     run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);

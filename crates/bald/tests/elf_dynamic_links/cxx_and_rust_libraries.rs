@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{have, mc};
+use crate::support::mc;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -27,7 +28,7 @@ fn sections(image: &Path) -> String {
 
 #[test]
 fn gnu_gc_sections_keeps_nonalloc_section_defining_exported_symbol() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc or llvm-readelf missing");
         return;
     }

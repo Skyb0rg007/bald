@@ -1,14 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::{bald_bin, have};
-use std::path::{Path, PathBuf};
+use crate::support::bald_bin;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-scriptrun2-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Compiles and links `source` with gcc through bald (`-B` to the bald
 /// symlinks; `-fuse-ld=lld` in `args` selects the ld.lld personality).
@@ -42,10 +37,11 @@ fn run(dir: &Path, exe: &str) -> (Option<i32>, String) {
 /// the program below prints `22`.
 #[test]
 fn a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(
         dir.join("ins.ld"),
         "SECTIONS { .tb : SUBALIGN(64) { S_start = .; KEEP(*(.tb.*)) } } INSERT AFTER .text;\n",
@@ -55,8 +51,8 @@ fn a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment() {
                    __attribute__((used, section(\".tb.a\"))) int t[4] = {21, 22, 23, 24};\n\
                    extern int S_start[];\n\
                    int main(void) { printf(\"%d\\n\", S_start[1]); return 0; }\n";
-    gcc_link(&dir, program, &["-pie", "-fPIE", "-fuse-ld=lld", "-Wl,-T,ins.ld"], "prog").unwrap();
-    assert_eq!(run(&dir, "prog"), (Some(0), "22\n".to_owned()));
+    gcc_link(dir, program, &["-pie", "-fPIE", "-fuse-ld=lld", "-Wl,-T,ins.ld"], "prog").unwrap();
+    assert_eq!(run(dir, "prog"), (Some(0), "22\n".to_owned()));
 }
 
 /// GNU ld's built-in script for `args` (as printed by `ld --verbose`), with
@@ -91,10 +87,11 @@ fn builtin_script_with(args: &[&str], before: &str, insert: &str) -> Option<Stri
 /// prints `22`.
 #[test]
 fn a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page() {
-    if !have("gcc") || !have("ld") {
+    if !available("gcc") || !available("ld") {
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let Some(script) = builtin_script_with(&["-pie"], ".fini ", "  .tb : { S_start = .; KEEP(*(.tb.*)) }") else {
         return;
     };
@@ -103,8 +100,8 @@ fn a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_pa
                    __attribute__((used, section(\".tb.a\"))) const int t[4] = {21, 22, 23, 24};\n\
                    extern const int S_start[];\n\
                    int main(void) { printf(\"%d\\n\", S_start[1]); return 0; }\n";
-    gcc_link(&dir, program, &["-pie", "-fPIE", "-fuse-ld=lld", "-Wl,-T,full.ld,-z,separate-code"], "prog").unwrap();
-    assert_eq!(run(&dir, "prog"), (Some(0), "22\n".to_owned()));
+    gcc_link(dir, program, &["-pie", "-fPIE", "-fuse-ld=lld", "-Wl,-T,full.ld,-z,separate-code"], "prog").unwrap();
+    assert_eq!(run(dir, "prog"), (Some(0), "22\n".to_owned()));
 }
 
 /// LLD 23 copies `.ctors` input sections that a script collects
@@ -115,10 +112,11 @@ fn a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_pa
 /// program prints `cba` (also with the full GNU built-in script).
 #[test]
 fn a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("03");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(
         dir.join("ia.ld"),
         "SECTIONS { .init_array : { KEEP (*(SORT_BY_INIT_PRIORITY(.init_array.*))) KEEP (*(.init_array .ctors)) } } INSERT BEFORE .fini_array;\n",
@@ -138,8 +136,8 @@ fn a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order() {
                      for (int i = 0; i < 3; i++) { uintptr_t m = x < y ? (x < z ? x : z) : (y < z ? y : z);\n\
                        e[i] = m == x ? 'a' : m == y ? 'b' : 'c'; if (m == x) x = -1; else if (m == y) y = -1; else z = -1; }\n\
                      printf(\"%s %s\\n\", ord, e); return 0; }\n";
-    gcc_link(&dir, program, &["-fuse-ld=lld", "-Wl,-T,ia.ld"], "prog").unwrap();
-    let (code, out) = run(&dir, "prog");
+    gcc_link(dir, program, &["-fuse-ld=lld", "-Wl,-T,ia.ld"], "prog").unwrap();
+    let (code, out) = run(dir, "prog");
     assert_eq!(code, Some(0));
     let mut words = out.split_whitespace();
     let (ran, emitted) = (words.next().unwrap_or(""), words.next().unwrap_or("?"));
@@ -178,10 +176,11 @@ fn relro_and_section(exe: &Path, name: &str) -> (Option<(u64, u64)>, Option<u64>
 /// stores into the table prints `122`.
 #[test]
 fn a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable() {
-    if !have("llvm-mc") || !have("readelf") {
+    if !available("llvm-mc") || !available("readelf") {
         return;
     }
-    let dir = scratch("04");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let src = dir.join("a.s");
     std::fs::write(
         &src,
@@ -200,10 +199,10 @@ fn a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable() {
         .unwrap();
     assert!(asm.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&asm.stderr));
     std::fs::write(dir.join("i.ld"), "SECTIONS { .tb : { KEEP(*(.tb.*)) } } INSERT BEFORE .data;\n").unwrap();
-    let bin = bald_bin(&dir);
+    let bin = bald_bin(dir);
     let exe = dir.join("a.out");
     let link = Command::new(bin.join("ld"))
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(["-static", "-z", "now", "-z", "relro", "-T", "i.ld"])
         .arg(&obj)

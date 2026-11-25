@@ -1,15 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{assemble, have, link, linked};
-use std::path::{Path, PathBuf};
+use crate::support::{assemble, link, linked};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-archdyn-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn readelf(args: &[&str], image: &Path) -> String {
     let out = Command::new("llvm-readelf").args(args).arg(image).output().unwrap();
@@ -63,15 +58,16 @@ fn dynamic_relocations(image: &Path) -> Vec<(String, String)> {
 /// personalities) and `readelf -s` shows no `_DYNAMIC`.
 #[test]
 fn dynamic_outputs_list_dynamic_in_the_symbol_table() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("dynamic-symbol");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     for (triple, tag) in [("x86_64-linux-gnu", "x86"), ("armv7a-linux-gnueabihf", "arm")] {
-        assemble(&dir, triple, tag, ".text\n.globl f\nf:\n nop\n");
+        assemble(dir, triple, tag, ".text\n.globl f\nf:\n nop\n");
         for flavor in ["ld", "ld.lld"] {
             let out = format!("{tag}-{flavor}.so");
-            linked(&dir, flavor, &["-shared", &format!("{tag}.o"), "-o", &out]);
+            linked(dir, flavor, &["-shared", &format!("{tag}.o"), "-o", &out]);
             let image = dir.join(&out);
             let dynamic = readelf(&["-S", "-W"], &image)
                 .lines()
@@ -95,17 +91,18 @@ fn dynamic_outputs_list_dynamic_in_the_symbol_table() {
 /// OBJECT at the GOT base) even when no input names it.
 #[test]
 fn gnu_mode_arm_got_lists_the_global_offset_table_symbol() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("got-symbol");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "armv7a-linux-gnueabihf",
         "a",
         ".text\n.globl f\nf:\n bx lr\n.word x(GOT_PREL)\n.data\n.globl x\nx: .word 1\n",
     );
-    linked(&dir, "ld", &["-shared", "a.o", "-o", "a.so"]);
+    linked(dir, "ld", &["-shared", "a.o", "-o", "a.so"]);
     let image = dir.join("a.so");
     assert!(
         dynamic_relocations(&image).iter().any(|(kind, sym)| kind == "R_ARM_GLOB_DAT" && sym == "x"),
@@ -125,10 +122,11 @@ fn gnu_mode_arm_got_lists_the_global_offset_table_symbol() {
 /// LoongArch keep the symbolic relocation).
 #[test]
 fn gnu_mode_data_word_to_a_library_function_uses_a_canonical_plt() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("canonical-word");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let cases = [
         ("aarch64-linux-gnu", ".xword", "ret", "R_AARCH64_ABS64"),
         ("armv7a-linux-gnueabihf", ".word", "bx lr", "R_ARM_ABS32"),
@@ -138,21 +136,21 @@ fn gnu_mode_data_word_to_a_library_function_uses_a_canonical_plt() {
     for (triple, word, ret, symbolic) in cases {
         let tag = triple.split('-').next().unwrap();
         assemble(
-            &dir,
+            dir,
             triple,
             &format!("{tag}-lib"),
             &format!(".text\n.globl lib_func\n.type lib_func,%function\nlib_func:\n {ret}\n"),
         );
         assemble(
-            &dir,
+            dir,
             triple,
             &format!("{tag}-main"),
             &format!(".text\n.globl _start\n_start:\n {ret}\n.data\n.globl ptr\nptr: {word} lib_func\n"),
         );
         let lib = format!("{tag}-lib.so");
-        linked(&dir, "ld", &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
+        linked(dir, "ld", &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
         let exe = format!("{tag}.out");
-        linked(&dir, "ld", &[&format!("{tag}-main.o"), &lib, "-o", &exe]);
+        linked(dir, "ld", &[&format!("{tag}-main.o"), &lib, "-o", &exe]);
         let image = dir.join(&exe);
         let relocs = dynamic_relocations(&image);
         assert!(
@@ -173,10 +171,11 @@ fn gnu_mode_data_word_to_a_library_function_uses_a_canonical_plt() {
 /// f@PLT`, `R_390_PLT32DBL`): `st_value` = PLT entry.
 #[test]
 fn sparc64_and_s390x_plt_calls_in_executables_give_a_canonical_address() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("canonical-call");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let cases: [(&str, &str, &str, &[&str]); 2] = [
         ("sparc64-linux-gnu", "retl\n nop", "call lib_func\n nop", &["ld", "ld.lld"]),
         ("s390x-linux-gnu", "br %r14", "brasl %r14, lib_func@PLT", &["ld"]),
@@ -184,17 +183,17 @@ fn sparc64_and_s390x_plt_calls_in_executables_give_a_canonical_address() {
     for (triple, ret, call, flavors) in cases {
         let tag = triple.split('-').next().unwrap();
         assemble(
-            &dir,
+            dir,
             triple,
             &format!("{tag}-lib"),
             &format!(".text\n.globl lib_func\n.type lib_func,@function\nlib_func:\n {ret}\n"),
         );
-        assemble(&dir, triple, &format!("{tag}-main"), &format!(".text\n.globl _start\n_start:\n {call}\n {ret}\n"));
+        assemble(dir, triple, &format!("{tag}-main"), &format!(".text\n.globl _start\n_start:\n {call}\n {ret}\n"));
         for flavor in flavors {
             let lib = format!("{tag}-{flavor}-lib.so");
-            linked(&dir, flavor, &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
+            linked(dir, flavor, &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
             let exe = format!("{tag}-{flavor}.out");
-            linked(&dir, flavor, &[&format!("{tag}-main.o"), &lib, "-o", &exe]);
+            linked(dir, flavor, &[&format!("{tag}-main.o"), &lib, "-o", &exe]);
             assert_ne!(
                 dynamic_symbol_value(&dir.join(&exe), "lib_func"),
                 0,
@@ -212,24 +211,25 @@ fn sparc64_and_s390x_plt_calls_in_executables_give_a_canonical_address() {
 /// them with `PPC64_OPT_LOCALENTRY`.
 #[test]
 fn ppc64_undefined_dynamic_symbols_keep_the_library_local_entry_bits() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("localentry");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let triple = "powerpc64le-linux-gnu";
     assemble(
-        &dir,
+        dir,
         triple,
         "lib",
         ".abiversion 2\n.text\n.globl f\n.type f,@function\nf:\n addis 2,12,.TOC.-f@ha\n addi 2,2,.TOC.-f@l\n.localentry f, .-f\n blr\n",
     );
-    assemble(&dir, triple, "main", ".abiversion 2\n.text\n.globl _start\n_start:\n bl f\n nop\n blr\n");
+    assemble(dir, triple, "main", ".abiversion 2\n.text\n.globl _start\n_start:\n bl f\n nop\n blr\n");
     for flavor in ["ld", "ld.lld"] {
         let lib = format!("lib-{flavor}.so");
-        linked(&dir, flavor, &["-shared", "-soname", &lib, "lib.o", "-o", &lib]);
+        linked(dir, flavor, &["-shared", "-soname", &lib, "lib.o", "-o", &lib]);
         assert!(dynamic_symbol_line(&dir.join(&lib), "f").contains("0x60"), "{flavor}: library f has localentry 8");
         let exe = format!("main-{flavor}");
-        linked(&dir, flavor, &["main.o", &lib, "-o", &exe]);
+        linked(dir, flavor, &["main.o", &lib, "-o", &exe]);
         let line = dynamic_symbol_line(&dir.join(&exe), "f");
         assert!(line.contains("0x60"), "{flavor}: GNU ld and LLD keep the library's local-entry bits: {line}");
     }
@@ -241,12 +241,13 @@ fn ppc64_undefined_dynamic_symbols_keep_the_library_local_entry_bits() {
 /// and reads 0 at run time.
 #[test]
 fn lld_mode_ppc32_sda_base_is_absolute_zero() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("sda-base");
-    assemble(&dir, "powerpc-linux-gnu", "a", ".text\n.globl _start\n_start:\n blr\n.data\n.long _SDA_BASE_\n");
-    linked(&dir, "ld.lld", &["-pie", "a.o", "-o", "a.out"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "powerpc-linux-gnu", "a", ".text\n.globl _start\n_start:\n blr\n.data\n.long _SDA_BASE_\n");
+    linked(dir, "ld.lld", &["-pie", "a.o", "-o", "a.out"]);
     let image = dir.join("a.out");
     let relocs = dynamic_relocations(&image);
     assert!(relocs.is_empty(), "LLD 23 writes no dynamic relocation for the absolute _SDA_BASE_: {relocs:?}");
@@ -260,12 +261,13 @@ fn lld_mode_ppc32_sda_base_is_absolute_zero() {
 /// whenever an input names them.
 #[test]
 fn gnu_mode_ppc32_provides_sda2_base() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("sda2-base");
-    assemble(&dir, "powerpc-linux-gnu", "a", ".text\n.globl _start\n_start:\n blr\n.data\n.long _SDA2_BASE_\n");
-    let out = link(&dir, "ld", &["a.o", "-o", "a.out"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "powerpc-linux-gnu", "a", ".text\n.globl _start\n_start:\n blr\n.data\n.long _SDA2_BASE_\n");
+    let out = link(dir, "ld", &["a.o", "-o", "a.out"]);
     assert!(out.status.success(), "GNU ld 2.42 provides _SDA2_BASE_: {}", String::from_utf8_lossy(&out.stderr));
     assert!(static_symbol(&dir.join("a.out"), "_SDA2_BASE_").is_some());
 }
@@ -276,14 +278,15 @@ fn gnu_mode_ppc32_provides_sda2_base() {
 /// 8-byte word. GNU ld 2.42 writes exactly that.
 #[test]
 fn ppc64_elfv1_non_pie_ifunc_data_word_uses_irelative() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("v1-ifunc-word");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let triple = "powerpc64-linux-gnu";
-    assemble(&dir, triple, "lib", ".section .opd,\"aw\"\n.globl g\ng: .quad 0, 0, 0\n");
+    assemble(dir, triple, "lib", ".section .opd,\"aw\"\n.globl g\ng: .quad 0, 0, 0\n");
     assemble(
-        &dir,
+        dir,
         triple,
         "main",
         "\t.text
@@ -317,8 +320,8 @@ m_ifn_p:
 \t.quad m_ifn
 ",
     );
-    linked(&dir, "ld", &["-shared", "-soname", "libg.so", "lib.o", "-o", "libg.so"]);
-    linked(&dir, "ld", &["main.o", "libg.so", "-o", "a.out"]);
+    linked(dir, "ld", &["-shared", "-soname", "libg.so", "lib.o", "-o", "libg.so"]);
+    linked(dir, "ld", &["main.o", "libg.so", "-o", "a.out"]);
     let image = dir.join("a.out");
     let word = static_symbol(&image, "m_ifn_p").expect("m_ifn_p");
     let word = u64::from_str_radix(&word[1], 16).unwrap();
@@ -337,10 +340,11 @@ m_ifn_p:
 /// `LD_PRELOAD`) that defines the name does not change the word.
 #[test]
 fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("undef-weak");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let cases: [(&str, &str, &[&str]); 7] = [
         ("aarch64-linux-gnu", ".xword", &[]),
         ("riscv64-linux-gnu", ".dword", &[]),
@@ -352,15 +356,15 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
     ];
     for (triple, word, extra) in cases {
         let tag = triple.split('-').next().unwrap();
-        assemble(&dir, triple, &format!("{tag}-lib"), ".globl dummy\ndummy:\n");
+        assemble(dir, triple, &format!("{tag}-lib"), ".globl dummy\ndummy:\n");
         assemble(
-            &dir,
+            dir,
             triple,
             &format!("{tag}-main"),
             &format!(".weak w\n.text\n.globl _start\n_start:\n nop\n.data\n.p2align 3\n{word} w\n"),
         );
         let lib = format!("{tag}-lib.so");
-        linked(&dir, "ld", &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
+        linked(dir, "ld", &["-shared", "-soname", &lib, &format!("{tag}-lib.o"), "-o", &lib]);
         let mut modes: Vec<&[&str]> = vec![&[]];
         if !extra.is_empty() {
             modes.push(extra);
@@ -370,7 +374,7 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
             let mut args: Vec<&str> = mode.to_vec();
             let main = format!("{tag}-main.o");
             args.extend([main.as_str(), lib.as_str(), "-o", exe.as_str()]);
-            linked(&dir, "ld", &args);
+            linked(dir, "ld", &args);
             let relocs = dynamic_relocations(&dir.join(&exe));
             assert!(
                 !relocs.iter().any(|(_, sym)| sym == "w"),
@@ -394,33 +398,34 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
 /// `DT_TEXTREL`.
 #[test]
 fn gnu_mode_ppc64_uncopyable_objects_become_text_relocations() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("ppc64-protected");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     for (triple, tag) in [("powerpc64le-linux-gnu", "le"), ("powerpc64-linux-gnu", "be")] {
         for (protected, extra) in [(true, &[][..]), (false, &["-z", "nocopyreloc"][..])] {
             let name = format!("{tag}-{protected}");
             let vis = if protected { ".protected pv\n" } else { "" };
             assemble(
-                &dir,
+                dir,
                 triple,
                 &format!("{name}-lib"),
                 &format!(".data\n.globl pv\n{vis}.type pv,@object\n.size pv,4\npv: .long 5\n"),
             );
             assemble(
-                &dir,
+                dir,
                 triple,
                 &format!("{name}-main"),
                 ".text\n.globl _start\n_start:\n lis 3, pv@ha\n addi 3, 3, pv@l\n blr\n",
             );
             let lib = format!("{name}-lib.so");
-            linked(&dir, "ld", &["-shared", "-soname", &lib, &format!("{name}-lib.o"), "-o", &lib]);
+            linked(dir, "ld", &["-shared", "-soname", &lib, &format!("{name}-lib.o"), "-o", &lib]);
             let exe = format!("{name}.out");
             let main = format!("{name}-main.o");
             let mut args: Vec<&str> = extra.to_vec();
             args.extend([main.as_str(), lib.as_str(), "-o", exe.as_str()]);
-            let out = link(&dir, "ld", &args);
+            let out = link(dir, "ld", &args);
             assert!(
                 out.status.success(),
                 "{name}: GNU ld 2.42 writes ADDR16 text relocations: {}",

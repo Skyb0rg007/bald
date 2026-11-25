@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{bald_dir, have, ok, output};
+use crate::support::{bald_dir, ok, output};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -26,7 +27,7 @@ fn compile(compiler: &str, flags: &[&str], source: &Path, object: &Path) {
 /// sequence, bald links it).
 #[test]
 fn gnu_x86_64_exported_local_dynamic_tls_in_executable_links() {
-    if !have("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc missing");
         return;
     }
@@ -79,7 +80,7 @@ fn gnu_x86_64_exported_local_dynamic_tls_in_executable_links() {
 fn aarch64_tiny_model_got_literal_load_of_ifunc_in_pie_links() {
     let gcc = "aarch64-linux-gnu-gcc";
     let qemu = "qemu-aarch64-static";
-    if !have(gcc)
+    if !available(gcc)
         || !Path::new("/usr/aarch64-linux-gnu").is_dir()
         || Command::new(qemu).arg("--version").output().is_err()
     {

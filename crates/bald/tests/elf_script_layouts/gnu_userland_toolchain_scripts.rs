@@ -1,16 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::{driver_dir, gcc_ok, have, hex};
+use crate::support::{driver_dir, gcc_ok, hex, x86_64_tools};
 use bald_test_support_base::elf_core::TestDir;
 use std::path::Path;
 use std::process::Command;
-
-fn x86_64_tools() -> bool {
-    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| have(t));
-    if !ok {
-        eprintln!("skipping: needs an x86-64 host with gcc and readelf");
-    }
-    ok
-}
 
 fn readelf(args: &[&str], image: &Path) -> String {
     let out = Command::new("readelf").args(args).arg(image).output().expect("run readelf");

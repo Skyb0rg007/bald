@@ -1,24 +1,10 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::linked;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout};
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-relax-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
+use std::process::Command;
 
 fn assemble(dir: &Path, triple: &str, attrs: &str, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -33,15 +19,6 @@ fn assemble(dir: &Path, triple: &str, attrs: &str, name: &str, source: &str) -> 
         .unwrap();
     assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
     obj
-}
-
-fn link(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
-}
-
-fn linked(dir: &Path, personality: &str, args: &[&str]) {
-    let out = link(dir, personality, args);
-    assert!(out.status.success(), "bald as {personality} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// `name`'s value in `image`'s symbol table.
@@ -64,7 +41,8 @@ fn symbol(image: &Path, name: &str) -> u64 {
 /// whose SUBALIGN lowers the alignment of a separate input section.
 #[test]
 fn a34_relax_01_align_padding_under_subalign() {
-    let dir = scratch("subalign");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     for (arch, triple, attrs, call, low) in [
         ("rv", "riscv64", "+c,+relax", " call f\n ret\n", 2),
         ("la", "loongarch64", "+relax", " la.local $a0, g\n ret\n", 4),
@@ -73,7 +51,7 @@ fn a34_relax_01_align_padding_under_subalign() {
             let name = format!("{arch}-{split}");
             let second = if split { ".section .text.b,\"ax\",@progbits\n" } else { "" };
             let object = assemble(
-                &dir,
+                dir,
                 triple,
                 attrs,
                 &name,
@@ -107,7 +85,7 @@ fn a34_relax_01_align_padding_under_subalign() {
                         let output = dir.join(format!("{case}-{personality}"));
                         let mut args = args.clone();
                         args.extend(["-o".to_owned(), output.display().to_string()]);
-                        linked(&dir, personality, &args.iter().map(String::as_str).collect::<Vec<_>>());
+                        linked(dir, personality, &args.iter().map(String::as_str).collect::<Vec<_>>());
                         assert_eq!(
                             (symbol(&output, "f"), symbol(&output, "g")),
                             expected,
@@ -133,9 +111,10 @@ fn disassemble(image: &Path) -> String {
 /// and the image has no `.got` (non-PIE and PIE alike).
 #[test]
 fn a34_relax_02_gnu_loongarch_relaxable_ie_becomes_le() {
-    let dir = scratch("la-ie-le");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "loongarch64",
         "+relax",
         "t",
@@ -148,7 +127,7 @@ fn a34_relax_02_gnu_loongarch_relaxable_ie_becomes_le() {
     for (options, out) in [(&[][..], "relax"), (&["--no-relax"][..], "norelax"), (&["-pie"][..], "pie")] {
         let mut args = options.to_vec();
         args.extend(["t.o", "-o", out]);
-        linked(&dir, "ld", &args);
+        linked(dir, "ld", &args);
         let text = disassemble(&dir.join(out));
         if text.contains("pcalau12i") || text.contains("ld.d") {
             failures.push(format!("{out}: initial-exec GOT load kept:\n{text}"));
@@ -166,9 +145,10 @@ fn a34_relax_02_gnu_loongarch_relaxable_ie_becomes_le() {
 /// move onto gp).
 #[test]
 fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
-    let dir = scratch("gp-bss-end");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "riscv64",
         "+c,+relax",
         "t",
@@ -177,11 +157,11 @@ fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
          .data\n.p2align 3\nw: .quad 0\nx: .quad 0\n\
          .section .sdata,\"aw\"\ny: .word 1\n.bss\n.p2align 6\nz: .space 4048\n",
     );
-    linked(&dir, "ld", &["t.o", "-o", "t"]);
+    linked(dir, "ld", &["t.o", "-o", "t"]);
     // The same assumption with a script that sets gp in the gap after
     // `.data`: gp follows `.data`'s end, `.sdata` (16-aligned) does not.
     assemble(
-        &dir,
+        dir,
         "riscv64",
         "+c,+relax",
         "s",
@@ -194,7 +174,7 @@ fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
          __global_pointer$ = . + 0x800; .sdata : { *(.sdata) } }\n",
     )
     .unwrap();
-    linked(&dir, "ld", &["-T", "s.ld", "s.o", "-o", "s"]);
+    linked(dir, "ld", &["-T", "s.ld", "s.o", "-o", "s"]);
 }
 
 /// LLD rewrites the legacy LA32 PCALA initial-exec pair to a local-exec
@@ -202,9 +182,10 @@ fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
 /// now emits PCADD relocations, which LLD 23 also leaves as a GOT load.
 #[test]
 fn a34_relax_04_lld_loongarch32_ie_becomes_le() {
-    let dir = scratch("la32-ie-le");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "loongarch32",
         "+relax",
         "t",
@@ -215,7 +196,7 @@ fn a34_relax_04_lld_loongarch32_ie_becomes_le() {
     );
     for flags in [&[][..], &["--no-relax"][..], &["-pie"][..]] {
         let args = [&["t.o", "-o", "t"][..], flags].concat();
-        linked(&dir, "ld.lld", &args);
+        linked(dir, "ld.lld", &args);
         let image = dir.join("t");
         let text = disassemble(&image);
         assert!(

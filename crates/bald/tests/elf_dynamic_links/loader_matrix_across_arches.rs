@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -129,7 +129,7 @@ Symbols:
 /// `-Bsymbolic-functions` too.
 #[test]
 fn a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible() {
-    if !have("yaml2obj") || !have("llvm-readelf") {
+    if !available("yaml2obj") || !available("llvm-readelf") {
         eprintln!("skipping: yaml2obj/llvm-readelf not found");
         return;
     }
@@ -198,7 +198,7 @@ pf:
 /// ELFv2 (ppc64le). LLD 23 does not support ELFv1.
 #[test]
 fn a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }
@@ -256,7 +256,7 @@ pf:
 /// preemptible as well.
 #[test]
 fn a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }
@@ -339,7 +339,7 @@ lib_addr:
 /// protected ones too.
 #[test]
 fn a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }
@@ -374,7 +374,7 @@ fn a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated() {
 /// big.o` (which adds `-lgcc`); GNU ld 2.44 links it every time.
 #[test]
 fn a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap() {
-    if !have("llvm-mc") || !have("llvm-ar") {
+    if !available("llvm-mc") || !available("llvm-ar") {
         eprintln!("skipping: llvm-mc/llvm-ar not found");
         return;
     }

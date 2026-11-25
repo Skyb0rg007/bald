@@ -1,26 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
-use bald_test_support_base::bald_executable;
+use crate::support::bald_lld;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit39-lldscript-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// `dir/bin/ld.lld`, a symlink to bald (selects the ld.lld personality).
-fn bald_lld(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// Compiles freestanding C `source` for `target` with clang into `dir/name.o`.
 fn clang(dir: &Path, target: &str, name: &str, source: &str) -> PathBuf {
@@ -96,13 +79,14 @@ fn run(qemu: &str, exe: &Path) -> Option<i32> {
 /// `ready` at 0x11004, `_end` 0x11010, and it exits 0.
 #[test]
 fn lld_riscv_orphan_sbss_is_placed_before_bss_and_below_end() {
-    if !have("clang") || !have("llvm-nm") {
+    if !available("clang") || !available("llvm-nm") {
         eprintln!("skipping: clang/llvm-nm missing");
         return;
     }
-    let dir = scratch("sbss");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = clang(
-        &dir,
+        dir,
         "riscv64-linux-gnu",
         "heap",
         "int ready;\nint counter = 7;\nlong table[8] = {1, 2, 3};\nchar buf[64];\nextern char end[];\n\
@@ -121,7 +105,7 @@ fn lld_riscv_orphan_sbss_is_placed_before_bss_and_below_end() {
         \x20 . = ALIGN(0x1000);\n  .data : { *(.data .data.*) }\n\
         \x20 .bss : { __bss_start = .; *(.bss .bss.*) *(COMMON) __bss_end = .; }\n\
         \x20 . = ALIGN(16);\n  _end = .;\n  PROVIDE(end = .);\n}\n";
-    let exe = link(&dir, script, &obj, "fw");
+    let exe = link(dir, script, &obj, "fw");
     let (sbss, _) = section(&exe, ".sbss").expect(".sbss");
     let (bss, _) = section(&exe, ".bss").expect(".bss");
     let end = symbol(&exe, "_end").unwrap();
@@ -129,7 +113,7 @@ fn lld_riscv_orphan_sbss_is_placed_before_bss_and_below_end() {
         sbss < bss && sbss < end,
         "LLD places the orphan .sbss before .bss and below _end: .sbss {sbss:#x}, .bss {bss:#x}, _end {end:#x}"
     );
-    if have("qemu-riscv64-static") {
+    if available("qemu-riscv64-static") {
         assert_eq!(run("qemu-riscv64-static", &exe), Some(0), "the heap at `end` must not overlap `ready`");
     }
 }
@@ -144,13 +128,14 @@ fn lld_riscv_orphan_sbss_is_placed_before_bss_and_below_end() {
 /// as LLD. The fuzzer hit it with `--gc-sections` removing every `.bss` input.
 #[test]
 fn lld_empty_bss_with_a_no_op_align_stays_allocated() {
-    if !have("clang") || !have("llvm-nm") || !have("llvm-readelf") {
+    if !available("clang") || !available("llvm-nm") || !available("llvm-readelf") {
         eprintln!("skipping: clang/llvm tools missing");
         return;
     }
-    let dir = scratch("emptybss");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = clang(
-        &dir,
+        dir,
         "aarch64-linux-gnu",
         "h64",
         "extern char _sbss[], _ebss[], _heap_end[];\nint counter = 7;\n\
@@ -169,11 +154,11 @@ fn lld_empty_bss_with_a_no_op_align_stays_allocated() {
         \x20 .rodata : { *(.rodata .rodata.*) }\n  . = ALIGN(0x1000);\n  .data : { *(.data .data.*) }\n\
         \x20 .bss :\n  {\n    _sbss = .;\n    *(.bss .bss.*)\n    . = ALIGN(4);\n    _ebss = .;\n  }\n\
         \x20 .heap (NOLOAD) : { . += 0x1000; _heap_end = .; }\n}\n";
-    let exe = link(&dir, script, &obj, "fw");
+    let exe = link(dir, script, &obj, "fw");
     let (bss, flags) = section(&exe, ".bss").expect(".bss");
     assert!(flags.contains('A'), "LLD keeps the empty .bss allocated, got flags {flags:?} at {bss:#x}");
     assert_eq!(symbol(&exe, "_ebss"), Some(0x1000_1004), "LLD: _ebss follows .data");
-    if have("qemu-aarch64-static") {
+    if available("qemu-aarch64-static") {
         assert_eq!(run("qemu-aarch64-static", &exe), Some(0), "the heap at _ebss must be mapped");
     }
 }
@@ -185,13 +170,14 @@ fn lld_empty_bss_with_a_no_op_align_stays_allocated() {
 /// 0x12-byte `.text` at 0x40000010) and define `psz = csz = 1`.
 #[test]
 fn lld_nmagic_script_page_size_constants_are_one() {
-    if !have("clang") || !have("llvm-nm") || !have("llvm-readelf") {
+    if !available("clang") || !available("llvm-nm") || !available("llvm-readelf") {
         eprintln!("skipping: clang/llvm tools missing");
         return;
     }
-    let dir = scratch("nmagic");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = clang(
-        &dir,
+        dir,
         "thumbv7em-none-eabi",
         "fw",
         "int counter = 5;\nvoid Reset_Handler(void) { counter++; for (;;) {} }\n",
@@ -202,8 +188,8 @@ fn lld_nmagic_script_page_size_constants_are_one() {
     std::fs::write(dir.join("fw.ld"), script).unwrap();
     for magic in ["--nmagic", "-N"] {
         let exe = dir.join(format!("fw{magic}"));
-        let result = Command::new(bald_lld(&dir))
-            .current_dir(&dir)
+        let result = Command::new(bald_lld(dir))
+            .current_dir(dir)
             .env("BALD_CACHE", "0")
             .args(["-T", "fw.ld"])
             .arg(&obj)

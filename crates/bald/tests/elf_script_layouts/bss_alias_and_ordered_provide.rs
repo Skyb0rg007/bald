@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_as, have, link_ok, write};
+use crate::support::{bald_as, link_ok, write};
 use bald_test_support_base::elf_core::TestDir;
 
 fn run_ok(command: &mut Command, what: &str) {
@@ -33,7 +34,7 @@ fn nm(image: &Path) -> Vec<(String, u64)> {
 /// member, as LLD evaluates every `PROVIDE`.
 #[test]
 fn gnu_skipped_provide_operand_does_not_extract_an_archive_member() {
-    if !have("as") || !have("ar") || !have("nm") {
+    if !available("as") || !available("ar") || !available("nm") {
         eprintln!("skipping: as, ar or nm is missing");
         return;
     }
@@ -90,7 +91,7 @@ fn gnu_skipped_provide_operand_does_not_extract_an_archive_member() {
 /// (aarch64-linux-gnu-ld 2.44: all 0x41fff0 for this program).
 #[test]
 fn aarch64_empty_bss_end_alias_is_not_rounded_past_the_data_end() {
-    if !have("aarch64-linux-gnu-gcc") || !have("aarch64-linux-gnu-as") || !have("nm") {
+    if !available("aarch64-linux-gnu-gcc") || !available("aarch64-linux-gnu-as") || !available("nm") {
         eprintln!("skipping: needs aarch64-linux-gnu-gcc and -as");
         return;
     }
@@ -137,7 +138,7 @@ fn ctf_binding<'a>(part: &'a str, symbol: &str) -> Option<&'a str> {
 /// GNU's parent does not have.
 #[test]
 fn private_popular_prototype_keeps_the_minority_binding_out_of_the_parent() {
-    if !have("gcc") || !have("objdump") {
+    if !available("gcc") || !available("objdump") {
         eprintln!("skipping: gcc/objdump not available");
         return;
     }
@@ -190,7 +191,7 @@ fn private_popular_prototype_keeps_the_minority_binding_out_of_the_parent() {
 /// ld.
 #[test]
 fn s390x_insert_with_empty_bss_keeps_bss_start_after_edata() {
-    if !have("s390x-linux-gnu-as") || !have("nm") {
+    if !available("s390x-linux-gnu-as") || !available("nm") {
         eprintln!("skipping: needs s390x-linux-gnu-as and nm");
         return;
     }

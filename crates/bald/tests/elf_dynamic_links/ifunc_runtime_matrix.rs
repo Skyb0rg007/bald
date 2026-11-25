@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -127,7 +127,7 @@ impl: .quad .Limpl, .TOC.@tocbase, 0
 /// indirect function unsupported`).
 #[test]
 fn a34_ifuncrun_01_ppc64_elfv1_call_of_address_taken_ifunc_enters_its_stub() {
-    if !have("llvm-mc") || !have("qemu-ppc64-static") {
+    if !available("llvm-mc") || !available("qemu-ppc64-static") {
         eprintln!("skipping: llvm-mc/qemu-ppc64-static not found");
         return;
     }
@@ -221,7 +221,7 @@ fn a34_ifuncrun_02_i386_lld_shared_defsym_alias_keeps_exported_ifunc_callable() 
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/lib/ld-linux.so.2"));
     let emulator = std::env::var_os("BALD_TEST_I386_EMULATOR");
-    if !have("clang") || !loader.is_file() {
+    if !available("clang") || !loader.is_file() {
         eprintln!("skipping: clang or the i386 glibc loader not found");
         return;
     }
@@ -322,7 +322,7 @@ int g_ifunc(void) __attribute__((ifunc("resolve")));
 /// give one address (exit 0).
 #[test]
 fn a34_ifuncrun_03_s390x_lld_static_pie_defsym_alias_shares_the_canonical_ifunc_address() {
-    if !have("clang") || !have("qemu-s390x-static") {
+    if !available("clang") || !available("qemu-s390x-static") {
         eprintln!("skipping: clang/qemu-s390x-static not found");
         return;
     }

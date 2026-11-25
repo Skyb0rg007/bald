@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -89,7 +89,7 @@ int main(void) { return wf ? wf() : 0; }
 /// through `dp`, on all four targets.
 #[test]
 fn a34_weakrun_01_gnu_nopie_data_word_naming_an_undefined_weak_gets_no_dynamic_record() {
-    if !have("clang") || !have("llvm-readelf") {
+    if !available("clang") || !available("llvm-readelf") {
         println!("skipping: clang or llvm-readelf missing");
         return;
     }

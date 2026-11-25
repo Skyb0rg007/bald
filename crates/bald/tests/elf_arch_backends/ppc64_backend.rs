@@ -1,36 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::assemble;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-ppc64-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
-fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
-}
-
-fn linked(dir: &Path, flavor: &str, args: &[&str]) {
-    let out = link(dir, flavor, args);
-    assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
+use crate::support::{assemble, link, linked};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
+use std::process::Command;
 
 fn readelf(args: &[&str], image: &Path) -> String {
     let out = Command::new("llvm-readelf").args(args).arg(image).output().unwrap();
@@ -60,28 +33,29 @@ fn symbol_lines(image: &Path, table: &str, name: &str) -> Vec<String> {
 /// undefined `.symtab` entry, as they do in `.dynsym`.
 #[test]
 fn a34_ppc64_02_undefined_symtab_entries_keep_the_library_local_entry_bits() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("symtab-localentry");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let triple = "powerpc64le-linux-gnu";
     assemble(
-        &dir,
+        dir,
         triple,
         "lib",
         ".abiversion 2\n.text\n.globl f\n.type f,@function\nf:\n addis 2,12,.TOC.-f@ha\n addi 2,2,.TOC.-f@l\n.localentry f, .-f\n blr\n",
     );
     assemble(
-        &dir,
+        dir,
         triple,
         "main",
         ".abiversion 2\n.text\n.globl _start\n.type _start,@function\n_start:\n bl f\n nop\n blr\n",
     );
     for flavor in ["ld", "ld.lld"] {
         let lib = format!("lib-{flavor}.so");
-        linked(&dir, flavor, &["-shared", "-soname", &lib, "lib.o", "-o", &lib]);
+        linked(dir, flavor, &["-shared", "-soname", &lib, "lib.o", "-o", &lib]);
         let exe = format!("main-{flavor}");
-        linked(&dir, flavor, &["main.o", &lib, "-o", &exe]);
+        linked(dir, flavor, &["main.o", &lib, "-o", &exe]);
         let image = dir.join(&exe);
         let dynamic = symbol_lines(&image, "--dyn-syms", "f");
         assert!(dynamic.iter().all(|l| l.contains("localentry") || l.contains("0x60")), "{flavor}: {dynamic:?}");
@@ -105,14 +79,15 @@ fn a34_ppc64_02_undefined_symtab_entries_keep_the_library_local_entry_bits() {
 /// 2.44 gives them `R_PPC64_ADDR32`/`ADDR16`/`UADDR32` records.
 #[test]
 fn a34_ppc64_03_gnu_mode_pic_absolute_halves_become_text_relocations() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("pic-textrel");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     for (triple, abi) in [("powerpc64le-linux-gnu", 2), ("powerpc64-linux-gnu", 1)] {
         let name = format!("nt{abi}");
         assemble(
-            &dir,
+            dir,
             triple,
             &name,
             &format!(
@@ -121,7 +96,7 @@ fn a34_ppc64_03_gnu_mode_pic_absolute_halves_become_text_relocations() {
         );
         let object = format!("{name}.o");
         let lib = format!("{name}.so");
-        let out = link(&dir, "ld", &["-shared", &object, "-o", &lib]);
+        let out = link(dir, "ld", &["-shared", &object, "-o", &lib]);
         assert!(
             out.status.success(),
             "{triple}: GNU ld 2.44 writes R_PPC64_ADDR16_* text relocations: {}",
@@ -141,19 +116,20 @@ fn a34_ppc64_03_gnu_mode_pic_absolute_halves_become_text_relocations() {
 /// `return f;`) and in a data word (`.quad f`).
 #[test]
 fn a34_ppc64_04_elfv1_ifunc_toc_relative_address_matches_data_pointers() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("v1-ifunc-equality");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let triple = "powerpc64-linux-gnu";
     assemble(
-        &dir,
+        dir,
         triple,
         "lib",
         ".abiversion 1\n.section .opd,\"aw\",@progbits\n.p2align 3\n.globl ext\n.type ext,@function\next: .quad .Lx, .TOC.@tocbase, 0\n.text\n.Lx: blr\n",
     );
     assemble(
-        &dir,
+        dir,
         triple,
         "main",
         ".abiversion 1\n.section .opd,\"aw\",@progbits\n.p2align 3\n.globl resolve_e\n.type resolve_e,@function\n\
@@ -167,14 +143,14 @@ fn a34_ppc64_04_elfv1_ifunc_toc_relative_address_matches_data_pointers() {
         let lib = format!("lib-{flavor}.so");
         let args = ["-shared", "-soname", &lib, "lib.o", "-o", &lib];
         if flavor == "ld.lld" {
-            let rejected = link(&dir, flavor, &args);
+            let rejected = link(dir, flavor, &args);
             assert!(!rejected.status.success(), "LLD does not support declared ELFv1");
             assert!(String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"));
             continue;
         }
-        linked(&dir, flavor, &args);
+        linked(dir, flavor, &args);
         let exe = format!("main-{flavor}");
-        let out = link(&dir, flavor, &["main.o", &lib, "-o", &exe]);
+        let out = link(dir, flavor, &["main.o", &lib, "-o", &exe]);
         if !out.status.success() {
             // GNU ld 2.44's answer: the TOC-relative IFUNC reference is refused.
             continue;

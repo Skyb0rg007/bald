@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -20,16 +21,8 @@ fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-fn ld_lld(dir: &Path) -> PathBuf {
-    let lld = dir.join("ld.lld");
-    if !lld.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &lld).expect("symlink ld.lld");
-    }
-    lld
-}
-
 fn link(dir: &Path, args: &[&str], inputs: &[&Path], out: &Path) -> Output {
-    Command::new(ld_lld(dir))
+    Command::new(bald_as(dir, "ld.lld"))
         .env("BALD_CACHE", "0")
         .args(args)
         .args(inputs)

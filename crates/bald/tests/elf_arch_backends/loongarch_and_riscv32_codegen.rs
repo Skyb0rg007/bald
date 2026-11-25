@@ -1,17 +1,10 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::{llc, run_la32};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 /// LA32 startup code: `call` is the ordinary call pseudo-instruction.
 const LA32_CALL: &str = r#"target triple = "loongarch32-unknown-elf"

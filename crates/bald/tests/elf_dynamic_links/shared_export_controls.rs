@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::process::{Command, Output};
 
@@ -23,10 +24,7 @@ fn link(t: &TestDir, personality: &str, reference: bool, args: &[&str]) -> Outpu
     let mut command = if reference {
         if personality == "ld" { Command::new(gnu_ld()) } else { reference_lld(Flavor::LdLld) }
     } else {
-        let path = t.path(personality);
-        if !path.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &path).unwrap();
-        }
+        let path = bald_as(t.dir.path(), personality);
         Command::new(path)
     };
     command.current_dir(t.dir.path()).env("BALD_CACHE", "0").args(args).output().unwrap()
@@ -47,7 +45,7 @@ fn symtab_bindings(t: &TestDir, output: &str, name: &str) -> Vec<String> {
 
 #[test]
 fn defsym_alias_is_classified_by_its_own_name_when_localizing_symtab() {
-    if !gnu_ld().exists() || !have("gcc") {
+    if !gnu_ld().exists() || !available("gcc") {
         eprintln!("skipping: GNU ld 2.44 or gcc missing");
         return;
     }
@@ -99,13 +97,9 @@ fn defsym_alias_is_classified_by_its_own_name_when_localizing_symtab() {
     );
 }
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
 #[test]
 fn lld_strong_default_version_preempts_a_weak_bitcode_definition_under_local_star() {
-    if !have("clang") || !have("gcc") {
+    if !available("clang") || !available("gcc") {
         eprintln!("skipping: clang or gcc missing");
         return;
     }
@@ -159,7 +153,7 @@ fn lld_strong_default_version_preempts_a_weak_bitcode_definition_under_local_sta
 
 #[test]
 fn lld_excluded_bitcode_weak_fallback_does_not_hide_a_winning_default_version() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang or llvm-ar missing");
         return;
     }

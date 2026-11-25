@@ -1,28 +1,12 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::run_ok;
+use crate::support::{run_ok, write};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
-
-fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, text).expect("write file");
-    path
-}
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let link = t.path(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 fn link(linker: &Path, args: &[&Path], what: &str) {
     run_ok(Command::new(linker).env("BALD_CACHE", "0").args(args), what);
@@ -49,7 +33,7 @@ fn loads(elf: &Path) -> Vec<(u64, u64)> {
 /// (`__ram_add_veneer`) keep their instructions.
 #[test]
 fn gnu_section_fill_overwrites_veneers_after_empty_last_input() {
-    if !have("aarch64-linux-gnu-gcc") || !have("qemu-aarch64-static") {
+    if !available("aarch64-linux-gnu-gcc") || !available("qemu-aarch64-static") {
         eprintln!("skipping: needs aarch64-linux-gnu-gcc and qemu-aarch64-static");
         return;
     }
@@ -91,7 +75,7 @@ fn gnu_section_fill_overwrites_veneers_after_empty_last_input() {
          }\n",
     );
     let out = t.path("fw.elf");
-    let ld = bald_as(&t, "aarch64-linux-gnu-ld");
+    let ld = bald_as(t.dir.path(), "aarch64-linux-gnu-ld");
     link(&ld, &[Path::new("-T"), &script, &objects[0], &objects[1], Path::new("-o"), &out], "bald (GNU personality)");
     let run = Command::new("qemu-aarch64-static").arg(&out).output().expect("run qemu-aarch64-static");
     assert_eq!(
@@ -108,7 +92,7 @@ fn gnu_section_fill_overwrites_veneers_after_empty_last_input() {
 /// `.data : ALIGN(0x1000)` the difference grows to the whole page padding.
 #[test]
 fn lld_at_region_load_address_is_aligned_from_region_cursor() {
-    if !have("aarch64-linux-gnu-as") {
+    if !available("aarch64-linux-gnu-as") {
         eprintln!("skipping: needs aarch64-linux-gnu-as");
         return;
     }
@@ -142,7 +126,7 @@ fn lld_at_region_load_address_is_aligned_from_region_cursor() {
         assert_eq!(data_load(&out), Some(0x0800_0010), "reference LLD's .data load address");
     }
     let out = t.path("bald.elf");
-    let ld = bald_as(&t, "ld.lld");
+    let ld = bald_as(t.dir.path(), "ld.lld");
     link(&ld, &[Path::new("-T"), &script, &obj, Path::new("-o"), &out], "bald (ld.lld personality)");
     assert_eq!(
         data_load(&out),

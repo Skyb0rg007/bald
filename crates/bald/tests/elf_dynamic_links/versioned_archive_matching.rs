@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::process::{Command, Output};
@@ -19,10 +19,7 @@ fn link(t: &TestDir, reference: bool, inputs: &[&str]) -> Output {
     let mut command = if reference {
         reference_lld(Flavor::LdLld)
     } else {
-        let path = t.path("ld.lld");
-        if !path.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &path).unwrap();
-        }
+        let path = bald_as(t.dir.path(), "ld.lld");
         Command::new(path)
     };
     command

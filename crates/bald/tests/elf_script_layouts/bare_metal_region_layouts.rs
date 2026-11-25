@@ -5,6 +5,7 @@
 //! scripts and objects.
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -23,15 +24,7 @@ fn object(t: &mut TestDir) -> PathBuf {
 /// Link with `script`, as `ld.lld` when `lld`; the image's path.
 fn link(t: &TestDir, object: &Path, script: &str, flags: &[&str], lld: bool) -> PathBuf {
     std::fs::write(t.path("script.ld"), script).unwrap();
-    let program = if lld {
-        let lld = t.path("ld.lld");
-        if !lld.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-        }
-        lld
-    } else {
-        bald_executable()
-    };
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     let image = t.path("image");
     let _ = std::fs::remove_file(&image);
     let out = Command::new(program)

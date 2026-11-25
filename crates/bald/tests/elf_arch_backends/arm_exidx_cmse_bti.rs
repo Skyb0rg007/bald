@@ -1,19 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 fn assemble(dir: &Path, triple: &str, name: &str, source: &str, extra: &[&str]) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -33,7 +22,7 @@ fn assemble(dir: &Path, triple: &str, name: &str, source: &str, extra: &[&str]) 
 
 fn link(dir: &Path, flavor: &str, args: &[&str], out: &Path) {
     let result =
-        Command::new(driver(dir, flavor)).env("BALD_CACHE", "0").args(args).arg("-o").arg(out).output().unwrap();
+        Command::new(bald_as(dir, flavor)).env("BALD_CACHE", "0").args(args).arg("-o").arg(out).output().unwrap();
     assert!(result.status.success(), "{flavor}: {}", String::from_utf8_lossy(&result.stderr));
 }
 
@@ -151,7 +140,7 @@ const EXIDX_CANTUNWIND: u32 = 1;
 /// unwound. arm-linux-gnueabihf-ld 2.42 gives `g` CANTUNWIND.
 #[test]
 fn gnu_mode_undescribed_code_at_section_start_is_cantunwind() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }
@@ -212,7 +201,7 @@ h:
 /// LLD 23 emits none with `bti c`.
 #[test]
 fn lld_mode_bti_plt_entries_only_where_lld_puts_them() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }
@@ -277,7 +266,7 @@ _start:
 /// veneers, but that is the GNU personality.
 #[test]
 fn lld_mode_makes_no_sg_veneers_without_cmse_implib() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }
@@ -331,7 +320,7 @@ _start:
 /// and exceptions still propagate through `u` (and `p`).
 #[test]
 fn lld_mode_icf_keeps_the_unwind_entry_of_the_folded_class() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }

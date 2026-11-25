@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, read_at_va, sym_addr};
 
@@ -80,10 +80,7 @@ fn llvm_mc(t: &TestDir, triple: &str, name: &str, source: &str) -> PathBuf {
 }
 
 fn gnu_link(t: &TestDir, script: &str, objects: &[&Path], out: &str) -> PathBuf {
-    let linker = t.path("ld");
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
+    let linker = bald_as(t.dir.path(), "ld");
     let script_path = t.path(&format!("{out}.ld"));
     std::fs::write(&script_path, script).unwrap();
     let image = t.path(out);

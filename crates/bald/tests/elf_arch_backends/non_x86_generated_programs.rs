@@ -1,14 +1,10 @@
 #![cfg(target_os = "linux")]
-use crate::support::output;
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_as, output};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn ok(command: &mut Command, what: &str) -> String {
     let out = output(command);
@@ -19,16 +15,6 @@ fn ok(command: &mut Command, what: &str) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
@@ -58,7 +44,7 @@ fn compile(compiler: &str, flags: &[&str], source: &Path, object: &Path) {
 #[test]
 fn ppc64_call_across_input_section_larger_than_branch_range_links() {
     let gcc = "powerpc64le-linux-gnu-gcc";
-    if !have(gcc) {
+    if !available(gcc) {
         eprintln!("skipping: {gcc} not installed");
         return;
     }

@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,14 +37,6 @@ fn clang(t: &TestDir, target: &str, name: &str, source: &str, flags: &[&str]) ->
 fn link(linker: &Path, dir: &Path, args: &[&str], what: &str) {
     let out = Command::new(linker).env("BALD_CACHE", "0").current_dir(dir).args(args).output().expect(what);
     assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn bald_lld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 /// `(sh_addr, sh_size)` of the section called `name` in an ELF32
@@ -98,7 +91,7 @@ fn lld_orphan_after_rodata_does_not_take_a_dropped_empty_sections_region() {
     let object = object.to_str().unwrap();
     let args = |out: &'static str| ["-T", "fw.ld", object, "-o", out];
     link(&reference_lld_path(Flavor::LdLld), t.dir.path(), &args("fw.lld"), "reference ld.lld");
-    link(&bald_lld(t.dir.path()), t.dir.path(), &args("fw.bald"), "bald as ld.lld");
+    link(&bald_as(t.dir.path(), "ld.lld"), t.dir.path(), &args("fw.bald"), "bald as ld.lld");
 
     let reference = elf32_section(&t.path("fw.lld"), ".fw_version").expect("LLD output has .fw_version");
     let rodata = elf32_section(&t.path("fw.lld"), ".rodata").expect("LLD output has .rodata");

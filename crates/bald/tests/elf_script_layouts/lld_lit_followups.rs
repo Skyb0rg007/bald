@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, readelf_stdout, sym_addr};
@@ -15,10 +16,7 @@ fn link(linker: &Path, image: &Path, objects: &[&Path], flags: &[&str]) {
 
 /// bald run as ld.lld, then the reference LLD.
 fn linkers(t: &TestDir) -> [PathBuf; 2] {
-    let lld = t.path("ld.lld");
-    if !lld.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-    }
+    let lld = bald_as(t.dir.path(), "ld.lld");
     [lld, reference_lld_path(Flavor::LdLld)]
 }
 

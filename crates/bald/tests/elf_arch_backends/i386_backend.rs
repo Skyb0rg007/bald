@@ -1,24 +1,9 @@
 #![cfg(target_os = "linux")]
 use crate::support::{function_bytes, tool};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-i386-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// `ld` (GNU personality) or `ld.lld` (LLD personality) naming bald.
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 fn assemble_with(dir: &Path, name: &str, flags: &[&str], source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -34,7 +19,7 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 fn link_as(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, personality))
+    Command::new(bald_as(dir, personality))
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .arg("-m")
@@ -63,9 +48,10 @@ const GOT_SETUP: &str = "call 9f\n9: pop %ebx\n addl $_GLOBAL_OFFSET_TABLE_+[.-9
 /// `i686-linux-gnu-ld`; LLD 23 does not implement `R_386_TLS_IE_32`).
 #[test]
 fn a34_i386_01_gottpoff_relaxes_to_local_exec_in_executables() {
-    let dir = scratch("ie32");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "a",
         &format!(
             ".globl _start\n_start:\n {GOT_SETUP} movl x@gottpoff(%ebx), %ecx\n subl x@gottpoff(%ebx), %eax\n ret\n\
@@ -73,7 +59,7 @@ fn a34_i386_01_gottpoff_relaxes_to_local_exec_in_executables() {
         ),
     );
     for mode in ["-no-pie", "-pie"] {
-        linked(&dir, &[mode, "a.o", "-o", "out"]);
+        linked(dir, &[mode, "a.o", "-o", "out"]);
         let code = function_bytes(&dir.join("out"), "_start");
         assert!(code.iter().any(|insn| insn == "c7 c1 04 00 00 00"), "{mode}: {code:?}");
         assert!(code.iter().any(|insn| insn == "81 e8 04 00 00 00"), "{mode}: {code:?}");
@@ -89,17 +75,18 @@ fn a34_i386_01_gottpoff_relaxes_to_local_exec_in_executables() {
 /// %gs:0,%eax; addl x@gotntpoff(%ebx),%eax`).
 #[test]
 fn a34_i386_02_shared_gd_and_desc_relax_to_ie_when_ie_is_used() {
-    let dir = scratch("gdie");
-    assemble(&dir, "t", ".globl ___tls_get_addr\n.type ___tls_get_addr,@function\n___tls_get_addr: ret\n");
-    linked(&dir, &["-shared", "t.o", "-soname", "libt.so", "-o", "libt.so"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "t", ".globl ___tls_get_addr\n.type ___tls_get_addr,@function\n___tls_get_addr: ret\n");
+    linked(dir, &["-shared", "t.o", "-soname", "libt.so", "-o", "libt.so"]);
     assemble(
-        &dir,
+        dir,
         "g",
         ".globl f\nf:\n leal x@tlsgd(,%ebx,1), %eax\n call ___tls_get_addr@PLT\n leal y@tlsdesc(%ebx), %eax\n \
          call *y@tlscall(%eax)\n movl x@gotntpoff(%ebx), %eax\n movl y@gotntpoff(%ebx), %eax\n ret\n\
          .section .tdata,\"awT\",@progbits\n.globl x, y\nx: .long 1\ny: .long 2\n",
     );
-    linked(&dir, &["-shared", "g.o", "libt.so", "-o", "out.so"]);
+    linked(dir, &["-shared", "g.o", "libt.so", "-o", "out.so"]);
     let relocs = tool("readelf", &["-r", "-W"], &dir.join("out.so"));
     assert!(!relocs.contains("DTPMOD32") && !relocs.contains("DTPOFF32") && !relocs.contains("TLS_DESC"), "{relocs}");
     let code = function_bytes(&dir.join("out.so"), "f");
@@ -114,9 +101,10 @@ fn a34_i386_02_shared_gd_and_desc_relax_to_ie_when_ie_is_used() {
 /// also leaves GOT32 `mov` alone in a PIE, as does bald's ld.lld mode.
 #[test]
 fn a34_i386_03_got32_without_x_is_not_relaxed() {
-    let dir = scratch("got32");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble_with(
-        &dir,
+        dir,
         "a",
         &["-mrelax-relocations=no"],
         &format!(".globl _start\n_start:\n {GOT_SETUP} movl x@GOT(%ebx), %eax\n ret\n.data\n.globl x\nx: .long 1\n"),
@@ -124,7 +112,7 @@ fn a34_i386_03_got32_without_x_is_not_relaxed() {
     let relocs = tool("readelf", &["-r", "-W"], &dir.join("a.o"));
     assert!(relocs.contains("R_386_GOT32 ") && !relocs.contains("GOT32X"), "{relocs}");
     for mode in ["-pie", "-no-pie"] {
-        linked(&dir, &[mode, "a.o", "-o", "out"]);
+        linked(dir, &[mode, "a.o", "-o", "out"]);
         let code = function_bytes(&dir.join("out"), "_start");
         assert!(code.iter().any(|insn| insn.starts_with("8b 83")), "{mode}: {code:?}");
     }
@@ -137,9 +125,10 @@ fn a34_i386_03_got32_without_x_is_not_relaxed() {
 /// bald's ld.lld mode also keep the load).
 #[test]
 fn a34_i386_04_got32x_with_an_addend_is_not_relaxed() {
-    let dir = scratch("got32xadd");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "a",
         &format!(
             ".globl _start\n_start:\n {GOT_SETUP} movl x@GOT+4(%ebx), %eax\n movl y@GOT(%ebx), %ecx\n ret\n\
@@ -149,7 +138,7 @@ fn a34_i386_04_got32x_with_an_addend_is_not_relaxed() {
     let relocs = tool("readelf", &["-r", "-W"], &dir.join("a.o"));
     assert!(relocs.contains("R_386_GOT32X"), "{relocs}");
     for mode in ["-pie", "-no-pie"] {
-        linked(&dir, &[mode, "a.o", "-o", "out"]);
+        linked(dir, &[mode, "a.o", "-o", "out"]);
         let code = function_bytes(&dir.join("out"), "_start");
         let load = code
             .iter()
@@ -165,9 +154,10 @@ fn a34_i386_04_got32x_with_an_addend_is_not_relaxed() {
 /// ld 2.44).
 #[test]
 fn a34_i386_05_emit_relocs_retypes_relaxed_got32x() {
-    let dir = scratch("emitrel");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "e",
         &format!(
             ".globl _start\n_start:\n {GOT_SETUP} movl x@GOT(%ebx), %eax\n call *f@GOT(%ebx)\n ret\n.globl f\nf: ret\n\
@@ -175,7 +165,7 @@ fn a34_i386_05_emit_relocs_retypes_relaxed_got32x() {
         ),
     );
     for (mode, load) in [("-pie", "R_386_GOTOFF"), ("-no-pie", "R_386_32")] {
-        linked(&dir, &[mode, "--emit-relocs", "e.o", "-o", "out"]);
+        linked(dir, &[mode, "--emit-relocs", "e.o", "-o", "out"]);
         let relocs: Vec<String> = tool("readelf", &["-r", "-W"], &dir.join("out"))
             .lines()
             .filter_map(|line| {
@@ -195,14 +185,15 @@ fn a34_i386_05_emit_relocs_retypes_relaxed_got32x() {
 /// fb ff 25 <slot>`.
 #[test]
 fn a34_i386_06_ibt_iplt_entries_start_with_endbr32() {
-    let dir = scratch("ibtiplt");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "f",
         ".globl _start\n_start:\n movl $g, %ecx\n call *%ecx\n ret\nimpl: ret\n.type g, @gnu_indirect_function\n.globl g\n\
          g: movl $impl, %eax\n ret\n",
     );
-    linked(&dir, &["-static", "-z", "ibtplt", "f.o", "-o", "out"]);
+    linked(dir, &["-static", "-z", "ibtplt", "f.o", "-o", "out"]);
     let start = function_bytes(&dir.join("out"), "_start");
     let mov = start.first().expect("_start disassembles");
     let imm: Vec<u8> = mov.split(' ').skip(1).map(|b| u8::from_str_radix(b, 16).unwrap()).collect();
@@ -224,14 +215,15 @@ fn a34_i386_06_ibt_iplt_entries_start_with_endbr32() {
 /// SIZE32).
 #[test]
 fn a34_i386_07_size32_against_an_absolute_symbol_is_refused_in_pic_output() {
-    let dir = scratch("sizeabs");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "b",
         ".globl _start\n_start: ret\n.data\n.long ab@SIZE\n.globl ab\n.hidden ab\nab = 0x10\n.size ab, 7\n",
     );
     for mode in ["-pie", "-shared"] {
-        let out = link_as(&dir, "ld", &[mode, "b.o", "-o", "out"]);
+        let out = link_as(dir, "ld", &[mode, "b.o", "-o", "out"]);
         assert!(!out.status.success(), "{mode}: bald accepted R_386_SIZE32 against an absolute symbol");
     }
 }
@@ -245,16 +237,17 @@ fn a34_i386_07_size32_against_an_absolute_symbol_is_refused_in_pic_output() {
 /// without one (GNU ld 2.44, `-no-pie` and `-pie`: one `R_386_TLS_TPOFF`).
 #[test]
 fn a34_i386_08_gd_to_ie_shares_an_existing_gotntpoff_slot() {
-    let dir = scratch("gdieslot");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "dso",
         ".globl ___tls_get_addr\n.type ___tls_get_addr,@function\n___tls_get_addr: ret\n\
          .section .tbss,\"awT\",@nobits\n.globl dv\n.type dv,@object\n.size dv,4\ndv: .zero 4\n",
     );
-    linked(&dir, &["-shared", "dso.o", "-soname", "libdso.so", "-o", "libdso.so"]);
+    linked(dir, &["-shared", "dso.o", "-soname", "libdso.so", "-o", "libdso.so"]);
     assemble(
-        &dir,
+        dir,
         "h",
         &format!(
             ".globl _start\n_start:\n {GOT_SETUP} leal dv@tlsgd(,%ebx,1), %eax\n call ___tls_get_addr@PLT\n \
@@ -262,7 +255,7 @@ fn a34_i386_08_gd_to_ie_shares_an_existing_gotntpoff_slot() {
         ),
     );
     for mode in ["-no-pie", "-pie"] {
-        linked(&dir, &[mode, "h.o", "libdso.so", "-o", "out"]);
+        linked(dir, &[mode, "h.o", "libdso.so", "-o", "out"]);
         let relocs = tool("readelf", &["-r", "-W"], &dir.join("out"));
         assert!(relocs.contains("R_386_TLS_TPOFF ") && !relocs.contains("TPOFF32"), "{mode}: {relocs}");
     }
@@ -277,11 +270,12 @@ fn a34_i386_08_gd_to_ie_shares_an_existing_gotntpoff_slot() {
 /// refuses both ("unresolvable R_386_16 relocation").
 #[test]
 fn a34_i386_09_lld_narrow_absolute_to_a_library_function_is_its_canonical_plt() {
-    let dir = scratch("narrowplt");
-    assemble(&dir, "d", ".text\n.globl dfun\n.type dfun,@function\ndfun: ret\n");
-    linked_as(&dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
-    assemble(&dir, "c", ".globl _start\n_start: ret\n.word dfun\n");
-    linked_as(&dir, "ld.lld", &["--image-base=0x1000", "-z", "norelro", "c.o", "libd.so", "-o", "out"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "d", ".text\n.globl dfun\n.type dfun,@function\ndfun: ret\n");
+    linked_as(dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
+    assemble(dir, "c", ".globl _start\n_start: ret\n.word dfun\n");
+    linked_as(dir, "ld.lld", &["--image-base=0x1000", "-z", "norelro", "c.o", "libd.so", "-o", "out"]);
     let start = function_bytes(&dir.join("out"), "_start");
     let syms = tool("readelf", &["--dyn-syms", "-W"], &dir.join("out"));
     let value = syms
@@ -294,7 +288,7 @@ fn a34_i386_09_lld_narrow_absolute_to_a_library_function_is_its_canonical_plt() 
     let dump = tool("objdump", &["-s", "-j", ".text"], &dir.join("out"));
     let expected = format!("c3{:02x}{:02x}", value & 0xff, (value >> 8) & 0xff);
     assert!(dump.contains(&expected), "want {expected} in\n{dump}");
-    let out = link_as(&dir, "ld.lld", &["c.o", "libd.so", "-o", "far"]);
+    let out = link_as(dir, "ld.lld", &["c.o", "libd.so", "-o", "far"]);
     assert!(!out.status.success(), "a canonical PLT address above 0xffff fit R_386_16");
 }
 
@@ -306,13 +300,14 @@ fn a34_i386_09_lld_narrow_absolute_to_a_library_function_is_its_canonical_plt() 
 /// library.
 #[test]
 fn a34_i386_10_lld_narrow_absolute_to_a_preemptible_symbol_is_refused() {
-    let dir = scratch("narrowpre");
-    assemble(&dir, "d", ".text\n.globl dfun\n.type dfun,@function\ndfun: ret\n");
-    linked_as(&dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
-    assemble(&dir, "a", ".globl _start\n_start: ret\n.word asym\n.byte asym\n.globl asym\nasym = 0x40\n");
-    let out = link_as(&dir, "ld.lld", &["-shared", "a.o", "-o", "a.so"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "d", ".text\n.globl dfun\n.type dfun,@function\ndfun: ret\n");
+    linked_as(dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
+    assemble(dir, "a", ".globl _start\n_start: ret\n.word asym\n.byte asym\n.globl asym\nasym = 0x40\n");
+    let out = link_as(dir, "ld.lld", &["-shared", "a.o", "-o", "a.so"]);
     assert!(!out.status.success(), "-shared: R_386_16 against the exported absolute `asym` linked");
-    assemble(&dir, "w", ".globl _start\n_start: ret\n.word wsym\n.weak wsym\n");
-    let out = link_as(&dir, "ld.lld", &["-pie", "w.o", "libd.so", "-o", "w"]);
+    assemble(dir, "w", ".globl _start\n_start: ret\n.word wsym\n.weak wsym\n");
+    let out = link_as(dir, "ld.lld", &["-pie", "w.o", "libd.so", "-o", "w"]);
     assert!(!out.status.success(), "-pie: R_386_16 against the undefined weak `wsym` linked");
 }

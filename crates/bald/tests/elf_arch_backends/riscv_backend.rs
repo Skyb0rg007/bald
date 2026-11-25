@@ -1,32 +1,14 @@
 #![cfg(target_os = "linux")]
-use crate::support::tool;
-use bald_test_support_base::bald_executable;
+use crate::support::{link, linked, tool};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, read_at_va};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
+use std::process::Command;
 
 fn tools() -> bool {
-    have("llvm-mc") && have("llvm-readelf") && have("llvm-objdump")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-riscv-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
+    available("llvm-mc") && available("llvm-readelf") && available("llvm-objdump")
 }
 
 /// Assemble rv64gc code without linker-relaxation markers.
@@ -43,15 +25,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
     obj
-}
-
-fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
-}
-
-fn linked(dir: &Path, flavor: &str, args: &[&str]) {
-    let out = link(dir, flavor, args);
-    assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// A section's `(address, size)` from `readelf -S`.
@@ -75,14 +48,15 @@ fn a34_riscv_01_lld_mode_does_not_rewrite_an_out_of_reach_auipc_to_lui() {
     if !tools() {
         return;
     }
-    let dir = scratch("lui-instead");
-    assemble(&dir, "a", ".text\n.globl _start\n_start:\n1: auipc a0, %pcrel_hi(t)\n addi a0, a0, %pcrel_lo(1b)\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "a", ".text\n.globl _start\n_start:\n1: auipc a0, %pcrel_hi(t)\n addi a0, a0, %pcrel_lo(1b)\n");
     let args = ["a.o", "-Ttext=0x100000000", "--defsym", "t=0x1234", "-o"];
     // GNU mode keeps GNU ld's rewrite.
-    linked(&dir, "ld", &[&args[..], &["gnu"]].concat());
+    linked(dir, "ld", &[&args[..], &["gnu"]].concat());
     let text = tool("llvm-objdump", &["-d", "--no-show-raw-insn"], &dir.join("gnu"));
     assert!(text.contains("lui\ta0, 0x1"), "{text}");
-    let out = link(&dir, "ld.lld", &[&args[..], &["lld"]].concat());
+    let out = link(dir, "ld.lld", &[&args[..], &["lld"]].concat());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && stderr.contains("out of range"), "LLD 23 refuses the auipc: {stderr}");
 }
@@ -96,11 +70,12 @@ fn a34_riscv_02_gnu_shared_pcrel_to_a_preemptible_absolute_symbol_is_refused() {
     if !tools() {
         return;
     }
-    let dir = scratch("pcrel-abs-shared");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     // In another object, so the assembler cannot fold the absolute value.
-    assemble(&dir, "a", ".text\n.globl f\nf:\n1: auipc a0, %pcrel_hi(abs1)\n addi a0, a0, %pcrel_lo(1b)\n ret\n");
-    assemble(&dir, "b", ".globl abs1\n.set abs1, 0x100100\n");
-    let out = link(&dir, "ld", &["-shared", "a.o", "b.o", "-o", "a.so"]);
+    assemble(dir, "a", ".text\n.globl f\nf:\n1: auipc a0, %pcrel_hi(abs1)\n addi a0, a0, %pcrel_lo(1b)\n ret\n");
+    assemble(dir, "b", ".globl abs1\n.set abs1, 0x100100\n");
+    let out = link(dir, "ld", &["-shared", "a.o", "b.o", "-o", "a.so"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && stderr.contains("abs1"), "GNU ld 2.44 refuses the link: {stderr}");
 }
@@ -117,15 +92,16 @@ fn a34_riscv_03_gnu_pic_lone_lo12_links_with_link_time_low_bits() {
     if !tools() {
         return;
     }
-    let dir = scratch("pic-lo12");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "a",
         ".text\n.globl _start\n_start:\n addi a0, a0, %lo(loc)\n sw a0, %lo(gd)(a1)\n ret\n\
          .data\n.zero 0x10\nloc: .quad 0\n.globl gd\ngd: .quad 0\n",
     );
     for mode in ["-pie", "-shared"] {
-        let out = link(&dir, "ld", &[mode, "a.o", "-o", "out"]);
+        let out = link(dir, "ld", &[mode, "a.o", "-o", "out"]);
         assert!(out.status.success(), "{mode}: GNU ld 2.44 links a lone %lo: {}", String::from_utf8_lossy(&out.stderr));
         let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
         assert!(!relocs.contains("R_RISCV_LO12"), "{mode}: {relocs}");
@@ -143,16 +119,17 @@ fn a34_riscv_04_gnu_pcrel_lo12_against_a_section_symbol_with_an_addend_is_refuse
     if !tools() {
         return;
     }
-    let dir = scratch("pcrel-lo-section");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "a",
         ".option norvc\n.text\n.globl _start\n_start:\n auipc a0, %pcrel_hi(var)\n auipc a1, %pcrel_hi(var+32)\n\
          .reloc ., R_RISCV_PCREL_LO12_I, .text+4\n addi a0, a0, 0\n.data\nvar: .zero 64\n",
     );
     let syms = tool("llvm-readelf", &["-r", "-W"], &dir.join("a.o"));
     assert!(syms.contains(".text + 4"), "the LO12 names the section symbol: {syms}");
-    let out = link(&dir, "ld", &["a.o", "-o", "out"]);
+    let out = link(dir, "ld", &["a.o", "-o", "out"]);
     assert!(
         !out.status.success(),
         "GNU ld 2.44 refuses a %pcrel_lo section symbol with an addend: {}",
@@ -176,19 +153,20 @@ fn a34_riscv_05_lld_mode_riscv_cfi_options_act_like_lld() {
     if !tools() {
         return;
     }
-    let dir = scratch("zicfiss");
-    assemble(&dir, "a", &format!("{}.text\n.globl _start\n_start: ret\n", feature_note(1)));
-    assemble(&dir, "b", &format!("{}.text\n.globl g\ng: ret\n", feature_note(1)));
-    linked(&dir, "ld.lld", &["-z", "zicfiss=always", "a.o", "b.o", "-o", "forced"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "a", &format!("{}.text\n.globl _start\n_start: ret\n", feature_note(1)));
+    assemble(dir, "b", &format!("{}.text\n.globl g\ng: ret\n", feature_note(1)));
+    linked(dir, "ld.lld", &["-z", "zicfiss=always", "a.o", "b.o", "-o", "forced"]);
     // FEATURE_1_AND's type, size and value words, as `readelf -x` prints them.
     let notes = tool("llvm-readelf", &["-x", ".note.gnu.property"], &dir.join("forced"));
     assert!(notes.contains("000000c0 04000000 03000000"), "LLD 23 adds CFI_SS: {notes}");
     for report in ["zicfiss-report=error", "zicfilp-unlabeled-report=error"] {
         let lacking = if report.starts_with("zicfiss") { "a.o" } else { "c.o" };
         if lacking == "c.o" {
-            assemble(&dir, "c", &format!("{}.text\n.globl h\nh: ret\n", feature_note(2)));
+            assemble(dir, "c", &format!("{}.text\n.globl h\nh: ret\n", feature_note(2)));
         }
-        let out = link(&dir, "ld.lld", &["-z", report, lacking, "b.o", "-o", "reported"]);
+        let out = link(dir, "ld.lld", &["-z", report, lacking, "b.o", "-o", "reported"]);
         assert!(
             !out.status.success(),
             "-z {report}: LLD 23 refuses an input lacking the property: {}",
@@ -211,9 +189,10 @@ fn a34_riscv_06_gnu_data_segment_saves_a_page_like_lang_size_segment() {
     if !tools() {
         return;
     }
-    let dir = scratch("page-saving");
-    assemble(&dir, "a", ".text\n.globl _start\n_start: ret\n.data\n.zero 0x2000\n.bss\n.zero 0xf60\n");
-    linked(&dir, "ld", &["a.o", "-o", "out"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "a", ".text\n.globl _start\n_start: ret\n.data\n.zero 0x2000\n.bss\n.zero 0xf60\n");
+    linked(dir, "ld", &["a.o", "-o", "out"]);
     let image = dir.join("out");
     let (text, text_size) = section(&image, ".text");
     let (data, _) = section(&image, ".data");
@@ -233,15 +212,16 @@ fn a34_riscv_07_lld_pie_readonly_word_to_a_library_symbol_uses_copy_and_canonica
     if !tools() {
         return;
     }
-    let dir = scratch("pie-rodata-import");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "lib",
         ".text\n.globl f1\n.type f1,@function\nf1: ret\n.data\n.globl dv\n.type dv,@object\n.size dv,8\ndv: .quad 1\n",
     );
-    assemble(&dir, "main", ".text\n.globl _start\n_start: ret\n.section .rodata\n.quad dv\n.quad f1\n");
-    linked(&dir, "ld.lld", &["-shared", "lib.o", "-o", "lib.so"]);
-    let out = link(&dir, "ld.lld", &["-pie", "main.o", "lib.so", "-o", "out"]);
+    assemble(dir, "main", ".text\n.globl _start\n_start: ret\n.section .rodata\n.quad dv\n.quad f1\n");
+    linked(dir, "ld.lld", &["-shared", "lib.o", "-o", "lib.so"]);
+    let out = link(dir, "ld.lld", &["-pie", "main.o", "lib.so", "-o", "out"]);
     assert!(out.status.success(), "LLD 23 links it: {}", String::from_utf8_lossy(&out.stderr));
     let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
     assert!(relocs.contains("R_RISCV_COPY") && relocs.contains("R_RISCV_JUMP_SLOT"), "{relocs}");
@@ -309,10 +289,11 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
     if !tools() {
         return;
     }
-    let dir = scratch("tlsdesc-addend");
-    assemble(&dir, "ext", ".section .tbss,\"awT\",@nobits\n.globl ext\next: .zero 16\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "ext", ".section .tbss,\"awT\",@nobits\n.globl ext\next: .zero 16\n");
     assemble(
-        &dir,
+        dir,
         "main",
         ".text\n.globl _start\n_start:\n\
          .La: auipc a0, %tlsdesc_hi(lv+8)\n ld a1, %tlsdesc_load_lo(.La)(a0)\n\
@@ -323,9 +304,9 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
     );
     for (name, linker, lld) in [
         ("gnu-reference", PathBuf::from("riscv64-linux-gnu-ld"), false),
-        ("gnu", driver(&dir, "ld"), false),
+        ("gnu", bald_as(dir, "ld"), false),
         ("lld-reference", reference_lld_path(Flavor::LdLld), true),
-        ("lld", driver(&dir, "ld.lld"), true),
+        ("lld", bald_as(dir, "ld.lld"), true),
     ] {
         if name == "gnu-reference" && !available("riscv64-linux-gnu-ld") {
             eprintln!("skipping GNU reference row: riscv64-linux-gnu-ld unavailable");
@@ -343,7 +324,7 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
             for _ in 0..2 {
                 let run = |args: &[&str]| {
                     let out = Command::new(&linker)
-                        .current_dir(&dir)
+                        .current_dir(dir)
                         .env("BALD_PERSONALITY", if lld { "lld" } else { "gnu" })
                         .env("BALD_CACHE", &cache)
                         .args(args)

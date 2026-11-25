@@ -1,30 +1,12 @@
 #![cfg(target_os = "linux")]
-use crate::support::tool;
-use bald_test_support_base::bald_executable;
+use crate::support::{link, tool};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
+use std::process::Command;
 
 fn tools() -> bool {
-    have("llvm-mc") && have("llvm-readelf") && have("llvm-objdump")
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-aarch64-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
+    available("llvm-mc") && available("llvm-readelf") && available("llvm-objdump")
 }
 
 fn assemble(dir: &Path, name: &str, source: &str) -> String {
@@ -40,10 +22,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> String {
         .unwrap();
     assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
     obj
-}
-
-fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
 fn linked(dir: &Path, flavor: &str, args: &[&str]) -> PathBuf {
@@ -95,13 +73,14 @@ fn a34_aarch64_01_lld_relaxes_adrp_add_to_nop_adr() {
     if !tools() {
         return;
     }
-    let dir = scratch("adrp-add-adr");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "a",
         ".text\n.globl _start\n_start:\n adrp x0, a\n add x0, x0, :lo12:a\n adrp x1, :got:a\n ldr x1, [x1, :got_lo12:a]\n ret\n.data\n.globl a\na: .quad 1\n",
     );
-    let image = linked(&dir, "ld.lld", &[&obj, "-o", "a"]);
+    let image = linked(dir, "ld.lld", &[&obj, "-o", "a"]);
     let start = symbol(&image, "_start");
     let a = symbol(&image, "a");
     assert!(a.abs_diff(start) < 1 << 20, "a is within adr reach: {start:#x} -> {a:#x}");
@@ -123,14 +102,15 @@ fn a34_aarch64_02_lld_relaxes_got_loads_of_absolute_symbols_outside_pic() {
     if !tools() {
         return;
     }
-    let dir = scratch("got-abs");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let main = assemble(
-        &dir,
+        dir,
         "main",
         ".text\n.globl _start\n_start:\n adrp x0, :got:abs\n ldr x0, [x0, :got_lo12:abs]\n ret\n",
     );
-    let abs = assemble(&dir, "abs", ".globl abs\nabs = 0x12345678\n");
-    let image = linked(&dir, "ld.lld", &[&main, &abs, "-o", "a"]);
+    let abs = assemble(dir, "abs", ".globl abs\nabs = 0x12345678\n");
+    let image = linked(dir, "ld.lld", &[&main, &abs, "-o", "a"]);
     let code = words(&image, symbol(&image, "_start"), 2);
     assert_eq!(code.len(), 2, "{code:x?}");
     assert!(
@@ -155,15 +135,16 @@ fn a34_aarch64_03_gnu_shared_gd_and_desc_relax_to_ie_when_ie_is_used() {
     if !tools() {
         return;
     }
-    let dir = scratch("shared-gd-ie");
-    let lib = assemble(&dir, "lib", TLS_LIB);
-    linked(&dir, "ld", &["-shared", &lib, "-o", "lib.so"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    let lib = assemble(dir, "lib", TLS_LIB);
+    linked(dir, "ld", &["-shared", &lib, "-o", "lib.so"]);
     let main = assemble(
-        &dir,
+        dir,
         "m",
         ".text\n.globl f\nf:\n adrp x0, :tlsdesc:ev\n ldr x1, [x0, :tlsdesc_lo12:ev]\n add x0, x0, :tlsdesc_lo12:ev\n .tlsdesccall ev\n blr x1\n adrp x3, :gottprel:ev\n ldr x3, [x3, :gottprel_lo12:ev]\n adrp x0, :tlsdesc:ev2\n ldr x1, [x0, :tlsdesc_lo12:ev2]\n add x0, x0, :tlsdesc_lo12:ev2\n .tlsdesccall ev2\n blr x1\n adrp x3, :gottprel:ev2\n ldr x3, [x3, :gottprel_lo12:ev2]\n ret\n",
     );
-    let image = linked(&dir, "ld", &["-shared", &main, "lib.so", "-o", "m.so"]);
+    let image = linked(dir, "ld", &["-shared", &main, "lib.so", "-o", "m.so"]);
     let relocs = readelf(&["-r", "-W"], &image);
     for rtype in ["R_AARCH64_TLSDESC", "R_AARCH64_TLS_DTPMOD64", "R_AARCH64_TLS_DTPREL64"] {
         assert!(!relocs.contains(rtype), "GNU ld 2.44 relaxes GD/TLSDESC to IE when IE is used: {relocs}");
@@ -179,18 +160,19 @@ fn a34_aarch64_04_gnu_pie_refuses_pc_relative_references_to_library_symbols() {
     if !tools() {
         return;
     }
-    let dir = scratch("pie-pcrel-import");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let lib = assemble(
-        &dir,
+        dir,
         "lib",
         ".data\n.globl obj\n.type obj,%object\n.size obj,8\nobj: .quad 5\n.text\n.globl fn\n.type fn,%function\nfn: ret\n",
     );
-    linked(&dir, "ld", &["-shared", &lib, "-o", "lib.so"]);
+    linked(dir, "ld", &["-shared", &lib, "-o", "lib.so"]);
     for (name, code) in
         [("object", " adrp x0, obj\n add x0, x0, :lo12:obj\n"), ("function", " adrp x0, fn\n add x0, x0, :lo12:fn\n")]
     {
-        let main = assemble(&dir, name, &format!(".text\n.globl _start\n_start:\n{code} ret\n"));
-        let out = link(&dir, "ld", &["-pie", &main, "lib.so", "-o", "m"]);
+        let main = assemble(dir, name, &format!(".text\n.globl _start\n_start:\n{code} ret\n"));
+        let out = link(dir, "ld", &["-pie", &main, "lib.so", "-o", "m"]);
         assert!(
             !out.status.success(),
             "{name}: GNU ld 2.44 refuses a PIE's ADR_PREL_PG_HI21 against a library symbol (\"which may bind externally\")"
@@ -209,13 +191,14 @@ fn a34_aarch64_05_gnu_local_canonical_ifunc_keeps_its_resolver_in_symtab() {
     if !tools() {
         return;
     }
-    let dir = scratch("local-ifunc-symtab");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "a",
         ".text\n.globl _start\n_start:\n bl li\n adrp x0, li\n add x0, x0, :lo12:li\n ret\n.type li,%gnu_indirect_function\nli: ret\n",
     );
-    let image = linked(&dir, "ld", &["-static", &obj, "-o", "a"]);
+    let image = linked(dir, "ld", &["-static", &obj, "-o", "a"]);
     let all = readelf(&["-s", "-W"], &image);
     let line = all.lines().find(|line| line.split_whitespace().last() == Some("li")).expect("li in .symtab");
     assert!(line.contains("IFUNC"), "GNU ld 2.44 keeps the local IFUNC at its resolver: {line}");
@@ -232,13 +215,14 @@ fn a34_aarch64_06_gnu_shared_initial_exec_sets_no_static_tls_flag() {
     if !tools() {
         return;
     }
-    let dir = scratch("static-tls-flag");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "ie",
         ".text\n.globl f\nf:\n adrp x2, :gottprel:v\n ldr x2, [x2, :gottprel_lo12:v]\n ret\n.globl v\n.section .tbss,\"awT\",%nobits\nv: .space 8\n",
     );
-    let image = linked(&dir, "ld", &["-shared", &obj, "-o", "ie.so"]);
+    let image = linked(dir, "ld", &["-shared", &obj, "-o", "ie.so"]);
     let dynamic = readelf(&["-d"], &image);
     assert!(!dynamic.contains("STATIC_TLS"), "GNU ld 2.44 (AArch64) writes no DF_STATIC_TLS: {dynamic}");
 }
@@ -256,13 +240,14 @@ fn a34_aarch64_07_gnu_shared_protected_tls_and_untyped_data_stay_symbolic() {
     if !tools() {
         return;
     }
-    let dir = scratch("protected-tls");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "p",
         ".text\n.globl f\nf:\n adrp x0, :tlsdesc:hv\n ldr x1, [x0, :tlsdesc_lo12:hv]\n add x0, x0, :tlsdesc_lo12:hv\n .tlsdesccall hv\n blr x1\n adrp x2, :gottprel:hw\n ldr x2, [x2, :gottprel_lo12:hw]\n ret\n.globl hv, hw, pd\n.protected hv, hw, pd\n.section .tbss,\"awT\",%nobits\nhv: .space 8\nhw: .space 8\n.data\npd: .quad 1\n.quad pd\n",
     );
-    let image = linked(&dir, "ld", &["-shared", &obj, "-o", "p.so"]);
+    let image = linked(dir, "ld", &["-shared", &obj, "-o", "p.so"]);
     let relocs = readelf(&["-r", "-W"], &image);
     let named = |rtype: &str, name: &str| {
         relocs.lines().any(|line| line.contains(rtype) && line.split_whitespace().any(|word| word == name))
@@ -285,13 +270,14 @@ fn a34_aarch64_08_gnu_no_relax_still_relaxes_initial_exec() {
     if !tools() {
         return;
     }
-    let dir = scratch("no-relax-ie");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "ie",
         ".text\n.globl _start\n_start:\n adrp x2, :gottprel:v\n ldr x2, [x2, :gottprel_lo12:v]\n ret\n.section .tbss,\"awT\",%nobits\nv: .space 8\n",
     );
-    let image = linked(&dir, "ld", &["--no-relax", &obj, "-o", "a"]);
+    let image = linked(dir, "ld", &["--no-relax", &obj, "-o", "a"]);
     let code = words(&image, symbol(&image, "_start"), 2);
     assert_eq!(code.len(), 2, "{code:x?}");
     assert!(
@@ -310,13 +296,14 @@ fn a34_aarch64_09_gnu_emit_relocs_keeps_relaxed_initial_exec_types() {
     if !tools() {
         return;
     }
-    let dir = scratch("emit-relocs-ie");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "ie",
         ".text\n.globl _start\n_start:\n adrp x2, :gottprel:v\n ldr x2, [x2, :gottprel_lo12:v]\n ret\n.section .tbss,\"awT\",%nobits\nv: .space 8\n",
     );
-    let image = linked(&dir, "ld", &["--emit-relocs", &obj, "-o", "a"]);
+    let image = linked(dir, "ld", &["--emit-relocs", &obj, "-o", "a"]);
     let code = words(&image, symbol(&image, "_start"), 1);
     assert_eq!(code.first().map(|word| word & 0xff80_0000), Some(0xd280_0000), "relaxed to movz: {code:08x?}");
     let relocs = readelf(&["-r", "-W"], &image);
@@ -340,13 +327,14 @@ fn a34_aarch64_10_lld_position_dependent_thunks_are_absolute() {
     if !tools() {
         return;
     }
-    let dir = scratch("abs-thunk");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "t",
         ".text\n.globl _start\n.type _start,%function\n_start:\n bl far\n ret\n.section .far,\"ax\"\n.globl far\n.type far,%function\nfar: ret\n",
     );
-    let image = linked(&dir, "ld.lld", &["-Ttext=0x10000000", "--section-start=.far=0x20000000", &obj, "-o", "a"]);
+    let image = linked(dir, "ld.lld", &["-Ttext=0x10000000", "--section-start=.far=0x20000000", &obj, "-o", "a"]);
     let symtab = readelf(&["-s", "-W"], &image);
     assert!(symtab.contains("__AArch64AbsLongThunk_far"), "LLD 23 uses an absolute long thunk outside PIC: {symtab}");
 }
@@ -369,9 +357,10 @@ fn a34_aarch64_11_gnu_ttext_at_the_image_base_with_a_build_id_links() {
     if !tools() {
         return;
     }
-    let dir = scratch("ttext-base");
-    let obj = assemble(&dir, "s", ".text\n.globl _start\n_start:\n ret\n");
-    let out = link(&dir, "ld", &["-Ttext=0x400000", "--build-id", &obj, "-o", "a"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    let obj = assemble(dir, "s", ".text\n.globl _start\n_start:\n ret\n");
+    let out = link(dir, "ld", &["-Ttext=0x400000", "--build-id", &obj, "-o", "a"]);
     assert!(
         out.status.success(),
         "GNU ld 2.44 links -Ttext=0x400000 --build-id: {}",
@@ -392,15 +381,16 @@ fn a34_aarch64_12_lld_debug_dtprel_of_an_imported_thread_local_is_zero() {
     if !tools() {
         return;
     }
-    let dir = scratch("debug-dtprel");
-    let lib = assemble(&dir, "lib", TLS_LIB);
-    linked(&dir, "ld.lld", &["-shared", &lib, "-o", "lib.so"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    let lib = assemble(dir, "lib", TLS_LIB);
+    linked(dir, "ld.lld", &["-shared", &lib, "-o", "lib.so"]);
     let obj = assemble(
-        &dir,
+        dir,
         "d",
         ".text\n.globl _start\n_start:\n ret\n.type ev,%tls_object\n.section .debug_info,\"\",%progbits\n.reloc ., R_AARCH64_TLS_DTPREL64, ev\n.xword 0\n.section .tbss,\"awT\",%nobits\nv: .space 8\n",
     );
-    let image = linked(&dir, "ld.lld", &[&obj, "lib.so", "-o", "a"]);
+    let image = linked(dir, "ld.lld", &[&obj, "lib.so", "-o", "a"]);
     let dump = tool("llvm-objdump", &["-s", "-j", ".debug_info"], &image);
     let line = dump.lines().last().unwrap_or_default();
     assert!(

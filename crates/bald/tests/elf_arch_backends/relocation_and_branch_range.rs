@@ -1,23 +1,12 @@
 #![cfg(target_os = "linux")]
 use crate::support::assemble;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
 fn link(dir: &Path, flavor: &str, args: &[&str], obj: &Path, out: &Path) -> Output {
-    Command::new(driver(dir, flavor)).env("BALD_CACHE", "0").args(args).arg(obj).arg("-o").arg(out).output().unwrap()
+    Command::new(bald_as(dir, flavor)).env("BALD_CACHE", "0").args(args).arg(obj).arg("-o").arg(out).output().unwrap()
 }
 
 /// The bytes of `section` in `image`.
@@ -39,7 +28,7 @@ fn section(image: &Path, section: &str) -> Vec<u8> {
 /// executable section, and links.
 #[test]
 fn aarch64_plt32_out_of_range_goes_through_a_thunk_as_in_lld() {
-    if !have("llvm-mc") || !have("llvm-objcopy") {
+    if !available("llvm-mc") || !available("llvm-objcopy") {
         eprintln!("skip: llvm-mc or llvm-objcopy unavailable");
         return;
     }
@@ -72,7 +61,7 @@ fn readelf(args: &[&str], image: &Path) -> String {
 /// forms) allocate just the tls_index pair.
 #[test]
 fn loongarch_tls_gd_low_half_allocates_no_address_slot() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }
@@ -101,7 +90,7 @@ fn loongarch_tls_gd_low_half_allocates_no_address_slot() {
 /// symbol is preemptible.
 #[test]
 fn x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library() {
-    if !have("llvm-mc") || !have("llvm-objcopy") {
+    if !available("llvm-mc") || !available("llvm-objcopy") {
         eprintln!("skip: llvm-mc or llvm-objcopy unavailable");
         return;
     }
@@ -138,7 +127,7 @@ fn x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library(
 
 #[test]
 fn arm_undefined_weak_tls_offsets_are_zero_with_and_without_a_shared_library() {
-    if !have("llvm-mc") || !have("llvm-objcopy") {
+    if !available("llvm-mc") || !available("llvm-objcopy") {
         eprintln!("skip: llvm-mc or llvm-objcopy unavailable");
         return;
     }
@@ -176,7 +165,7 @@ fn arm_undefined_weak_tls_offsets_are_zero_with_and_without_a_shared_library() {
 /// GOT offset plus the addend.
 #[test]
 fn i386_negative_gotie_addend_does_not_overflow() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }
@@ -199,7 +188,7 @@ fn i386_negative_gotie_addend_does_not_overflow() {
 /// `got_addr` with a checked `+`.
 #[test]
 fn ppc64_negative_got_dtprel_addend_does_not_overflow() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }

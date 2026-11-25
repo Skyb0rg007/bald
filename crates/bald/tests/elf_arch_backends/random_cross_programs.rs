@@ -1,19 +1,10 @@
 #![cfg(target_os = "linux")]
 use crate::support::assemble;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
 use std::process::Command;
 
 fn have(tool: &str, arg: &str) -> bool {
     Command::new(tool).arg(arg).output().is_ok_and(|o| o.status.success())
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
 }
 
 /// A Power10 (`-mcpu=power10`, PC-relative) ELFv2 function that does not
@@ -62,7 +53,7 @@ fn a34_crossrand_01_ppc64le_power10_far_savegpr_call_does_not_use_r2() {
     let mut failures = Vec::new();
     for flavor in ["ld", "ld.lld"] {
         let exe = d.join(format!("t-{flavor}"));
-        let out = Command::new(driver(d, flavor))
+        let out = Command::new(bald_as(d, flavor))
             .env("BALD_CACHE", "0")
             .arg("-static")
             .arg("-o")

@@ -1,20 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
+use crate::support::{bald_bin, run_ok, tools};
 use bald_test_support_base::cross::sysroot_path;
-
-/// A directory holding bald symlinks named `ld` and `ld.lld`, for `gcc -B`.
-fn bald_dir(dir: &Path) -> PathBuf {
-    let bin = dir.join("bald-bin");
-    std::fs::create_dir_all(&bin).expect("create bin dir");
-    for name in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), bin.join(name)).expect("symlink bald");
-    }
-    bin
-}
 
 struct Target {
     gcc: &'static str,
@@ -72,7 +62,7 @@ const PPC64LE: Target =
 /// returns what the program prints.
 fn ppc64le_library_program(lib: &str, main: &str, flags: &[&str], map: Option<&str>) -> (String, bool) {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = bald_dir(dir.path());
+    let bin = bald_bin(dir.path());
     std::fs::write(dir.path().join("lib.c"), lib).expect("write lib.c");
     std::fs::write(dir.path().join("main.c"), main).expect("write main.c");
     let mut link = PPC64LE.gcc(dir.path(), &bin);
@@ -93,7 +83,7 @@ fn ppc64le_library_program(lib: &str, main: &str, flags: &[&str], map: Option<&s
 /// from the GOT; prints `f() p() (p == f)`.
 fn arm_pie_ifunc_word_and_got(lld: bool) -> (String, bool) {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = bald_dir(dir.path());
+    let bin = bald_bin(dir.path());
     std::fs::write(
         dir.path().join("main.c"),
         "#include <stdio.h>\n\
@@ -147,7 +137,7 @@ fn x86_64_gnu_non_pie_called_ifunc_is_exported_at_its_plt_entry() {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = bald_dir(dir.path());
+    let bin = bald_bin(dir.path());
     std::fs::write(
         dir.path().join("l.c"),
         "extern int f(void);\n\
@@ -273,7 +263,7 @@ fn ppc64le_gnu_ifunc_slot_stays_in_relro_under_the_default_now_script() {
         return;
     };
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = bald_dir(dir.path());
+    let bin = bald_bin(dir.path());
     std::fs::write(dir.path().join("pie-now.ld"), script).expect("write script");
     std::fs::write(
         dir.path().join("main.c"),

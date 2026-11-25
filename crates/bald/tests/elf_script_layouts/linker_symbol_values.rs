@@ -1,22 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-symval-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 fn gas(dir: &Path, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -29,7 +15,7 @@ fn gas(dir: &Path, name: &str, source: &str) -> PathBuf {
 
 fn linked(dir: &Path, personality: &str, args: &[&str]) {
     let out =
-        Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
+        Command::new(bald_as(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
     assert!(out.status.success(), "bald as {personality} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -101,15 +87,16 @@ const START: &str = ".text\n.globl _start\n_start: ret\n";
 /// `LOCAL INTERNAL`); only GNU ld clears it.
 #[test]
 fn a34_symval_01_lld_demoted_hidden_symbols_keep_visibility() {
-    let t = scratch("01");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "h",
         ".globl _start, hf, inf, habs\n.hidden hf\n.internal inf\n.hidden habs\nhabs = 5\n.text\n_start: ret\nhf: ret\ninf: ret\n",
     );
     for mode in [&[][..], &["-pie"], &["-shared"]] {
         let args: Vec<&str> = mode.iter().copied().chain(["h.o", "-o", "out"]).collect();
-        linked(&t, "ld.lld", &args);
+        linked(t, "ld.lld", &args);
         let out = t.join("out");
         for (name, vis) in [("hf", "HIDDEN"), ("inf", "INTERNAL"), ("habs", "HIDDEN")] {
             let e = entry(&out, false, name);
@@ -123,11 +110,12 @@ fn a34_symval_01_lld_demoted_hidden_symbols_keep_visibility() {
 /// `.symtab` and, under `-pie -E`, in `.dynsym`.
 #[test]
 fn a34_symval_02_gnu_executable_start_is_image_relative() {
-    let t = scratch("02");
-    gas(&t, "a", &format!("{START}.data\n.quad __executable_start, __ehdr_start\n"));
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", &format!("{START}.data\n.quad __executable_start, __ehdr_start\n"));
     for (mode, tables) in [(&["-pie", "-E"][..], &[false, true][..]), (&[], &[false])] {
         let args: Vec<&str> = mode.iter().copied().chain(["a.o", "-o", "out"]).collect();
-        linked(&t, "ld", &args);
+        linked(t, "ld", &args);
         let out = t.join("out");
         let ehdr = entry(&out, false, "__ehdr_start");
         for &dynamic in tables {
@@ -145,15 +133,16 @@ fn a34_symval_02_gnu_executable_start_is_image_relative() {
 /// `SHN_ABS`.
 #[test]
 fn a34_symval_03_lld_reserved_symbols_are_local_hidden_and_relative() {
-    let t = scratch("03");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "a",
         &format!(
             "{START}.section .init_array,\"aw\",@init_array\n.quad _start\n.data\n.quad __executable_start, __dso_handle, __init_array_start, __init_array_end, __preinit_array_start, __fini_array_end\n"
         ),
     );
-    linked(&t, "ld.lld", &["-pie", "a.o", "-o", "out"]);
+    linked(t, "ld.lld", &["-pie", "a.o", "-o", "out"]);
     let out = t.join("out");
     for name in [
         "__executable_start",
@@ -174,9 +163,10 @@ fn a34_symval_03_lld_reserved_symbols_are_local_hidden_and_relative() {
 /// without IRELATIVE records both are the image base (0x200000).
 #[test]
 fn a34_symval_04_lld_empty_rela_iplt_bounds_are_the_image_base() {
-    let t = scratch("04");
-    gas(&t, "a", &format!("{START}.data\n.quad __rela_iplt_start, __rela_iplt_end, __ehdr_start\n"));
-    linked(&t, "ld.lld", &["a.o", "-o", "out"]);
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", &format!("{START}.data\n.quad __rela_iplt_start, __rela_iplt_end, __ehdr_start\n"));
+    linked(t, "ld.lld", &["a.o", "-o", "out"]);
     let out = t.join("out");
     let base = entry(&out, false, "__ehdr_start").value;
     assert_eq!(base, 0x200000);
@@ -192,15 +182,16 @@ fn a34_symval_04_lld_empty_rela_iplt_bounds_are_the_image_base() {
 /// `.init_array` statement) to `.init_array`.
 #[test]
 fn a34_symval_05_gnu_end_symbols_name_the_section_they_end() {
-    let t = scratch("05");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "a",
         &format!(
             "{START}.data\n.quad _edata, edata, __init_array_end\n.bss\n.zero 16\n.section .init_array,\"aw\",@init_array\n.quad _start\n.section foo,\"aw\"\n.quad 2\n"
         ),
     );
-    linked(&t, "ld", &["a.o", "-o", "out"]);
+    linked(t, "ld", &["a.o", "-o", "out"]);
     let out = t.join("out");
     for (name, section) in [("_edata", "foo"), ("edata", "foo"), ("__init_array_end", ".init_array")] {
         let e = entry(&out, false, name);
@@ -214,15 +205,16 @@ fn a34_symval_05_gnu_end_symbols_name_the_section_they_end() {
 /// -1)` of `.init_array` itself.
 #[test]
 fn a34_symval_06_lld_end_symbols_name_the_section_they_end() {
-    let t = scratch("06");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "a",
         &format!(
             "{START}.data\n.quad _edata, edata, __init_array_end\n.bss\n.zero 16\n.section .init_array,\"aw\",@init_array\n.quad _start\n.section foo,\"aw\"\n.quad 2\n"
         ),
     );
-    linked(&t, "ld.lld", &["-pie", "a.o", "-o", "out"]);
+    linked(t, "ld.lld", &["-pie", "a.o", "-o", "out"]);
     let out = t.join("out");
     for name in ["_edata", "edata"] {
         let e = entry(&out, false, name);
@@ -238,10 +230,11 @@ fn a34_symval_06_lld_end_symbols_name_the_section_they_end() {
 /// (`LOCAL DEFAULT` in `.symtab`).
 #[test]
 fn a34_symval_07_gnu_referenced_dynamic_and_got_are_objects() {
-    let t = scratch("07");
-    gas(&t, "a", &format!("{START}.data\n.quad _DYNAMIC, _GLOBAL_OFFSET_TABLE_\n"));
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", &format!("{START}.data\n.quad _DYNAMIC, _GLOBAL_OFFSET_TABLE_\n"));
     for mode in ["-shared", "-pie"] {
-        linked(&t, "ld", &[mode, "a.o", "-o", "out"]);
+        linked(t, "ld", &[mode, "a.o", "-o", "out"]);
         let out = t.join("out");
         for name in ["_DYNAMIC", "_GLOBAL_OFFSET_TABLE_"] {
             let e = entry(&out, false, name);
@@ -259,11 +252,12 @@ fn a34_symval_07_gnu_referenced_dynamic_and_got_are_objects() {
 /// not.
 #[test]
 fn a34_symval_08_lld_dynamic_and_got_are_notype_hidden() {
-    let t = scratch("08");
-    gas(&t, "a", &format!("{START}.data\n.quad _DYNAMIC, _GLOBAL_OFFSET_TABLE_\n"));
-    gas(&t, "b", &format!("{START}.data\n.quad 0\n"));
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", &format!("{START}.data\n.quad _DYNAMIC, _GLOBAL_OFFSET_TABLE_\n"));
+    gas(t, "b", &format!("{START}.data\n.quad 0\n"));
     for object in ["a.o", "b.o"] {
-        linked(&t, "ld.lld", &["-shared", object, "-o", "out"]);
+        linked(t, "ld.lld", &["-shared", object, "-o", "out"]);
         let out = t.join("out");
         let e = entry(&out, false, "_DYNAMIC");
         assert_eq!((e.kind.as_str(), e.vis.as_str()), ("NOTYPE", "HIDDEN"), "_DYNAMIC from {object}: {e:?}");
@@ -303,10 +297,11 @@ fn section_symbols(image: &Path) -> Vec<(u32, u16)> {
 /// section's name from `st_shndx`).
 #[test]
 fn a34_symval_09_emit_relocs_section_symbols_are_unnamed() {
-    let t = scratch("09");
-    gas(&t, "a", &format!("{START}.data\n.quad _start\n"));
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", &format!("{START}.data\n.quad _start\n"));
     for personality in ["ld", "ld.lld"] {
-        linked(&t, personality, &["-q", "a.o", "-o", "out"]);
+        linked(t, personality, &["-q", "a.o", "-o", "out"]);
         let symbols = section_symbols(&t.join("out"));
         assert!(!symbols.is_empty(), "{personality}: no section symbols");
         assert!(symbols.iter().all(|&(name, _)| name == 0), "{personality}: {symbols:?}");
@@ -320,9 +315,10 @@ fn a34_symval_09_emit_relocs_section_symbols_are_unnamed() {
 /// get none.
 #[test]
 fn a34_symval_10_lld_emit_relocs_has_no_synthetic_section_symbols() {
-    let t = scratch("10");
-    gas(&t, "a", &format!("{START}.data\n.quad _start\n.quad _GLOBAL_OFFSET_TABLE_\n"));
-    linked(&t, "ld.lld", &["-q", "-pie", "a.o", "-o", "out"]);
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", &format!("{START}.data\n.quad _start\n.quad _GLOBAL_OFFSET_TABLE_\n"));
+    linked(t, "ld.lld", &["-q", "-pie", "a.o", "-o", "out"]);
     let out = t.join("out");
     let names: std::collections::HashMap<String, String> = section_names(&out).into_iter().collect();
     let named: Vec<String> = section_symbols(&out)
@@ -340,9 +336,10 @@ fn a34_symval_10_lld_emit_relocs_has_no_synthetic_section_symbols() {
 /// `.symtab` (`UND OBJECT`), as the common it was.
 #[test]
 fn a34_symval_11_gnu_no_define_common_imports_stay_objects() {
-    let t = scratch("11");
-    gas(&t, "a", ".comm cm,8,8\n.data\n.quad cm\n");
-    linked(&t, "ld", &["-shared", "--no-define-common", "a.o", "-o", "out"]);
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", ".comm cm,8,8\n.data\n.quad cm\n");
+    linked(t, "ld", &["-shared", "--no-define-common", "a.o", "-o", "out"]);
     let out = t.join("out");
     for dynamic in [true, false] {
         let e = entry(&out, dynamic, "cm");
@@ -357,12 +354,13 @@ fn a34_symval_11_gnu_no_define_common_imports_stay_objects() {
 /// does; LLD 23 localizes them in every link.)
 #[test]
 fn a34_symval_12_gnu_static_executable_ignores_version_script_locals() {
-    let t = scratch("12");
-    gas(&t, "a", ".globl _start, keep, hide\n.text\n_start: ret\nkeep: ret\nhide: ret\n");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", ".globl _start, keep, hide\n.text\n_start: ret\nkeep: ret\nhide: ret\n");
     std::fs::write(t.join("v.map"), "{ global: keep; local: *; };\n").unwrap();
     for mode in [&[][..], &["-static"]] {
         let args: Vec<&str> = mode.iter().copied().chain(["--version-script=v.map", "a.o", "-o", "out"]).collect();
-        linked(&t, "ld", &args);
+        linked(t, "ld", &args);
         for name in ["_start", "keep", "hide"] {
             let e = entry(&t.join("out"), false, name);
             assert_eq!(e.bind, "GLOBAL", "{mode:?} {name}: {e:?}");

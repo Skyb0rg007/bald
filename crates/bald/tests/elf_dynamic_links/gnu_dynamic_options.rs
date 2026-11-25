@@ -1,15 +1,15 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const GNU_LD_244: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
 fn x86_64_tools() -> bool {
-    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| have(t));
+    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| available(t));
     if !ok {
         eprintln!("skipping: needs an x86-64 host with gcc and readelf");
     }
@@ -139,7 +139,7 @@ fn gnu_insert_script_keeps_a_separate_rela_plt_section() {
                      .rela.plt {rela_plt:x?}, .rela.dyn {rela_dyn:x?}"
                 ));
             }
-            if kind == "pie" && have("llvm-objdump") {
+            if kind == "pie" && available("llvm-objdump") {
                 let dis = Command::new("llvm-objdump").arg("-d").arg(&image).output().expect("run llvm-objdump");
                 if !String::from_utf8_lossy(&dis.stdout).contains("<printf@plt>:") {
                     bad.push(format!("{linker} {kind}: llvm-objdump names no <printf@plt> stub"));

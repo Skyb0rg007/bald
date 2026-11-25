@@ -1,21 +1,11 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::{run_ok, write};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 fn link(linker: &Path, args: &[&str], what: &str) {
     run_ok(Command::new(linker).env("BALD_CACHE", "0").args(args), what);
@@ -64,7 +54,7 @@ far:
 /// firmware whose second code region sits above 4 GiB.
 #[test]
 fn aarch64_execute_only_thunk_beyond_4gib_reads_no_literal() {
-    if !have("aarch64-linux-gnu-as") || !have("aarch64-linux-gnu-objdump") || !have("readelf") {
+    if !available("aarch64-linux-gnu-as") || !available("aarch64-linux-gnu-objdump") || !available("readelf") {
         eprintln!("skipping: needs aarch64-linux-gnu-as, aarch64-linux-gnu-objdump and readelf");
         return;
     }
@@ -132,7 +122,7 @@ void _start(void) { main(); for (;;) ; }
 /// Cortex-M0 code calling `.ramfunc` routines placed in SRAM 32 MiB from flash.
 #[test]
 fn lld_armv6m_execute_only_thunks_are_named_xo() {
-    if !have("clang") || !have("readelf") {
+    if !available("clang") || !available("readelf") {
         eprintln!("skipping: needs clang and readelf");
         return;
     }
@@ -196,7 +186,7 @@ void _start(void) { sc(93, near(2) & 0xff); }
 /// (large arm64 binaries built with `-mbranch-protection=standard`).
 #[test]
 fn aarch64_bti_pad_and_its_veneer_are_named_like_the_references() {
-    if !have("aarch64-linux-gnu-gcc") || !have("readelf") {
+    if !available("aarch64-linux-gnu-gcc") || !available("readelf") {
         eprintln!("skipping: needs aarch64-linux-gnu-gcc and readelf");
         return;
     }

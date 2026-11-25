@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -90,7 +90,7 @@ I:
 /// and the offset in the GOT, no `R_ARM_TLS_DTPOFF32 I`.
 #[test]
 fn a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
     let case = Case::new();
@@ -219,7 +219,7 @@ Symbols:
 /// be formed before the load.
 #[test]
 fn a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address() {
-    if !have("yaml2obj") || !have("llvm-objdump") {
+    if !available("yaml2obj") || !available("llvm-objdump") {
         return;
     }
     let case = Case::new();

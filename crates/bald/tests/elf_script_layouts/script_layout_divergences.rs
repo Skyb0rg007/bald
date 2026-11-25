@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout, sym_addr};
@@ -8,10 +9,7 @@ use std::process::Command;
 /// Link `objects` with `script` using bald under `personality` (`ld` or
 /// `ld.lld`), returning the output path.
 fn link(t: &TestDir, personality: &str, script: &str, objects: &[&Path], args: &[&str]) -> PathBuf {
-    let linker = t.path(personality);
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
+    let linker = bald_as(t.dir.path(), personality);
     let script_path = t.path("script.ld");
     std::fs::write(&script_path, script).unwrap();
     let image = t.path("image");

@@ -2,10 +2,10 @@
 //! them, and the c.lui relocation.
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_lld::{Flavor, reference_lld};
 
@@ -24,10 +24,7 @@ fn compile(dir: &Path, name: &str, march: &str, source: &str) -> Option<PathBuf>
 
 /// Runs bald as `flavor` (`ld` or `ld.lld`).
 fn link(dir: &Path, flavor: &str, args: &[&str], inputs: &[&Path], out: &str) -> Output {
-    let program = dir.join(flavor);
-    if !program.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &program).unwrap();
-    }
+    let program = bald_as(dir, flavor);
     Command::new(program)
         .env("BALD_CACHE", "off")
         .args(["--no-fork", "--threads=1", "-o"])

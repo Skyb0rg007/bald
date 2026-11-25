@@ -1,5 +1,6 @@
 //! Helpers shared by this binary's modules.
 
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::path::PathBuf;
@@ -19,6 +20,12 @@ pub(crate) fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> Pa
         .unwrap();
     assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
     obj
+}
+
+pub(crate) fn bald_as(t: &TestDir, name: &str) -> PathBuf {
+    let dir = t.path("bald-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    bald_test_support_base::bald_as(&dir, name)
 }
 
 /// The big-endian ELFv1 cross compiler (Ubuntu ships it only versioned).
@@ -48,6 +55,20 @@ pub(crate) fn function_bytes(image: &Path, function: &str) -> Vec<String> {
         }
     }
     bytes
+}
+
+pub(crate) fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
+    Command::new(bald_test_support_base::bald_as(dir, flavor))
+        .current_dir(dir)
+        .env("BALD_CACHE", "0")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+pub(crate) fn linked(dir: &Path, flavor: &str, args: &[&str]) {
+    let out = link(dir, flavor, args);
+    assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// The `llc` that ships with the Rust toolchain (LLVM 23), if it has the

@@ -1,16 +1,13 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 struct Work {
     dir: tempfile::TempDir,
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -24,7 +21,7 @@ const BOTH: [Linker; 2] = [Linker::Reference, Linker::Bald];
 impl Work {
     fn new(tools: &[&str]) -> Option<Work> {
         for tool in tools {
-            if !have(tool) {
+            if !available(tool) {
                 eprintln!("skipping: {tool} not found");
                 return None;
             }

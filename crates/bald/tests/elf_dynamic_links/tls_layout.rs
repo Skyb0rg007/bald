@@ -1,24 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use crate::support::assemble;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-tlslayout-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// bald under `name` (`ld` or `ld.lld`), so it takes that personality.
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 fn gas(dir: &Path, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -31,7 +17,7 @@ fn gas(dir: &Path, name: &str, source: &str) -> PathBuf {
 
 fn linked(dir: &Path, personality: &str, args: &[&str]) {
     let out =
-        Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
+        Command::new(bald_as(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
     assert!(out.status.success(), "bald as {personality} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -79,29 +65,31 @@ fn symbol_value(image: &Path, name: &str) -> u64 {
 
 #[test]
 fn a34_tlslayout_01_gnu_empty_tls_sections_do_not_shape_pt_tls() {
-    let t = scratch("01");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "a",
         ".section .tbss.x,\"awT\",@nobits\n.balign 64\nbx:\n\
          .section .tdata.y,\"awT\",@progbits\n.balign 4\ndy: .long 7\n\
          .text\n.globl _start\n_start: movq $dy@tpoff, %rax\n ret",
     );
-    linked(&t, "ld", &["a.o", "-o", "a.out"]);
+    linked(t, "ld", &["a.o", "-o", "a.out"]);
     let tls = pt_tls(&t.join("a.out")).expect("PT_TLS");
     assert_eq!((tls[3], tls[4]), (4, 4), "PT_TLS filesz/memsz (GNU ld: 4/4): {tls:x?}");
     assert_eq!(tls[5], 64, "GNU preserves the merged template alignment even after dropping empty .tbss");
 
-    gas(&t, "b", ".section .tdata.e,\"awT\",@progbits\n.balign 16\n.text\n.globl _start\n_start: ret");
-    linked(&t, "ld", &["b.o", "-o", "b.out"]);
+    gas(t, "b", ".section .tdata.e,\"awT\",@progbits\n.balign 16\n.text\n.globl _start\n_start: ret");
+    linked(t, "ld", &["b.o", "-o", "b.out"]);
     assert_eq!(pt_tls(&t.join("b.out")), None, "GNU ld writes no PT_TLS for an empty .tdata");
 }
 
 #[test]
 fn a34_tlslayout_02_gnu_shared_tlsdesc_records_are_lazy_plt_relocations() {
-    let t = scratch("02");
-    gas(&t, "a", ".text\n.globl f\nf: leaq ext@tlsdesc(%rip), %rax\n call *ext@tlscall(%rax)\n ret");
-    linked(&t, "ld", &["-shared", "a.o", "-o", "a.so"]);
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    gas(t, "a", ".text\n.globl f\nf: leaq ext@tlsdesc(%rip), %rax\n call *ext@tlscall(%rax)\n ret");
+    linked(t, "ld", &["-shared", "a.o", "-o", "a.so"]);
     let image = t.join("a.so");
     let relocs = readelf(&["-rW"], &image);
     let plt = relocs.split("Relocation section").find(|part| part.contains(".rela.plt")).unwrap_or("");
@@ -115,15 +103,16 @@ fn a34_tlslayout_02_gnu_shared_tlsdesc_records_are_lazy_plt_relocations() {
 
 #[test]
 fn a34_tlslayout_03_lld_first_tls_section_keeps_its_own_alignment() {
-    let t = scratch("03");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "a",
         ".section .tdata,\"awT\",@progbits\na: .byte 1\n\
          .section .tbss,\"awT\",@nobits\n.balign 64\nb: .zero 4\n\
          .text\n.globl _start\n_start: movq $a@tpoff, %rax\n movq $b@tpoff, %rax",
     );
-    linked(&t, "ld.lld", &["-N", "a.o", "-o", "a.out"]);
+    linked(t, "ld.lld", &["-N", "a.o", "-o", "a.out"]);
     let image = t.join("a.out");
     let (text, _) = section(&image, ".text");
     let (tdata, align) = section(&image, ".tdata");
@@ -136,9 +125,10 @@ fn a34_tlslayout_03_lld_first_tls_section_keeps_its_own_alignment() {
 
 #[test]
 fn a34_tlslayout_04_gnu_tls_module_base_is_the_static_block_end_in_executables() {
-    let t = scratch("04");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "a",
         ".text\n.globl _start\n_start:\n leaq _TLS_MODULE_BASE_@tlsdesc(%rip), %rax\n \
          call *_TLS_MODULE_BASE_@tlscall(%rax)\n leaq x@dtpoff(%rax), %rcx\n ret\n\
@@ -146,40 +136,26 @@ fn a34_tlslayout_04_gnu_tls_module_base_is_the_static_block_end_in_executables()
          .section .tbss,\"awT\",@nobits\ny: .zero 4\n\
          .data\n.quad _TLS_MODULE_BASE_",
     );
-    linked(&t, "ld", &["a.o", "-o", "a.out"]);
+    linked(t, "ld", &["a.o", "-o", "a.out"]);
     let image = t.join("a.out");
     let tls = pt_tls(&image).expect("PT_TLS");
     assert_eq!((tls[4], tls[5]), (0xc, 0x20));
     assert_eq!(symbol_value(&image, "_TLS_MODULE_BASE_"), 0x20, "GNU ld: the TLS block end");
 }
 
-fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = dir.join(format!("{name}.o"));
-    let out = Command::new("llvm-mc")
-        .args(["-filetype=obj", "-triple", triple])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-    obj
-}
-
 #[test]
 fn a34_tlslayout_05_relaxed_initial_exec_keeps_no_got_slot() {
-    let t = scratch("05");
-    llvm_mc(
-        &t,
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
+    assemble(
+        t,
         "aarch64-linux-gnu",
         "a",
         ".text\n.globl _start\n_start:\n adrp x0, :gottprel:v\n ldr x0, [x0, :gottprel_lo12:v]\n ret\n\
          .section .tdata,\"awT\",%progbits\nv: .xword 1\n",
     );
-    llvm_mc(
-        &t,
+    assemble(
+        t,
         "loongarch64-linux-gnu",
         "l",
         ".text\n.globl _start\n_start:\n pcalau12i $a0, %ie_pc_hi20(v)\n ld.d $a0, $a0, %ie_pc_lo12(v)\n ret\n\
@@ -188,25 +164,26 @@ fn a34_tlslayout_05_relaxed_initial_exec_keeps_no_got_slot() {
     let has_got = |image: &Path| readelf(&["-SW"], image).lines().any(|line| line.contains(" .got "));
     for personality in ["ld", "ld.lld"] {
         let out = format!("a.{personality}");
-        linked(&t, personality, &["a.o", "-o", &out]);
+        linked(t, personality, &["a.o", "-o", &out]);
         assert!(!has_got(&t.join(&out)), "{personality}: AArch64 relaxed IE leaves a .got (GNU ld/LLD: none)");
     }
-    linked(&t, "ld.lld", &["l.o", "-o", "l.out"]);
+    linked(t, "ld.lld", &["l.o", "-o", "l.out"]);
     assert!(!has_got(&t.join("l.out")), "ld.lld: LoongArch relaxed IE leaves a .got (LLD 23: none)");
 }
 
 #[test]
 fn a34_tlslayout_06_gnu_sort_common_orders_tls_commons() {
-    let t = scratch("06");
+    let scratch = TestDir::new();
+    let t = scratch.dir.path();
     gas(
-        &t,
+        t,
         "a",
         ".tls_common t1,4,4\n.tls_common t2,100,64\n.tls_common t3,8,8\n.tls_common t4,1,1\n\
          .text\n.globl _start\n_start: movq $t1@tpoff, %rax",
     );
     let offsets = |image: &Path| ["t1", "t2", "t3", "t4"].map(|name| symbol_value(image, name));
-    linked(&t, "ld", &["--sort-common", "a.o", "-o", "d.out"]);
+    linked(t, "ld", &["--sort-common", "a.o", "-o", "d.out"]);
     assert_eq!(offsets(&t.join("d.out")), [0x70, 0, 0x68, 0x74], "--sort-common (GNU ld: t2, t3, t1, t4)");
-    linked(&t, "ld", &["--sort-common=ascending", "a.o", "-o", "a.out"]);
+    linked(t, "ld", &["--sort-common=ascending", "a.o", "-o", "a.out"]);
     assert_eq!(offsets(&t.join("a.out")), [4, 0x40, 8, 0], "--sort-common=ascending (GNU ld: t4, t1, t3, t2)");
 }

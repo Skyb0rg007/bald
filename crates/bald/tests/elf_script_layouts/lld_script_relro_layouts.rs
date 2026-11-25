@@ -8,6 +8,7 @@
 //! cover a page that holds data written at run time.
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -57,10 +58,7 @@ enum Linker {
 fn link(t: &TestDir, linker: Linker, args: &[&str], out: &str) -> PathBuf {
     let mut command = match linker {
         Linker::BaldLld => {
-            let ld_lld = t.path("ld.lld");
-            if !ld_lld.exists() {
-                std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
-            }
+            let ld_lld = bald_as(t.dir.path(), "ld.lld");
             let mut command = Command::new(ld_lld);
             command.env("BALD_CACHE", "off").arg("--no-fork");
             command

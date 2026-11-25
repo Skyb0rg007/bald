@@ -1,15 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{assemble, have, link, linked};
-use std::path::{Path, PathBuf};
+use crate::support::{assemble, link, linked};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-elfdyn-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// `llvm-readelf --dyn-syms` names (with their `@`/`@@` version suffixes).
 fn dynsym_names(image: &Path) -> Vec<String> {
@@ -48,17 +43,18 @@ fn dynsym_address(image: &Path, name: &str) -> u64 {
 /// says, which bald's GNU mode matches.
 #[test]
 fn lld_keeps_plain_symver_twin_assigned_to_another_version() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("symver-twin");
-    assemble(&dir, "x86_64-linux-gnu", "k", ".text\n.globl foo\n.type foo,@function\nfoo:\n ret\n.symver foo,foo@V1\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "k", ".text\n.globl foo\n.type foo,@function\nfoo:\n ret\n.symver foo,foo@V1\n");
     std::fs::write(dir.join("k.map"), "V1 {}; V2 { global: foo; };\n").unwrap();
-    linked(&dir, "ld.lld", &["-shared", "k.o", "--version-script=k.map", "-o", "lld.so"]);
+    linked(dir, "ld.lld", &["-shared", "k.o", "--version-script=k.map", "-o", "lld.so"]);
     assert_eq!(dynsym_names(&dir.join("lld.so")), ["foo@@V2", "foo@V1"], "LLD 23 exports both spellings");
     assert_eq!(dynsym_address(&dir.join("lld.so"), "foo@@V2"), dynsym_address(&dir.join("lld.so"), "foo@V1"));
     // GNU ld 2.42 folds plain foo into foo@V1; bald's GNU mode agrees.
-    linked(&dir, "ld", &["-shared", "k.o", "--version-script=k.map", "-o", "gnu.so"]);
+    linked(dir, "ld", &["-shared", "k.o", "--version-script=k.map", "-o", "gnu.so"]);
     assert!(!dynsym_names(&dir.join("gnu.so")).iter().any(|name| name == "foo@@V2"));
 }
 
@@ -68,13 +64,14 @@ fn lld_keeps_plain_symver_twin_assigned_to_another_version() {
 /// foo@V1` only.
 #[test]
 fn lld_merges_plain_foo_given_the_symver_version_into_it() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("symver-merge");
-    assemble(&dir, "x86_64-linux-gnu", "w", ".text\n.weak foo\nfoo:\n ret\n.globl f1\nf1:\n ret\n.symver f1,foo@V1\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "w", ".text\n.weak foo\nfoo:\n ret\n.globl f1\nf1:\n ret\n.symver f1,foo@V1\n");
     std::fs::write(dir.join("w.map"), "V1 { global: *; };\n").unwrap();
-    linked(&dir, "ld.lld", &["-shared", "w.o", "--version-script=w.map", "-o", "lld.so"]);
+    linked(dir, "ld.lld", &["-shared", "w.o", "--version-script=w.map", "-o", "lld.so"]);
     assert_eq!(dynsym_names(&dir.join("lld.so")), ["f1@@V1", "foo@V1"], "LLD 23 drops the plain foo@@V1");
     assert_eq!(dynsym_address(&dir.join("lld.so"), "f1@@V1"), dynsym_address(&dir.join("lld.so"), "foo@V1"));
 }
@@ -86,13 +83,14 @@ fn lld_merges_plain_foo_given_the_symver_version_into_it() {
 /// matches).
 #[test]
 fn lld_accepts_plain_foo_beside_a_different_default_version_body() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("symver-dup");
-    assemble(&dir, "x86_64-linux-gnu", "p", ".text\n.globl foo, f1\nfoo:\n ret\nf1:\n nop\n ret\n.symver f1,foo@@V2\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "p", ".text\n.globl foo, f1\nfoo:\n ret\nf1:\n nop\n ret\n.symver f1,foo@@V2\n");
     std::fs::write(dir.join("p.map"), "V1 {}; V2 {} V1;\n").unwrap();
-    linked(&dir, "ld.lld", &["-shared", "p.o", "--version-script=p.map", "-o", "lld.so"]);
+    linked(dir, "ld.lld", &["-shared", "p.o", "--version-script=p.map", "-o", "lld.so"]);
     assert_eq!(dynsym_names(&dir.join("lld.so")), ["f1", "foo@@V2"]);
     assert_eq!(dynsym_address(&dir.join("lld.so"), "foo@@V2") + 1, dynsym_address(&dir.join("lld.so"), "f1"));
 }
@@ -104,14 +102,15 @@ fn lld_accepts_plain_foo_beside_a_different_default_version_body() {
 /// ld 2.42 refuses both, which bald's GNU mode matches.
 #[test]
 fn lld_exclude_libs_members_skip_the_undefined_version_check() {
-    if !have("llvm-mc") || !have("ar") {
+    if !available("llvm-mc") || !available("ar") {
         return;
     }
-    let dir = scratch("exclude-symver");
-    assemble(&dir, "x86_64-linux-gnu", "s", ".text\n.globl ver_alt\nver_alt:\n ret\n.symver ver_alt,ver@@V1\n");
-    let ar = Command::new("ar").current_dir(&dir).args(["rcs", "libs.a", "s.o"]).output().unwrap();
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "s", ".text\n.globl ver_alt\nver_alt:\n ret\n.symver ver_alt,ver@@V1\n");
+    let ar = Command::new("ar").current_dir(dir).args(["rcs", "libs.a", "s.o"]).output().unwrap();
     assert!(ar.status.success());
-    linked(&dir, "ld.lld", &["-shared", "libs.a", "--exclude-libs=ALL", "-u", "ver_alt", "-o", "lld.so"]);
+    linked(dir, "ld.lld", &["-shared", "libs.a", "--exclude-libs=ALL", "-u", "ver_alt", "-o", "lld.so"]);
 }
 
 /// `llvm-readelf -r` dynamic relocation types and symbols of `image`.
@@ -138,17 +137,18 @@ fn dyn_relocs(image: &Path) -> Vec<String> {
 /// AArch64 GNU ld does keep `R_AARCH64_GLOB_DAT f`, which bald matches.)
 #[test]
 fn gnu_x86_got_references_to_a_protected_function_bind_locally() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("protected-got");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "x86_64-linux-gnu",
         "p",
         ".text\n.globl f\n.protected f\n.type f,@function\nf:\n ret\n.globl g\n.type g,@function\ng:\n mov f@GOTPCREL(%rip), %rax\n add f@GOTPCREL(%rip), %rax\n ret\n",
     );
-    linked(&dir, "ld", &["-shared", "p.o", "-o", "p.so"]);
+    linked(dir, "ld", &["-shared", "p.o", "-o", "p.so"]);
     assert_eq!(dyn_relocs(&dir.join("p.so")), ["R_X86_64_RELATIVE"], "GNU ld 2.42 binds the GOT slot locally");
     let image = std::fs::read(dir.join("p.so")).unwrap();
     assert!(
@@ -156,12 +156,12 @@ fn gnu_x86_got_references_to_a_protected_function_bind_locally() {
         "protected-function mov GOTPCRELX must retain GNU's LEA relaxation"
     );
     assemble(
-        &dir,
+        dir,
         "i386-linux-gnu",
         "q",
         ".text\n.globl f\n.protected f\n.type f,@function\nf:\n ret\n.globl g\n.type g,@function\ng:\n movl f@GOT(%ebx), %eax\n ret\n",
     );
-    linked(&dir, "ld", &["-m", "elf_i386", "-shared", "q.o", "-o", "q.so"]);
+    linked(dir, "ld", &["-m", "elf_i386", "-shared", "q.o", "-o", "q.so"]);
     assert!(dyn_relocs(&dir.join("q.so")).is_empty(), "GNU ld 2.42 relaxes the i386 GOT load to GOTOFF");
 }
 
@@ -172,20 +172,21 @@ fn gnu_x86_got_references_to_a_protected_function_bind_locally() {
 /// failed: symbol not defined` is an error, whatever the archive holds.
 #[test]
 fn lld_version_script_name_bound_to_a_shared_library_is_undefined_despite_an_archive() {
-    if !have("llvm-mc") || !have("ar") {
+    if !available("llvm-mc") || !available("ar") {
         return;
     }
-    let dir = scratch("lazy-undefined-version");
-    assemble(&dir, "x86_64-linux-gnu", "d", ".text\n.globl c\n.type c,@function\nc:\n ret\n");
-    assemble(&dir, "x86_64-linux-gnu", "lz", ".text\n.globl c\n.type c,@function\nc:\n ret\n");
-    assemble(&dir, "x86_64-linux-gnu", "u", ".text\n.globl x\nx:\n call c@PLT\n");
-    linked(&dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
-    let ar = Command::new("ar").current_dir(&dir).args(["rcs", "liblz.a", "lz.o"]).output().unwrap();
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "d", ".text\n.globl c\n.type c,@function\nc:\n ret\n");
+    assemble(dir, "x86_64-linux-gnu", "lz", ".text\n.globl c\n.type c,@function\nc:\n ret\n");
+    assemble(dir, "x86_64-linux-gnu", "u", ".text\n.globl x\nx:\n call c@PLT\n");
+    linked(dir, "ld.lld", &["-shared", "d.o", "-soname", "libd.so", "-o", "libd.so"]);
+    let ar = Command::new("ar").current_dir(dir).args(["rcs", "liblz.a", "lz.o"]).output().unwrap();
     assert!(ar.status.success());
     std::fs::write(dir.join("g.map"), "{ global: c; };\n").unwrap();
-    let without = link(&dir, "ld.lld", &["-shared", "u.o", "libd.so", "--version-script=g.map", "-o", "a.so"]);
+    let without = link(dir, "ld.lld", &["-shared", "u.o", "libd.so", "--version-script=g.map", "-o", "a.so"]);
     assert!(!without.status.success(), "control: refused like LLD 23 without the archive");
-    let with = link(&dir, "ld.lld", &["-shared", "u.o", "libd.so", "liblz.a", "--version-script=g.map", "-o", "b.so"]);
+    let with = link(dir, "ld.lld", &["-shared", "u.o", "libd.so", "liblz.a", "--version-script=g.map", "-o", "b.so"]);
     assert!(!with.status.success(), "LLD 23 still refuses: `c` is a shared-library symbol");
 }
 
@@ -203,32 +204,28 @@ fn lld_version_script_name_bound_to_a_shared_library_is_undefined_despite_an_arc
 /// GOTOFF is always the link-time value) covers both.
 #[test]
 fn gnu_i386_gotoff_to_an_exported_definition_links_in_a_shared_library() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("i386-gotoff");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "i386-linux-gnu",
         "g",
         ".globl d\n.type d,@object\n.data\nd: .long 1\n.text\n.globl f\nf:\n leal d@GOTOFF(%ebx), %eax\n ret\n",
     );
-    linked(&dir, "ld", &["-m", "elf_i386", "-shared", "g.o", "-o", "g.so"]);
+    linked(dir, "ld", &["-m", "elf_i386", "-shared", "g.o", "-o", "g.so"]);
     assert!(dyn_relocs(&dir.join("g.so")).is_empty());
-    let lld = link(&dir, "ld.lld", &["-m", "elf_i386", "-shared", "g.o", "-o", "l.so"]);
+    let lld = link(dir, "ld.lld", &["-m", "elf_i386", "-shared", "g.o", "-o", "l.so"]);
     assert!(!lld.status.success(), "LLD 23 refuses; bald's ld.lld mode agrees");
     // The same GOTOFF arm refuses an undefined weak in a PIE once any
     // shared library is linked ("cannot bind directly to a loader-bound
     // weak symbol"); GNU ld 2.42 links it (`-pie ge.o libso.so`).
-    assemble(&dir, "i386-linux-gnu", "so", ".globl o\no:\n ret\n");
-    linked(&dir, "ld", &["-m", "elf_i386", "-shared", "so.o", "-o", "libso.so"]);
-    assemble(
-        &dir,
-        "i386-linux-gnu",
-        "ge",
-        ".weak e\n.text\n.globl _start\n_start:\n leal e@GOTOFF(%ebx), %eax\n ret\n",
-    );
-    linked(&dir, "ld", &["-m", "elf_i386", "-pie", "ge.o", "libso.so", "-o", "ge"]);
+    assemble(dir, "i386-linux-gnu", "so", ".globl o\no:\n ret\n");
+    linked(dir, "ld", &["-m", "elf_i386", "-shared", "so.o", "-o", "libso.so"]);
+    assemble(dir, "i386-linux-gnu", "ge", ".weak e\n.text\n.globl _start\n_start:\n leal e@GOTOFF(%ebx), %eax\n ret\n");
+    linked(dir, "ld", &["-m", "elf_i386", "-pie", "ge.o", "libso.so", "-o", "ge"]);
 }
 
 /// `(st_size, type, bind)` of `name` in `image`'s `.dynsym`.
@@ -247,16 +244,17 @@ fn dynsym_entry(image: &Path, name: &str) -> Option<(String, String, String)> {
 /// and a *weak* regular definition keeps the library's symbol type.
 #[test]
 fn gnu_regular_definition_over_an_earlier_library_keeps_its_type_and_size() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let dir = scratch("dso-type-size");
-    assemble(&dir, "x86_64-linux-gnu", "db", ".globl b\n.type b,@object\n.size b,8\n.data\nb: .quad 1\n");
-    linked(&dir, "ld", &["-shared", "db.o", "-soname", "libdb.so", "-o", "libdb.so"]);
-    assemble(&dir, "x86_64-linux-gnu", "rw", ".weak b\n.type b,@function\n.size b,0\n.text\nb: ret\n");
-    assemble(&dir, "x86_64-linux-gnu", "rg", ".globl b\n.type b,@function\n.size b,0\n.text\nb: ret\n");
-    linked(&dir, "ld", &["-shared", "libdb.so", "rw.o", "-o", "w.so"]);
-    linked(&dir, "ld", &["-shared", "libdb.so", "rg.o", "-o", "g.so"]);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "db", ".globl b\n.type b,@object\n.size b,8\n.data\nb: .quad 1\n");
+    linked(dir, "ld", &["-shared", "db.o", "-soname", "libdb.so", "-o", "libdb.so"]);
+    assemble(dir, "x86_64-linux-gnu", "rw", ".weak b\n.type b,@function\n.size b,0\n.text\nb: ret\n");
+    assemble(dir, "x86_64-linux-gnu", "rg", ".globl b\n.type b,@function\n.size b,0\n.text\nb: ret\n");
+    linked(dir, "ld", &["-shared", "libdb.so", "rw.o", "-o", "w.so"]);
+    linked(dir, "ld", &["-shared", "libdb.so", "rg.o", "-o", "g.so"]);
     let entry = |size: &str, kind: &str, bind: &str| Some((size.to_string(), kind.to_string(), bind.to_string()));
     assert_eq!(dynsym_entry(&dir.join("w.so"), "b"), entry("8", "OBJECT", "WEAK"));
     assert_eq!(dynsym_entry(&dir.join("g.so"), "b"), entry("8", "FUNC", "GLOBAL"));

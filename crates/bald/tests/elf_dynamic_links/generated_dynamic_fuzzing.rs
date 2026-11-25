@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{bald_dir, have, ok, output};
+use crate::support::{bald_dir, ok, output};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_elf::elf_script::system_ld_path;
 use std::process::Command;
 
@@ -18,7 +19,7 @@ use std::process::Command;
 /// -flto` program that needs a libgcc helper is affected.
 #[test]
 fn gnu_cxx_lto_libcall_prefers_libgcc_archive_over_unneeded_libgcc_s() {
-    if !have("g++") {
+    if !available("g++") {
         eprintln!("skipping: g++ missing");
         return;
     }
@@ -104,7 +105,7 @@ fn gnu_cxx_lto_libcall_prefers_libgcc_archive_over_unneeded_libgcc_s() {
 #[test]
 fn gnu_aarch64_lto_exported_ifunc_without_gnu_osabi() {
     let gcc = "aarch64-linux-gnu-gcc";
-    if !have(gcc) {
+    if !available(gcc) {
         eprintln!("skipping: {gcc} missing");
         return;
     }

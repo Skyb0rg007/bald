@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -89,7 +89,7 @@ fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
     let sysroot = std::env::var_os("BALD_TEST_RISCV64_SYSROOT")
         .or_else(|| std::env::var_os("BALD_A34_RISCV_SYSROOT"))
         .map_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"), PathBuf::from);
-    if !have("llvm-mc") || !have("qemu-riscv64-static") || !sysroot.join("lib/libc.so.6").exists() {
+    if !available("llvm-mc") || !available("qemu-riscv64-static") || !sysroot.join("lib/libc.so.6").exists() {
         eprintln!("skipping: llvm-mc, qemu-riscv64-static or the RISC-V sysroot not found");
         return;
     }
@@ -173,7 +173,7 @@ zero:\t.zero 4
 /// `__bss_start` ahead of `.sbss` and so of the inserted section).
 #[test]
 fn a34_fixregress11_02_insert_before_bss_stays_below_bss_start() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }
@@ -255,7 +255,7 @@ int main(void) {
 /// and LoongArch64 under qemu).
 #[test]
 fn a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_address() {
-    if !have("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc not found");
         return;
     }

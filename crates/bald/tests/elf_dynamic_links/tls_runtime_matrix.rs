@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -85,7 +85,7 @@ lt:\t.word\t100
 /// bound them locally, and 2.44 no longer does.
 #[test]
 fn a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }

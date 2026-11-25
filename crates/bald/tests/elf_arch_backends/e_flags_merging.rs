@@ -1,19 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have_llvm_mc() -> bool {
-    Command::new("llvm-mc").arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// Byte offset of `e_flags` and whether the file is big-endian.
 fn flags_at(image: &[u8]) -> (usize, bool) {
@@ -43,7 +32,7 @@ fn object(dir: &Path, triple: &str, name: &str, insn: &str, flags: u32) -> PathB
 fn link(dir: &Path, flavor: &str, objects: &[&Path]) -> (Output, Option<u32>) {
     let out = dir.join(format!("{flavor}.out"));
     let _ = std::fs::remove_file(&out);
-    let result = Command::new(driver(dir, flavor))
+    let result = Command::new(bald_as(dir, flavor))
         .env("BALD_CACHE", "0")
         .args(["-e", "0", "-o"])
         .arg(&out)
@@ -64,7 +53,7 @@ fn link(dir: &Path, flavor: &str, objects: &[&Path]) -> (Output, Option<u32>) {
 /// float bit from merged attributes and leaves it out otherwise.
 #[test]
 fn a34_attrs_15_arm_without_attributes_is_soft_float() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -79,7 +68,7 @@ fn a34_attrs_15_arm_without_attributes_is_soft_float() {
 /// bald copies the first object's e_flags into the output.
 #[test]
 fn a34_attrs_16_machines_without_a_flags_merge_write_zero() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -106,7 +95,7 @@ fn a34_attrs_16_machines_without_a_flags_merge_write_zero() {
 /// fields than previous modules").
 #[test]
 fn a34_attrs_17_ppc32_header_flags_merge_like_gnu() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -126,7 +115,7 @@ fn a34_attrs_17_ppc32_header_flags_merge_like_gnu() {
 /// 23 "unrecognized e_flags: 128".
 #[test]
 fn a34_attrs_18_ppc64_unknown_header_flags_are_refused() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -141,7 +130,7 @@ fn a34_attrs_18_ppc64_unknown_header_flags_are_refused() {
 /// output says 0, and little-endian ELFv1 inputs give an ELFv1 output.
 #[test]
 fn a34_attrs_19_ppc64_output_abi_version_follows_the_inputs() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -157,7 +146,7 @@ fn a34_attrs_19_ppc64_output_abi_version_follows_the_inputs() {
 /// GNU ld 2.42 links EABI version 4 objects, alone or with version 5 ones.
 #[test]
 fn a34_attrs_20_arm_eabi_version_4_objects_link() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -176,7 +165,7 @@ fn a34_attrs_20_arm_eabi_version_4_objects_link() {
 /// writes no Tag_ABI_VFP_args) therefore link with soft-float ones.
 #[test]
 fn a34_attrs_21_arm_float_header_bits_are_not_compared() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -190,7 +179,7 @@ fn a34_attrs_21_arm_float_header_bits_are_not_compared() {
 /// keeps them (0x80000000 → 0x80000000) and ld.lld 23 writes 0.
 #[test]
 fn a34_attrs_22_sparc64_unknown_header_flags_link() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();

@@ -1,26 +1,17 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use crate::support::have;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-ccflags-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// A directory holding `ld` and `ld.lld` symlinks to bald, for `gcc -B`.
 fn driver_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
+        bald_as(&bin, name);
     }
     bin
 }
@@ -54,10 +45,11 @@ fn link_and_run(dir: &Path, lld: bool, extra: &[&str], objects: &[&str], out: &s
 /// `201`.
 #[test]
 fn a34_ccflags_01_no_plt_dynamic_exe_keeps_local_ifunc_irelative() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(
         dir.join("a.c"),
         "static int impl_b(int x){ return x + 200; }\n\
@@ -70,9 +62,9 @@ fn a34_ccflags_01_no_plt_dynamic_exe_keeps_local_ifunc_irelative() {
         "#include <stdio.h>\nint f(int);\nint main(void){ printf(\"%d\\n\", f(1)); return 0; }\n",
     )
     .unwrap();
-    gcc(&dir, &["-O2", "-fPIC", "-c", "a.c", "-o", "a.o"]);
-    gcc(&dir, &["-O2", "-fno-plt", "-c", "m.c", "-o", "m.o"]);
-    let gnu = link_and_run(&dir, false, &["-no-pie"], &["m.o", "a.o"], "gnu");
-    let lld = link_and_run(&dir, true, &["-no-pie"], &["m.o", "a.o"], "lld");
+    gcc(dir, &["-O2", "-fPIC", "-c", "a.c", "-o", "a.o"]);
+    gcc(dir, &["-O2", "-fno-plt", "-c", "m.c", "-o", "m.o"]);
+    let gnu = link_and_run(dir, false, &["-no-pie"], &["m.o", "a.o"], "gnu");
+    let lld = link_and_run(dir, true, &["-no-pie"], &["m.o", "a.o"], "lld");
     assert_eq!((gnu.as_str(), lld.as_str()), ("201\n", "201\n"), "GNU ld 2.42 and LLD 23 programs print 201");
 }

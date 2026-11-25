@@ -1,28 +1,16 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-batches-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
 
 /// A directory holding bald under the name `ld`, for `gcc -B`.
 fn gnu_driver_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    bald_as(&bin, "ld");
     bin
 }
 
@@ -49,12 +37,13 @@ fn run_ok(command: &mut Command, what: &str) {
 fn gnu_riscv64_ignores_nodynamic_undefined_weak() {
     let sysroot = std::env::var_os("BALD_A34_RISCV_SYSROOT")
         .map_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"), PathBuf::from);
-    if !have("riscv64-linux-gnu-gcc") || !have("qemu-riscv64-static") || !sysroot.exists() {
+    if !available("riscv64-linux-gnu-gcc") || !available("qemu-riscv64-static") || !sysroot.exists() {
         eprintln!("skipping: riscv64 cross gcc, qemu-riscv64-static or sysroot missing");
         return;
     }
-    let dir = scratch("rvweak");
-    let bin = gnu_driver_dir(&dir);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    let bin = gnu_driver_dir(dir);
     std::fs::write(
         dir.join("m.c"),
         "#include <stdio.h>\nextern void wf(void) __attribute__((weak));\nextern int wv __attribute__((weak));\n\
@@ -64,14 +53,14 @@ fn gnu_riscv64_ignores_nodynamic_undefined_weak() {
     std::fs::write(dir.join("p.c"), "#include <stdio.h>\nint wv = 7; void wf(void){ puts(\"wf\"); }\n").unwrap();
     run_ok(
         Command::new("riscv64-linux-gnu-gcc")
-            .current_dir(&dir)
+            .current_dir(dir)
             .arg("-B")
             .arg(&bin)
             .args(["-fPIC", "-shared", "p.c", "-o", "libp.so"]),
         "libp.so",
     );
     run_ok(
-        Command::new("riscv64-linux-gnu-gcc").current_dir(&dir).arg("-B").arg(&bin).args([
+        Command::new("riscv64-linux-gnu-gcc").current_dir(dir).arg("-B").arg(&bin).args([
             "-fpie",
             "-pie",
             "-O1",
@@ -97,5 +86,5 @@ fn gnu_riscv64_ignores_nodynamic_undefined_weak() {
         "GNU ld 2.44 (riscv64) ignores -z nodynamic-undefined-weak, so the preloaded wf/wv bind; stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
 }

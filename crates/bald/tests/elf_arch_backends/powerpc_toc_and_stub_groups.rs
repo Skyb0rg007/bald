@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::output;
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_as, output};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -10,22 +10,8 @@ const AS: &str = "powerpc64le-linux-gnu-as";
 const GNU_LD: &str = "powerpc64le-linux-gnu-ld";
 const QEMU: &str = "qemu-ppc64le-static";
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn describe(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
-}
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 fn assemble(t: &TestDir, name: &str, text: &str) -> PathBuf {
@@ -40,7 +26,7 @@ fn assemble(t: &TestDir, name: &str, text: &str) -> PathBuf {
 /// Exit status of a freestanding ppc64le program under qemu, when qemu is
 /// installed.
 fn run(exe: &Path) -> Option<i32> {
-    if !have(QEMU) {
+    if !available(QEMU) {
         return None;
     }
     let out = Command::new("timeout").arg("10").arg(QEMU).arg(exe).output().expect("run qemu");
@@ -83,7 +69,7 @@ v:\t.quad 42
 /// named after `.data`, and with `.toc` named but `.got` left orphan.
 #[test]
 fn gnu_ppc64_orphan_toc_under_a_text_only_script_is_within_the_toc_window() {
-    if !have(AS) {
+    if !available(AS) {
         eprintln!("skipping: {AS} not installed");
         return;
     }
@@ -92,7 +78,7 @@ fn gnu_ppc64_orphan_toc_under_a_text_only_script_is_within_the_toc_window() {
     let script = t.path("text.lds");
     std::fs::write(&script, "SECTIONS { . = 0x10000000; .text : { *(.text*) } }\n").unwrap();
 
-    if have(GNU_LD) {
+    if available(GNU_LD) {
         let reference = t.path("gnu.exe");
         let out = output(Command::new(GNU_LD).arg("-T").arg(&script).arg(&object).arg("-o").arg(&reference));
         assert!(out.status.success(), "GNU ld control failed: {}", describe(&out));
@@ -126,7 +112,7 @@ fn gnu_ppc64_orphan_toc_under_a_text_only_script_is_within_the_toc_window() {
 /// multi-TOC: the small-model TOC itself is 8 bytes.
 #[test]
 fn ppc64_small_model_toc_sections_are_placed_before_medium_model_ones() {
-    if !have(AS) {
+    if !available(AS) {
         eprintln!("skipping: {AS} not installed");
         return;
     }
@@ -165,7 +151,7 @@ fn ppc64_small_model_toc_sections_are_placed_before_medium_model_ones() {
 /// A small-model relocation in writable data still constrains the TOC order.
 #[test]
 fn ppc64_non_executable_toc16_relocations_keep_the_small_toc_first() {
-    if !have(AS) {
+    if !available(AS) {
         eprintln!("skipping: {AS} not installed");
         return;
     }
@@ -186,7 +172,7 @@ fn ppc64_non_executable_toc16_relocations_keep_the_small_toc_first() {
         ("bald-lld", bald_as(&t, "ld.lld")),
     ];
     for (name, linker) in linkers {
-        if !have(linker.to_str().unwrap()) {
+        if !available(linker.to_str().unwrap()) {
             continue;
         }
         for (order, inputs) in [("inversion", [&big, &small]), ("already-ordered", [&small, &big])] {
@@ -203,7 +189,7 @@ fn ppc64_non_executable_toc16_relocations_keep_the_small_toc_first() {
 /// The TOC16 halfword must fit even when no enclosing instruction is present.
 #[test]
 fn ppc64_data_toc16_rejects_a_truncated_halfword() {
-    if !have(AS) {
+    if !available(AS) {
         eprintln!("skipping: {AS} not installed");
         return;
     }

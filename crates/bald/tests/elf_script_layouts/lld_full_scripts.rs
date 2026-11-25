@@ -1,26 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
-use bald_test_support_base::bald_executable;
+use crate::support::bald_lld;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-lldscriptrun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// `dir/bin/ld.lld`, a symlink to bald (selects the ld.lld personality).
-fn bald_lld(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// Assemble `source` for `triple` with LLVM MC into `dir/name.o`.
 fn asm(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
@@ -74,12 +57,13 @@ fn run(exe: &Path, qemu: Option<&str>) -> (Option<i32>, String) {
 /// filesz 0x40 / memsz 0x48 and the program exits 0.
 #[test]
 fn a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = asm(
-        &dir,
+        dir,
         "x86_64-linux-gnu",
         "a",
         ".globl _start\n.text\n_start:\n  mov $60, %eax\n  xor %edi, %edi\n  syscall\n\
@@ -90,7 +74,7 @@ fn a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_fi
         \x20 .data : { *(.data) } :data\n\
         \x20 .tdata ALIGN(64) : { __tdata_start = .; *(.tdata) } :data :tls\n\
         \x20 .tbss : { *(.tbss) } :data :tls\n}\n";
-    let exe = link(&dir, script, &[obj], &[], "empty_tdata").unwrap();
+    let exe = link(dir, script, &[obj], &[], "empty_tdata").unwrap();
     assert_eq!(run(&exe, None), (Some(0), String::new()));
 }
 
@@ -101,12 +85,13 @@ fn a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_fi
 /// 7.
 #[test]
 fn a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = asm(
-        &dir,
+        dir,
         "x86_64-linux-gnu",
         "a",
         ".text\n.globl _start\n_start:\n  lea msg(%rip), %rsi\n  mov $1, %edi\n  mov $3, %edx\n\
@@ -123,7 +108,7 @@ fn a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page()
         ("plain_symbol", script.replace("PROVIDE(__start_k = .);", "__start_k = .;"), &[][..]),
         ("address_used", script.replace("}\n", " kaddr = ADDR(.kset);\n}\n"), &[][..]),
     ] {
-        let exe = link(&dir, &script, std::slice::from_ref(&obj), args, name).unwrap();
+        let exe = link(dir, &script, std::slice::from_ref(&obj), args, name).unwrap();
         assert_eq!(run(&exe, None), (Some(7), "ok\n".to_owned()), "{name}");
     }
 }
@@ -135,12 +120,13 @@ fn a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page()
 /// *(.exit.text) }`) links and the program exits 7 under qemu-arm.
 #[test]
 fn a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped() {
-    if !have("llvm-mc") || !have("qemu-arm-static") {
+    if !available("llvm-mc") || !available("qemu-arm-static") {
         return;
     }
-    let dir = scratch("03");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = asm(
-        &dir,
+        dir,
         "armv7a-linux-gnueabihf",
         "a",
         ".syntax unified\n.arm\n.text\n.globl _start\n.type _start,%function\n_start:\n.fnstart\n\
@@ -150,6 +136,6 @@ fn a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped() {
     );
     let script = "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
         \x20 . = ALIGN(0x10000);\n  .ARM.exidx : { *(.ARM.exidx*) }\n  /DISCARD/ : { *(.exit.text) }\n}\n";
-    let exe = link(&dir, script, &[obj], &[], "exidx").unwrap();
+    let exe = link(dir, script, &[obj], &[], "exidx").unwrap();
     assert_eq!(run(&exe, Some("qemu-arm-static")), (Some(7), String::new()));
 }

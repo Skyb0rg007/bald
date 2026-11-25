@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,9 +8,6 @@ use std::process::Command;
 const DEFINITION: &str = "static int impl(void){return 7;} static void *res(void){return (void*)impl;} \
     __attribute__((visibility(\"protected\"))) int prot(void) __attribute__((ifunc(\"res\")));";
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 fn checked(command: &mut Command) -> String {
     let output = command.output().unwrap();
     assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
@@ -29,10 +27,10 @@ fn compile(dir: &Path, compiler: &str, target: Option<&str>, name: &str, source:
 
 #[test]
 fn gnu_ppc_loader_bound_ifunc_word_does_not_allocate_a_local_resolver_slot() {
-    if !have("clang") || !have("readelf") {
+    if !available("clang") || !available("readelf") {
         return;
     }
-    let gnu = have("powerpc64le-linux-gnu-ld").then_some(PathBuf::from("powerpc64le-linux-gnu-ld"));
+    let gnu = available("powerpc64le-linux-gnu-ld").then_some(PathBuf::from("powerpc64le-linux-gnu-ld"));
     for (target, emulation, record) in [
         ("powerpc-linux-gnu", "elf32ppclinux", "R_PPC_ADDR32"),
         ("powerpc64le-linux-gnu", "elf64lppc", "R_PPC64_ADDR64"),
@@ -97,7 +95,7 @@ fn gnu_ppc_loader_bound_ifunc_word_does_not_allocate_a_local_resolver_slot() {
 
 #[test]
 fn ppc64_mixed_ifunc_calls_got_loads_and_words_keep_their_function_addresses() {
-    if !have("powerpc64le-linux-gnu-gcc") || !have("qemu-ppc64le") {
+    if !available("powerpc64le-linux-gnu-gcc") || !available("qemu-ppc64le") {
         return;
     }
     let prefix = std::env::var_os("BALD_TEST_SYSROOT_PREFIX").map(PathBuf::from).unwrap_or_default();

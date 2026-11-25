@@ -1,11 +1,12 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{have, link, linked};
+use crate::support::{link, linked};
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn scratch(name: &str) -> Option<PathBuf> {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc or llvm-readelf missing");
         return None;
     }
@@ -83,7 +84,7 @@ fn patch_dynsym(bytes: &mut [u8], name: &str, shndx: u16, value: u64) {
 #[test]
 fn gnu_refuses_a_shared_library_without_section_headers() {
     let Some(dir) = scratch("noshdr") else { return };
-    if !have("llvm-objcopy") {
+    if !available("llvm-objcopy") {
         eprintln!("skipping: llvm-objcopy missing");
         return;
     }

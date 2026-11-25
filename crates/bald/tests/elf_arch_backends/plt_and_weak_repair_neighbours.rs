@@ -1,14 +1,11 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn tools() -> bool {
-    have("llvm-mc") && have("llvm-readelf")
+    available("llvm-mc") && available("llvm-readelf")
 }
 
 struct Case {
@@ -640,7 +637,7 @@ fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library()
 
 #[test]
 fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
-    if !tools() || !have("llvm-readobj") {
+    if !tools() || !available("llvm-readobj") {
         return;
     }
     let case = Case::new();
@@ -768,7 +765,7 @@ fn version_script_beside_an_implicit_script_version_block_links() {
 /// --hash-style=sysv consumer.o libb.so`.
 #[test]
 fn lld_imported_ifunc_keeps_lld_dynamic_relocation_order() {
-    if !tools() || !have("clang") {
+    if !tools() || !available("clang") {
         return;
     }
     let case = Case::new();

@@ -1,27 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-relocrun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-/// `ld` (GNU personality) or `ld.lld` naming bald.
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 fn assemble(dir: &Path, triple: &str, extra: &[&str], name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -41,7 +23,7 @@ fn assemble(dir: &Path, triple: &str, extra: &[&str], name: &str, source: &str) 
 }
 
 fn link(dir: &Path, personality: &str, args: &[&str], objs: &[&Path], out: &Path) -> Output {
-    Command::new(driver(dir, personality))
+    Command::new(bald_as(dir, personality))
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(args)
@@ -66,12 +48,13 @@ fn assert_linked(out: &Output, what: &str) {
 /// weak reference resolves to 0. LLD 23 likewise.
 #[test]
 fn gnu_strip_all_with_an_undefined_weak_symbol_links_and_runs() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("strip-weak");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "x86_64-linux-gnu",
         &[],
         "a",
@@ -80,7 +63,7 @@ fn gnu_strip_all_with_an_undefined_weak_symbol_links_and_runs() {
          \t.data\n\t.quad wu+1\n",
     );
     let exe = dir.join("a.out");
-    let out = link(&dir, "ld", &["-static", "-s"], &[&obj], &exe);
+    let out = link(dir, "ld", &["-static", "-s"], &[&obj], &exe);
     assert_linked(&out, "ld -static -s");
     let run = Command::new(&exe).output().unwrap();
     assert_eq!(run.status.code(), Some(42), "weak undefined must resolve to 0");
@@ -133,20 +116,21 @@ const PPC64LE_CHECK: &str = "\tbcl 20, 31, .Lb\n.Lb:\tmflr 4\n\taddis 4, 4, (v+1
 #[test]
 fn gnu_ppc64_rel16dx_ha_addpcis_links_and_runs() {
     let Some(tool) = qemu("ppc64le") else { return };
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("rel16dx");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     // llvm-mc cannot spell R_PPC64_REL16DX_HA: assemble REL16_HA on the
     // `addpcis` and retype it (252 -> 246).
     let source = format!(
         "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_PPC64_REL16_HA, v-3\n\taddpcis 3, 0\n\
          \t.reloc ., R_PPC64_REL16_LO, v+1\n\taddi 3, 3, 0\n{PPC64LE_CHECK}"
     );
-    let obj = assemble(&dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
+    let obj = assemble(dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
     retype_rela_at(&obj, 0, 252, 246);
     let exe = dir.join("a.out");
-    let out = link(&dir, "ld", &["-static"], &[&obj], &exe);
+    let out = link(dir, "ld", &["-static"], &[&obj], &exe);
     assert_linked(&out, "ld -static (R_PPC64_REL16DX_HA)");
     assert_eq!(ppc64le_exit(&tool, "power9", &exe), Some(42), "addpcis must reach v+1");
 }
@@ -159,19 +143,20 @@ fn gnu_ppc64_rel16dx_ha_addpcis_links_and_runs() {
 #[test]
 fn gnu_ppc64_d34_pli_links_and_runs() {
     let Some(tool) = qemu("ppc64le") else { return };
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("d34");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     // llvm-mc aborts on `pli 3, sym`: assemble PCREL34 on a `pli 3, 0` (R=0)
     // and retype it (132 -> 128).
     let source = format!(
         "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_PPC64_PCREL34, v+1\n\tpli 3, 0\n{PPC64LE_CHECK}"
     );
-    let obj = assemble(&dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
+    let obj = assemble(dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
     retype_rela_at(&obj, 0, 132, 128);
     let exe = dir.join("a.out");
-    let out = link(&dir, "ld", &["-static"], &[&obj], &exe);
+    let out = link(dir, "ld", &["-static"], &[&obj], &exe);
     assert_linked(&out, "ld -static (R_PPC64_D34)");
     assert_eq!(ppc64le_exit(&tool, "power10", &exe), Some(42), "pli must load v+1");
 }
@@ -182,12 +167,13 @@ fn gnu_ppc64_d34_pli_links_and_runs() {
 #[test]
 fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
     let Some(tool) = qemu("loongarch64") else { return };
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("larch-far-got");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let obj = assemble(
-        &dir,
+        dir,
         "loongarch64-linux-gnu",
         &[],
         "a",
@@ -197,7 +183,7 @@ fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
          \tli.w $a7, 93\n\tsyscall 0\n\t.section .hbss,\"aw\",@nobits\n\t.zero 0x140000000\n\t.globl h\nh:\t.zero 16\n",
     );
     let exe = dir.join("a.out");
-    let out = link(&dir, "ld.lld", &["-static"], &[&obj], &exe);
+    let out = link(dir, "ld.lld", &["-static"], &[&obj], &exe);
     assert_linked(&out, "ld.lld -static (GOT load of a far symbol)");
     let run = Command::new(&tool).arg(&exe).output().unwrap();
     assert_eq!(run.status.code(), Some(42), "the GOT load must yield h");
@@ -214,19 +200,20 @@ fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
 #[test]
 fn gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address() {
     let loader = std::env::var("BALD_TEST_I386_LOADER").unwrap_or_else(|_| "/lib/ld-linux.so.2".into());
-    if !have("llvm-mc") || !Path::new(&loader).exists() {
+    if !available("llvm-mc") || !Path::new(&loader).exists() {
         return;
     }
-    let dir = scratch("i386-fnptr");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let lib = assemble(
-        &dir,
+        dir,
         "i386-linux-gnu",
         &[],
         "lib",
         "\t.text\n\t.globl f\n\t.type f,@function\nf:\tmov $1, %eax\n\tret\n\t.size f, .-f\n",
     );
     let main = assemble(
-        &dir,
+        dir,
         "i386-linux-gnu",
         &[],
         "main",
@@ -234,16 +221,16 @@ fn gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address() 
          \tcmp %ecx, %eax\n\tjne 2f\n\tmov $42, %ebx\n2:\tmov $1, %eax\n\tint $0x80\n\t.data\nv:\t.long f\n",
     );
     let so = dir.join("libf.so");
-    let out = link(&dir, "ld", &["-m", "elf_i386", "-shared", "-soname", "libf.so"], &[&lib], &so);
+    let out = link(dir, "ld", &["-m", "elf_i386", "-shared", "-soname", "libf.so"], &[&lib], &so);
     assert_linked(&out, "ld -shared");
     let exe = dir.join("a.out");
-    let out = link(&dir, "ld", &["-m", "elf_i386", "-dynamic-linker", &loader], &[&main, &so], &exe);
+    let out = link(dir, "ld", &["-m", "elf_i386", "-dynamic-linker", &loader], &[&main, &so], &exe);
     assert_linked(&out, "ld (i386 executable)");
     let run = if let Some(emulator) = std::env::var_os("BALD_TEST_I386_EMULATOR") {
-        Command::new(emulator).arg(&exe).env("LD_LIBRARY_PATH", &dir).output()
+        Command::new(emulator).arg(&exe).env("LD_LIBRARY_PATH", dir).output()
     } else {
         bald_test_support_base::i386::output(&exe, |command| {
-            command.env("LD_LIBRARY_PATH", &dir);
+            command.env("LD_LIBRARY_PATH", dir);
         })
     }
     .unwrap();

@@ -1,14 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::{bald_bin, have};
-use std::path::{Path, PathBuf};
+use crate::support::bald_bin;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-scriptrun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Compiles `sources` (name, text) with `cc` and `cflags`, then links the
 /// objects through bald (`-B` to the bald symlinks; add `-fuse-ld=lld` for
@@ -115,14 +110,15 @@ SECTIONS {
 /// runs (prints `hello 1`). The same happens with `*(.rela.iplt) *(.rela.*)`.
 #[test]
 fn a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links() {
-    if !have("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
+    if !available("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(dir.join("script.ld"), RELA_DYN_SCRIPT).unwrap();
-    gcc_link(&dir, STATIC_PROGRAM, &["-static", "-Wl,-T,script.ld"], "prog")
+    gcc_link(dir, STATIC_PROGRAM, &["-static", "-Wl,-T,script.ld"], "prog")
         .unwrap_or_else(|err| panic!("GNU ld 2.44 links this static program; bald refused it: {err}"));
-    assert_eq!(run(&dir, "prog"), (Some(0), "hello 1\n".to_owned()));
+    assert_eq!(run(dir, "prog"), (Some(0), "hello 1\n".to_owned()));
 }
 
 const TLS_PROGRAM: &str = r#"
@@ -142,11 +138,12 @@ int main(void) { z64[1] = 3; printf("%ld %ld\n", a8, z64[1]); return 0; }
 /// `p_align` 0x40) and the program prints `5 3`.
 #[test]
 fn a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls() {
-    if !have("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
+    if !available("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
         return;
     }
-    let dir = scratch("02");
-    gcc_link(&dir, TLS_PROGRAM, &["-static", "-fuse-ld=lld", "-Wl,-z,separate-code"], "prog").unwrap();
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    gcc_link(dir, TLS_PROGRAM, &["-static", "-fuse-ld=lld", "-Wl,-z,separate-code"], "prog").unwrap();
     let readelf = Command::new("readelf").args(["-lW"]).arg(dir.join("prog")).output().unwrap();
     let tls = String::from_utf8_lossy(&readelf.stdout)
         .lines()
@@ -156,7 +153,7 @@ fn a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls() {
     let vaddr = u64::from_str_radix(tls[2].trim_start_matches("0x"), 16).unwrap();
     let align = u64::from_str_radix(tls[7].trim_start_matches("0x"), 16).unwrap();
     assert_eq!(
-        run(&dir, "prog"),
+        run(dir, "prog"),
         (Some(0), "5 3\n".to_owned()),
         "static glibc needs PT_TLS aligned to p_align (p_vaddr {vaddr:#x}, p_align {align:#x})"
     );
@@ -173,10 +170,11 @@ fn a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls() {
 /// `ro=0 rw=1`.
 #[test]
 fn a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("03");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(
         dir.join("oif.ld"),
         "SECTIONS { .oif : ONLY_IF_RO { oif_ro = .; KEEP(*(.oif)) } .oif : ONLY_IF_RW { oif_rw = .; KEEP(*(.oif)) } } INSERT AFTER .data;\n",
@@ -190,9 +188,9 @@ __attribute__((used, section(".oif"))) long oif_val = 4242;
 extern char oif_ro[] __attribute__((weak)), oif_rw[] __attribute__((weak));
 int main(void) { printf("ro=%d rw=%d\n", L(oif_ro) == L(&oif_val), L(oif_rw) == L(&oif_val)); return 0; }
 "#;
-    gcc_link(&dir, program, &["-fuse-ld=lld", "-Wl,-T,oif.ld"], "prog")
+    gcc_link(dir, program, &["-fuse-ld=lld", "-Wl,-T,oif.ld"], "prog")
         .unwrap_or_else(|err| panic!("LLD 23 links this; bald (ld.lld) refused: {err}"));
-    assert_eq!(run(&dir, "prog"), (Some(0), "ro=0 rw=1\n".to_owned()));
+    assert_eq!(run(dir, "prog"), (Some(0), "ro=0 rw=1\n".to_owned()));
 }
 
 const RISCV_SYSROOT: &str = "/usr/riscv64-linux-gnu";
@@ -207,10 +205,11 @@ const RISCV_SYSROOT: &str = "/usr/riscv64-linux-gnu";
 fn a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles() {
     let cc = "riscv64-linux-gnu-gcc";
     let sysroot = std::env::var("BALD_TEST_RISCV64_SYSROOT").unwrap_or_else(|_| RISCV_SYSROOT.into());
-    if !have(cc) || !have("qemu-riscv64-static") || !Path::new(&sysroot).exists() {
+    if !available(cc) || !available("qemu-riscv64-static") || !Path::new(&sysroot).exists() {
         return;
     }
-    let dir = scratch("04");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(
         dir.join("k.ld"),
         "SECTIONS {
@@ -272,7 +271,7 @@ int main(void) {
             padding.push_str("extern long pv_c;\n__attribute__((used,section(\".data.rel.ro.open53pad\"))) void *const open53_relro[8] = {&pv_c,&pv_c,&pv_c,&pv_c,&pv_c,&pv_c,&pv_c,&pv_c};\n");
         }
         cc_link(
-            &dir,
+            dir,
             cc,
             &["-O1", "-fPIE"],
             &[("main.c", main), ("a.c", a), ("b.c", b), ("padding.c", &padding)],
@@ -282,7 +281,7 @@ int main(void) {
         .unwrap_or_else(|err| {
             panic!("GNU ld links this RISC-V PIE (rodata={rodata}, relro={relro}); bald refused: {err}")
         });
-        let (code, out) = run_with(&dir, Some(("qemu-riscv64-static", &sysroot)), "prog");
+        let (code, out) = run_with(dir, Some(("qemu-riscv64-static", &sysroot)), "prog");
         assert_eq!(code, Some(0), "rodata={rodata}, relro={relro}: {out}");
         for line in ["ex_plus=8 al_ok=1\n", "ctors=BDCE\n", "dtora\n"] {
             assert!(out.contains(line), "missing {line:?} in {out}");
@@ -297,10 +296,11 @@ int main(void) {
 /// `DATA_SEGMENT_RELRO_END`); the program prints `al_ok=1`.
 #[test]
 fn a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("05");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(
         dir.join("al.ld"),
         "SECTIONS { .alsec : { . = ALIGN(64); al_sym = .; LONG(0) } } INSERT BEFORE .data;\n",
@@ -308,14 +308,14 @@ fn a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles() {
     .unwrap();
     let program = "#include <stdio.h>\n#include <stdint.h>\nextern char al_sym[];\n\
                    int main(void) { printf(\"al_ok=%d\\n\", (int)((uintptr_t)al_sym % 64 == 0)); return 0; }\n";
-    gcc_link(&dir, program, &["-pie", "-Wl,-T,al.ld"], "prog")
+    gcc_link(dir, program, &["-pie", "-Wl,-T,al.ld"], "prog")
         .unwrap_or_else(|err| panic!("GNU ld 2.44 links this PIE; bald refused: {err}"));
-    assert_eq!(run(&dir, "prog"), (Some(0), "al_ok=1\n".to_owned()));
+    assert_eq!(run(dir, "prog"), (Some(0), "al_ok=1\n".to_owned()));
     // Immediate binding includes this BEFORE-.data section in GNU RELRO.
     // Its leading body ALIGN must also settle when RELRO packs backwards.
-    gcc_link(&dir, program, &["-pie", "-Wl,-z,now,-T,al.ld"], "prog-now")
+    gcc_link(dir, program, &["-pie", "-Wl,-z,now,-T,al.ld"], "prog-now")
         .unwrap_or_else(|err| panic!("GNU ld 2.44 links this immediate-binding PIE; bald refused: {err}"));
-    assert_eq!(run(&dir, "prog-now"), (Some(0), "al_ok=1\n".to_owned()));
+    assert_eq!(run(dir, "prog-now"), (Some(0), "al_ok=1\n".to_owned()));
 }
 
 /// LLD 23 lays `.tbss` out right after `.tdata` (PT_TLS covers
@@ -325,10 +325,11 @@ fn a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles() {
 /// prints `5 7` for every size of the `filler` array.
 #[test]
 fn a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata() {
-    if !have("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
+    if !available("gcc") || !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {
         return;
     }
-    let dir = scratch("06");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(dir.join("reg.ld"), "SECTIONS { reg40 ALIGN(256) : { LONG(1) } } INSERT AFTER .eh_frame;\n")
         .unwrap();
     let mut broken = Vec::new();
@@ -341,9 +342,9 @@ fn a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata() {
         );
         let out = format!("prog{step}");
         let source = format!("{out}.c");
-        cc_link(&dir, "gcc", &["-O0"], &[(&source, &program)], &["-static-pie", "-fuse-ld=lld", "-Wl,-T,reg.ld"], &out)
+        cc_link(dir, "gcc", &["-O0"], &[(&source, &program)], &["-static-pie", "-fuse-ld=lld", "-Wl,-T,reg.ld"], &out)
             .unwrap();
-        let result = run(&dir, &out);
+        let result = run(dir, &out);
         if result != (Some(0), "5 7\n".to_owned()) {
             broken.push((step * 256 + 1, result));
         }
@@ -360,10 +361,11 @@ fn a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata() {
 /// `QUAD(ADDR(.reg)) == start_rs0`).
 #[test]
 fn a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("07");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     std::fs::write(
         dir.join("dq.ld"),
         "SECTIONS { .dcmd ALIGN(8) : { dc_start = .; QUAD(ADDR(.reg) - start_rs0) QUAD(SIZEOF(.reg)) QUAD(ADDR(.reg)) } } INSERT BEFORE .rodata;\n\
@@ -372,6 +374,6 @@ fn a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_sectio
     .unwrap();
     let program = "#include <stdio.h>\nextern long dc_start[];\nextern char start_rs0[];\n\
                    int main(void) { printf(\"%ld %ld %d\\n\", dc_start[0], dc_start[1], dc_start[2] == (long)start_rs0); return 0; }\n";
-    gcc_link(&dir, program, &["-no-pie", "-Wl,-T,dq.ld"], "prog").unwrap();
-    assert_eq!(run(&dir, "prog"), (Some(0), "0 0 1\n".to_owned()));
+    gcc_link(dir, program, &["-no-pie", "-Wl,-T,dq.ld"], "prog").unwrap();
+    assert_eq!(run(dir, "prog"), (Some(0), "0 0 1\n".to_owned()));
 }

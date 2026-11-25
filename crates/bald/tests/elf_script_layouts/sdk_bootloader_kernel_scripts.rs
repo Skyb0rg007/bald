@@ -1,21 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::bald;
+use crate::support::{bald, clang};
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-/// Compile `source` (named `name`) with clang for `target`.
-fn clang(t: &TestDir, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let src = t.path(name);
-    std::fs::write(&src, source).unwrap();
-    let obj = src.with_extension("o");
-    output_ok(
-        Command::new("clang").arg(format!("--target={target}")).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj),
-        "clang",
-    );
-    obj
-}
 
 /// When `reference` is installed, run it with `args` in `t` and require
 /// success, so the test documents what GNU ld accepts.

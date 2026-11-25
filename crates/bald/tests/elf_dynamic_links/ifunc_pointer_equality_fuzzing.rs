@@ -1,21 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
+use crate::support::{bald_bin, run_ok, tools};
 use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_tools::m32_links;
-
-/// A directory holding bald symlinks named `ld` and `ld.lld`, for `gcc -B`.
-fn bald_dir(dir: &Path) -> PathBuf {
-    let bin = dir.join("bald-bin");
-    std::fs::create_dir_all(&bin).expect("create bin dir");
-    for name in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), bin.join(name)).expect("symlink bald");
-    }
-    bin
-}
 
 /// Target description: compiler with its flags, and the runner prefix.
 struct Target {
@@ -79,7 +69,7 @@ const RISCV64: Target =
 /// reference stays preemptible. Returns the program's output.
 fn bsymbolic_functions_ifunc(target: &Target, call: bool) -> String {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = bald_dir(dir.path());
+    let bin = bald_bin(dir.path());
     std::fs::write(
         dir.path().join("lib.c"),
         format!(
@@ -183,7 +173,7 @@ fn arm_gnu_bsymbolic_functions_binds_called_ifunc_locally() {
 /// `dlsym(RTLD_DEFAULT, "f")`, and returns what the program prints.
 fn arm_library_word_vs_dlsym(lib: &str, flags: &[&str], map: Option<&str>) -> String {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = bald_dir(dir.path());
+    let bin = bald_bin(dir.path());
     std::fs::write(dir.path().join("lib.c"), lib).expect("write lib.c");
     std::fs::write(
         dir.path().join("main.c"),
@@ -248,7 +238,7 @@ fn arm_gnu_exported_local_ifunc_data_word_matches_its_export() {
 /// loads from its GOT and also looks up with `dlsym`.
 fn x86_64_pic_executable_ifunc(lld: bool) -> String {
     let dir = tempfile::tempdir().expect("temp dir");
-    let bin = bald_dir(dir.path());
+    let bin = bald_bin(dir.path());
     std::fs::write(
         dir.path().join("main.c"),
         "#define _GNU_SOURCE\n#include <stdio.h>\n#include <dlfcn.h>\n\

@@ -1,23 +1,10 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use crate::support::bald_as;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 fn nm_value(image: &Path, name: &str) -> u64 {
     let out = Command::new("nm").arg(image).output().expect("run nm");
@@ -36,7 +23,7 @@ fn nm_value(image: &Path, name: &str) -> u64 {
 /// bytes (`_start` -> inline ops, `plain` -> CANTUNWIND).
 #[test]
 fn gnu_unwind_index_inside_the_text_output_section_gets_its_cantunwind_entries() {
-    if !(have("arm-linux-gnueabihf-as") && have("arm-linux-gnueabihf-objcopy") && have("nm")) {
+    if !(available("arm-linux-gnueabihf-as") && available("arm-linux-gnueabihf-objcopy") && available("nm")) {
         eprintln!("skipping: needs arm-linux-gnueabihf-as, arm-linux-gnueabihf-objcopy and nm");
         return;
     }

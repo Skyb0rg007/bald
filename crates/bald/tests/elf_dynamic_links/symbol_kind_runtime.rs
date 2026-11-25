@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -115,7 +115,7 @@ fn dynamic_relocations(image: &Path) -> String {
 /// relocate script/`--defsym` absolutes with the image).
 #[test]
 fn a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }
@@ -125,7 +125,7 @@ fn a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_r
     for (output, input) in [("defsym.out", "--defsym=abs_ds=0x5678"), ("script.out", "abs.t")] {
         case.link("ld", &["-static", "-pie", "--no-dynamic-linker", "-o", output, &start, input]);
         let relocations = dynamic_relocations(&case.path(output));
-        if have("qemu-loongarch64-static") {
+        if available("qemu-loongarch64-static") {
             assert_eq!(
                 case.exit_status("qemu-loongarch64-static", output),
                 0,
@@ -146,7 +146,7 @@ fn a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_r
 /// abs_ds@got(30)` (`R_PPC_GOT16`); LLD 23 likewise for ppc64le.
 #[test]
 fn a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }
@@ -172,7 +172,7 @@ fn a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated() {
 /// equality).
 #[test]
 fn a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }
@@ -193,7 +193,7 @@ fn a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links
 /// PC-relative immediate. (LLD 23 refuses the link.)
 #[test]
 fn a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }
@@ -229,7 +229,7 @@ fn a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl() {
 /// either way the sum is `x@tpoff`.
 #[test]
 fn a34_symrun_04_x86_64_gnu_tlsdesc_local_dynamic_relaxes_to_the_tp_offset() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }

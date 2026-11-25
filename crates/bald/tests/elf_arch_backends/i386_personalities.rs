@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn run_ok(command: &mut Command, what: &str) -> String {
     let out = command.env("BALD_CACHE", "0").output().unwrap_or_else(|e| panic!("{what}: {e}"));
@@ -56,7 +53,7 @@ fn readelf(args: &[&str], image: &Path) -> String {
 /// kernel boots under QEMU.
 #[test]
 fn i386_section_symbol_offset_wraps_to_32_bits() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc or llvm-readelf missing");
         return;
     }
@@ -113,7 +110,7 @@ fn i386_section_symbol_offset_wraps_to_32_bits() {
 /// dynamic relocation.
 #[test]
 fn i386_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_copy() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc or llvm-readelf missing");
         return;
     }
@@ -218,7 +215,7 @@ SECTIONS {
 /// `-Wa,-mrelax-relocations=no` or older assemblers, are left).
 #[test]
 fn i386_gnu_script_keeps_got_slot_relocations_named_rel_got() {
-    if !have("cc") || !have("llvm-readelf") || !have("llvm-objdump") {
+    if !available("cc") || !available("llvm-readelf") || !available("llvm-objdump") {
         eprintln!("skipping: cc, llvm-readelf or llvm-objdump missing");
         return;
     }
@@ -317,7 +314,7 @@ fn i386_gnu_script_keeps_got_slot_relocations_named_rel_got() {
 /// functions) under GNU's own default script crashes the linker.
 #[test]
 fn i386_pie_iplt_slot_below_the_got_base_links() {
-    if !have("cc") || !have("llvm-readelf") || !have("llvm-objdump") || !have("llvm-nm") {
+    if !available("cc") || !available("llvm-readelf") || !available("llvm-objdump") || !available("llvm-nm") {
         eprintln!("skipping: cc or llvm tools missing");
         return;
     }

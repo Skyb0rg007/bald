@@ -1,15 +1,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::{assemble, link, linked};
-use std::path::{Path, PathBuf};
+use bald_test_support_base::elf_core::TestDir;
+use std::path::Path;
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-relocpack-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn readelf(args: &[&str], image: &Path) -> String {
     let out = Command::new("llvm-readelf").args(args).arg(image).output().unwrap();
@@ -62,8 +56,9 @@ p: .quad p
 
 #[test]
 fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
-    let dir = scratch("precedence");
-    assemble(&dir, "x86_64-linux-gnu", "t", RELATIVE_DATA);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "t", RELATIVE_DATA);
     for (flags, relr, android) in [
         (&["-z", "pack-relative-relocs", "--pack-dyn-relocs=none"][..], true, false),
         (&["--pack-dyn-relocs=relr", "-z", "nopack-relative-relocs"][..], true, false),
@@ -73,7 +68,7 @@ fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
     ] {
         let mut args = vec!["-shared", "t.o", "-o", "t.so"];
         args.extend_from_slice(flags);
-        linked(&dir, "ld.lld", &args);
+        linked(dir, "ld.lld", &args);
         let image = dir.join("t.so");
         let types = section_types(&image);
         assert_eq!(has_relr(&image), relr, "{flags:?}: DT_RELR presence; sections {types:?}");
@@ -87,21 +82,22 @@ fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
 
 #[test]
 fn lld_mode_pack_dyn_relocs_relr_does_not_need_glibc_abi_dt_relr() {
-    let dir = scratch("relrver");
-    assemble(&dir, "x86_64-linux-gnu", "libc", ".text\n.globl puts\n.type puts,@function\nputs: ret\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "libc", ".text\n.globl puts\n.type puts,@function\nputs: ret\n");
     std::fs::write(
         dir.join("libc.ver"),
         "GLIBC_2.2.5 { global: puts; local: *; };\nGLIBC_ABI_DT_RELR { } GLIBC_2.2.5;\n",
     )
     .unwrap();
     linked(
-        &dir,
+        dir,
         "ld.lld",
         &["-shared", "-soname", "libc.so.6", "--version-script", "libc.ver", "libc.o", "-o", "libc.so.6"],
     );
-    assemble(&dir, "x86_64-linux-gnu", "t", &format!("{RELATIVE_DATA}.text\ng: jmp puts@PLT\n"));
-    linked(&dir, "ld.lld", &["-shared", "--pack-dyn-relocs=relr", "t.o", "libc.so.6", "-o", "relr.so"]);
-    linked(&dir, "ld.lld", &["-shared", "-z", "pack-relative-relocs", "t.o", "libc.so.6", "-o", "z.so"]);
+    assemble(dir, "x86_64-linux-gnu", "t", &format!("{RELATIVE_DATA}.text\ng: jmp puts@PLT\n"));
+    linked(dir, "ld.lld", &["-shared", "--pack-dyn-relocs=relr", "t.o", "libc.so.6", "-o", "relr.so"]);
+    linked(dir, "ld.lld", &["-shared", "-z", "pack-relative-relocs", "t.o", "libc.so.6", "-o", "z.so"]);
     assert!(has_relr(&dir.join("relr.so")));
     assert!(readelf(&["-V"], &dir.join("z.so")).contains("GLIBC_ABI_DT_RELR"), "control: -z pack-relative-relocs");
     let versions = readelf(&["-V"], &dir.join("relr.so"));
@@ -113,16 +109,17 @@ fn lld_mode_pack_dyn_relocs_relr_does_not_need_glibc_abi_dt_relr() {
 
 #[test]
 fn lld_mode_android_packing_keeps_irelative_in_rela_plt() {
-    let dir = scratch("iplt");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "x86_64-linux-gnu",
         "t",
         ".text\n.globl lf\n.type lf,@gnu_indirect_function\nlf: ret\n.globl _start\n_start: call lf@PLT\nret\n\
          .data\n.p2align 3\nq: .quad q\n",
     );
     for mode in ["--pack-dyn-relocs=android", "--pack-dyn-relocs=android+relr"] {
-        linked(&dir, "ld.lld", &["-pie", mode, "t.o", "-o", "t"]);
+        linked(dir, "ld.lld", &["-pie", mode, "t.o", "-o", "t"]);
         let relocs = relocations(&dir.join("t"));
         let irelative: Vec<_> = relocs.iter().filter(|(_, kind)| kind == "R_X86_64_IRELATIVE").collect();
         assert_eq!(irelative.len(), 1, "{mode}: {relocs:?}");
@@ -132,14 +129,15 @@ fn lld_mode_android_packing_keeps_irelative_in_rela_plt() {
 
 #[test]
 fn gnu_mode_pack_relative_relocs_is_ignored_where_gnu_ld_lacks_relr() {
-    let dir = scratch("gnuarch");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     for (triple, emulation, word) in [
         ("armv7a-linux-gnueabihf", "armelf_linux_eabi", ".long"),
         ("riscv64-linux-gnu", "elf64lriscv", ".quad"),
         ("powerpc-linux-gnu", "elf32ppclinux", ".long"),
     ] {
-        assemble(&dir, triple, "t", &format!(".data\n.p2align 3\nx: {word} x\n{word} x\n"));
-        let out = link(&dir, "ld", &["-m", emulation, "-shared", "-z", "pack-relative-relocs", "t.o", "-o", "t.so"]);
+        assemble(dir, triple, "t", &format!(".data\n.p2align 3\nx: {word} x\n{word} x\n"));
+        let out = link(dir, "ld", &["-m", emulation, "-shared", "-z", "pack-relative-relocs", "t.o", "-o", "t.so"]);
         assert!(out.status.success(), "{emulation}: {}", String::from_utf8_lossy(&out.stderr));
         assert!(!has_relr(&dir.join("t.so")), "{emulation}: GNU ld ignores -z pack-relative-relocs here");
     }
@@ -147,10 +145,11 @@ fn gnu_mode_pack_relative_relocs_is_ignored_where_gnu_ld_lacks_relr() {
 
 #[test]
 fn even_unaligned_relative_relocations_are_packed_as_relr() {
-    let dir = scratch("even");
-    assemble(&dir, "x86_64-linux-gnu", "t", ".data\n.p2align 3\np: .quad p\n.byte 0, 0\n.quad p\n.byte 0\n.quad p\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "t", ".data\n.p2align 3\np: .quad p\n.byte 0, 0\n.quad p\n.byte 0\n.quad p\n");
     for flavor in ["ld.lld", "ld"] {
-        linked(&dir, flavor, &["-shared", "-z", "pack-relative-relocs", "t.o", "-o", "t.so"]);
+        linked(dir, flavor, &["-shared", "-z", "pack-relative-relocs", "t.o", "-o", "t.so"]);
         let relocs = relocations(&dir.join("t.so"));
         let rela: Vec<_> = relocs.iter().filter(|(section, _)| section == ".rela.dyn").collect();
         // Only the odd-addressed record at .data+0x13 stays unpacked.
@@ -160,14 +159,15 @@ fn even_unaligned_relative_relocations_are_packed_as_relr() {
 
 #[test]
 fn lld_mode_emit_relocs_keeps_input_types_of_relaxed_sites() {
-    let dir = scratch("emit");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "x86_64-linux-gnu",
         "x",
         ".text\n.globl _start\n_start:\nmovq foo@GOTPCREL(%rip), %rax\nret\n.globl foo\nfoo: ret\n",
     );
-    linked(&dir, "ld.lld", &["--emit-relocs", "x.o", "-o", "x"]);
+    linked(dir, "ld.lld", &["--emit-relocs", "x.o", "-o", "x"]);
     let x86 = relocations(&dir.join("x"));
     assert_eq!(
         x86.iter().find(|(section, _)| section == ".rela.text").map(|(_, kind)| kind.as_str()),
@@ -175,13 +175,13 @@ fn lld_mode_emit_relocs_keeps_input_types_of_relaxed_sites() {
         "{x86:?}"
     );
     assemble(
-        &dir,
+        dir,
         "aarch64-linux-gnu",
         "a",
         ".text\n.globl _start\n_start:\nadrp x0, :gottprel:tv\nldr x0, [x0, :gottprel_lo12:tv]\nret\n\
          .section .tbss,\"awT\",@nobits\n.globl tv\ntv: .zero 4\n",
     );
-    linked(&dir, "ld.lld", &["--emit-relocs", "a.o", "-o", "a"]);
+    linked(dir, "ld.lld", &["--emit-relocs", "a.o", "-o", "a"]);
     let a64: Vec<_> = relocations(&dir.join("a")).into_iter().map(|(_, kind)| kind).collect();
     assert_eq!(a64, ["R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21", "R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC"]);
 }
@@ -202,7 +202,8 @@ fn dynamic_types(image: &Path, wide: bool) -> Vec<(u64, u64)> {
 
 #[test]
 fn gnu_mode_misaligned_dynamic_words_use_unaligned_relocation_types() {
-    let dir = scratch("unaligned");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let source = ".text\n.globl gf\ngf: nop\n.data\n.p2align 3\nx: .zero 8\n.byte 0\nWORD x\nWORD gf\n";
     // (triple, emulation, wide, word directive, unaligned type)
     for (triple, emulation, wide, word, unaligned) in [
@@ -210,8 +211,8 @@ fn gnu_mode_misaligned_dynamic_words_use_unaligned_relocation_types() {
         ("powerpc64le-linux-gnu", "elf64lppc", true, ".quad", 43),
         ("powerpc-linux-gnu", "elf32ppclinux", false, ".long", 24),
     ] {
-        assemble(&dir, triple, "t", &source.replace("WORD", word));
-        linked(&dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
+        assemble(dir, triple, "t", &source.replace("WORD", word));
+        linked(dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
         let relocs = dynamic_types(&dir.join("t.so"), wide);
         assert_eq!(relocs.len(), 2, "{emulation}: {relocs:?}");
         for (offset, kind) in &relocs {
@@ -226,12 +227,13 @@ const PROTECTED_WORDS: &str = ".text\n.globl pf\n.protected pf\n.type pf,@functi
 
 #[test]
 fn gnu_mode_x86_data_words_naming_protected_symbols_stay_symbolic() {
-    let dir = scratch("protx86");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     for (triple, emulation, word, absolute) in
         [("x86_64-linux-gnu", "elf_x86_64", ".quad", 1u64), ("i386-linux-gnu", "elf_i386", ".long", 1)]
     {
-        assemble(&dir, triple, "t", &PROTECTED_WORDS.replace("WORD", word));
-        linked(&dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
+        assemble(dir, triple, "t", &PROTECTED_WORDS.replace("WORD", word));
+        linked(dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
         let kinds: Vec<_> =
             dynamic_types(&dir.join("t.so"), triple.starts_with("x86_64")).into_iter().map(|(_, kind)| kind).collect();
         assert_eq!(kinds, [absolute, absolute], "{emulation}");
@@ -240,13 +242,14 @@ fn gnu_mode_x86_data_words_naming_protected_symbols_stay_symbolic() {
 
 #[test]
 fn gnu_mode_ppc_data_words_bind_protected_objects_locally() {
-    let dir = scratch("protppc");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     for (triple, emulation, wide, word, relative, absolute) in [
         ("powerpc64le-linux-gnu", "elf64lppc", true, ".quad", 22u64, 38u64),
         ("powerpc-linux-gnu", "elf32ppclinux", false, ".long", 22, 1),
     ] {
-        assemble(&dir, triple, "t", &PROTECTED_WORDS.replace("WORD", word));
-        linked(&dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
+        assemble(dir, triple, "t", &PROTECTED_WORDS.replace("WORD", word));
+        linked(dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
         let mut relocs = dynamic_types(&dir.join("t.so"), wide);
         relocs.sort_unstable();
         let kinds: Vec<_> = relocs.into_iter().map(|(_, kind)| kind).collect();
@@ -336,16 +339,17 @@ fn elf32_rela_to_crel(object: &[u8]) -> Vec<u8> {
 
 #[test]
 fn elf32_crel_input_links_like_rela() {
-    let dir = scratch("crel32");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     let rela = assemble(
-        &dir,
+        dir,
         "riscv32-linux-gnu",
         "rela",
         ".text\n.globl f\nf: nop\n.data\n.p2align 2\nx: .zero 64\n.long x+4\n.long f\n.long x-8\n.zero 100\n.long ext+3\n",
     );
     std::fs::write(dir.join("crel.o"), elf32_rela_to_crel(&std::fs::read(&rela).unwrap())).unwrap();
-    linked(&dir, "ld.lld", &["-shared", "rela.o", "-o", "rela.so"]);
-    let out = link(&dir, "ld.lld", &["-shared", "crel.o", "-o", "crel.so"]);
+    linked(dir, "ld.lld", &["-shared", "rela.o", "-o", "rela.so"]);
+    let out = link(dir, "ld.lld", &["-shared", "crel.o", "-o", "crel.so"]);
     assert!(out.status.success(), "ELF32 CREL input: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(
         readelf(&["-r", "-x", ".data"], &dir.join("crel.so")),
@@ -355,14 +359,15 @@ fn elf32_crel_input_links_like_rela() {
 
 #[test]
 fn lld_mode_android_typed_input_section_is_not_taken_for_the_packed_table() {
-    let dir = scratch("aps2type");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "x86_64-linux-gnu",
         "t",
         ".section .foo,\"a\",@0x60000002\n.quad 1,2,3\n.data\n.p2align 3\np: .quad p\n",
     );
-    let out = link(&dir, "ld.lld", &["-shared", "--pack-dyn-relocs=android", "t.o", "-o", "t.so"]);
+    let out = link(dir, "ld.lld", &["-shared", "--pack-dyn-relocs=android", "t.o", "-o", "t.so"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let headers = readelf(&["-S", "-W"], &dir.join("t.so"));
     let foo: Vec<_> =

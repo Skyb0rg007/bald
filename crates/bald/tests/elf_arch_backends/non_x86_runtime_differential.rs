@@ -1,23 +1,12 @@
 #![cfg(target_os = "linux")]
 use crate::support::assemble;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
 fn link(dir: &Path, flavor: &str, args: &[&str], objs: &[&Path], out: &Path) -> Output {
-    Command::new(driver(dir, flavor)).env("BALD_CACHE", "0").args(args).args(objs).arg("-o").arg(out).output().unwrap()
+    Command::new(bald_as(dir, flavor)).env("BALD_CACHE", "0").args(args).args(objs).arg("-o").arg(out).output().unwrap()
 }
 
 /// The address of `name` in `image`'s symbol table.
@@ -33,7 +22,7 @@ fn symbol(image: &Path, name: &str) -> u64 {
 /// symbol of a 64-byte-aligned input section placed after a range-extension
 /// thunk group, keeps its alignment.
 fn check_alignment_after_thunks(triple: &str, source: &str) {
-    if !have("llvm-mc") || !have("llvm-nm") {
+    if !available("llvm-mc") || !available("llvm-nm") {
         eprintln!("skip: llvm-mc or llvm-nm unavailable");
         return;
     }

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -138,7 +138,7 @@ Symbols:
 /// the LoongArch GNU backend rule.)
 #[test]
 fn a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie() {
-    if !have("yaml2obj") || !have("llvm-readelf") {
+    if !available("yaml2obj") || !available("llvm-readelf") {
         return;
     }
     let mut no_markers = String::new();
@@ -185,7 +185,7 @@ fn without_markers(source: &str, offsets: &[&str]) -> String {
 
 #[test]
 fn loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy() {
-    if !have("yaml2obj") || !have("llvm-readelf") {
+    if !available("yaml2obj") || !available("llvm-readelf") {
         return;
     }
     let case = Case::new();
@@ -213,7 +213,7 @@ fn loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy() {
 
 #[test]
 fn loongarch_tls_ie_markers_apply_per_target_across_input_files() {
-    if !have("yaml2obj") || !have("llvm-readelf") {
+    if !available("yaml2obj") || !available("llvm-readelf") {
         return;
     }
     let no_ie = without_markers(LOONGARCH_DESC_AND_IE, &["0x28", "0x2C"]);

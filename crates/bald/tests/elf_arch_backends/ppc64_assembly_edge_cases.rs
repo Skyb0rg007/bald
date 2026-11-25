@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
@@ -19,15 +20,7 @@ fn ready() -> bool {
 
 /// Link with bald as GNU ld or, with `lld`, as ld.lld.
 fn link(t: &TestDir, lld: bool, objects: &[&Path], flags: &[&str]) -> (PathBuf, Output) {
-    let program = if lld {
-        let lld = t.path("ld.lld");
-        if !lld.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-        }
-        lld
-    } else {
-        bald_executable()
-    };
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     let image = t.path(if lld { "image.lld" } else { "image" });
     let output = Command::new(program)
         .env("BALD_CACHE", "off")

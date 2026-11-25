@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
 
 /// LLD 23 checks `-z gcs-report=` on every object whatever `-z gcs=` says
 /// (default `implicit`): an input lacking GNU_PROPERTY_AARCH64_FEATURE_1_GCS is
@@ -14,7 +11,7 @@ fn have(tool: &str) -> bool {
 /// GNU_PROPERTY_AARCH64_FEATURE_1_GCS property"), and `=error` fails the link.
 #[test]
 fn lld_gcs_report_checks_objects_without_z_gcs_always() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }

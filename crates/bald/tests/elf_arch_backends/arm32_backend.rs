@@ -1,24 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::tool;
-use bald_test_support_base::bald_executable;
+use crate::support::{linked, tool};
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-arm32-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// `ld` (GNU personality) or `ld.lld` (LLD personality) naming bald.
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
+use std::process::Command;
 
 fn assemble_for(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -37,15 +21,6 @@ fn assemble_for(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 
 fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     assemble_for(dir, "armv7a-linux-gnueabihf", name, source)
-}
-
-fn link_as(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
-}
-
-fn linked_as(dir: &Path, personality: &str, args: &[&str]) {
-    let out = link_as(dir, personality, args);
-    assert!(out.status.success(), "bald as {personality} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
 /// The 32-bit words of one function as `llvm-objdump -d` prints ARM code
@@ -91,14 +66,15 @@ fn section_flags(image: &Path, section: &str) -> Option<String> {
 /// `e1a0f00f`, `bx r3` → `b __bx_r3`.
 #[test]
 fn a34_arm32_01_fix_v4bx_interworking_rewrites_bx_pc() {
-    let dir = scratch("v4bx");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble_for(
-        &dir,
+        dir,
         "armv4t-linux-gnueabi",
         "a",
         " .text\n .globl _start\n_start:\n .reloc ., R_ARM_V4BX\n bx pc\n nop\n .reloc ., R_ARM_V4BX\n bx r3\n",
     );
-    linked_as(&dir, "ld", &["--fix-v4bx-interworking", "a.o", "-o", "a.out"]);
+    linked(dir, "ld", &["--fix-v4bx-interworking", "a.o", "-o", "a.out"]);
     let words = arm_words(&dir.join("a.out"), "_start");
     assert_eq!(words.first(), Some(&0xe1a0_f00f), "bx pc must become mov pc, pc: {words:x?}");
     // `bx r3` goes to its glue: a B (cond AL, opcode 1010).
@@ -110,16 +86,17 @@ fn a34_arm32_01_fix_v4bx_interworking_rewrites_bx_pc() {
 /// the RW LOAD; LLD in the RW LOAD, under RELRO in a dynamic image).
 #[test]
 fn a34_arm32_02_static_executable_got_is_writable() {
-    let dir = scratch("got");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "a",
         " .text\n .globl _start\n .type _start,%function\n_start:\n ldr r0, 1f\n2: ldr r0, [pc, r0]\n bx lr\n\
          1: .word x(GOT_PREL) + (. - 2b - 8)\n .data\n .globl x\nx: .word 5\n",
     );
     for personality in ["ld", "ld.lld"] {
         let out = format!("a-{personality}.out");
-        linked_as(&dir, personality, &["a.o", "-o", &out]);
+        linked(dir, personality, &["a.o", "-o", &out]);
         let flags = section_flags(&dir.join(&out), ".got").expect(".got");
         assert!(flags.contains('W'), "{personality}: static .got is {flags:?}, GNU ld and LLD make it WA");
     }
@@ -131,15 +108,16 @@ fn a34_arm32_02_static_executable_got_is_writable() {
 /// one IRELATIVE.
 #[test]
 fn a34_arm32_03_pic_data_word_to_local_ifunc_has_one_irelative() {
-    let dir = scratch("ifunc");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "a",
         " .text\n .globl _start\n .type _start,%function\n_start: bx lr\n .type ifn,%gnu_indirect_function\n\
          ifn: bx lr\n .data\n .word ifn\n",
     );
     for mode in ["-pie", "-shared"] {
-        linked_as(&dir, "ld", &[mode, "a.o", "-o", "a.out"]);
+        linked(dir, "ld", &[mode, "a.o", "-o", "a.out"]);
         let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("a.out"));
         let count = relocs.lines().filter(|line| line.contains("R_ARM_IRELATIVE")).count();
         assert_eq!(count, 1, "{mode}: GNU ld has one IRELATIVE (the word's):\n{relocs}");
@@ -163,14 +141,15 @@ fn symtab_entry(image: &Path, name: &str) -> Option<(String, String)> {
 /// DEFAULT` in `.symtab`, as it (and bald) do `__init_array_start`.
 #[test]
 fn a34_arm32_04_gnu_provide_hidden_bounds_are_local() {
-    let dir = scratch("bounds");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
     assemble(
-        &dir,
+        dir,
         "a",
         " .text\n .globl _start\n .type _start,%function\n_start:\n ldr r0, =__exidx_start\n ldr r1, =__exidx_end\n\
          ldr r2, =__rel_iplt_start\n ldr r3, =__init_array_start\n bx lr\n",
     );
-    linked_as(&dir, "ld", &["a.o", "-o", "a.out"]);
+    linked(dir, "ld", &["a.o", "-o", "a.out"]);
     let image = dir.join("a.out");
     for name in ["__exidx_start", "__exidx_end", "__rel_iplt_start", "__init_array_start"] {
         let entry = symtab_entry(&image, name).unwrap_or_else(|| panic!("{name} is not in .symtab"));
@@ -186,10 +165,11 @@ fn a34_arm32_04_gnu_provide_hidden_bounds_are_local() {
 /// bald does.)
 #[test]
 fn a34_arm32_05_emit_relocs_keep_allowed_undefined_symbols() {
-    let dir = scratch("emit-undef");
-    assemble(&dir, "a", " .text\n .globl _start\n_start: bl undef_f\n .word undef_d\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "a", " .text\n .globl _start\n_start: bl undef_f\n .word undef_d\n");
     for option in ["--unresolved-symbols=ignore-all", "--warn-unresolved-symbols"] {
-        linked_as(&dir, "ld", &["--emit-relocs", option, "a.o", "-o", "a.out"]);
+        linked(dir, "ld", &["--emit-relocs", option, "a.o", "-o", "a.out"]);
         let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("a.out"));
         for name in ["undef_f", "undef_d"] {
             assert!(

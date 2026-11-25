@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 use crate::support::hex;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use bald_test_support_lld::{Flavor, reference_lld};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 fn run_ok(command: &mut Command, what: &str) -> Output {
@@ -16,14 +16,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
         String::from_utf8_lossy(&out.stderr)
     );
     out
-}
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let link = t.path(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 /// `(flags, vaddr)` of every PT_LOAD.
@@ -74,7 +66,7 @@ fn lld_script_empty_plt_sec_description_does_not_split_the_code_segment() {
     };
     let reference = link(reference_lld(Flavor::LdLld), "lib.lld.so");
     assert_eq!(reference.len(), 1, "lld: one executable PT_LOAD: {reference:x?}");
-    let mut bald = Command::new(bald_as(&t, "ld.lld"));
+    let mut bald = Command::new(bald_as(t.dir.path(), "ld.lld"));
     bald.env("BALD_CACHE", "0");
     let got = link(bald, "lib.bald.so");
     assert_eq!(
@@ -193,7 +185,7 @@ fn ppc64le_p9notoc_call_stubs_have_unwind_fdes() {
     run_ok(Command::new(gcc).current_dir(t.path("")).args(["m.o", "s.o", "-o"]).arg(&gnu), "GNU ld");
     let reference = uncovered(&gnu);
     assert!(reference.is_empty(), "GNU ld describes its P9 NOTOC stubs: {reference:?}");
-    bald_as(&t, "ld");
+    bald_as(t.dir.path(), "ld");
     let app = t.path("app");
     run_ok(
         Command::new(gcc)
@@ -288,7 +280,7 @@ fn ld64_lld_order_file_keeps_call_graph_profile_sort_for_the_rest() {
         ["_cold3", "_cold2", "_main", "_hot_mid", "_hot_leaf", "_cold1"],
         "reference ld64.lld changed its order"
     );
-    let mut bald = Command::new(bald_as(&t, "ld64.lld"));
+    let mut bald = Command::new(bald_as(t.dir.path(), "ld64.lld"));
     bald.env("BALD_CACHE", "0");
     let got = link(bald, "bald");
     assert_eq!(got, reference, "ld64.lld orders the functions the order file leaves by the call-graph profile");
@@ -303,7 +295,7 @@ fn ld64_lld_order_file_keeps_call_graph_profile_sort_for_the_rest() {
     ] {
         std::fs::write(t.path("order.txt"), order).unwrap();
         let reference = link(reference_lld(Flavor::Ld64Lld), "ref-extra");
-        let mut bald = Command::new(bald_as(&t, "ld64.lld"));
+        let mut bald = Command::new(bald_as(t.dir.path(), "ld64.lld"));
         bald.env("BALD_CACHE", "0");
         assert_eq!(link(bald, "bald-extra"), reference, "order file {order:?}");
     }
@@ -385,7 +377,7 @@ fn ld64_lld_thinlto_index_only_suffix_replace_renames_archive_members() {
     };
     let reference = link(reference_lld(Flavor::Ld64Lld));
     assert!(reference.0.contains("libm.a(member.native.o)"), "reference ld64.lld changed its naming: {}", reference.0);
-    let mut command = Command::new(bald_as(&t, "ld64.lld"));
+    let mut command = Command::new(bald_as(t.dir.path(), "ld64.lld"));
     command.env("BALD_CACHE", "0");
     let bald = link(command);
     assert_eq!(bald.0, reference.0, "index-only object list differs from ld64.lld 23");
@@ -426,7 +418,7 @@ fn arm_binary_blob_object_without_eabi_flags_links() {
     run_ok(reference_lld(Flavor::LdLld).current_dir(t.path("")).args(args).arg("ref.out"), "reference ld.lld");
     let mut refused = Vec::new();
     for personality in ["ld.lld", "ld"] {
-        let out = Command::new(bald_as(&t, personality))
+        let out = Command::new(bald_as(t.dir.path(), personality))
             .env("BALD_CACHE", "0")
             .current_dir(t.path(""))
             .args(args)

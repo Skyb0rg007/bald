@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -93,11 +93,11 @@ impl Case {
         }
         let (program, emulation) = if lld {
             (bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld), None)
-        } else if target == "powerpc-linux-gnu" && have("powerpc-linux-gnu-ld") {
+        } else if target == "powerpc-linux-gnu" && available("powerpc-linux-gnu-ld") {
             (PathBuf::from("powerpc-linux-gnu-ld"), None)
-        } else if target == "powerpc-linux-gnu" && have("powerpc64le-linux-gnu-ld") {
+        } else if target == "powerpc-linux-gnu" && available("powerpc64le-linux-gnu-ld") {
             (PathBuf::from("powerpc64le-linux-gnu-ld"), Some("elf32ppclinux"))
-        } else if target == "sparc64-linux-gnu" && have("sparc64-linux-gnu-ld") {
+        } else if target == "sparc64-linux-gnu" && available("sparc64-linux-gnu-ld") {
             (PathBuf::from("sparc64-linux-gnu-ld"), None)
         } else {
             eprintln!("skipping {target} GNU reference: cross linker missing");
@@ -148,7 +148,7 @@ void *lib_addr(void) { void *x = (void *)g; __asm__ volatile("" :: "r"(x)); retu
 
 #[test]
 fn a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export() {
-    if !have("clang") || !have("llvm-readelf") {
+    if !available("clang") || !available("llvm-readelf") {
         eprintln!("skipping: clang/llvm-readelf not found");
         return;
     }
@@ -192,7 +192,7 @@ fn assert_resolver_word(case: &Case, target: &str, image: &str, name: &str, reso
 
 #[test]
 fn protected_ifunc_native_aliases_keep_local_resolver_records() {
-    if !have("clang") || !have("llvm-readelf") {
+    if !available("clang") || !available("llvm-readelf") {
         eprintln!("skipping: clang/llvm-readelf not found");
         return;
     }
@@ -252,7 +252,7 @@ fn protected_ifunc_native_aliases_keep_local_resolver_records() {
 
 #[test]
 fn compiler_generated_ifunc_addresses_keep_their_input_symbol_types() {
-    if !have("clang") || !have("llvm-readelf") {
+    if !available("clang") || !available("llvm-readelf") {
         return;
     }
     let case = Case::new();

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -67,7 +67,7 @@ impl Case {
 
 #[test]
 fn gnu_discarding_all_dynamic_tables_together_still_links() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
     let case = Case::new();
@@ -93,7 +93,7 @@ fn gnu_discarding_all_dynamic_tables_together_still_links() {
 /// same cases against the system GNU ld and passed before).
 #[test]
 fn gnu_positional_insert_scripts_beside_a_t_script_still_link() {
-    if !have("llvm-mc") || !have("llvm-nm") {
+    if !available("llvm-mc") || !available("llvm-nm") {
         return;
     }
     let case = Case::new();
@@ -119,7 +119,7 @@ fn gnu_positional_insert_scripts_beside_a_t_script_still_link() {
 /// `-r`.
 #[test]
 fn gnu_partial_link_drops_zero_length_fdes() {
-    if !have("llvm-mc") || !have("readelf") {
+    if !available("llvm-mc") || !available("readelf") {
         return;
     }
     let case = Case::new();
@@ -146,7 +146,7 @@ fn gnu_partial_link_drops_zero_length_fdes() {
 /// (passed before).
 #[test]
 fn gnu_positional_nocrossrefs_still_checks_earlier_local_references() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
     let case = Case::new();
@@ -179,7 +179,7 @@ fn gnu_positional_nocrossrefs_still_checks_earlier_local_references() {
 /// `weak_definitions::aarch64_pc_relative_references_to_an_unbound_weak_symbol`.
 #[test]
 fn gnu_aarch64_static_pie_adr_to_an_unbound_weak_symbol_links() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
     let case = Case::new();

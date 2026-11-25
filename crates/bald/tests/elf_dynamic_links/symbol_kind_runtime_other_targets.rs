@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -141,7 +141,7 @@ int g_ifunc(void) __attribute__((ifunc("resolve")));
 /// their GOT slots for both names hold the resolver's result.
 #[test]
 fn a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address() {
-    if !have("clang") || !have("qemu-s390x-static") {
+    if !available("clang") || !available("qemu-s390x-static") {
         eprintln!("skipping: clang/qemu-s390x-static not found");
         return;
     }
@@ -234,7 +234,7 @@ item:
 /// under qemu-riscv32.
 #[test]
 fn a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }
@@ -248,7 +248,7 @@ fn a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs
     for flavor in ["ld", "ld.lld"] {
         let image = format!("{flavor}.out");
         case.link(flavor, &["-static", "-pie", "--no-dynamic-linker", "-o", &image, &obj, "alias.t"]);
-        if have("qemu-riscv32-static") {
+        if available("qemu-riscv32-static") {
             assert_eq!(
                 case.exit_status("qemu-riscv32-static", &image),
                 0,
@@ -297,7 +297,7 @@ target:
 /// static output.
 #[test]
 fn a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }
@@ -314,7 +314,7 @@ fn a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code() 
             continue;
         }
         case.link(flavor, &args);
-        if have("qemu-ppc64-static") {
+        if available("qemu-ppc64-static") {
             assert_eq!(
                 case.exit_status("qemu-ppc64-static", &image),
                 0,
@@ -336,7 +336,7 @@ fn a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code() 
 /// `-r` output the common is kept (`C`), as without the script.
 #[test]
 fn a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r() {
-    if !have("llvm-mc") || !cfg!(target_arch = "x86_64") {
+    if !available("llvm-mc") || !cfg!(target_arch = "x86_64") {
         eprintln!("skipping: llvm-mc not found or not an x86-64 host");
         return;
     }

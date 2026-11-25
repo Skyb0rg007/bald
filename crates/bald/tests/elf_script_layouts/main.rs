@@ -70,5 +70,6 @@ mod silent_wrong_layouts;
 mod start_stop_marker_visibility;
 mod support;
 mod synthetic_relocation_tables;
+mod target_harness;
 mod top_level_commands;
 mod vdso_and_firmware_scripts;

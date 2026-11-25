@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::cross::sysroot_path;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -22,22 +23,6 @@ fn aarch64_runtime() -> Option<(&'static str, PathBuf)> {
     None
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-loadersem-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// bald under `name` (`ld` or `ld.lld`), so it takes that personality.
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
 fn assemble(dir: &Path, triple: &str, name: &str, source: &str) {
     let src = dir.join(format!("{name}.s"));
     std::fs::write(&src, format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n")).unwrap();
@@ -53,7 +38,7 @@ fn assemble(dir: &Path, triple: &str, name: &str, source: &str) {
 
 fn linked(dir: &Path, personality: &str, args: &[&str]) {
     let out: Output =
-        Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
+        Command::new(bald_as(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
     assert!(out.status.success(), "bald as {personality} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -77,13 +62,14 @@ const X86_IFUNC: &str = ".text\n.type two,@function\ntwo: mov $2, %eax\n ret\n.t
 
 #[test]
 fn a34_loadersem_01_irelative_written_without_jump_slots() {
-    let dir = scratch("irel");
-    assemble(&dir, "x86_64-linux-gnu", "o", ".globl other\n.type other,@function\nother: ret\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "x86_64-linux-gnu", "o", ".globl other\n.type other,@function\nother: ret\n");
     for personality in ["ld", "ld.lld"] {
-        linked(&dir, personality, &["-shared", "o.o", "-soname", "libo.so", "-o", "libo.so"]);
+        linked(dir, personality, &["-shared", "o.o", "-soname", "libo.so", "-o", "libo.so"]);
         for binding in [".globl xf", ".local xf"] {
             assemble(
-                &dir,
+                dir,
                 "x86_64-linux-gnu",
                 "a",
                 &format!(
@@ -91,46 +77,46 @@ fn a34_loadersem_01_irelative_written_without_jump_slots() {
                 ),
             );
             for mode in ["-no-pie", "-pie"] {
-                linked(&dir, personality, &[mode, "a.o", "libo.so", "-dynamic-linker", X86_LOADER, "-o", "a.out"]);
-                assert_eq!(run(&dir, "a.out", None), Some(2), "{personality} {mode} {binding}: resolver not applied");
+                linked(dir, personality, &[mode, "a.o", "libo.so", "-dynamic-linker", X86_LOADER, "-o", "a.out"]);
+                assert_eq!(run(dir, "a.out", None), Some(2), "{personality} {mode} {binding}: resolver not applied");
             }
         }
         // A library whose only PLT entry is its own local IFUNC.
         assemble(
-            &dir,
+            dir,
             "x86_64-linux-gnu",
             "k",
             &format!("{X86_IFUNC}.globl kf\n.type kf,@function\nkf: call xf\n ret\n"),
         );
-        linked(&dir, personality, &["-shared", "k.o", "-soname", "libk.so", "-o", "libk.so"]);
+        linked(dir, personality, &["-shared", "k.o", "-soname", "libk.so", "-o", "libk.so"]);
         assemble(
-            &dir,
+            dir,
             "x86_64-linux-gnu",
             "m",
             ".globl _start\n_start: call kf@PLT\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
         );
-        linked(&dir, personality, &["m.o", "libk.so", "-dynamic-linker", X86_LOADER, "-o", "m.out"]);
-        assert_eq!(run(&dir, "m.out", None), Some(2), "{personality} -shared: library IFUNC not applied");
+        linked(dir, personality, &["m.o", "libk.so", "-dynamic-linker", X86_LOADER, "-o", "m.out"]);
+        assert_eq!(run(dir, "m.out", None), Some(2), "{personality} -shared: library IFUNC not applied");
     }
     let Some((qemu, sysroot)) = aarch64_runtime() else { return };
     // AArch64, same shape.
-    assemble(&dir, "aarch64-linux-gnu", "ao", ".globl other\n.type other,%function\nother: ret\n");
+    assemble(dir, "aarch64-linux-gnu", "ao", ".globl other\n.type other,%function\nother: ret\n");
     assemble(
-        &dir,
+        dir,
         "aarch64-linux-gnu",
         "aa",
         ".text\n.type two,%function\ntwo: mov w0, #2\n ret\n.type rx,%function\nrx: adrp x0, two\n add x0, x0, :lo12:two\n ret\n.globl xf\n.type xf,%gnu_indirect_function\n.set xf, rx\n.globl _start\n.type _start,%function\n_start: bl xf\n adrp x1, :got:other\n ldr x1, [x1, :got_lo12:other]\n mov x8, #93\n svc #0\n",
     );
     for personality in ["ld", "ld.lld"] {
-        linked(&dir, personality, &["-m", "aarch64linux", "-shared", "ao.o", "-soname", "libao.so", "-o", "libao.so"]);
+        linked(dir, personality, &["-m", "aarch64linux", "-shared", "ao.o", "-soname", "libao.so", "-o", "libao.so"]);
         for mode in ["-no-pie", "-pie"] {
             linked(
-                &dir,
+                dir,
                 personality,
                 &["-m", "aarch64linux", mode, "aa.o", "libao.so", "-dynamic-linker", A64_LOADER, "-o", "aa.out"],
             );
             assert_eq!(
-                run(&dir, "aa.out", Some((qemu, &sysroot))),
+                run(dir, "aa.out", Some((qemu, &sysroot))),
                 Some(2),
                 "aarch64 {personality} {mode}: resolver not applied"
             );
@@ -141,19 +127,20 @@ fn a34_loadersem_01_irelative_written_without_jump_slots() {
 #[test]
 fn a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak() {
     let Some((qemu, sysroot)) = aarch64_runtime() else { return };
-    let dir = scratch("nodynweak");
-    assemble(&dir, "aarch64-linux-gnu", "o", ".globl other\n.type other,%function\nother: ret\n");
-    assemble(&dir, "aarch64-linux-gnu", "p", ".globl wk\n.type wk,%function\nwk: mov w0, #5\n ret\n");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    assemble(dir, "aarch64-linux-gnu", "o", ".globl other\n.type other,%function\nother: ret\n");
+    assemble(dir, "aarch64-linux-gnu", "p", ".globl wk\n.type wk,%function\nwk: mov w0, #5\n ret\n");
     assemble(
-        &dir,
+        dir,
         "aarch64-linux-gnu",
         "a",
         ".weak wk\n.globl _start\n.type _start,%function\n_start: adrp x1, :got:other\n ldr x1, [x1, :got_lo12:other]\n mov w0, #1\n adrp x2, :got:wk\n ldr x2, [x2, :got_lo12:wk]\n cbz x2, 1f\n blr x2\n1: mov x8, #93\n svc #0\n",
     );
-    linked(&dir, "ld", &["-m", "aarch64linux", "-shared", "o.o", "-soname", "libo.so", "-o", "libo.so"]);
-    linked(&dir, "ld", &["-m", "aarch64linux", "-shared", "p.o", "-soname", "libp.so", "-o", "libp.so"]);
+    linked(dir, "ld", &["-m", "aarch64linux", "-shared", "o.o", "-soname", "libo.so", "-o", "libo.so"]);
+    linked(dir, "ld", &["-m", "aarch64linux", "-shared", "p.o", "-soname", "libp.so", "-o", "libp.so"]);
     linked(
-        &dir,
+        dir,
         "ld",
         &[
             "-m",

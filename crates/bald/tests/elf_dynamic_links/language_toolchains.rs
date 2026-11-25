@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{have, mc};
+use crate::support::mc;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,7 +31,7 @@ fn link(t: &TestDir, linker: Option<&Path>, out: &str, args: &[&std::ffi::OsStr]
 
 #[test]
 fn lld_gc_drops_weak_references_made_only_by_discarded_sections() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }
@@ -78,7 +79,7 @@ fn lld_gc_drops_weak_references_made_only_by_discarded_sections() {
 
 #[test]
 fn lld_gc_preserves_live_weak_imports_and_non_gc_declarations() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skipping: llvm-mc/llvm-readelf not found");
         return;
     }

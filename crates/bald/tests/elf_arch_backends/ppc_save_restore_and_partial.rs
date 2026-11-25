@@ -1,14 +1,11 @@
 #![cfg(target_os = "linux")]
 use crate::support::{run, symbol};
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// `(p_vaddr, p_memsz, writable, executable)` of each `PT_LOAD`.
 fn loads(dir: &Path, image: &str) -> Vec<(u64, u64, bool, bool)> {
@@ -48,7 +45,7 @@ fn compile(dir: &Path, source: &str) {
 #[test]
 fn gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data() {
     for tool in ["gcc", "nm", "readelf"] {
-        if !have(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} is not available");
             return;
         }
@@ -94,7 +91,7 @@ fn gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data()
 #[test]
 fn gnu_insert_of_an_empty_writable_section_does_not_make_code_writable() {
     for tool in ["gcc", "nm", "readelf"] {
-        if !have(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} is not available");
             return;
         }

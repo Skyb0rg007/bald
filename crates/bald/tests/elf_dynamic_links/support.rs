@@ -1,10 +1,10 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -25,29 +25,23 @@ pub(crate) fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> Pa
     obj
 }
 
+/// A directory holding bald symlinks named `ld` and `ld.lld`, for `gcc -B`.
+pub(crate) fn bald_bin(dir: &Path) -> PathBuf {
+    let bin = dir.join("bald-bin");
+    std::fs::create_dir_all(&bin).expect("create bin dir");
+    for name in ["ld", "ld.lld"] {
+        std::os::unix::fs::symlink(bald_executable(), bin.join(name)).expect("symlink bald");
+    }
+    bin
+}
+
 /// A directory holding a symlink to bald under the personality name `name`,
 /// for `gcc -B<dir>/` (`ld`).
 pub(crate) fn bald_dir(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
+    bald_as(&dir, name);
     dir
-}
-
-/// bald under `name` (`ld.lld` or `ld`), so it takes that personality.
-pub(crate) fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
-pub(crate) fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 pub(crate) fn host() -> bool {
@@ -60,7 +54,7 @@ pub(crate) fn host() -> bool {
 }
 
 pub(crate) fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    Command::new(bald_as(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
 pub(crate) fn linked(dir: &Path, flavor: &str, args: &[&str]) {

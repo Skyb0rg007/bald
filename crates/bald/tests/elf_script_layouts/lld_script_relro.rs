@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::hex;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -9,14 +9,11 @@ use std::process::Command;
 
 /// Link with bald run as ld.lld (`lld == false`) or the reference LLD, in
 /// `t`'s directory so scripts can `INCLUDE` their neighbours.
-fn link(t: &TestDir, lld: bool, args: &[&str], out: &str) -> PathBuf {
+pub(crate) fn link(t: &TestDir, lld: bool, args: &[&str], out: &str) -> PathBuf {
     let mut command = if lld {
         reference_lld(Flavor::LdLld)
     } else {
-        let ld_lld = t.path("ld.lld");
-        if !ld_lld.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
-        }
+        let ld_lld = bald_as(t.dir.path(), "ld.lld");
         let mut command = Command::new(ld_lld);
         command.env("BALD_CACHE", "0").arg("--no-fork");
         command
@@ -28,7 +25,7 @@ fn link(t: &TestDir, lld: bool, args: &[&str], out: &str) -> PathBuf {
     image
 }
 
-fn link_both(t: &TestDir, args: &[&str], stem: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn link_both(t: &TestDir, args: &[&str], stem: &str) -> (PathBuf, PathBuf) {
     (link(t, true, args, &format!("{stem}.lld")), link(t, false, args, &format!("{stem}.bald")))
 }
 

@@ -1,13 +1,14 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn tools(names: &[&str]) -> bool {
-    let missing: Vec<&str> = names.iter().copied().filter(|t| !have(t)).collect();
+    let missing: Vec<&str> = names.iter().copied().filter(|t| !available(t)).collect();
     if !missing.is_empty() {
         eprintln!("skipping: missing {missing:?}");
     }
@@ -26,15 +27,6 @@ fn mc(t: &TestDir, triple: &str, name: &str, source: &str) -> PathBuf {
         .expect("run llvm-mc");
     assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
     obj
-}
-
-/// bald invoked as `ld.lld` (LLD personality) through a symlink in `t`.
-fn ld_lld(t: &TestDir) -> PathBuf {
-    let link = t.path("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
 }
 
 /// Link with `linker` (bald's GNU personality when `None`); panics on failure.
@@ -153,7 +145,7 @@ fn arm_dynamic_executable_writes_own_tls_module_id_statically() {
         .output()
         .expect("run clang");
     assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
-    let lld = ld_lld(&t);
+    let lld = bald_as(t.dir.path(), "ld.lld");
     let mut bad = Vec::new();
     for (personality, linker) in [("GNU", None), ("ld.lld", Some(lld.as_path()))] {
         for mode in ["-pie", "-no-pie"] {

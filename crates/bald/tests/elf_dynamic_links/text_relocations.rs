@@ -1,27 +1,17 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-textrelrun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// A directory holding `name` (`ld` or `ld.lld`) naming bald, so bald runs
 /// in that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let bin = dir.join(format!("bin-{name}"));
     std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
+    bald_as(&bin, name)
 }
 
 fn run(cmd: &mut Command, what: &str) -> Output {
@@ -103,15 +93,16 @@ fn lld_i386_shared_notext_indntpoff_of_own_thread_local_gets_relative_text_reloc
     let loader = std::env::var_os("BALD_A34_I386_LOADER")
         .or_else(|| std::env::var_os("BALD_TEST_I386_LOADER"))
         .map_or_else(|| PathBuf::from("/lib/ld-linux.so.2"), PathBuf::from);
-    if !have("llvm-mc") || !have("readelf") || !loader.exists() {
+    if !available("llvm-mc") || !available("readelf") || !loader.exists() {
         println!("skipping: llvm-mc, readelf or the i386 glibc loader is not available");
         return;
     }
-    let dir = scratch("i386-indntpoff");
-    let lib = llvm_mc(&dir, "i386-linux-gnu", "lib", I386_IE_LIB);
-    let main = llvm_mc(&dir, "i386-linux-gnu", "main", I386_IE_MAIN);
-    let gnu = driver(&dir, "ld");
-    let lld = driver(&dir, "ld.lld");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    let lib = llvm_mc(dir, "i386-linux-gnu", "lib", I386_IE_LIB);
+    let main = llvm_mc(dir, "i386-linux-gnu", "main", I386_IE_MAIN);
+    let gnu = driver(dir, "ld");
+    let lld = driver(dir, "ld.lld");
     let mut failures = Vec::new();
     for (name, linker) in [("ld", &gnu), ("ld.lld", &lld)] {
         let sub = dir.join(name.replace('.', "_"));
@@ -175,12 +166,13 @@ fn nameless_global_dynamic_symbols(image: &Path) -> Vec<String> {
 
 #[test]
 fn gnu_mode_shared_library_has_no_nameless_global_dynamic_symbol() {
-    if !have("llvm-mc") || !have("readelf") {
+    if !available("llvm-mc") || !available("readelf") {
         println!("skipping: llvm-mc/readelf not available");
         return;
     }
-    let dir = scratch("load-bias-anchor");
-    let gnu = driver(&dir, "ld");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path();
+    let gnu = driver(dir, "ld");
     let cases = [
         (
             "powerpc64le-linux-gnu",
@@ -213,10 +205,10 @@ fn gnu_mode_shared_library_has_no_nameless_global_dynamic_symbol() {
     ];
     let mut failures = Vec::new();
     for (triple, name, flags, source, consumer) in cases {
-        let obj = llvm_mc(&dir, triple, name, source);
+        let obj = llvm_mc(dir, triple, name, source);
         let image = dir.join(format!("lib{name}.so"));
         run(
-            Command::new(&gnu).current_dir(&dir).arg("-shared").args(flags).arg("-o").arg(&image).arg(&obj),
+            Command::new(&gnu).current_dir(dir).arg("-shared").args(flags).arg("-o").arg(&image).arg(&obj),
             &format!("{name}: bald as ld -shared"),
         );
         // Repairing the symbol's metadata must retain every loader fixup.
@@ -237,9 +229,9 @@ fn gnu_mode_shared_library_has_no_nameless_global_dynamic_symbol() {
         // Also check the reported consumer where installed. Debian GNU 2.44
         // accepts the old nameless hidden anchor; the table contract above
         // does not depend on that distribution-specific refusal.
-        if have(consumer) {
+        if available(consumer) {
             let out = Command::new(consumer)
-                .current_dir(&dir)
+                .current_dir(dir)
                 .args(["-shared", "-o"])
                 .arg(dir.join(format!("consumer-{name}.so")))
                 .arg(&image)
