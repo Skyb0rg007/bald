@@ -484,7 +484,7 @@ fn read_stored(blob: &[u8], off: usize, slots: &[Option<u32>], stored: usize) ->
     slots.iter().map(|slot| slot.map_or(Some(0), |slot| rd_u64(blob, off + slot as usize * 8))).collect()
 }
 
-fn legacy_payload(blob: &[u8], sections: usize) -> Option<(&[u8], WindowProofs<'_>)> {
+fn split_payload(blob: &[u8], sections: usize) -> Option<(&[u8], WindowProofs<'_>)> {
     if blob.get(PATCH_MODE_OFFSET)? & PATCH_WINDOW_PROOFS != 0 {
         WindowProofs::split(blob, sections)
     } else {
@@ -495,7 +495,7 @@ fn legacy_payload(blob: &[u8], sections: usize) -> Option<(&[u8], WindowProofs<'
 pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     let header = PatchBlobHeader::decode(blob)?;
     let nsec = header.section_count;
-    let (blob, window_proofs) = legacy_payload(blob, nsec)?;
+    let (blob, window_proofs) = split_payload(blob, nsec)?;
     let flags = bald_binary_read::slice(blob, PATCH_BLOB_HEADER_LEN, nsec)?;
     // Every read below must be inside the blob before it happens: this
     // decoder runs on an on-disk file where torn writes are a fact of

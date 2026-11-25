@@ -32,9 +32,9 @@ fn patch_blob_header_round_trips_typed_fields() {
     assert_eq!(PatchBlobHeader::decode(&bytes), Some(header));
     let flagged = PatchBlobHeader { has_window_proofs: true, ..header };
     assert_eq!(PatchBlobHeader::decode(&flagged.encode()), Some(flagged));
-    let mut legacy = bytes;
-    legacy[24] &= 1;
-    assert_eq!(PatchBlobHeader::decode(&legacy), None);
+    let mut unknown_mode = bytes;
+    unknown_mode[24] |= 0x80;
+    assert_eq!(PatchBlobHeader::decode(&unknown_mode), None);
 
     let mut corrupt = bytes;
     corrupt[25] = 0;

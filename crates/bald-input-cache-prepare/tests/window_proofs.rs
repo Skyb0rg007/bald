@@ -180,19 +180,19 @@ fn cached_table_proofs_keep_exact_hashes_and_immutable_original_window_values() 
 }
 
 #[test]
-fn suffix_presence_bounds_and_legacy_snapshot_boundaries_are_checked() {
+fn suffix_presence_bounds_and_unflagged_blob_boundaries_are_checked() {
     for width in [4, 8] {
         let bytes = object_width(false, width);
         let mut fp = fingerprint_for_cache(&bytes, true, &|_| true, &[]).unwrap();
         let suffix = std::mem::take(&mut fp.window_proofs);
-        let mut legacy = encode(&fp, &bytes, true);
-        assert_eq!(legacy[PATCH_MODE_OFFSET] & PATCH_WINDOW_PROOFS, 0);
-        legacy.extend_from_slice(&suffix);
-        // A legacy snapshot's arbitrary bytes cannot opt into the new suffix format.
-        let legacy_pb = decode_patch_blob(&legacy).unwrap();
+        let mut unflagged = encode(&fp, &bytes, true);
+        assert_eq!(unflagged[PATCH_MODE_OFFSET] & PATCH_WINDOW_PROOFS, 0);
+        unflagged.extend_from_slice(&suffix);
+        // Trailing bytes of a blob without the proof flag are never read as a suffix.
+        let unflagged_pb = decode_patch_blob(&unflagged).unwrap();
         let section = fp.secs.iter().position(|s| s.eligible && s.rela.is_some()).unwrap();
         assert!(
-            legacy_pb
+            unflagged_pb
                 .window_proofs
                 .probe(
                     section,

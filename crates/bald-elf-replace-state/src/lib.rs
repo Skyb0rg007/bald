@@ -221,7 +221,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x1d";
+const MAGIC: &[u8; 8] = b"BALDERPS";
 /// The encoding ends with a checksum of all that precedes it: a patch
 /// calls and loads through the addresses the state names, so one damaged
 /// on disk (a zeroed byte moved a function 256 KiB) takes a full link.
@@ -312,9 +312,9 @@ impl State {
     pub fn save(&self, cache: &std::path::Path) -> bool {
         Self::staged(cache, self.stage(cache))
     }
-    /// Recognize an output's state header without accepting its format version.
+    /// Recognize an output's state header without decoding its body.
     pub fn identifies(bytes: &[u8], generation: &[u8; 16], output_size: u64) -> bool {
-        bytes.starts_with(&MAGIC[..7])
+        bytes.starts_with(MAGIC)
             && bytes.get(8..24) == Some(generation.as_slice())
             && bytes.get(24..32) == Some(output_size.to_le_bytes().as_slice())
     }
@@ -323,7 +323,7 @@ impl State {
         use std::io::Read as _;
         let mut header = [0; 32];
         match std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
-            Ok(()) => !header.starts_with(&MAGIC[..7]) || Self::identifies(&header, generation, output_size),
+            Ok(()) => !header.starts_with(MAGIC) || Self::identifies(&header, generation, output_size),
             Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         }
     }
@@ -340,7 +340,7 @@ impl State {
         };
         Fetching(std::sync::Mutex::new(Some(wait)))
     }
-    /// Ignore unrelated state; a matching old or malformed body requires a full link.
+    /// Ignore unrelated state; a matching malformed body requires a full link.
     pub fn read_matching(
         path: &std::path::Path,
         generation: &[u8; 16],
@@ -356,7 +356,7 @@ impl State {
         // SAFETY: the file is written whole beside its place and renamed
         // there; no writer changes the bytes of the one that is open.
         let bytes = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the re-placement state is unreadable")?;
-        if bytes.len() < 32 || !bytes.starts_with(&MAGIC[..7]) {
+        if bytes.len() < 32 || !bytes.starts_with(MAGIC) {
             return Err("the re-placement state header is unreadable".into());
         }
         if !Self::identifies(&bytes, generation, output_size) {
@@ -364,7 +364,7 @@ impl State {
         }
         Self::decode(&bytes)
             .map(Some)
-            .ok_or_else(|| "the matching re-placement state has an old or unreadable format".into())
+            .ok_or_else(|| "the matching re-placement state is malformed".into())
     }
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(MAGIC.to_vec());
@@ -593,7 +593,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matching_legacy_and_unreadable_states_require_a_full_link() {
+    fn matching_unreadable_states_require_a_full_link() {
         let state = State { generation: [17; 16], output_size: 12345, ..State::default() };
         let directory = std::env::temp_dir().join(format!(
             "bald-replace-state-admission-{}-{}",
@@ -610,16 +610,9 @@ mod tests {
         std::fs::write(&path, &current).unwrap();
         assert!(blocked());
         assert_eq!(load(), Ok(Some(state.clone())));
-        let mut invalid = Vec::new();
-        for version in 9..=12 {
-            let mut legacy = current.clone();
-            legacy[7] = version;
-            invalid.push(legacy);
-        }
         let mut trailing = current.clone();
         trailing.push(0);
-        invalid.extend([current[..32].to_vec(), trailing]);
-        for bytes in invalid {
+        for bytes in [current[..32].to_vec(), trailing] {
             std::fs::write(&path, &bytes).unwrap();
             assert!(State::identifies(&bytes, &state.generation, state.output_size));
             assert!(blocked());
@@ -691,9 +684,6 @@ mod tests {
             unchanged: vec![("lib.rlib(a.o)".into(), 9)],
             ..State::default()
         };
-        let mut previous = state.encode();
-        previous[7] = 9;
-        assert!(State::decode(&previous).is_none());
         assert_eq!(State::decode(&state.encode()), Some(state.clone()));
         // A byte damaged on disk leaves a state that still takes apart,
         // with another address in it: none is read.
@@ -711,6 +701,6 @@ mod tests {
         assert_eq!(State::decode(&empty.encode()), Some(empty.clone()));
         empty.objects[0].gnu_calls = None;
         assert_eq!(State::decode(&empty.encode()), Some(empty));
-        assert_eq!(State::decode(b"BALDERP\x03"), None);
+        assert_eq!(State::decode(MAGIC), None);
     }
 }

@@ -5,7 +5,7 @@ use bald_input_types::SectionId;
 /// snapshots, symbol/FDE placements, copy jobs and RISC-V deletions. All tables
 /// are 8-aligned; sizes are mutable and track the last committed input bodies.
 pub const PATCH_BLOB_HEADER_LEN: usize = 112;
-/// Optional immutable window-proof suffix, after all legacy tables/snapshots.
+/// Optional immutable window-proof suffix, after all other tables and snapshots.
 pub const PATCH_WINDOW_PROOFS: u8 = 4;
 pub const PATCH_MODE_OFFSET: usize = 24;
 
@@ -45,8 +45,7 @@ impl PatchBlobHeader {
         let shdr_hash = cursor.read_u64_le()?;
         let strtab_hash = cursor.read_u64_le()?;
         let mode = cursor.read_u8()?;
-        // Bit 1 proves that empty and NOLOAD placements were recorded.
-        if mode & 2 == 0 || mode & !(1 | 2 | PATCH_WINDOW_PROOFS) != 0 {
+        if mode & !(1 | PATCH_WINDOW_PROOFS) != 0 {
             return None;
         }
         let incremental = mode & 1 != 0;
@@ -123,7 +122,7 @@ impl PatchBlobHeader {
         put!(self.job_count as u32);
         put!(self.shdr_hash);
         put!(self.strtab_hash);
-        bytes[offset] = self.incremental as u8 | 2 | if self.has_window_proofs { PATCH_WINDOW_PROOFS } else { 0 };
+        bytes[offset] = self.incremental as u8 | if self.has_window_proofs { PATCH_WINDOW_PROOFS } else { 0 };
         offset += 1;
         let arch_tag = match self.arch {
             Arch::X86_64 => 1,

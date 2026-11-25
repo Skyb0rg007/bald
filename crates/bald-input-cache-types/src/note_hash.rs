@@ -41,7 +41,7 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
     pub fn stable(&self, pending: Option<(usize, u64)>) -> bool {
         pending.is_some_and(|(i, _)| self.notes[i].stable)
     }
-    /// Keep the record's legacy inverted-stamp check, but require the
+    /// Keep the record's inverted-stamp check, but require the
     /// note's exact initial time before sharing a borrowed view's hash. Private
     /// immutable bytes need no path check. Disappearance keeps the existing policy.
     pub fn validate(
