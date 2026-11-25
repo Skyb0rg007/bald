@@ -72,7 +72,7 @@ impl Proof {
             sealed = true;
             data
         } else if intact {
-            let captured = capture(&requested, cache.cache_path()?).unwrap_or_default();
+            let captured = capture(&requested, cache.cache_path()?, &request.map_files()).unwrap_or_default();
             if output_proof(&requested)? != sides.proof() {
                 return None;
             }
@@ -195,8 +195,7 @@ pub fn record<'a>(
         bald_input_cache_state::veto_null(context.cache_recorder());
         return Ok(());
     }
-    let (paths, output) = (paths.to_vec(), output.to_owned());
-    let _ = maps;
+    let (paths, output, maps) = (paths.to_vec(), output.to_owned(), maps.to_vec());
     let manifest = bald_relink_artifact::input_manifest(cache.read());
     let args_hash = bald_input_cache_state::args_identity(cache.read()).map(|a| a.args_hash());
     let cache_path = cache.cache_path().map(Path::to_path_buf);
@@ -206,7 +205,11 @@ pub fn record<'a>(
         let record = || -> Option<()> {
             let proof = output_proof(&paths)?;
             let payload = args_hash.and_then(|args| {
-                cache_path.as_deref().and_then(|base| capture(&paths, base)).and_then(|m| encode(&m, args))
+                cache_path.as_deref().and_then(|base| {
+                    let maps: Vec<&Path> = maps.iter().map(PathBuf::as_path).collect();
+                    capture(&paths, base, &maps)
+                })
+                .and_then(|m| encode(&m, args))
             });
             if output_proof(&paths)? != proof {
                 return None;

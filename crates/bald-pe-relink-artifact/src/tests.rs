@@ -111,7 +111,7 @@ fn pdb_replay_refreshes_a_new_inode_only_after_verifying_its_bytes() {
         let proof_file = proof_path(cache).unwrap();
         let old_proof = output_proof(&paths).unwrap();
         save_bytes(&proof_file, &old_proof).unwrap();
-        let captured = capture(&paths, &cache_path).unwrap();
+        let captured = capture(&paths, &cache_path, &[]).unwrap();
         let payload = encode(&captured, arguments.args_hash()).unwrap();
         bald_relink_artifact::save_payload(
             &cache_path,
@@ -215,7 +215,7 @@ fn a_deleted_implicit_manifest_requires_its_sealed_generation() {
         let paths = vec![manifest.clone()];
         save_bytes(&proof_path(cache).unwrap(), &output_proof(&paths).unwrap()).unwrap();
         if sealed {
-            let payload = encode(&capture(&paths, &cache_path).unwrap(), arguments.args_hash()).unwrap();
+            let payload = encode(&capture(&paths, &cache_path, &[]).unwrap(), arguments.args_hash()).unwrap();
             bald_relink_artifact::save_payload(
                 &cache_path,
                 &output,
