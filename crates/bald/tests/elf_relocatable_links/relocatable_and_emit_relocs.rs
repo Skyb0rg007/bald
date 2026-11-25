@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 audit of relocatable output (`-r`) and `--emit-relocs`: a `-r`
-//! link must give the same final program as linking the original objects.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,7 +19,6 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// bald with the GNU personality (`ld`).
 fn gnu_ld(dir: &Path) -> PathBuf {
     let link = dir.join("ld");
     if !link.exists() {
@@ -53,29 +49,17 @@ fn symbol_address(image: &Path, name: &str) -> u64 {
     u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap()
 }
 
-/// Severity: wrong-output. Input: compiler-generated + real-script:linux
-/// `scripts/module.lds`.
-///
 /// Linux's `scripts/module.lds` (the script every `.ko` is partially linked
-/// with: `ld -r -T scripts/module.lds`) gathers
-/// `__patchable_function_entries : { *(__patchable_function_entries) }`.
-/// With `-fpatchable-function-entry`, GCC emits one such `SHF_LINK_ORDER`
-/// section per function, and the one of an inline/template function is a
-/// member of that function's COMDAT group. GNU ld 2.44's `-r` keeps group
-/// members out of script statements: the ordinary functions' records go to
-/// a plain `__patchable_function_entries` (`sh_link` `.text`), and each
-/// COMDAT copy keeps its own record inside its group. bald merges the group
-/// member's record together with the ordinary functions' records into one
-/// section that it lists as a member of the COMDAT group (`WALG`). When a
-/// later final link selects another object's copy of that inline function,
-/// it discards the whole group, and with it the patch records of the
-/// ordinary, non-COMDAT functions `fa` and `fb`. Here linking the partial
-/// object after an object holding the winning copy keeps 4 of 6 records
-/// (GNU ld 2.44's partial object: all 6), so ftrace-style patchers and
-/// tracing tools that walk the table cannot patch `fa`/`fb`. Found while
-/// partially linking C++ objects with the kernel module script. Likely
-/// `crates/bald-output-rel-plan` / `bald-layout-script-relocatable`
-/// (link-order sections of group members placed by a script statement).
+/// with: `ld -r -T scripts/module.lds`) gathers `__patchable_function_entries :
+/// { *(__patchable_function_entries) }`. With `-fpatchable-function-entry`, GCC
+/// emits one such `SHF_LINK_ORDER` section per function, and the one of an
+/// inline/template function is a member of that function's COMDAT group. GNU ld
+/// 2.44's `-r` keeps group members out of script statements: the ordinary
+/// functions' records go to a plain `__patchable_function_entries` (`sh_link`
+/// `.text`), and each COMDAT copy keeps its own record inside its group. When a
+/// later final link selects another object's copy of that inline function, it
+/// discards the whole group, and with it the patch records of the ordinary,
+/// non-COMDAT functions `fa` and `fb`.
 #[test]
 fn gnu_partial_script_keeps_group_patch_records_apart_from_ordinary_ones() {
     if !have("g++") || !have("readelf") || !have("nm") {

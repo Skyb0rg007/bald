@@ -1,4 +1,3 @@
-//! Round-3 PE/COFF parity audit: GNU ld 2.44 (MinGW) and LLD 23 (ld.lld MinGW mode) divergences.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -37,7 +36,6 @@ fn tools() -> bool {
     true
 }
 
-/// bald in its GNU ld PE personality (`-m i386pep`).
 fn bald_gnu(out: &Path, inputs: &[&Path]) {
     run(Command::new(bald_executable())
         .env("BALD_CACHE", "0")
@@ -68,21 +66,13 @@ fn nm(image: &Path) -> Vec<(String, String, String)> {
         .collect()
 }
 
-/// Severity: wrong-output.
 /// GNU ld 2.44's default `i386pep`/`i386pe` script places the constructor
 /// tables (`.ctors`/`.dtors` with `___CTOR_LIST__`/`___DTOR_LIST__`) and the
 /// whole `.CRT$X*` family (with the `___crt_x?_start__`/`_end__` markers)
 /// inside the read-only `.rdata` output section, right after
-/// `.rdata_runtime_pseudo_reloc`, and no longer defines
-/// `__rt_psrelocs_size` (2.42's script had a separate writable `.CRT`
-/// section, put the ctor lists in `.text` and defined the size). bald's GNU
-/// personality still emits separate `.CRT`, `.ctors` and `.dtors` output
-/// sections (the latter two writable, as in a MinGW C++ program) and defines
-/// the absolute `__rt_psrelocs_size`; without pseudo-relocations it also puts
-/// `__rt_psrelocs_start`/`__RUNTIME_PSEUDO_RELOC_LIST__` at the start of
-/// `.text` rather than in `.rdata`. Consumers see extra section headers,
-/// writable CRT/constructor tables that GNU 2.44 makes read-only, and a
-/// symbol (`__rt_psrelocs_size`) GNU 2.44 no longer provides.
+/// `.rdata_runtime_pseudo_reloc`, and no longer defines `__rt_psrelocs_size`
+/// (2.42's script had a separate writable `.CRT` section, put the ctor lists in
+/// `.text` and defined the size).
 #[test]
 fn gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata() {
     if !tools() {
@@ -106,13 +96,10 @@ fn gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata() {
     assert_eq!(kind("__rt_psrelocs_size"), None, "GNU ld 2.44's script no longer defines __rt_psrelocs_size");
 }
 
-/// Severity: wrong-output.
 /// GNU ld writes its own version into the optional header's
-/// MajorLinkerVersion/MinorLinkerVersion (2.44 writes 2 and 44; 2.42 wrote
-/// 2 and 41), for every PE image it links (x86-64 and i386, executables and
-/// DLLs). bald's GNU personality writes LLD's 14.0
-/// (`bald-pe-write-headers` hard-codes 14), so tools that identify the
-/// toolchain from the header see an MSVC/LLD-made image.
+/// MajorLinkerVersion/MinorLinkerVersion (2.44 writes 2 and 44; 2.42 wrote 2
+/// and 41), for every PE image it links (x86-64 and i386, executables and
+/// DLLs).
 #[test]
 fn gnu_pe_linker_version_names_gnu_ld() {
     if !tools() {
@@ -128,14 +115,10 @@ fn gnu_pe_linker_version_names_gnu_ld() {
     );
 }
 
-/// Severity: wrong-output.
-/// GNU ld 2.44's optional-header SizeOfInitializedData sums only the
-/// loadable initialized-data sections: debug sections (`.debug_*`, kept as
-/// discardable sections at the end of the image) do not count, so an image
-/// with or without DWARF reports the same value (1024 for both objects
-/// below). bald's GNU personality adds every `.debug_*` section's raw size
-/// (here 512 without the 5000-byte `.debug_info`, 5632 with it; in a `-g`
-/// MinGW C++ program 182272 against GNU's 11264).
+/// GNU ld 2.44's optional-header SizeOfInitializedData sums only the loadable
+/// initialized-data sections: debug sections (`.debug_*`, kept as discardable
+/// sections at the end of the image) do not count, so an image with or without
+/// DWARF reports the same value (1024 for both objects below).
 #[test]
 fn gnu_pe_size_of_initialized_data_excludes_debug_sections() {
     if !tools() {
@@ -154,22 +137,17 @@ fn gnu_pe_size_of_initialized_data_excludes_debug_sections() {
     assert_eq!(size(&debug, "debug.exe"), size(&plain, "plain.exe"));
 }
 
-/// bald symlinked under `name`, as compiler drivers run it.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     link
 }
 
-/// Severity: wrong-output.
-/// ld.lld's MinGW driver turns on a build ID by default and, in MinGW mode,
-/// LLD 23 (as 18 did) puts the debug directory and its CodeView record into
-/// a section of its own named `.buildid` (lld's `debugInfoSec = mingw ?
+/// ld.lld's MinGW driver turns on a build ID by default and, in MinGW mode, LLD
+/// 23 (as 18 did) puts the debug directory and its CodeView record into a
+/// section of its own named `.buildid` (lld's `debugInfoSec = mingw ?
 /// buildidSec : rdataSec`), for `-m i386pep`, `i386pe` and `arm64pe`, with or
-/// without `--build-id` or `--pdb`. bald run as `ld.lld` writes the
-/// directory into `.rdata` instead (its GNU personality, like GNU ld, does
-/// use `.buildid`), so the image lacks the `.buildid` section header that
-/// tools stripping or locating the build ID look for.
+/// without `--build-id` or `--pdb`.
 #[test]
 fn ld_lld_mingw_debug_directory_lives_in_buildid_section() {
     if !tools() {
@@ -192,14 +170,10 @@ fn ld_lld_mingw_debug_directory_lives_in_buildid_section() {
     assert_eq!(images, [true, true], "LLD 23 writes a .buildid section in MinGW mode");
 }
 
-/// Severity: wrong-output.
-/// LLD 23 (lld-link and ld.lld's MinGW mode alike) takes the optional
-/// header's BaseOfCode and SizeOfCode from the output section named `.text`
-/// alone (its writer looks `.text` up by name): other code sections do not
-/// count, and an image without a `.text` (`/MERGE:.text=mycode`) gets 0 and
-/// 0. bald's LLD personalities sum every code section (512 + 1024 here) and
-/// fall back to the first code section, as GNU ld does, so the header fields
-/// differ from LLD's whenever code lives outside `.text`.
+/// LLD 23 (lld-link and ld.lld's MinGW mode alike) takes the optional header's
+/// BaseOfCode and SizeOfCode from the output section named `.text` alone (its
+/// writer looks `.text` up by name): other code sections do not count, and an
+/// image without a `.text` (`/MERGE:.text=mycode`) gets 0 and 0.
 #[test]
 fn lld_size_of_code_counts_only_the_text_section() {
     if !tools() {

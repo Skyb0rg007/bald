@@ -1,4 +1,3 @@
-//! Neighboring DLL-order cases for the round-6 PE repairs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

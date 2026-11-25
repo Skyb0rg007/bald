@@ -1,5 +1,3 @@
-//! Re-placing PE patches: what they must keep intact around a changed
-//! object, and the edits they must leave to a full link.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;

@@ -1,5 +1,3 @@
-//! Round-36 Mach-O incremental audit: `--incremental` patches compared
-//! structurally with a fresh bald link and ld64.lld 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -46,9 +44,8 @@ struct Edit {
 }
 
 /// Compile `fixed` and `first` for `arch`, link them `--incremental` with a
-/// private cache, then recompile `second` in place of `first` and relink
-/// with the same cache. The final inputs are also linked fresh by bald and
-/// by ld64.lld 23 (when present).
+/// private cache, then recompile `second` in place of `first` and relink with
+/// the same cache.
 fn edit(
     arch: &str,
     version: &str,
@@ -113,17 +110,9 @@ fn edit(
 
 const MH_BINDS_TO_WEAK: u32 = 0x1_0000;
 
-/// Severity: wrong-output. Input: compiler-generated (round-36 Mach-O
-/// `--incremental` structural fuzzer, seeds 175, 1024 and 1106 reduced: an
-/// image with chained fixups that calls `pw`, a definition its linked
-/// dylib exports weakly, then an edit to an unrelated object).
-/// A reference to a dylib's weak definition is a binding dyld must coalesce,
-/// so ld64.lld 23 and bald's full link set `MH_BINDS_TO_WEAK`. The patch
-/// rewrites the header flag of a chained-fixup image from the weak-lookup
-/// (ordinal -3) imports alone (`crates/bald-macho-incr/src/patch.rs`, the
-/// `None =>` chained arm calling `weak::mark_header`), so the flag the full
-/// link set for the imported weak definition is cleared, on arm64 and
-/// x86-64 alike. Classic (opcode) images keep it.
+/// A reference to a dylib's weak definition is a binding dyld must coalesce, so
+/// ld64.lld 23 and bald's full link set `MH_BINDS_TO_WEAK`. Classic (opcode)
+/// images keep it.
 #[test]
 fn macho_chained_patch_keeps_binds_to_weak_for_a_dylib_weak_definition() {
     const CALLER: &str = "int pw(void);\nint m(void) { return pw(); }\n";
@@ -171,23 +160,6 @@ fn libp_weak(image: &Path) -> bool {
     panic!("no load command for libp.dylib in {}", image.display());
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-36 Mach-O
-/// `--incremental` structural fuzzer, seeds 2124, 2246 and 4151 reduced:
-/// an executable with a `-flto` object whose only function is unused, so
-/// LTO drops it, and which is libp's only user).
-/// ld64.lld 23 and bald's full link decide libp's load command from the
-/// bitcode's declarations although the code is dropped: (a) an LTO-only
-/// `weak_import` reference of `p1` makes libp `LC_LOAD_WEAK_DYLIB`; (b) an
-/// LTO-only strong call keeps libp `LC_LOAD_DYLIB` (and `_p1` strong) next
-/// to a native `weak_import` user. The incremental state records only the
-/// native objects' declarations, so a patch recomputes libp's strength
-/// without the bitcode's: (a) an edit to an unrelated native object turns
-/// libp into a strong load (the patched program refuses to launch without
-/// libp), (b) an edit to the native weak user weakens libp and `_p1` (it
-/// launches where the reference refuses to). Native dead-stripped
-/// declarations are kept correctly; the open audit35_nonelf test covers
-/// dead references a patch adds. Likely the recorded library declarations
-/// in `crates/bald-macho-incr-imports` / `bald-macho-incr-record`.
 #[test]
 fn macho_patch_keeps_library_strength_only_lto_dropped_code_declares() {
     const LTO_WEAK: &str = "extern int p1(void) __attribute__((weak_import));\n\
@@ -225,21 +197,10 @@ fn disassembly(image: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated (round-36 Mach-O
-/// `--incremental` structural fuzzer, seed 7028 reduced: an executable
-/// with a `-flto` object defining `__attribute__((weak)) wf` and a caller
-/// `f0`; an edit to a native object adds a strong `wf`).
-/// A strong definition overrides the weak one: ld64.lld 23 and bald's full
-/// link run LTO with the native `wf` prevailing, so `f0` branches to the
-/// strong `_wf`. When the bitcode's weak copy prevailed in the earlier
-/// link, LTO inlined it into `f0`; the native object's edit is patched in
-/// place (`patch-place`) and keeps that generated code, so the patched `f0`
-/// still prints "weak wf" while every other caller reaches the strong one.
-/// For a native weak copy the patch declines ("b.o defines _wf, defined
-/// elsewhere"); the bitcode's weak copy is missing from the recorded weak
-/// copies (the state holds the LTO output, where `wf` was internalized), so
-/// the patch's weak-definition check (`crates/bald-macho-incr-place`,
-/// `bald-macho-incr-live` `weak`) passes. Fails on arm64 and x86-64.
+/// When the bitcode's weak copy prevailed in the earlier link, LTO inlined it
+/// into `f0`; the native object's edit is patched in place (`patch-place`) and
+/// keeps that generated code, so the patched `f0` still prints "weak wf" while
+/// every other caller reaches the strong one. Fails on arm64 and x86-64.
 #[test]
 fn macho_patch_declines_a_strong_definition_overriding_a_bitcode_weak_copy() {
     const BITCODE: &str = "int puts(const char *);\n\

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O Objective-C audit regressions (round 32): clang-compiled
-//! Objective-C linked with bald as ld64.lld, checked against the pinned
-//! ld64.lld 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -88,25 +84,13 @@ fn initializer_order(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// With `-ObjC`, ld64.lld 23 loads an archive's members in two passes: it
-/// first fetches every member the archive symbol table lists as defining an
+/// With `-ObjC`, ld64.lld 23 loads an archive's members in two passes: it first
+/// fetches every member the archive symbol table lists as defining an
 /// `_OBJC_CLASS_$_` symbol (in symbol-table order), and only then scans the
 /// members for `__objc_catlist`/`__swift*` sections, fetching category-only
-/// members (lld `Driver.cpp`, `addFile` for `-ObjC`). So a class member
-/// comes before a category member that precedes it in the archive. bald
-/// loads all `-ObjC` members in one pass in member order
-/// (`has_objc_definitions` in `crates/bald-macho-driver-archive`; for
-/// bitcode members, the `-ObjC` selection in `crates/bald-macho-driver-lto`),
-/// on arm64 and x86_64 and with native, full-LTO and ThinLTO members, so the
-/// category member's input sections come first. The
-/// order is observable: dyld runs `__mod_init_func` initializers in image
-/// order, so a static library whose category file and class file both have
-/// constructors (C `constructor` functions, or C++ globals in Objective-C++
-/// files) runs them in the opposite order to ld64.lld; the same input order
-/// decides which of two weak definitions the image keeps. `-ObjC` is the
-/// default for Xcode/CocoaPods apps linking static libraries.
+/// members (lld `Driver.cpp`, `addFile` for `-ObjC`). So a class member comes
+/// before a category member that precedes it in the archive. dyld runs
+/// `__mod_init_func` initializers in image order.
 #[test]
 fn objc_flag_loads_class_members_before_category_members() {
     if !have_tools() {

@@ -1,6 +1,3 @@
-//! Round-34 audit of PE/COFF linking (lld-link and MinGW personalities)
-//! against LLD 23's lld-link and GNU ld 2.42, found by differential
-//! comparison of image structure and bytes.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_pe::pe::{P, bald, bald_as_lld_link, readobj, tools};
@@ -11,8 +8,6 @@ fn x64(t: &P, name: &str, source: &str) -> PathBuf {
     t.assemble(name, "x86_64-pc-windows-msvc", source)
 }
 
-/// Link `inputs` with bald's lld-link personality into `<out>`, entry
-/// `mainCRTStartup`, console subsystem, no default libraries.
 fn link(t: &P, out: &str, inputs: &[&Path], extra: &[&str]) -> PathBuf {
     let image = t.path(out);
     let output = bald_as_lld_link(t.dir.path())
@@ -37,19 +32,12 @@ fn section_names(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output (section order). LLD's `Writer::createSections`
-/// creates the standard output sections first, in the fixed order `.text`,
-/// `.bss`, `.rdata`, `.buildid`, `.data`, `.pdata`, `.idata`, `.edata`,
-/// `.didat`, `.rsrc`, `.reloc`, `.ctors`, `.dtors`, so `.data` always comes
-/// before `.pdata` (link.exe agrees), and an unmerged `.bss` (kept apart
-/// because `.data` is `/SECTION:.data,S` shared) comes right after `.text`.
-/// Repro: any x64 object with a non-leaf function (`.pdata`) and `.data`;
-/// `lld-link a.obj /entry:mainCRTStartup` -> LLD 23 and 18: `.text .data
-/// .pdata`; bald: `.text .pdata .data`. With `/section:.data,s` and a
-/// `.bss` contribution LLD gives `.text .bss .rdata .data`, bald `.text
-/// .rdata .data .bss`. Offending code: `order_key` in
-/// `output_order_with_text`, crates/bald-pe-write-prepare/src/synthetics.rs
-/// (ranks `.pdata`/`.xdata` 2 ahead of `.data` at 3, and `.bss` 4 last).
+/// LLD's `Writer::createSections` creates the standard output sections first,
+/// in the fixed order `.text`, `.bss`, `.rdata`, `.buildid`, `.data`, `.pdata`,
+/// `.idata`, `.edata`, `.didat`, `.rsrc`, `.reloc`, `.ctors`, `.dtors`, so
+/// `.data` always comes before `.pdata` (link.exe agrees), and an unmerged
+/// `.bss` (kept apart because `.data` is `/SECTION:.data,S` shared) comes right
+/// after `.text`.
 #[test]
 fn lld_link_standard_output_sections_follow_lld_creation_order() {
     if !tools() {
@@ -72,16 +60,10 @@ fn lld_link_standard_output_sections_follow_lld_creation_order() {
     );
 }
 
-/// Severity: wrong-output (section order). After its fixed standard
-/// sections, LLD creates output sections while iterating a
-/// `std::map<(name, characteristics), chunks>`, i.e. in byte order of the
-/// output name, whatever the order the inputs mention them in (LLD 23 and
-/// 18 agree). Repro: one object defining, in this order, `zzz`, `.tls$`,
-/// `.CRT$XCU`, `aaa`, `.A`, `.Z` -> LLD: `.A .CRT .Z .tls aaa zzz`; bald
-/// keeps first-seen order `zzz .tls .CRT aaa .A .Z`. The same applies to
-/// MinGW `.debug_*` sections (LLD `.debug_abbrev .debug_aranges ...`, bald
-/// in input order). Offending code: the `index` tie-break of
-/// `output_order_with_text`, crates/bald-pe-write-prepare/src/synthetics.rs.
+/// After its fixed standard sections, LLD creates output sections while
+/// iterating a `std::map<(name, characteristics), chunks>`, i.e. in byte order
+/// of the output name, whatever the order the inputs mention them in (LLD 23
+/// and 18 agree).
 #[test]
 fn lld_link_custom_output_sections_are_sorted_by_name() {
     if !tools() {
@@ -99,16 +81,10 @@ fn lld_link_custom_output_sections_are_sorted_by_name() {
     assert_eq!(section_names(&image), [".text", ".A", ".CRT", ".Z", ".tls", "aaa", "zzz"]);
 }
 
-/// Severity: wrong-output (section order). LLD's final `stable_sort` in
-/// `Writer::createSections` moves every `IMAGE_SCN_MEM_DISCARDABLE` output
-/// section behind all mapped ones (and `.rsrc` behind the other mapped
-/// ones), "because the loader cannot handle holes" left when stripping
-/// discardable sections. Repro: an object with a custom `"drD"` section
-/// `.disc`, then `.data`, `.rsrc`, `.zz` -> LLD 23: `.text .data .zz .rsrc
-/// .disc`; bald: `.text .data .disc .zz .rsrc` (a discardable section in
-/// the middle of the image). Offending code: `order_key` in
-/// `output_order_with_text`, crates/bald-pe-write-prepare/src/synthetics.rs
-/// (only `.reloc` and `.debug_*` names are ranked last).
+/// LLD's final `stable_sort` in `Writer::createSections` moves every
+/// `IMAGE_SCN_MEM_DISCARDABLE` output section behind all mapped ones (and
+/// `.rsrc` behind the other mapped ones), "because the loader cannot handle
+/// holes" left when stripping discardable sections.
 #[test]
 fn lld_link_discardable_custom_sections_go_last() {
     if !tools() {
@@ -125,12 +101,9 @@ fn lld_link_discardable_custom_sections_go_last() {
     assert_eq!(section_names(&image), [".text", ".data", ".zz", ".rsrc", ".disc"]);
 }
 
-/// GNU ld 2.44's i386pep default script keeps the ordinary section order
-/// `.text .data .rdata .bss .edata .idata .tls .rsrc .reloc` and places
-/// initializer `.CRT$XC*` contributions inside read-only `.rdata`.
-/// The original A34-PE-05 expectation used MinGW binutils 2.41.90, whose
-/// separate writable `.CRT` is no longer the supported reference rule.
-/// A34-FIXREGRESS-15 records that withdrawal. Keep the table's actual
+/// GNU ld 2.44's i386pep default script keeps the ordinary section order `.text
+/// .data .rdata .bss .edata .idata .tls .rsrc .reloc` and places initializer
+/// `.CRT$XC*` contributions inside read-only `.rdata`. Keep the table's actual
 /// section and protection covered alongside the ordinary section order.
 #[test]
 fn gnu_pe_builtin_layout_follows_the_default_script() {
@@ -168,18 +141,9 @@ fn time_date_stamp(image: &Path) -> u32 {
     u32::from_le_bytes(bytes[pe + 8..pe + 12].try_into().unwrap())
 }
 
-/// Severity: wrong-output (reproducible-build stamp). LLD 23 stamps the
-/// image with `SOURCE_DATE_EPOCH` when it is set and neither `/TIMESTAMP` nor
-/// `/Brepro` is given: lld-link, and the `ld.lld` MinGW driver, whose default
-/// is `--insert-timestamp`. Bald's documented default stamp is 0 (where LLD
-/// uses the clock), but it also ignores an explicit `SOURCE_DATE_EPOCH`, so
-/// builds that pin the stamp get 0 instead. Repro: `SOURCE_DATE_EPOCH=
-/// 1700000000 lld-link a.obj /entry:mainCRTStartup` -> LLD 23 TimeDateStamp
-/// 0x6553F100 (2023-11-14), bald 0; `SOURCE_DATE_EPOCH=1700000000 ld.lld -m
-/// i386pep e.o` -> LLD 0x6553F100, bald 0 (bald honours it only with an
-/// explicit `--insert-timestamp`). Offending code: the stamp defaults in
-/// crates/bald-args-pe-options/src/lld.rs and the GNU/MinGW `now()` that
-/// only `--insert-timestamp` consults (crates/bald-args-pe-gnu/src/lib.rs).
+/// LLD 23 stamps the image with `SOURCE_DATE_EPOCH` when it is set and neither
+/// `/TIMESTAMP` nor `/Brepro` is given: lld-link, and the `ld.lld` MinGW
+/// driver, whose default is `--insert-timestamp`.
 #[test]
 fn lld_personalities_stamp_source_date_epoch() {
     if !tools() {
@@ -215,18 +179,11 @@ fn lld_personalities_stamp_source_date_epoch() {
     assert_eq!(time_date_stamp(&image), 0x6553_f100, "ld.lld -m i386pep: SOURCE_DATE_EPOCH");
 }
 
-/// Severity: wrong-output (header size, every file offset). LLD's
-/// `Writer::finalizeAddresses` sizes the header area as `sizeof(coff_section)
-/// * outputSections.size()` *before* `removeEmptySections`: `.reloc` always
-/// counts (`removeUnusedSections` never drops it), and so does any output
-/// section that still holds a zero-size chunk, such as the empty `.data`
-/// every clang/llvm-mc object carries. Repro: `l1.obj` (`.text` calling
-/// `*__imp_foo` for a local `foo`, plus the assembler's empty `.data` and
-/// `.bss`) -> LLD 23 and 18: sections `.text .rdata .reloc` but
-/// `SizeOfHeaders` 1024 (four headers counted: 0x78 + 0x108 + 4 * 40 >
-/// 512), so `.text` starts at file offset 0x400; bald 512 and 0x200 (its
-/// estimate counts the emitted sections plus one). Offending code:
-/// `nsec_hint` in crates/bald-pe-image-layout/src/layout.rs.
+/// LLD's `Writer::finalizeAddresses` sizes the header area as
+/// `sizeof(coff_section) * outputSections.size()` *before*
+/// `removeEmptySections`: `.reloc` always counts (`removeUnusedSections` never
+/// drops it), and so does any output section that still holds a zero-size
+/// chunk, such as the empty `.data` every clang/llvm-mc object carries.
 #[test]
 fn lld_link_header_size_counts_sections_removed_as_empty() {
     if !tools() {
@@ -244,16 +201,9 @@ fn lld_link_header_size_counts_sections_removed_as_empty() {
     assert!(headers.contains("SizeOfHeaders: 1024"), "LLD counts the empty .data's header too:\n{headers}");
 }
 
-/// Severity: wrong-output (delay-import hint). LLD's
-/// `DelayLoadContents::create` builds each delay-load name entry as
-/// `HintNameChunk(extName, 0)`: the hint is always 0, while the regular
-/// import table keeps the import library's ordinal hint (LLD 23 and 18).
-/// Repro: `llvm-lib /def:` with `LIBRARY d.dll / EXPORTS f @7`, an object
-/// calling `f` and defining `__delayLoadHelper2`, `lld-link ... d.lib
-/// /delayload:d.dll` -> `llvm-readobj --coff-imports`: LLD `Symbol: f (0)`
-/// under DelayImport, bald `Symbol: f (7)`. Offending code: the delay-load
-/// hint/name table writer in crates/bald-pe-import/src/delay.rs (it reuses
-/// the regular import's hint).
+/// LLD's `DelayLoadContents::create` builds each delay-load name entry as
+/// `HintNameChunk(extName, 0)`: the hint is always 0, while the regular import
+/// table keeps the import library's ordinal hint (LLD 23 and 18).
 #[test]
 fn lld_link_delay_import_hints_are_zero() {
     if !tools() {

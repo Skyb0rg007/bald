@@ -1,5 +1,3 @@
-//! Mach-O backend tests: relocatable.
-
 use bald_test_support_macho::image::{le64, macho_sections, section, symbol_table};
 use bald_test_support_macho::macho::{
     Md, assert_success, can_execute_macho, exit_code, exports_text, have_tools, ld64, llvm_tool, native_sdk, nm_with,

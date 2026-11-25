@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions: output metadata that differs from wasm-ld.
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
@@ -100,15 +99,9 @@ fn producers(module: &[u8]) -> Vec<(String, Vec<(String, String)>)> {
     panic!("output has no producers section");
 }
 
-/// wasm-ld (LLD 18 through 23) merges the `producers` metadata of its inputs
-/// in input order: each field's values keep the order in which the linked
-/// objects first name them (LLD's `ProducersSection::addInfo` appends unseen
-/// values). Bald collects them in a `BTreeMap` and writes them sorted by
-/// name, so a Rust object linked before a C object is recorded as
-/// `language: C11, Rust` and `processed-by: clang, rustc`, where wasm-ld
-/// writes `Rust, C11` and `rustc, clang`. The output metadata (and so the
-/// module bytes) then differ from wasm-ld's for any link whose inputs name
-/// tools or languages out of alphabetical order.
+/// wasm-ld (LLD 18 through 23) merges the `producers` metadata of its inputs in
+/// input order: each field's values keep the order in which the linked objects
+/// first name them (LLD's `ProducersSection::addInfo` appends unseen values).
 #[test]
 fn producers_metadata_keeps_input_order() {
     if !tool_available("llvm-mc") {

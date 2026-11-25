@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O symbol-resolution audit regressions (round 14), found by
-//! differential fuzzing of bald as ld64.lld against the pinned ld64.lld 23
-//! (random objects, archives, LTO members and dylibs; structural oracle on
-//! binds, rebases, exports and loaded archive members).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -71,27 +66,12 @@ fn defines(path: &Path, name: &str) -> bool {
     symbol_table(&std::fs::read(path).unwrap()).iter().any(|s| s.name == name && s.n_type & 0x0e == 0x0e)
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// ld64 and ld64.lld 23 load a dylib's re-exported libraries when they load
-/// the dylib, so the re-exported library's symbols are defined from that
-/// point on, and an archive member that also defines one of them is not
-/// loaded for it. With `main.o libfoo.dylib libvendor.a libbar.dylib`, where
-/// `libfoo` re-exports the public `/usr/lib/libbar.dylib` (as libc++
-/// re-exports libc++abi) and an `-flto` (full or thin) `libvendor.a(hash.o)`
-/// vendors its own copy of `bar_hash`, both import `_bar_hash` from libbar
-/// and leave `hash.o` in the archive. bald (arm64 and x86_64, binary or text
-/// stubs) loads the bitcode member and links `main`'s call to the vendored
-/// copy, defining `_bar_hash` and `_vendor_marker` in the image. The same
-/// link with a native member, or without the explicit `libbar.dylib` after
-/// the archive, matches the reference; so bald seems to place the
-/// re-exported library at its later explicit command-line position when it
-/// selects bitcode archive members. A different function runs at run time
-/// (and the executable exports a symbol it should import). Likely
-/// `crates/bald-macho-driver-load` / `crates/bald-macho-driver-lto` (bitcode
-/// archive member selection against dylib providers); distinct from
-/// `audit5_macho::bitcode_archive_member_is_not_loaded_for_a_name_an_earlier_archive_provides`,
-/// whose dylib-before-archive case now passes.
+/// ld64 and ld64.lld 23 load a dylib's re-exported libraries when they load the dylib, so the
+/// re-exported library's symbols are defined from that point on, and an archive member that
+/// also defines one of them is not loaded for it. With `main.o libfoo.dylib libvendor.a
+/// libbar.dylib`, where `libfoo` re-exports the public `/usr/lib/libbar.dylib` (as libc++
+/// re-exports libc++abi) and an `-flto` (full or thin) `libvendor.a(hash.o)` vendors its own
+/// copy of `bar_hash`, both import `_bar_hash` from libbar and leave `hash.o` in the archive.
 #[test]
 fn bitcode_archive_member_is_not_loaded_for_a_name_a_reexported_dylib_provides() {
     if !have_tools() {
@@ -145,28 +125,15 @@ fn bitcode_archive_member_is_not_loaded_for_a_name_a_reexported_dylib_provides()
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// ld64 and ld64.lld 23 search archives in command-line order and member
-/// order, and load a member for a name that is still undefined when it is
-/// searched, whether the member is native or LLVM bitcode. With
-/// `main.o libhooks.a`, `main` calling `hook` and `other`, where native
-/// `libhooks.a(fast.o)` defines a strong `hook` and the `-flto` (full or
-/// thin) `libhooks.a(default.o)` after it a `__attribute__((weak))` default
-/// `hook` beside `other`, both load `fast.o` for `hook` and `default.o` for
-/// `other`, and the strong `hook` wins (the same with `fast.o` and
-/// `default.o` in two archives, `libfast.a libdefault.a`). bald (arm64 and
-/// x86_64) loads only the bitcode `default.o`, whose weak `hook` then
-/// satisfies the name, so `fast.o` stays out and the program calls the weak
-/// default. The all-native link (round 6's
-/// `audit6_macho::archive_members_are_extracted_in_command_line_order`) is
-/// now correct; the bitcode member still takes precedence over the earlier
-/// native provider. Found by differential fuzzing (an archive mixing a
-/// native override object with an LTO-built object of weak defaults).
-/// Likely the bitcode archive selection in `crates/bald-macho-driver-load`
-/// / `crates/bald-macho-driver-lto`; it may share a root cause with
-/// `bitcode_archive_member_is_not_loaded_for_a_name_a_reexported_dylib_provides`
-/// (bitcode members chosen outside command-line order).
+/// ld64 and ld64.lld 23 search archives in command-line order and member order,
+/// and load a member for a name that is still undefined when it is searched,
+/// whether the member is native or LLVM bitcode. With `main.o libhooks.a`,
+/// `main` calling `hook` and `other`, where native `libhooks.a(fast.o)` defines
+/// a strong `hook` and the `-flto` (full or thin) `libhooks.a(default.o)` after
+/// it a `__attribute__((weak))` default `hook` beside `other`, both load
+/// `fast.o` for `hook` and `default.o` for `other`, and the strong `hook` wins
+/// (the same with `fast.o` and `default.o` in two archives, `libfast.a
+/// libdefault.a`).
 #[test]
 fn native_archive_member_before_a_bitcode_weak_default_is_loaded() {
     if !have_tools() {
@@ -218,29 +185,15 @@ fn native_archive_member_before_a_bitcode_weak_default_is_loaded() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// `-ObjC` loads an archive's Objective-C members (classes or categories)
-/// when the archive is read, before any member is pulled for an undefined
-/// name: ld64 loads them with the initial inputs and ld64.lld 23 as soon as
-/// it opens the archive, so their definitions are in place when lazy
-/// members are considered. With `main.o libkit.a -ObjC`, where the `-flto`
-/// (full or thin) `libkit.a` holds `fallback.o`, a weak default
-/// `kit_version` beside a `fallback_marker` global, and then `category.o`,
-/// an Objective-C category on `NSObject` that also defines the real
-/// `kit_version`, both link `category.o` and leave `fallback.o` out. bald
-/// (arm64 and x86_64) first pulls `fallback.o` for `main`'s `kit_version`
-/// and only then loads `category.o` for `-ObjC`, so the fallback member
-/// (its data, initializers and other definitions) is linked in; had it
-/// defined `kit_version` strongly the link would fail with a duplicate
-/// symbol that ld64.lld does not report. Native members, or the category
-/// listed first, link as in the reference. `-ObjC` is on by default in
-/// Xcode/CocoaPods builds of apps that use static libraries; found by
-/// differential fuzzing. Likely the bitcode branch of `-ObjC` archive
-/// loading in `crates/bald-macho-driver-load` (`LoadedInput::ArchiveBitcode`
-/// handling) or `crates/bald-macho-driver-lto`; distinct from
-/// `audit11_macho::objc_flag_loads_bitcode_archive_members_with_swift_sections`
-/// (here the category member is recognised, but too late).
+/// `-ObjC` loads an archive's Objective-C members (classes or categories) when
+/// the archive is read, before any member is pulled for an undefined name: ld64
+/// loads them with the initial inputs and ld64.lld 23 as soon as it opens the
+/// archive, so their definitions are in place when lazy members are considered.
+/// With `main.o libkit.a -ObjC`, where the `-flto` (full or thin) `libkit.a`
+/// holds `fallback.o`, a weak default `kit_version` beside a `fallback_marker`
+/// global, and then `category.o`, an Objective-C category on `NSObject` that
+/// also defines the real `kit_version`, both link `category.o` and leave
+/// `fallback.o` out.
 #[test]
 fn objc_flag_loads_bitcode_category_members_before_lazy_members() {
     if !have_tools() {
@@ -298,26 +251,13 @@ fn objc_flag_loads_bitcode_category_members_before_lazy_members() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A dylib symbol is weak-imported only when every reference to it is weak:
-/// ld64 (`-weak_reference_mismatches non-weak`, its default and the only
-/// treatment bald documents) and ld64.lld 23 make the import non-weak as
-/// soon as one object refers to it normally, and the library stays an
-/// ordinary `LC_LOAD_DYLIB`. With two full-LTO (`-flto`) objects, `main.o`
-/// declaring `newapi` `__attribute__((weak_import))` (an availability
-/// check) and `util.o` calling it unconditionally, ld64.lld binds `_newapi`
-/// without `BIND_SYMBOL_FLAGS_WEAK_IMPORT` and loads `libnew.dylib`
-/// normally. bald (arm64 and x86_64, both fixup formats) takes the weak flag
-/// of the merged LTO module, where the first module's `extern_weak`
-/// declaration wins: `_newapi` becomes a weak import (`N_WEAK_REF`) and
-/// `libnew.dylib` an `LC_LOAD_WEAK_DYLIB`. With `util.o` first, with ThinLTO
-/// or with native objects bald matches the reference. If the library or
-/// symbol is missing at run time, dyld launches the program anyway and
-/// `util.o`'s call jumps to address 0 instead of dyld reporting the missing
-/// symbol. Found by differential fuzzing. Likely the LTO symbol-resolution
-/// merge in `crates/bald-macho-driver-lto` (reference weakness should come
-/// from the bitcode inputs' symbol tables, not the merged native object).
+/// With two full-LTO (`-flto`) objects, `main.o` declaring `newapi`
+/// `__attribute__((weak_import))` (an availability check) and `util.o` calling
+/// it unconditionally, ld64.lld binds `_newapi` without
+/// `BIND_SYMBOL_FLAGS_WEAK_IMPORT` and loads `libnew.dylib` normally. If the
+/// library or symbol is missing at run time, dyld launches the program anyway
+/// and `util.o`'s call jumps to address 0 instead of dyld reporting the missing
+/// symbol.
 #[test]
 fn full_lto_mixed_weak_and_strong_references_import_strongly() {
     if !have_tools() {
@@ -377,24 +317,15 @@ fn full_lto_mixed_weak_and_strong_references_import_strongly() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A tentative (common) definition yields to a regular definition of the
-/// same name, and whatever referred to the common symbol then refers to the
-/// regular one, which `-dead_strip` must keep live. With `-fcommon`
-/// objects, `ptr.o` holding `int counter;` (default visibility) and
-/// `int *counter_ptr = &counter;`, and `value.o` the initialized
-/// `__attribute__((visibility("hidden"))) int counter = 5;` (a private
-/// extern definition beside a header's tentative one), ld64.lld 23 links a
-/// `-dylib -dead_strip` image whose exported `counter_ptr` points at the
-/// hidden `counter` (value 5). bald (arm64 and x86_64) dead-strips the
-/// winning hidden definition and leaves `counter_ptr` holding 0, so
-/// `*counter_ptr` reads through a pointer to nowhere (the image base after
-/// rebasing) instead of 5. Executables, links without `-dead_strip`, and a
-/// hidden or default-visibility pair on both sides link correctly. Found by
-/// differential fuzzing (tentative definitions); likely the dead-strip
-/// liveness of a common symbol's replacement in a dylib (exported-root
-/// marking in `crates/bald-macho-*` dead stripping).
+/// A tentative (common) definition yields to a regular definition of the same
+/// name, and whatever referred to the common symbol then refers to the regular
+/// one, which `-dead_strip` must keep live. With `-fcommon` objects, `ptr.o`
+/// holding `int counter;` (default visibility) and `int *counter_ptr =
+/// &counter;`, and `value.o` the initialized
+/// `__attribute__((visibility("hidden"))) int counter = 5;` (a private extern
+/// definition beside a header's tentative one), ld64.lld 23 links a `-dylib
+/// -dead_strip` image whose exported `counter_ptr` points at the hidden
+/// `counter` (value 5).
 #[test]
 fn dead_strip_keeps_a_hidden_definition_that_replaced_a_common_symbol_in_a_dylib() {
     if !have_tools() {

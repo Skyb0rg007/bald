@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-22 audit of the runtime-libcall extraction repairs ("Resolve native
-//! LLD runtime archive providers one libcall at a time", "Match Wasm libcall
-//! order and replay selected runtime IR before codegen"), compared with the
-//! pinned LLD 23.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -51,7 +46,6 @@ fn run(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {
     command.env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(args).arg("-o").arg(out).output().unwrap()
 }
 
-/// The ld.lld personality: bald behind an `ld.lld` symlink in `dir/bin`.
 fn bald_ld_lld(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -60,31 +54,17 @@ fn bald_ld_lld(dir: &Path) -> PathBuf {
     link
 }
 
-/// Severity: rejection. Input: compiler-generated (round-22 probe of the
-/// runtime-libcall name set behind the repair "Resolve native LLD runtime
-/// archive providers one libcall at a time": one lazy bitcode member per
-/// LLVM 23 `RuntimeLibcalls` name that bald's pinned candidate table lacks).
-///
-/// ld.lld 23 extracts, before LTO, a lazy bitcode member for every name in
-/// LLVM 23's runtime-libcall set (`lto::LTO::getRuntimeLibcallSymbols`),
-/// because code generation may reference those names although no bitcode
-/// symbol table spells them. LLVM 23's set includes
-/// `__safestack_unsafe_stack_ptr` (the SafeStack pass, which runs in code
-/// generation, adds the reference) on x86, AArch64, ARM, RISC-V and s390x, and
+/// ld.lld 23 extracts, before LTO, a lazy bitcode member for every name in LLVM
+/// 23's runtime-libcall set (`lto::LTO::getRuntimeLibcallSymbols`), because
+/// code generation may reference those names although no bitcode symbol table
+/// spells them. LLVM 23's set includes `__safestack_unsafe_stack_ptr` (the
+/// SafeStack pass, which runs in code generation, adds the reference) on x86,
+/// AArch64, ARM, RISC-V and s390x, and
 /// `__aeabi_uread4`/`__aeabi_uread8`/`__aeabi_uwrite4`/`__aeabi_uwrite8` on
 /// ARM. With an x86-64 `-flto -fsanitize=safe-stack` `main.o` and a SafeStack
 /// runtime built with the project's LTO flags (`libsafestack.a(rt.o)`, a
-/// bitcode TLS definition of `__safestack_unsafe_stack_ptr`),
-/// `ld.lld -pie -e run main.o use.o libsafestack.a` links with the reference.
-/// bald's runtime-name table (`runtime-data/candidates.txt`, expanded from
-/// LLVM 22's `RuntimeLibcalls.td`) lacks those names, so it never extracts
-/// the member, and the generated reference fails with "undefined symbol:
-/// __safestack_unsafe_stack_ptr" (with `-shared` the output silently imports
-/// it instead of defining it; on ARM the four `__aeabi_u*` providers are
-/// likewise left out; lld-link 23 also loads a bitcode
-/// `__safestack_unsafe_stack_ptr` member for x86-64/AArch64 MSVC and MinGW
-/// targets and bald does not). Likely `crates/bald-lto-runtime-symbols`
-/// (`runtime-data/candidates.txt`, `membership.txt`).
+/// bitcode TLS definition of `__safestack_unsafe_stack_ptr`), `ld.lld -pie -e
+/// run main.o use.o libsafestack.a` links with the reference.
 #[test]
 fn lld_extracts_bitcode_providers_of_llvm_23_only_runtime_names() {
     let Some(dir) = setup(Flavor::LdLld) else { return };

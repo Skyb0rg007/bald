@@ -1,5 +1,3 @@
-//! AArch64 ELF branch veneer tests.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr};
 use bald_test_support_elf::aarch64::{A, objdump, tools, without_segment};

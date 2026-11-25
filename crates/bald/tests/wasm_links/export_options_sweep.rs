@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (audit 39, wasm-ld option sweep): linker
-//! symbols that `--export`, `--export-if-defined`, `--export-table` and
-//! `--export-all` reach, compared with the pinned LLD 23 wasm-ld.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -39,7 +35,6 @@ fn compile(dir: &Path, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Runs the reference wasm-ld or bald with `args` writing `out`.
 fn run(reference: bool, args: &[&OsStr], out: &Path) -> Output {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -118,19 +113,10 @@ fn exports(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: crash. Input: compiler-generated.
-///
 /// wasm-ld 23 defines `__start_<sec>`/`__stop_<sec>` only for output data
 /// segments with a C-identifier name, so `--export-if-defined=__start_em_asm`
 /// is silently dropped when the `em_asm` section's only object was garbage
-/// collected. Bald adds the bounds for every input section name before
-/// garbage collection, and when the section is gone it panics computing the
-/// symbol's address (`unknown linker-defined symbol` in
-/// bald-wasm-memory-values). Emscripten passes
-/// `--export-if-defined=__start_em_asm --export-if-defined=__stop_em_asm` (and
-/// the same for `em_js` and `em_lib_deps`) on every link, so any program that
-/// links an object whose `EM_ASM` string sits in an unused function crashes
-/// bald. Found by the round-39 wasm-ld option fuzzer.
+/// collected.
 #[test]
 fn export_if_defined_bounds_of_a_collected_section_are_dropped() {
     let Some(temp) = setup() else { return };
@@ -153,18 +139,12 @@ fn export_if_defined_bounds_of_a_collected_section_are_dropped() {
     assert_eq!(exports(&bald), expected);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// wasm-ld 23 makes the section bounds in output segment order, `__start_`
-/// then `__stop_` for each segment (`Writer::addStartStopSymbols`), and
-/// exports follow symbol-table order. For segments `zz_sec`, `mm_sec`,
-/// `aa_sec` (in that input order), `--export-all` ends with `__start_zz_sec,
-/// __stop_zz_sec, __start_mm_sec, ...`, and explicit `--export`s of the bounds
-/// keep that order too. Bald sorts the bounds by name, all `__start_`s before
-/// all `__stop_`s (`__start_aa_sec, __start_mm_sec, __start_zz_sec,
-/// __stop_aa_sec, ...`), so the export section and the global indices differ
-/// from wasm-ld's; JS glue walking `WebAssembly.Module.exports()` sees another
-/// order (an Emscripten `MAIN_MODULE` links with `--export-all`).
+/// wasm-ld 23 makes the section bounds in output segment order, `__start_` then
+/// `__stop_` for each segment (`Writer::addStartStopSymbols`), and exports
+/// follow symbol-table order. For segments `zz_sec`, `mm_sec`, `aa_sec` (in
+/// that input order), `--export-all` ends with `__start_zz_sec, __stop_zz_sec,
+/// __start_mm_sec, ...`, and explicit `--export`s of the bounds keep that order
+/// too.
 #[test]
 fn section_bound_exports_follow_segment_order() {
     let Some(temp) = setup() else { return };
@@ -197,19 +177,13 @@ fn section_bound_exports_follow_segment_order() {
     assert_eq!(exports(&bald), expected, "--export");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// When no input refers to `__indirect_function_table` (code that takes no
 /// function addresses), wasm-ld 23 creates the table symbol for
 /// `--export-table` in `resolveIndirectFunctionTable`, after
 /// `createOptionalSymbols` has added the optional linker symbols, so a reactor
 /// linked with `--export-table --export=__heap_base` exports `memory, go,
 /// __heap_base, __indirect_function_table` (and under `--export-all` the table
-/// follows `__tls_base`, before the section bounds). Bald ranks that table
-/// right after the input symbols and exports `memory, go,
-/// __indirect_function_table, __heap_base`. The legacy implicit-table and
-/// input-referenced cases already match; this is the table the linker makes
-/// only for the export.
+/// follows `__tls_base`, before the section bounds).
 #[test]
 fn linker_made_exported_table_follows_optional_linker_symbols() {
     let Some(temp) = setup() else { return };

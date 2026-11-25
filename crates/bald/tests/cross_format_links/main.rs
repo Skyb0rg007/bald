@@ -1,7 +1,3 @@
-//! Links across output formats: multi-format sweeps, runtime-library extraction, --wrap on ELF and PE, arm64 thunks.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod arm64_macho_coff_thunks;
 mod coff_macho_wasm_repair_sweep;
 mod coff_macho_wasm_sweep;

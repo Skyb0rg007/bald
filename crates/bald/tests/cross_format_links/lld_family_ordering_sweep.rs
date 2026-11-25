@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 sweep of the round-6/7 LLD repairs (call-graph ordering, ThinLTO
-//! index-only naming) across bald's other LLD personalities: lld-link and
-//! ld64.lld, compared with the pinned LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -60,7 +56,6 @@ impl Work {
         out
     }
 
-    /// The reference LLD flavor, or bald under the flavor's name.
     fn linker(&self, linker: Linker, flavor: Flavor) -> PathBuf {
         match linker {
             Linker::Reference => reference_lld_path(flavor),
@@ -99,23 +94,13 @@ impl Work {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang
-/// --target=x86_64-pc-windows-msvc -flto=thin` objects, one in a static
-/// library, linked for distributed ThinLTO).
-///
-/// lld-link 23 names a ThinLTO module from an archive member
-/// `<archive><member basename><offset>` and, under `/thinlto-index-only`,
-/// applies `/thinlto-object-suffix-replace:OLD;NEW` to the member path first:
-/// `member.obj` of `libm.lib` becomes `libm.libmember.native.obj84`. That
-/// name is what the index-only list, the `.imports` lists and the per-module
+/// lld-link 23 names a ThinLTO module from an archive member `<archive><member
+/// basename><offset>` and, under `/thinlto-index-only`, applies
+/// `/thinlto-object-suffix-replace:OLD;NEW` to the member path first:
+/// `member.obj` of `libm.lib` becomes `libm.libmember.native.obj84`. That name
+/// is what the index-only list, the `.imports` lists and the per-module
 /// `<module>.thinlto.bc` files carry, and what the distributed build's backend
-/// step derives its outputs from. bald's lld-link personality writes its own
-/// identifiers (`libm.lib(member.obj)`, or `lib.lib(member at 0x56)` once two
-/// members share a name) and never replaces the suffix, so the list, the
-/// imports of `main.native.obj` and the member's index file all differ from
-/// lld-link's. The COFF sibling of the ELF repair in audit6_langs
-/// (`lld_thinlto_index_only_suffix_replace_renames_archive_members`), whose
-/// `replace_module_suffix` only the ELF personality uses.
+/// step derives its outputs from.
 #[test]
 fn lld_link_thinlto_index_only_names_archive_members_like_lld_link() {
     let Some(w) = Work::new(&["clang", "llvm-ar"], Flavor::LldLink) else {
@@ -173,21 +158,6 @@ fn lld_link_thinlto_index_only_names_archive_members_like_lld_link() {
     assert_eq!(bald.2, reference.2, "per-module index/imports file names differ from lld-link 23");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (the
-/// `.llvm.call-graph-profile` clang writes for a PGO build of COMDAT
-/// functions, `clang --target=x86_64-pc-windows-msvc -O2 -ffunction-sections
-/// -fprofile-instr-use=…`; shown as the `.cg_profile` lines of its `-S`
-/// output).
-///
-/// lld-link 23 reads `/call-graph-ordering-file:` edges *instead of* the
-/// objects' `.llvm.call-graph-profile` sections, the way a project overrides
-/// the profile clang embedded (`ld.lld` does the same, and bald's ELF
-/// personality was repaired for it: audit6_lld
-/// `lld_call_graph_ordering_file_replaces_object_profiles`). bald's COFF
-/// ordering (`bald-pe-section-order/src/call_graph.rs`) adds the file's edges
-/// to every object's profile, so the embedded PGO edges still steer the
-/// clustering: lld-link lays out `f3 f1 main f4 f2` from the file, bald
-/// `main f4 f2 f3 f1`, the same as with no ordering file at all.
 #[test]
 fn lld_link_call_graph_ordering_file_replaces_object_profiles() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-nm"], Flavor::LldLink) else {
@@ -227,21 +197,11 @@ fn lld_link_call_graph_ordering_file_replaces_object_profiles() {
     assert_eq!(orders[1], orders[0], "the ordering file's edges must replace the objects' profiles");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang
-/// --target=arm64-apple-macos13 -O2 -fprofile-instr-use=…` of a program
-/// with a hot loop: clang writes the call-graph profile into
-/// `__LLVM,__cg_profile`, shown here as the `.cg_profile` lines of its `-S`
-/// output with the counts from a real profile).
-///
 /// ld64.lld 23 sorts sections by the call-graph profile by default
 /// (`--call-graph-profile-sort`, C³ clustering in `SectionPriorities`), so a
 /// PGO build lays out `_main _hot_mid _hot_leaf` together ahead of the cold
-/// functions, as ld.lld and lld-link do. bald's ld64.lld personality never
-/// reads `__cg_profile`: the functions stay in input order
-/// (`_cold1 _hot_leaf _cold2 _hot_mid _cold3 _main`), so every PGO-built
-/// macOS/iOS binary (Chromium's mac build passes such objects to ld64.lld)
-/// loses the profile-guided layout. The ELF and COFF personalities implement
-/// the sort; docs/compatibility.md says nothing of Mach-O lacking it.
+/// functions, as ld.lld and lld-link do. The ELF and COFF personalities
+/// implement the sort; docs/compatibility.md says nothing of Mach-O lacking it.
 #[test]
 fn ld64_lld_sorts_sections_by_call_graph_profile() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-nm"], Flavor::Ld64Lld) else {

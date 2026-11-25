@@ -1,7 +1,3 @@
-//! Round-27 audit of MinGW GNU PE output features (export-all exclusions,
-//! stdcall decoration, pseudo-relocations, TLS, image headers, import
-//! libraries, resources, build ids, C++ exceptions across DLLs): MinGW gcc
-//! objects linked by GNU ld 2.44 against bald's GNU PE personality.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -29,18 +25,11 @@ fn stamps(image: &Path) -> (String, String) {
     (export, debug)
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// GNU ld's `--insert-timestamp` (libtool/MSYS2-style reproducible builds
-/// pass it with `SOURCE_DATE_EPOCH`) writes the image's stamp into the
-/// export directory's `TimeDateStamp` as well as the COFF file header
-/// (pe-dll.c fills `edata_d + 4` from `pe_data->timestamp`), and leaves the
-/// `--build-id` CodeView debug directory entry's stamp at 0. Bald stamps the
-/// file header but writes 0 into the export directory and puts the stamp
-/// into the debug directory instead, so `objdump -p`/`dumpbin /exports`
-/// and PE inspection tools report a different export table stamp than the
-/// GNU-linked DLL (and a debug-directory stamp GNU ld never writes).
-/// Likely crate: bald-pe-export / bald-pe-write-prepare (synthetics).
+/// GNU ld's `--insert-timestamp` (libtool/MSYS2-style reproducible builds pass
+/// it with `SOURCE_DATE_EPOCH`) writes the image's stamp into the export
+/// directory's `TimeDateStamp` as well as the COFF file header (pe-dll.c fills
+/// `edata_d + 4` from `pe_data->timestamp`), and leaves the `--build-id`
+/// CodeView debug directory entry's stamp at 0.
 #[test]
 fn insert_timestamp_stamps_the_export_directory_not_the_debug_directory() {
     if !has("x86_64-w64-mingw32-gcc") || !has("x86_64-w64-mingw32-objdump") || !has("llvm-readobj") {

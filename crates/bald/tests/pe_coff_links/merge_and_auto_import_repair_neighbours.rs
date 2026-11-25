@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-5 audit of the repairs landed on main after round 4's FIXREGRESS
-//! review (source commits from 2026-11-09 09:50 UTC on): each test is a
-//! case one of those repairs broke (an older test that passed before now
-//! fails, the reference still agreeing with it) or a neighbour the repair
-//! got wrong. Each names the commit it comes from. References: GNU ld 2.44
-//! (`/opt/bald-test/binutils-2.44`, cross 2.44) and 2.42 (Ubuntu), LLD 23.
-
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -51,7 +44,6 @@ impl Case {
         obj
     }
 
-    /// bald run as `flavor` (a symlink name in the case directory).
     fn run(&self, flavor: &str, args: &[&str]) -> Output {
         Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
     }
@@ -108,20 +100,10 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output (PE optional header and section order).
-///
-/// Regression from commit 24970e1461 ("Match LLD PE header, CFG, resource
-/// and export layouts"): `bald-pe-section-placement/src/merge.rs` `apply`
-/// now returns early with every `/merge` deferred whenever LLD's default
-/// merges exist, so the ordinary path's "LLD renames an output when its
-/// destination does not exist" branch never runs in lld-link mode. LLD 23
-/// (`Writer::mergeSections`: `from->name = toName`) keeps `.text`, renamed,
-/// as the code section: `/merge:.text=.code` gives `.code` first, SizeOfCode
-/// 512 and BaseOfCode 0x1000 (likewise `/merge:.text=mycode
-/// /merge:mycode=zz`: `zz` first, SizeOfCode 1024). bald now writes
-/// SizeOfCode 0, BaseOfCode 0 and puts the renamed section after `.data`.
-/// Also fails `audit9_coff::lld_link_size_of_code_follows_text_renamed_by_merge`
-/// (which compares against LLD 23 at run time and passed before).
+/// LLD 23 (`Writer::mergeSections`: `from->name = toName`) keeps `.text`,
+/// renamed, as the code section: `/merge:.text=.code` gives `.code` first,
+/// SizeOfCode 512 and BaseOfCode 0x1000 (likewise `/merge:.text=mycode
+/// /merge:mycode=zz`: `zz` first, SizeOfCode 1024).
 #[test]
 fn lld_link_merge_renaming_text_keeps_it_the_code_section() {
     if !have("llvm-mc") || !have("llvm-readobj") {
@@ -148,19 +130,10 @@ fn lld_link_merge_renaming_text_keeps_it_the_code_section() {
     assert_eq!(field("BaseOfCode:"), "0x1000", "LLD 23");
 }
 
-/// Severity: wrong-output (code mapped `RWE`, `.bss` overlapping `.text`).
-///
-/// Regression from commit 16f0d40d95 (the A34-GNUOPTS-18 repair, new crate
-/// `bald-args-ordering-fragment`, which turns a `--section-ordering-file`
-/// into whole script statements): with any fragment naming `.text` the
-/// output section moves after `.data`/`.bss` and joins the writable LOAD.
 /// GNU ld 2.44 inserts the fragment into its default script's `.text`
-/// statement, so `ld a.o --section-ordering-file o.t` with `o.t` = `.text :
-/// { *(.text.slow_fn) }` keeps `.text .data .bss` (LOADs `R`, `R E`, `RW`)
-/// and `slow_fn` first in `.text`. bald: `.data .bss .text` in one `RWE`
-/// LOAD, `__bss_start` == `_end` inside `.text`. Also fails
-/// `audit26_gc::gnu_section_ordering_fragment_captures_orphan_inputs`
-/// (GNU ld 2.44 differential; passed before).
+/// statement, so `ld a.o --section-ordering-file o.t` with `o.t` = `.text : {
+/// *(.text.slow_fn) }` keeps `.text .data .bss` (LOADs `R`, `R E`, `RW`) and
+/// `slow_fn` first in `.text`.
 #[test]
 fn gnu_section_ordering_fragment_keeps_text_ahead_of_writable_data() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -183,26 +156,6 @@ fn gnu_section_ordering_fragment_keeps_text_ahead_of_writable_data() {
     assert_eq!(case.symbol_value("out", "slow_fn"), case.sections("out").iter().find(|s| s.0 == ".text").map(|s| s.1));
 }
 
-/// Severity: wrong-output (run time: the loader never patches the fields).
-///
-/// Regression from commit dedf037007 (the A34-PEGNU-05 repair, whose GNU
-/// import directory now covers the whole `.idata`): with
-/// `--disable-runtime-pseudo-reloc`, GNU ld's `pe_create_import_fixup`
-/// gives each auto-imported field an import descriptor whose address table
-/// is the field itself. `bald-pe-auto-import-loader` `Plan::write` still
-/// copies the original directory minus its last 20 bytes and appends those
-/// descriptors, assuming the directory ends with its null descriptor; it
-/// now ends with the ILT/IAT/hint bytes instead, so the null descriptor
-/// sits before the fixup descriptors and the loader stops there. Repro:
-/// i686 `_start: movl _counter, %eax` + `.data` `_pc: .long _counter`
-/// against a DLL's `--out-implib`; `i686-w64-mingw32-ld
-/// --disable-runtime-pseudo-reloc -e _start user.o lib.dll.a`: GNU ld lists
-/// three imports of `counter` (`llvm-readobj --coff-imports`: the IAT, the
-/// `.text` field, the `.data` field) and the program returns 42 under Wine;
-/// bald lists one and returns the IAT slot's address. x86-64 `.refptr`
-/// fields fail the same way. Also fails
-/// `audit7_mingw::gnu_i386_disabled_pseudo_relocations_bind_dir32_fields_through_the_loader`
-/// (passed before).
 #[test]
 fn gnu_pe_auto_import_fixup_descriptors_precede_the_null_descriptor() {
     if !have("llvm-mc") || !have("llvm-readobj") {
@@ -228,20 +181,7 @@ fn gnu_pe_auto_import_fixup_descriptors_precede_the_null_descriptor() {
     assert_eq!(tables, 3, "GNU ld: the IAT plus one descriptor per auto-imported field:\n{imports}");
 }
 
-/// Severity: crash (debug build: assertion; release: an odd RELR entry,
-/// which the loader decodes as a bitmap and so relocates unrelated words).
-///
-/// Regression from commit dedf037007 (the A34-RELOCPACK-05 repair, which
-/// made `bald_reloc::relr_packable` accept every even input offset,
-/// ignoring the input section's alignment): a word at an even offset of a
-/// byte-aligned input section can land on an odd address. GNU ld 2.42/2.44
-/// and LLD 23 keep such a word in `.rela.dyn` (`R_X86_64_RELATIVE` at
-/// 0x3009). Repro: `.data.a` (`.byte 1`, align 1), `.data.b` (align 1:
-/// `.quad target`); `ld -pie -z pack-relative-relocs a.o` (either
-/// personality): bald panics "RELR address 0x3009 is odd"
-/// (`bald-elf-relr/src/lib.rs` `encode`). Also fails
-/// `elf_relocation_coordinates::subalign_keeps_unaligned_sites_out_of_relr_without_disabling_other_packing`
-/// (a `SUBALIGN(1)` form; passed before).
+/// GNU ld 2.42/2.44 and LLD 23 keep such a word in `.rela.dyn` (`R_X86_64_RELATIVE` at 0x3009).
 #[test]
 fn relr_keeps_words_that_land_on_odd_addresses_out() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -269,19 +209,7 @@ fn relr_keeps_words_that_land_on_odd_addresses_out() {
     }
 }
 
-/// Severity: wrong-output (low; slower unaligned loader stores, larger
-/// tables, differs from GNU ld).
-///
-/// Over-reach of the A34-RELOCPACK-07 repair (commit dedf037007,
-/// `bald_reloc::unaligned_dynamic_word`): a word is treated as unaligned
-/// when its input section's alignment is below the word size, whatever its
-/// address. GNU ld 2.44 (ppc64le, ppc32, sparc64) picks the unaligned type
-/// from the address only: in a `-shared` link of a byte-aligned `.data`
-/// holding `.quad other`, `.quad local+8`, `.byte 0`, `.quad local`, GNU
-/// writes `R_PPC64_RELATIVE` at the aligned 0x20008 and `R_PPC64_UADDR64`
-/// only at 0x20011 (ppc32: `R_PPC_RELATIVE` x2, then `R_PPC_UADDR32`;
-/// sparc64: `R_SPARC_RELATIVE` x2, then `R_SPARC_UA64`); bald makes every
-/// one an unaligned record. Also fails
+/// Also fails
 /// `elf_cross_relocation_contracts::ppc64_toc_words_ignore_the_encoded_symbol_in_both_byte_orders`
 /// (`R_PPC64_RELATIVE` expected, as LLD 23 writes; passed before).
 #[test]
@@ -327,21 +255,6 @@ fn gnu_aligned_words_in_byte_aligned_sections_stay_relative() {
     assert!(case.tool("readelf", &["-rW", "shifted.so"]).contains(".relr.dyn"));
 }
 
-/// Severity: wrong-output (symbol values).
-///
-/// Over-reach of the A34-RAWFMT-06 repair (commit dedf037007,
-/// `bald-layout-script-state` `strips_empty_output`/`resume_empty_output`
-/// no longer resume the old `.` for a removed description with an
-/// address): GNU ld evaluates a removed (empty) output section's address
-/// when sizing, so the *next section's* address expression sees it, but
-/// symbol assignments (`lang_do_assignments` skips the removed section)
-/// keep the `.` before it. GNU ld 2.44 with `.text 0x1000 : { *(.text) }
-/// .s0 0x5000 : { *(.s0) } sym = .; .s1 . + 0x30 : { *(.s1) }` and an
-/// empty `.s0` input gives `sym` 0x1001 and `.s1` 0x5030; bald gives `sym`
-/// 0x5000. Also fails
-/// `elf_gnu_open::unused_provides_do_not_move_the_empty_data_cursor`
-/// (`-Tdata=0x200` / `.data ALIGN(..) : { PROVIDE(..) *(.data) }
-/// __data_end = .;`: GNU 0x10, bald 0x200; passed before).
 #[test]
 fn gnu_assignment_after_a_removed_addressed_section_keeps_the_old_dot() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -363,22 +276,6 @@ fn gnu_assignment_after_a_removed_addressed_section_keeps_the_old_dot() {
     assert_eq!(case.symbol_value("out", "sym"), Some(0x1001), "GNU ld 2.44: assignments keep the old dot");
 }
 
-/// Severity: wrong-output (exported names).
-///
-/// Over-reach of the A34-PEGNU-11 repair (commit dedf037007, new
-/// `bald-pe-auto-export` `gnu_allows`, replacing LLD's `default_allows` in
-/// GNU mode): the GNU list omits BFD's `autofilter_symbolprefixlist`
-/// (`__rtti_`, `__builtin_`, `__nm_`), so `--export-all-symbols` exports
-/// them again, and on i386 it hides the undecorated `_DllMain` /
-/// `_DllMainCRTStartup`, which BFD's i386 list names only as `DllMain@12` /
-/// `DllMainCRTStartup@12`. Repro (x86-64): `x86_64-w64-mingw32-ld --shared
-/// --export-all-symbols -e DllMainCRTStartup x.o` with `keep`, `__rtti_x`,
-/// `__builtin_y`, `__nm_q` defined: GNU ld (MinGW binutils 2.41.90; the
-/// filter tables are unchanged in 2.44) and `ld.lld -m i386pep` export only
-/// `keep`; bald exports all four. i386 (`_DllMain`, `_DllEntryPoint`,
-/// `_DllMainCRTStartup`): GNU exports `DllEntryPoint DllMain
-/// DllMainCRTStartup`, bald only `DllEntryPoint`. Also fails
-/// `pe_z10_symbols::i386_cdecl_startup_and_extra_underscore_rtti_names_are_auto_exported`.
 #[test]
 fn gnu_pe_export_all_keeps_bfd_prefix_filters_and_i386_cdecl_entry_names() {
     if !have("llvm-mc") || !have("llvm-readobj") {

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 9): realistic compiler output linked with
-//! bald as ld64.lld, checked against the pinned ld64.lld 23 (and Apple's
-//! ld64 where LLD has no counterpart).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,28 +24,6 @@ fn reference_link(sdk: &Sdk, out: &Path, inputs: &[&Path]) {
     assert_success(&output, "reference ld64.lld");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// `ld -r` coalesces weak definitions: when two objects both emit the same
-/// C++ template/inline function (a weak, `weak_def_can_be_hidden` symbol),
-/// Apple's ld64 `-r` keeps one copy and drops the other copy's code and
-/// unwind records, and bald's own documentation says "losing copies of
-/// duplicate weak definitions are left out". bald does so on arm64, but on
-/// x86_64 (where clang emits an `__eh_frame` FDE for every function) the
-/// losing copy's body survives as a local `l$discarded$weak$1$N` atom,
-/// together with its FDE and compact-unwind entry: the FDE's reference keeps
-/// it alive (the earlier repair stopped DWARF debug info from doing the same,
-/// but not the unwind tables). Every final image linked from such a
-/// relocatable object (Xcode's single-object prelink,
-/// `GENERATE_MASTER_OBJECT_FILE`, is built with `ld -r`) then carries one dead
-/// duplicate of each inline/template function per extra translation unit,
-/// as an anonymous function with its own LC_FUNCTION_STARTS and
-/// `__unwind_info` entries that debuggers and profilers report as unnamed
-/// code. Here ld64.lld 23 linking bald's `-r` output gets a larger `__text`
-/// than linking the same two objects directly. Found prelinking a small C++
-/// project (shared `Vec<int>::sum` template) for x86_64. Likely
-/// `crates/bald-macho-rel` (weak coalescing for `-r` keeps atoms an
-/// `__eh_frame` FDE still names).
 #[test]
 fn x86_64_relocatable_link_drops_losing_weak_copies_with_unwind_tables() {
     if !have_clangxx() {

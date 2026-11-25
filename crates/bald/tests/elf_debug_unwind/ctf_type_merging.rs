@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-11 audit of the native Rust CTF linker (GNU personality), compared
-//! with GNU ld 2.44 (libctf) and read back with `objdump --ctf` (libctf).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -13,7 +10,6 @@ fn have(tool: &str, probe: &str) -> bool {
     Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
 }
 
-/// bald run as GNU ld (an `ld` symlink in `dir`).
 fn gnu_ld(dir: &Path) -> PathBuf {
     let link = dir.join("ld");
     if !link.exists() {
@@ -61,7 +57,6 @@ fn parent_part(dump: &str) -> &str {
     dump.split("CTF archive member:").next().unwrap_or("")
 }
 
-/// `bald -r inputs... -o out` (GNU personality); returns the CTF dump.
 fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {
     let ld = gnu_ld(dir);
     let result = run(Command::new(&ld).arg("-r").args(inputs).args(["-o", out]).current_dir(dir));
@@ -73,20 +68,11 @@ fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {
     text
 }
 
-/// Severity: wrong-output. Input: compiler-generated (three `gcc -gctf -c`
-/// files that each declare a file-local `typedef struct { ... } state_t;`,
-/// two of them identical; the same pattern as per-file `state_t`/`priv_t`/
-/// `ctx_t` typedefs in most C projects; a 200-file synthetic project and the
-/// aarch64 cross toolchain show the same divergence).
 /// libctf only treats *tagged* types (struct/union/enum tags) as wholly
 /// ambiguous. For an ordinary name such as a typedef, GNU ld 2.44 keeps the
-/// most common definition (the first on a tie) in the shared parent
-/// dictionary and moves only the minority definitions into their
-/// translation units' children. bald moves every definition of a conflicting
-/// typedef name, and every type and data-object binding that reaches it, out
-/// of the shared dictionary. `ctf_lookup_by_name(parent, "state_t")` and
-/// symbol lookups of `st2`/`st3` in the shared dictionary succeed with GNU
-/// and fail with bald.
+/// most common definition (the first on a tie) in the shared parent dictionary
+/// and moves only the minority definitions into their translation units'
+/// children.
 #[test]
 fn conflicting_typedef_keeps_most_common_definition_shared() {
     let dir = tempfile::tempdir().unwrap();
@@ -110,20 +96,10 @@ fn conflicting_typedef_keeps_most_common_definition_shared() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (`gcc -gctf -c` files that
-/// define different typedefs named `T`; two of them partially linked by GNU
-/// ld 2.44 `-r`, as a prebuilt relocatable or a kernel-style `ld -r` step
-/// would be, then linked with two more files that agree on a third `T`).
-/// GNU ld writes the first partial link as a shared parent holding `T`
-/// (int) and a child for b.c shadowing it with `T` (long), and links that
-/// object again, keeping all three definitions (the common `T` (short)
-/// shared, the other two in children). bald copies the former parent's
-/// private `T` (int) into b.c's output child next to b.c's own `T` (long),
-/// then rejects its own result: "invalid merged CTF graph: CTF dictionary 2
-/// has duplicate root-visible name [84] in namespace 0". (The same happens
-/// relinking any GNU `-r` output whose parent typedef is shadowed in a child
-/// while a third definition exists; with bald's current sharing policy even
-/// `ld -r gnu.o` alone fails.)
+/// GNU ld writes the first partial link as a shared parent holding `T` (int)
+/// and a child for b.c shadowing it with `T` (long), and links that object
+/// again, keeping all three definitions (the common `T` (short) shared, the
+/// other two in children).
 #[test]
 fn gnu_partial_link_with_shadowed_typedef_links_again() {
     if !Path::new(GNU_LD).exists() {
@@ -169,19 +145,6 @@ fn gnu_partial_link_with_shadowed_typedef_links_again() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (two `gcc -gctf -c`
-/// files with differing `struct s` definitions and functions that take or
-/// return `struct s` by value, e.g. `struct s mk1(int)`, `int get1(struct s)`;
-/// small structs passed/returned by value are common in C APIs).
-/// libctf cites a struct by name from every referring type except a member
-/// of another struct or union (round 10 fixed only pointers): GNU ld 2.44
-/// keeps the function types `struct s (int)`, `int (struct s)` (their
-/// `struct s` a parent forward) and the `mk1`/`get1`/`mk2`/`get2` function-info
-/// bindings in the shared parent dictionary. bald treats a by-value function
-/// argument or return as a layout dependency, so every such function type
-/// and function symbol moves out of the shared dictionary into per-unit
-/// children. `ctf_lookup_by_symbol_name(parent, "mk1")` finds the function
-/// type with GNU and fails with bald.
 #[test]
 fn function_types_citing_conflicted_struct_stay_shared() {
     let dir = tempfile::tempdir().unwrap();
@@ -213,18 +176,12 @@ fn function_types_citing_conflicted_struct_stay_shared() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (two `gcc -gctf -c`
-/// files with differing `enum e` definitions, each with a function taking
-/// `enum e *`, e.g. an out-parameter).
-/// libctf's nominal (by-name) citation through pointers applies to struct
-/// and union tags only. GNU ld 2.44 keeps `enum e *`, the function types
-/// using it and the `f1`/`f2` bindings in each unit's child, next to that
-/// unit's complete `enum e`. bald's round-10 pointer-forward repair also
-/// rewrites pointers to conflicted enums: it puts a forward `enum e`, `enum
-/// e *` and both function bindings into the shared parent. A libctf consumer
-/// resolving `f1`'s argument in the shared dictionary gets an incomplete
-/// enum ("Type is not a complete type", no enumerators) where GNU's output
-/// gives the unit's complete enum.
+/// libctf's nominal (by-name) citation through pointers applies to struct and
+/// union tags only. GNU ld 2.44 keeps `enum e *`, the function types using it
+/// and the `f1`/`f2` bindings in each unit's child, next to that unit's
+/// complete `enum e`. A libctf consumer resolving `f1`'s argument in the shared
+/// dictionary gets an incomplete enum ("Type is not a complete type", no
+/// enumerators) where GNU's output gives the unit's complete enum.
 #[test]
 fn pointer_to_conflicted_enum_stays_in_children() {
     let dir = tempfile::tempdir().unwrap();
@@ -247,16 +204,10 @@ fn pointer_to_conflicted_enum_stays_in_children() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (one `gcc -gctf -c`
-/// file linked alone: a single-file program, or a per-directory `ld -r`).
 /// When the link has a single CTF input, GNU ld 2.44 (libctf) keeps that
-/// input's compilation-unit name in the output dictionary header
-/// (`ctf_cuname`, shown by `objdump --ctf` as "Compilation unit name"), for
-/// `-r` and for final executables alike. bald writes the merged dictionary
-/// without a CU name, so the attribution is lost: when the partial link is
-/// linked again with conflicting units, GNU names that unit's child after
-/// the source file, bald (and GNU reading bald's output) after the object
-/// path or `unnamed-CU`.
+/// input's compilation-unit name in the output dictionary header (`ctf_cuname`,
+/// shown by `objdump --ctf` as "Compilation unit name"), for `-r` and for final
+/// executables alike.
 #[test]
 fn single_input_link_keeps_compilation_unit_name() {
     let dir = tempfile::tempdir().unwrap();

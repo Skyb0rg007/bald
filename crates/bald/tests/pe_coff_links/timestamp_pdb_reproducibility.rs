@@ -1,6 +1,3 @@
-//! Round-30 audit of the PE timestamp, PDB reproducibility and incremental
-//! registry repairs: MinGW gcc objects against GNU ld 2.44 and clang MSVC
-//! objects against the pinned lld-link.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -14,21 +11,10 @@ fn gnu_pe_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// The ordinary MinGW build `x86_64-w64-mingw32-gcc -g -o app.exe main.o
-/// util.o -Wl,--pdb=app.pdb` names its objects relative to the build
-/// directory. GNU ld 2.44's image (CodeView GUID, checksum) is the same
-/// whichever directory the build runs in, so two checkouts of a project
-/// produce identical executables. Bald's GNU personality hashes the PDB
-/// module names into the CodeView GUID, and those are the objects' absolute
-/// paths, so the GUID, and with it the image bytes and checksum, change
-/// with the working directory whenever an object (or `-L. -lfoo` archive)
-/// is named relatively. 5014cfa2f stopped absolutizing only the synthetic
-/// `<defsym>`/`<command line>` objects (audit28's case); real relative
-/// inputs still leak the build directory. Found by rebuilding a MinGW DLL
-/// and program in two build trees. Likely crates: bald-pe-guid-policy
-/// (`pdb_names` in the fingerprint) / bald-pe-map (`pdb_names`).
+/// The ordinary MinGW build `x86_64-w64-mingw32-gcc -g -o app.exe main.o util.o
+/// -Wl,--pdb=app.pdb` names its objects relative to the build directory. GNU ld
+/// 2.44's image (CodeView GUID, checksum) is the same whichever directory the
+/// build runs in, so two checkouts of a project produce identical executables.
 #[test]
 fn gnu_pe_pdb_guid_does_not_depend_on_the_directory_of_relative_objects() {
     if (!has("x86_64-w64-mingw32-gcc") && !has("clang")) || !gnu_pe_ld().exists() {

@@ -1,16 +1,3 @@
-//! Determinism: the same inputs link to the same bytes at every worker
-//! count, and a relink over whatever the output path already holds (garbage
-//! of the same size, larger or smaller, with or without the relink cache)
-//! writes exactly what a fresh link writes.
-//!
-//! The corpus is generated C and C++ linked as ELF (x86-64 natively, and
-//! AArch64, RISC-V, Arm, POWER and s390x where the GNU cross compilers are
-//! installed), MinGW PE, Wasm and arm64 Mach-O (against a stand-in
-//! libSystem). The ELF links cover --gc-sections, --icf=all,
-//! -z pack-relative-relocs (also with -z noseparate-code), --build-id,
-//! --emit-relocs, --gdb-index, compressed debug sections, -r and a linker
-//! script with FILL, LONG and QUAD. A missing toolchain skips its case with a "skipping:" line.
-//!
 //! `BALD_DETERMINISM_LONG=1` grows the corpus, adds thread counts, and
 //! repeats each six times, cycling through --threads, RAYON_NUM_THREADS and
 //! --no-fork. Differing outputs and a repro line are kept under

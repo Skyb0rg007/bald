@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-17 audit of the native Rust CTF linker (GNU personality) after the
-//! nominal-sharing repairs, compared with GNU ld 2.44 (libctf) and read back
-//! with `objdump --ctf` (libctf).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -12,7 +8,6 @@ fn have(tool: &str, probe: &str) -> bool {
     Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
 }
 
-/// bald run as GNU ld (an `ld` symlink in `dir`).
 fn gnu_ld(dir: &Path) -> PathBuf {
     let link = dir.join("ld");
     if !link.exists() {
@@ -48,8 +43,6 @@ fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
     true
 }
 
-/// `bald -r inputs... -o out` (GNU personality); returns the `objdump --ctf`
-/// dump, or None when objdump cannot read CTF.
 fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {
     let ld = gnu_ld(dir);
     let result = run(Command::new(&ld).arg("-r").args(inputs).args(["-o", out]).current_dir(dir));
@@ -76,22 +69,12 @@ fn child_part<'a>(dump: &'a str, unit: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// Severity: wrong-output. Input: compiler-generated (two `gcc -gctf -c`
-/// files with file-local typedefs of the same name, `typedef long handle_t;`
-/// used once and `typedef int handle_t;` used by two members of a `struct
-/// pair`; found by a randomized multi-file CTF differential fuzzer, where
-/// typedef names such as `state_t`/`key_t` differ per file).
 /// When an ordinary (non-tag) name has several definitions, libctf keeps the
-/// most *popular* one in the shared parent, counting each citation of the
-/// type (pointer, qualifier, member, function argument/return) as well as the
+/// most *popular* one in the shared parent, counting each citation of the type
+/// (pointer, qualifier, member, function argument/return) as well as the
 /// definition itself; only a tie falls back to the first input. GNU ld 2.44
 /// keeps `handle_t` (int, cited twice) and `struct pair` in the parent and
-/// moves `handle_t` (long, cited once) to a.c's child. bald's
-/// `private_classes` (crates/bald-ctf-link/src/lib.rs) counts only source
-/// records (one per unit), so the tie goes to a.c: the shared parent holds
-/// `handle_t` (long), and `struct pair` plus the `p` binding move into b.c's
-/// child. `ctf_lookup_by_name(parent, "struct pair")` succeeds with GNU and
-/// fails with bald, and the parent's `handle_t` is a different type.
+/// moves `handle_t` (long, cited once) to a.c's child.
 #[test]
 fn typedef_conflict_keeps_most_cited_definition_shared() {
     let dir = tempfile::tempdir().unwrap();
@@ -116,21 +99,12 @@ fn typedef_conflict_keeps_most_cited_definition_shared() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (two `gcc -gctf -c`
-/// files: a.c has `enum color { RED, GREEN }` cited once, b.c has `enum
-/// light { RED = 7, AMBER }` cited by a pointer and a function parameter;
-/// enumerator names such as `RED`, `NONE` or `OK` often recur across a
-/// project's files; found by the randomized CTF differential fuzzer).
 /// A CTF dictionary holds one enumerator per name, so one of two enums that
 /// share an enumerator must move to a child. libctf resolves this the way it
 /// resolves any ordinary-namespace ambiguity: the more often cited enum stays
 /// in the shared parent (the first input only on a tie). GNU ld 2.44 keeps
 /// `enum light` (and the `l1`/`set_light` bindings) shared and moves `enum
-/// color` into a.c's child. bald's enumerator-clash pass in
-/// `private_classes` (crates/bald-ctf-link/src/lib.rs) always keeps the first
-/// input's enum, so `enum color` is shared and `enum light` moves to b.c's
-/// child: `ctf_lookup_by_name(parent, "enum light")` and the parent's
-/// enumerator `RED` (7 with GNU, 0 with bald) differ.
+/// color` into a.c's child.
 #[test]
 fn enumerator_clash_keeps_most_cited_enum_shared() {
     let dir = tempfile::tempdir().unwrap();
@@ -157,21 +131,10 @@ fn enumerator_clash_keeps_most_cited_enum_shared() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (two `gcc -gctf -c`
-/// files that each define a file-local `struct s` and a file-local typedef
-/// `t`: a.c `typedef long t;`, b.c `typedef struct s t; t *p1;`; found by the
-/// randomized CTF differential fuzzer on x86-64, i386, s390x and with
-/// `-flto`, in `-r`, executable and `-shared` links).
-/// b.c's `t` loses the ordinary-name conflict and moves to b.c's child,
-/// where it and the `t *` pointer must keep citing b.c's concrete `struct
-/// s`. GNU ld 2.44 writes b.c's child as `struct s { long a; }`, `t ->
-/// struct s` and `p1 -> t * -> t -> struct s` (complete). bald's nominal
-/// rewrite (`nominal_forwards`, crates/bald-ctf-link/src/lib.rs, after
-/// 832bf6e53) redirects the pointer through a synthetic copy of `t` that
-/// cites the parent's forward `struct s`, and emits that copy as a second,
-/// non-root `t` in b.c's child: `p1` resolves to an incomplete `struct s`
-/// (no members, size unknown) for every libctf consumer, although b.c's
-/// complete definition sits in the same dictionary.
+/// b.c's `t` loses the ordinary-name conflict and moves to b.c's child, where
+/// it and the `t *` pointer must keep citing b.c's concrete `struct s`. GNU ld
+/// 2.44 writes b.c's child as `struct s { long a; }`, `t -> struct s` and `p1
+/// -> t * -> t -> struct s` (complete).
 #[test]
 fn losing_typedef_citer_keeps_its_units_concrete_struct() {
     let dir = tempfile::tempdir().unwrap();
@@ -195,20 +158,12 @@ fn losing_typedef_citer_keeps_its_units_concrete_struct() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (two `gcc -m32 -gctf -c`
-/// files whose `struct s` differs, partially linked by GNU ld 2.44 `ld -m
-/// elf_i386 -r`, as a prebuilt i386 relocatable or a kernel-style `ld -r`
-/// step would be; found by the randomized CTF fuzzer's mixed GNU/bald
-/// pipeline under `-m32`).
 /// For a link with conflicting types libctf writes a CTF archive (`.ctf`
-/// starting with the archive magic), and GNU ld 2.44 records the archive's
-/// data model as LP64 (2) even for an ELFCLASS32 i386 output. libctf and GNU
-/// ld read such an archive back without complaint (`ld -m elf_i386 -r gp.o
-/// c.o` and final links succeed). bald's CTF reader
-/// (crates/bald-elf-ctf/src/lib.rs) insists that an archive's model match
-/// the ELF class and rejects the object: "gp.o: CTF data model disagrees
-/// with ELF class". Every i386 link that consumes a GNU-produced `-r` object
-/// with conflicting CTF types fails.
+/// starting with the archive magic), and GNU ld 2.44 records the archive's data
+/// model as LP64 (2) even for an ELFCLASS32 i386 output. libctf and GNU ld read
+/// such an archive back without complaint (`ld -m elf_i386 -r gp.o c.o` and
+/// final links succeed). Every i386 link that consumes a GNU-produced `-r`
+/// object with conflicting CTF types fails.
 #[test]
 fn gnu_i386_partial_link_ctf_archive_links_again() {
     let gnu = std::env::var_os("BALD_REFERENCE_GNU_LD")

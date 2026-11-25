@@ -1,5 +1,3 @@
-//! AArch64 ELF core linking tests.
-
 use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt,
 };

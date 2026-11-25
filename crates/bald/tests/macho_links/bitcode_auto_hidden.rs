@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 5): realistic compiler output linked with
-//! bald as ld64.lld, where bald differs from the pinned ld64.lld 23 (and
-//! Apple's ld64).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +23,6 @@ fn write_system_stub(t: &Md) -> PathBuf {
     dir
 }
 
-/// Link with bald (`BALD_CACHE=0`) for `arch`, macOS 13, against the stub.
 fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
     let sdk = write_system_stub(t);
     let path = t.path(out);
@@ -52,23 +47,11 @@ fn target(arch: &str) -> String {
 const N_EXT: u8 = 0x01;
 const MH_WEAK_DEFINES: u32 = 0x8000;
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// A weak definition may be hidden only when *every* copy is
 /// `.weak_def_can_be_hidden` (ld64; ld64.lld 23 ANDs `weakDefCanBeHidden`
-/// across copies). An inline function whose address one translation unit
-/// takes is a plain weak external there (it is not `unnamed_addr`), so the
-/// merged definition stays a weak external exported from the dylib, which is
-/// what ld64.lld 23 writes and what bald writes for native-only links and
-/// when the native copy comes first. When an `-flto` (full or thin) object
-/// with an auto-hideable copy comes *before* the native non-hideable copy,
-/// bald makes `__Z3inli` a non-external symbol: missing from the export trie
-/// and `MH_WEAK_DEFINES` clear, on arm64 and x86_64. The native copy's vote
-/// is lost when it is turned into a reference to the IR winner, and the
-/// round-4 auto-hide repair then consults only the bitcode copies. Another
-/// image's copy of the inline function no longer coalesces with this one, so
-/// `&inl` differs between images (C++ requires one address). Found in a C++
-/// dylib mixing LTO and non-LTO translation units where one non-LTO unit
-/// registers a header inline function as a callback.
+/// across copies). Another image's copy of the inline function no longer
+/// coalesces with this one, so `&inl` differs between images (C++ requires one
+/// address).
 #[test]
 fn bitcode_auto_hidden_copy_does_not_hide_a_native_exported_copy() {
     if !have_tools() || !have_clangxx() {
@@ -123,24 +106,13 @@ fn bitcode_auto_hidden_copy_does_not_hide_a_native_exported_copy() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated.
 /// ld64 and ld64.lld 23 resolve an undefined name from the archives in
-/// command-line order and load an archive member only for a name nothing
-/// loaded defines yet, whether the member is native or LLVM bitcode. With
-/// `main.o libfoo.a libbar.a`, where native `libfoo.a(fcompat.o)` and
-/// `-flto` `libbar.a(bcompat.o)` both define `compat_hash` (two libraries
-/// each bundling a copy of a helper), `libfoo.a(fcompat.o)` provides it and
-/// `bcompat.o` stays out. bald selects the bitcode member regardless of the
-/// earlier native provider: when `fcompat.o` is loaded anyway (for
-/// `foo_extra`) the link fails with "duplicate symbol: _compat_hash", and
-/// otherwise the program silently calls `libbar`'s copy instead of
-/// `libfoo`'s (a different function at run time). arm64 and x86_64, full
-/// and thin LTO. The mirror case (a native member re-defining a bitcode
-/// name) was round 4's repair; this is bitcode archive selection ignoring
-/// archive order. A dylib listed before the archive is ignored the same way
-/// (ld64.lld imports `_compat_hash` from it; bald links the bitcode copy).
-/// Found linking an application against a prebuilt native static library
-/// and an LTO-built one that both vendor the same hash helper.
+/// command-line order and load an archive member only for a name nothing loaded
+/// defines yet, whether the member is native or LLVM bitcode. With `main.o
+/// libfoo.a libbar.a`, where native `libfoo.a(fcompat.o)` and `-flto`
+/// `libbar.a(bcompat.o)` both define `compat_hash` (two libraries each bundling
+/// a copy of a helper), `libfoo.a(fcompat.o)` provides it and `bcompat.o` stays
+/// out. arm64 and x86_64, full and thin LTO.
 #[test]
 fn bitcode_archive_member_is_not_loaded_for_a_name_an_earlier_archive_provides() {
     if !have_tools() {

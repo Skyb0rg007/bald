@@ -1,7 +1,3 @@
-//! Round-24 audit of the COFF/PE repairs (LTO output placement after native
-//! members, GNU archive occurrences keyed by input slot): clang MSVC-target
-//! objects and LTO bitcode linked by LLD 23, and MinGW gcc objects linked by
-//! GNU ld 2.44, against bald's lld-link, ld.lld and GNU personalities.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -49,7 +45,6 @@ fn constructor(label: &str) -> String {
     )
 }
 
-/// Run both images and return (reference, bald) exit codes and output.
 fn run_both(images: &[PathBuf; 2]) -> Option<[(i32, String); 2]> {
     let mut reference = pe_command(&images[0])?;
     let mut actual = pe_command(&images[1]).unwrap();
@@ -59,23 +54,11 @@ fn run_both(images: &[PathBuf; 2]) -> Option<[(i32, String); 2]> {
     }))
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `x86_64-pc-windows-msvc`: an `-flto` `q.obj` that copies a large struct,
-/// and a native `llvm-lib` library holding `n.obj` (called by `q.obj`) and
-/// `mc.obj`, a freestanding `memcpy`/`memset`, both with `.CRT$XCU`
-/// constructors, as a `/nodefaultlib` project shipping its own C runtime
-/// library has; found by probing the round-23 LTO-placement repair).
-/// lld-link appends the LTO output object to the object list when LTO
-/// finishes; archive members that only the generated code needs (the
-/// `memset`/`memcpy` libcalls LLVM introduces, which are not in the IR
-/// symbol table) are loaded afterwards and so follow it: constructors run
-/// `ctor n`, `ctor lto`, `ctor memcpy`. bald moves the LTO object behind
-/// every native object, including the members loaded after LTO, and runs
-/// `ctor n`, `ctor memcpy`, `ctor lto`. The same happens on i386.
-/// Likely the generated-object move after extraction in
-/// `crates/bald-pe-driver-load/src/lib.rs` (`objects.retain(... is_generated
-/// ...)` followed by `objects.extend(generated)`), which should keep members
-/// loaded by the LTO output after it.
+/// lld-link appends the LTO output object to the object list when LTO finishes;
+/// archive members that only the generated code needs (the `memset`/`memcpy`
+/// libcalls LLVM introduces, which are not in the IR symbol table) are loaded
+/// afterwards and so follow it: constructors run `ctor n`, `ctor lto`, `ctor
+/// memcpy`. The same happens on i386.
 #[test]
 fn lto_output_precedes_libcall_members_it_loads() {
     if !tools() || !has("llvm-lib") || !has("llvm-dlltool") {
@@ -134,23 +117,11 @@ fn lto_output_precedes_libcall_members_it_loads() {
     assert_eq!(actual, expected, "a libcall member loaded by the LTO output follows it");
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `x86_64-w64-mingw32`-style COFF: two `.CRT$XCU`-constructor members in
-/// one library and an object after it that calls one of them, linked with
-/// `ld.lld -m i386pep -u impl_g`, as `clang --target=x86_64-w64-mingw32
-/// -fuse-ld=lld -Wl,-u,<registration symbol>` does; found by differential
-/// fuzzing of member load order through the MinGW driver).
 /// The MinGW driver passes `-u` to the COFF driver as `-includeoptional:`,
-/// which LLD applies only after every input has been read (it only
-/// includes the symbol if it is lazy at that point). With `-u impl_g
-/// rt.obj lib.lib p.obj`, `p.obj`'s reference to `impl_c` loads
-/// `lib.lib(c.obj)` first: constructors `ctor c`, `ctor g`. bald loads the
-/// `-u` member up front: `ctor g`, `ctor c`. lld-link's own
-/// `/includeoptional:impl_g` behaves the same way (LLD c, g; bald g, c),
-/// while `/include:impl_g`, which LLD applies before the inputs, agrees.
-/// Likely `crates/bald-pe-driver-load/src/lib.rs`, which turns optional
-/// includes (`inputs::optional_includes`) into `/include` directives of the
-/// leading `<command line>` object.
+/// which LLD applies only after every input has been read (it only includes the
+/// symbol if it is lazy at that point). With `-u impl_g rt.obj lib.lib p.obj`,
+/// `p.obj`'s reference to `impl_c` loads `lib.lib(c.obj)` first: constructors
+/// `ctor c`, `ctor g`.
 #[test]
 fn mingw_lld_optional_include_follows_input_references() {
     if !tools() || !has("llvm-lib") || !has("llvm-dlltool") {
@@ -220,21 +191,8 @@ fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Severity: rejection. Input: compiler-generated (`x86_64-w64-mingw32-gcc
-/// -O1` objects in two `ar` archives with a backward reference, linked as
-/// `-u a1 s.o --start-group -la -lb --end-group`; a real `x86_64-w64-mingw32-gcc
-/// main.o -Wl,-u,a1 -Wl,--start-group -la -lb -Wl,--end-group` program build
-/// (and the same with `-Wl,--defsym,FOO=0` instead of `-u`) fails this way;
-/// found by probing the round-23 scan-group repair).
 /// `liba.a(a.o)` defines `a1` and needs `b1` from `libb.a(b.o)`, which needs
-/// `a2` from `liba.a(a2.o)`: GNU ld rescans the group and links. Without
-/// `-u`/`--defsym`/`--require-defined` bald links too; with any of them bald
-/// refuses: "undefined symbol `a2`".
-/// Likely `crates/bald-pe-driver-load/src/lib.rs`: the scan-group map is now
-/// keyed by input slot (`expand_whole_archives` fills `scan_groups`), but the
-/// `<command line>` (`-u`, `--require-defined`) and `<defsym>` objects are
-/// inserted at slot 0 afterwards, so every recorded slot points one or two
-/// inputs too early and the last archive of the group falls out of it.
+/// `a2` from `liba.a(a2.o)`: GNU ld rescans the group and links.
 #[test]
 fn gnu_group_survives_command_line_symbol_objects() {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar"] {

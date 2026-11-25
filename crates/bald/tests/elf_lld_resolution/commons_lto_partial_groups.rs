@@ -1,11 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-38 audit: ld.lld-personality symbol resolution fuzzing (COMMON
-//! symbols with LTO, `-r` partial links feeding the final link, groups,
-//! scripts with PROVIDE/INSERT, `--allow-multiple-definition`,
-//! `--gc-sections` with export roots, default symbol versions in bitcode
-//! and native objects, `--dynamic-list`, `--exclude-libs`), compared with
-//! the pinned LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -29,7 +22,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `ld.lld`.
 fn bald_lld(dir: &Path) -> PathBuf {
     let link = dir.join("ld.lld");
     if !link.exists() {
@@ -71,18 +63,11 @@ fn symbol_size(path: &Path, name: &str) -> Option<String> {
     })
 }
 
-/// Severity: runtime. Input: compiler-generated (found by the round-38
-/// ld.lld resolution fuzzer's `-r` dimension: `-fcommon` C objects built
-/// with `-flto=thin` and prelinked with `ld.lld -r`).
-///
-/// Two ThinLTO modules define the same tentative definition (`int
-/// table[2];` and `int table[8];`). LLD merges COMMON symbols to the largest
-/// size and alignment, so `ld.lld -r` writes one `COM` `table` of 32 bytes
-/// (alignment 16). bald's `-r` keeps the first module's common, 8 bytes
-/// aligned to 4 (full-LTO-only and native inputs are merged correctly, and
-/// so is the final non-relocatable link). The final link of that partial
-/// object allocates only 8 bytes, and `fill()` writing `table[2..7]`
-/// overwrites the neighbouring `guard` array.
+/// Two ThinLTO modules define the same tentative definition (`int table[2];`
+/// and `int table[8];`). LLD merges COMMON symbols to the largest size and
+/// alignment, so `ld.lld -r` writes one `COM` `table` of 32 bytes (alignment
+/// 16). The final link of that partial object allocates only 8 bytes, and
+/// `fill()` writing `table[2..7]` overwrites the neighbouring `guard` array.
 #[test]
 fn lld_relocatable_thin_lto_commons_keep_the_largest_size() {
     if !tools(&["clang", "llvm-readelf"]) {
@@ -182,27 +167,10 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
-/// Severity: runtime (rejection with a named version-script entry). Input:
-/// compiler-generated (found by the round-38 ld.lld resolution fuzzer,
-/// x86_64 LTO seed 419; reduced to C: a program with an export version
-/// script and a linker script that `PROVIDE`s a default for a variable a
-/// shared library also defines, linked against a `-flto` static archive
-/// whose member defines it too but is never pulled in).
-///
 /// LLD 23 adds `libd.so`'s `var1` first, so the lazy archive member stays
-/// unextracted; `PROVIDE(var1 = varalt)` then defines `var1`, because a
-/// shared symbol is not "defined" for `PROVIDE`
-/// (`LinkerScript::shouldDefineSym`). The program reads its own `varalt`
-/// and prints `778`. bald agrees with a native archive member, without the
-/// version script, and without the archive.
-///
-/// With the bitcode member and any version script (`VX { global: *; };`
-/// here) bald leaves `var1` bound to `libd.so` and the program prints
-/// `171`; with a named entry (`VX { global: var1; local: *; };`) it refuses
-/// the link: "version script assigns version to undefined symbol `var1`".
-/// Likely: the LTO pre-pass treats the version-script name as settled by the
-/// shared definition before the script's PROVIDE is considered
-/// (crates/bald-elf-provide-facts / bald-link-lto native symbol facts).
+/// unextracted; `PROVIDE(var1 = varalt)` then defines `var1`, because a shared
+/// symbol is not "defined" for `PROVIDE` (`LinkerScript::shouldDefineSym`). The
+/// program reads its own `varalt` and prints `778`.
 #[test]
 fn lld_provide_over_a_shared_definition_survives_a_lazy_bitcode_member_and_a_version_script() {
     if !tools(&["clang", "llvm-ar"]) {
@@ -243,25 +211,10 @@ fn archive(dir: &Path, name: &str, members: &[&str]) {
     run_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
 }
 
-/// Severity: runtime. Input: compiler-generated (found by the round-38
-/// ld.lld resolution fuzzer, x86_64 LTO seed 78; reduced to C: a program
-/// linked with `--exclude-libs=ALL`, an `INSERT AFTER .data` script adding
-/// its own output section, and `--defsym` redirecting a variable that a
-/// bundled static library member defines and a shared library defines
-/// too).
-///
-/// `--defsym=var1=varalt` replaces the excluded member's definition, so
-/// LLD 23 no longer treats `var1` as an excluded-library symbol and, since
-/// `libd.so` defines `var1`, exports the program's `var1`: the library's
-/// `dfn()` reads the program's `varalt` and the program prints `778 778`.
-/// bald agrees without the script (or with an empty one), and without
-/// `--exclude-libs`.
-///
-/// With the INSERT script bald leaves `var1` out of `.dynsym`; `libd.so`
-/// keeps its own copy and the program prints `778 152`. Likely: the
-/// script-symbol path (crates/bald-elf-provide-facts /
-/// bald-layout-dyn-symbols) keeps the excluded-archive flag of the
-/// definition the `--defsym` replaced.
+/// `--defsym=var1=varalt` replaces the excluded member's definition, so LLD 23
+/// no longer treats `var1` as an excluded-library symbol and, since `libd.so`
+/// defines `var1`, exports the program's `var1`: the library's `dfn()` reads
+/// the program's `varalt` and the program prints `778 778`.
 #[test]
 fn lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_script() {
     if !tools(&["clang", "llvm-ar"]) {
@@ -291,31 +244,12 @@ fn lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: runtime (rejection for a strong definition). Input:
-/// compiler-generated (found by the round-38 ld.lld resolution fuzzer,
-/// x86_64 ThinLTO seeds 325 and 3222; reduced to C: a library whose
-/// versioned entry point is a `.symver` default (`api@@V2`) in an
-/// LTO-compiled object, next to a native weak fallback `api` or a static
-/// archive whose member also defines `api`).
-///
 /// LLD 23 inserts a default-version definition under its stem
 /// (`SymbolTable::insert`), bitcode or not: `api@@V2` is the definition of
 /// `api`. So (1) in `-shared api.o fallback.o` the first of the two weak
-/// definitions, `api@@V2`, wins and the program prints `2`; (2) in
-/// `m.o api.o libar.a` the reference from `m.o` is already defined and the
-/// archive member is not extracted, the program prints `2`. bald agrees for
-/// a native `api.o`. This is the mirror of the repaired audit33_lldmix case
-/// (native `foo@@V2` against a bitcode plain `foo`): here the version is on
-/// the bitcode side.
-///
-/// With `-flto`/`-flto=thin` on `api.o` bald (1) lets the later native weak
-/// `api` win (prints `5`) and (2) extracts `libar.a(ar.o)` for `api`: with
-/// a weak `api@@V2` the program runs the member's body and constructor,
-/// with a strong one bald refuses: "duplicate symbol: api@@V2 defined in
-/// both <out>.lto.o and libar.a(ar.o)". Likely: the bitcode symbol table
-/// keeps `api@@V2` as a separate name during resolution and archive demand
-/// (crates/bald-lto-resolution `settle`, crates/bald-resolve-extract-demand)
-/// instead of entering it under `api`.
+/// definitions, `api@@V2`, wins and the program prints `2`; (2) in `m.o api.o
+/// libar.a` the reference from `m.o` is already defined and the archive member
+/// is not extracted, the program prints `2`.
 #[test]
 fn lld_lto_default_version_definition_is_the_definition_of_its_plain_name() {
     if !tools(&["clang"]) {

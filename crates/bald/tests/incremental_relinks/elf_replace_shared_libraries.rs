@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-40 audit: shared libraries the re-placing incremental patch
-//! leaves (after cbab622c8), compared with a fresh (`BALD_CACHE=0`) link
-//! of the same inputs and with GNU ld.
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
@@ -23,24 +20,6 @@ fn dynamic_symbols(image: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A function a header once marked `__attribute__((visibility("hidden")))`
-/// (or `"internal"`) and that an edit makes a default-visibility API again
-/// is exported by GNU ld and by a fresh bald link: `.dynsym` has it and a
-/// program or `dlsym` finds it. bald's GNU personality writes the hidden
-/// definition to the full link's `.symtab` as `STB_LOCAL`/`STV_DEFAULT`,
-/// the same entry a version script's `local: *` leaves, and the re-placing
-/// patch's visibility check (`bald-elf-replace-object`'s `visibility`)
-/// exempts an image symbol that is local with default visibility: the
-/// hidden-to-default transition is not seen, the edit is re-placed in
-/// place, and the name stays a local of the image. The patched
-/// `-shared` library (and a `-rdynamic` executable alike) lacks the export,
-/// so a program linked against the fresh library fails to load against
-/// it (`undefined symbol: extra`) and `dlsym` returns NULL. The ld.lld
-/// personality links in full (`a global visibility transition needs a full
-/// link`). Found toggling an export macro on one function of a
-/// re-placed shared library.
 #[test]
 fn gnu_patch_exports_a_function_that_was_hidden() {
     if !tool_available("gcc") || !tool_available("readelf") {

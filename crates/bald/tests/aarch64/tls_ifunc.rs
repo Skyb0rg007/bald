@@ -1,5 +1,3 @@
-//! AArch64 ELF TLS and indirect-function tests.
-
 use bald_test_support_base::elf_tools::{AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::aarch64::{A, objdump, tools};
 use bald_test_support_elf::elf_fixtures::IFUNC_DEF_SRC;
@@ -304,10 +302,7 @@ fn assert_reloc_names_ifunc(obj: &Path) {
 fn ifunc_static_iplt_and_irelative() {
     // An STT_GNU_IFUNC reference resolves to a canonical .iplt stub whose
     // .igot slot the resolver fills at startup via R_AARCH64_IRELATIVE (in
-    // .rela.iplt for a static link). Verify: &myfn is the stub's address, the
-    // stub's ADRP+LDR targets the .igot slot the IRELATIVE record fills, the
-    // IRELATIVE addend is the resolver's address, and a call routes through
-    // the stub.
+    // .rela.iplt for a static link).
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;

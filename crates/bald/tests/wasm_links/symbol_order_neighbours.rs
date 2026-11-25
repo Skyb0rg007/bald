@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 5): symbol-order and naming rules
-//! repaired in one output kind but not in its neighbours (`--export-table`,
-//! `--emit-relocs`, `-r`, PIC data), found linking a WASI-style C/C++ runtime
-//! (crt1, a static libc archive) against the pinned wasm-ld 23.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -52,8 +48,6 @@ fn archive(dir: &Path, name: &str, members: &[PathBuf]) -> PathBuf {
     path
 }
 
-/// Links `inputs` with the reference wasm-ld and with bald, each into its own
-/// `out.wasm`, and returns (reference, bald) module bytes.
 fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
     let mut modules = Vec::new();
     for (label, reference) in [("ref", true), ("bald", false)] {
@@ -231,19 +225,12 @@ fn data_segment_names(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// For an object without table symbols (Clang 18 and older) that takes a
 /// function's address, wasm-ld 23 adds `__indirect_function_table` to its
 /// symbol table while reading that object, and exports follow symbol order:
 /// `main.o` (legacy, a function-pointer array) then a crt1 exporting `_start`
 /// linked with `--export-table` exports `memory, __indirect_function_table,
 /// _start`, and `--export-all` lists the table among `main.o`'s symbols.
-/// Bald exports the table after every input symbol (`memory, _start,
-/// __indirect_function_table`). The round-3 repair applied this rule only to
-/// the `--emit-relocs` symbol table (`emit_relocs_legacy_table_symbol_follows_
-/// first_legacy_object`); the export writer still appends the table. JS glue
-/// that walks `WebAssembly.Module.exports()` sees a different order. Found
-/// linking a C++ shapes program (vtables) with crt1 and `-Wl,--export-table`.
 #[test]
 fn exported_table_follows_legacy_object_symbols() {
     let Some(temp) = setup() else { return };
@@ -317,20 +304,12 @@ fn exported_legacy_table_keeps_archive_replay_position() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// wasm-ld 23 reads an archive member by member, adding each member's
 /// definitions as lazy symbols when the archive is read; a member extracted
 /// later keeps those positions, and a member extracted while reading adds its
 /// remaining symbols at that point. For `l.a = [s.o (slen), mm.o (grow,
 /// mymalloc), pp.o (pp, calls slen)]` and a `_start` calling `mymalloc` and
 /// `pp`, the `--emit-relocs` symbol table is `_start mymalloc pp slen grow`.
-/// Bald's `--emit-relocs` writer ranks symbols by the object they are first
-/// seen in, with archive members in extraction order, giving `... pp grow
-/// slen`: the round-4 repair of this rule (`archive_member_extracted_later_
-/// keeps_its_symbol_positions`) reached the export order but not this
-/// symbol table, so every retained relocation names a different symbol
-/// index. Found with `--emit-relocs` on a WASI program against a libc archive
-/// (`strlen.o` needed only by `stdio.o`, `malloc.o` needed directly).
 #[test]
 fn emit_relocs_symbol_table_keeps_archive_read_order() {
     let Some(temp) = setup() else { return };
@@ -342,13 +321,6 @@ fn emit_relocs_symbol_table_keeps_archive_read_order() {
     assert_eq!(linking_symbols(&bald), expected);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// The same archive-read rule for a relocatable (`-r`) link, which bald
-/// writes through the separate `bald-wasm-partial-*` path: wasm-ld 23's
-/// symbol table is `_start mymalloc pp slen grow`, bald's `... pp grow slen`,
-/// so the symbol indices of the partial object's relocations, init functions
-/// and COMDATs differ. Found partially linking a program with its libc
-/// archive (`wasm-ld -r main.o crt1.o libc.a`).
 #[test]
 fn relocatable_symbol_table_keeps_archive_read_order() {
     let Some(temp) = setup() else { return };
@@ -386,16 +358,11 @@ fn lazy_archive_inputs(dir: &Path) -> (PathBuf, PathBuf) {
     (main, archive(dir, "l.a", &[s, mm, pp]))
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// wasm-ld 23 creates its synthetic symbols (`__wasm_call_ctors`, the
-/// non-PIC `__stack_pointer`) before it adds any input file, so in
-/// `--emit-relocs` output they head the symbol table whenever an input
-/// refers to them: a crt1 calling `__wasm_call_ctors` and `-O0` code using
-/// the stack give `__wasm_call_ctors __stack_pointer f g buf _start`. Bald
-/// lists them where an input first names them (`f __stack_pointer g buf
-/// _start __wasm_call_ctors`), so the symbol indices of every `__stack_pointer`
-/// and constructor-call relocation differ. Found with `--emit-relocs` on a
-/// WASI command (crt1 `_start` calls `__wasm_call_ctors`).
+/// wasm-ld 23 creates its synthetic symbols (`__wasm_call_ctors`, the non-PIC
+/// `__stack_pointer`) before it adds any input file, so in `--emit-relocs`
+/// output they head the symbol table whenever an input refers to them: a crt1
+/// calling `__wasm_call_ctors` and `-O0` code using the stack give
+/// `__wasm_call_ctors __stack_pointer f g buf _start`.
 #[test]
 fn emit_relocs_lists_linker_symbols_first() {
     let Some(temp) = setup() else { return };
@@ -416,18 +383,13 @@ fn emit_relocs_lists_linker_symbols_first() {
     assert_eq!(linking_symbols(&bald), expected);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// PIC output without shared memory has a single active data segment at
 /// `__memory_base`. wasm-ld 23 combines the output segments into one named
-/// `.data` only when there is more than one; a module whose only stored data
-/// is `.rodata` (string literals; zero-initialized globals are not stored)
-/// keeps the name `.rodata`. Bald always names the segment `.data`, in a PIE
-/// and in a shared library, so the name section's data-segment names (shown
-/// by wasm2wat, browser devtools and memory profilers) differ. Found in a
-/// small `-pie` main module and a side module whose initialized data are
-/// string literals and whose globals are zero-initialized.
-/// A shared module imports memory: without bulk-memory, its BSS must be
-/// stored too, so that case combines `.rodata` and `.bss` under `.data`.
+/// `.data` only when there is more than one; a module whose only stored data is
+/// `.rodata` (string literals; zero-initialized globals are not stored) keeps
+/// the name `.rodata`. A shared module imports memory: without bulk-memory, its
+/// BSS must be stored too, so that case combines `.rodata` and `.bss` under
+/// `.data`.
 #[test]
 fn pic_single_data_segment_keeps_its_name() {
     let Some(temp) = setup() else { return };

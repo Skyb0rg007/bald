@@ -1,6 +1,3 @@
-//! Round-12 audit of ld.lld's MinGW driver (`ld.lld -m i386pep`, what
-//! llvm-mingw's clang runs) against LLD 23: options the MinGW driver
-//! translates into lld-link's.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -19,7 +16,6 @@ fn tools(extra: &[&str]) -> bool {
     true
 }
 
-/// bald run as `ld.lld` (a symlink in the test directory).
 fn bald_ld_lld(t: &P) -> Command {
     let link = t.path("ld.lld");
     if !link.exists() {
@@ -70,17 +66,7 @@ fn section_names(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a plugin library
-/// whose `plugin_init_*` registration functions nothing references by
-/// name, pulled into a DLL with `-Wl,--undefined-glob=plugin_init_*`).
-///
-/// LLD 23's MinGW driver turns `--undefined-glob=PAT` into lld-link's
-/// `-includeglob:PAT`, which extracts every archive member defining a
-/// matching symbol (lld-link's own `/includeglob` works in bald too). bald
-/// accepts the option in a PE link but files it with the ELF options, so
-/// nothing is extracted: the DLL silently lacks the plugin's code and its
-/// automatic export `plugin_init_one`. Same on i686 (`-m i386pe`) and with
-/// any pattern, even a literal name.
+/// Same on i686 (`-m i386pe`) and with any pattern, even a literal name.
 #[test]
 fn undefined_glob_extracts_archive_members_in_mingw_mode() {
     if !tools(&["llvm-ar"]) {
@@ -110,18 +96,9 @@ fn undefined_glob_extracts_archive_members_in_mingw_mode() {
     assert_eq!(ours, expected, "--undefined-glob extracted nothing in MinGW mode");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang -g` objects
-/// linked with `-Wl,--Xlink=-debug:none`).
-///
-/// LLD 23's MinGW driver appends every `--Xlink=` argument after the
-/// lld-link options it translates (including its implicit `-debug:dwarf`),
-/// so an `--Xlink` option overrides them wherever it appears on the command
-/// line. bald applies `--Xlink` values in place, before its MinGW defaults
-/// and before later translated options: `--Xlink=-debug:none` leaves all
-/// DWARF sections and the symbol table in the image (LLD drops them, as
-/// `-s` would), `-S --Xlink=-debug:dwarf` drops DWARF that LLD keeps, and
-/// `--Xlink=-highentropyva:no --high-entropy-va` sets HIGH_ENTROPY_VA,
-/// which LLD clears.
+/// LLD 23's MinGW driver appends every `--Xlink=` argument after the lld-link
+/// options it translates (including its implicit `-debug:dwarf`), so an
+/// `--Xlink` option overrides them wherever it appears on the command line.
 #[test]
 fn xlink_options_come_after_translated_mingw_options() {
     if !tools(&[]) {

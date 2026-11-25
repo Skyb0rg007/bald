@@ -1,5 +1,3 @@
-//! Windows PE/COFF symbol-resolution tests.
-
 mod map;
 
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -267,7 +265,6 @@ fn image_base_aliases_and_forced_roots_resolve_to_the_header() {
     }
 }
 
-/// Bald run as lld-link with [`lld_link`]'s console options.
 fn bald_lld_link(t: &P, entry: &str, out: &Path) -> Command {
     let mut command = bald_as_lld_link(t.dir.path());
     command

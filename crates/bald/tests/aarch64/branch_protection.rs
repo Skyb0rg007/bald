@@ -1,7 +1,3 @@
-//! AArch64 branch protection: BTI landing pads in linker-made code, `-z
-//! pac-plt`, and the options that force, clear or report the
-//! `.note.gnu.property` feature bits.
-//!
 //! A BTI image faults when an indirect branch lands anywhere but a landing
 //! pad, and the PLT is reached that way: each entry `br x17`s into PLT0 on a
 //! lazy call, and an entry is an import's canonical address in a non-PIE

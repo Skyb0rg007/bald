@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-24 Mach-O (ld64.lld) and WebAssembly (wasm-ld) regression sweep
-//! after the native re-export override, Mach-O LTO weak-loser and lazy weak
-//! Wasm data repairs, compared structurally with the pinned LLD 23.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -68,28 +64,14 @@ fn reexports(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-24 Mach-O
-/// fuzzing of `-exported_symbols_list` with `-flat_namespace`: a shim dylib
-/// whose export list names a function a linked dylib provides, the way a
-/// compatibility library forwards a dependency's symbol, built with the
-/// legacy libtool `-flat_namespace` flags).
-///
 /// A name in `-exported_symbols_list` that only a linked dylib defines is
-/// re-exported: the export trie carries a re-export entry whose payload is
-/// the providing library's ordinal (1-based index of its `LC_LOAD_DYLIB`),
-/// which dyld follows to find the definition. `-flat_namespace` changes how
-/// the image's own imports bind (ordinal -2, flat lookup) but not that
-/// ordinal. ld64.lld 23 writes `[re-export] _fwd (from libdep)` for
-/// `-dylib -flat_namespace shim.o libdep.tbd -exported_symbols_list`, on
-/// arm64 and x86_64 (and for `-bundle`). bald writes the flat-lookup
-/// ordinal (-2) into the re-export entry, which llvm-objdump shows as
-/// `(from unknown)`: the entry names no load command, so dyld cannot resolve
-/// `_fwd` through the shim (a re-export ordinal out of range), and clients
-/// linking against the shim's exports get nothing usable. Without
-/// `-flat_namespace` bald writes the right ordinal. Likely
-/// `crates/bald-macho-finish/src/lib.rs` (re-export entries take
-/// `import_ordinal`, which is the flat-lookup ordinal under
-/// `-flat_namespace`, instead of the providing dylib's load-command index).
+/// re-exported: the export trie carries a re-export entry whose payload is the
+/// providing library's ordinal (1-based index of its `LC_LOAD_DYLIB`), which
+/// dyld follows to find the definition. `-flat_namespace` changes how the
+/// image's own imports bind (ordinal -2, flat lookup) but not that ordinal.
+/// ld64.lld 23 writes `[re-export] _fwd (from libdep)` for `-dylib
+/// -flat_namespace shim.o libdep.tbd -exported_symbols_list`, on arm64 and
+/// x86_64 (and for `-bundle`).
 #[test]
 fn flat_namespace_reexport_names_its_dylib_ordinal() {
     let Some(dir) = setup(Flavor::Ld64Lld) else { return };

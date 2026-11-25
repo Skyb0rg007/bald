@@ -1,6 +1,3 @@
-//! Round-7 MinGW audit: GNU PE personality (`x86_64-/i686-w64-mingw32-ld`)
-//! against GNU ld, reduced from MinGW projects and hand-written PE linker
-//! scripts to small inputs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -25,7 +22,6 @@ fn tools(extra: &[&str]) -> bool {
     true
 }
 
-/// bald run under `name` (a symlink in the test directory).
 fn bald_as(t: &P, name: &str) -> Command {
     let link = t.path(name);
     if !link.exists() {
@@ -68,22 +64,11 @@ fn section(image: &Path, name: &str) -> Option<(u64, u64)> {
     })
 }
 
-/// Severity: rejection. Input: realistic-asm (what `i686-w64-mingw32-gcc
-/// -O1` emits for `extern int counter; int *pc = &counter; int main(void)
-/// { return counter; }` against a DLL's `--out-implib` import library, linked
-/// with `-Wl,--disable-runtime-pseudo-reloc`: one `IMAGE_REL_I386_DIR32` in
-/// `.text` (`movl _counter, %eax`) and one in `.data`).
-/// GNU ld's `pe_create_import_fixup` (pe-dll.c, shared by i386pe and
-/// i386pep) resolves an auto-imported reference whose field holds no addend
-/// without pseudo-relocations: it emits an extra import descriptor whose
-/// address table is the referencing field itself, so the loader writes the
-/// variable's address there (i686 GNU ld links it and the program exits 42
-/// under Wine). bald's GNU personality implements this for x86-64's 64-bit
-/// `.refptr` fields only (`bald-pe-image-relocations/src/pseudo_reloc.rs`
-/// accepts just `IMAGE_REL_AMD64_ADDR64` when `--disable-runtime-pseudo-reloc`
-/// is given) and refuses the i386 link: "auto-import of `_counter` requires
-/// runtime pseudo-relocations". A 32-bit import address table entry is
-/// exactly a DIR32 field, so nothing prevents the same descriptor there.
+/// GNU ld's `pe_create_import_fixup` (pe-dll.c, shared by i386pe and i386pep)
+/// resolves an auto-imported reference whose field holds no addend without
+/// pseudo-relocations: it emits an extra import descriptor whose address table
+/// is the referencing field itself, so the loader writes the variable's address
+/// there. A 32-bit import address table entry is exactly a DIR32 field.
 #[test]
 fn gnu_i386_disabled_pseudo_relocations_bind_dir32_fields_through_the_loader() {
     if !tools(&[]) {
@@ -124,22 +109,10 @@ fn gnu_i386_disabled_pseudo_relocations_bind_dir32_fields_through_the_loader() {
     }
 }
 
-/// Severity: wrong-output. Input: real-script:xen (Xen's `xen.efi` is linked
-/// by `ld -mi386pep --build-id=sha1 ... -T efi.lds`, and its `xen.lds.S`
-/// gives the build ID an output section of its own under `#ifdef EFI`:
-/// `DECL_SECTION(.buildid) { __note_gnu_build_id_start = .; *(.buildid)
-/// __note_gnu_build_id_end = .; }`; reduced to a four-section script).
-/// GNU ld creates its `.buildid` input section (debug directory plus
-/// CodeView record) and lets the script place it, so the script's
-/// `.buildid` output section holds those 0x35 bytes and the debug data
-/// directory points at a valid CodeView (RSDS) entry inside it. bald adds
-/// its debug directory to the already-laid-out `.buildid` output section
-/// (`bald-pe-write-prepare/src/synthetics.rs`, `add_debug_section` reuses
-/// the script's index), so the section keeps size 0 and starts where `.data`
-/// does, and the debug directory RVA lands on `.data`'s bytes: llvm-readobj
-/// reads an entry of type 0 with garbage fields, debuggers and symbol
-/// servers find no build ID, and with `--pdb=` instead of `--build-id` the
-/// same link fails ("PDB contribution exceeds section").
+/// GNU ld creates its `.buildid` input section (debug directory plus CodeView
+/// record) and lets the script place it, so the script's `.buildid` output
+/// section holds those 0x35 bytes and the debug data directory points at a
+/// valid CodeView (RSDS) entry inside it.
 #[test]
 fn gnu_pe_script_buildid_section_receives_the_debug_directory() {
     if !tools(&[]) {
@@ -184,23 +157,11 @@ fn gnu_pe_script_buildid_section_receives_the_debug_directory() {
     }
 }
 
-/// Severity: runtime. Input: real-script:xen (Xen's EFI script starts
-/// `. = __XEN_VIRT_START + XEN_IMG_OFFSET; _start = .;` before `.text` and
-/// marks its 2 MiB regions with `. = ALIGN(MB(2)); __2M_text_end = .;`
-/// between output sections; the same shape appears in hand-written PE
-/// scripts of firmware and boot loaders; reduced to four such symbols and
-/// one pointer to each).
-/// GNU ld keeps a symbol assigned from `.` outside an output section
-/// relative to a section (here to the section that follows: `T`/`D` in
-/// `nm`), so `.quad sym` fields get DIR64 base relocations and the symbols
-/// stay in the COFF symbol table: all four pointers below are relocated
-/// (`.reloc` has entries at 0x2000, 0x2008, 0x2010, 0x2018). bald makes
-/// `sym_before` (assigned before the first section) and `sym_between`
-/// (assigned after `. = ALIGN(0x1000)`) absolute: it warns "stripping
-/// non-representable symbol", drops them from the symbol table, and writes
-/// no base relocation for the two fields. When the loader (ASLR, an EFI
-/// loader, Xen's own `efi_arch_relocate_image`) moves the image, those
-/// pointers still hold the preferred-base addresses.
+/// GNU ld keeps a symbol assigned from `.` outside an output section relative
+/// to a section (here to the section that follows: `T`/`D` in `nm`), so `.quad
+/// sym` fields get DIR64 base relocations and the symbols stay in the COFF
+/// symbol table: all four pointers below are relocated (`.reloc` has entries at
+/// 0x2000, 0x2008, 0x2010, 0x2018).
 #[test]
 fn gnu_pe_script_dot_symbols_outside_sections_stay_relocatable() {
     if !tools(&[]) {

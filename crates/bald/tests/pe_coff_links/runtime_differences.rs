@@ -1,6 +1,3 @@
-//! Round-34 audit (round 10, strict criteria) of PE/COFF programs that run
-//! differently: MinGW and lld-link style C/C++ programs and DLLs linked by
-//! bald and by LLD 23 / GNU ld (MinGW binutils 2.41.90), run under wine.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -31,25 +28,11 @@ fn section_headers(image: &[u8]) -> Vec<(String, u32, u32, u32)> {
         .collect()
 }
 
-/// Severity: loader refuses the image (category C, Windows/wine PE loader).
-///
-/// With a section alignment below the page size, the Windows loader maps
-/// the file flat, so it requires FileAlignment == SectionAlignment and every
+/// With a section alignment below the page size, the Windows loader maps the
+/// file flat, so it requires FileAlignment == SectionAlignment and every
 /// section's PointerToRawData to equal its VirtualAddress (wine's
 /// `map_image_into_view`: "Windows refuses to load in that case too"; ReactOS
-/// `PeFmtCreateSection` has the same rule). bald's GNU personality
-/// deliberately keeps file offsets equal to RVAs in this mode
-/// (bald-pe-image-layout `layout.rs`: "Preserve direct mapping for compatible
-/// sub-page alignments"), but an uninitialized section (`.bss`, raw size 0)
-/// gets PointerToRawData 0 (layout.rs sets `file_off = 0`, and
-/// bald-pe-write-headers encodes 0 for every raw-size-0 section), so wine
-/// refuses the whole image ("Bad EXE format"). Setting the `.bss` header's
-/// PointerToRawData to its RVA in the same file makes it load and exit 42.
-/// (GNU ld 2.41.90 and LLD 23 also produce unloadable images here, because
-/// their file offsets fall behind the RVAs after `.bss`; bald's ld.lld and
-/// lld-link personalities merge `.bss` into `.data` and their images load.)
-/// Repro: `ld -m i386pep --section-alignment 0x200 --file-alignment 0x200`
-/// of a program with a `.bss` array before `.idata`.
+/// `PeFmtCreateSection` has the same rule).
 #[test]
 fn gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping() {
     if !has("x86_64-w64-mingw32-as") || !has("x86_64-w64-mingw32-dlltool") || !has("wine") {

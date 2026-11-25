@@ -1,4 +1,3 @@
-//! Universal dynamically linked process, including LLVM and linker plugins.
 #[cfg(all(target_os = "linux", target_env = "gnu", not(target_feature = "crt-static")))]
 mod allocator;
 

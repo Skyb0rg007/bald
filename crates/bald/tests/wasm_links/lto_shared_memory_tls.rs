@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 32): wasm-ld personality LTO with
-//! shared memory, threads and TLS, compared with the pinned LLD 23 wasm-ld.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -42,7 +39,6 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
     object
 }
 
-/// Links with the reference wasm-ld or bald.
 fn wasm_link(reference: Option<&Path>, args: &[&str], object: &Path, out: &Path) -> Output {
     let mut command = if let Some(reference) = reference {
         Command::new(reference)
@@ -62,24 +58,13 @@ fn clang_path(option: &str) -> PathBuf {
     path
 }
 
-/// Severity: rejection. Input: compiler-generated (round-32 probing of
-/// `clang -flto -pthread` style links: `-matomics -mbulk-memory` bitcode with
-/// `_Thread_local` data, linked with `--shared-memory` and the documented
-/// `--lto-partitions=N` LTO control).
-///
 /// With `--lto-partitions=2` the LTO module is split so that one partition
-/// defines the TLS variable and uses it, while the other partition only
-/// carries an unused external declaration of it. That partition has no
-/// function with the `atomics` feature, so the WebAssembly backend strips
-/// `thread_local` from it and the compiled object holds a plain (non-TLS)
-/// undefined data symbol that no relocation uses. wasm-ld 23 accepts the
-/// link (the unused undefined binds to the TLS definition) and the module
-/// runs. Bald's data TLS check (`check_data_tls`) only lets a non-TLS
-/// undefined bind a TLS definition when GOT relocations use it, so an
-/// unused declaration fails the link with "TLS attribute mismatch for
-/// value": partitioned LTO links of threaded programs with TLS are
-/// refused. Likely
-/// `crates/bald-wasm-resolution/src/link.rs` (`check_data_tls`/`got_only`).
+/// defines the TLS variable and uses it, while the other partition only carries
+/// an unused external declaration of it. That partition has no function with
+/// the `atomics` feature, so the WebAssembly backend strips `thread_local` from
+/// it and the compiled object holds a plain (non-TLS) undefined data symbol
+/// that no relocation uses. wasm-ld 23 accepts the link (the unused undefined
+/// binds to the TLS definition) and the module runs.
 #[test]
 fn lld_partitioned_lto_accepts_an_unused_non_tls_declaration_of_a_tls_variable() {
     let Some(dir) = wasm_setup() else { return };

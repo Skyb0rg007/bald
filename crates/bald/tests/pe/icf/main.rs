@@ -1,4 +1,3 @@
-//! ICF preserves graph semantics, physical relocation ownership, and debug aliases.
 use bald_test_support_pe::pe::{
     P, assert_ok, assert_runs_42, assert_windows_exit, bald, has, header_field, hex, lld_link, pe_section,
     pe_section_bytes, read_at_rva, read_u32, readobj, run, run_err, stderr, tools,

@@ -1,5 +1,3 @@
-//! Round-4 PE/COFF parity audit: divergences from GNU ld and LLD 23 found by
-//! building and running MinGW and clang-cl programs, reduced to small inputs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -49,7 +47,6 @@ fn section_rva(image: &Path, name: &str) -> String {
     panic!("{} has no {name} section", image.display());
 }
 
-/// bald run under `name` (a symlink in the test directory).
 fn bald_as(t: &P, name: &str) -> Command {
     let link = t.path(name);
     if !link.exists() {
@@ -60,18 +57,11 @@ fn bald_as(t: &P, name: &str) -> Command {
     command
 }
 
-/// Severity: wrong-output. Input: compiler-generated (i686 MinGW and
-/// clang-cl programs; reduced to their three section kinds).
 /// A PE32 optional header has a BaseOfData field. GNU ld (bfd's coffcode.h
-/// takes `data_start` from the output section named `.data`) writes the RVA
-/// of `.data`, and LLD 23 (lld-link and ld.lld's MinGW mode) never sets it,
-/// leaving 0. bald's header writer (`bald-pe-write-headers`) writes the RVA
-/// of the first non-code section in every personality: in an i686 MinGW
-/// program linked as `i686-w64-mingw32-ld`, where bald puts `.rdata` before
-/// `.data` (GNU puts `.data` first), BaseOfData names `.rdata` (0x2000)
-/// instead of `.data` (0x3000), and with lld-link or ld.lld it is non-zero
-/// where LLD writes 0. PE dumpers and tools that locate the data area from
-/// the header see a different value than either reference writes.
+/// takes `data_start` from the output section named `.data`) writes the RVA of
+/// `.data`, and LLD 23 (lld-link and ld.lld's MinGW mode) never sets it,
+/// leaving 0. PE dumpers and tools that locate the data area from the header
+/// see a different value than either reference writes.
 #[test]
 fn pe32_base_of_data_follows_the_personality() {
     if !tools() {
@@ -100,18 +90,13 @@ fn pe32_base_of_data_follows_the_personality() {
     assert_eq!(header_field(&bald_msvc, "BaseOfData"), header_field(&msvc, "BaseOfData"), "lld-link (LLD 23 writes 0)");
 }
 
-/// Severity: wrong-output. Input: real-script:libtool.m4 (libtool 2.4.7's
-/// `_LT_LINKER_SHLIBS`, run by every autotools MinGW build).
 /// For `mingw*` hosts libtool decides whether the linker can build DLLs with
 /// `$LD --help 2>&1 | $GREP 'auto-import'`, and sets `ld_shlibs=no` (static
-/// libraries only, no DLL and no import library) when the text is missing.
-/// GNU ld's help for its `i386pep`/`i386pe` emulations lists
-/// `--enable-auto-import`/`--disable-auto-import`, and so does LLD 23's
-/// MinGW driver (`ld.lld -m i386pep --help`, what llvm-mingw's
-/// `x86_64-w64-mingw32-ld` runs). bald's help, run as
-/// `x86_64-w64-mingw32-ld` or as `ld.lld -m i386pep`, is its generic text
-/// and never mentions auto-import, so `./configure --enable-shared` for a
-/// MinGW host with bald as the linker silently builds no DLLs.
+/// libraries only, no DLL and no import library) when the text is missing. GNU
+/// ld's help for its `i386pep`/`i386pe` emulations lists
+/// `--enable-auto-import`/`--disable-auto-import`, and so does LLD 23's MinGW
+/// driver (`ld.lld -m i386pep --help`, what llvm-mingw's
+/// `x86_64-w64-mingw32-ld` runs).
 #[test]
 fn mingw_help_lists_auto_import_for_libtool() {
     let t = P::new();
@@ -127,18 +112,9 @@ fn mingw_help_lists_auto_import_for_libtool() {
     assert!(lld.contains("auto-import"), "ld.lld -m i386pep --help lacks auto-import");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (every MinGW DLL built
-/// with `-Wl,--out-implib`, e.g. a libtool `-shared` link).
-/// binutils' `dlltool --identify libfoo.dll.a` names the DLL an import
-/// library belongs to (libtool's `func_cygming_dll_for_implib` runs it as
-/// `$DLLTOOL --identify-strict --identify`). It reads GNU ld's dlltool-style
-/// members (the DLL name in the trailing member's `.idata$7`) and LLVM's
-/// short-import members alike, so it identifies GNU ld 2.44's import library
-/// and the one bald writes as ld.lld. The import library bald's GNU
-/// personality writes mixes the two layouts (dlltool-style `_head_*`/
-/// `*_iname` names with the DLL name in the head member's `.idata$6`), and
-/// dlltool fails: "Unable to determine dll name ... (not an import
-/// library?)".
+/// binutils' `dlltool --identify libfoo.dll.a` names the DLL an import library
+/// belongs to (libtool's `func_cygming_dll_for_implib` runs it as `$DLLTOOL
+/// --identify-strict --identify`). (not an import library?)".
 #[test]
 fn gnu_import_library_is_identified_by_dlltool() {
     if !tools() || !has("x86_64-w64-mingw32-dlltool") {
@@ -197,22 +173,12 @@ fn imported_dlls(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc/g++ MinGW programs:
-/// a default `x86_64-w64-mingw32-g++` C++ program imports
-/// libgcc_s_seh-1.dll, libstdc++-6.dll, KERNEL32.dll and msvcrt.dll in that
-/// order with GNU ld 2.44 and LLD 23, but KERNEL32, msvcrt, libgcc_s,
-/// libstdc++ with bald; reduced to two dlltool import libraries).
-/// dlltool-style import members are grouped `.idata$2`..`$7` sections. GNU
-/// ld's script collects them with `SORT(*)(.idata$N)`, which orders inputs
-/// by archive name and then by member name, and LLD 23's MinGW mode sorts
-/// them the same way, so the import descriptors (and with them the
-/// loader's load and DllMain order for independent DLLs, and what
-/// `objdump -p` lists) follow the import libraries' file names. bald, as
-/// `x86_64-w64-mingw32-ld` and as `ld.lld`, orders them by member name
-/// alone: with `libzz.dll.a` (members `libaaa_dll_a_*.o`, for zeta.dll, as
-/// when an import library is installed under another name) and
-/// `libalpha.dll.a`, both references import alpha.dll first, bald zeta.dll,
-/// and under Wine zeta's DllMain runs before alpha's.
+/// dlltool-style import members are grouped `.idata$2`..`$7` sections. GNU ld's
+/// script collects them with `SORT(*)(.idata$N)`, which orders inputs by
+/// archive name and then by member name, and LLD 23's MinGW mode sorts them the
+/// same way, so the import descriptors (and with them the loader's load and
+/// DllMain order for independent DLLs, and what `objdump -p` lists) follow the
+/// import libraries' file names.
 #[test]
 fn mingw_import_descriptors_follow_archive_name_order() {
     if !tools() || !has("x86_64-w64-mingw32-dlltool") {

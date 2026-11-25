@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-9 audit of `--wrap` in the ld.lld personality after the parallel
-//! wrap-fact rewrites, compared with the pinned LLD 23 (clang drives both).
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -61,7 +58,6 @@ impl Work {
         self.ok(Path::new("ar"), &args);
     }
 
-    /// Link with clang, the reference ld.lld or bald under the name ld.lld.
     fn link(&self, bald: bool, output: &str, args: &[&str]) {
         let linker = if bald {
             let dir = self.path("bald-bin");
@@ -92,23 +88,15 @@ fn tool_stdout(tool: &str, args: &[&str], file: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// The well-known "pin an old glibc symbol version" trick (used by portable
 /// binaries and Python wheels to stay below a glibc baseline): the program
 /// calls `memcpy`, is linked with `--wrap=memcpy`, and `__wrap_memcpy` calls
-/// `memcpy@GLIBC_2.2.5` through `.symver`. No input references
-/// `__real_memcpy`, so LLD 23 leaves the original `memcpy` out of the output
-/// entirely: `.dynsym` imports only `memcpy@GLIBC_2.2.5` and `.gnu.version_r`
-/// lists no GLIBC_2.14. bald's ld.lld mode keeps the unreferenced original as
-/// a weak undefined (`bald-resolve-wrap-metadata::transfer` clears its strong
-/// reference instead of dropping it) and exports it, so the program imports
-/// `memcpy@GLIBC_2.14` (weak) and gains a GLIBC_2.14 version need, which is
-/// exactly what the trick exists to avoid (glibc-baseline checkers such as
-/// auditwheel or Firefox's check_binary reject it). The same happens for any
-/// mock that does not call `__real_X` (cmocka-style `__wrap_open` returning a
-/// canned value gives a weak `open@GLIBC_2.2.5` import), in `-shared` outputs
-/// too, and in `.symtab`.
+/// `memcpy@GLIBC_2.2.5` through `.symver`. No input references `__real_memcpy`,
+/// so LLD 23 leaves the original `memcpy` out of the output entirely: `.dynsym`
+/// imports only `memcpy@GLIBC_2.2.5` and `.gnu.version_r` lists no GLIBC_2.14.
+/// The same happens for any mock that does not call `__real_X` (cmocka-style
+/// `__wrap_open` returning a canned value gives a weak `open@GLIBC_2.2.5`
+/// import), in `-shared` outputs too, and in `.symtab`.
 #[test]
 fn lld_unreferenced_wrapped_original_adds_no_import() {
     let Some(work) = Work::new() else { return };
@@ -148,21 +136,13 @@ fn lld_unreferenced_wrapped_original_adds_no_import() {
     assert_eq!(imports[1], imports[0], "bald imports the unreferenced wrapped original (bald, reference)");
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A test executable that exercises the real implementation directly calls
-/// only `__real_foo`, while the build applies the project-wide `--wrap=foo`;
-/// the mock (`__wrap_foo`) lives in `libmock.a` and the real `foo` in
-/// `libreal.a`, each with a static constructor. LLD's `addWrappedSymbols`
-/// first adds the `__wrap_foo` demand (extracting the mock member) and only
-/// then pulls in the lazy original for the `__real_` reference, so the mock
-/// member precedes the real one and its constructor runs first. bald seeds
-/// the real-name demands before the wrapper demands
-/// (`bald-resolve-extract/src/engine.rs`: `real_roots.demand(..)` then
-/// `.wrappers(..)`; script/`--defsym` reads of the original are also ordered
-/// after the wrapper there, while LLD extracts them before wrapping), so the
-/// members, their sections and their `.init_array` entries come out in the
-/// opposite order and the constructors run in the other order.
+/// A test executable that exercises the real implementation directly calls only
+/// `__real_foo`, while the build applies the project-wide `--wrap=foo`; the
+/// mock (`__wrap_foo`) lives in `libmock.a` and the real `foo` in `libreal.a`,
+/// each with a static constructor. LLD's `addWrappedSymbols` first adds the
+/// `__wrap_foo` demand (extracting the mock member) and only then pulls in the
+/// lazy original for the `__real_` reference, so the mock member precedes the
+/// real one and its constructor runs first.
 #[test]
 fn lld_wrap_extracts_wrapper_member_before_real_member() {
     let Some(work) = Work::new() else { return };

@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-27 audit: incremental relinks (in-place and re-placing patches)
-//! compared with fresh links of the same inputs.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -21,25 +19,10 @@ fn wine_exit(dir: &Path, exe: &str) -> Option<i32> {
     Command::new("wine").current_dir(dir).arg(exe).env("WINEDEBUG", "-all").output().unwrap().status.code()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// The re-placing patch's output must match a full link in behaviour.
-/// lld-link (and a fresh bald link)
-/// lays `.CRT$XCU` initializer entries out in input order, so the CRT's
-/// `_initterm` walk over `__xc_a..__xc_z` runs `u1.o`'s dynamic initializer
-/// before `main.o`'s. Here an edit turns `u1_base = 5` into
-/// `u1_base = compute(5)`: `u1.o` gains its first dynamic initializer
-/// (`.CRT$XCU`), and `main.o`'s existing initializer reads `u1_base`. Under
-/// `/incremental` bald re-places `u1.o` and puts the new initializer into
-/// one of the spare null entries it left in `.CRT$XCV`
-/// (`bald-pe-incr-state` `spare_initializers`), which sorts after every
-/// `.CRT$XCU` entry: the patched program runs `main.o`'s initializer first,
-/// sees the zero-initialized `u1_base` and exits 0, while the fresh link and
-/// the reference lld-link run them in input order and exit 15. Any
-/// link-order-dependent initialization (registries, globals built from
-/// another TU's globals) silently changes after a one-line edit, and back
-/// again at the next full link. Found by editing a global's initializer in a
-/// two-TU clang-cl-style program with an `_initterm`-style CRT.
+/// The re-placing patch's output must match a full link in behaviour. Here an
+/// edit turns `u1_base = 5` into `u1_base = compute(5)`: `u1.o` gains its first
+/// dynamic initializer (`.CRT$XCU`), and `main.o`'s existing initializer reads
+/// `u1_base`.
 #[test]
 fn pe_new_initializer_runs_in_its_objects_place_after_a_patch() {
     if !tool_available("clang") || !tool_available("wine") {

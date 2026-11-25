@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 34): inputs built with clang/llvm-mc,
-//! linked by bald as ld64.lld and compared with the pinned ld64.lld 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -59,24 +56,10 @@ fn chained_binds(image: &Path, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output (runtime symbol resolution). Input:
-/// compiler-generated.
-///
-/// ld64.lld 23 gives every chained-fixups import that needs weak
-/// coalescing the weak-lookup ordinal (`BIND_SPECIAL_DYLIB_WEAK_LOOKUP`,
-/// -3), whatever the namespace: `ordinalForSymbol` checks `needsWeakBind`
-/// before `ordinalForDylibSymbol` picks the flat ordinal. That import is
-/// the chained analogue of the classic format's weak-bind opcode, and
-/// bald's own classic output of the same link carries both the flat bind
-/// and a weak bind for it. With `-flat_namespace -fixup_chains`, a call to
-/// and a pointer to `_wdef`, a weak definition exported by `libw.dylib`,
-/// get the flat-lookup ordinal (-2, `flat-namespace` in
-/// `llvm-objdump --dyld-info`) from bald, so dyld binds them to the first
-/// image exporting the name instead of coalescing them with the other
-/// images' weak definitions (a later strong definition no longer wins).
-/// `crates/bald-macho-finish-dyld/src/lib.rs`, `finish` (the chained
-/// branch that switches imported weak definitions to weak lookup skips
-/// binds whose ordinal is already `BIND_SPECIAL_DYLIB_FLAT_LOOKUP`).
+/// ld64.lld 23 gives every chained-fixups import that needs weak coalescing the
+/// weak-lookup ordinal (`BIND_SPECIAL_DYLIB_WEAK_LOOKUP`, -3), whatever the
+/// namespace: `ordinalForSymbol` checks `needsWeakBind` before
+/// `ordinalForDylibSymbol` picks the flat ordinal.
 #[test]
 fn flat_namespace_chained_weak_definition_import_uses_weak_lookup() {
     if !have_tools() {
@@ -117,20 +100,13 @@ fn flat_namespace_chained_weak_definition_import_uses_weak_lookup() {
     );
 }
 
-/// Severity: wrong-output (exported symbol). Input: assembler-generated.
-///
 /// ld64.lld 23 treats an absolute symbol like any other definition under
-/// `-dead_strip`: in an executable (no `-export_dynamic`) only the entry
-/// point, `-u` names and no-dead-strip symbols are roots, and an absolute
-/// `Defined` without a section is live only once something refers to it
+/// `-dead_strip`: in an executable (no `-export_dynamic`) only the entry point,
+/// `-u` names and no-dead-strip symbols are roots, and an absolute `Defined`
+/// without a section is live only once something refers to it
 /// (`Defined::isLive` reads `used`, set by `markLive`). So an unreferenced
-/// global `_abs_sym = 0x1234` is neither in the symbol table nor in the
-/// export trie of `-dead_strip` output. bald keeps it in both, on arm64 and
-/// x86_64, while dead-stripping an unreferenced function beside it: the
-/// export collector (`collect_exports` in
-/// `crates/bald-macho-exports/src/lib.rs`) emits every external absolute
-/// symbol of a loaded object before any liveness check, and the symbol
-/// table keeps it the same way.
+/// global `_abs_sym = 0x1234` is neither in the symbol table nor in the export
+/// trie of `-dead_strip` output.
 #[test]
 fn dead_strip_removes_unreferenced_absolute_symbol() {
     if !have_tools() {
@@ -180,21 +156,6 @@ fn dead_strip_removes_unreferenced_absolute_symbol() {
     assert!(failures.is_empty(), "ld64.lld 23 dead-strips an unreferenced absolute symbol; bald kept it: {failures:?}");
 }
 
-/// Severity: internal error on malformed input (robustness). Input:
-/// compiler-generated, one relocation byte patched.
-///
-/// A `__thread_vars` relocation whose 8-byte field lies inside the section
-/// but straddles two 24-byte TLV descriptors (here the second descriptor's
-/// `__tlv_bootstrap` UNSIGNED moved from offset 0x18 to 0x15) is accepted
-/// by ld64.lld 23 and, without `-dead_strip`, by bald. With `-dead_strip`
-/// (or `--icf=all`), which split `__thread_vars` into one atom per
-/// descriptor, bald fails with `error[internal-invariant]: Mach-O
-/// relocation field escaped its validated section bounds`, an
-/// internal-consistency failure rather than a diagnostic about the input:
-/// the relocation was validated against its section, then written through
-/// the 24-byte atom that holds its start (`relocation_field` in
-/// `crates/bald-macho-link-util/src/lib.rs`). Found by mutation fuzzing of
-/// clang-generated objects.
 #[test]
 fn straddling_thread_vars_relocation_is_not_an_internal_error() {
     if !have_tools() {
@@ -279,24 +240,11 @@ fn classic_rebases(image: &Path) -> Vec<u64> {
         .collect()
 }
 
-/// Severity: wrong-output (runtime data corruption) and a spurious link
-/// failure with chained fixups. Input: assembler-generated.
-///
 /// When two objects define the same weak data symbol, ld64.lld 23 keeps the
-/// first definition and drops the other copy with all of its relocations.
-/// If the dropped copy also carries a local label at its start (`_d1:`
-/// followed by `_w:`), bald keeps that copy placed as an alias of the
-/// winner and still turns the copy's UNSIGNED relocations into fixups at
-/// the winner's address plus each relocation's offset. Here the kept `_d1`
-/// is 8 bytes (`.quad _main`) and the dropped one 16 (`.quad _d5+8`,
-/// `.quad _d5`): bald emits a second rebase for `_d1` and a rebase of the
-/// next symbol, `_d5`, whose stored value is 0, so at load time dyld adds
-/// the slide to `_d5`. With `-fixup_chains` the duplicated `_d1` fixup
-/// makes the link fail ("chained fixups at 0x4000 and 0x4000 are not
-/// separated by a nonzero 4-byte stride"). arm64 and x86_64 alike.
-/// `collect_rebases` in `crates/bald-macho-link-util/src/lib.rs` walks
-/// every placed section, and only `__cfstring` is filtered through
-/// `owns_fixups`.
+/// first definition and drops the other copy with all of its relocations. With
+/// `-fixup_chains` the duplicated `_d1` fixup makes the link fail ("chained
+/// fixups at 0x4000 and 0x4000 are not separated by a nonzero 4-byte stride").
+/// arm64 and x86_64 alike.
 #[test]
 fn dropped_weak_copy_contributes_no_fixups() {
     if !have_tools() {

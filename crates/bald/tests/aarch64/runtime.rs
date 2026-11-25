@@ -1,11 +1,7 @@
-//! AArch64 ELF glibc and QEMU runtime tests.
-
 use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc};
 use bald_test_support_elf::aarch64::A;
 use bald_test_support_lld::{Flavor, reference_lld};
 
-/// Link real programs against the aarch64 glibc and run them.
-///
 /// Decoding a relocation back out of the image proves the field was written
 /// the way the test expected; running the program proves the whole image
 /// agrees — PLT and GOT shapes, TLS block placement and the TP offsets into
@@ -119,9 +115,7 @@ fn load_flags(t: &Cross, name: &str) -> Vec<String> {
 
 /// binutils turns `-z separate-code` on by default only for x86 Linux
 /// (ld/configure.tgt), so GNU ld for AArch64 maps the headers, code and
-/// read-only data with one R+X LOAD and the data with an RW one. bald's GNU
-/// personality follows that per-target default, and `-z separate-code`
-/// still separates them as GNU ld does; every image runs.
+/// read-only data with one R+X LOAD and the data with an RW one.
 #[test]
 fn default_separate_code_follows_gnu_ld_per_target() {
     let Some(t) = Cross::glibc(

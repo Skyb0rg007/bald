@@ -1,6 +1,3 @@
-//! Round-23 audit of the COFF/PE repairs (export timing, DEF positions,
-//! NOREF bitcode imports): clang MSVC-target objects and LTO bitcode linked
-//! by LLD 23 and by bald's lld-link personality.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -50,23 +47,12 @@ fn constructor_member(t: &P, letter: &str, flags: &[&str]) -> PathBuf {
     msvc_cc(t, &format!("{letter}.c"), &source, flags)
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `x86_64-pc-windows-msvc`: a static library built with `llvm-lib` whose
-/// member `d.obj` is native and `e.obj` is `-flto` bitcode, both with
-/// `.CRT$XCU` constructors, as a C++ library partly built with LTO has for
-/// its static initializers; found by differential fuzzing of lld-link
-/// member load order with exports, `/DEF` and `/INCLUDE`).
 /// lld-link compiles all bitcode after symbol resolution and appends the LTO
 /// output object after every native input, archive members included, so the
-/// native `d.obj` constructor runs first: `ctor d`, `ctor e`. bald places
-/// the LTO output ahead of every native archive member (after the loose
-/// objects), so the constructors run `ctor e`, `ctor d` (with members
-/// `a`, `e` (bitcode), `d` loaded in that order: LLD a, d, e; bald e, a, d).
-/// Loose objects (`main.obj e.obj d.obj`) match; the same happens with
-/// `e.obj` in a separate library before or after `d.obj`'s, with a bitcode
-/// `main.obj`, on i386, and through the MinGW `ld.lld -m i386pep` driver.
-/// Likely the PE LTO object placement in `crates/bald-pe-driver-load`
-/// (`crates/bald-pe-driver-lto`), which puts it before the archive members.
+/// native `d.obj` constructor runs first: `ctor d`, `ctor e`. Loose objects
+/// (`main.obj e.obj d.obj`) match; the same happens with `e.obj` in a separate
+/// library before or after `d.obj`'s, with a bitcode `main.obj`, on i386, and
+/// through the MinGW `ld.lld -m i386pep` driver.
 #[test]
 fn lto_output_follows_native_archive_members() {
     if !tools() || !has("llvm-lib") || !has("llvm-dlltool") {
@@ -134,30 +120,11 @@ fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Severity: rejection. Input: compiler-generated (`x86_64-w64-mingw32-gcc
-/// -O1` objects, one `ar` archive). The command-line shape is what build
-/// systems produce when a library is both an ordinary dependency and part
-/// of a later `--start-group` (CMake's `$<LINK_GROUP:RESCAN,...>`, or a
-/// hand-written group appended to a dependency list that already named the
-/// library); found by probing the round-22 whole-archive group repair.
-/// `s.o -lp y.o --start-group -lp --end-group`: `libp.a(bp.o)` defines
-/// `f_b`, which only `y.o` references.
-/// GNU ld scans each command-line occurrence of an archive on its own: the
-/// first `-lp` comes before any reference and loads nothing, the second one
-/// (in the group, after `y.o`) loads `bp.o`, and the link succeeds. Without
-/// the group (`-lp y.o -lp`) bald agrees. With the group bald refuses the
-/// link: "undefined symbol `f_b`". Every archive of the group is affected:
-/// `s.o -lp yq.o --start-group -lq -lp --end-group` with `yq.o` needing
-/// `libq.a` fails too (a MinGW `g++ -shared x.def -lu lib.o
-/// -Wl,--start-group -lm -lu -Wl,--end-group` C++ DLL build failed this
-/// way, on a `libm.a` symbol). The same happens with `--shared`, on
-/// i686, and when the reference is a `.def` export (`-lp x.def
-/// --start-group -lp --end-group`: "exported symbol `f_b` is undefined").
-/// Likely the GNU PE scan-group map (`scan_groups` in
-/// `crates/bald-pe-driver-load/src/lib.rs`, consumed by
-/// `bald_pe_extract_scan::providers::Providers::new`), which is keyed by the
-/// archive path, so the earlier, ungrouped occurrence takes the group's
-/// number and the group's scan rank becomes that earlier position.
+/// `s.o -lp y.o --start-group -lp --end-group`: `libp.a(bp.o)` defines `f_b`,
+/// which only `y.o` references. GNU ld scans each command-line occurrence of an
+/// archive on its own: the first `-lp` comes before any reference and loads
+/// nothing, the second one (in the group, after `y.o`) loads `bp.o`, and the
+/// link succeeds.
 #[test]
 fn gnu_archive_repeated_in_a_later_group_is_scanned_there() {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar"] {
@@ -193,25 +160,13 @@ fn gnu_archive_repeated_in_a_later_group_is_scanned_there() {
     assert!(actual.status.success(), "bald rejects what GNU ld links: {}", String::from_utf8_lossy(&actual.stderr));
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `x86_64-pc-windows-msvc`: a native static library of four members with
-/// `.CRT$XCU` constructors, and an `-flto` (or `-flto=thin`) object after
-/// it that calls `impl_g`, `impl_c`, `impl_b`, `impl_a` in that order;
-/// found by differential fuzzing of lld-link member load order).
-/// lld-link loads a lazy archive member as soon as an undefined symbol
-/// meets it, in the order a file's symbol table lists the undefined
-/// symbols; for bitcode that is the IR symbol table order (`llvm-nm -p`:
-/// `impl_g impl_c impl_b impl_a`), so the constructors run g, c, b, a. bald
-/// loads the members in an order unrelated to the bitcode's symbol order:
-/// `ctor b`, `ctor g`, `ctor c`, `ctor a` for this and for every other call
-/// order (it looks like hash-map iteration order). The same happens when the
-/// bitcode is itself an archive member loaded after the library was read
+/// lld-link loads a lazy archive member as soon as an undefined symbol meets
+/// it, in the order a file's symbol table lists the undefined symbols; for
+/// bitcode that is the IR symbol table order (`llvm-nm -p`: `impl_g impl_c
+/// impl_b impl_a`), so the constructors run g, c, b, a. The same happens when
+/// the bitcode is itself an archive member loaded after the library was read
 /// (`rt.obj abc.lib q.lib` and `q.lib abc.lib` with bitcode `q.lib(q.obj)`),
-/// with ThinLTO, on i386 and through `ld.lld -m i386pep`; a native object in
-/// the same place, or the bitcode object before the library, matches.
-/// Likely the bitcode symbol summaries' undefined list in
-/// `crates/bald-pe-driver-lto` or its consumer in
-/// `crates/bald-pe-extract-traverse`.
+/// with ThinLTO, on i386 and through `ld.lld -m i386pep`.
 #[test]
 fn bitcode_references_load_lazy_members_in_symbol_table_order() {
     if !tools() || !has("llvm-lib") || !has("llvm-dlltool") {

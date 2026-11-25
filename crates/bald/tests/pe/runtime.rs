@@ -1,5 +1,3 @@
-//! Windows PE/COFF relocation and Rust runtime tests.
-
 use bald_test_support_pe::pe::{P, first_pointer_in, header_field, hex, tools};
 use std::path::Path;
 #[cfg(windows)]

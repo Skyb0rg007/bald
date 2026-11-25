@@ -1,5 +1,3 @@
-//! Round-40 sweep of the non-ELF repairs (COFF/MinGW LTO, Mach-O incremental,
-//! Wasm exports) against LLD 23: regressions and incomplete repairs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -8,7 +6,6 @@ use bald_test_support_pe::pe::{P, has, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -43,30 +40,10 @@ fn guard_function_count(image: &Path) -> String {
         .to_owned()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang++ `-O1 -flto`
-/// with `-Xclang -cfguard` (what `clang-cl /guard:cf` passes) for
-/// `x86_64-pc-windows-msvc`: two translation units that include the same
-/// header declaring `struct Base { virtual int area(); }` and
-/// `struct Square : virtual Base { int area() override; }` and each use a
-/// function-local `static Square`, linked by lld-link with `/debug
-/// /guard:cf` (a debug build, so `/opt:noref`), a native `main` object and
-/// a load-configuration object standing in for the CRT's; found by the
-/// round-40 replay of the round-38 COFF mixing fuzzer, MSVC and ARM64 seed
-/// 60193, which matched LLD in round 38 and now diverges, reduced by hand).
-/// LLD 23 (and LLD 18) internalize the vftables, RTTI and virtual functions
-/// the two bitcode modules share once LTO has merged them, so codegen drops
-/// the unused `Base::area` and `Base`'s vftable: the image lists 4 CFG
-/// valid call targets and the PDB publics hold only the program's own
-/// functions. bald keeps every shared vftable/RTTI COMDAT symbol and both
-/// virtual functions global through LTO: the image keeps the dead
-/// `Base::area`, lists it as a fifth valid indirect-call target in
-/// `__guard_fids_table` (so the loader's CFG bitmap admits it), and the PDB
-/// publics name `??_7Base@@6B@`, `?area@Base@@UEAAHXZ` and the RTTI
-/// descriptors. With one bitcode module, with `-flto=thin`, or for
-/// `x86_64-w64-mingw32` (ld.lld), bald matches LLD; `aarch64-pc-windows-msvc`
-/// diverges the same way. Likely the lld-link LTO visibility of IR COMDAT
-/// symbols two modules define (`crates/bald-pe-driver-lto/src/lto.rs`,
-/// `crates/bald-pe-lto-selection`).
+/// LLD 23 (and LLD 18) internalize the vftables, RTTI and virtual functions the
+/// two bitcode modules share once LTO has merged them, so codegen drops the
+/// unused `Base::area` and `Base`'s vftable: the image lists 4 CFG valid call
+/// targets and the PDB publics hold only the program's own functions.
 #[test]
 fn lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share() {
     if !has("clang") || !has("clang++") || !has("llvm-dlltool") || !has("llvm-readobj") {

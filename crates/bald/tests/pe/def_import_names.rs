@@ -1,7 +1,3 @@
-//! Module-definition `name == other` and `EXPORTS name EXPORTAS other`:
-//! what DLL export tables list and what import libraries import, against
-//! lld-link 23 and GNU ld, and which DLL export a consumer then binds.
-
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assembler, assert_ok, bald_as_lld_link, has, read_at_rva, readobj, run, stderr, tools,
@@ -378,22 +374,16 @@ fn slot_consumer(t: &P, arch: Arch, name: &str, library: &Path) -> PathBuf {
 }
 
 /// lld-link 23 names an import member for the export's name as a symbol
-/// (`ExtName`): a `.def` or `/EXPORT` rename gets the i386 `_`, a
-/// `.drectve` one keeps the name as written. Only a symbol findMangle()
-/// found from an undecorated target (`b2=std` of `_std@4`) has the name
-/// put in its place instead (`_b2@4`, UNDECORATE). The name type follows
-/// the target symbol: a `_x@N` imports the member's symbol as it is, any
-/// other `_x` (on i386) without its `_`. Bald's import library matches
-/// lld-link's wherever that imports the name the export table lists. Where
-/// it does not, lld-link's binds no export and a program linked against it
-/// fails to load: an i386 rename of a decorated symbol, `baz=_std@4`,
-/// imports `_baz` where the table lists `baz`; a decorated name for a
-/// symbol findMangle() found, `@b21@8=std`, imports `b21`; a decorated
-/// name for a C symbol, `_b20@4=foo`, imports `b20@4`. Bald's members
-/// import the listed name, by the symbol callers use: the target's
-/// decoration around the name (`_baz@4`, `@b3@8`, `b5@@8`, `?b8@@YAXXZ`,
-/// UNDECORATE), else a decorated name as it is (`_b20@4`), else `_` and
-/// NOPREFIX (`__b22` for `_b22=vec@@8`).
+/// (`ExtName`): a `.def` or `/EXPORT` rename gets the i386 `_`, a `.drectve`
+/// one keeps the name as written. Only a symbol findMangle() found from an
+/// undecorated target (`b2=std` of `_std@4`) has the name put in its place
+/// instead (`_b2@4`, UNDECORATE). The name type follows the target symbol: a
+/// `_x@N` imports the member's symbol as it is, any other `_x` (on i386)
+/// without its `_`. Where it does not, lld-link's binds no export and a program
+/// linked against it fails to load: an i386 rename of a decorated symbol,
+/// `baz=_std@4`, imports `_baz` where the table lists `baz`; a decorated name
+/// for a symbol findMangle() found, `@b21@8=std`, imports `b21`; a decorated
+/// name for a C symbol, `_b20@4=foo`, imports `b20@4`.
 #[test]
 fn lld_link_renames_of_decorated_symbols_bind_their_exports() {
     if !lld_tools() {
@@ -592,10 +582,8 @@ fn gnu_ld(arch: Arch) -> Option<Command> {
     })
 }
 
-/// Whether this GNU ld numbers implicit ordinals by the listed name of a
-/// `name == other` export. binutils 2.43 started to (d544a1dc, 2024-01-19,
-/// "fix 32-bit mingw DLL symbol export bug"); 2.42 and older number by the
-/// source name. Bald follows current binutils.
+/// Whether this GNU ld numbers implicit ordinals by the listed name of a `name
+/// == other` export.
 fn gnu_ld_orders_by_listed_name(arch: Arch) -> bool {
     let Some(output) = gnu_ld(arch).and_then(|mut ld| ld.arg("--version").output().ok()) else {
         return false;
@@ -636,13 +624,10 @@ fn tied(table: &[String]) -> Vec<String> {
     rows
 }
 
-/// GNU ld's `name == other` names the export `other` in the table, beside
-/// any export of `other` itself, and imports `other` under `name`'s
-/// symbols. It numbers the exports in table-name order, using the source
-/// name to order repeated table names, and kills the `@` of the
-/// export's name only. Bald's GNU-style links do the same; its import
-/// members say `other` by a name type where one gives it, else by
-/// IMPORT_NAME_EXPORTAS.
+/// GNU ld's `name == other` names the export `other` in the table, beside any
+/// export of `other` itself, and imports `other` under `name`'s symbols. It
+/// numbers the exports in table-name order, using the source name to order
+/// repeated table names, and kills the `@` of the export's name only.
 #[test]
 fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
     if !lld_tools() {

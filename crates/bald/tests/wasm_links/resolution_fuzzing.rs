@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 14): differential fuzzing of symbol
-//! resolution and archive extraction in the wasm-ld personality against the
-//! pinned wasm-ld 23 (random objects, archives, `--start-lib`, full/ThinLTO
-//! members mixed with native code, weak/hidden definitions, `export_name`,
-//! the undefined-symbol policies), run in node.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -74,8 +69,6 @@ fn archive(dir: &Path, name: &str, members: &[PathBuf]) -> PathBuf {
     path
 }
 
-/// Runs the reference wasm-ld (`reference`) or bald's wasm-ld personality
-/// on `inputs` (paths and options, in order), writing `out`.
 fn link(reference: bool, inputs: &[&std::ffi::OsStr], out: &Path) -> Output {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -87,7 +80,6 @@ fn link(reference: bool, inputs: &[&std::ffi::OsStr], out: &Path) -> Output {
     command.args(inputs).arg("-o").arg(out).output().unwrap()
 }
 
-/// Links `inputs` with both linkers; returns (reference, bald) modules.
 fn link_both(dir: &Path, inputs: &[&std::ffi::OsStr]) -> (PathBuf, PathBuf) {
     let mut modules = Vec::new();
     for (reference, name) in [(true, "ref.wasm"), (false, "bald.wasm")] {
@@ -158,20 +150,12 @@ fn exports(module: &Path) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-14 fuzzer seeds
-/// 2, 39, 5009, 5028: a library's weak default with `export_name`,
-/// overridden by the program).
-///
 /// wasm-ld 23 takes a function's `export_name` (the object's
-/// `WASM_SYMBOL_EXPORTED` flag and export name) from the definition that
-/// wins resolution; a weak definition that loses to another one contributes
-/// nothing, so its export name is not exported. With `main.o` defining
-/// `int hook(int)` and `lib.o` defining `__attribute__((weak,
-/// export_name("lib_hook"))) int hook(int)`, wasm-ld's exports are
-/// `memory, _start`. bald also exports `lib_hook`, bound to `main.o`'s
-/// `hook`, so the module's export section has an entry the reference does
-/// not (a host that probes for `lib_hook` to detect the library's default
-/// sees an export that should not exist).
+/// `WASM_SYMBOL_EXPORTED` flag and export name) from the definition that wins
+/// resolution; a weak definition that loses to another one contributes nothing,
+/// so its export name is not exported. With `main.o` defining `int hook(int)`
+/// and `lib.o` defining `__attribute__((weak, export_name("lib_hook"))) int
+/// hook(int)`, wasm-ld's exports are `memory, _start`.
 #[test]
 fn losing_weak_definition_does_not_export_its_export_name() {
     let Some(dir) = setup() else { return };
@@ -199,23 +183,16 @@ fn losing_weak_definition_does_not_export_its_export_name() {
     assert_eq!(exports(&bald), exports(&reference));
 }
 
-/// Severity: runtime. Input: compiler-generated (round-14 fuzzer seeds 12,
-/// 237, 5023, 5050: a full-LTO program where one file tests an optional host
-/// function weakly and another calls it unconditionally).
-///
 /// wasm-ld 23 merges the binding of every undefined reference from the input
 /// symbol tables, bitcode included: one strong reference makes the symbol
-/// strongly undefined, whatever the compiled LTO object says (IR linking
-/// keeps the first, `extern_weak`, declaration). With `-flto` objects
-/// `main.o` (`__attribute__((weak)) int hook(int);` and `print(hook ? 1 :
-/// 0)`) and `use.o` (`int hook(int); int probe(void) { return hook(5); }`,
-/// called from `main.o`), wasm-ld reports "undefined symbol: hook", and with
-/// `--allow-undefined` imports `env.hook` and calls it (`1 imp env.hook`).
-/// bald takes the binding from the LTO object: `hook` stays weakly
-/// undefined, nothing is imported, the link succeeds even without
-/// `--allow-undefined`, and the unconditional call `hook(5)` traps at run
-/// time (`0 trap`). The same happens when a native object's weak reference
-/// meets a bitcode object's strong reference that LTO removes.
+/// strongly undefined, whatever the compiled LTO object says (IR linking keeps
+/// the first, `extern_weak`, declaration). With `-flto` objects `main.o`
+/// (`__attribute__((weak)) int hook(int);` and `print(hook ? 1 : 0)`) and
+/// `use.o` (`int hook(int); int probe(void) { return hook(5); }`, called from
+/// `main.o`), wasm-ld reports "undefined symbol: hook", and with
+/// `--allow-undefined` imports `env.hook` and calls it (`1 imp env.hook`). The
+/// same happens when a native object's weak reference meets a bitcode object's
+/// strong reference that LTO removes.
 #[test]
 fn bitcode_strong_reference_keeps_symbol_strongly_undefined() {
     let Some(dir) = setup() else { return };
@@ -235,18 +212,11 @@ fn bitcode_strong_reference_keeps_symbol_strongly_undefined() {
     assert_eq!(run(dir, &bald), run(dir, &reference));
 }
 
-/// Severity: runtime. Input: compiler-generated (round-14 fuzzer seeds 11,
-/// 128: `-flto`/`-flto=thin` objects and a static library of `-flto`
-/// members, a member extracted by an object listed before a later object).
-///
-/// wasm-ld 23 adds an archive member to the link when a reference extracts
-/// it, so with `use.o lib.a main.o`, where `use.o` calls `f` from
-/// `lib.a(def.o)`, the bitcode files reach LTO in the order `def.o,
-/// main.o`, and the LTO output, and so `__wasm_call_ctors`, follows it:
-/// constructors of the same priority run `def.o`'s first (output `3 1 0`).
-/// With native files bald agrees, but with bitcode `def.o` and `main.o` it
-/// hands LTO `main.o` before the extracted member, so the constructors run
-/// in the other order (`1 3 0`), in full and ThinLTO alike.
+/// wasm-ld 23 adds an archive member to the link when a reference extracts it,
+/// so with `use.o lib.a main.o`, where `use.o` calls `f` from `lib.a(def.o)`,
+/// the bitcode files reach LTO in the order `def.o, main.o`, and the LTO
+/// output, and so `__wasm_call_ctors`, follows it: constructors of the same
+/// priority run `def.o`'s first (output `3 1 0`).
 #[test]
 fn extracted_bitcode_member_precedes_later_bitcode_object() {
     let Some(dir) = setup() else { return };
@@ -276,22 +246,11 @@ fn extracted_bitcode_member_precedes_later_bitcode_object() {
     assert_eq!(run(dir, &bald), run(dir, &reference));
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-14 fuzzer, about
-/// one shared-library seed in eight, e.g. 21045, 21225, 21419, 31086: a
-/// side module whose `export_name` function is weak, or is also referenced
-/// weakly by another object).
-///
-/// wasm-ld 23 exports a function that carries `export_name` under that
-/// name only, in shared libraries as everywhere else (an `export_name`
-/// replaces the symbol name in the export section). With one `-fPIC`
-/// object defining `__attribute__((weak, export_name("api"))) int impl(int)`
-/// linked `-shared`, wasm-ld exports `__wasm_call_ctors, api, other`. bald
-/// also exports the symbol name `impl`, so the side module offers a global
-/// symbol `impl` (seen by `dlsym` and bound by other modules' references)
-/// that the reference library does not have. A strong definition is
-/// exported correctly unless another object refers to it weakly
-/// (`__attribute__((weak)) int impl(int); ... impl ? impl(1) : -1`), which
-/// also adds `impl`; executables, `--export-dynamic` and `-pie` agree.
+/// wasm-ld 23 exports a function that carries `export_name` under that name
+/// only, in shared libraries as everywhere else (an `export_name` replaces the
+/// symbol name in the export section). With one `-fPIC` object defining
+/// `__attribute__((weak, export_name("api"))) int impl(int)` linked `-shared`,
+/// wasm-ld exports `__wasm_call_ctors, api, other`.
 #[test]
 fn shared_library_exports_weak_export_name_function_once() {
     let Some(dir) = setup() else { return };
@@ -308,22 +267,12 @@ fn shared_library_exports_weak_export_name_function_once() {
     assert_eq!(exports(&bald), exports(&reference));
 }
 
-/// Severity: runtime. Input: compiler-generated (C++ `inline` functions in
-/// two translation units, one built `-flto`, linked with the static library
-/// before the object that needs it; round-14 fuzzer C++ cases and a
-/// hand-made matrix over native/full/ThinLTO).
-///
 /// wasm-ld 23 claims a COMDAT group for the first file that reads it: an
 /// object's groups are claimed when the object is read, before the archive
 /// members its references extract. So with `lib.a a.o`, where `a.o` calls
-/// `ub()` from `lib.a(b.o)` and both define the `inline` function `C`
-/// (compiled differently, observable here by what it prints), `a.o`'s copy
-/// of `C` is kept and the program prints `1 1 1 2`. bald agrees when every
-/// file is native, but as soon as either of them is bitcode (`-flto` or
-/// `-flto=thin`, either side) it keeps the extracted member's copy, as if
-/// the member had been read first, and prints `2 1 2 2`; `--start-lib b.o
-/// --end-lib a.o` behaves the same. Weak (non-COMDAT) definitions are
-/// selected correctly in the same layouts.
+/// `ub()` from `lib.a(b.o)` and both define the `inline` function `C` (compiled
+/// differently, observable here by what it prints), `a.o`'s copy of `C` is kept
+/// and the program prints `1 1 1 2`.
 #[test]
 fn object_read_before_extracted_bitcode_member_keeps_its_comdat() {
     let Some(dir) = setup() else { return };
@@ -355,20 +304,13 @@ fn object_read_before_extracted_bitcode_member_keeps_its_comdat() {
     assert_eq!(run(dir, &bald), run(dir, &reference));
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-14 fuzzer seeds
-/// 50148, 60334, 60445: a `-fvisibility=default` side module wrapping one
-/// of its own `visibility("hidden")` functions).
-///
-/// wasm-ld 23 keeps a wrapped function's own visibility: with `--wrap=F2`,
-/// a hidden `F2` stays local to the module, and only the default-visibility
+/// wasm-ld 23 keeps a wrapped function's own visibility: with `--wrap=F2`, a
+/// hidden `F2` stays local to the module, and only the default-visibility
 /// `__wrap_F2` is exported. For one `-fPIC -fvisibility=default` object
-/// defining `__attribute__((visibility("hidden"))) int F2(int)`,
-/// `__wrap_F2` (calling `__real_F2`) and `run` (calling `F2`), wasm-ld's
-/// `-shared --wrap=F2` exports `__wasm_call_ctors, __wrap_F2, run`. bald
-/// also exports the hidden `F2`, so the library publishes a symbol its
-/// source hid (another module binding `F2` would reach the internal
-/// function). `--export-dynamic` executables do the same; a weak hidden
-/// `F2` too.
+/// defining `__attribute__((visibility("hidden"))) int F2(int)`, `__wrap_F2`
+/// (calling `__real_F2`) and `run` (calling `F2`), wasm-ld's `-shared
+/// --wrap=F2` exports `__wasm_call_ctors, __wrap_F2, run`. `--export-dynamic`
+/// executables do the same; a weak hidden `F2` too.
 #[test]
 fn wrapped_hidden_function_is_not_exported() {
     let Some(dir) = setup() else { return };

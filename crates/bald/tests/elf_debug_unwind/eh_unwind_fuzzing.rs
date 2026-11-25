@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-14 audit: differential fuzzing of unwinding and exception handling
-//! (multi-file C++ throw/catch programs, backtrace()/_Unwind_Backtrace and
-//! signal-frame unwinding, valgrind/libunwind consumers) across arches,
-//! comparing bald's GNU and ld.lld personalities with GNU ld and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -15,7 +10,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -31,25 +25,14 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Severity: runtime. Input: compiler-generated (`gcc -O1 -fno-pie
-/// -fexceptions` C file with a `__attribute__((cleanup))` local, a C++ file
-/// that throws through it, linked `g++ -no-pie -static-libstdc++
-/// -static-libgcc -Wl,--gc-sections`; found by the round-14 EH fuzzer,
-/// seed x86_64/5098, reduced).
-///
-/// A non-PIC C object's CIE names `__gcc_personality_v0` directly
-/// (augmentation `zPLR`, personality encoding `udata4`, an `R_X86_64_32`
-/// against the undefined symbol), not through a `DW.ref.*` pointer. Under
-/// `--gc-sections` GNU ld keeps the section that defines a personality any
-/// live CIE names, here libgcc_eh.a's `unwind-c.o` `.text`, so the CIE holds
-/// its address and the cleanup runs while the exception passes. bald
-/// collects `__gcc_personality_v0` and writes 0 into the CIE's personality
-/// field (`03 00 00 00 00`); the unwinder then treats the C frame as having
-/// no personality, skips its landing pad, and the cleanup never runs
-/// (`c-cleanup 7` missing, so locks, files or buffers it releases leak).
-/// Same on i386 (`-m32`) and in the ld.lld personality (LLD 23 keeps the
-/// routine); AArch64/RISC-V objects use an indirect pc-relative encoding and
-/// are unaffected.
+/// A non-PIC C object's CIE names `__gcc_personality_v0` directly (augmentation
+/// `zPLR`, personality encoding `udata4`, an `R_X86_64_32` against the
+/// undefined symbol), not through a `DW.ref.*` pointer. Under `--gc-sections`
+/// GNU ld keeps the section that defines a personality any live CIE names, here
+/// libgcc_eh.a's `unwind-c.o` `.text`, so the CIE holds its address and the
+/// cleanup runs while the exception passes. Same on i386 (`-m32`) and in the
+/// ld.lld personality (LLD 23 keeps the routine); AArch64/RISC-V objects use an
+/// indirect pc-relative encoding and are unaffected.
 #[test]
 fn gnu_gc_keeps_direct_personality_of_non_pic_cie() {
     if !available("g++") || !available("gcc") {

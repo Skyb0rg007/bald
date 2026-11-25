@@ -1,5 +1,3 @@
-//! Mach-O backend tests: metadata.
-
 use bald_test_support_macho::image::{macho_sections, symbol_table};
 use bald_test_support_macho::macho::{Md, exit_code, exports_text, file_headers, have_tools, native_sdk, nm};
 use std::{path::Path, process::Command};

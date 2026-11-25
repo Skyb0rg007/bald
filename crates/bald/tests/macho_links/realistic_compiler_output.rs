@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 4): realistic compiler output linked with
-//! bald as ld64.lld, where bald differs from the pinned ld64.lld 23 (and
-//! Apple's ld64).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +23,6 @@ fn write_system_stub(t: &Md) -> PathBuf {
     dir
 }
 
-/// Link with bald (`BALD_CACHE=0`) for `arch`, macOS 13, against the stub.
 fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
     let sdk = write_system_stub(t);
     let path = t.path(out);
@@ -49,17 +44,11 @@ fn target(arch: &str) -> String {
     format!("{arch}-apple-macos13")
 }
 
-/// Severity: rejection. Input: compiler-generated.
 /// An archive member is loaded only for a name nothing else defines yet; a
 /// definition in an LLVM bitcode (`-flto`) object counts like any other, so
 /// when a native member pulled from the archive refers to a function the
 /// bitcode defines, ld64 and ld64.lld 23 bind that reference to the bitcode
 /// definition and leave another member that also defines it in the archive.
-/// bald (arm64 and x86_64) extracts that second member (`-why_load`: "'_helper'
-/// caused load of libb.a(h.o)") and then fails with "duplicate symbol:
-/// _helper". Found linking Lua 5.4.6 with `-flto` objects plus a native
-/// `liblua.a` (`_luaC_newobjdt` pulled `liblua.a(lgc.o)`); the Mach-O
-/// neighbour of the repaired PE F1089.
 #[test]
 fn archive_member_is_not_loaded_for_a_name_bitcode_defines() {
     if !have_tools() {
@@ -100,19 +89,11 @@ fn archive_member_is_not_loaded_for_a_name_bitcode_defines() {
 const N_EXT: u8 = 0x01;
 const MH_WEAK_DEFINES: u32 = 0x8000;
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// A C++ constructor or destructor defined inline (`linkonce_odr
-/// unnamed_addr`) is emitted `.weak_def_can_be_hidden` by native codegen and
-/// is `canBeOmittedFromSymbolTable` in bitcode. When every copy may be hidden,
+/// A C++ constructor or destructor defined inline (`linkonce_odr unnamed_addr`)
+/// is emitted `.weak_def_can_be_hidden` by native codegen and is
+/// `canBeOmittedFromSymbolTable` in bitcode. When every copy may be hidden,
 /// ld64 and ld64.lld 23 make the merged definition private (non-external),
-/// whatever mix of native and `-flto` objects holds the copies. bald keeps it
-/// a *weak external* (exported in the trie, `MH_WEAK_DEFINES` and
-/// `MH_BINDS_TO_WEAK` set, the image's own references weak-bound) when the
-/// first copy is native and a later one is bitcode, on arm64 and x86_64, in
-/// executables and dylibs. Native-only and bitcode-only links are right
-/// (F607 fixed the bitcode-only case). Found in a C++ dylib built from a mix
-/// of LTO and non-LTO translation units sharing `std::vector<int>`'s
-/// destructor (registered with `__cxa_atexit` for a function-local static).
+/// whatever mix of native and `-flto` objects holds the copies.
 #[test]
 fn native_and_bitcode_auto_hidden_copies_stay_hidden() {
     if !have_tools() || !have_clangxx() {
@@ -156,16 +137,11 @@ fn native_and_bitcode_auto_hidden_copies_stay_hidden() {
     }
 }
 
-/// Severity: crash. Input: compiler-generated.
-/// Objective-C compiled with ARC and `-flto` (Xcode's "Link-Time
-/// Optimization" with ARC on, the default) leaves `llvm.objc.clang.arc.*`
-/// markers in the bitcode, which the ObjC ARC contract pass must lower before
-/// instruction selection; ld64.lld 23 adds that pass to its LTO code
-/// generator (`PreCodeGenPassesHook` -> `createObjCARCContractPass`) and links.
-/// bald's LTO backend does not, so its LLVM aborts with "LLVM ERROR: Cannot
-/// select: intrinsic %llvm.objc.clang.arc.noop.use" and bald dies with
-/// SIGABRT, for full and thin LTO on arm64 and x86_64. Found linking a
-/// Foundation command-line tool built with `-fobjc-arc -flto`.
+/// Objective-C compiled with ARC and `-flto` (Xcode's "Link-Time Optimization"
+/// with ARC on, the default) leaves `llvm.objc.clang.arc.*` markers in the
+/// bitcode, which the ObjC ARC contract pass must lower before instruction
+/// selection; ld64.lld 23 adds that pass to its LTO code generator
+/// (`PreCodeGenPassesHook` -> `createObjCARCContractPass`) and links.
 #[test]
 fn objc_arc_bitcode_links_with_lto() {
     if !have_tools() {

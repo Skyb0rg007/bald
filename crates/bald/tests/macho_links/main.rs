@@ -1,7 +1,3 @@
-//! Mach-O links in the ld64.lld personality: resolution, dead stripping, TBD and dylibs, ObjC/Swift, LTO and output kinds.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod archive_extraction_order;
 mod auto_linking_and_modules;
 mod bitcode_auto_hidden;

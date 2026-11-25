@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 34, MACHOREL): `-r` output and the
-//! remaining ld64 options, compared with the pinned ld64.lld 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -53,21 +50,10 @@ fn signed(image: &Path) -> bool {
     objdump(&["--macho", "--private-headers"], image).contains("LC_CODE_SIGNATURE")
 }
 
-/// Severity: wrong-output (an unrequested code signature). Input: any.
-///
 /// ld64 and ld64.lld 23 ad-hoc sign an image by default only when it is
-/// arm64/arm64e for macOS or a simulator (LLD's
-/// `shouldAdhocSignByDefault`; ld64: "the default for Apple Silicon
-/// binaries"). x86_64 macOS and arm64 iOS-device images stay unsigned
-/// unless `-adhoc_codesign` is given. bald signs every image unless
-/// `-no_adhoc_codesign` is passed, so an x86_64 macOS executable and an
-/// arm64 iOS executable both gain an LC_CODE_SIGNATURE (and a signature
-/// blob) that ld64.lld does not write. Repro: link `_main: ret` with
-/// `-arch x86_64 -platform_version macos 15 15` or
-/// `-arch arm64 -platform_version ios 15 15`. Offending code:
-/// `crates/bald-args-macho/src/lib.rs` (`no_adhoc_codesign` defaults to
-/// false) / `crates/bald-macho-driver/src/lib.rs` (`no_code_signature:
-/// macho_args.no_adhoc_codesign`, with no architecture/platform default).
+/// arm64/arm64e for macOS or a simulator (LLD's `shouldAdhocSignByDefault`;
+/// ld64: "the default for Apple Silicon binaries"). x86_64 macOS and arm64
+/// iOS-device images stay unsigned unless `-adhoc_codesign` is given.
 #[test]
 fn adhoc_signature_default_follows_architecture_and_platform() {
     if !have_tools() {
@@ -100,19 +86,11 @@ fn adhoc_signature_default_follows_architecture_and_platform() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: missing-diagnostic (low). Input: compiler-generated (an object
-/// built with a newer deployment target than the link's).
-///
 /// ld64.lld 23 warns "<obj> has version 14.2.0, which is newer than target
-/// minimum of 13" for an object file whose LC_BUILD_VERSION `minos` exceeds
-/// the `-platform_version` minimum (`checkCompatibility` in LLD's
-/// InputFiles.cpp); ld64 warns "object file was built for newer macOS
-/// version". The image may use APIs the declared deployment target lacks.
-/// bald links silently. Repro: `llvm-mc -triple=arm64-apple-macos14.2` an
-/// object and link it with `-platform_version macos 13.0 13.0`. Offending
-/// code: `crates/bald-macho-input/src/lib.rs` `validate_platform` (called
-/// from `crates/bald-macho-driver-load/src/lib.rs`) compares only the
-/// platform and never reads the object's minimum version.
+/// minimum of 13" for an object file whose LC_BUILD_VERSION `minos` exceeds the
+/// `-platform_version` minimum (`checkCompatibility` in LLD's InputFiles.cpp);
+/// ld64 warns "object file was built for newer macOS version". The image may
+/// use APIs the declared deployment target lacks.
 #[test]
 fn newer_object_deployment_target_warns() {
     if !have_tools() {
@@ -133,17 +111,6 @@ fn newer_object_deployment_target_warns() {
     assert!(stderr.contains("newer"), "bald gave no deployment-target warning: {stderr:?}");
 }
 
-/// Severity: wrong-output (a requested side output is silently missing).
-/// Input: any.
-///
-/// ld64 writes `-dependency_info` for every output kind, a partial link
-/// included (Xcode's single-object prelink and other build systems read it
-/// to track the inputs of the `-r` step); bald's final links write it too.
-/// With `-r`, bald returns from the partial-link branch before the
-/// dependency file is written, so `bald -r a.o -dependency_info dep -o
-/// r.o` succeeds without creating `dep` and without a warning. Offending
-/// code: `crates/bald-macho-driver/src/lib.rs` (the `if relocatable`
-/// branch returns before `bald_macho_dependency_info::write`).
 #[test]
 fn partial_link_writes_dependency_info() {
     if !have_tools() {

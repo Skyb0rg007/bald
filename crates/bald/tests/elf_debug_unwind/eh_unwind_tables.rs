@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-31 audit: exception handling and unwind tables (random C++/C
-//! throw/catch programs across translation units, C cleanup frames,
-//! hand-written CFI, `-r`, `--gc-sections`, LTO and scripts on x86-64, i386,
-//! AArch64, RISC-V, ARM EHABI, ppc64le and s390x), comparing bald's GNU and
-//! ld.lld personalities with GNU ld 2.44 and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -54,30 +48,13 @@ fn run_program(exe: &Path) -> (i32, String) {
     (code, String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Severity: runtime. Input: compiler-generated (two C++ translation units
-/// compiled `g++ -m32 -O1 -fno-pic -c` — non-PIC i386 objects, as projects
-/// that pass `-fno-pic` for speed produce — linked by the distro-default
-/// `g++ -m32 -pie`; found by the round-31 EH probes of absolute `.eh_frame`
-/// encodings; the same happens with `-shared` and with C files compiled
-/// `-fexceptions` using `__attribute__((cleanup))`).
-///
-/// A non-PIC i386 object's CIE holds the personality as an absolute
-/// `udata4` (`R_386_32 __gxx_personality_v0`) and its FDEs hold absolute
-/// LSDA pointers (`R_386_32 .gcc_except_table`). GNU ld 2.44 links such
-/// objects into a PIE with DT_TEXTREL: it turns the LSDA fields
-/// PC-relative and emits one `R_386_32 __gxx_personality_v0` for the shared
-/// CIE, keeps `.rel.plt` (DT_JMPREL/DT_PLTRELSZ) holding only the
-/// `R_386_JUMP_SLOT`s, and the program prints `~G` / `caught 1`. bald emits
-/// the eh_frame dynamic relocations (the personality plus an
-/// `R_386_RELATIVE` per LSDA) but sizes `.rel.dyn` for fewer of them than
-/// it writes as soon as a second object contributes frames: the surplus
-/// records run into the `.rel.plt` range (here `R_386_PC32 _Unwind_Resume`
-/// and an `R_386_RELATIVE` into `.eh_frame` become the "PLT" relocations)
-/// and the real `R_386_JUMP_SLOT`s are lost, so the first call through the
-/// PLT jumps to an unrelocated link-time address and the program dies with
-/// SIGSEGV before `main`; a `-shared` library built the same way is refused
-/// by ld.so ("unexpected PLT reloc type 0x02"). With one object, or
-/// `-no-pie`, bald's output runs.
+/// A non-PIC i386 object's CIE holds the personality as an absolute `udata4`
+/// (`R_386_32 __gxx_personality_v0`) and its FDEs hold absolute LSDA pointers
+/// (`R_386_32 .gcc_except_table`). GNU ld 2.44 links such objects into a PIE
+/// with DT_TEXTREL: it turns the LSDA fields PC-relative and emits one
+/// `R_386_32 __gxx_personality_v0` for the shared CIE, keeps `.rel.plt`
+/// (DT_JMPREL/DT_PLTRELSZ) holding only the `R_386_JUMP_SLOT`s, and the program
+/// prints `~G` / `caught 1`.
 #[test]
 fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
     if !available("g++") || !gnu_ld().exists() {

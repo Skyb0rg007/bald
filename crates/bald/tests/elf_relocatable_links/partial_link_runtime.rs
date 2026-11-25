@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 RELOCATABLERUN (round 18, strict criteria): partial links (`-r`,
-//! nested `-r` of `-r` outputs, `--gc-sections`, `--unique`, `-T`, `-x`)
-//! by bald in both personalities, final-linked by bald, GNU ld 2.42 and
-//! LLD 23, run natively or under qemu-user and compared value by value
-//! against a direct final link of the original objects.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -21,7 +15,6 @@ fn have(tools: &[&str]) -> bool {
     tools.iter().all(|tool| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()))
 }
 
-/// `ld` (GNU personality) naming bald.
 fn gnu_driver(dir: &Path) -> PathBuf {
     let link = dir.join("ld");
     if !link.exists() {
@@ -68,28 +61,11 @@ fn symbol_value(dir: &Path, exe: &str, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} missing from {exe}:\n{nm}"))
 }
 
-/// Severity: wrong-output (category C: a second link of the `-r` output by
-/// LLD produces a program whose C++ exceptions terminate).
-/// Reference: GNU ld 2.42 (`arm-linux-gnueabihf-ld -r --unique`): the ARM
-/// relocatable script names `.ARM.extab` and `.ARM.exidx`
-/// (`.ARM.exidx 0 : { *(.ARM.exidx) }`), so they are not orphans and
-/// `--unique` leaves them merged: one `.ARM.exidx` describing the one merged
-/// `.text`. LLD 18/23 (and GNU) then give every function its own index entry.
-/// Repro: `fa` (`.cantunwind`) and `fb` (`.save {r4, lr}`) in the `.text` of
-/// two objects; bald `ld -r --unique a.o b.o` merges `.text` (named by the
-/// script) but keeps one `.ARM.exidx` output section per input, all
-/// `SHF_LINK_ORDER` to the same `.text`. LLD keeps only one index table per
-/// executable section, so `fb` has no entry of its own: the unwinder's
-/// lookup lands on `fa`'s CANTUNWIND entry, and any exception propagating
-/// through `fb`'s frames calls `std::terminate`. Seen end to end in random
-/// C++ programs under qemu-arm (`terminate called after throwing an instance
-/// of 'std::runtime_error'` with LLD 18 and 23 final links of bald's
-/// `-r --unique` output; the same program from GNU's `-r --unique` output
-/// catches it).
-/// Offending function: `crates/bald-layout-bin-core/src/serial.rs`
-/// (`orphan` closure: for `-r` it consults only
-/// `bald_layout_default_names::named_by_relocatable_script`, which has no
-/// target-specific names such as ARM's `.ARM.exidx`/`.ARM.extab`).
+/// GNU ld 2.42 (`arm-linux-gnueabihf-ld -r --unique`): the ARM relocatable
+/// script names `.ARM.extab` and `.ARM.exidx` (`.ARM.exidx 0 : { *(.ARM.exidx)
+/// }`), so they are not orphans and `--unique` leaves them merged: one
+/// `.ARM.exidx` describing the one merged `.text`. LLD 18/23 (and GNU) then
+/// give every function its own index entry.
 #[test]
 fn gnu_arm_partial_unique_keeps_one_exception_index_per_text_section() {
     if !have(&["clang", "llvm-readelf", "llvm-nm"]) {
@@ -134,26 +110,12 @@ fn gnu_arm_partial_unique_keeps_one_exception_index_per_text_section() {
     );
 }
 
-/// Severity: wrong-output (category A: constructors of different objects
-/// run in a different order than the reference's `-r` output gives).
-/// Reference: GNU ld 2.42 (`ld -r --unique`): its relocatable script names
-/// neither `.ctors` nor `.init_array`, so under `--unique` every input's
-/// `.ctors` and `.init_array` stays a separate output section. A final GNU
-/// link then places them in input order inside `.init_array` (reversing
-/// each `.ctors` section on its own), so the program runs `ctors_a
-/// init_array_a ctors_b init_array_b`, exactly as the direct link of
-/// `a.o b.o` does.
-/// Repro: `a.c` and `b.c` each register one function in `.ctors` and one
-/// in `.init_array`. bald `ld -r --unique a.o b.o` merges the two `.ctors`
-/// into one section and the two `.init_array` into another; the final link
-/// (bald or GNU ld) reverses the merged `.ctors` as a whole and puts it
-/// first: `ctors_b ctors_a init_array_a init_array_b`. Seen in random C/C++
-/// programs on i386, x86-64 and ppc64le (a constructor from one object runs
-/// after another object's initializers).
-/// Offending function: `crates/bald-layout-default-names/src/lib.rs`
-/// `named_by_relocatable_script` (`EXACT` lists `.ctors`, `.dtors`,
-/// `.init_array`, `.fini_array`, which the GNU `-r` scripts do not name), as
-/// used by the `orphan` closure in `crates/bald-layout-bin-core/src/serial.rs`.
+/// GNU ld 2.42 (`ld -r --unique`): its relocatable script names neither
+/// `.ctors` nor `.init_array`, so under `--unique` every input's `.ctors` and
+/// `.init_array` stays a separate output section. A final GNU link then places
+/// them in input order inside `.init_array` (reversing each `.ctors` section on
+/// its own), so the program runs `ctors_a init_array_a ctors_b init_array_b`,
+/// exactly as the direct link of `a.o b.o` does.
 #[test]
 fn gnu_partial_unique_keeps_each_objects_constructor_sections_separate() {
     if !have(&["gcc"]) {

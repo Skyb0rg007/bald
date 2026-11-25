@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 9): the `--emit-relocs` symbol table
-//! of final wasm-ld output, found relinking WASI-style commands and
-//! Emscripten-style reactors (crt1 calling `__wasm_call_ctors`, linker
-//! symbols named by `--export`, `--export-table`) against the pinned wasm-ld 23.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -41,8 +37,6 @@ fn compile(dir: &Path, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Links `inputs` with the reference wasm-ld and with bald, each into its own
-/// `out.wasm`, and returns (reference, bald) module bytes.
 fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
     let mut modules = Vec::new();
     for (label, reference) in [("ref", true), ("bald", false)] {
@@ -151,19 +145,11 @@ fn linking_symbols(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// wasm-ld 23 creates its own symbols (`__wasm_call_ctors`, the non-PIC
 /// `__stack_pointer`, and with shared memory `__tls_size`/`__wasm_init_tls`)
 /// before reading any input, as hidden definitions, and `--emit-relocs` lists
 /// each one that is live and used: referenced by an input or named by
-/// `--export`. Bald has no symbol record of its own for them; it lists one
-/// only by reusing an input's undefined reference. So a WASI-style command
-/// (crt1's `_start` calls `__wasm_call_ctors`) that also exports
-/// `__stack_pointer` gets no `__stack_pointer` symbol at all, and its
-/// `__wasm_call_ctors` keeps the reference's default visibility instead of
-/// the definition's `VISIBILITY_HIDDEN`. Post-link tools that read the
-/// retained symbol table (`llvm-objdump -t`, relocation-driven rewriters) see
-/// a different symbol set, visibility and numbering than wasm-ld writes.
+/// `--export`.
 #[test]
 fn emit_relocs_lists_linker_symbols_as_hidden_definitions() {
     let Some(temp) = setup() else { return };
@@ -187,14 +173,10 @@ fn emit_relocs_lists_linker_symbols_as_hidden_definitions() {
     assert_eq!(linking_symbols(&bald), expected);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// wasm-ld 23 gives the indirect function table a symbol in `--emit-relocs`
 /// output only when an input refers to it (a `call_indirect`, a table-index
 /// relocation, or a legacy object's implicit table). `--export-table` alone
-/// exports the table without making it a symbol. Bald adds an
-/// `__indirect_function_table` symbol whenever the module has a table, so an
-/// `--export-table` reactor whose code takes no function addresses gets an
-/// extra symbol in its retained symbol table.
+/// exports the table without making it a symbol.
 #[test]
 fn emit_relocs_export_table_alone_adds_no_table_symbol() {
     let Some(temp) = setup() else { return };

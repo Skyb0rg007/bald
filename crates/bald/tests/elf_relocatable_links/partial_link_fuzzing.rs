@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-13 differential fuzzing of relocatable links: random multi-file C/C++
-//! programs, partially linked in groups with `-r` (with `--gc-sections -u`,
-//! `-X`/`-x`, `--strip-debug`, a `module.lds`-like script, `--whole-archive`,
-//! nesting) and then linked into a program, must behave like the direct link
-//! and like the reference linker's own `-r` pipeline.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +19,6 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// bald with the GNU personality (`ld`).
 fn gnu_ld(dir: &Path) -> PathBuf {
     let link = dir.join("ld");
     if !link.exists() {
@@ -41,26 +34,12 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     obj
 }
 
-/// Severity: runtime. Input: compiler-generated + real-script:linux
-/// `scripts/module.lds` (shape).
-///
-/// Rule (GNU ld 2.44, `-r --gc-sections`): `SHT_INIT_ARRAY`, `SHT_FINI_ARRAY`
-/// and `SHT_PREINIT_ARRAY` input sections are GC roots of a relocatable link
-/// whether or not a `-T` script replaces the default one (ld keeps
-/// `.init_array`, `.fini_array` and `.preinit_array` for a script that only
-/// says `.text : { *(.text*) }`, and for Linux's `module.lds` shape
-/// `.init_array 0 : { *(SORT(.init_array.*)) *(.init_array) }`). bald's GNU
-/// personality keeps them without a script and with an `INSERT` script, but
-/// with a replacing `SECTIONS` script it collects every constructor array
-/// (`--print-gc-sections`: "removing unused section '.init_array'"). The
-/// partial object therefore has no constructors: the final program (linked
-/// by GNU ld or bald) never runs them, so C `__attribute__((constructor))`
-/// functions and C++ static initializers silently do not run. Found by the
-/// round-13 `-r` fuzzer (C++ globals with constructors, priorities, a
-/// `module.lds`-like script and `--gc-sections -u<exports>`); ld.lld mode and
-/// LLD 23 keep them. Likely `crates/bald-section-class/src/lib.rs`
-/// (`keeps_pin_with_script`: a replacing GNU script keeps only RETAIN and
-/// notes, also in `-r`).
+/// `SHT_INIT_ARRAY`, `SHT_FINI_ARRAY` and `SHT_PREINIT_ARRAY` input sections
+/// are GC roots of a relocatable link whether or not a `-T` script replaces the
+/// default one (ld keeps `.init_array`, `.fini_array` and `.preinit_array` for
+/// a script that only says `.text : { *(.text*) }`, and for Linux's
+/// `module.lds` shape `.init_array 0 : { *(SORT(.init_array.*)) *(.init_array)
+/// }`).
 #[test]
 fn gnu_partial_gc_with_script_keeps_constructor_arrays() {
     if !have("gcc") {
@@ -105,24 +84,12 @@ fn gnu_partial_gc_with_script_keeps_constructor_arrays() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Rule (GNU ld 2.44, `-r --gc-sections`): a debug-section relocation
-/// against a collected input section is dropped (the field stays 0, the
-/// tombstone a final link would also write), so the collected code's CU
-/// claims no address range. Here `a.c`'s `static int helper` (only used by
-/// the unreferenced `unused_a`) is collected and `b.c` has a live
-/// `static int helper` in a same-named `-ffunction-sections` section
-/// `.text.helper`. bald's GNU personality redirects `a.c`'s
-/// `.debug_aranges`/`DW_AT_low_pc`/line-table relocations to the output
-/// `.text.helper` (now holding only `b.c`'s body): after the final link
-/// `a.c`'s CU claims `b.c`'s helper, and `addr2line`/`llvm-symbolizer`/gdb
-/// attribute that code to `a.c:1` instead of `b.c:5`. GNU ld's partial
-/// object (and bald's own direct `--gc-sections` link, and ld.lld mode)
-/// give `b.c:5`. Found by the round-13 `-r` fuzzer as extra
-/// `R_X86_64_64 .text.<name>` debug relocations in `-r --gc-sections`
-/// outputs (also with same-named weak functions in two files); distinct from
-/// F1544 (globals of collected sections), this is the section-symbol path.
+/// A debug-section relocation against a collected input section is dropped (the
+/// field stays 0, the tombstone a final link would also write), so the
+/// collected code's CU claims no address range. Here `a.c`'s `static int
+/// helper` (only used by the unreferenced `unused_a`) is collected and `b.c`
+/// has a live `static int helper` in a same-named `-ffunction-sections` section
+/// `.text.helper`.
 #[test]
 fn gnu_partial_gc_does_not_redirect_collected_debug_ranges_to_a_namesake_section() {
     if !have("gcc") || !have("addr2line") || !have("nm") {

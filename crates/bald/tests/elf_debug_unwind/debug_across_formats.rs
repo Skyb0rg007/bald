@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit of debug information across output formats: what linkers
-//! write into `.debug_*` sections for discarded code, compressed and
-//! indexed debug sections, and the debug maps consumers read back.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -61,7 +57,6 @@ fn stdout(command: &mut Command, what: &str) -> String {
     String::from_utf8_lossy(&run_ok(command, what).stdout).into_owned()
 }
 
-/// Location-list entries `readelf` decodes as the address pair `[1, 1)`.
 fn one_one_entries(image: &Path) -> usize {
     let out = Command::new("readelf").arg("--debug-dump=loc").arg(image).output().expect("run readelf");
     String::from_utf8_lossy(&out.stdout)
@@ -70,23 +65,6 @@ fn one_one_entries(image: &Path) -> usize {
         .count()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// GNU ld clears a non-allocated section's reference to a discarded
-/// (`--gc-sections`, COMDAT) section with BFD's `_bfd_clear_contents`: the
-/// field becomes 0, and only in `.debug_ranges` 1, so a DWARF 4 `.debug_loc`
-/// entry of a collected function becomes `0, 0` (docs/compatibility.md
-/// promises the same: "0, or 1 in `.debug_ranges`"). bald's GNU personality
-/// writes 1 into `.debug_loc` as well (LLD's rule): `named_tombstone`,
-/// `bald-elf-replace-debug::tombstone` and the `-r` planner all pick 1 for
-/// `.debug_loc` regardless of the personality. F1624 recorded this as
-/// repaired, but the repair is not in the current tree. `readelf
-/// --debug-dump=loc` of gcc `-gdwarf-4 -O1 -ffunction-sections` output
-/// linked `--gc-sections` shows each dead function's location list as a run
-/// of empty `[1, 1)` entries where GNU ld ends the list, and llvm-dwarfdump
-/// --verify reports an extra "invalid DWARF expression" error. Same on
-/// AArch64 and RISC-V (shared code). Found comparing GNU ld 2.44 and bald
-/// `--gc-sections` links of a two-file C++ program built with gcc -g.
 #[test]
 fn gnu_debug_loc_tombstone_for_collected_function_is_zero() {
     if !cfg!(target_arch = "x86_64") || !tools(&["gcc", "readelf"]) {
@@ -143,21 +121,6 @@ fn gdb_index_addresses(image: &Path) -> Vec<(u64, u64, u32)> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// LLD builds `.gdb_index` from the input DWARF and leaves out every
-/// address range whose relocation names a discarded section, whatever
-/// `-z dead-reloc-in-nonalloc` writes there. bald reads the linked output
-/// back instead; F1788's repair taught only the DWARF 4 `.debug_ranges`
-/// reader (`traced_ranges`) the configured tombstone. A unit whose
-/// `DW_AT_low_pc`/`DW_AT_high_pc` (or DWARF 5 `.debug_addr` index) names a
-/// collected function still goes through `dead_address`, which knows only
-/// -1/-2, so with `-z dead-reloc-in-nonalloc=.debug_*=0x1000` bald enters
-/// `[0x1000, 0x1000+len)` for that unit into the address table. With gcc 13's
-/// default DWARF 5 (and clang `-gdwarf-4/-5`) a file whose only function is
-/// collected gets such a row, covering bald's `_init` at 0x1000, so gdb maps
-/// that code to the wrong compilation unit; LLD 23 lists only `main`'s
-/// range. Found while re-checking F1788 with DWARF 5 objects.
 #[test]
 fn lld_gdb_index_skips_custom_tombstone_low_pc_ranges() {
     if !cfg!(target_arch = "x86_64") || !tools(&["gcc", "readelf"]) {
@@ -199,24 +162,16 @@ fn compile_units(image: &Path) -> usize {
         .count()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// With `gcc -g -flto`, lto-wrapper hands the linker one early-debug object
-/// per source file (`*.debug.temp.o`: only `.debug_*` sections, with a weak
-/// hidden `<file>.<hash>` symbol at the start of `.debug_info`), and the
-/// ltrans object's `.debug_info` refers to it (`DW_AT_abstract_origin` and
-/// friends via `R_X86_64_32 a.c.<hash>`). Under `--gc-sections` GNU ld drops
-/// the debug sections of a file none of whose allocated sections survive,
-/// but first marks every section a kept debug section's relocations reach
+/// With `gcc -g -flto`, lto-wrapper hands the linker one early-debug object per
+/// source file (`*.debug.temp.o`: only `.debug_*` sections, with a weak hidden
+/// `<file>.<hash>` symbol at the start of `.debug_info`), and the ltrans
+/// object's `.debug_info` refers to it (`DW_AT_abstract_origin` and friends via
+/// `R_X86_64_32 a.c.<hash>`). Under `--gc-sections` GNU ld drops the debug
+/// sections of a file none of whose allocated sections survive, but first marks
+/// every section a kept debug section's relocations reach
 /// (`_bfd_elf_gc_mark_extra_sections` runs `_bfd_elf_gc_mark` on the debug
 /// sections), so the early-debug units stay; LLD keeps all non-allocated
-/// sections. bald's GNU personality drops them: the early-debug compile
-/// units and their line tables are missing, every reference into them
-/// becomes 0, and gdb reports "Dwarf Error: Cannot find DIE" and cannot
-/// `ptype` the program's types. Without `--gc-sections`, or with bald's
-/// ld.lld personality, the same objects link correctly. Found linking a
-/// two-file C++ program with `g++ -O2 -g -flto -Wl,--gc-sections` (the usual
-/// distribution LTO build flags).
+/// sections.
 #[test]
 fn gnu_gc_sections_keeps_lto_early_debug_objects() {
     if !cfg!(target_arch = "x86_64") || !tools(&["gcc", "llvm-dwarfdump"]) {

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-15 audit: partial links (`-r`) involving LTO objects and archives,
-//! found by differential fuzzing ({GNU ld 2.44, bald} for `-r` x {GNU ld
-//! 2.44, bald} for the final link; random objects, archives, nested `-r`
-//! outputs, `--whole-archive` and `-u` roots, GCC slim/fat LTO members).
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::dylib_commands;
@@ -53,8 +48,6 @@ fn ok(command: &mut Command, what: &str) -> Output {
     output
 }
 
-/// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
-/// (GNU ld 2.44) for `gcc -B`.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bald-audit15-rlto-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -97,22 +90,11 @@ const MIXED_MAIN: &str = "#include <stdio.h>\n\
     extern int native_part(void);\nextern int lto_part(void);\n\
     int main(void) { printf(\"%d %d\\n\", native_part(), lto_part()); return 0; }\n";
 
-/// Severity: runtime. Input: compiler-generated (a plain `ld -r` of one
-/// ordinary object and one `-flto -ffat-lto-objects` object, as Makefiles
-/// that combine a directory's objects with `$(LD) -r` do; round-15 fuzzer
-/// seed 115).
-///
-/// GNU ld 2.44 `-r` of a mix of LTO IR and non-LTO objects, run without the
-/// LTO plugin, keeps the IR sections and stores the non-LTO objects'
-/// relocatable link in a `.gnu_object_only` section (SHT_GNU_OBJECT_ONLY,
-/// SHF_EXCLUDE); a later plugin link compiles the IR and also links the
-/// `.gnu_object_only` object, so the non-LTO code survives. bald writes the
-/// native code next to the IR sections with no `.gnu_object_only`: the
-/// final `gcc -flto` link (GNU ld 2.44 or bald) hands the file to the
-/// plugin, whose IR symbol table only lists `lto_part`, and the native
-/// `native_part` is lost (`undefined reference to native_part`).
-/// Likely: crates/bald-elf-partial-policy / crates/bald-output-rel (no
-/// `.gnu_object_only` packaging for mixed IR/non-IR `-r` inputs).
+/// GNU ld 2.44 `-r` of a mix of LTO IR and non-LTO objects, run without the LTO
+/// plugin, keeps the IR sections and stores the non-LTO objects' relocatable
+/// link in a `.gnu_object_only` section (SHT_GNU_OBJECT_ONLY, SHF_EXCLUDE); a
+/// later plugin link compiles the IR and also links the `.gnu_object_only`
+/// object, so the non-LTO code survives.
 #[test]
 fn partial_link_of_mixed_ir_and_native_objects_keeps_native_code_for_lto() {
     if !have(&["gcc"]) || !have_gcc_lto() || !have_gnu_ld() {
@@ -143,20 +125,10 @@ fn partial_link_of_mixed_ir_and_native_objects_keeps_native_code_for_lto() {
     assert_eq!(stdout, "6 5\n");
 }
 
-/// Severity: runtime. Input: compiler-generated (GNU ld 2.44 `ld -r` of one
-/// ordinary object and one `-flto` object, as Makefiles that combine a
-/// directory's objects with `$(LD) -r` produce; round-15 fuzzer seeds 115,
-/// 219).
-///
-/// A relocatable object that GNU ld 2.44 wrote from mixed LTO IR and
-/// non-LTO inputs carries the non-LTO part as an embedded relocatable
-/// object in its `.gnu_object_only` section. GNU ld links that embedded
-/// object whenever the plugin claims the file's IR, so `gcc -flto main.o
-/// combined.o` prints `6 5`. bald ignores `.gnu_object_only`: the link
-/// fails with `undefined symbol: native_part (strong reference from claimed
-/// IR)` (with a weak reference the native code silently disappears).
-/// Likely: crates/bald-gcc-lto-route / crates/bald-link-lto-plugin (claimed
-/// files' `.gnu_object_only` payload is never added as an input).
+/// A relocatable object that GNU ld 2.44 wrote from mixed LTO IR and non-LTO
+/// inputs carries the non-LTO part as an embedded relocatable object in its
+/// `.gnu_object_only` section. GNU ld links that embedded object whenever the
+/// plugin claims the file's IR, so `gcc -flto main.o combined.o` prints `6 5`.
 #[test]
 fn lto_link_uses_the_object_only_section_of_a_gnu_partial_link() {
     if !have(&["gcc"]) || !have_gcc_lto() || !have_gnu_ld() {
@@ -238,23 +210,12 @@ fn mixed_partial_keeps_constructor_ownership_and_native_archive_providers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: wrong-output. Input: compiler-generated (an optional entry
-/// point declared `__attribute__((weak_import))`, as availability-guarded
-/// code does, plus `-u _hook` to require it; found while fuzzing Mach-O
-/// `-r` inputs, round-15 Mach-O seed 251, where it shows the same in the
-/// direct link).
-///
-/// ld64.lld 23 treats a `-u` name as a strong (non-weak) reference: a
-/// symbol is weakly imported only when every reference to it is weak. With
-/// `m.o -lhook -u _hook`, where `m.o` references `hook` only through a
-/// `weak_import` declaration and `libhook.dylib` defines it, the reference
-/// links `libhook.dylib` with `LC_LOAD_DYLIB` and binds `_hook` without
-/// the weak-import flag (without `-u` both use `LC_LOAD_WEAK_DYLIB`).
-/// bald keeps `LC_LOAD_WEAK_DYLIB` and the weak-import bind, so dyld starts
-/// the program without the library that `-u` made mandatory (and leaves
-/// `hook` null) instead of refusing to load it.
-/// Likely: crates/bald-macho-symbol-plan / crates/bald-macho-dylib-plan
-/// (weak-import status ignores the command-line undefined).
+/// ld64.lld 23 treats a `-u` name as a strong (non-weak) reference: a symbol is
+/// weakly imported only when every reference to it is weak. With `m.o -lhook -u
+/// _hook`, where `m.o` references `hook` only through a `weak_import`
+/// declaration and `libhook.dylib` defines it, the reference links
+/// `libhook.dylib` with `LC_LOAD_DYLIB` and binds `_hook` without the
+/// weak-import flag (without `-u` both use `LC_LOAD_WEAK_DYLIB`).
 #[test]
 fn macho_u_option_makes_a_weak_import_strong() {
     if !have_tools() {

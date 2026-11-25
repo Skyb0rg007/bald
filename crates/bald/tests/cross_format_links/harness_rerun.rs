@@ -1,6 +1,3 @@
-//! Round-47 re-run of the non-ELF differential harnesses (scratchpad
-//! harness/macho, harness/coff, harness/wasm) with the current bald: tests
-//! for buckets an upstream repair left partly open.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -9,7 +6,6 @@ use bald_test_support_pe::pe::{P, contains_bytes, has, run};
 use std::path::PathBuf;
 use std::process::Command;
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -35,28 +31,9 @@ fn cc(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf 
     object
 }
 
-/// Severity: silent wrong output (a function the command line asks to keep is
-/// discarded). Input: compiler-generated (clang `-O1 -ffunction-sections`
-/// (clang-cl `/Gy`) for `x86_64-pc-windows-msvc` and `x86_64-w64-mingw32`):
-/// the program's object does not reference `zlib_plugin`; an archive's only
-/// member defines `int zlib_plugin(void) { return 0x5a17b; }` in its own
-/// COMDAT section; lld-link gets `/includeoptional:zlib_plugin`, MinGW ld.lld
-/// gets `-u zlib_plugin --gc-sections` (which LLD's MinGW driver passes on as
-/// `-includeoptional:`). Found by the round-45 COFF harness (buckets `KEEP t:
-/// ref=Lo:t=* bald=-` and `UNWIND bald- t handler=-` under `incot`, minimal
-/// config `link.exe|incot|Mo_x_x_0|ao_D_P_1`); the round-47 re-run shows the
-/// upstream repair of
-/// `audit42_nonelf::lld_optional_include_satisfied_by_a_bitcode_member_keeps_its_definition`
-/// fixed the bitcode-member configurations only.
-/// LLD 23: an optional include that names a lazy archive symbol becomes an
-/// ordinary `/include:` (`addUndefined`, a GC root), so the member is loaded
-/// AND the function survives `/OPT:REF` / `--gc-sections` (the image holds
-/// `mov eax, 0x5a17b`). bald loads the member but then collects the function's
-/// section. With `/include:`, with the function outside a COMDAT (no
-/// `-ffunction-sections`), or with a bitcode member, bald keeps it like LLD;
-/// with the object given directly (not lazy) both linkers drop it. Likely the
-/// optional-include GC-root handling in bald's COFF driver only applies to
-/// LTO symbols.
+/// LLD 23: an optional include that names a lazy archive symbol becomes an ordinary
+/// `/include:` (`addUndefined`, a GC root), so the member is loaded AND the function
+/// survives `/OPT:REF` / `--gc-sections` (the image holds `mov eax, 0x5a17b`).
 #[test]
 fn lld_optional_include_satisfied_by_a_native_comdat_member_keeps_its_definition() {
     if !has("clang") || !has("llvm-ar") {

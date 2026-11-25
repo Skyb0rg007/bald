@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-19 audit of the ld.lld-personality symbol-resolution, LTO and
-//! option-interaction repairs: re-runs of the round-16/17/18 differential
-//! fuzzers (archive/`--start-lib` extraction with clang `-flto` bitcode,
-//! option combinations, LTO with linker scripts, LTO with version scripts)
-//! against LLD 23, and generators extended around the repaired rules.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -14,7 +8,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// LLVMgold for the system clang (bald drives it for bitcode inputs).
 fn have_lto() -> bool {
     have("clang")
         && have("llvm-ar")
@@ -69,8 +62,6 @@ impl Case {
         if bald { self.dir.join("bin/ld.lld") } else { reference_lld_path(Flavor::LdLld) }
     }
 
-    /// Link `args` with clang driving the reference LLD (`bald == false`) or
-    /// bald as `ld.lld` into `out`, from the case directory.
     fn link(&self, bald: bool, out: &str, args: &[&str]) -> Output {
         Command::new("clang")
             .env("BALD_CACHE", "0")
@@ -89,8 +80,6 @@ impl Case {
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
     }
 
-    /// Link `args` with both linkers; return (LLD's, bald's) program output,
-    /// or bald's diagnostics when bald refuses the link.
     fn both(&self, args: &[&str]) -> (String, String) {
         let reference = self.link(false, "prog_ref", args);
         assert!(reference.status.success(), "LLD link of {args:?}: {}", String::from_utf8_lossy(&reference.stderr));
@@ -126,23 +115,10 @@ impl Case {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (a static library holding
-/// two weak defaults of the same function, e.g. a generic and a compat
-/// copy, a `-flto` library whose member also carries a hidden weak copy of
-/// it, as `-fvisibility=hidden` C/C++ inline or fallback definitions are,
-/// and `-u f0` on the link line; round-17 fuzzer seed 113 re-run, reduced).
-///
-/// LLD 23 extracts only the first lazy provider of `-u f0` (`lib0.a`'s
-/// `a02.o`) and keeps its definition; a later bitcode member's hidden weak
-/// copy (LTO drops it, the native weak one prevails) does not change that:
-/// the program prints `ctor a02`, `a02:f0`. The round-17 repair
-/// (`lld_lto_link_extracts_only_the_first_archive_provider`) made bald
-/// match for ordinary references, but with `-u f0` (or `EXTERN(f0)` in a
-/// script) and the hidden weak bitcode copy bald also extracts the second
-/// member `a03.o`, runs its constructor and calls its `f0` instead. With a
-/// hidden strong bitcode definition and a weak one in `main.o`, the same
-/// `-u f0` makes bald extract a native library's strong `f0` too and refuse
-/// the link ("duplicate symbol: f0"), which LLD links (seed 5184).
+/// LLD 23 extracts only the first lazy provider of `-u f0` (`lib0.a`'s `a02.o`)
+/// and keeps its definition; a later bitcode member's hidden weak copy (LTO
+/// drops it, the native weak one prevails) does not change that: the program
+/// prints `ctor a02`, `a02:f0`.
 #[test]
 fn lld_undefined_option_with_a_hidden_bitcode_definition_extracts_no_extra_provider() {
     if !have_lto() {
@@ -178,9 +154,7 @@ fn lld_undefined_option_with_a_hidden_bitcode_definition_extracts_no_extra_provi
     assert_eq!(reference, "ctor a02\na02:f0 196\n", "LLD 23 extracts only lib0.a's first provider of f0");
     assert_eq!(bald, reference, "-u f0 must not make bald extract and prefer lib0.a's second weak f0");
 
-    // Seed 5184 (extended generator): `main.o` defines `f0` weakly and a
-    // bitcode member defines it hidden; `-u f0` makes bald extract a native
-    // archive's strong `f0` as well and refuse the link as a duplicate.
+    // `main.o` defines `f0` weakly and a bitcode member defines it hidden.
     t.cc(
         "wmain",
         "#include <stdio.h>\n__attribute__((weak)) const char *f0(void) { return \"main\"; }\nlong m_a10(void);\n\
@@ -202,23 +176,12 @@ fn lld_undefined_option_with_a_hidden_bitcode_definition_extracts_no_extra_provi
     assert_eq!(bald, reference, "-u f0 must not extract libstrong.a for a defined f0");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (an all-`-flto` C
-/// program whose overridable hook is defined in a static library, linked
-/// with the firmware/SDK idiom `PROVIDE(hook = dflt);` that supplies a
-/// default; round-18 LTO+script fuzzer seeds 5299, 5392 and 5421 re-run,
-/// reduced).
-///
-/// A `PROVIDE` only defines its symbol when the link leaves it undefined.
-/// Here `libh.a(h.o)` defines `hook` (and `dflt`) and is extracted for
-/// `main.o`'s call; LTO internalizes and inlines it, so LLD 23's
-/// executable has no global `hook` at all (and none at `dflt`). bald lets
-/// the `PROVIDE` fire anyway and writes a global `hook` in `.symtab` at
-/// `dflt`'s address, beside the real (local) `hook`; with the bitcode in a
-/// plain object instead of an archive it matches LLD. Debuggers and
-/// symbolizers resolve `hook` to the default handler: `gdb`'s `break hook`
-/// stops in `dflt` and `call hook(1)` runs the wrong function. When the
-/// default the `PROVIDE` names is not defined in the link, bald refuses
-/// the link that LLD accepts.
+/// A `PROVIDE` only defines its symbol when the link leaves it undefined. Here
+/// `libh.a(h.o)` defines `hook` (and `dflt`) and is extracted for `main.o`'s
+/// call; LTO internalizes and inlines it, so LLD 23's executable has no global
+/// `hook` at all (and none at `dflt`). Debuggers and symbolizers resolve `hook`
+/// to the default handler: `gdb`'s `break hook` stops in `dflt` and `call
+/// hook(1)` runs the wrong function.
 #[test]
 fn lld_provide_stays_inactive_for_an_archive_bitcode_definition_after_lto() {
     if !have_lto() {
@@ -252,43 +215,23 @@ fn lld_provide_stays_inactive_for_an_archive_bitcode_definition_after_lto() {
     assert_eq!(seen[0], (0, false), "LLD 23 writes no global hook: the archive defines it, the PROVIDE stays inactive");
     assert_eq!(seen[1], seen[0], "bald writes a global hook at dflt's address in .symtab");
 
-    // Seed 5583 (extended generator): when the PROVIDE's default does not
-    // exist in this configuration, LLD never evaluates it; bald refuses the
-    // link ("undefined symbol `board_hook` in a script expression").
+    // LLD never evaluates a PROVIDE whose symbol the link does not need.
     t.write("board.ld", "PROVIDE(hook = board_hook);\n");
     let (reference, bald) = t.both(&["-flto", "-no-pie", "main.o", "libh.a", "board.ld"]);
     assert_eq!(reference, "hook 7001\n", "LLD 23 leaves the inactive PROVIDE unevaluated");
     assert_eq!(bald, reference, "bald evaluates a PROVIDE whose symbol an archive's bitcode member defines");
 }
 
-/// Severity: runtime. Input: compiler-generated (a C program with a
-/// tentative definition `int v1;` built `-fcommon`, as legacy C and
-/// Fortran-interop code is, linked after its libraries: a `-flto` library
-/// whose member defines `v1` and a weak default `f0`, a native library
-/// with a weak default `v0`, and a later native library with strong
-/// overrides of `f0`, `v0` and a weak `v1`; round-17 fuzzer seed 27 re-run,
-/// reduced).
-///
 /// LLD 23 extracts a member only for a symbol that is still undefined:
-/// `main.o`'s references pull `libweak.a` (weak `v0`) and the bitcode
-/// member (weak `f0`, whose `v1` replaces the COMMON) backward, so nothing
-/// is left for `libstrong.a` and the program prints `f0=ir v0=197`. The
-/// round-17 repair (`lld_lto_link_does_not_extract_for_a_weakly_defined_
-/// name_after_a_backward_reference`) fixed the plain case, but when the
-/// extracted bitcode member also defines a name `main.o` has as COMMON,
-/// bald still extracts `libstrong.a`'s member, whose strong `f0` and `v0`
-/// then replace the weak ones (`f0=strong v0=193`). Without the COMMON,
-/// or with the member compiled natively, bald matches LLD.
+/// `main.o`'s references pull `libweak.a` (weak `v0`) and the bitcode member
+/// (weak `f0`, whose `v1` replaces the COMMON) backward, so nothing is left for
+/// `libstrong.a` and the program prints `f0=ir v0=197`.
 ///
-/// The same over-extraction shows without a COMMON (extended generator,
-/// seed 223, reduced): `main.o -ls1 libl1.a libl0.a o1.o`, where `libs1.so`
-/// satisfies `main.o`'s `f1` when `libl1.a` is scanned, the later `o1.o`
-/// defines `f1` weakly, and `libl1.a`'s member (strong `f1`, a constructor)
-/// also carries a weak copy of `v1`, which `libl0.a`'s bitcode member defines.
-/// LLD 23 never extracts `libl1.a` (`f1=o1`); bald does (`ctor l1`,
-/// `f1=l1`), and matches LLD once `libl0.a`'s member is native. In both
-/// shapes the member bald wrongly extracts defines a name a bitcode member
-/// also defines.
+/// The same over-extraction shows without a COMMON: `main.o -ls1 libl1.a
+/// libl0.a o1.o`, where `libs1.so` satisfies `main.o`'s `f1` when `libl1.a` is
+/// scanned, the later `o1.o` defines `f1` weakly, and `libl1.a`'s member
+/// (strong `f1`, a constructor) also carries a weak copy of `v1`, which
+/// `libl0.a`'s bitcode member defines.
 #[test]
 fn lld_member_sharing_a_name_with_bitcode_is_not_extracted_for_defined_names() {
     if !have_lto() {
@@ -361,22 +304,12 @@ fn lld_member_sharing_a_name_with_bitcode_is_not_extracted_for_defined_names() {
     assert_eq!(bald, reference, "bald extracts libl1.a for a defined f1 because its member shares v1 with bitcode");
 }
 
-/// Severity: runtime. Input: compiler-generated (a static library of
-/// self-registering plugins, each member's constructor registers it, pulled
-/// in whole with `--undefined-glob='m_a0*'`, and a program that also probes
-/// one plugin's entry point through a weak reference; extended
-/// `--undefined-glob` generator seed 5617, reduced).
-///
 /// LLD 23 handles `--undefined-glob` after reading every input, walking its
-/// symbol table in insertion order and extracting each matching lazy
-/// symbol's member. `main.o`'s weak reference inserts `m_a02` before
-/// `lib.a` is read, so `a02.o` is extracted first and its constructor runs
-/// first (`ctor a02`, `ctor a01`, `ctor a03`); without that reference the
-/// order is the archive's. The round-17 repair
-/// (`lld_undefined_glob_extracts_members_in_option_order`) orders matches by
-/// option, but within one option bald still extracts in archive order
-/// (`ctor a01`, `ctor a02`, ...), so registration order, and anything that
-/// depends on it, differs from LLD's. Native and bitcode members alike.
+/// symbol table in insertion order and extracting each matching lazy symbol's
+/// member. `main.o`'s weak reference inserts `m_a02` before `lib.a` is read, so
+/// `a02.o` is extracted first and its constructor runs first (`ctor a02`, `ctor
+/// a01`, `ctor a03`); without that reference the order is the archive's. Native
+/// and bitcode members alike.
 #[test]
 fn lld_undefined_glob_extracts_in_symbol_table_order() {
     if !have("clang") || !have("llvm-ar") {

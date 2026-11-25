@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-30 audit: `.symtab` insertion order in the ld.lld personality and
-//! GNU linker-defined markers in `.dynsym`.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -25,7 +22,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -56,9 +52,6 @@ fn symtab_order(file: &Path, names: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Links with LLD 23 and with bald's ld.lld personality through clang, then
-/// returns, per linker, the `.symtab` order of `names` and the name
-/// llvm-symbolizer gives the address of `names[0]`.
 fn link_and_symbolize(dir: &Path, extra: &[&str], names: &[&str]) -> Vec<(Vec<String>, String)> {
     let bald = bald_as(dir, "ld.lld");
     let mut results = Vec::new();
@@ -85,14 +78,9 @@ fn link_and_symbolize(dir: &Path, extra: &[&str], names: &[&str]) -> Vec<(Vec<St
     results
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang -O1 C, glibc's
-/// strong/weak alias pattern in a static archive, as in `clang -static`
-/// glibc programs). Several global names alias one function, so
-/// llvm-symbolizer, which names an address after the last same-sized alias
-/// in `.symtab`, must print one of them. Which one is cosmetic
-/// (docs/output-order-policy.md): LLD 23 prints `_IO_pub` here, after its
-/// lazy insertion order, and bald may print another alias. The output must
-/// be the same whatever the thread count.
+/// Several global names alias one function, so llvm-symbolizer, which names an
+/// address after the last same-sized alias in `.symtab`, must print one of
+/// them. The output must be the same whatever the thread count.
 #[test]
 fn archive_alias_symbolization_names_a_defining_alias_deterministically() {
     if !tools(&["clang", "nm", "readelf", "llvm-symbolizer", "llvm-ar"]) {
@@ -145,9 +133,6 @@ fn archive_alias_symbolization_names_a_defining_alias_deterministically() {
     }
 }
 
-/// ThinLTO preserves every alias and its binding, but symbol-table order and
-/// the symbolizer's choice among equivalent aliases intentionally follow
-/// Bald's deterministic input order (docs/output-order-policy.md).
 #[test]
 fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
     if !tools(&["clang", "nm", "readelf", "llvm-symbolizer"]) {
@@ -246,17 +231,6 @@ fn dynamic_symbol_names(file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (C program that finds
-/// its own `.eh_frame_hdr` through `__GNU_EH_FRAME_HDR`, as in-process
-/// unwinders and profilers do).
-/// GNU ld defines `__GNU_EH_FRAME_HDR` as a forced-local symbol, so even on
-/// riscv64 and s390x, whose backends export the definitions behind GOT
-/// references in an executable, GNU ld 2.44 (riscv64) / 2.42 (s390x) leaves
-/// it out of `.dynsym`. 738eb2a91 hides a fixed list of image-internal
-/// markers (`__ehdr_start`, `_DYNAMIC`, the array and IRELATIVE bounds)
-/// before the GOT export scan, but not `__GNU_EH_FRAME_HDR`: bald writes it
-/// LOCAL in `.symtab` and still exports it GLOBAL from the `-pie` executable,
-/// publishing an image-internal marker other modules can bind to.
 #[test]
 fn gnu_got_referenced_eh_frame_hdr_marker_stays_out_of_the_riscv_and_s390x_dynamic_symbol_table() {
     let mut ran = false;

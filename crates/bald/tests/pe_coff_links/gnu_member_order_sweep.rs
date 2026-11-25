@@ -1,7 +1,3 @@
-//! Round-19 sweep of the COFF/PE repairs (GNU member order by arrival and
-//! group rescans, COFF weak defaults around LTO): the round-14/15/17 COFF
-//! and MinGW fuzzers re-run against the repaired binary, compared with LLD
-//! 23 lld-link and GNU ld 2.44 (x86_64-w64-mingw32), run under Wine.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -49,8 +45,6 @@ fn mingw_kernel32(t: &P) {
     run(Command::new("x86_64-w64-mingw32-dlltool").arg("-d").arg(t.path("k32.def")).arg("-l").arg(t.path("libk32.a")));
 }
 
-/// Link with GNU ld 2.44 and with bald as `x86_64-w64-mingw32-ld`,
-/// returning each linker's output and image.
 fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [(Output, PathBuf); 2] {
     let link = t.path("x86_64-w64-mingw32-ld");
     if !link.exists() {
@@ -80,26 +74,14 @@ fn data_order(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW gcc C with
-/// `.CRT$XCU` initializers, as mingw-w64's CRT runs them; a static library
-/// member defining two functions, named on the command line before a later
-/// object that calls one of them).
 /// GNU ld loads an archive member when the archive's scan finds any of its
-/// symbols undefined, and its default PE script places input sections in
-/// that load order: `m.o -ll o.o`, where `m.o` calls `lib_main` and `o.o`
-/// calls `lib_helper`, both defined by `libl.a(l.o)` (armap order
-/// `lib_helper`, `lib_main`), loads `l.o` at `-ll` for `m.o`'s reference,
-/// so `data_l` precedes `data_o`, `l`'s initializer runs first and `l.o`'s
-/// `__attribute__((selectany)) int pick` (1) is the copy kept (exit 62:
-/// `pick * 50 + trace`).
-/// bald's arrival-order repair (f2faf36e6) dates the member by the first
-/// armap symbol it defines that anything references, here `lib_helper`,
-/// first referenced by the later `o.o`, so it places `l.o` after `o.o`:
-/// `data_o` before `data_l`, the initializers (and C++ constructors ordered
-/// through `.CRT$XCU`) in the other order and `o.o`'s `pick` (2) kept:
-/// exit 121. With only `m.o`
-/// referencing the member, or `lib_main` first in the armap, bald matches.
-/// (Round-19 MinGW fuzzer seed 19054, with an `inline` COMDAT pair.)
+/// symbols undefined, and its default PE script places input sections in that
+/// load order: `m.o -ll o.o`, where `m.o` calls `lib_main` and `o.o` calls
+/// `lib_helper`, both defined by `libl.a(l.o)` (armap order `lib_helper`,
+/// `lib_main`), loads `l.o` at `-ll` for `m.o`'s reference, so `data_l`
+/// precedes `data_o`, `l`'s initializer runs first and `l.o`'s
+/// `__attribute__((selectany)) int pick` (1) is the copy kept (exit 62: `pick *
+/// 50 + trace`).
 #[test]
 fn gnu_member_arrival_uses_the_reference_that_loaded_it() {
     if !have_mingw() {
@@ -148,25 +130,16 @@ fn gnu_member_arrival_uses_the_reference_that_loaded_it() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW gcc C; static
-/// libraries named again later on the command line, as MinGW gcc's default
-/// list `-lmingw32 -lgcc -lmoldname -lmingwex -lmsvcrt ... -lmingw32 -lgcc
-/// ...` does, or linked as a `--start-group` group).
-/// GNU ld loads a member that a later input needs from an earlier archive
-/// only when it scans that archive again: at its next occurrence on the
-/// command line, or on the group's next pass, which visits the archives in
-/// command-line order; the default PE script places input sections in that
-/// load order. `m.o -lb x.o -la -lb`, where `m.o` calls `t` (libb.a(t.o),
-/// which calls `p` from liba.a(p0.o)) and `x` (x.o, which calls `s` from
-/// libb.a(s.o)), loads t.o, x.o, p0.o and then s.o at the second `-lb`;
-/// `m.o --start-group -l1 -l2 -l3 --end-group` (lib1: p.o, r.o; lib2: q.o,
-/// t.o, s.o; lib3: x.o, with p calling q and q calling r) loads t.o and x.o
-/// on the first pass, p.o, q.o and s.o on the second and r.o on the third.
-/// bald's arrival-order repair (f2faf36e6) dates every member loaded for a
-/// backward reference just after the input that referenced it, as one
-/// event: s.o lands right after x.o, before p0.o, and in the group r.o
-/// before s.o (`-l2 -l3 -l1 -l2 -l1` behaves the same), so `.data`,
-/// `.text` and `.CRT$XCU` initializers follow another order.
+/// GNU ld loads a member that a later input needs from an earlier archive only
+/// when it scans that archive again: at its next occurrence on the command
+/// line, or on the group's next pass, which visits the archives in command-line
+/// order; the default PE script places input sections in that load order. `m.o
+/// -lb x.o -la -lb`, where `m.o` calls `t` (libb.a(t.o), which calls `p` from
+/// liba.a(p0.o)) and `x` (x.o, which calls `s` from libb.a(s.o)), loads t.o,
+/// x.o, p0.o and then s.o at the second `-lb`; `m.o --start-group -l1 -l2 -l3
+/// --end-group` (lib1: p.o, r.o; lib2: q.o, t.o, s.o; lib3: x.o, with p calling
+/// q and q calling r) loads t.o and x.o on the first pass, p.o, q.o and s.o on
+/// the second and r.o on the third.
 #[test]
 fn gnu_rescan_members_follow_the_archive_scan_that_loads_them() {
     if !have_mingw() {
@@ -214,22 +187,10 @@ fn gnu_rescan_members_follow_the_archive_scan_that_loads_them() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (MinGW gcc C: a static
-/// library named before the program's objects, one object calling a
-/// function that a later object defines and the library also provides).
-/// GNU ld searches an archive only for the symbols undefined when it
-/// reaches it and never revisits it: `mm.o -ld u.o def.o`, where `mm.o`
-/// calls `g` (u.o), `u.o` calls `f1`, and both `libd.a(d.o)` and `def.o`
-/// define `f1`, leaves d.o unloaded (`f1` was not yet undefined at `-ld`)
-/// and links `def.o`'s `f1`. bald's MinGW GNU personality loads d.o for
-/// `u.o`'s backward reference although the later `def.o` defines the name
-/// and fails: "duplicate symbol `f1` defined in ./libd.a(d.o) and def.o".
-/// With `def.o` before `u.o` it links; bald's ELF GNU personality links
-/// both orders. An import library in `-ld`'s place fails the same way
-/// ("defined in ./libdi.dll.a(libdi_dll_a_s00000.o) and def.o"), and with
-/// `--allow-multiple-definition` bald then imports the DLL GNU ld never
-/// names. (Round-19 MinGW fuzzer seeds 19231, through `-Bstatic -ldl`, and
-/// 19291.)
+/// GNU ld searches an archive only for the symbols undefined when it reaches it
+/// and never revisits it: `mm.o -ld u.o def.o`, where `mm.o` calls `g` (u.o),
+/// `u.o` calls `f1`, and both `libd.a(d.o)` and `def.o` define `f1`, leaves d.o
+/// unloaded (`f1` was not yet undefined at `-ld`) and links `def.o`'s `f1`.
 #[test]
 fn gnu_backward_reference_does_not_load_a_member_a_later_object_defines() {
     if !have_mingw() {

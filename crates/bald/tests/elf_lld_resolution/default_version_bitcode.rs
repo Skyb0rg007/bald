@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-42 audit: ld.lld-personality symbol resolution against the pinned
-//! LLD 23 after the 9f7ca78de/e24c0c09b repairs (default-version bitcode
-//! names, PROVIDE and `--defsym` over shared and excluded definitions).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -26,7 +22,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `ld.lld`.
 fn bald_lld(dir: &Path) -> PathBuf {
     let link = dir.join("ld.lld");
     if !link.exists() {
@@ -76,33 +71,16 @@ fn dynsym_versions(path: &Path, name: &str) -> Vec<String> {
     found
 }
 
-/// Severity: wrong-output (missing export; programs linking against the
-/// library fail: "undefined symbol: foo"). Input: compiler-generated
-/// (found while probing the 9f7ca78de default-version repair; reduced to
-/// C: a shared library whose non-LTO compatibility file keeps `foo@V1`
-/// and a weak default `foo@@V2` with `.symver`, next to an `-flto` file
-/// that defines the real `foo`, exported through a glibc-style version
-/// script that lists `foo` in both version nodes).
-///
 /// LLD 23 enters `foo@@V2` under its stem `foo`, and when a default-version
 /// name joins an existing symbol the symbol takes the versioned name
 /// (`SymbolTable::insert`: `sym->setName(name)`, `hasVersionSuffix`). So in
-/// `-shared compat.o real.o` the strong bitcode `foo` replaces the weak
-/// native `foo@@V2` body but stays `foo@@V2`; the version script does not
-/// re-version it. The library exports `foo@V1` and `foo@@V2`, and a program
-/// calling `foo` links and prints "foo real" (full or thin LTO, either
-/// order). bald agrees when `real.o` is native, and when both are bitcode.
+/// `-shared compat.o real.o` the strong bitcode `foo` replaces the weak native
+/// `foo@@V2` body but stays `foo@@V2`; the version script does not re-version
+/// it. The library exports `foo@V1` and `foo@@V2`, and a program calling `foo`
+/// links and prints "foo real" (full or thin LTO, either order).
 ///
-/// With a native `compat.o` and a bitcode `real.o` bald writes only
-/// `foo@V1`: the default version is gone, so a program built against the
-/// library cannot link (`undefined symbol: foo`). Without `foo@V1` in the
-/// compat file, bald instead exports `foo@@V1` (after "attempt to reassign
-/// symbol 'foo' of version 'V1' to version 'V2'"), the version the script
-/// gives the plain name. The bitcode winner keeps its plain name instead of
-/// the native `@@` name it joined. Likely: crates/bald-lto-resolution
-/// (`lookup_name` is now used for both personalities, but the merged
-/// symbol's emitted name/version still follow the IR winner) and
-/// crates/bald-resolve-symver (`fold_versions`).
+/// The bitcode winner keeps its plain name instead of the native `@@` name it
+/// joined.
 #[test]
 fn lld_bitcode_definition_joining_a_native_default_version_keeps_the_versioned_name() {
     if !tools(&["clang", "llvm-readelf"]) {

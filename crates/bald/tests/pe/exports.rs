@@ -1,5 +1,3 @@
-//! Windows PE/COFF export tests.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
@@ -40,8 +38,6 @@ fn bald_dll(dll: &Path) -> Command {
     command
 }
 
-/// Bald run as lld-link with [`lld_dll`]'s options, ready for flags and
-/// inputs.
 fn bald_lld_dll(t: &P, dll: &Path) -> Command {
     let mut command = bald_as_lld_link(t.dir.path());
     command.args(["/dll", "/noentry", "/nodefaultlib"]).arg(format!("/out:{}", dll.display()));
@@ -118,11 +114,10 @@ fn short_import_types(implib: &Path) -> (Vec<String>, String) {
     (members, entries.join(" "))
 }
 
-/// `.def` CONSTANT as each reference reads it: lld-link 23 makes the
-/// import member IMPORT_OBJECT_CONST (type 2, even with DATA) offering the
-/// bare name and `__imp_`; GNU ld (either case) changes nothing. GNU ld
-/// also takes and ignores `DESCRIPTION "text"`, which lld-link 23
-/// rejects. Bald refused both as unsupported.
+/// `.def` CONSTANT as each reference reads it: lld-link 23 makes the import
+/// member IMPORT_OBJECT_CONST (type 2, even with DATA) offering the bare name
+/// and `__imp_`; GNU ld (either case) changes nothing. GNU ld also takes and
+/// ignores `DESCRIPTION "text"`, which lld-link 23 rejects.
 #[test]
 fn definition_constant_and_description_match_the_references() {
     if !tools() || !has("llvm-nm") {
@@ -241,10 +236,7 @@ fn constant_imports_bind_their_bare_name_to_the_slot() {
     reads_the_slot(&gnu);
 }
 
-/// Bald imports a function export as code when its output section is
-/// executable even without IMAGE_SCN_CNT_CODE: here a section flagged only
-/// MEM_EXECUTE | MEM_READ. It took CNT_CODE alone as code and gave the
-/// function a DATA member, so callers through the bare name could not link.
+/// MEM_EXECUTE alone, without CNT_CODE, makes a section code.
 #[test]
 fn executable_sections_without_cnt_code_export_code() {
     if !tools() || !has("llvm-nm") {
@@ -282,9 +274,8 @@ fn executable_sections_without_cnt_code_export_code() {
     assert_eq!(libraries[0], libraries[1]);
 }
 
-/// lld-link 23 writes its import library before it numbers the exports:
-/// a member's ordinal/hint field holds the ordinal the export named, or 0.
-/// Bald wrote every export's assigned ordinal there.
+/// lld-link 23 writes its import library before it numbers the exports: a
+/// member's ordinal/hint field holds the ordinal the export named, or 0.
 #[test]
 fn lld_link_import_hints_are_explicit_ordinals_or_zero() {
     if !tools() {
@@ -887,9 +878,8 @@ fn extensionless_library_names_take_dll() {
 }
 
 /// A `.def` file's image base and sizes read with C's base prefixes under
-/// lld-link 23 and GNU ld alike: a leading `0` is octal, so `BASE=010000000`
-/// is 0x200000 and `STACKSIZE 0200000,010` reserves 64 KiB. Bald read
-/// such a number as decimal.
+/// lld-link 23 and GNU ld alike: a leading `0` is octal, so `BASE=010000000` is
+/// 0x200000 and `STACKSIZE 0200000,010` reserves 64 KiB.
 #[test]
 fn definition_numbers_with_a_leading_zero_are_octal() {
     if !tools() {
@@ -1171,8 +1161,7 @@ fn explicit_i386_exports_find_decorated_common_targets() {
 
 /// lld-link (not MinGW) takes an i386 export name with an `@` as a symbol
 /// spelled out: `mul@8` names `mul@8`, not the stdcall `_mul@8`, so it is
-/// undefined. Bald found `_mul@8` and exported `mul@8` from the DLL while
-/// its import library had importers load `mul`.
+/// undefined.
 #[test]
 fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
     if !tools() {
@@ -1209,10 +1198,9 @@ fn i386_lld_link_exports_with_an_at_name_symbols_as_spelled() {
     assert!(readobj(&["--coff-exports"], &dll).contains("Name: _mul@8"));
 }
 
-/// An i386 export of an undecorated name names its C symbol, `_` added,
-/// under lld-link and GNU ld alike: `_bar` is `__bar` and `foo` is
-/// `_foo`, so both are undefined though symbols spelled `_bar` and `foo`
-/// exist. Bald took those spellings as they were and exported them.
+/// An i386 export of an undecorated name names its C symbol, `_` added, under
+/// lld-link and GNU ld alike: `_bar` is `__bar` and `foo` is `_foo`, so both
+/// are undefined though symbols spelled `_bar` and `foo` exist.
 #[test]
 fn i386_exports_name_c_symbols_even_beside_their_own_spelling() {
     if !tools() {
@@ -1883,9 +1871,8 @@ fn gnu_style_duplicate_exports_merge_as_gnu_ld_merges_them() {
 }
 
 /// GNU ld's export list also keys on the `== name` an export lists (none
-/// sorting first), and a name's entries merge into the first: `f1 == zz`
-/// beside a plain `f1` lists `f1`, and of `f2 == b` and `f2 == a` the table
-/// lists `a`. Bald kept the first written.
+/// sorting first), and a name's entries merge into the first: `f1 == zz` beside
+/// a plain `f1` lists `f1`, and of `f2 == b` and `f2 == a` the table lists `a`.
 #[test]
 fn gnu_style_duplicate_exports_keep_the_first_listed_name() {
     if !tools() {
@@ -1953,11 +1940,10 @@ fn lldmingw_selects_mingw_semantics() {
     }
 }
 
-/// Under -lldmingw, lld-link 23 takes MinGW's entries and subsystems: a
-/// DLL enters at `DllMainCRTStartup` (i386 `_DllMainCRTStartup@12`), a
-/// program at `mainCRTStartup` with the console subsystem even beside
-/// `WinMain`, and i386 needs no SafeSEH. Bald took the MSVC CRT's, so a
-/// DLL failed on the undefined `_DllMainCRTStartup`.
+/// Under -lldmingw, lld-link 23 takes MinGW's entries and subsystems: a DLL
+/// enters at `DllMainCRTStartup` (i386 `_DllMainCRTStartup@12`), a program at
+/// `mainCRTStartup` with the console subsystem even beside `WinMain`, and i386
+/// needs no SafeSEH.
 #[test]
 fn lldmingw_takes_mingw_entries_and_subsystems() {
     if !tools() {
@@ -2030,12 +2016,12 @@ fn bald_and_lld(t: &P, args: &[OsString]) -> [(Option<String>, String); 2] {
     })
 }
 
-/// lld-link's MinGW mode decorates i386 exports as C names: `/export:sc@4`
-/// and the `.drectve` `-export:"sc@4" -export:dv,data` of each i386 MinGW
+/// lld-link's MinGW mode decorates i386 exports as C names: `/export:sc@4` and
+/// the `.drectve` `-export:"sc@4" -export:dv,data` of each i386 MinGW
 /// `dllexport` name `_sc@4` and `_dv`, which the export table and import
-/// library list as lld-link's do. It also merges a `SAME_SIZE` COMDAT with
-/// an `ANY` one (GCC's and clang's typeinfo), which lld-link refuses
-/// without `-lldmingw`. Bald refused all three.
+/// library list as lld-link's do. It also merges a `SAME_SIZE` COMDAT with an
+/// `ANY` one (GCC's and clang's typeinfo), which lld-link refuses without
+/// `-lldmingw`.
 #[test]
 fn lldmingw_decorates_i386_exports_and_merges_same_size_comdats() {
     if !tools() {
@@ -2102,14 +2088,13 @@ fn lldmingw_decorates_i386_exports_and_merges_same_size_comdats() {
     }
 }
 
-/// lld-link's MinGW-only options, which lld's MinGW driver passes for GNU
-/// ld's, set what the GNU spellings set: `-kill-at`, `-output-def:`,
+/// lld-link's MinGW-only options, which lld's MinGW driver passes for GNU ld's,
+/// set what the GNU spellings set: `-kill-at`, `-output-def:`,
 /// `-export-all-symbols`, `-exclude-all-symbols`, `-auto-import[:no]`,
-/// `-runtime-pseudo-reloc[:no]`, `-stdcall-fixup[:no]` (a decorated
-/// reference to an undecorated definition only, as lld-link fixes them),
-/// `-lld-allow-duplicate-weak` (no `-l`) and `-wrap:` (which, as lld's,
-/// also redirects a reference to the object's own definition). Bald
-/// rejected each as an unknown flag.
+/// `-runtime-pseudo-reloc[:no]`, `-stdcall-fixup[:no]` (a decorated reference
+/// to an undecorated definition only, as lld-link fixes them),
+/// `-lld-allow-duplicate-weak` (no `-l`) and `-wrap:` (which, as lld's, also
+/// redirects a reference to the object's own definition).
 #[test]
 fn lldmingw_takes_lld_link_mingw_options() {
     if !tools() || !has("llvm-dlltool") {

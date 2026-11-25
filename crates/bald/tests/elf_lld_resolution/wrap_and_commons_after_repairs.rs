@@ -1,9 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-40 audit: ld.lld-personality symbol resolution after the COMMON
-//! owner / LTO chronology repairs (`--wrap` with bitcode inputs, COMMON
-//! ownership with `--exclude-libs`, `-r` partial links), compared with the
-//! pinned LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +22,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `ld.lld`.
 fn bald_lld(dir: &Path) -> PathBuf {
     let link = dir.join("ld.lld");
     if !link.exists() {
@@ -103,26 +97,13 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
-/// Severity: rejection. Input: compiler-generated (found while probing the
-/// c14abfeda `--wrap`/LTO repair; reduced to C: a unit-test program built
-/// with `-flto` that mocks a function with `-Wl,--wrap=fn1`, where the mock
-/// `__wrap_fn1` lives in a shared test library rather than in an object).
+/// LLD 23 redirects the bitcode program's reference to `fn1` to `__wrap_fn1`
+/// (`addWrappedSymbols`), and a shared definition satisfies it: `main.o
+/// libmock.so --wrap=fn1` links and prints `3000`, full or thin LTO, also when
+/// another shared library defines `fn1` itself.
 ///
-/// LLD 23 redirects the bitcode program's reference to `fn1` to
-/// `__wrap_fn1` (`addWrappedSymbols`), and a shared definition satisfies
-/// it: `main.o libmock.so --wrap=fn1` links and prints `3000`, full or thin
-/// LTO, also when another shared library defines `fn1` itself. A native
-/// `main.o`, or the wrapper in a native or bitcode object, links in bald
-/// too.
-///
-/// With a bitcode `main.o` and the wrapper only in a shared library bald
-/// refuses: "undefined symbol: fn1 (strong reference from claimed IR)".
 /// The surviving-IR-reference check charges the unwrapped original name
 /// although every reference was redirected to the shared `__wrap_fn1`.
-/// Likely: crates/bald-elf-lto-diagnostics (`check`'s `names`, which are
-/// not mapped through `--wrap`), together with c14abfeda's
-/// `bald_link_lto_select::wrapping::optimizer_names`, which no longer tells
-/// the plugin about `fn1` when no bitcode file defines it.
 #[test]
 fn lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library() {
     if !tools(&["clang"]) {
@@ -140,29 +121,12 @@ fn lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection (runtime with `--unresolved-symbols=ignore-all`:
-/// the program fails to load, "undefined symbol: __wrap_fn1"). Input:
-/// compiler-generated (found by the round-37 ld.lld resolution fuzzer,
-/// replayed on x86_64 LTO seed 224 and riscv64 ThinLTO seed 458; reduced to
-/// C: an `-flto` test program that declares an optional function weak and
-/// mocks it with `--wrap` in the same translation unit).
-///
 /// LLD 23 redirects every reference to `fn1` to `__wrap_fn1`, weak ones
-/// included, and marks the wrapper used by a regular object so LTO keeps
-/// it. For `main.o f.o --wrap=fn1` (`main.o`, bitcode, declares `fn1`
-/// weak, calls `fn1 ? fn1() : -2` and defines `__wrap_fn1` returning 5;
-/// `f.o` defines `fn1`) the program prints `5`, full or thin LTO; without
-/// `f.o` it prints `5` too. bald agrees for a native `main.o` and for the
-/// wrapper in a separate bitcode file.
-///
-/// With the weak reference and the wrapper in the same bitcode file bald
-/// refuses the link: "undefined symbol: __wrap_fn1"; without `f.o` it
-/// links but the wrapper is gone and the program prints `-2`. The
-/// wrapper's IR definition is not kept visible to the redirected weak
-/// reference: c14abfeda's `bald_link_lto_select::wrapping::optimizer_names`
-/// drops `fn1` from the plugin's wrap list because no bitcode file defines
-/// it, and nothing else roots the same-module `__wrap_fn1`
-/// (crates/bald-link-lto-select/src/wrapping.rs, crates/bald-lto-wrap).
+/// included, and marks the wrapper used by a regular object so LTO keeps it.
+/// For `main.o f.o --wrap=fn1` (`main.o`, bitcode, declares `fn1` weak, calls
+/// `fn1 ? fn1() : -2` and defines `__wrap_fn1` returning 5; `f.o` defines
+/// `fn1`) the program prints `5`, full or thin LTO; without `f.o` it prints `5`
+/// too.
 #[test]
 fn lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper() {
     if !tools(&["clang"]) {
@@ -182,28 +146,11 @@ fn lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: runtime. Input: compiler-generated (found while probing the
-/// ca4468abb `--as-needed` selection repair; reduced to C: a program that
-/// tests for an optional function with a weak declaration and forces it
-/// with `-Wl,-u,fn1`, linked `--as-needed` against a library whose
-/// definition of it is weak).
-///
-/// In LLD 23 the program's weak reference binds to `libw.so`'s weak
-/// `fn1`, and the `-u` root then makes the reference strong
-/// (`Symbol::resolve(Undefined)` keeps the strongest reference binding on
-/// the `SharedSymbol`): the used, non-weak shared symbol makes the library
-/// needed. `main.o --as-needed -lw -u fn1` writes `NEEDED libw.so`, a
-/// strong `fn1` import, and prints `9 1`. Without `-u` neither linker
-/// keeps the library; with a strong definition in the library bald agrees.
-///
-/// bald drops `libw.so` but still writes the strong undefined `fn1` import,
-/// so the program does not load: "symbol lookup error: undefined symbol:
-/// fn1" (PIE and non-PIE; a `-shared` output loses `NEEDED libw.so` and
-/// turns `fn1` weak). ca4468abb removed the `-u` (`StrongReference::Forced`)
-/// exception for weak shared definitions in
-/// crates/bald-layout-dyn-select/src/selection.rs (`collect_initial_demands`)
-/// to repair the `--undefined-glob` case of audit37_lldres, but a `-u` root
-/// is a strong reference where a glob match is not.
+/// In LLD 23 the program's weak reference binds to `libw.so`'s weak `fn1`, and
+/// the `-u` root then makes the reference strong (`Symbol::resolve(Undefined)`
+/// keeps the strongest reference binding on the `SharedSymbol`): the used,
+/// non-weak shared symbol makes the library needed. `main.o --as-needed -lw -u
+/// fn1` writes `NEEDED libw.so`, a strong `fn1` import, and prints `9 1`.
 #[test]
 fn lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library() {
     if !tools(&["clang", "readelf"]) {
@@ -234,12 +181,6 @@ fn dynamic_names(path: &Path, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (found by the round-40
-/// COMMON/`--exclude-libs` fuzzer, x86_64 LTO seeds 20, 54 and 435; reduced
-/// to C: a plugin-host executable that bundles a `-flto` static library,
-/// hides it with `--exclude-libs=ALL`, and exports its API with `-E` (or
-/// `--export-dynamic-symbol` / `--dynamic-list`) and a version script).
-///
 /// LLD 23 runs `excludeLibs` once before LTO and again after it; the second
 /// pass only sees files from archives, so a symbol the LTO object now
 /// defines keeps the version that `scanVersionScript` assigned in between.
@@ -251,18 +192,7 @@ fn dynamic_names(path: &Path, prefix: &str) -> Vec<String> {
 /// `--export-dynamic-symbol=g2` or `--dynamic-list` instead of `-E`. A
 /// native member stays unexported in every case.
 ///
-/// bald models this only for a named version node together with `-E`
-/// (`VersionScript::overrides_archive_exclusion` combined with
-/// `exports_all` in crates/bald-link-lto/src/lib.rs and
-/// crates/bald-lto-symbols order::excluded): with an anonymous node, or
-/// with `--export-dynamic-symbol` / `--dynamic-list`, it leaves `g2` out of
-/// `.dynsym`, so plugins that look the host API up (or `dlsym`) do not
-/// find it. (With `--export-dynamic-symbol` and a DSO referencing the name
-/// bald even refuses the link: "non-exported symbol ... is referenced by
-/// DSO".) The same predicate decides an excluded bitcode COMMON's owner
-/// (`bald_lld_common_owners::exclusions`, seed 593: a `--dynamic-list`ed
-/// COMMON from an excluded ThinLTO member stays local in bald, exported as
-/// `var1@@VX` by LLD).
+/// is referenced by DSO".)
 #[test]
 fn lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic() {
     if !tools(&["clang", "llvm-ar", "llvm-readelf"]) {

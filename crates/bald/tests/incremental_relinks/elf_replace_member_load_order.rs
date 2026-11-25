@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-41 audit: images the re-placing incremental patch leaves,
-//! compared with a fresh (`BALD_CACHE=0`) link of the same inputs, GNU ld
-//! and LLD.
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
@@ -25,7 +22,6 @@ fn stdout_of(program: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// A scratch directory holding `ld` and `ld.lld` symlinks to bald.
 fn scratch() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
@@ -33,24 +29,10 @@ fn scratch() -> tempfile::TempDir {
     temp
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// GNU ld and LLD load archive members in the order the link comes to need
 /// them, and that order is the order of their `.init_array` entries, so of
-/// their constructors. `libreg.a` holds `m1.o` (defines `f1`, a
-/// constructor) before `m2.o` (defines `f2`, which calls `f1`, a
-/// constructor). While `main.o` calls `f1` and `f2`, `m1.o` is loaded
-/// first; once an edit leaves `main.o` calling only `f2`, `m2.o` is loaded
-/// first and pulls in `m1.o` after it, so a full link (GNU ld, LLD, a fresh
-/// bald link of either personality) runs `init m2` before `init m1`. The
-/// re-placing patch's archive check (`bald-elf-replace-inputs`'
-/// `check_archive_demand`) only asks whether a member a changed object no
-/// longer names is still selected, not whether it is selected at the same
-/// place: `m1.o` keeps its old place in the image and the patched program
-/// still runs `init m1` first. Static libraries of self-registering
-/// components (test cases, plugins, codecs) see their registration order
-/// change. Found by fuzzing edits of objects linked with a static library
-/// whose members have constructors.
+/// their constructors. `libreg.a` holds `m1.o` (defines `f1`, a constructor)
+/// before `m2.o` (defines `f2`, which calls `f1`, a constructor).
 #[test]
 fn patch_follows_the_archive_member_load_order_an_edit_changes() {
     if !tool_available("gcc") || !tool_available("ar") {
@@ -117,23 +99,9 @@ fn patch_follows_the_archive_member_load_order_an_edit_changes() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// Under `--icf=all` LLD and a fresh bald link fold `other` (b.c) into the
-/// identical `five` (a.c, first on the line), so both names have
-/// `five`'s address. b.c keeps a pointer to `five` in a constant table
-/// (`.data.rel.ro`) and calls through it; a.c calls `other`. An edit
-/// changes `five`'s body (now `x * 3 + 1`). The re-placing patch of a
-/// folding link (commits d28fac8a9, c42043155) lays the changed `five`
-/// out elsewhere and leaves the old bytes where they were for `other`,
-/// with no jump: "the objects that name it are laid out again". When the
-/// changed object itself names the folded `other`, the unchanged b.o is
-/// not laid out again: its table still holds the old address, and
-/// `run_b(4)` runs the old `five` (22) where a fresh link runs the new one
-/// (13). The program computes a wrong result with no diagnostic, in PIEs
-/// and `-no-pie` executables alike (a `-shared` library of the same
-/// objects is patched correctly). Found by fuzzing `--icf=all` links
-/// whose units hold tables of function pointers.
+/// b.c keeps a pointer to `five` in a constant table (`.data.rel.ro`), and the
+/// changed a.o names the folded `other`: the unchanged b.o's table must follow
+/// `five`'s new body.
 #[test]
 fn lld_icf_patch_repoints_a_table_at_a_changed_function_others_were_folded_into() {
     if !tool_available("gcc") || !tool_available("clang") {

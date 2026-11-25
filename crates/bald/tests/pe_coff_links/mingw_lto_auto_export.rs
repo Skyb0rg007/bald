@@ -1,6 +1,3 @@
-//! Round-35 sweep of the latest non-ELF repairs (MinGW auto-export of LTO
-//! weak definitions, GNU PE auto-export filters): neighbours that diverge
-//! from LLD 23 and GNU ld 2.44.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -9,7 +6,6 @@ use bald_test_support_pe::pe::{P, has, pe_command, reference_mingw_ld, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -47,23 +43,9 @@ fn mingw_clang(t: &P, linker: &Path, args: &[&str]) {
         .env("BALD_CACHE", "0"));
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-flto` /
-/// `-flto=thin` for MinGW: a DLL source with ordinary definitions and C
-/// weak aliases of them, `int alias_fn(int) __attribute__((weak,
-/// alias("impl")));` and `extern int walias __attribute__((weak,
-/// alias("sval")));`, the libc-style "weak alias" idiom, nothing marked
-/// `dllexport`; found probing the a7150cf50 repair).
 /// LLD 23 (MinGW, x86-64 and i686, full and thin LTO) auto-exports `impl`,
 /// `sval` and the source weak definition `hook`, but neither weak alias,
-/// exactly as for the native build. bald also exports `alias_fn` and
-/// `walias` (and puts them in the import library): a7150cf50 made
-/// `CoffObject::lto_weak_definition` treat every weak external of an
-/// LTO-generated object whose target is defined as an auto-exported
-/// definition, but only a source weak definition (target
-/// `.weak.hook.default.*`) is one in LLD; a weak alias names another
-/// external. Before that repair bald matched LLD. Likely
-/// `crates/bald-coff/src/lib.rs` (`lto_weak_definition`) /
-/// `crates/bald-pe-write-exports/src/lib.rs` (`add_all_symbols`).
+/// exactly as for the native build.
 #[test]
 fn lld_mingw_lto_weak_aliases_are_not_auto_exported() {
     if !has("clang") || !has("llvm-readobj") || !has("x86_64-w64-mingw32-gcc") {
@@ -113,22 +95,11 @@ fn lld_mingw_lto_weak_aliases_are_not_auto_exported() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (x86_64-w64-mingw32-gcc
-/// 13 `-O2`, a two-file DLL where `a.c` reads `extern int counter;` defined
-/// in `b.c`; GCC's default medium code model routes the access through a
-/// global `.refptr.counter` pointer; found comparing MinGW GCC DLL builds
-/// against GNU ld 2.44 while probing the a7150cf50 repair).
-/// BFD's PE auto-export never exports names that start with `.` (section
-/// labels and artificial symbols such as `.refptr.*` and `.weak.*`):
-/// GNU ld 2.44 exports `bump counter`, with or without
-/// `--export-all-symbols`, and so does LLD 23. bald's GNU personality also
-/// exports `.refptr.counter` (and lists it in the import library): the
-/// round-34 `gnu_allows` filter (dedf03700, replacing LLD's list that drops
-/// every `.` name) only drops the `.weak.` prefix. `--output-def` then
-/// writes `.refptr.counter @1 DATA`, which `x86_64-w64-mingw32-dlltool -d`
-/// rejects (`Syntax error in def file`). Almost every MinGW GCC DLL
-/// touching data from another object gets such a bogus export. Likely
-/// `crates/bald-pe-auto-export/src/lib.rs` (`gnu_allows`).
+/// BFD's PE auto-export never exports names that start with `.` (section labels
+/// and artificial symbols such as `.refptr.*` and `.weak.*`): GNU ld 2.44
+/// exports `bump counter`, with or without `--export-all-symbols`, and so does
+/// LLD 23. `--output-def` then writes `.refptr.counter @1 DATA`, which
+/// `x86_64-w64-mingw32-dlltool -d` rejects (`Syntax error in def file`).
 #[test]
 fn gnu_mingw_auto_export_skips_gcc_refptr_symbols() {
     if !has("x86_64-w64-mingw32-gcc") || !has("llvm-readobj") {
@@ -178,24 +149,9 @@ fn gnu_mingw_auto_export_skips_gcc_refptr_symbols() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `x86_64-pc-windows-msvc`: a weak default hook,
-/// `__attribute__((weak)) int hook(void) { return N; }` next to a
-/// `int (*volatile refN)(void) = hook;` user (which names clang's
-/// `.weak.hook.default.refN`), in three translation units `d1.c d2.c d3.c` linked in that order after `main.c`;
-/// `d1` and `d3` are built with `-flto` (or `-flto=thin`), `d2` natively;
-/// found by the round-35 re-run of the round-33 COFF native/bitcode mixing
-/// fuzzer, msvc seed 3047, and reduced by hand).
-/// LLD 23 lets a later bitcode weak definition replace an earlier one
-/// (`SymbolTable::addRegular` replaces a weak `DefinedRegular`), and a
-/// native weak external never displaces a bitcode definition, so `d3`'s
-/// hook prevails (exit 43); MinGW ld.lld agrees. bald runs `d1`'s hook
-/// (exit 41): 0dfbb81e7 made `Bindings::weak_winners` keep the *earliest*
-/// IR weak default and localize the later ones whenever the native weak
-/// selection runs. With no native weak copy bald already keeps the last
-/// bitcode default, like LLD. Likely
-/// `crates/bald-pe-lto-support/src/symbols.rs` (`weak_winners`) /
-/// `crates/bald-pe-driver-lto/src/weak.rs`.
+/// LLD 23 lets a later bitcode weak definition replace an earlier one (`SymbolTable::addRegular` replaces a
+/// weak `DefinedRegular`), and a native weak external never displaces a bitcode definition, so `d3`'s hook
+/// prevails (exit 43); MinGW ld.lld agrees.
 #[test]
 fn lld_lto_later_bitcode_weak_default_prevails_over_earlier_one_next_to_a_native_weak_copy() {
     if !has("clang") || !has("llvm-dlltool") {
@@ -286,28 +242,7 @@ fn macho_dylib_loads(image: &Path) -> Vec<(bool, String)> {
     loads
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-35 run of the
-/// round-30 Mach-O `--incremental` weak-import fuzzer, seeds 4232/4248 and
-/// 4255/4259, reduced: an x86-64 or arm64 executable linked
-/// `-dead_strip -framework Foo`; an edit to a second object adds an unused
-/// helper naming a `Foo` symbol).
-/// ld64.lld 23 decides a library's weakness from every object reference,
-/// dead-stripped or not, and so does bald's own full link: (a) when `main`
-/// reads `foo_d` declared `__attribute__((weak_import))` and the new dead
-/// helper takes the address of an ordinary `foo_f`, `Foo` becomes a strong
-/// `LC_LOAD_DYLIB`; (b) when nothing referenced `Foo` (strong load) and the
-/// dead helper calls a `weak_import` `foo_f`, it becomes
-/// `LC_LOAD_WEAK_DYLIB`. The cached patch (`patch-link`) keeps the old
-/// command in both cases, so the patched executable launches without `Foo`
-/// where ld64.lld's refuses to (a), or refuses where it would launch (b).
-/// 6a7d05614 made the patch keep dead-only dylib declarations
-/// (`bald-macho-incr-imports` `declarations::library`), but the
-/// load-command rewrite takes only their presence for libraries it already
-/// tracks, never the strength the new dead declarations carry. Without
-/// `-dead_strip` the patch is right. (b) is the "opposite edit" (seed 4019)
-/// that audit34_nonelfregress::macho_incremental_patch_drops_a_reexported_library_only_dead_code_named
-/// names but does not assert. Likely
-/// `crates/bald-macho-incr-imports/src/policy.rs`.
+/// Without `-dead_strip` the patch is right.
 #[test]
 fn macho_incremental_patch_recomputes_library_weakness_for_new_dead_only_references() {
     if !bald_test_support_macho::macho::have_tools() {

@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 11): realistic compiler output linked with
-//! bald as ld64.lld, checked against the pinned ld64.lld 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -54,22 +51,14 @@ fn header_flags(path: &Path) -> u32 {
     le32(&std::fs::read(path).unwrap(), 24)
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// An image that replaces a dylib's weak definition with a strong one (the
 /// usual `operator new`/`operator delete` replacement of allocators such as
 /// jemalloc, mimalloc or tcmalloc, overriding libc++'s weak definitions) sets
 /// `MH_WEAK_DEFINES`, so dyld's weak coalescing finds it, but not
 /// `MH_BINDS_TO_WEAK`, which says the image *binds to* weak definitions: ld64
 /// sets the former for `overridesWeakExternalSymbols` and the latter only for
-/// `usesWeakExternalSymbols` or weak exports, and ld64.lld 23 sets it only
-/// for weak exports or weak-binding entries. bald sets both, on arm64 and
-/// x86_64, for executables, dylibs and bundles and with both fixup formats:
-/// `bald-macho-finish-emit` computes `binds_to_weak || weak_defines`, and
-/// `weak_defines` already counts strong overrides (`bald-macho-exports`), so
-/// the repair that made a weak *export* set both flags also sets
-/// `MH_BINDS_TO_WEAK` for a strong override. `otool -hv` and dyld see an
-/// image that claims to bind to weak symbols it never binds to.
+/// `usesWeakExternalSymbols` or weak exports, and ld64.lld 23 sets it only for
+/// weak exports or weak-binding entries.
 #[test]
 fn strong_override_of_dylib_weak_definition_sets_only_weak_defines() {
     if !have_clangxx() {
@@ -119,24 +108,14 @@ fn strong_override_of_dylib_weak_definition_sets_only_weak_defines() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// `-ObjC` loads every archive member that holds Objective-C classes or
 /// categories, or Swift code: any `__TEXT,__swift*` section (type and
 /// conformance records the Swift runtime finds by section, with no symbol
-/// anyone references). ld64.lld 23 applies the rule to LLVM bitcode members
-/// too (LLVM's `isBitcodeContainingObjCCategory` matches `__TEXT,__swift`),
-/// so Swift built with LTO (`-lto=llvm-full`, as SwiftPM/Xcode release
-/// builds of static libraries do) keeps its metadata. bald applies the Swift
-/// half of the rule to native members only: for bitcode it asks the loaded
-/// libLTO's `lto_module_has_objc_category` (LLVM 18's checks only
-/// `__objc_catlist`/`__category`) and its own bitstream fallback
-/// (`bald-llvm-irsymtab` `Probe::ObjcCategory`) also omits `__TEXT,__swift`,
-/// so the member is never loaded and its `__swift5_*` records vanish: the
-/// Swift runtime then cannot find those types or protocol conformances
-/// (`as?` casts fail, reflection lookups return nil). The reproducer stands
-/// in for Swift bitcode with a C global placed in `__TEXT,__swift5_types`.
-/// Likely `crates/bald-macho-driver-lto` (bitcode `-ObjC` selection).
+/// anyone references). ld64.lld 23 applies the rule to LLVM bitcode members too
+/// (LLVM's `isBitcodeContainingObjCCategory` matches `__TEXT,__swift`), so
+/// Swift built with LTO (`-lto=llvm-full`, as SwiftPM/Xcode release builds of
+/// static libraries do) keeps its metadata. The reproducer stands in for Swift
+/// bitcode with a C global placed in `__TEXT,__swift5_types`.
 #[test]
 fn objc_flag_loads_bitcode_archive_members_with_swift_sections() {
     let t = Md::new();

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O coalescing audit regressions (round 33): clang-compiled inputs
-//! mixing objects and archive members, linked with bald as ld64.lld and
-//! checked against the pinned ld64.lld 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -65,28 +61,15 @@ fn observe(image: &Path) -> (Vec<String>, u32) {
     (order, u32::from_le_bytes(value.try_into().unwrap()))
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// ld64.lld 23 loads an archive member as soon as it reaches the archive on
-/// the command line, when a name the member defines is already undefined
-/// (`ArchiveFile::fetch` from `addLazyArchive`), so the member's sections
-/// and definitions come before those of every later input. With
-/// `main.o liba.a b.o` (and with `main.o liba.a -force_load libb.a`), where
-/// `main.o` calls `use_a` from `liba.a(a.o)` and `use_b` from `b.o`, and
-/// both `a.o` and `b.o` have a constructor and a weak definition of
-/// `int pick` (1 and 2), ld64.lld runs `ctor_a` before `ctor_b` and keeps
-/// `a.o`'s `pick = 1` (`-t` lists `main.o, liba.a(a.o), b.o`). bald (arm64
-/// and x86_64) materializes lazily extracted members after every input it
-/// loads eagerly (plain objects, `-force_load` and `-all_load` archives;
-/// `extract_archive_members_cached` in `crates/bald-macho-driver-archive`
-/// appends them to `objects`), so `b.o` comes first: `ctor_b` runs before
-/// `ctor_a` and the image keeps `pick = 2`. Static-initializer order and the
-/// coalesced weak definition are runtime-visible, and requirement 1 of
-/// docs/output-order-policy.md keeps weak resolution on LLD's rule. Builds
-/// that list `-force_load` libraries after `-l` libraries (CocoaPods/Xcode
-/// `OTHER_LDFLAGS`) hit the second form. Found by differential fuzzing of
-/// native and bitcode coalescable C++ definitions; the same happens with
-/// `-flto` (full or thin) members.
+/// ld64.lld 23 loads an archive member as soon as it reaches the archive on the
+/// command line, when a name the member defines is already undefined
+/// (`ArchiveFile::fetch` from `addLazyArchive`), so the member's sections and
+/// definitions come before those of every later input. With `main.o liba.a b.o`
+/// (and with `main.o liba.a -force_load libb.a`), where `main.o` calls `use_a`
+/// from `liba.a(a.o)` and `use_b` from `b.o`, and both `a.o` and `b.o` have a
+/// constructor and a weak definition of `int pick` (1 and 2), ld64.lld runs
+/// `ctor_a` before `ctor_b` and keeps `a.o`'s `pick = 1` (`-t` lists `main.o,
+/// liba.a(a.o), b.o`).
 #[test]
 fn lazily_loaded_archive_member_precedes_later_inputs() {
     if !have_tools() {

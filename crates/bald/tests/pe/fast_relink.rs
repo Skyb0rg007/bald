@@ -1,4 +1,3 @@
-//! PE incremental relinks: null links, in-place patches, and their fallbacks.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, file_has_u64, has, header_field, pdb_streams_without_invocation,
@@ -1938,8 +1937,7 @@ fn pdb_publics(pdb: &Path) -> Vec<String> {
 
 /// A cold archive member's zero-filled global turns read-only, its user
 /// edited too: its new section belongs in `.rdata`, not in the `.bss` run
-/// the global's old address lies in, which has no file bytes (writing it
-/// there once overwrote the image's headers).
+/// the global's old address lies in, which has no file bytes.
 #[test]
 fn cold_members_moving_data_between_sections_keep_the_headers() {
     if !tools() {

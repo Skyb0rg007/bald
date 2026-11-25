@@ -1,5 +1,3 @@
-//! Windows PE/COFF core and end-to-end runtime tests.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::fuse_ld_lld;
 use bald_test_support_pe::pe::gcc_bald_command;

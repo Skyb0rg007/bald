@@ -1,8 +1,3 @@
-//! Round-45 COFF differential harness (bald's lld-link and MinGW ld.lld
-//! personalities against LLD 23, scratchpad harness/coff, round-45
-//! vocabulary: TLS, SEH/C++ EH, GCC objects, compiler COMDATs, root options,
-//! resources, PDB): regression tests for the new buckets, each reduced to the
-//! bucket's minimal configuration.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -11,7 +6,6 @@ use bald_test_support_pe::pe::{P, has, readobj};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -55,24 +49,10 @@ fn imports(image: &Path) -> Vec<String> {
     out
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-O1` for
-/// `x86_64-pc-windows-msvc`; the program links a plugin DLL's import library
-/// and forces the DLL dependency with `/includeoptional:plugin_init`, as
-/// MinGW builds do with `-Wl,-u,plugin_init`, which LLD's MinGW driver passes
-/// on as `-includeoptional:`; found by the round-45 COFF harness, bucket
-/// `IMPORT bald- Import dl_x_D_1!t [mingw.exe ut]` (and `[link.exe incot]`),
-/// minimal config `mingw.exe|ut|Mo_x_x_0|dl_x_D_1`).
-/// LLD 23 resolves an optional include that is lazy after all inputs are read
-/// by loading the archive member that defines it, an import library member
+/// LLD 23 resolves an optional include that is lazy after all inputs are read by
+/// loading the archive member that defines it, an import library member
 /// included, and makes it a GC root: the image imports `plug.dll!plugin_init`
-/// exactly as with `/include:`, so the loader maps the DLL. bald writes the
-/// import for `/include:` but drops it for `/includeoptional:` (and MinGW
-/// `-u`): the image has no `plug.dll` import, so the DLL the program depends
-/// on for its side effects is never loaded (in the harness a DLL whose TLS
-/// callback prints at process attach stays silent). `/opt:noref` does not
-/// change bald's result, so this is resolution, not GC. Likely the optional-root
-/// handling in `crates/bald-pe-extract-types` / the PE resolver not loading
-/// import-library members for optional includes.
+/// exactly as with `/include:`, so the loader maps the DLL.
 #[test]
 fn lld_optional_include_imports_a_name_only_an_import_library_defines() {
     if !has("clang") || !has("llvm-dlltool") {
@@ -126,22 +106,8 @@ fn pdb_modules(pdb: &Path, dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-O1` for
-/// `x86_64-w64-mingw32`, one `-flto` object and a native one, linked by
-/// MinGW `ld.lld -m i386pep --pdb=out.pdb`, i.e. `clang -fuse-ld=lld
-/// -Wl,--pdb=`; found by the round-45 COFF harness, bucket `PDB bald+ mod
-/// b:Vx [mingw.exe pdb]` (every bitcode atom), minimal config
-/// `mingw.exe|pdb|Mo_U_w_0|f_V_x_1`).
-/// LLD 23 gives the PDB one module per object LTO compiles and none for the
-/// bitcode inputs: the native object and `<dir>/out.exe.lto.obj`. bald's MinGW
-/// personality still adds an empty module for the bitcode input `a.o` and
-/// names the LTO module `<cwd>/<out.exe.lto.obj>`: angle brackets inside the
-/// path, which is the current directory's rather than the output's. This is audit41_lldlink's
-/// `lld_link_lto_pdb_modules_are_the_lto_objects_lld_names`, repaired for
-/// lld-link (the same link through bald's lld-link now matches LLD) but not
-/// for the MinGW driver's `--pdb` path. Likely the MinGW driver's PDB
-/// request (`crates/bald-pe-driver-load` / `crates/bald-pe-map` `pdb_names`)
-/// not taking the repaired lld-link LTO module naming.
+/// LLD 23 gives the PDB one module per object LTO compiles and none for the bitcode inputs:
+/// the native object and `<dir>/out.exe.lto.obj`.
 #[test]
 fn lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names() {
     if !has("clang") || !has("llvm-pdbutil") {

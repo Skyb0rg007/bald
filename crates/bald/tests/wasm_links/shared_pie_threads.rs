@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 20): wasm-ld personality features
-//! beyond resolution and LTO (shared libraries and `dylink.0`, PIE, threads
-//! and TLS, exception handling, tables, memory layout options, metadata,
-//! wasm64), compared with the pinned LLD 23 wasm-ld and run under Node with
-//! a small `dylink.0` loader written for this audit.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -119,23 +113,15 @@ fn dylink_import_info(module: &Path) -> Vec<String> {
     rows
 }
 
-/// Severity: wrong-output. Input: compiler-generated (PIC fuzzing of a PIE
-/// main module linked against its side modules, Emscripten MAIN_MODULE
-/// style).
-///
-/// wasm-ld 23 lists an import in the `dylink.0` import-info subsection
-/// (weak binding) only while the symbol is still undefined after
-/// resolution. A weak reference (`__attribute__((weak)) extern int wd;`,
-/// `... int wf(void);`) that a shared library on the link line defines
-/// resolves to that library's definition, so the reference's PIE has no
-/// import info at all; without the library it lists `env.wd` and `env.wf`.
-/// Bald writes the weak import info for both symbols in either case: it
-/// looks at the object's own undefined weak symbol and ignores that a
-/// shared-library input defined it. Emscripten's loader reads this
-/// subsection into `weakImports` and then treats `GOT.mem.wd` and `env.wf`
-/// as optional, so a side module that stops providing them is silently
-/// accepted (address 0 / null) instead of failing with "undefined symbol".
-/// Likely `crates/bald-wasm-image-prefix/src/lib.rs` (weak import info).
+/// wasm-ld 23 lists an import in the `dylink.0` import-info subsection (weak
+/// binding) only while the symbol is still undefined after resolution. A weak
+/// reference (`__attribute__((weak)) extern int wd;`, `... int wf(void);`) that
+/// a shared library on the link line defines resolves to that library's
+/// definition, so the reference's PIE has no import info at all; without the
+/// library it lists `env.wd` and `env.wf`. Emscripten's loader reads this
+/// subsection into `weakImports` and then treats `GOT.mem.wd` and `env.wf` as
+/// optional, so a side module that stops providing them is silently accepted
+/// (address 0 / null) instead of failing with "undefined symbol".
 #[test]
 fn weak_reference_defined_by_a_shared_library_input_has_no_weak_import_info() {
     let Some(dir) = wasm_setup() else { return };

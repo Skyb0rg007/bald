@@ -1,11 +1,3 @@
-//! Delay-loaded imports in bald's GNU PE personality must keep working once
-//! `.idata` is read-only. GNU ld 2.44 made `.idata` read-only (binutils
-//! commit db00f6c3, PR 32264, matching Microsoft's linker) but left
-//! `dlltool -y` delay-import address slots in it, so every delay-loaded call
-//! faulted in the delay-load helper (PR 32675). The upstream fix places
-//! delay-import data in its own writable `.didata` section. This test pins
-//! the working behaviour while `audit34_pegnu::gnu_pe_idata_is_read_only`
-//! moves bald's `.idata` to the 2.44 flags.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_pe::pe::{P, has, output_with_timeout, pe_command};
@@ -18,8 +10,6 @@ fn ok(command: &mut Command) {
     assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
-/// The arguments `x86_64-w64-mingw32-gcc` passes to collect2 for `args`,
-/// without the LTO plugin options (bald drives no GCC plugin for PE).
 fn collect2_args(dir: &Path, args: &[&str]) -> Vec<String> {
     let output = Command::new("x86_64-w64-mingw32-gcc").current_dir(dir).arg("-###").args(args).output().unwrap();
     let text = String::from_utf8_lossy(&output.stderr);
@@ -54,14 +44,11 @@ fn collect2_args(dir: &Path, args: &[&str]) -> Vec<String> {
     out
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW gcc objects and a
-/// `dlltool -y` delay-import library). The delay-load helper writes the
-/// resolved address into the delay-import address slot on the first call, so
-/// that slot must lie in a writable section whatever `.idata`'s flags are.
-/// bald's GNU personality must link a program calling `answer` through a
-/// delay-import library so that it runs and exits with `answer(1)` = 42.
-/// GNU ld 2.44 itself puts the slot in read-only `.idata` and the program
-/// faults on the write; the later binutils fix uses a writable `.didata`.
+/// The delay-load helper writes the resolved address into the delay-import
+/// address slot on the first call, so that slot must lie in a writable section
+/// whatever `.idata`'s flags are. GNU ld 2.44 itself puts the slot in read-only
+/// `.idata` and the program faults on the write; later binutils use a writable
+/// `.didata`.
 #[test]
 fn gnu_pe_delay_loaded_call_writes_its_address_slot() {
     let tools = ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-dlltool"];

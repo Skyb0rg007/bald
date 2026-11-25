@@ -1,4 +1,3 @@
-//! Package-local dynamic runtime and compact-relocation policy.
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};

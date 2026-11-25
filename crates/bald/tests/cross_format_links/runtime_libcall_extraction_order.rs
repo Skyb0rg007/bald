@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-21 audit of the non-ELF repairs: WebAssembly runtime-libcall
-//! extraction order ("Preserve WebAssembly runtime extraction order and
-//! resolved exports", "skip unused Wasm libcall queries") and the Mach-O
-//! export-list literal roots, compared with the pinned LLD 23.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -59,34 +54,16 @@ fn run(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {
     command.env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(args).arg("-o").arg(out).output().unwrap()
 }
 
-/// Severity: rejection. Input: compiler-generated (round-21 runtime-libcall
-/// order matrix: 20 libcall names, every ordered pair, a member defining
-/// both names behind an earlier archive defining the second; 132 of 380
-/// pairs diverge).
-///
-/// Before LTO, wasm-ld 23 visits LLVM 23's runtime-libcall names in the
-/// order `lto::LTO::getRuntimeLibcallSymbols` returns them, which is sorted
-/// by name (`__addtf3`, `__ashlti3`, `__divti3`, ..., `fmod`, `fmodf`,
-/// `memcpy`, `memmove`, `memset`, `powf`, `sinf`), and extracts the lazy
-/// bitcode member that defines each name while it is still lazy. With an
-/// LTO `main.o` that uses neither function, an LTO `libfastmath.a(fastfmodf.o)`
-/// defining a faster `fmodf`, and an LTO `libsoftmath.a(fmod.o)` defining
-/// `fmod` plus `fmodf` as a wrapper of it, `main.o libfastmath.a
-/// libsoftmath.a` links with the reference: `fmod` comes first and extracts
-/// `fmod.o`, which already defines `fmodf`. bald visits the names in LLVM
-/// 18's `RTLIB` enum order (`fmodf` before `fmod`, the 128-bit integer
-/// helpers before `__addtf3`, names LLVM 18 lacks such as `__extendhfsf2`
-/// last), so it first extracts `fastfmodf.o` for `fmodf`, then `fmod.o` for
-/// `fmod`, and fails with "duplicate LTO symbol fmodf". With a weak
-/// `fmodf` in the fast member it links but keeps a member the reference
-/// never loads (its constructors run). Likewise, with an LTO-built
-/// builtins archive (`divti3.o`, `multf3.o`, `multi3.o` members) the
-/// members load, and their constructors run, in a different order
-/// (reference: `__divti3`, then the `tf` helpers, then `__multi3`; bald:
-/// `__multi3` first). The repair kept the compiler's
-/// (libLTO 18) sequence only. Likely
-/// `crates/bald-lto-runtime-symbols/src/lib.rs` (`runtime_names_ordered`)
-/// and `crates/bald-wasm-archive-lto/src/lib.rs`.
+/// Before LTO, wasm-ld 23 visits LLVM 23's runtime-libcall names in the order
+/// `lto::LTO::getRuntimeLibcallSymbols` returns them, which is sorted by name
+/// (`__addtf3`, `__ashlti3`, `__divti3`, ..., `fmod`, `fmodf`, `memcpy`,
+/// `memmove`, `memset`, `powf`, `sinf`), and extracts the lazy bitcode member
+/// that defines each name while it is still lazy. With an LTO `main.o` that
+/// uses neither function, an LTO `libfastmath.a(fastfmodf.o)` defining a faster
+/// `fmodf`, and an LTO `libsoftmath.a(fmod.o)` defining `fmod` plus `fmodf` as
+/// a wrapper of it, `main.o libfastmath.a libsoftmath.a` links with the
+/// reference: `fmod` comes first and extracts `fmod.o`, which already defines
+/// `fmodf`.
 #[test]
 fn wasm_runtime_libcall_providers_follow_llvm_23_libcall_order() {
     let Some(dir) = setup(Flavor::WasmLd) else { return };
@@ -123,24 +100,14 @@ fn wasm_runtime_libcall_providers_follow_llvm_23_libcall_order() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (round-21 sweep of the
-/// round-19 wasm repair "Preserve WebAssembly runtime extraction order" over
-/// the other LLD personalities).
-///
-/// ld.lld 23, like wasm-ld, walks the runtime-libcall names before LTO one
-/// at a time (`handleLibcall`) and extracts a lazy bitcode member for a name
-/// only while that name is still lazy; a member extracted for an earlier
-/// libcall defines its other libcalls, so later names pull nothing more.
-/// With an x86-64 LTO `main.o`, `libfast.a` holding a bitcode `memset` and
-/// `libc.a` holding a bitcode `string.o` that defines `memcpy` and `memset`,
-/// `ld.lld -shared main.o libfast.a libc.a` links with the reference
-/// (`memcpy` extracts `string.o`, and `memset` is then defined). bald's
-/// ld.lld personality still collects every libcall whose first provider is
-/// lazy bitcode and extracts them together, pulling `libfast.a(fastset.o)`
-/// as well, and fails with "duplicate symbol: memset". The wasm form
-/// (`audit19_wasm::runtime_libcall_providers_are_extracted_one_libcall_at_a_time`)
-/// was repaired in `crates/bald-wasm-archive-lto` only; the ELF runtime
-/// selection (likely `crates/bald-link-lto`) is unchanged.
+/// ld.lld 23, like wasm-ld, walks the runtime-libcall names before LTO one at a
+/// time (`handleLibcall`) and extracts a lazy bitcode member for a name only while
+/// that name is still lazy; a member extracted for an earlier libcall defines its
+/// other libcalls, so later names pull nothing more. With an x86-64 LTO `main.o`,
+/// `libfast.a` holding a bitcode `memset` and `libc.a` holding a bitcode
+/// `string.o` that defines `memcpy` and `memset`, `ld.lld -shared main.o libfast.a
+/// libc.a` links with the reference (`memcpy` extracts `string.o`, and `memset` is
+/// then defined).
 #[test]
 fn lld_runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
     let Some(dir) = setup(Flavor::LdLld) else { return };
@@ -178,28 +145,15 @@ fn lld_runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (round-21 runtime-libcall
-/// fuzzer, seed 285: a ThinLTO libcall member behind a native archive that
-/// also provides `__multi3`).
-///
-/// wasm-ld 23 extracts a lazy bitcode member for a runtime-libcall name
-/// before LTO, and every definition in that member is in the symbol table
-/// when LTO code generation adds new libcall references, so those
-/// references bind to it and extract no native archive member. With a full
-/// LTO `main.o` multiplying two `__int128` values, a native
-/// `libint128.a(multi3.o)` defining `__multi3`, and a ThinLTO
-/// `libbuiltins.a(int128.o)` defining `__ashlti3` and `__multi3`,
+/// wasm-ld 23 extracts a lazy bitcode member for a runtime-libcall name before
+/// LTO, and every definition in that member is in the symbol table when LTO
+/// code generation adds new libcall references, so those references bind to it
+/// and extract no native archive member. With a full LTO `main.o` multiplying
+/// two `__int128` values, a native `libint128.a(multi3.o)` defining `__multi3`,
+/// and a ThinLTO `libbuiltins.a(int128.o)` defining `__ashlti3` and `__multi3`,
 /// `main.o libint128.a libbuiltins.a` links with the reference: `__multi3`'s
 /// first lazy provider is native, so the walk skips it, `__ashlti3` extracts
-/// `int128.o`, and the generated `__multi3` call binds to it. bald fails with
-/// "duplicate native/LTO symbol __multi3": after LTO it extracts
-/// `libint128.a(multi3.o)` for the generated reference as if `int128.o`'s
-/// definition were not yet visible. The same link with a full-LTO
-/// `int128.o`, or with `libbuiltins.a` before `libint128.a`, matches the
-/// reference. Likely the post-LTO native replay in
-/// `crates/bald-wasm-archive-lto` / `crates/bald-wasm-archive-resolve`
-/// (ranks of ThinLTO runtime IR reached only by the libcall walk, see
-/// "Preserve WebAssembly runtime extraction order").
+/// `int128.o`, and the generated `__multi3` call binds to it.
 #[test]
 fn wasm_thin_lto_runtime_member_definitions_bind_generated_libcalls() {
     let Some(dir) = setup(Flavor::WasmLd) else { return };

@@ -1,4 +1,3 @@
-//! Directory ranges survive /MERGE independently of the physical section header.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{

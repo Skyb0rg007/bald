@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of unwind-table output (`.eh_frame`, `.eh_frame_hdr`)
-//! against GNU ld 2.42/2.44 and ld.lld 23 (UNWIND).
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -13,7 +10,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// bald under `name` (`ld` or `ld.lld`), so it takes that personality.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -37,7 +33,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// Run bald as `personality` with the reuse cache off.
 fn link(dir: &Path, personality: &str, args: &[&str]) -> Output {
     Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
@@ -81,15 +76,9 @@ fn raw_eh_frame(version: u8, augmentation: &str, encoding: u8, directive: &str, 
     text
 }
 
-/// Severity: wrong-output (low: a dead record in `.eh_frame`).
-/// Reference: GNU ld 2.42 and 2.44 remove an FDE whose address range is
-/// zero (`f: .cfi_startproc` / `.cfi_endproc` with no code) from the output
-/// `.eh_frame`; only the non-empty FDEs remain.
-/// Repro: `_start` (1 byte, FDE) plus an empty `f` in `.text.z` → GNU: 1
-/// FDE; bald GNU mode: 2, the second covering `f..f`. The header table
-/// already skips it, so this is bytes only.
-/// Offender: `crates/bald-eh-frame/src/lib.rs` `parse_records` (empty
-/// ranges are only detected for LLD's aliased-row count, never dropped).
+/// GNU ld 2.42 and 2.44 remove an FDE whose address range is zero (`f:
+/// .cfi_startproc` / `.cfi_endproc` with no code) from the output `.eh_frame`;
+/// only the non-empty FDEs remain.
 #[test]
 fn gnu_drops_zero_length_fdes() {
     let dir = scratch("zerolen");
@@ -105,17 +94,9 @@ fn gnu_drops_zero_length_fdes() {
     assert!(records.iter().all(|&(low, high)| high > low), "zero-length FDE kept: {records:x?}");
 }
 
-/// Severity: wrong-output (accepts a link GNU ld refuses).
-/// Reference: GNU ld 2.42 and 2.44 build `.eh_frame_hdr`'s table only as
-/// datarel|sdata4; an FDE whose pc_begin is more than 2 GiB from the header
-/// fails the link (".eh_frame_hdr entry overflow", "final link failed: bad
-/// value"). LLD switches to a datarel|sdata8 table; bald does that in GNU
-/// mode too.
-/// Repro: FDEs with pcrel|sdata8 pc_begin for `_start` (0x400000) and `far`
-/// (0x900000000 by script) → GNU: error; bald GNU mode: links, table
-/// encoding 0x3c.
-/// Offender: `.eh_frame_hdr` table encoding choice (bald-eh-frame /
-/// bald-output-apply-eh header writer) is not personality-dependent.
+/// GNU ld 2.42 and 2.44 build `.eh_frame_hdr`'s table only as datarel|sdata4;
+/// an FDE whose pc_begin is more than 2 GiB from the header fails the link
+/// (".eh_frame_hdr entry overflow", "final link failed: bad value").
 #[test]
 fn gnu_refuses_eh_frame_hdr_entry_overflow() {
     let dir = scratch("hdroverflow");
@@ -134,16 +115,10 @@ fn gnu_refuses_eh_frame_hdr_entry_overflow() {
     assert!(!out.status.success(), "GNU ld refuses an .eh_frame_hdr entry beyond sdata4");
 }
 
-/// Severity: missing diagnostic.
-/// Reference: when GNU ld 2.42/2.44 cannot parse an input `.eh_frame` (an
-/// unknown augmentation character, a CIE version other than 1 or 3) it
-/// keeps the section as is and warns "error in x.o(.eh_frame); no
-/// .eh_frame_hdr table will be created".
-/// Repro: a CIE with augmentation "zRX" → GNU: that warning, header with
-/// no table; bald GNU mode: the same header, no warning.
-/// Offender: `crates/bald-eh-frame/src/lib.rs` `collect_with_policy` (the
-/// opaque-section path sets `Table::Omit` without the warning
-/// `bald_eh_frame_plan::plan` gives).
+/// When GNU ld 2.42/2.44 cannot parse an input `.eh_frame` (an unknown
+/// augmentation character, a CIE version other than 1 or 3) it keeps the
+/// section as is and warns "error in x.o(.eh_frame); no .eh_frame_hdr table
+/// will be created".
 #[test]
 fn gnu_warns_when_eh_frame_cannot_be_parsed() {
     let dir = scratch("opaque");
@@ -157,14 +132,9 @@ fn gnu_warns_when_eh_frame_cannot_be_parsed() {
     assert!(stderr.contains("no .eh_frame_hdr table will be created"), "no warning: {stderr}");
 }
 
-/// Severity: rejection (valid for the reference).
-/// Reference: LLD 23 (`EhReader::getFdeEncoding`) scans the augmentation
-/// string only up to 'R' and returns its encoding, so letters after it are
-/// never examined: "zRX" links (only "zXR" is "unknown .eh_frame
-/// augmentation string").
-/// Repro: CIE augmentation "zRX" → LLD 23: links, two-row header; bald
-/// ld.lld mode: "unsupported augmentation character 'X'".
-/// Offender: `crates/bald-eh-frame-read/src/augmentation.rs` `parse_cie_full`.
+/// LLD 23 (`EhReader::getFdeEncoding`) scans the augmentation string only up to
+/// 'R' and returns its encoding, so letters after it are never examined: "zRX"
+/// links (only "zXR" is "unknown .eh_frame augmentation string").
 #[test]
 fn lld_ignores_augmentation_after_r() {
     let dir = scratch("augafter");
@@ -176,16 +146,11 @@ fn lld_ignores_augmentation_after_r() {
     linked(&dir, "ld.lld", &["x.o", "-o", "out", "--eh-frame-hdr"]);
 }
 
-/// Severity: wrong-output (accepts a link GNU ld refuses).
-/// Reference: GNU ld 2.42 and 2.44 refuse an absolute 4-byte FDE pc_begin
-/// (`R_X86_64_32`, CIE encoding sdata4) in a shared library or PIE:
-/// "relocation R_X86_64_32 against symbol `_start' can not be used when
-/// making a shared object; recompile with -fPIC". Only word-sized absolute
-/// pointers (`R_X86_64_64`) get its PC-relative rewrite.
-/// Repro: CIE encoding 0x0b with `.long _start` → GNU: error; bald GNU
-/// mode: links, rewriting the CIE to 0x1b.
-/// Offender: `crates/bald-eh-frame/src/lib.rs` `parse_records` (`relative`
-/// accepts every absolute width, 0/2/3/4/8/10/11/12).
+/// GNU ld 2.42 and 2.44 refuse an absolute 4-byte FDE pc_begin (`R_X86_64_32`,
+/// CIE encoding sdata4) in a shared library or PIE: "relocation R_X86_64_32
+/// against symbol `_start' can not be used when making a shared object;
+/// recompile with -fPIC". Only word-sized absolute pointers (`R_X86_64_64`) get
+/// its PC-relative rewrite.
 #[test]
 fn gnu_refuses_absolute_32bit_fde_pointer_in_shared_object() {
     let dir = scratch("abs32");
@@ -198,17 +163,9 @@ fn gnu_refuses_absolute_32bit_fde_pointer_in_shared_object() {
     assert!(!out.status.success(), "GNU ld refuses R_X86_64_32 in .eh_frame of a shared object");
 }
 
-/// Severity: wrong-output (accepts a link GNU ld refuses; a malformed
-/// search table).
-/// Reference: GNU ld 2.42 and 2.44 sort the header rows and fail when an
-/// FDE starts inside the previous one's range: ".eh_frame_hdr refers to
-/// overlapping FDEs", "final link failed: bad value". bald already refuses
-/// two FDEs at the same address, but not a partial overlap.
-/// Repro: FDEs `[_start, _start+4)` and `[_start+2, _start+6)` → GNU: error;
-/// bald GNU mode: links with a two-row table.
-/// Offender: `crates/bald-layout-settle/src/unwind.rs` `count` (checks only
-/// repeated pc_begin; the range check is in `header.rs`, used only for
-/// suspect layouts).
+/// GNU ld 2.42 and 2.44 sort the header rows and fail when an FDE starts inside
+/// the previous one's range: ".eh_frame_hdr refers to overlapping FDEs", "final
+/// link failed: bad value".
 #[test]
 fn gnu_refuses_partially_overlapping_fdes() {
     for target in ["_start", "local"] {
@@ -225,17 +182,6 @@ fn gnu_refuses_partially_overlapping_fdes() {
     }
 }
 
-/// Severity: wrong-output (fold decisions depend on an earlier link).
-/// Reference: LLD 23's ICF never folds a section whose FDE has an LSDA
-/// (`iterateFDEWithLSDA` gives each its own class); bald's ld.lld mode
-/// follows that on a fresh link, while GNU mode folds identical functions
-/// with identical exception tables.
-/// Repro: `f1`, `f3` identical with identical `.gcc_except_table.*`; link
-/// once in GNU mode to `out`, then in ld.lld mode to `out` with the default
-/// reuse cache → the ld.lld link reports "removing identical section
-/// (.text.f3)"; fresh, it folds nothing. The reverse order loses GNU's fold.
-/// Offender: `crates/bald-icf-reuse/src/proof.rs` `key` (the candidate key
-/// omits the personality whose rules built the candidate).
 #[test]
 fn icf_reuse_does_not_carry_folds_across_personalities() {
     let dir = scratch("icfreuse");
@@ -266,17 +212,11 @@ fn icf_reuse_does_not_carry_folds_across_personalities() {
     assert!(!lld.contains("removing identical section"), "ld.lld mode folds an LSDA section after a GNU link: {lld}");
 }
 
-/// Severity: wrong-output (low: an extra header and segment).
-/// Reference: GNU ld 2.42 and 2.44 build `.eh_frame_hdr` only for the
-/// output section named `.eh_frame`; when a script collects the input
-/// `.eh_frame` sections into another name (`.myeh : { *(.eh_frame) }`) the
-/// `.eh_frame_hdr` statement stays empty and is removed, and no
-/// `PT_GNU_EH_FRAME` is written. LLD 23 writes the header regardless.
-/// Repro: `SECTIONS { .text : {..} .eh_frame_hdr : { *(.eh_frame_hdr) }
-/// .myeh : { *(.eh_frame) } }` with `--eh-frame-hdr` → GNU: no
-/// `.eh_frame_hdr`, no `PT_GNU_EH_FRAME`; bald GNU mode: both.
-/// Offender: the GNU-mode header decision (bald-layout-unwind /
-/// bald-elf-replace-eh) keys on the input sections, not the output name.
+/// GNU ld 2.42 and 2.44 build `.eh_frame_hdr` only for the output section named
+/// `.eh_frame`; when a script collects the input `.eh_frame` sections into
+/// another name (`.myeh : { *(.eh_frame) }`) the `.eh_frame_hdr` statement
+/// stays empty and is removed, and no `PT_GNU_EH_FRAME` is written. LLD 23
+/// writes the header regardless.
 #[test]
 fn gnu_writes_no_eh_frame_hdr_for_a_renamed_eh_frame() {
     let dir = scratch("renamed");
@@ -306,17 +246,11 @@ fn gnu_writes_no_eh_frame_hdr_for_a_renamed_eh_frame() {
     assert!(text.contains(".eh_frame_hdr") && text.contains("GNU_EH_FRAME"), "{text}");
 }
 
-/// Severity: wrong-output (keeps dead code; can fail a link GNU ld completes).
-/// Reference: GNU ld 2.42 and 2.44 never keep a code section alive because
-/// `.eh_frame` refers to it (`bfd_elf_gc_sections`: "Don't keep code
-/// sections referenced by .eh_frame"), whatever the relocation's symbol:
-/// an unreferenced global `f` whose FDE's pc_begin names `f` itself (not
-/// the section symbol) is collected. LLD 23 collects it too.
-/// Repro: `.text.f` with global `f: call missing`, FDE `.long f-.`;
-/// `ld --gc-sections` → GNU: links, `f` gone; bald GNU mode: "undefined
-/// symbol: missing" (and without the call, `f` is kept).
-/// Offender: `crates/bald-gc-unwind/src/lib.rs` `arm_fdes_mode` (GNU mode
-/// pushes the target of every FDE naming a global symbol as a GC root).
+/// GNU ld 2.42 and 2.44 never keep a code section alive because `.eh_frame`
+/// refers to it (`bfd_elf_gc_sections`: "Don't keep code sections referenced by
+/// .eh_frame"), whatever the relocation's symbol: an unreferenced global `f`
+/// whose FDE's pc_begin names `f` itself (not the section symbol) is collected.
+/// LLD 23 collects it too.
 #[test]
 fn gnu_gc_does_not_root_functions_named_by_fdes() {
     let dir = scratch("fderoot");
@@ -362,20 +296,10 @@ fn gnu_zero_range_pruning_preserves_riscv_relocation_computed_ranges() {
     assert_eq!(fdes(&dir.join("out")).len(), 1, "relocated nonempty range must remain");
 }
 
-/// Severity: wrong-output (runtime: unwinding stops early).
-/// Reference: LLD 23's ICF folds empty sections too: clang's
-/// `-ffunction-sections` body of `void e(void){ __builtin_unreachable(); }`
-/// is an empty `.text.e` with a zero-length FDE, and LLD folds every such
-/// section into the object's empty `.text`, dropping their FDEs. bald's
-/// ld.lld mode never considers a zero-size section, so the zero-length
-/// FDEs stay, and LLD's one-row-per-address `.eh_frame_hdr` then points the
-/// next function's address at an empty FDE: `_Unwind_Backtrace` from that
-/// function returns 2 frames (LLD 23: 7).
-/// Repro: empty `.text.e0`/`.text.e1` with FDEs plus `_start`; `ld.lld
-/// --icf=all --print-icf-sections` → LLD: "removing identical section
-/// (.text.e0)" and "(.text.e1)"; bald: neither.
-/// Offender: `crates/bald-icf-candidates/src/lib.rs` `collect_candidates`
-/// (`s.sh_size == 0` skips the section before the candidate checks).
+/// LLD 23's ICF folds empty sections too: clang's `-ffunction-sections` body of
+/// `void e(void){ __builtin_unreachable(); }` is an empty `.text.e` with a
+/// zero-length FDE, and LLD folds every such section into the object's empty
+/// `.text`, dropping their FDEs.
 #[test]
 fn lld_icf_folds_empty_function_sections() {
     let dir = scratch("icfempty");

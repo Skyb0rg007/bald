@@ -1,5 +1,3 @@
-//! Windows PE/COFF import and extended-relocation tests.
-
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assembler, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, bald_msvc, has, hex,

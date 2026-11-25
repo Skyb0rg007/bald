@@ -1,5 +1,3 @@
-//! Mach-O backend tests: lto features.
-
 use bald_test_support_macho::image::{LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB, le32, load_commands, section_size};
 use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_clangxx, ld64, llvm_tool, native_sdk, nm,

@@ -1,5 +1,3 @@
-//! Mach-O backend tests: layout options.
-
 use bald_test_support_macho::image::{
     LC_ID_DYLIB, Segment, dylib_commands, le32, macho_sections, read_at_vmaddr, section, section_size, segments,
 };

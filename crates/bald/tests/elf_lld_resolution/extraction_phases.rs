@@ -1,9 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-24 audit of the ld.lld extraction phases (`-u`, `EXTERN`, `-e`,
-//! `--undefined-glob`, `--defsym`, `PROVIDE`, `--wrap`, `--trace-symbol`,
-//! dynamic lists, LTO members) and the output symbol-table writer, by
-//! differential fuzzing against LLD 23.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -53,22 +48,11 @@ static inline void say(const char *s, unsigned long n) {
 }
 "#;
 
-/// Severity: runtime. Input: compiler-generated (a freestanding x86-64
-/// program whose startup code `_start` lives in `libcrt0.a` together with a
-/// weak default `board_init` hook, and a driver library whose members are
-/// registered with `--undefined-glob='driver_*'` and which carries its own
-/// weak `board_init`; extraction-phase fuzzer seeds 14/149, reduced).
-///
-/// LLD 23 handles the entry symbol before `--undefined-glob`: after reading
-/// the inputs it extracts the archive member defining `--entry` (default
-/// `_start`), and only then walks the symbol table for the glob patterns. So
-/// `crt0.o` is loaded first and its weak `board_init` is the one that
-/// prevails; the program prints "crt0 board_init". bald queues the glob
-/// matches ahead of the entry root (`bald-elf-archive-prepare` chains the
-/// expanded `--undefined-glob` names before `extract_only`, which holds the
-/// entry), so `uart.o` is extracted first, its weak `board_init` wins and the
-/// program runs the wrong hook ("uart board_init"); `.text` order and
-/// `.init_array` order follow the same wrong extraction order.
+/// LLD 23 handles the entry symbol before `--undefined-glob`: after reading the
+/// inputs it extracts the archive member defining `--entry` (default `_start`),
+/// and only then walks the symbol table for the glob patterns. So `crt0.o` is
+/// loaded first and its weak `board_init` is the one that prevails; the program
+/// prints "crt0 board_init".
 #[test]
 fn lld_entry_member_is_extracted_before_undefined_glob_matches() {
     if !have("clang") || !have("llvm-ar") {
@@ -135,25 +119,12 @@ fn clang_link_and_run(dir: &Path, linker: &Path, out: &str, args: &[&str]) -> St
     format!("rc={:?} {}", run.status.code(), String::from_utf8_lossy(&run.stdout))
 }
 
-/// Severity: runtime. Input: compiler-generated (a program that calls
-/// `core_init` from `libcore.a`, whose member probes an optional plugin
-/// through a weak reference, and a plugin library whose self-registering
-/// members are pulled in whole with `--undefined-glob='plugin_*'`;
-/// extraction-phase fuzzer seed 1098, reduced).
-///
 /// LLD 23 walks `--undefined-glob` matches in global symbol-table insertion
 /// order. `core.o` is extracted while `libcore.a` is read (for `main`'s
-/// reference), and parsing it inserts its weak undefined `plugin_zlib`
-/// before `libplugins.a` publishes its lazy `plugin_gzip`/`plugin_zlib`. So
-/// the glob snapshot is `plugin_zlib, plugin_gzip`: `zlib.o` is extracted
-/// first and its constructor registers first. Commit 917baa7c4 made
-/// `bald-resolve-extract-globs::expand_inputs` skip the undefined
-/// declarations of every archive-member summary (`lazy`), which is right for
-/// members that are still unextracted when the glob runs but wrong for
-/// members already extracted while the inputs were read: bald now orders
-/// `plugin_gzip` first, extracting `gzip.o` first and running the
-/// registration constructors in the opposite order ("register gzip" before
-/// "register zlib"); section and symbol order follow.
+/// reference), and parsing it inserts its weak undefined `plugin_zlib` before
+/// `libplugins.a` publishes its lazy `plugin_gzip`/`plugin_zlib`. So the glob
+/// snapshot is `plugin_zlib, plugin_gzip`: `zlib.o` is extracted first and its
+/// constructor registers first.
 #[test]
 fn lld_undefined_glob_keeps_weak_reference_insertion_of_a_member_extracted_while_reading() {
     if !have("clang") || !have("llvm-ar") {

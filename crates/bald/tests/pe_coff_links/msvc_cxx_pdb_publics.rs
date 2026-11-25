@@ -1,6 +1,3 @@
-//! Round-11 lld-link audit: MSVC-ABI C++ (clang `*-pc-windows-msvc` objects
-//! with vftables, RTTI, EH, thread-safe statics, CFG, PDBs) linked by the
-//! lld-link personality and compared with LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -8,8 +5,6 @@ use bald_test_support_pe::pe::{P, bald_as_lld_link, has, run, tools};
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Link `args` with the reference lld-link and with bald as lld-link into
-/// `<stem>.ref.dll` and `<stem>.bald.dll` (PDBs next to them).
 fn link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
@@ -34,18 +29,11 @@ fn pdb_publics(pdb: &std::path::Path) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output. Input: compiler-generated (the weak-default
-/// pattern of compiler-rt's Windows sanitizer runtimes and MSVC's CRT:
-/// `#pragma comment(linker, "/alternatename:hook=hook_default")`).
 /// lld-link resolves an undefined symbol through its `/ALTERNATENAME` by
 /// turning it into a defined symbol of its own name at the target's address
-/// (`Undefined::resolveWeakAlias` copies the `Defined`), so the alias name is
-/// a public of the PDB (and an entry of `/DEBUG:SYMTAB`'s symbol table) next
-/// to the target's. bald resolves the references but never materialises the
-/// alias name: the PDB has `hook_default` and no `hook` public (the COFF
-/// symbol table likewise lacks it), so a debugger or symbol server lookup by
-/// the name the program uses (`bp mod!hook`, `SymFromName("hook")`) finds
-/// nothing, although the same image exports `hook`.
+/// (`Undefined::resolveWeakAlias` copies the `Defined`), so the alias name is a
+/// public of the PDB (and an entry of `/DEBUG:SYMTAB`'s symbol table) next to
+/// the target's.
 #[test]
 fn alternatename_alias_is_a_pdb_public() {
     if !tools() || !has("llvm-pdbutil") {

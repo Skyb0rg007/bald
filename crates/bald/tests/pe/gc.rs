@@ -1,4 +1,3 @@
-//! PE COMDAT reachability and its interaction with debug/import metadata.
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, assert_windows_exit, bald, bald_as_lld_link, bald_msvc, has, lld_link, readobj, reference_mingw_ld, run,

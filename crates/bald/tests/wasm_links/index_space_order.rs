@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 3): index-space and metadata order
-//! that differs from the pinned wasm-ld 23.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -58,8 +56,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Links `objects` with the reference wasm-ld and with bald, each into its own
-/// `out.wasm`, and returns (reference, bald) module bytes.
 fn link_both(dir: &Path, args: &[&str], objects: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
     let mut modules = Vec::new();
     for (label, reference) in [("ref", true), ("bald", false)] {
@@ -231,21 +227,13 @@ fn linking_symbols(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: wrong-output.
 /// wasm-ld 23 numbers the functions it synthesizes (`__wasm_call_ctors`,
-/// `__wasm_init_memory`, `__wasm_apply_data_relocs`, the trap stubs of weak
-/// and ignored undefined functions) before every input function: its
-/// `Writer::assignIndexes` adds `ctx.syntheticFunctions` first. This holds
-/// in executables, shared-memory output, PIE and shared libraries, with and
-/// without garbage collection. Bald gives them indices after the last input
-/// function (`bald-wasm-memory-values` puts the stubs and `ctors_id` after
-/// `memory.functions`, and `bald-wasm-image-layout` numbers the rest from
-/// there), so every input function's index, and with it the export, element,
-/// start and name sections, the code order and the code offsets in DWARF,
-/// differ from wasm-ld's in any output with a constructor dispatcher or
-/// another linker function (every `--no-gc-sections` link). Only command
-/// export wrappers come last in wasm-ld too. Bald's own type ordering
-/// (`bald-wasm-used-types`) already assumes wasm-ld's order.
+/// `__wasm_init_memory`, `__wasm_apply_data_relocs`, the trap stubs of weak and
+/// ignored undefined functions) before every input function: its
+/// `Writer::assignIndexes` adds `ctx.syntheticFunctions` first. This holds in
+/// executables, shared-memory output, PIE and shared libraries, with and
+/// without garbage collection. Only command export wrappers come last in
+/// wasm-ld too.
 #[test]
 fn linker_functions_are_numbered_before_input_functions() {
     let Some(temp) = setup() else { return };
@@ -269,16 +257,12 @@ fn linker_functions_are_numbered_before_input_functions() {
     assert_eq!(names(&bald, 1), expected);
 }
 
-/// Severity: wrong-output.
 /// When a function is called with a signature other than its definition's,
-/// wasm-ld 23 sends the mismatched callers to a `signature_mismatch:NAME`
-/// trap stub, a synthetic function numbered before the input functions (as
-/// all of `ctx.syntheticFunctions`), so its type is registered first too.
-/// Bald numbers the stub among the input functions, after the functions of
-/// the object that made the mismatched call, so the function indices (exports,
-/// names, code order) and the type section order differ from wasm-ld's.
-/// Separate from the constructor/init functions above: the stub is placed by
-/// the object's own function list, not after it.
+/// wasm-ld 23 sends the mismatched callers to a `signature_mismatch:NAME` trap
+/// stub, a synthetic function numbered before the input functions (as all of
+/// `ctx.syntheticFunctions`), so its type is registered first too. Separate
+/// from the constructor/init functions above: the stub is placed by the
+/// object's own function list, not after it.
 #[test]
 fn signature_mismatch_stubs_are_numbered_before_input_functions() {
     let Some(temp) = setup() else { return };
@@ -318,17 +302,9 @@ fn signature_mismatch_stubs_are_numbered_before_input_functions() {
     assert_eq!(section(&bald, 1, ""), section(&reference, 1, ""), "type section");
 }
 
-/// Severity: wrong-output.
 /// wasm-ld 23 orders a shared library's `GOT.mem`/`GOT.func` imports by the
-/// first relocation that needs each entry, scanning each input's functions
-/// and then its data (`scanRelocations` calls `ImportSection::addGOTEntry`).
-/// Bald adds the GOT imports of undefined data symbols first, while
-/// resolving symbols, and then the rest (defined preemptible symbols and
-/// functions) sorted by object and symbol index (a `BTreeSet`), so the GOT
-/// global indices, and the import order the dynamic loader sees, differ:
-/// for `da` (defined), `ea` (undefined), `db`, `eb` referenced in that order
-/// wasm-ld imports `GOT.mem.da, ea, db, eb` and Bald `ea, eb, da, db`.
-/// (`bald-wasm-imports`, imports.rs.)
+/// first relocation that needs each entry, scanning each input's functions and
+/// then its data (`scanRelocations` calls `ImportSection::addGOTEntry`).
 #[test]
 fn shared_library_got_imports_follow_first_reference() {
     let Some(temp) = setup() else { return };
@@ -354,14 +330,10 @@ fn shared_library_got_imports_follow_first_reference() {
     assert_eq!(got(&bald), expected);
 }
 
-/// Severity: wrong-output.
 /// In PIC output (shared libraries and PIE) wasm-ld 23 imports
 /// `env.__stack_pointer` before `env.__memory_base` and `env.__table_base`:
 /// they are undefined synthetic symbols created in that order, and imports
-/// follow symbol-table order. Bald pushes the two bases first and the stack
-/// pointer after them (`bald-wasm-imports`, the fixed list in imports.rs), so
-/// whenever code uses the stack pointer the three global indices, and the
-/// import order a loader sees, differ from wasm-ld's.
+/// follow symbol-table order.
 #[test]
 fn pic_stack_pointer_import_precedes_memory_and_table_bases() {
     let Some(temp) = setup() else { return };
@@ -385,16 +357,10 @@ fn pic_stack_pointer_import_precedes_memory_and_table_bases() {
     assert_eq!(env(&bald), expected);
 }
 
-/// Severity: wrong-output.
 /// wasm-ld 23 defines its synthetic globals in creation order:
 /// `__stack_pointer`, then (with shared memory) `__tls_base`, `__tls_size`,
-/// `__tls_align`, then the optional ones (`__memory_base`, `__table_base`,
-/// and without shared memory `__tls_base`). Bald numbers them in the order
-/// the inputs' symbols first name them, so an object whose code reads a
-/// thread-local before it touches the stack pointer gets `__tls_base` as
-/// global 0 and `__stack_pointer` as global 1; every `global.get`/`set` of
-/// them and the name section differ from wasm-ld's (with and without shared
-/// memory).
+/// `__tls_align`, then the optional ones (`__memory_base`, `__table_base`, and
+/// without shared memory `__tls_base`).
 #[test]
 fn synthetic_globals_follow_wasm_ld_creation_order() {
     let Some(temp) = setup() else { return };
@@ -415,15 +381,10 @@ fn synthetic_globals_follow_wasm_ld_creation_order() {
     assert_eq!(names(&bald, 7), expected);
 }
 
-/// Severity: wrong-output.
-/// When the inputs use explicit table symbols (no MVP object pins the
-/// function table to index 0), wasm-ld 23 numbers the tables the inputs
-/// define first and the linker's `__indirect_function_table` after them
-/// (`ctx.syntheticTables` follow the input tables in `assignIndexes`). Bald
-/// always makes the function table table 0, so an object that defines an
-/// `externref` table gets it as table 1: `table.get`/`call_indirect`
-/// immediates, the element segment's table index and `--export-table`'s
-/// export differ from wasm-ld's.
+/// When the inputs use explicit table symbols (no MVP object pins the function
+/// table to index 0), wasm-ld 23 numbers the tables the inputs define first and
+/// the linker's `__indirect_function_table` after them (`ctx.syntheticTables`
+/// follow the input tables in `assignIndexes`).
 #[test]
 fn input_tables_precede_the_indirect_function_table() {
     let Some(temp) = setup() else { return };
@@ -454,16 +415,10 @@ fn input_tables_precede_the_indirect_function_table() {
     assert_eq!(section(&bald, 4, ""), expected, "table section");
 }
 
-/// Severity: wrong-output.
 /// wasm-ld 23 registers output types in this order: the types each input's
 /// `call_indirect`s name, imports, then the functions' signatures in index
 /// order. Command export wrappers (`run.command_export`) are added after the
-/// input functions, so their (shared) signature is registered there. Bald's
-/// type ordering (`bald-wasm-used-types::retain`) registers the wrappers'
-/// types together with the linker functions before any input function, so
-/// an exported function whose signature is otherwise first used after
-/// another input signature moves ahead of it: type indices in the function
-/// section, the wrappers and every `call_indirect` differ from wasm-ld's.
+/// input functions, so their (shared) signature is registered there.
 #[test]
 fn command_export_wrapper_types_follow_input_function_types() {
     let Some(temp) = setup() else { return };
@@ -503,13 +458,11 @@ fn command_export_wrapper_types_follow_input_function_types() {
     assert_eq!(section(&bald, 1, ""), expected, "type section");
 }
 
-/// Severity: wrong-output.
 /// For an object without table symbols (Clang 18 and older) that takes a
 /// function's address, wasm-ld 23 adds `__indirect_function_table` to its
 /// symbol table while reading that object, so in `--emit-relocs` output the
 /// table symbol follows that object's symbols and precedes those of later
-/// inputs. Bald appends it after every input symbol, so the symbol indices in
-/// the retained `reloc.*` sections differ from wasm-ld's.
+/// inputs.
 #[test]
 fn emit_relocs_legacy_table_symbol_follows_first_legacy_object() {
     let Some(temp) = setup() else { return };
@@ -534,14 +487,10 @@ fn emit_relocs_legacy_table_symbol_follows_first_legacy_object() {
     assert_eq!(linking_symbols(&bald), expected);
 }
 
-/// Severity: wrong-output.
-/// wasm-ld 23 writes a relocatable (`-r`) output's symbol table as it does
-/// for `--emit-relocs`: the global symbols in symbol-table order (the order
-/// the inputs first name them, defined or not), then every input's local
-/// symbols. Bald's partial output keeps each input's symbols in that input's
-/// own order, locals interleaved, so the symbol indices of every retained
-/// relocation and of `.init_array`/COMDAT entries differ from wasm-ld's. (The
-/// `--emit-relocs` writer already lists locals last; this is the separate
+/// wasm-ld 23 writes a relocatable (`-r`) output's symbol table as it does for
+/// `--emit-relocs`: the global symbols in symbol-table order (the order the
+/// inputs first name them, defined or not), then every input's local symbols.
+/// (The `--emit-relocs` writer already lists locals last; this is the separate
 /// `bald-wasm-partial-*` path.)
 #[test]
 fn relocatable_symbol_table_lists_globals_then_locals() {

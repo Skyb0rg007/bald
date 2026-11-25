@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-5 audit of bald against the binary tools that post-process or
-//! inspect linker output (gdb, objdump), driven the way gcc and clang drive
-//! the linker. Expected values are the reference linkers' (GNU ld 2.44,
-//! LLD 23), hard-coded.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -21,8 +16,6 @@ fn have_all(tools: &[&str]) -> bool {
     ok
 }
 
-/// A directory holding bald as `ld` and `ld.lld`, for `gcc -B` and
-/// `clang --ld-path`.
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
     if !dir.exists() {
@@ -59,25 +52,13 @@ fn objdump_disassembly(image: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// Ubuntu's gcc (and any gcc given `-fcf-protection`) marks objects IBT, so
-/// every x86-64 dynamic executable gets an IBT PLT. GNU ld 2.44 lays it out
-/// as `.plt` + `.plt.sec`, which BFD's `get_synthetic_symtab` decodes; gdb
-/// turns those synthetic `lib_work@plt` symbols into solib trampolines named
+/// every x86-64 dynamic executable gets an IBT PLT. GNU ld 2.44 lays it out as
+/// `.plt` + `.plt.sec`, which BFD's `get_synthetic_symtab` decodes; gdb turns
+/// those synthetic `lib_work@plt` symbols into solib trampolines named
 /// `lib_work`, so `gdb -batch -ex 'break lib_work' -ex run ./app` (the usual
 /// scripted-debugging / CI pattern, before the library is loaded) answers
-/// `Breakpoint 1 at ...` and stops in the library. bald writes a mold-style
-/// IBT PLT and, since the round-4 repair, labels each stub with an ordinary
-/// local `STT_FUNC` `.symtab` symbol `lib_work@plt`. objdump now prints the
-/// labels, but gdb reads them as plain text symbols (not trampolines), so
-/// `break lib_work` answers `Function "lib_work" not defined.` and a batch
-/// session never stops; addr2line also attributes the stubs to the last
-/// `STT_FILE` (`crtstuff.c`). Without IBT (`-fcf-protection=none`) bald's
-/// classic PLT is decoded by BFD and the breakpoint resolves.
-/// Found debugging a gcc+bald build of a small libtool/cmake project.
-/// Likely: crates/bald-layout-assign/src/plt_symbols.rs (labels instead of a
-/// `.plt.sec` layout BFD/gdb recognise).
+/// `Breakpoint 1 at ...` and stops in the library.
 #[test]
 fn gnu_ibt_plt_lets_gdb_break_on_library_function_before_run() {
     if !have_all(&["gcc", "gdb"]) || !bald_test_support_base::elf_core::elf_x86_64_host() {
@@ -116,19 +97,8 @@ fn gnu_ibt_plt_lets_gdb_break_on_library_function_before_run() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// The i386 counterpart of the round-4 finding
-/// `gnu_ibt_plt_stubs_are_recognised_by_binutils`, in a separate code path:
-/// a 32-bit program built with `-fcf-protection` (distribution default
-/// flags) gets an IBT PLT. GNU ld 2.44 (`-m elf_i386`) writes `.plt` +
-/// `.plt.sec`, so `objdump -d` names the stubs `<lib_work@plt>` and labels
-/// every call. bald writes its `endbr32` PLT in one `.plt` and the repair's
-/// `name@plt` labels are emitted for x86-64 only
-/// (`options.sections.arch == X86_64` in bald-layout-assign), so objdump
-/// shows `call 1010 <_start-0x40>` and gdb has no stub names.
-/// Likely: crates/bald-layout-assign/src/lib.rs (plt_symbols gate) / the
-/// i386 IBT PLT writer.
+/// GNU ld 2.44 (`-m elf_i386`) writes `.plt` + `.plt.sec`, so `objdump -d`
+/// names the stubs `<lib_work@plt>` and labels every call.
 #[test]
 fn gnu_i386_ibt_plt_stubs_are_recognised_by_binutils() {
     if !have_all(&["clang", "objdump"]) {
@@ -176,18 +146,11 @@ fn gnu_i386_ibt_plt_stubs_are_recognised_by_binutils() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// The ld.lld-personality counterpart: clang with `-fcf-protection=full`
-/// (on a distribution whose crt objects are IBT-marked) gives an IBT
-/// output, and LLD 23 writes `.plt` + `.plt.sec`, so `objdump -d` names the
-/// stubs (`<lib_work@plt>`, `call ... <lib_work@plt>`) and gdb resolves
-/// `break lib_work` before `run`. bald's ld.lld personality writes the
-/// mold-style IBT `.plt` and the round-4 labels are suppressed for it
-/// (`!options.finish.lld`), so the stubs are anonymous: objdump prints
-/// `call 1030 <...>` against a bare `<.plt>` and gdb answers
-/// `Function "lib_work" not defined.`.
-/// Likely: crates/bald-layout-assign/src/lib.rs / the x86-64 IBT PLT writer.
+/// The ld.lld-personality counterpart: clang with `-fcf-protection=full` (on a
+/// distribution whose crt objects are IBT-marked) gives an IBT output, and LLD
+/// 23 writes `.plt` + `.plt.sec`, so `objdump -d` names the stubs
+/// (`<lib_work@plt>`, `call ... <lib_work@plt>`) and gdb resolves `break
+/// lib_work` before `run`.
 #[test]
 fn lld_ibt_plt_stubs_are_recognised_by_binutils() {
     if !have_all(&["clang", "objdump"]) || !bald_test_support_base::elf_core::elf_x86_64_host() {

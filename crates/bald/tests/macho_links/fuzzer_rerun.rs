@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 19): re-run of the round-14..18 Mach-O
-//! resolution, dead-strip, incremental and LTO differential fuzzers against
-//! the repaired ld64.lld personality, compared with the pinned LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -74,29 +70,13 @@ fn weak_loads(image: &Path, install: &str) -> bool {
     dylib_commands(&std::fs::read(image).unwrap()).iter().any(|c| c.name == install && c.cmd == LC_LOAD_WEAK_DYLIB)
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-19 Mach-O
-/// fuzzing, seed 190000; reduced to a compatibility dylib that re-exports
-/// `_opt_feature` from `libopt.dylib` through its export list while its own
-/// code refers to `opt_feature` through an availability-style
-/// `__attribute__((weak_import))` declaration).
-///
-/// A plain (non-pattern) name in `-exported_symbol` /
-/// `-exported_symbols_list` is a strong reference, like `-u`: ld64.lld 23
-/// adds it as a strong undefined, so a name the objects reference only
-/// weakly becomes a strong import and its library is loaded with
-/// `LC_LOAD_DYLIB` (a pattern such as `_opt*` does not strengthen it, and
-/// neither does `-reexported_symbols_list`). With `shim.o -lopt
-/// -exported_symbol _opt_feature` ld64.lld 23 binds `_opt_feature` strongly
-/// and loads `libopt.dylib` normally, native or `-flto`. bald keeps the
-/// object's weak import: the bind is `(weak_import)` and `libopt.dylib`
-/// becomes `LC_LOAD_WEAK_DYLIB`, on arm64 and x86_64, so the shim loads on a
-/// system without libopt and its re-export of `_opt_feature` dangles. The
-/// `-u` form of the same rule was repaired
-/// (`audit18_macholto::u_option_makes_a_weak_import_from_bitcode_strong`,
-/// `audit15_rlto::macho_u_option_makes_a_weak_import_strong`) only for
-/// `opts.undefined` in `crates/bald-macho-prepare` (`weak_imports.remove`);
-/// the export-list literals that the same function checks
-/// ("referenced from -exported_symbol(s_list)") are not applied.
+/// A plain (non-pattern) name in `-exported_symbol` / `-exported_symbols_list`
+/// is a strong reference, like `-u`: ld64.lld 23 adds it as a strong undefined,
+/// so a name the objects reference only weakly becomes a strong import and its
+/// library is loaded with `LC_LOAD_DYLIB` (a pattern such as `_opt*` does not
+/// strengthen it, and neither does `-reexported_symbols_list`). With `shim.o
+/// -lopt -exported_symbol _opt_feature` ld64.lld 23 binds `_opt_feature`
+/// strongly and loads `libopt.dylib` normally, native or `-flto`.
 #[test]
 fn exported_symbol_literal_makes_a_weak_import_strong() {
     if !have_tools() {

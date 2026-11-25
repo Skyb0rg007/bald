@@ -1,5 +1,3 @@
-//! Round-5 audit of the round-1, round-2 and round-4 repairs: neighbouring
-//! cases the repairs left behind, reduced to self-contained reproducers.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -25,24 +23,12 @@ fn short_import_library(t: &P, dll: &str, export: &str, archive: &str) -> PathBu
     library
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW gcc programs linked
-/// against short-format import libraries: MSVC `lib.exe`/`llvm-lib`
-/// `.lib` files shipped by Windows SDKs and vendor DLLs, or `llvm-dlltool`
-/// output; seen with `x86_64-w64-mingw32-gcc m.o libzzz.lib libaaa.lib`
-/// for zeta.dll/alpha.dll, whose DllMain order under Wine flips).
 /// GNU ld's default PE script collects every `.idata$N` input with
 /// `SORT(*)(.idata$N)`, and the import descriptors bfd synthesizes for
 /// short-import (ILF) members are archive members like any other, so GNU ld
-/// 2.44 orders the import directory by archive path: `libaaa.dll.a`
-/// (zeta.dll) before `libzzz.dll.a` (alpha.dll) whatever their command-line
-/// order, also when a dlltool-style (long-format) library sits between
-/// them. The round-4 repair (bald-pe-section-order) applies that archive
-/// order only to long-format members; as `x86_64-w64-mingw32-ld`, bald still
-/// orders descriptors for short-format libraries by library discovery
-/// (bald-pe-write-symbols `imports.rs`: "Descriptor order follows library
-/// discovery"), so alpha.dll is imported, loaded and initialised first.
-/// (LLD 23's MinGW mode keeps command-line order for these, and bald's
-/// ld.lld personality matches it.)
+/// 2.44 orders the import directory by archive path: `libaaa.dll.a` (zeta.dll)
+/// before `libzzz.dll.a` (alpha.dll) whatever their command-line order, also
+/// when a dlltool-style (long-format) library sits between them.
 #[test]
 fn gnu_short_import_descriptors_follow_archive_name_order() {
     if !has("llvm-mc") || !has("llvm-readobj") || !has("llvm-dlltool") {

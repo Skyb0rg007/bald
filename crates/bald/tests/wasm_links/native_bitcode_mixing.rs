@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 33): wasm-ld personality links mixing
-//! native objects, full/thin bitcode, archives and `--start-lib` groups with
-//! COMDAT, weak and alias definitions, compared with the pinned LLD 23
-//! wasm-ld.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -55,7 +50,6 @@ fn archive(dir: &Path, name: &str, members: &[PathBuf]) -> PathBuf {
     path
 }
 
-/// Links with the reference wasm-ld or bald and returns the module bytes.
 fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -186,30 +180,12 @@ fn table_function_names(module: &[u8]) -> Vec<String> {
     out
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-33 wasm-ld
-/// native/bitcode mixing fuzzer: an `--export-all`/`--export-dynamic` C++
-/// program linked as `lib.a t0.o rtc.o` and `--start-lib t1.o --end-lib
-/// t0.o`, where the earlier library member defines a weak hook or an inline
-/// function that the program's own object defines too and the member is never
-/// extracted).
-///
 /// wasm-ld 23 adds every definition of an archive member (or `--start-lib`
 /// object) to the symbol table as a lazy symbol when it reads the library; an
-/// object read later that defines the same name takes over that symbol
-/// entry, so the name keeps the position the library gave it. Exports, which
-/// follow the symbol-table order, list `hook` before the object's earlier
-/// `first`: `hook first second`. docs/compatibility.md promises wasm-ld's
-/// first-seen export order. Bald ranks the name by the native object that
-/// finally defines it and exports `first hook second` (the round-4 repair
-/// `archive_member_symbols_take_their_position_when_the_archive_is_read`
-/// covers members that are extracted, not a lazy name that a later native
-/// object defines; a later bitcode object already keeps the lazy position).
-/// The export section order changes for `--export-dynamic`, `--export-all`,
-/// `--export=` lists and `-shared` side modules, so JS glue that indexes
-/// `WebAssembly.Module.exports()` and module-signature checks see a
-/// different module. Likely the wasm symbol-order / export-order code that
-/// ranks names by their defining input (`crates/bald-wasm-load-order`,
-/// `crates/bald-wasm-image-sections/src/export_order.rs`).
+/// object read later that defines the same name takes over that symbol entry,
+/// so the name keeps the position the library gave it. Exports, which follow
+/// the symbol-table order, list `hook` before the object's earlier `first`:
+/// `hook first second`.
 #[test]
 fn lld_unextracted_library_member_gives_a_later_definition_its_export_position() {
     let Some(temp) = wasm_setup() else { return };
@@ -244,27 +220,14 @@ fn lld_unextracted_library_member_gives_a_later_definition_its_export_position()
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-33 wasm-ld
-/// native/bitcode mixing fuzzer: `-flto`/`-flto=thin -fPIC` C/C++ objects
-/// sharing a hidden global and an `__attribute__((alias))` entry point, the
-/// glibc/musl `strong_alias` idiom, linked into a `-shared --experimental-pic`
-/// side module).
-///
 /// wasm-ld 23 marks a bitcode symbol visible to regular objects only when a
 /// native object uses it, it is exported, or it must not be stripped; an
-/// undefined reference from another bitcode module of a `-shared` link does
-/// not make it visible (`-r=b.o,greeting,` in `--save-temps` resolutions). LTO
-/// therefore internalizes the hidden `greeting` and folds its constant
-/// pointer into the code, so the side module has no data relocations and no
+/// undefined reference from another bitcode module of a `-shared` link does not
+/// make it visible (`-r=b.o,greeting,` in `--save-temps` resolutions). LTO
+/// therefore internalizes the hidden `greeting` and folds its constant pointer
+/// into the code, so the side module has no data relocations and no
 /// `__wasm_apply_data_relocs` export; likewise it internalizes a hidden alias
-/// `al` into its aliasee and names the address-taken function `impl`. Bald
-/// passes every public undefined bitcode reference of a `-shared` link to LTO
-/// as visible to regular objects (`-r=b.o,greeting,x`;
-/// `crates/bald-wasm-lto/src/lto.rs`, `opts.shared() && kind == 0x300`), so
-/// hidden definitions used across bitcode modules stay global: the side
-/// module keeps the pointer in memory, gains a `__wasm_apply_data_relocs`
-/// export that the dynamic loader must call, and names the aliased body `al`
-/// in the `name` section (stack traces, debuggers, profilers).
+/// `al` into its aliasee and names the address-taken function `impl`.
 #[test]
 fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
     let Some(temp) = wasm_setup() else { return };
@@ -359,27 +322,11 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle.as_bytes())
 }
 
-/// Severity: rejection. Input: compiler-generated (round-33 wasm-ld
-/// native/bitcode mixing fuzzer: a freestanding C++ program linked as
-/// `t2.o lib.a t0.o`, where `t2.o` calls into the archive member and both
-/// the member and the later `t0.o` instantiate the same `inline` function;
-/// plain `-O0`..`-O2` objects, no LTO).
-///
 /// wasm-ld 23 extracts an archive member while it reads the archive when an
-/// earlier object already needs one of its definitions, so the member's
-/// COMDAT groups are seen before those of any object after the archive: the
-/// member keeps `_Z3inlv`, the later object's copy is discarded, and its call
-/// binds to the member's definition (the program prints `inl@b`). Bald
-/// resolves the later object's call to the object's own, discarded COMDAT
-/// copy and refuses the link with `reference to discarded COMDAT local
-/// symbol _Z3inlv` (`crates/bald-wasm-gc-walk/src/lib.rs`), with and
-/// without `--gc-sections`, for an archive and for `--start-lib`. The same
-/// link with either object as bitcode, or with the member as a plain object,
-/// links; non-COMDAT weak definitions in the same layout resolve correctly.
-/// Data COMDATs fail the same way (`inline const char *iv` gives `... local
-/// symbol iv`). Any C++ program whose startup or earlier object pulls a
-/// library member that shares an inline function, inline variable, template
-/// or vtable with a later object fails to link.
+/// earlier object already needs one of its definitions, so the member's COMDAT
+/// groups are seen before those of any object after the archive: the member
+/// keeps `_Z3inlv`, the later object's copy is discarded, and its call binds to
+/// the member's definition (the program prints `inl@b`).
 #[test]
 fn lld_archive_member_extracted_while_reading_keeps_its_comdat_for_a_later_object() {
     let Some(temp) = wasm_setup() else { return };

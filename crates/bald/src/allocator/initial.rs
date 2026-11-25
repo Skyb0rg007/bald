@@ -1,5 +1,3 @@
-//! Keep the main thread's initial huge page and defer advice on unused blocks.
-
 fn area() -> (*mut std::ffi::c_void, usize) {
     unsafe extern "C" {
         fn mi_arena_area(id: std::ffi::c_int, bytes: *mut usize) -> *mut std::ffi::c_void;

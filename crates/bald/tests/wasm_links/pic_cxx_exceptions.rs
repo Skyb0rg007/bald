@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 7): wasm-ld personality against the
-//! pinned wasm-ld 23, covering C++ exceptions in PIC output and the
-//! synthetic functions of shared-memory side modules.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -45,8 +42,6 @@ fn compile(dir: &Path, name: &str, extension: &str, source: &str, flags: &[&str]
     object
 }
 
-/// Runs the reference wasm-ld (`reference`) or bald's wasm-ld personality
-/// on `args` and `inputs`, writing `out`.
 fn link(reference: bool, args: &[&str], inputs: &[PathBuf], out: &Path) -> Output {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -58,7 +53,6 @@ fn link(reference: bool, args: &[&str], inputs: &[PathBuf], out: &Path) -> Outpu
     command.args(args).args(inputs).arg("-o").arg(out).output().unwrap()
 }
 
-/// Links `inputs` with both linkers and returns (reference, bald) modules.
 fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
     let mut modules = Vec::new();
     for (reference, out) in [(true, "reference.wasm"), (false, "bald.wasm")] {
@@ -192,19 +186,11 @@ fn names(module: &[u8], kind: u8) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// wasm-ld 23 writes a PIC module's imports (after the memory and table) in
 /// symbol-table order whatever their kind: `ImportSection` keeps one list of
 /// imported symbols, so an undefined exception tag such as `__cpp_exception`
-/// (Clang emits it undefined in `-fPIC -fwasm-exceptions` objects) sits
-/// between the functions the code names before and after it. Bald writes all
-/// function imports first and the tag imports after them, so the import
-/// section (what `WebAssembly.Module.imports` reports), and the type indices
-/// registered in import order, differ from wasm-ld's. Found linking an
-/// Emscripten-style PIE main module with C++ exceptions (`-pie
-/// --experimental-pic`, `__cpp_exception` supplied by the loader); a module
-/// that also uses `-mllvm -wasm-enable-sjlj` places `__c_longjmp` the same way.
+/// (Clang emits it undefined in `-fPIC -fwasm-exceptions` objects) sits between
+/// the functions the code names before and after it.
 #[test]
 fn pic_tag_imports_follow_symbol_order() {
     let Some(temp) = setup() else { return };
@@ -254,17 +240,9 @@ fn pic_tags_keep_earlier_declaration_ranks_of_preemptible_functions() {
     assert_eq!(imports(&bald), expected);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// wasm-ld 23 numbers its synthetic functions in creation order:
-/// `__wasm_call_ctors`, then `__wasm_apply_data_relocs` (a PIC module with
-/// data addresses), then `__wasm_init_memory` (passive segments with shared
-/// memory). Bald gives `__wasm_init_memory` the lower index, so in a
-/// shared-memory side module or PIE with pointer data (any pthreads
-/// Emscripten side module) the two functions swap: the start function index,
-/// the export of `__wasm_apply_data_relocs`, the code order and the name
-/// section differ from wasm-ld's. Round 3 moved the synthetic functions in
-/// front of the input functions; this is their order among themselves.
+/// `__wasm_call_ctors`, then `__wasm_apply_data_relocs` (a PIC module with data
+/// addresses), then `__wasm_init_memory` (passive segments with shared memory).
 #[test]
 fn shared_memory_pic_data_relocs_function_precedes_init_memory() {
     let Some(temp) = setup() else { return };
@@ -285,18 +263,10 @@ fn shared_memory_pic_data_relocs_function_precedes_init_memory() {
     assert_eq!(names(&bald, 1), expected);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// wasm-ld 23 registers a relocatable (`-r`) output's types as it does a
-/// final link's (`Writer::calculateTypes`): first the signatures named by each
+/// wasm-ld 23 registers a relocatable (`-r`) output's types as it does a final
+/// link's (`Writer::calculateTypes`): first the signatures named by each
 /// input's `R_WASM_TYPE_INDEX_LEB` relocations, in relocation order, then
-/// imports and the defined functions' signatures. Round 4 repaired this for
-/// final links (`audit4_wasm::type_section_follows_first_type_relocation`);
-/// bald's separate partial-link writer still registers the object's own type
-/// order, so for the same C file `-r` gives `() -> ()` before `(i32) -> ()`,
-/// the reverse of wasm-ld, and every `call_indirect`, function-section and
-/// import type index of the relocatable output differs. Found partially
-/// linking a WASI-style runtime (`exit.c`'s atexit list) into one object.
+/// imports and the defined functions' signatures.
 #[test]
 fn relocatable_type_section_follows_first_type_relocation() {
     let Some(temp) = setup() else { return };
@@ -318,16 +288,10 @@ fn relocatable_type_section_follows_first_type_relocation() {
     assert_eq!(section(&bald, 1, ""), expected, "type section");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// With `--save-temps`, wasm-ld 23 saves the native object LTO compiled
-/// next to the output (`out.wasm.lto.o` for full LTO; ThinLTO saves one
-/// object per module), as ld.lld does (`out.lto.o`), alongside the
-/// intermediate bitcode stages. Bald's ld.lld personality writes `out.lto.o`,
-/// but its wasm-ld personality writes only the bitcode stages and the
-/// resolution file, so the object a developer inspects to debug an LTO
-/// miscompile (`llvm-objdump -d out.wasm.lto.o`) is missing. Found
-/// debugging an `-flto` wasm32 build of a small C library.
+/// With `--save-temps`, wasm-ld 23 saves the native object LTO compiled next to
+/// the output (`out.wasm.lto.o` for full LTO; ThinLTO saves one object per
+/// module), as ld.lld does (`out.lto.o`), alongside the intermediate bitcode
+/// stages.
 #[test]
 fn save_temps_keeps_lto_object() {
     let Some(temp) = setup() else { return };
@@ -366,18 +330,10 @@ fn map_global_rows(map: &str) -> Vec<String> {
     rows
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// wasm-ld 23's `--Map` lists, under the `GLOBAL` section, the globals that
-/// section defines (in an executable, the linker's own `__stack_pointer`);
-/// a PIE or side module's GOT entries get no row, and imported globals are
-/// not in the section at all. Bald's map lists globals by index without
-/// checking whether they are imported: in a PIE whose code uses the stack it
-/// prints
-/// `0 0 0 __stack_pointer` under `GLOBAL`, though global 0 is the import
-/// `env.__stack_pointer` and the section only holds the GOT entry for
-/// `counter` (global 3). Found reading the map of an Emscripten-style PIE
-/// main module to see what its global section held.
+/// section defines (in an executable, the linker's own `__stack_pointer`); a
+/// PIE or side module's GOT entries get no row, and imported globals are not in
+/// the section at all.
 #[test]
 fn pie_map_lists_no_imported_globals() {
     let Some(temp) = setup() else { return };

@@ -1,19 +1,6 @@
-//! PE relink differential fuzzing: generated C programs compiled for
-//! x86_64-pc-windows-msvc, edited step by step, and linked `/incremental`
-//! through the relink cache and from scratch after every edit. In-place
-//! patches must write the scratch link's bytes; a re-placing patch matches
-//! it in behaviour only, so then the PDB publics must agree and the
-//! programs, run under Wine, must print the same: their checksum, and what
-//! stack walks through `RtlCaptureStackBackTrace` and
-//! `RtlLookupFunctionEntry` found. See `bald-test-support-relink` and the
-//! long mode in `scripts/README.md`.
-//!
-//! Without Wine the programs also call imports, which edits add and remove:
-//! through thunks and `__declspec(dllimport)`, from two DLLs, and from a
-//! delay-loaded third. A re-placing patch's PDB must then hold the records a
-//! fresh link's does, under `pdb_summary`'s normalisation: the same modules,
-//! symbols, contributions, globals and publics, addresses and type indices
-//! aside.
+//! In-place patches must write the scratch link's bytes; a re-placing patch
+//! matches it in behaviour only, so the PDB publics and the programs' output
+//! under Wine must agree. The long mode is in `scripts/README.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

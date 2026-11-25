@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-6 audit of bald against the tools that inspect linker output
-//! (objdump, gdb, symbolizers, packaging scanners). Expected values are the
-//! reference linkers' (GNU ld, LLD 23), hard-coded.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -46,27 +42,13 @@ fn s390x_calls(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Any s390x program or library calling into a shared library gets a lazy
-/// PLT. GNU ld (2.42/2.44 `elf64-s390`) and LLD 23 (SystemZ) both write the
-/// ABI's 32-byte PLT0 and 32-byte entries, which binutils' synthetic symbol
-/// table (`elf_s390_get_synthetic_symtab`, used by objdump and gdb) indexes
-/// by position: entry *i* is `<.rela.plt[i]>@plt`. objdump then labels
-/// every call `brasl %r14,... <lib_add@plt>`, and gdb resolves stubs and
-/// `break lib_add` before `run` through the same names. bald (both the `ld`
-/// and `ld.lld` personalities) writes mold's 48-byte PLT0 with 16-byte
-/// entries, so the position-derived names land on the wrong stubs: the call
-/// to `lib_add` is shown as `<lib_add@plt+0x10>`, the call to `lib_sub` as
-/// `<lib_mul@plt+0x10>`, and the stub named `lib_mul@plt` is really
-/// `lib_mul`'s only by coincidence (with more imports the names drift
-/// further; in a glibc program `lib_add@plt` sits on `lib_mul`'s stub).
-/// A debugger breakpoint on `lib_add@plt` therefore fires on calls to
-/// another function, and disassembly/backtraces name the wrong import.
-/// (The x86 IBT PLT had the same class of problem, fixed by emitting local
-/// `name@plt` symbols; the s390x writer was not covered.)
-/// Likely: the s390x PLT writer (bald-output-* s390x PLT/PLT0 encoding) or
-/// the `name@plt` symbol gate in crates/bald-layout-assign.
+/// Any s390x program or library calling into a shared library gets a lazy PLT.
+/// GNU ld (2.42/2.44 `elf64-s390`) and LLD 23 (SystemZ) both write the ABI's
+/// 32-byte PLT0 and 32-byte entries, which binutils' synthetic symbol table
+/// (`elf_s390_get_synthetic_symtab`, used by objdump and gdb) indexes by
+/// position: entry *i* is `<.rela.plt[i]>@plt`. objdump then labels every call
+/// `brasl %r14,... <lib_add@plt>`, and gdb resolves stubs and `break lib_add`
+/// before `run` through the same names.
 #[test]
 fn s390x_plt_stubs_are_named_for_their_own_imports_by_binutils() {
     if !have_all(&["clang", "s390x-linux-gnu-objdump"]) {

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of ARM64 PE/COFF images (lld-link and `ld.lld -m
-//! arm64pe`) against LLD 23.1.1. Objects come from llvm-mc
-//! (`aarch64-windows-msvc`) and import libraries from llvm-lib; images are
-//! inspected with llvm-readobj and llvm-objdump.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -116,19 +111,11 @@ main:   adrp x16, __imp_imp
         br x16
 ";
 
-/// Severity: wrong-output (code layout: a missing import thunk).
-/// Reference: LLD 23 creates the thunk of every code import whose archive
-/// member is loaded and marks it live whenever GC is off (`ImportFile`
-/// `thunkLive = live = !doGC`; `/opt:noref`, `/debug` without `/opt:ref`,
-/// and the MinGW driver's default), so `.text` ends with `adrp x16; ldr
-/// x16, [x16, #slot]; br x16` even when only `__imp_imp` is referenced.
-/// Repro: `main` loading `__imp_imp` (no reference to `imp`), `d.lib`
-/// from `EXPORTS imp`; `lld-link /entry:main main.obj d.lib /opt:noref`
-/// (also `/debug`, and `ld.lld -m arm64pe` without `--gc-sections`):
-/// LLD 23 `.text` 0x18 bytes with the thunk at 0x100c; bald 0xc, no thunk.
-/// Machine-independent (x64 `jmp *slot(%rip)` likewise).
-/// Offender: crates/bald-pe-write-symbols/src/imports.rs `plan` (thunks
-/// only for referenced thunk symbols, whatever the GC setting).
+/// LLD 23 creates the thunk of every code import whose archive member is loaded
+/// and marks it live whenever GC is off (`ImportFile` `thunkLive = live =
+/// !doGC`; `/opt:noref`, `/debug` without `/opt:ref`, and the MinGW driver's
+/// default), so `.text` ends with `adrp x16; ldr x16, [x16, #slot]; br x16`
+/// even when only `__imp_imp` is referenced.
 #[test]
 fn a34_pearm64_03_unreferenced_import_thunks_are_kept_without_gc() {
     if !tools() {
@@ -157,19 +144,12 @@ __delayLoadHelper2:
         ret
 ";
 
-/// Severity: wrong-output (code bytes).
-/// Reference: LLD 23's ARM64 delay-load code: each `__imp_load_<name>`
-/// thunk is `adrp x17, slot; add x17, x17, :lo12:slot; b tailMerge`, and
-/// the per-DLL `tailMergeARM64` keeps a frame record:
-/// `stp x29, x30, [sp, #-0xe0]!; mov x29, sp; stp x0, x1, [sp, #0x10] ...
-/// mov x1, x17; adrp/add x0, descriptor; adrp/add x2, helper; blr x2;
-/// mov x16, x0; ... ldp x29, x30, [sp], #0xe0; br x16` (0x74 bytes).
-/// Repro: `lld-link /entry:main main.obj helper.obj d.lib /delayload:d.dll`
-/// with `main` calling `imp`: bald writes its own resolver (`sub sp, sp,
-/// #0xd0; str x30, [sp, #0x48]`, no frame record, `blr x17`, 0x78 bytes)
-/// and thunks through x16, so the code and every later `.text` address
-/// differ. The x64 counterpart is A34-LLDLINKOPTS-14.
-/// Offender: crates/bald-pe-import/src/delay/arm64.rs (`resolver`, `thunk`).
+/// LLD 23's ARM64 delay-load code: each `__imp_load_<name>` thunk is `adrp x17,
+/// slot; add x17, x17, :lo12:slot; b tailMerge`, and the per-DLL
+/// `tailMergeARM64` keeps a frame record: `stp x29, x30, [sp, #-0xe0]!; mov
+/// x29, sp; stp x0, x1, [sp, #0x10] ... mov x1, x17; adrp/add x0, descriptor;
+/// adrp/add x2, helper; blr x2; mov x16, x0; ... ldp x29, x30, [sp], #0xe0; br
+/// x16` (0x74 bytes).
 #[test]
 fn a34_pearm64_04_arm64_delay_load_code_is_lld_tail_merge() {
     if !tools() {
@@ -193,18 +173,10 @@ fn a34_pearm64_04_arm64_delay_load_code_is_lld_tail_merge() {
     assert!(code[merge..].iter().any(|insn| insn == "ldp x29, x30, [sp], #0xe0"));
 }
 
-/// Severity: wrong-output (layout of loader-visible delay-load tables).
-/// Reference: LLD 23 (`DelayLoadContents::create`/`getChunks`) emits each
-/// table kind for all DLLs together: `.rdata` gets the directory, then
-/// every DLL's name table, then all hint/name entries, then all DLL names
-/// (no padding between strings); `.data` gets every module handle, then
-/// every DLL's address table. Repro: `/delayload:d.dll /delayload:e.dll`
-/// with imports `imp`, `other` (d.dll) and `eimp` (e.dll): LLD 23 d.dll
-/// handle 0x3000, e.dll handle 0x3008, d.dll IAT 0x3010; d.dll INT 0x2060,
-/// e.dll INT 0x2078. bald lays the tables out per DLL (d.dll handle
-/// 0x3000, IAT 0x3008, e.dll handle 0x3020; e.dll INT after d.dll's
-/// strings, each DLL name padded to 8). Machine-independent.
-/// Offender: crates/bald-pe-import/src/delay.rs `plan`.
+/// LLD 23 (`DelayLoadContents::create`/`getChunks`) emits each table kind for
+/// all DLLs together: `.rdata` gets the directory, then every DLL's name table,
+/// then all hint/name entries, then all DLL names (no padding between strings);
+/// `.data` gets every module handle, then every DLL's address table.
 #[test]
 fn a34_pearm64_05_delay_load_tables_are_grouped_by_kind() {
     if !tools() {
@@ -263,20 +235,10 @@ __guard_check_icall_fptr: .xword 0
 __guard_dispatch_icall_fptr: .xword 0
 ";
 
-/// Severity: wrong-output (code layout; CFG targets off LLD's alignment).
-/// Reference: LLD 23 `createGuardCFTables` raises every chunk of
-/// `addressTakenSyms` to 16-byte alignment, and that set includes the
-/// entry point, each exported function and address-taken import thunks
-/// (`.gfids$y` naming `imp`), not only input sections that `.gfids$y`
-/// lists. Repro: a CFG object (`@feat.00` 0x800) with `ent` (`/entry`),
-/// `exp1` (`/export`) each in its own `.text$x` section and `.gfids$y`
-/// naming the import `imp`; `lld-link /dll /guard:cf /entry:ent
-/// /export:exp1 g.obj lc.obj d.lib`: LLD 23 GuardFidTable 0x180001010,
-/// 0x180001020, 0x180001030; bald 0x18000100C, 0x180001010, 0x180001014.
-/// Not ARM64-only (i386 thunks; x64 thunks are 16-aligned already).
-/// Offender: crates/bald-pe-section-placement/src/guard.rs `aligned` (no
-/// entry/export roots) and crates/bald-pe-write-prepare/src/synthetics.rs
-/// `reserve_import_thunks` (one stride for all thunks).
+/// LLD 23 `createGuardCFTables` raises every chunk of `addressTakenSyms` to
+/// 16-byte alignment, and that set includes the entry point, each exported
+/// function and address-taken import thunks (`.gfids$y` naming `imp`), not only
+/// input sections that `.gfids$y` lists.
 #[test]
 fn a34_pearm64_06_cfg_aligns_entry_exports_and_thunks() {
     if !tools() {
@@ -324,16 +286,9 @@ tab:    .xword imp
     assert!(targets.iter().all(|target| target % 16 == 0), "LLD 23 aligns every CFG target chunk: {targets:#x?}");
 }
 
-/// Severity: wrong-output (layout: Import Directory RVA).
-/// Reference: LLD 23's `ImportDirectoryChunk` has alignment 4 (its lookup
-/// and address tables 8), so in a DLL whose export directory and import
-/// tables share `.rdata` the Import Directory starts at the export data's
-/// end rounded to 4. Repro: `lld-link /dll /export:main /export:exp1234=main
-/// main.obj d.lib e.lib` (`out.exe`): LLD 23 ExportTable 0x2000+0x51,
-/// ImportTableRVA 0x2054, IATRVA 0x20B8; bald 0x2058 and 0x20C0 (the
-/// import block is 8-aligned as a whole). Machine-independent.
-/// Offender: crates/bald-pe-write-prepare/src/synthetics.rs
-/// `add_idata_section` (alignment 8) / bald-pe-import `plan` offsets.
+/// LLD 23's `ImportDirectoryChunk` has alignment 4 (its lookup and address
+/// tables 8), so in a DLL whose export directory and import tables share
+/// `.rdata` the Import Directory starts at the export data's end rounded to 4.
 #[test]
 fn a34_pearm64_07_import_directory_is_four_byte_aligned() {
     if !tools() {
@@ -357,20 +312,11 @@ fn a34_pearm64_07_import_directory_is_four_byte_aligned() {
     assert!(misplaced.is_empty(), "(export name length, export end, ImportTableRVA): {misplaced:#x?}");
 }
 
-/// Severity: wrong-output (code layout: missing range-extension thunk).
-/// Reference: once any branch of an output section is out of range, LLD
-/// 23's `Writer::createThunks` treats every ARM64 branch within `margin`
-/// (100 KiB on the first pass, doubled on each further pass) of its range
-/// limit as out of range, so a TBZ/TBNZ (±32 KiB) always goes through a
-/// thunk then, and an existing thunk is reused only when it is in range
-/// with that margin. Repro: one object, `.text` `main: tbz x0, #1, near;
-/// cbz x1, far; ret`, `.text$b` `near: ret`, `.text$c` 0x110000 bytes,
-/// `.text$d` `far: ret`; `lld-link /entry:main m.obj`: LLD 23 `tbz` to a
-/// thunk at 0x100c (`adrp/add/br` to `near` at 0x1024), `cbz` to a thunk
-/// at 0x1018; bald branches straight to `near` at 0x1018 (`.text` 0x110024
-/// vs LLD's 0x110030).
-/// Offender: crates/bald-pe-range-thunks/src/lib.rs `sites`/`place`
-/// (only branches out of range get thunks).
+/// Once any branch of an output section is out of range, LLD 23's
+/// `Writer::createThunks` treats every ARM64 branch within `margin` (100 KiB on
+/// the first pass, doubled on each further pass) of its range limit as out of
+/// range, so a TBZ/TBNZ (±32 KiB) always goes through a thunk then, and an
+/// existing thunk is reused only when it is in range with that margin.
 #[test]
 fn a34_pearm64_08_range_thunk_pass_uses_lld_margin() {
     if !tools() {
@@ -421,15 +367,6 @@ fn ld_lld(dir: &Path, args: &[&str]) -> Output {
     Command::new(link).current_dir(dir).env("BALD_CACHE", "0").args(["-m", "arm64pe"]).args(args).output().unwrap()
 }
 
-/// Severity: wrong-output (diagnostic text).
-/// Reference: LLD 23 (`ld.lld -m arm64pe`, MinGW auto-import) warns
-/// "runtime pseudo relocation in ai.o against symbol dat is too narrow
-/// (only 32 bits wide); this can fail at runtime depending on memory
-/// layout" for an ADDR32/REL32 auto-import; bald's warning stopped after
-/// "wide)". Machine-independent (x64 likewise).
-/// Repro: `ai.o` `.data` `.word dat` against an import library's `dat`,
-/// `ld.lld -m arm64pe ai.o rt.o libd.a`.
-/// Offender: crates/bald-pe-image-relocations/src/pseudo_reloc.rs.
 #[test]
 fn a34_pearm64_09_narrow_pseudo_relocation_warning_is_lld_text() {
     if !tools() {
@@ -473,18 +410,9 @@ fn string_table(image: &Path) -> (u32, Vec<(u32, String)>) {
     (size, strings)
 }
 
-/// Severity: wrong-output (image string-table layout and size).
-/// Reference: LLD 23 builds the image COFF string table (MinGW,
-/// `/debug:dwarf`, `/debug:symtab`) with LLVM's `StringTableBuilder`,
-/// which merges a name that is a suffix of another into it and orders the
-/// strings by reversed name. Repro: `ld.lld -m arm64pe tm.o` with
-/// external `abc_longname1`, `c_longname1`, `zzzzzzzzzzz`, `aaaaaaaaaaaaa`
-/// and `mainCRTStartup`: LLD 23 string table 59 bytes (`zzzzzzzzzzz`,
-/// `mainCRTStartup`, `aaaaaaaaaaaaa`, `abc_longname1`, with `c_longname1`
-/// pointing 2 bytes into `abc_longname1`); bald 71 bytes, one string per
-/// symbol in symbol order. Machine-independent; A34-LLDLINKOPTS-12 fixed
-/// only the section names' place.
-/// Offender: crates/bald-pe-coff-symtab/src/lib.rs `append`.
+/// LLD 23 builds the image COFF string table (MinGW, `/debug:dwarf`,
+/// `/debug:symtab`) with LLVM's `StringTableBuilder`, which merges a name that
+/// is a suffix of another into it and orders the strings by reversed name.
 #[test]
 fn a34_pearm64_12_image_string_table_merges_tails() {
     if !tools() {
@@ -504,18 +432,11 @@ fn a34_pearm64_12_image_string_table_merges_tails() {
     assert_eq!(size, 59, "LLD 23 tail-merges c_longname1 into abc_longname1: {strings:?}");
 }
 
-/// Severity: wrong-output (missing diagnostics).
-/// Reference: lld-link 23 `inferSubsystem` warns "found main and WinMain;
-/// defaulting to /subsystem:console" when an image without /subsystem
-/// defines both a console and a GUI `main`, and `findDefaultEntry` warns
-/// "found both wmain and main; using latter" (or "found both wWinMain and
-/// WinMain; using latter") when it picks the CRT entry. Repro: `ent.obj`
-/// defining `main`, `wmain`, `WinMain` and `mainCRTStartup`; `lld-link
-/// /nodefaultlib ent.obj`: LLD 23 prints both warnings (and picks
-/// `mainCRTStartup`, console); bald picks the same and prints nothing.
-/// Machine-independent.
-/// Offender: crates/bald-pe-driver-load/src/lib.rs (default-entry
-/// inference) / crates/bald-pe-driver-entry/src/lib.rs `infer_subsystem`.
+/// lld-link 23 `inferSubsystem` warns "found main and WinMain; defaulting to
+/// /subsystem:console" when an image without /subsystem defines both a console
+/// and a GUI `main`, and `findDefaultEntry` warns "found both wmain and main;
+/// using latter" (or "found both wWinMain and WinMain; using latter") when it
+/// picks the CRT entry.
 #[test]
 fn a34_pearm64_13_ambiguous_mains_warn() {
     if !tools() {

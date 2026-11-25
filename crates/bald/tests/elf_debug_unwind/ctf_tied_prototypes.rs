@@ -1,5 +1,3 @@
-//! Round-22 audit: performance rewrites (archive scan prefetch, LLD
-//! insertion ranks) and the CTF function-prototype repair (1ad3f94e2).
 #![cfg(target_os = "linux")]
 
 use std::process::Command;
@@ -24,27 +22,14 @@ fn child<'a>(text: &'a str, unit: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// Severity: wrong-output. Input: compiler-generated (two `gcc -gctf -O1
-/// -c` files, each with a file-local `static` helper named `lookup` with its
-/// own signature; a.c also has an `int (*on_event)(int)` hook, the same
-/// signature as b.c's `lookup`; same-named static helpers are routine in C
-/// projects; found by re-fuzzing the 1ad3f94e2 prototype vote with static
-/// and weak functions added to the round-20 CTF differential fuzzer, seeds
-/// 1-60, where about a third of the `-r` links differ in `lookup`-style
-/// static function bindings).
-///
-/// The two `lookup` prototypes tie (one definition each). libctf breaks the
-/// tie by the type that appears first in the inputs: GCC's named function
-/// type `int (int)` is the same CTF type as a.c's anonymous `on_event`
-/// target, which precedes a.c's own `int *(const char *)`. GNU ld 2.44's
-/// `-r` output therefore binds the shared parent's `lookup` to `int (*)
-/// (int)` and moves a.c's prototype to a.c's child (an unrelated earlier
-/// file holding only an `int (*)(int)` pointer has the same effect; with the
-/// pointer in a later file a.c's prototype wins). bald's `binding_conflicts`
-/// (crates/bald-ctf-dedup/src/bindings.rs) breaks the tie by the first
-/// *binding*, so its parent binds `lookup` to a.c's `int *(*) (const char *)`
-/// and b.c's child gets `int (*) (int)`: `ctf_lookup_by_symbol_name(parent,
-/// "lookup")` answers with a different prototype than GNU's.
+/// The two `lookup` prototypes tie (one definition each). libctf breaks the tie
+/// by the type that appears first in the inputs: GCC's named function type `int
+/// (int)` is the same CTF type as a.c's anonymous `on_event` target, which
+/// precedes a.c's own `int *(const char *)`. GNU ld 2.44's `-r` output
+/// therefore binds the shared parent's `lookup` to `int (*) (int)` and moves
+/// a.c's prototype to a.c's child (an unrelated earlier file holding only an
+/// `int (*)(int)` pointer has the same effect; with the pointer in a later file
+/// a.c's prototype wins).
 #[test]
 fn tied_function_prototypes_prefer_the_type_seen_first_in_any_input() {
     for tool in ["gcc", "objdump"] {

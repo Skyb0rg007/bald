@@ -1,11 +1,3 @@
-//! AArch64 traditional general-dynamic TLS (`-mtls-dialect=trad`): a GOT
-//! tls_index pair passed to `__tls_get_addr`, kept in shared libraries and
-//! relaxed in executables to initial-exec or local-exec the way GNU ld does.
-//!
-//! The programs run under qemu against the cross glibc, several threads
-//! each checking their own copies; the relaxed sequences are compared with
-//! GNU ld's. Every test skips cleanly without the toolchain or emulator.
-
 use bald_test_support_base::cross::Cross;
 
 fn setup() -> Option<Cross> {

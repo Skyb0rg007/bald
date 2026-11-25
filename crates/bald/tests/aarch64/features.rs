@@ -1,5 +1,3 @@
-//! AArch64 ELF feature tests.
-
 use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt,
 };
@@ -251,9 +249,8 @@ fn android_memtag_note_is_the_one_the_loader_reads() {
 /// `-z memtag-stack` and `--android-memtag-note`: the mode alone gives a
 /// dynamic AArch64 output DT_AARCH64_MEMTAG_MODE/HEAP/STACK, the note needs
 /// `--android-memtag-note` and comes before the package-metadata note, and
-/// with no mode the switches are warned no-ops. Bald as ld.lld must agree.
-/// (LLD 23 crashes writing a dynamic executable's tags, so dynamic outputs
-/// here are shared libraries.)
+/// with no mode the switches are warned no-ops. (LLD 23 crashes writing a
+/// dynamic executable's tags, so dynamic outputs here are shared libraries.)
 #[test]
 fn lld_memtag_spellings_match_lld() {
     if !tools() {

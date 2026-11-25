@@ -1,7 +1,3 @@
-//! Round-18 sweep of the three newest repairs (LLD backward archive
-//! references in shared links, MinGW `--Xlink` values through the ordinary
-//! parsers, resolved IDs after default-version alias insertion) and the
-//! regression re-fuzz of the round-14..17 harnesses against current main.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -21,18 +17,10 @@ fn check_pe_runtime(t: &P, image: &str, expected: i32) {
     assert_eq!(output.status.code(), Some(expected), "{image}: {}", stderr(&output));
 }
 
-/// Severity: rejection. Input: compiler-generated (clang MinGW objects
-/// linked by ld.lld's MinGW driver, with extra lld-link arguments kept in a
-/// response file and handed over as `-Wl,--Xlink=@extra.rsp`).
-/// LLD 23's MinGW driver appends each `--Xlink` value verbatim to the
-/// lld-link command line, and lld-link expands `@file` response files on
-/// that command line like any other: `--Xlink=@extra.rsp`, where the file
-/// holds `extra.o`, links `extra.o`. bald's repair (ad8816b57) sends every
-/// `--Xlink` value that is no option to the input list as a file name, so
-/// `@extra.rsp` is opened as a file called `@extra.rsp` and the link fails
-/// with "cannot open @extra.rsp" (`crates/bald-args-parser/src/lib.rs`,
-/// the `xlink_options` loop), although bald expands `@extra.rsp` given to
-/// lld-link directly.
+/// LLD 23's MinGW driver appends each `--Xlink` value verbatim to the lld-link
+/// command line, and lld-link expands `@file` response files on that command
+/// line like any other: `--Xlink=@extra.rsp`, where the file holds `extra.o`,
+/// links `extra.o`.
 #[test]
 fn xlink_response_file_is_expanded_like_an_lld_link_argument() {
     if !tools() {

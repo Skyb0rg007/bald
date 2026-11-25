@@ -1,9 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-43 audit: buckets found by the persistent ld.lld differential
-//! resolution harness (bald ld.lld personality against the pinned LLD 23;
-//! exhaustive two- and three-slot link lines over native/full-LTO/thin-LTO
-//! objects, archive and `--start-lib` members and shared libraries).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +22,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `ld.lld`.
 fn bald_lld(dir: &Path) -> PathBuf {
     let link = dir.join("ld.lld");
     if !link.exists() {
@@ -108,30 +102,11 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
 const MAIN_PRINTS_S: &str =
     "#include <stdio.h>\nextern int s[];\nint main(void) { printf(\"%d\\n\", s[0]); return 0; }\n";
 
-/// Severity: runtime (the program reads another variable's storage).
-/// Input: compiler-generated (round-43 ld.lld harness buckets `BIND s seen
-/// by ...: ref=common bald=...:s=v` and `SSIZE s allocated ref=16,4
-/// bald=4`, 120 configurations over native, full-LTO and thin-LTO objects,
-/// archive members, `-r` and `-shared`; also on aarch64 and riscv64.
-/// Reduced to C: a tentative definition `int s[4];` built with `-fcommon`
-/// next to a compatibility object that defines `s@V1` with `.symver`, and a
-/// version script that puts `s` in `V1`).
-///
-/// LLD 23 merges a non-default `foo@v1` into plain `foo` only when the
-/// plain symbol is a `Defined` one (`combineVersionedSymbol` takes
-/// `dyn_cast_or_null<Defined>(symtab.find("foo"))`); a COMMON is not, so
-/// `s` stays the 16-byte common, `s@V1` stays the compatibility object's own
-/// 4-byte variable, and `main.o common.o compat.o` prints `0`. With a
-/// strong initialised `int s[1] = {...}` instead of the common bald and LLD
-/// agree (both make `s@V1` canonical).
-///
-/// bald folds the common into `s@V1` as well: references to `s` read the
-/// compatibility variable (`102`), the 16-byte common is gone (only the
-/// 4-byte `s` remains in the output) and code that uses `s[1..3]` writes
-/// past it. Likely: the LLD fold of a non-default version into its plain
-/// twin in crates/bald-resolve-symver (the `lld_duplicates` /
-/// `merged_explicit` path), which accepts a `Definition::Common` plain
-/// symbol.
+/// LLD 23 merges a non-default `foo@v1` into plain `foo` only when the plain
+/// symbol is a `Defined` one (`combineVersionedSymbol` takes
+/// `dyn_cast_or_null<Defined>(symtab.find("foo"))`); a COMMON is not, so `s`
+/// stays the 16-byte common, `s@V1` stays the compatibility object's own 4-byte
+/// variable, and `main.o common.o compat.o` prints `0`.
 #[test]
 fn lld_common_is_not_combined_with_a_non_default_version_of_its_name() {
     if !tools(&["clang", "llvm-ar"]) {
@@ -153,28 +128,12 @@ fn lld_common_is_not_combined_with_a_non_default_version_of_its_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: runtime. Input: compiler-generated (round-43 ld.lld harness
-/// bucket `BIND s seen by Lo:s=D: ref=Lo:s=D bald=o:s=v [pie xl]`, pie and
-/// `-shared`, also aarch64 and riscv64. Reduced to C: a program that hides
-/// a bundled static library with `--exclude-libs=ALL`, also links a
-/// compatibility object defining `s@V1` with `.symver`, and uses a version
-/// script that lists `s` in `V1`).
-///
-/// LLD 23 folds `foo@v1` into plain `foo` when `foo`'s version (from the
-/// script) is `v1`, otherwise only when both are the same section and value
-/// (`combineVersionedSymbol`). `--exclude-libs` gives the archive's `s`
-/// `VER_NDX_LOCAL`, which is not `V1`, and the two definitions are different
-/// variables, so nothing is folded: in `main.o liba.a compat.o` and
-/// `main.o compat.o liba.a` references to `s` bind to the archive's `s` and
-/// the program prints `101`. Without `--exclude-libs` bald and LLD agree
-/// (the fold applies, `102`).
-///
-/// bald folds the excluded archive definition into `s@V1` anyway, so `s`
-/// reads the compatibility variable (`102`) in both orders, the value an
-/// unrelated compatibility symbol carries. Likely: the same fold in crates/bald-resolve-symver,
-/// which consults the version script's node for `s` without the
-/// `--exclude-libs` localisation (crates/bald-lto-symbols order::excluded /
-/// the archive exclusion set).
+/// LLD 23 folds `foo@v1` into plain `foo` when `foo`'s version (from the script) is `v1`,
+/// otherwise only when both are the same section and value (`combineVersionedSymbol`).
+/// `--exclude-libs` gives the archive's `s` `VER_NDX_LOCAL`, which is not `V1`, and the two
+/// definitions are different variables, so nothing is folded: in `main.o liba.a compat.o` and
+/// `main.o compat.o liba.a` references to `s` bind to the archive's `s` and the program prints
+/// `101`.
 #[test]
 fn lld_excluded_archive_definition_is_not_combined_with_a_non_default_version_of_its_name() {
     if !tools(&["clang", "llvm-ar"]) {
@@ -203,33 +162,14 @@ fn lld_excluded_archive_definition_is_not_combined_with_a_non_default_version_of
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection. Input: compiler-generated (round-43 ld.lld harness
-/// buckets `REJECT bald reject "hidden symbol `s` isn't defined"` and
-/// `"protected symbol `s` isn't defined"`, pie and `-shared`, also aarch64
-/// and riscv64. Reduced to C: a static library built with hidden
-/// visibility for its internal references, as `-fvisibility=hidden` or
-/// `#pragma GCC visibility push(hidden)` headers make them, linked next to a
-/// shared library that exports the same name and before the static library
-/// that defines it).
-///
-/// A hidden or protected undefined reference must be satisfied in the
-/// output itself: LLD 23 does not let a shared definition replace it
+/// A hidden or protected undefined reference must be satisfied in the output
+/// itself: LLD 23 does not let a shared definition replace it
 /// (`Symbol::resolve(SharedSymbol)` only overwrites a default-visibility
 /// undefined symbol; a non-default reference arriving after the shared
-/// definition turns the name undefined again). So in
-/// `main.o libh.a libd.so libs.a` (and `main.o libd.so libh.a libs.a`)
-/// `libh.a(h.o)`, extracted for `t`, leaves `s` undefined, `libs.a(s.o)` is
-/// extracted for it and the program prints `3 3`. bald agrees when the hidden
-/// reference comes from a plain object (`h.o` on the command line), or when
-/// the definition is a plain object.
-///
-/// When the hidden (or protected) reference comes from an extracted archive
-/// or `--start-lib` member bald does not extract `libs.a(s.o)` and refuses
-/// the link: "hidden symbol `s` isn't defined". Likely: the extraction
-/// queue's local-reference state (crates/bald-resolve-extract-seeds,
-/// `QueueEntry::definition_state` in crates/bald-resolve-extract-queue) is
-/// recorded for command-line objects but not for references a member adds
-/// once it is loaded.
+/// definition turns the name undefined again). So in `main.o libh.a libd.so
+/// libs.a` (and `main.o libd.so libh.a libs.a`) `libh.a(h.o)`, extracted for
+/// `t`, leaves `s` undefined, `libs.a(s.o)` is extracted for it and the program
+/// prints `3 3`.
 #[test]
 fn lld_shared_definition_does_not_satisfy_a_hidden_reference_so_a_later_archive_member_is_extracted() {
     if !tools(&["clang", "llvm-ar"]) {

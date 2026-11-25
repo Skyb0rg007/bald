@@ -1,13 +1,3 @@
-//! AArch64 forms GNU ld carries out and lld does not, which only
-//! hand-written assembly produces: the tiny- and large-model TLSDESC
-//! sequences and the GOT-offset loads. Also the TLS refusals around them:
-//! an addend on a library's kept descriptor, and a sequence's instruction
-//! past its section's end.
-//!
-//! The programs run under qemu against the cross glibc; the relaxed
-//! sequences are compared with GNU ld's. Every test skips cleanly without
-//! the toolchain or emulator.
-
 use bald_test_support_base::cross::Cross;
 
 fn setup() -> Option<Cross> {

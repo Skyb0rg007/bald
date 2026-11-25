@@ -1,9 +1,7 @@
-//! Mach-O backend tests: inputs as the Swift toolchain produces them.
-//!
 //! SwiftPM and Xcode link through `-filelist`, auto-link Swift's static
 //! compatibility archives, emit FDEs that name weak functions through
 //! relocations, and put metadata address points inside their records as
-//! alternate entries. Each surfaced linking swift-format.
+//! alternate entries.
 
 use bald_test_support_macho::macho::{Md, exit_code, make_archive, native_sdk};
 

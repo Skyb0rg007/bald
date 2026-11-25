@@ -1,7 +1,3 @@
-//! Round-33 audit of lld-link (MSVC-style COFF) and MinGW ld.lld links that
-//! mix native objects with clang `-flto`/`-flto=thin` bitcode definitions of
-//! the same C++ entities (inline and template variables, thread_local data,
-//! COMDAT groups), found by differential fuzzing against LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -69,8 +65,6 @@ fn msvc_cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-/// Link `inputs` into `<tag>.<who>.exe` with LLD 23's lld-link and with
-/// bald's lld-link personality, and return each linker's output and image.
 fn link_both(t: &P, tag: &str, inputs: &[&Path], extra: &[&str]) -> [(std::process::Output, PathBuf); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
@@ -93,28 +87,12 @@ fn exit_code(image: &Path) -> Option<i32> {
     pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
 }
 
-/// Severity: rejection. Input: compiler-generated (clang++ `-std=c++17` for
-/// `x86_64-pc-windows-msvc`: a C++17 `inline thread_local` variable with a
-/// dynamic initializer, `inline thread_local int counter = next_value();`,
-/// in a header included by two translation units of which at least the
-/// second is built with `-flto` or `-flto=thin`; the same happens for a
-/// template static `thread_local` data member; found by differential
-/// fuzzing of native/bitcode C++ entity mixing).
 /// clang emits the TLS initializer pointer `??__Ecounter@@YAXXZ$initializer$`
 /// as an internal global in `.CRT$XDU`, in the variable's COMDAT and in
-/// `llvm.used`. lld-link lets LLVM drop the non-prevailing bitcode copy of
-/// that COMDAT together with its `llvm.used` entry: the link succeeds and
-/// the program exits 42 (both copies bitcode, native then bitcode, either
-/// LTO kind). bald renames the losing copy's private initializer to
-/// `__bald_discarded_<module>.??__Ecounter@@YAXXZ$initializer$`, turns it
-/// into a declaration but keeps it alive as a used symbol, and fails with
-/// `undefined symbol __bald_discarded_1.??__Ecounter@@YAXXZ$initializer$
-/// forced by /INCLUDE`. A bitcode copy first and native second links, as do
-/// non-thread_local inline variables (their initializers go through
-/// `llvm.global_ctors`); arm64 and x86 links fail the same way. Likely
-/// `crates/bald-llvm-lto-bridge/src/comdat.rs`
-/// (the rejected-COMDAT rewrite of private associates) and the PE LTO
-/// handling of `llvm.used` roots in `crates/bald-pe-driver-lto`.
+/// `llvm.used`. lld-link lets LLVM drop the non-prevailing bitcode copy of that
+/// COMDAT together with its `llvm.used` entry: the link succeeds and the
+/// program exits 42 (both copies bitcode, native then bitcode, either LTO
+/// kind).
 #[test]
 fn lld_lto_discarded_inline_thread_local_initializer_is_not_kept_as_used() {
     if !super_tools() {
@@ -164,28 +142,10 @@ fn lld_lto_discarded_inline_thread_local_initializer_is_not_kept_as_used() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (clang++ for
-/// `x86_64-pc-windows-msvc`: a hook with a weak default,
-/// `extern "C" __attribute__((weak)) int hook() { return 7; }`, in one
-/// `-flto` (or `-flto=thin`) translation unit and its strong override in
-/// another, both of which also use a header inline function `shared()` that
-/// a native object uses too; found by differential fuzzing of native/bitcode
-/// C++ entity mixing, which hit it first in a MinGW DLL).
 /// clang names the weak default after a symbol of its module, here
-/// `.weak.hook.default.?shared@@YAHXZ`. lld-link resolves `hook` to the
-/// strong override, keeps one `shared` COMDAT (the first) and links: the
-/// program exits 40 + 2 = 42, in every input order and with either LTO
-/// kind. bald refuses the link: `duplicate COMDAT
-/// .weak.hook.default.?shared@@YAHXZ in <lto-selection:0> and
-/// <lto-selection:1>`. Without the native `shared` copy, with the override
-/// native, or without the override the link succeeds; MinGW ld.lld
-/// (`clang --target=x86_64-w64-mingw32 -fuse-ld=lld`, exe or `-shared`)
-/// fails the same way (`.weak.hook.default._Z6sharedv`), as do arm64 and
-/// x86 lld-link links. Likely the pre-LTO
-/// COMDAT selection over the generated selection objects in
-/// `crates/bald-pe-driver-lto/src/comdat.rs`, which treats the weak
-/// default names of both modules as COMDAT leaders once the shared COMDAT
-/// is rejected in favour of the native copy.
+/// `.weak.hook.default.?shared@@YAHXZ`. lld-link resolves `hook` to the strong
+/// override, keeps one `shared` COMDAT (the first) and links: the program exits
+/// 40 + 2 = 42, in every input order and with either LTO kind.
 #[test]
 fn lld_lto_weak_default_and_strong_override_next_to_a_native_inline_copy_link() {
     if !super_tools() {

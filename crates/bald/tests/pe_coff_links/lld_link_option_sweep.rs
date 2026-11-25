@@ -1,25 +1,12 @@
-//! Round-12 lld-link option sweep: every lld-link (LLD 23) option real MSVC,
-//! clang-cl, Chromium, Rust and UEFI builds pass, compared with the pinned
-//! reference lld-link on the same inputs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, tools};
 use std::process::Command;
 
-/// Severity: rejection. Input: compiler-generated (a freestanding clang
-/// `x86_64-pc-windows-msvc` object; the command line is the shape of
-/// Chromium's Windows cross-build from Linux, whose link rule passes
-/// `/WX` for fatal linker warnings and a response file read with
-/// `--rsp-quoting=posix`).
 /// lld-link takes its joined double-dash options (`--rsp-quoting=`,
-/// `--color-diagnostics=`, `--time-trace=`) as options (Options.td lists
-/// them as `Joined<["--"], ...>`), silently, so `/WX` links pass. bald's
-/// COFF option table matches `--name=value` spellings only for GNU drivers
-/// (`lookup()` in bald-driver-options sets `long_equals` only when not
-/// COFF): it still applies the POSIX quoting, but first warns "ignoring
-/// unknown argument '--rsp-quoting=posix'", and under `/WX` that warning
-/// fails the link that lld-link completes.
+/// `--color-diagnostics=`, `--time-trace=`) as options (Options.td lists them
+/// as `Joined<["--"], ...>`), silently, so `/WX` links pass.
 #[test]
 fn joined_double_dash_options_do_not_warn_under_wx() {
     if !tools() {

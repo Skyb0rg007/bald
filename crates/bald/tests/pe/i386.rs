@@ -1,6 +1,3 @@
-//! 32-bit x86 (PE32) links in lld-link's style: SafeSEH, the PDB, delayed
-//! imports and LTO, each against what lld-link writes.
-
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_lto::helper::native_helper;
 use bald_test_support_pe::pe::{P, assembler, has, pe_command, readobj, run};
@@ -19,7 +16,6 @@ fn tools() -> bool {
     ready
 }
 
-/// bald in lld-link's syntax, with the console defaults the tests share.
 fn bald_link(t: &P, out: &str, flags: &[&str], inputs: &[&Path]) -> PathBuf {
     let image = t.path(out);
     run(Command::new(env!("CARGO_BIN_EXE_bald"))

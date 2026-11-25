@@ -1,7 +1,3 @@
-//! Round-31 audit of `--wrap` in ELF and PE: GNU ld 2.44 and LLD 23
-//! references for intra-object, archive, DSO, versioned, LTO, `-r` and
-//! MinGW links: two MinGW ld.lld divergences and one GNU `gcc -flto`
-//! `--as-needed` divergence.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -11,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// A directory holding an `ld.lld` symlink to bald, for clang's `--ld-path`.
 fn bald_ld_lld(t: &P) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -42,25 +37,13 @@ fn exports(dll: &Path) -> Vec<String> {
     names
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
-/// A MinGW DLL built with `clang -flto` and linked by ld.lld with
-/// `--wrap=f`, where the bitcode defines `f` and its wrapper `__wrap_f`
-/// (the shape of a mocking/instrumentation DLL) and nothing is marked
-/// `dllexport`, so the MinGW driver auto-exports every definition. LLD 23
-/// exports `__wrap_f`, `f` and `other`: its LTO keeps the wrapped names out
-/// of IPO (LinkerRedefined), and the definitions LTO emits are still
-/// `Defined` in the symbol table, which is what the auto-exporter walks. bald
-/// passes the three wrap names to LTO as interposable, so the LTO object
-/// defines them as weak externals (`.weak.__wrap_f.default.other`), and
-/// `bald-pe-write-exports::add_all_symbols` only considers
-/// `IMAGE_SYM_CLASS_EXTERNAL` definitions: `f` and `__wrap_f` are silently
-/// missing from the export table and the import library, so a program
-/// using them fails to link ("undefined symbol: __wrap_f"). The same holds
-/// with `--export-all-symbols`, on i686, and for a bitcode `__wrap_f` with
-/// a native `f` (then only `__wrap_f` is lost); without `--wrap` or without
-/// LTO the exports agree. Likely crates: bald-pe-driver-lto (interposable
-/// wrap names) / bald-pe-write-exports.
+/// A MinGW DLL built with `clang -flto` and linked by ld.lld with `--wrap=f`,
+/// where the bitcode defines `f` and its wrapper `__wrap_f` (the shape of a
+/// mocking/instrumentation DLL) and nothing is marked `dllexport`, so the MinGW
+/// driver auto-exports every definition. LLD 23 exports `__wrap_f`, `f` and
+/// `other`: its LTO keeps the wrapped names out of IPO (LinkerRedefined), and
+/// the definitions LTO emits are still `Defined` in the symbol table, which is
+/// what the auto-exporter walks.
 #[test]
 fn lld_mingw_lto_wrapped_definitions_are_auto_exported() {
     if !has("clang") || !has("llvm-readobj") || !has("x86_64-w64-mingw32-gcc") {
@@ -90,22 +73,15 @@ fn lld_mingw_lto_wrapped_definitions_are_auto_exported() {
     assert_eq!(got, want, "bald's export table (LLD 23's)");
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// cmocka-style test program for MinGW: `test.o` calls `f`, the mock
-/// `__wrap_f` lives in `libmock.a` and the real `f` in `libreal.a`, each
-/// member with a static constructor, linked by ld.lld `test.o -lmock -lreal
-/// --wrap=f`. LLD's COFF driver reads `test.o`'s reference as plain `f`
-/// while it loads the inputs, so `libreal.a(f.o)` is extracted first; the
-/// `__wrap_f` demand is only added afterwards (`addWrappedSymbols`), which
-/// extracts `libmock.a(w.o)` last. The members, their code and their
-/// `.ctors` entries therefore come out real-then-mock, and MinGW runs
-/// `.ctors` backwards: "w member" then "f member". bald renames the
-/// object's undefined `f` to `__wrap_f` when it reads it (the GNU rule,
-/// `bald-pe-driver-load` `wrapping` rewrite, applied to ld.lld/lld-link
-/// too), so `libmock.a` supplies its member first and the constructors run
-/// in the other order (the ELF ld.lld personality gets this right; GNU ld
-/// itself extracts mock-then-real, as bald does in GNU mode).
+/// cmocka-style test program for MinGW: `test.o` calls `f`, the mock `__wrap_f`
+/// lives in `libmock.a` and the real `f` in `libreal.a`, each member with a
+/// static constructor, linked by ld.lld `test.o -lmock -lreal --wrap=f`. LLD's
+/// COFF driver reads `test.o`'s reference as plain `f` while it loads the
+/// inputs, so `libreal.a(f.o)` is extracted first; the `__wrap_f` demand is
+/// only added afterwards (`addWrappedSymbols`), which extracts `libmock.a(w.o)`
+/// last. The members, their code and their `.ctors` entries therefore come out
+/// real-then-mock, and MinGW runs `.ctors` backwards: "w member" then "f
+/// member".
 #[test]
 fn lld_mingw_wrap_extracts_the_real_member_before_the_wrapper_member() {
     if !has("clang") || !has("x86_64-w64-mingw32-gcc") || !has("x86_64-w64-mingw32-ar") {
@@ -168,23 +144,13 @@ fn gnu_dir(t: &P, name: &str, linker: &Path) -> PathBuf {
     dir
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// `gcc -flto` program (`main.o` calls `f`, `a.o` defines it, both IR)
-/// linked with Ubuntu's default `--as-needed` against `libw.so`, a wrapper
-/// library defining `__wrap_f` (with a constructor), and `--wrap=f`. GNU ld
-/// enters the IR symbols through the wrapped lookup while the plugin claims
-/// them, so `main.o`'s undefined `f` becomes `__wrap_f`, which `libw.so`
-/// defines: the library is needed (NEEDED libw.so, "libw ctor" runs) even
-/// though GCC's LTO later binds the call to `f` directly. bald's GNU
-/// personality keeps an `--as-needed` library for an IR reference LTO later
-/// drops (the same link without `--wrap` and an IR call to a `libw.so`
-/// function agrees with GNU), but does not apply the `--wrap` rename to the
-/// IR references for that decision, so `libw.so` is dropped and its
-/// constructor never runs. A native `main.o` agrees (it really calls
-/// `__wrap_f`). Likely crates: bald-layout-dyn-select (GNU as-needed
-/// selection) / bald-lto-symbols (IR undefined names without the F2230-style
-/// wrap rename).
+/// `gcc -flto` program (`main.o` calls `f`, `a.o` defines it, both IR) linked
+/// with Ubuntu's default `--as-needed` against `libw.so`, a wrapper library
+/// defining `__wrap_f` (with a constructor), and `--wrap=f`. GNU ld enters the
+/// IR symbols through the wrapped lookup while the plugin claims them, so
+/// `main.o`'s undefined `f` becomes `__wrap_f`, which `libw.so` defines: the
+/// library is needed (NEEDED libw.so, "libw ctor" runs) even though GCC's LTO
+/// later binds the call to `f` directly.
 #[test]
 fn gnu_lto_wrapped_ir_reference_keeps_the_as_needed_wrapper_library() {
     if !has("gcc") || !gnu_ld().is_file() {

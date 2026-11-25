@@ -1,10 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-25 audit of the latest non-GNU-ELF repairs: ld.lld glob roots staged
-//! at LLD's read phases (d1e5b7f67), Mach-O re-export ordinals under flat
-//! lookup (d1e5b7f67), and PE optional-root and LTO codegen scheduling
-//! (86c0f7230), compared with the pinned LLD 23 (programs run natively or
-//! under wine).
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_pe::constructors::constructor_order;
@@ -57,26 +51,9 @@ static inline void say(const char *s, unsigned long n) {
 }
 "#;
 
-/// Severity: runtime. Input: compiler-generated (the round-24 freestanding
-/// firmware layout: `_start` in `libcrt0.a` with a weak default
-/// `board_init`, a driver library registered with
-/// `--undefined-glob='driver_*'` carrying its own weak `board_init`, plus one
-/// `-flto` object, as any project built with `-flto` has; ld.lld
-/// extraction-phase fuzzer seed 25072, reduced).
-///
 /// LLD 23 extracts the entry member (default `_start`) before it walks the
 /// symbol table for `--undefined-glob`, so `crt0.o` is loaded first and its
-/// weak `board_init` prevails: "crt0 board_init". d1e5b7f67 fixed this for
-/// native links (`bald-elf-archive-prepare` catalogs glob names and stages
-/// them after the entry closure), and bald now agrees when every input is
-/// native. As soon as any input is bitcode — here only `lto.o`, which is
-/// unrelated to either archive — bald takes the LTO resolver, and
-/// `crates/bald-link-lto/src/lib.rs` still expands the globs eagerly with
-/// `bald_resolve_extract_globs::expand_inputs` and prepends them to the
-/// roots: `uart.o` is extracted first and the program runs "uart board_init".
-/// The other round-24 glob repair (weak references of members extracted
-/// while reading are inserted before later archives' lazy names) is lost
-/// the same way once a bitcode input is present.
+/// weak `board_init` prevails: "crt0 board_init".
 #[test]
 fn lld_entry_member_precedes_undefined_glob_matches_with_a_bitcode_input() {
     if !have("clang") || !have("llvm-ar") {
@@ -178,25 +155,6 @@ fn member(t: &P, label: &str) -> PathBuf {
     )
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for Windows: a DLL-
-/// style program whose `.def` file exports `impl_c` from a static library,
-/// linked through the MinGW driver with `-u impl_g` as `clang
-/// --target=x86_64-w64-mingw32 -fuse-ld=lld -Wl,-u,impl_g exports.def` does,
-/// and the same with lld-link `/includeoptional:impl_g` plus an `/export`
-/// directive, `/def:` or `/alternatename:`; PE member-order fuzzer seed 130,
-/// reduced).
-///
-/// LLD 23 applies `/includeoptional` (and `/includeglob`, MinGW `-u` /
-/// `--undefined-glob`) inside its final resolution loop *after* it has added
-/// the exported symbols (command line, `.def`, `.drectve`) and the
-/// `/alternatename` targets as undefined, so the exported `impl_c` member is
-/// loaded before the optional `impl_g` one: constructors `ctor c`, `ctor g`.
-/// 86c0f7230 moved the optional includes from the leading `<command line>`
-/// object to a trailing `<optional includes>` object, which still runs
-/// before bald resolves exports and alternate names: bald loads `g.obj` first
-/// and runs `ctor g`, `ctor c`. Without the export (a plain object reference
-/// to `impl_c`) bald agrees. Likely `crates/bald-pe-driver-load/src/lib.rs`
-/// (`late_includes` must be applied after export and `/alternatename` roots).
 #[test]
 fn pe_optional_include_follows_export_and_alternatename_roots() {
     if !tools() || !has("llvm-lib") || !has("llvm-dlltool") {
@@ -329,8 +287,6 @@ fn clang_link_and_run(dir: &Path, linker: &Path, out: &str, args: &[&str]) -> St
     format!("rc={:?} {}", run.status.code(), String::from_utf8_lossy(&run.stdout))
 }
 
-/// A scratch directory with bald behind an `ld.lld` symlink, when clang,
-/// llvm-ar and the reference ld.lld exist.
 fn lld_setup() -> Option<(tempfile::TempDir, PathBuf, PathBuf)> {
     if !have("clang") || !have("llvm-ar") {
         eprintln!("skipping: clang/llvm-ar missing");
@@ -347,26 +303,11 @@ fn lld_setup() -> Option<(tempfile::TempDir, PathBuf, PathBuf)> {
     Some((tmp, reference, bald))
 }
 
-/// Severity: runtime. Input: compiler-generated (a program calling
-/// `core_init` from `libcore.a`, whose `core.o` probes the optional zlib
-/// plugin through a weak reference and whose later member `gzip.o` is a
-/// self-registering plugin, plus `libzlib.a`, all plugins pulled in with
-/// `--undefined-glob='plugin_*'`; ld.lld extraction-phase fuzzer seed 26278,
-/// reduced).
-///
-/// LLD 23 reads an archive member by member: `core.o`'s lazy `core_init`
-/// meets `main.o`'s undefined reference, so `core.o` is extracted at once,
-/// inserting its weak undefined `plugin_zlib`, before the next member
-/// `gzip.o` publishes its lazy `plugin_gzip`. The glob snapshot is
-/// `plugin_zlib, plugin_gzip`: "register zlib" runs before "register gzip".
-/// d1e5b7f67 (`expand_inputs_at_read` in
-/// `crates/bald-resolve-extract-globs/src/lib.rs`) ranks every definition of
-/// an archive at the archive's first member (`archive_start`) — its unit
-/// test states "one archive publishes all lazy names before reading its
-/// member" — so the extracted member's weak reference sorts after
-/// `plugin_gzip`, `gzip.o` is extracted first and the constructors run in
-/// the opposite order. With `--start-lib core.o gzip.o --end-lib`, or with
-/// `core.o` in an earlier archive (the round-24 case), bald agrees.
+/// LLD 23 reads an archive member by member: `core.o`'s lazy `core_init` meets
+/// `main.o`'s undefined reference, so `core.o` is extracted at once, inserting
+/// its weak undefined `plugin_zlib`, before the next member `gzip.o` publishes
+/// its lazy `plugin_gzip`. The glob snapshot is `plugin_zlib, plugin_gzip`:
+/// "register zlib" runs before "register gzip".
 #[test]
 fn lld_undefined_glob_sees_weak_reference_of_an_earlier_member_of_the_same_archive() {
     let Some((tmp, reference, bald)) = lld_setup() else { return };
@@ -400,20 +341,12 @@ fn lld_undefined_glob_sees_weak_reference_of_an_earlier_member_of_the_same_archi
     assert_eq!(actual, expected, "an extracted member's weak reference precedes later members' lazy names");
 }
 
-/// Severity: runtime. Input: real-script idiom (a board-support linker
-/// fragment `PROVIDE(hook_a = board_a_init); PROVIDE(hook_b =
-/// board_b_init); PROVIDE(hook_c = board_c_init);` mapping optional weak
-/// hooks to defaults in three board libraries whose members have
-/// constructors; ld.lld extraction-phase fuzzer seed 26084, reduced).
-///
 /// LLD 23 adds the symbols referenced by the PROVIDEs that are needed (here
-/// every hook, because `main.o` references them weakly) through a worklist
-/// it pops from the back, so the archive members are extracted in reverse
-/// statement order: `c.o`, `b.o`, `a.o`, and the constructors run "ctor c,
-/// ctor b, ctor a" (also with the script before or after the archives, or as
-/// `-T`); `.text` and `.init_array` follow. bald extracts them in statement
-/// order ("ctor a, ctor b, ctor c"). Likely the PROVIDE-reference roots of
-/// the ld.lld personality in `crates/bald-resolve-extract-expressions`.
+/// every hook, because `main.o` references them weakly) through a worklist it
+/// pops from the back, so the archive members are extracted in reverse
+/// statement order: `c.o`, `b.o`, `a.o`, and the constructors run "ctor c, ctor
+/// b, ctor a" (also with the script before or after the archives, or as `-T`);
+/// `.text` and `.init_array` follow.
 #[test]
 fn lld_provide_targets_are_extracted_in_reverse_statement_order() {
     let Some((tmp, reference, bald)) = lld_setup() else { return };

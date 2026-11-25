@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Non-ELF audit regressions (round 29): wasm-ld `--wrap` of aliases and of
-//! exported definitions, compared with the pinned LLD 23 wasm-ld, and the
-//! weak-import strength of cached Mach-O `--incremental` patches.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,7 +40,6 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
     object
 }
 
-/// Links with the reference wasm-ld or bald and returns the module bytes.
 fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -142,23 +137,10 @@ fn function_names(module: &[u8]) -> Vec<(u64, String)> {
     Vec::new()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-29 wasm-ld alias
-/// fuzzing: C `__attribute__((alias))` entry points, the glibc/musl
-/// `weak_alias`/`strong_alias` idiom, wrapped with `--wrap=<alias>` as test
-/// harnesses and allocator shims do).
-///
-/// wasm-ld names every function in the `name` section after the first
-/// symbol its object defines for it. `--wrap=al` only swaps which symbol
-/// the names `al`, `__real_al` and `__wrap_al` reach; the body defined as
-/// `body`, with `al` an alias of it, is still named `body`. Bald renames
-/// every function that a `__real_` alias reaches after the wrapped name, so
-/// the aliased body is named `al`. Stack traces (V8/node `at al (wasm://...)`),
-/// debuggers, profilers and `wasm-objdump`/`llvm-objdump` disassembly then
-/// show the wrong function name; the round-29 fuzzer's DWARF check also
-/// pairs the body's `DW_AT_name body` subprogram with no named function.
-/// Likely `crates/bald-wasm-finish/src/finish.rs` (the `--wrap` override of
-/// the function names, which replaces a body's first-symbol name even when
-/// that symbol is not the wrapped one).
+/// wasm-ld names every function in the `name` section after the first symbol
+/// its object defines for it. `--wrap=al` only swaps which symbol the names
+/// `al`, `__real_al` and `__wrap_al` reach; the body defined as `body`, with
+/// `al` an alias of it, is still named `body`.
 #[test]
 fn wrapped_alias_keeps_its_body_name_in_the_name_section() {
     let Some(dir) = wasm_setup() else { return };
@@ -184,24 +166,10 @@ fn wrapped_alias_keeps_its_body_name_in_the_name_section() {
     assert_eq!(bald, reference, "the aliased body keeps its own name under --wrap of the alias");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-29 wasm-ld
-/// `--wrap` fuzzing: an Emscripten-style side module, `-shared` from
-/// `-fPIC` objects with default-visibility API functions, one of which a
-/// test or tracing build wraps with `--wrap=other`; the same order shows
-/// under `--export-dynamic` and `--export-all`).
-///
-/// wasm-ld exports symbols in symbol-table insertion order, and `--wrap`
-/// only remaps names to the existing symbols: the original definition of
-/// `other` keeps its first-seen slot and is exported as `other` before the
-/// later `__wrap_other`, giving `first other __wrap_other go`. Bald moves
-/// the original definition's export behind its wrapper (`first
-/// __wrap_other other go`). docs/compatibility.md promises wasm-ld's export
-/// order ("input names in their first-seen order"); `WebAssembly.Module.exports()`
-/// and the key order of `instance.exports` seen by JS glue and dynamic
-/// loaders differ. Likely `crates/bald-wasm-wrap/src/wrap.rs` (the wrapped
-/// definition is renamed `__wrap_` in place and a new `__real_` alias is
-/// appended) together with the export ranking in
-/// `crates/bald-wasm-emit/src/emit.rs` / `crates/bald-wasm-image-sections`.
+/// wasm-ld exports symbols in symbol-table insertion order, and `--wrap` only
+/// remaps names to the existing symbols: the original definition of `other` keeps
+/// its first-seen slot and is exported as `other` before the later `__wrap_other`,
+/// giving `first other __wrap_other go`.
 #[test]
 fn wrapped_definition_export_keeps_its_first_seen_order() {
     let Some(dir) = wasm_setup() else { return };
@@ -248,28 +216,11 @@ fn weak_import_state(image: &Path, name: &str, library: &str) -> (bool, bool) {
     (line.contains("weak external"), weak_dylib.unwrap_or_else(|| panic!("no load command for {library}: {headers}")))
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-29 Mach-O
-/// `--incremental` weak-import fuzzing: an executable linked with
-/// `-dead_strip` whose live code takes the address of an
-/// `__attribute__((weak_import))` (availability-gated) variable, while
-/// another object's unused helper names the same variable without the
-/// attribute; an edit deletes that helper's reference).
-///
-/// ld64.lld decides an import's strength from every object reference,
-/// dead-stripped or not, and Bald's full link does the same: with the
-/// unused strong reference the import is strong; once the edit removes it,
-/// only the weak reference remains, so `_pd0` is a weak import
-/// (`N_WEAK_REF`, the `weak_import` bit of the chained import) and
-/// `libp.dylib` becomes `LC_LOAD_WEAK_DYLIB`, as ld64.lld 23 writes it.
-/// The cached patch keeps the stale strong import and `LC_LOAD_DYLIB`
-/// (the reverse edit, adding a dead strong reference, likewise leaves a
-/// stale weak import). On an OS whose libp lacks `_pd0` (the reason for
-/// `weak_import`) the patched executable fails to launch with a missing
-/// symbol instead of seeing NULL. Classic dyld info and both arm64 and
-/// x86-64 behave the same. Likely `crates/bald-macho-incr/src/patch.rs` /
-/// `crates/bald-macho-incr-linkedit` (patch import strengths and dylib
-/// weakness are recomputed from live atoms only, while the full link's
-/// policy also counts references from dead atoms).
+/// The cached patch keeps the stale strong import and `LC_LOAD_DYLIB` (the
+/// reverse edit, adding a dead strong reference, likewise leaves a stale weak
+/// import). On an OS whose libp lacks `_pd0` (the reason for `weak_import`) the
+/// patched executable fails to launch with a missing symbol instead of seeing
+/// NULL. Classic dyld info and both arm64 and x86-64 behave the same.
 #[test]
 fn incremental_patch_recomputes_weak_import_after_a_dead_strong_reference_is_removed() {
     if !bald_test_support_macho::macho::have_tools() {

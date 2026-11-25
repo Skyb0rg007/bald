@@ -1,5 +1,3 @@
-//! AArch64 Cortex-A53 erratum 843419 and 835769 fixes.
-//!
 //! Each program places its erratum sequences with `.org` inside page-aligned
 //! code, so the page offsets are known without looking at the image. A
 //! moved instruction becomes a `b` to an 8-byte stub holding the relocated
@@ -534,9 +532,7 @@ fn branch_target_bl(exe: &Path, va: u64) -> u64 {
 }
 
 /// Erratum 843419 sites in OVERLAY members, which share addresses, are
-/// each patched in their own member with their own stub: patches were
-/// found by address, so both were written into the first member and the
-/// second kept its unpatched load. Each member runs on its own (the other's
+/// each patched in their own member with their own stub. Each member runs on its own (the other's
 /// segment dropped, as an overlay manager leaves it unloaded) and reads its
 /// own site back.
 #[test]

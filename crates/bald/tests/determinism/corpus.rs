@@ -1,7 +1,3 @@
-//! The generated corpus: C units with ICF and GC fodder, pointer tables,
-//! strings and thread locals; C++ units sharing template instantiations,
-//! vtables and exceptions; and compiler-driver link lines.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

@@ -1,4 +1,3 @@
-//! Round-27 audit: `--emit-relocs` records after linker code rewrites.
 #![cfg(target_os = "linux")]
 
 use std::path::Path;
@@ -33,8 +32,6 @@ fn text_records(image: &Path) -> Vec<(String, String)> {
     records
 }
 
-/// Compiles `x.c` (with `flags`) and `y.c` for ppc64le, links them into a
-/// PIE with bald and `--emit-relocs`, runs it and returns its `.rela.text`.
 fn ppc64_tls_link(x: &str, y: &str, flags: &[&str]) -> Option<Vec<(String, String)>> {
     let Some((gcc, qemu)) = gnu_and_qemu("powerpc64le-linux-gnu-gcc", &["qemu-ppc64le-static", "qemu-ppc64le"]) else {
         eprintln!("skipping: no powerpc64le cross toolchain or qemu");
@@ -73,22 +70,14 @@ fn ppc64_tls_link(x: &str, y: &str, flags: &[&str]) -> Option<Vec<(String, Strin
     Some(text_records(&exe))
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// GNU ld rewrites the ppc64 `--emit-relocs` records of a local-dynamic
 /// sequence it relaxes to local-exec in an executable, as it does for
 /// general-dynamic and initial-exec ones: `GOT_TLSLD16_HA` becomes
 /// `R_PPC64_NONE`, `GOT_TLSLD16_LO` and the `TLSLD` marker become
 /// `TPREL16_HA`/`TPREL16_LO`, and the `__tls_get_addr` call record becomes
-/// `R_PPC64_NONE`. Repair 2e0001b9a taught bald the GD and IE rewrites only:
-/// for an LD sequence it still writes `nop; addis r3,r13,..; nop` but keeps
-/// `GOT_TLSLD16_HA` on the `nop`, `GOT_TLSLD16_LO` on the `addis` and an
-/// `R_PPC64_REL24` to `__tls_get_addr` on the `nop` that replaced the call.
-/// Call-graph extractors and binary rewriters reading the records see a
-/// call and GOT accesses that do not exist, and re-applying them corrupts
-/// the code. Found with a ppc64le PIE of C code using `static __thread`
-/// variables (`-fPIC` gives the local-dynamic model) and
-/// `-Wl,--emit-relocs`. (docs/compatibility.md still says retained TLS
-/// records keep their input types; the GD/IE repair already changed that.)
+/// `R_PPC64_NONE`. Call-graph extractors and binary rewriters reading the
+/// records see a call and GOT accesses that do not exist, and re-applying them
+/// corrupts the code.
 #[test]
 fn ppc64_emit_relocs_records_follow_the_local_dynamic_rewrite() {
     let Some(records) = ppc64_tls_link(
@@ -115,20 +104,13 @@ fn ppc64_emit_relocs_records_follow_the_local_dynamic_rewrite() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// For a power10 PC-relative general-dynamic access
-/// (`pla r3,x@got@tlsgd@pcrel; bl __tls_get_addr@notoc(x@tlsgd)`) that an
-/// executable relaxes to local-exec, GNU ld's `--emit-relocs` records are
-/// `TPREL34` on the `paddi r3,r13,x@tprel` and `R_PPC64_NONE` on the `nop`
-/// that replaced the call; nothing names the instruction after the call.
-/// bald's new GD record rewrite (2e0001b9a) applies the TOC-form mapping to
-/// the PC-relative `R_PPC64_TLSGD` marker and moves it to the next
-/// instruction as `R_PPC64_TPREL16_LO` (for GD to IE, as `R_PPC64_TLS`),
-/// which here is the caller's unrelated `addi r1,r1,32` stack adjustment.
-/// Re-applying that record (what BOLT-like rewriters and relinkers do)
-/// replaces the stack adjustment's immediate with the variable's offset.
-/// Found linking C built with `-mcpu=power10 -fPIC` for ppc64le with
-/// `-Wl,--emit-relocs`.
+/// For a power10 PC-relative general-dynamic access (`pla r3,x@got@tlsgd@pcrel;
+/// bl __tls_get_addr@notoc(x@tlsgd)`) that an executable relaxes to local-exec,
+/// GNU ld's `--emit-relocs` records are `TPREL34` on the `paddi r3,r13,x@tprel`
+/// and `R_PPC64_NONE` on the `nop` that replaced the call; nothing names the
+/// instruction after the call. Re-applying that record (what BOLT-like
+/// rewriters and relinkers do) replaces the stack adjustment's immediate with
+/// the variable's offset.
 #[test]
 fn ppc64_pcrel_tls_records_do_not_move_onto_the_instruction_after_the_call() {
     let Some(records) = ppc64_tls_link(

@@ -1,5 +1,3 @@
-//! Windows PE/COFF option and debug-information tests.
-
 mod auto_import;
 mod lld_link_driver;
 mod lld_link_options;

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit: ELF relocatable output (`-r`) in both personalities,
-//! checked against GNU ld 2.42/2.44 and ld.lld 23 (expected values are
-//! theirs).
-
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -34,7 +30,6 @@ impl Case {
         assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// Run bald as `linker` with `args` (which name the output).
     fn link(&self, linker: &str, args: &[&str]) {
         let out = Command::new(self.dir.join(linker))
             .arg("--no-fork")
@@ -81,25 +76,8 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// Severity: wrong-output (low; symbol attribution).
-///
-/// Reference: GNU ld 2.42 (`elf_link_input_bfd`) writes an `STT_FILE` symbol
-/// named after the input file (basename, or the archive member name) in
-/// front of the local symbols of every input that has locals but no
-/// `STT_FILE` of its own, in `-r` exactly as in final links (bald's GNU
-/// personality does it for final links). Without it, the locals of such an
-/// input are attributed to whichever `STT_FILE` precedes them, i.e. to the
-/// previous input's source file.
-///
-/// Repro: `printf '.file "c.c"\n.text\n.globl c\nc: ret\nlc: ret\n' |
-/// llvm-mc -filetype=obj -o c.o; printf '.text\n.globl a\na: ret\nla: ret\n' |
-/// llvm-mc -filetype=obj -o a.o; ld -r c.o a.o -o r.o` → GNU ld 2.42
-/// `.symtab`: `FILE c.c, lc, FILE a.o, la`; bald as `ld`: `FILE c.c, lc, la`
-/// (`la` now belongs to `c.c`).
-///
-/// Offender: `bald-output-rel-plan` `plan` (the per-file local-symbol loop
-/// never synthesizes the `STT_FILE` that `bald-layout-assign-locals`
-/// adds for final links).
+/// Without it, the locals of such an input are attributed to whichever
+/// `STT_FILE` precedes them, i.e. to the previous input's source file.
 #[test]
 fn gnu_partial_link_names_inputs_without_a_file_symbol() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -122,24 +100,11 @@ fn gnu_partial_link_names_inputs_without_a_file_symbol() {
     assert_eq!(locals, expected);
 }
 
-/// Severity: wrong-output (low; partial-object size, duplicated strings and
-/// constants survive).
-///
-/// Reference: LLD 23 merges `SHF_MERGE` input sections in relocatable links
-/// as in final links (`shouldMerge` skips merging for `-O0` only when not
-/// `-r`), so two objects' `.rodata.str1.1` holding `"dup"` and `"dup","up"`
-/// give a 7-byte `dup\0up\0` section in `ld.lld -r` output, also at `-O0`
-/// (the same for `.debug_str`/`.debug_line_str`). GNU ld 2.42 keeps `-r`
-/// merge sections unmerged, which bald's GNU personality matches.
-///
-/// Repro: `printf '.section .rodata.str1.1,"aMS",@progbits,1\n.asciz
-/// "dup"\n' | as -o m1.o; printf '... .asciz "dup"\n.asciz "up"\n' | as -o
-/// m2.o; ld.lld -r m1.o m2.o -o r.o` → LLD 23 `.rodata.str1.1` size 7; bald as
-/// `ld.lld` size 0xb (plain concatenation).
-///
-/// Offender: the relocatable path never classifies `SHF_MERGE` inputs as
-/// merge sections (`bald-layout-bin-classify` `PreSec::Merge` is
-/// final-link-only; `bald-output-rel` copies merge inputs whole).
+/// LLD 23 merges `SHF_MERGE` input sections in relocatable links as in final
+/// links (`shouldMerge` skips merging for `-O0` only when not `-r`), so two
+/// objects' `.rodata.str1.1` holding `"dup"` and `"dup","up"` give a 7-byte
+/// `dup\0up\0` section in `ld.lld -r` output, also at `-O0` (the same for
+/// `.debug_str`/`.debug_line_str`).
 #[test]
 fn lld_partial_link_merges_mergeable_strings() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -154,28 +119,13 @@ fn lld_partial_link_merges_mergeable_strings() {
     assert_eq!(case.section_size("r.o", ".rodata.str1.1"), 7);
 }
 
-/// Severity: wrong-output (a later `-shared` link stops exporting the
-/// function).
-///
-/// Reference: GNU ld 2.44 (powerpc64, ELFv1) `-r` writes the input symbol
-/// table: an object whose `.opd` descriptor `f` has no `.f` code-entry
-/// symbol gets no `.f` in the partial object (LLD 23 has no ELFv1 support).
-/// bald's input rewrite (`dot_entries`) synthesizes `.f` as a HIDDEN global
-/// alias for old ELFv1 callers, and under `-r` that synthetic symbol is
-/// written into the partial object. A later `powerpc64-linux-gnu-ld -shared
-/// r.o e.o`, where `e.o` defines `f` and `.f` itself, then merges the
-/// hidden visibility into `.f`, and GNU's ppc64 backend hides `f` with it:
-/// neither appears in `.dynsym` (with GNU's own `-r` output, or the original
-/// object, both are exported).
-///
-/// Repro: `printf '.section .opd,"aw"\n.p2align 3\n.weak f\n.type
-/// f,@function\nf: .quad .Lf, .TOC.@tocbase, 0\n.text\n.Lf: blr\n' |
-/// llvm-mc -triple powerpc64 -filetype=obj -o w.o; ld -r w.o -o r.o` →
-/// bald (`ld` and `ld.lld`): `.symtab` has `FUNC WEAK HIDDEN .text .f`;
-/// GNU ld 2.44: no `.f`.
-///
-/// Offender: `bald-input-ppc64-opd` `dot_entries`, which runs for
-/// relocatable links too.
+/// GNU ld 2.44 (powerpc64, ELFv1) `-r` writes the input symbol table: an object
+/// whose `.opd` descriptor `f` has no `.f` code-entry symbol gets no `.f` in
+/// the partial object (LLD 23 has no ELFv1 support). A later
+/// `powerpc64-linux-gnu-ld -shared r.o e.o`, where `e.o` defines `f` and `.f`
+/// itself, then merges the hidden visibility into `.f`, and GNU's ppc64 backend
+/// hides `f` with it: neither appears in `.dynsym` (with GNU's own `-r` output,
+/// or the original object, both are exported).
 #[test]
 fn ppc64_elfv1_partial_link_adds_no_synthetic_dot_symbols() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -197,20 +147,10 @@ fn ppc64_elfv1_partial_link_adds_no_synthetic_dot_symbols() {
     }
 }
 
-/// Severity: accepts-invalid (low).
-///
-/// Reference: LLD 23 (`LinkerDriver::inferMachineType`) cannot pick a
-/// target when the only inputs are `-b binary` blobs and no `-m` is given,
-/// and fails "target emulation unknown: -m or at least one .o file
-/// required", for `-r` and final links alike. (GNU ld uses its default
-/// emulation and links, which bald's GNU personality matches.)
-///
-/// Repro: `head -c 5 /dev/urandom > blob.bin; ld.lld -r -b binary blob.bin
-/// -o r.o` → LLD 23 exit 1; bald as `ld.lld` writes an x86-64 `r.o` and
-/// exits 0 (also without `-r`, and with `-shared`).
-///
-/// Offender: the ld.lld machine inference falls back to the host machine
-/// for the object `bald-input-binary-object` `binary_object` synthesizes.
+/// LLD 23 (`LinkerDriver::inferMachineType`) cannot pick a target when the only
+/// inputs are `-b binary` blobs and no `-m` is given, and fails "target
+/// emulation unknown: -m or at least one .o file required", for `-r` and final
+/// links alike.
 #[test]
 fn lld_binary_only_partial_link_without_emulation_is_refused() {
     let case = Case::new();
@@ -316,23 +256,10 @@ fn rela_to_crel(path: &std::path::Path) {
     std::fs::write(path, data).unwrap();
 }
 
-/// Severity: wrong-output (low; the partial object loses the compact
-/// relocation encoding its inputs used).
-///
-/// Reference: LLD 23 copies the relocations of a `-r` link in the
-/// encoding of the input relocation section: CREL inputs (`.crel.text`,
-/// `SHT_CREL`) give `.crel.*` output tables (an output section whose
-/// relocations all come from RELA inputs keeps `.rela.*`). bald as ld.lld
-/// decodes the CREL tables and writes every output table as `SHT_RELA`.
-///
-/// Repro: assemble `.text\n.globl _start\n_start: call f\n call g\n.data\n
-/// .quad _start` with llvm-mc, rewrite its `.rela.*` sections as `SHT_CREL`
-/// (LLVM's encoding), then `ld.lld -r c.o -o r.o` → LLD 23: `.crel.text`
-/// and `.crel.data` (type 0x40000014), no `SHT_RELA`; bald: `.rela.text` and
-/// `.rela.data`.
-///
-/// Offender: `bald-output-rel` writes every planned relocation table as
-/// RELA (or REL) regardless of the input relocation encoding.
+/// LLD 23 copies the relocations of a `-r` link in the encoding of the input
+/// relocation section: CREL inputs (`.crel.text`, `SHT_CREL`) give `.crel.*`
+/// output tables (an output section whose relocations all come from RELA inputs
+/// keeps `.rela.*`).
 #[test]
 fn lld_partial_link_keeps_crel_relocation_tables() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -349,25 +276,10 @@ fn lld_partial_link_keeps_crel_relocation_tables() {
     assert!(headers.contains(".crel.text"), "{headers}");
 }
 
-/// Severity: wrong-output (low; padding bytes inside code).
-///
-/// Reference: GNU ld 2.42 and LLD 23 fill the gap a script `. = ALIGN(N)`
-/// (or `. += N`) opens after the last input of an executable output section
-/// with the target's code fill in `-r` output as in final links: x86-64
-/// GNU writes multi-byte NOPs (`66 2e 0f 1f 84 00 00 00 00 00 0f 1f 40
-/// 00`), LLD writes `0xcc` traps. bald fills such gaps in final links, and
-/// in `-r` only between inputs: a gap at the end of the section, or before
-/// script data (`BYTE(0xaa)`), stays zero.
-///
-/// Repro: `printf '.text\nnop\nret\n' | as -o c.o; echo 'SECTIONS { .text :
-/// { *(.text) . = ALIGN(16); } }' > v.ld; ld -r -T v.ld c.o -o x.o` → GNU
-/// ld 2.42 `.text` = `90c3662e 0f1f8400 00000000 0f1f4000`; bald as `ld`
-/// `90c30000 00000000 00000000 00000000` (ld.lld 23: `90c3cccc ...`; bald as
-/// `ld.lld`: zeros). With `*(.t2)` after the `ALIGN`, both match.
-///
-/// Offender: `bald-elf-code-fill` `fill_gaps_for` (called from
-/// `bald-output-rel-copy`) fills only "before and between" the copied
-/// executable inputs, never from the last input to the section end.
+/// GNU ld 2.42 and LLD 23 fill the gap a script `. = ALIGN(N)` (or `. += N`)
+/// opens after the last input of an executable output section with the target's
+/// code fill in `-r` output as in final links: x86-64 GNU writes multi-byte
+/// NOPs (`66 2e 0f 1f 84 00 00 00 00 00 0f 1f 40 00`), LLD writes `0xcc` traps.
 #[test]
 fn partial_link_fills_trailing_script_gaps_in_code_sections() {
     if !have("llvm-mc") || !have("llvm-objcopy") {
@@ -393,25 +305,9 @@ fn partial_link_fills_trailing_script_gaps_in_code_sections() {
     }
 }
 
-/// Severity: wrong-output (low; misaligned `Elf64_Chdr`).
-///
-/// Reference: GNU ld 2.42 gives a section it compresses with
-/// `--compress-debug-sections` the compression header's alignment
-/// (`sh_addralign` 8 for ELF64, 4 for ELF32) and an aligned file offset, in
-/// `-r` output exactly as in final links. A34-LAYOUT-04 repaired the final
-/// link (`bald-output-build`); the relocatable path still writes
-/// `sh_addralign` 1 and packs the compressed sections at odd offsets.
-///
-/// Repro: `printf '.text\nret\n.section .debug_info,"",@progbits\n.fill
-/// 256,1,7\n.section .debug_line,"",@progbits\n.fill 300,1,3\n' | llvm-mc
-/// -filetype=obj -o d.o; ld -r --compress-debug-sections=zlib d.o -o x.o` →
-/// GNU ld 2.42: `.debug_info` at 0xb0, `.debug_line` at 0xd8, both align 8;
-/// bald as `ld`: 0x41 and 0x6f, align 1. (ld.lld 23 writes align 1, which
-/// bald's ld.lld personality matches.)
-///
-/// Offender: `bald-output-rel-compress` `compress_impl` (lays each
-/// compressed section out with the input `sh_addralign` and never rewrites
-/// it; it is not told the personality).
+/// GNU ld 2.42 gives a section it compresses with `--compress-debug-sections`
+/// the compression header's alignment (`sh_addralign` 8 for ELF64, 4 for ELF32)
+/// and an aligned file offset, in `-r` output exactly as in final links.
 #[test]
 fn gnu_partial_link_aligns_compressed_debug_sections() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -437,26 +333,11 @@ fn gnu_partial_link_aligns_compressed_debug_sections() {
     }
 }
 
-/// Severity: wrong-output (low; section layout of the partial object).
-///
-/// Reference: GNU ld 2.42's built-in `-r` script (`ld --verbose -r`, the
-/// same on every ELF emulation) has two statements that rename inputs:
-/// `.text 0 : { *(.text .stub) ... }` and `.gnu_extab 0 : ONLY_IF_RO {
-/// *(.gnu_extab*) }`, so `.stub` joins `.text` and `.gnu_extab.foo` joins
-/// `.gnu_extab` in the partial object (other suffixed names such as
-/// `.debug_line.foo` stay separate under `-r`). bald applies these names in
-/// final links (`gnu_extra_output_name`) but not in relocatable links,
-/// which keep `.stub` and `.gnu_extab.foo` as their own sections.
-///
-/// Repro: `printf '.text\nret\n.section .stub,"ax"\nnop\n.section
-/// .gnu_extab,"a"\n.byte 1\n.section .gnu_extab.foo,"a"\n.byte 2\n' | as -o
-/// a.o; ld -r a.o -o r.o` → GNU ld 2.42: `.text` (2 bytes), `.gnu_extab` (2
-/// bytes); bald as `ld`: `.text`, `.stub`, `.gnu_extab`, `.gnu_extab.foo`.
-///
-/// Offender: `bald-layout-bin-core/src/serial.rs` keeps the input name as
-/// the output name under `-r` (`named_by_relocatable_script` even lists
-/// `.stub` as named) and never applies `bald-layout-default-names`
-/// `gnu_extra_output_name`'s `.stub`/`.gnu_extab*` rules there.
+/// GNU ld 2.42's built-in `-r` script (`ld --verbose -r`, the same on every ELF
+/// emulation) has two statements that rename inputs: `.text 0 : { *(.text
+/// .stub) ... }` and `.gnu_extab 0 : ONLY_IF_RO { *(.gnu_extab*) }`, so `.stub`
+/// joins `.text` and `.gnu_extab.foo` joins `.gnu_extab` in the partial object
+/// (other suffixed names such as `.debug_line.foo` stay separate under `-r`).
 #[test]
 fn gnu_partial_link_renames_stub_and_gnu_extab_inputs() {
     if !have("llvm-mc") || !have("llvm-readelf") {

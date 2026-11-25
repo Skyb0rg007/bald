@@ -1,9 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-36 audit: ld.lld-personality symbol resolution fuzzing (COMMON,
-//! weak, strong, references and DSO definitions with every visibility,
-//! archives and `--start-lib`, LTO, `--exclude-libs`, version scripts),
-//! compared with the pinned LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +22,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `ld.lld`.
 fn bald_lld(dir: &Path) -> PathBuf {
     let link = dir.join("ld.lld");
     if !link.exists() {
@@ -102,32 +96,19 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
-/// Severity: rejection. Input: compiler-generated (found by the round-36
-/// ld.lld resolution fuzzer, x86_64 seeds 291, 401, 673, 789, 5179, 5319
-/// and LTO seed 1330; reduced to C. A program that bundles a static copy
-/// of a library next to the shared one and declares the shared name hidden,
-/// as `#pragma GCC visibility push(hidden)` headers do).
-///
 /// LLD 23 replaces a lazy (archive or `--start-lib`) symbol by a shared
 /// definition read later, and ignores a lazy symbol read while a shared
 /// definition is in place (`Symbol::resolve(SharedSymbol)` /
-/// `resolve(LazySymbol)`); a later hidden or protected reference only turns
-/// the name undefined again, for inputs that follow it. So in `main.o
-/// liba.a libd.so ref.o late.o` and `main.o libd.so liba.a ref.o late.o`,
-/// `liba.a(a.o)` is never extracted, `late.o` defines `var1` and the
-/// program prints `3 0` (without `late.o`, LLD refuses: "undefined hidden
-/// symbol: var1"). With a default-visibility reference bald agrees.
+/// `resolve(LazySymbol)`); a later hidden or protected reference only turns the
+/// name undefined again, for inputs that follow it. So in `main.o liba.a
+/// libd.so ref.o late.o` and `main.o libd.so liba.a ref.o late.o`,
+/// `liba.a(a.o)` is never extracted, `late.o` defines `var1` and the program
+/// prints `3 0` (without `late.o`, LLD refuses: "undefined hidden symbol:
+/// var1").
 ///
-/// bald extracts `a.o` for `ref.o`'s hidden reference and then refuses the
-/// link: "duplicate symbol: var1 >>> defined in liba.a(a.o) >>> defined in
-/// late.o". With a later COMMON or weak definition instead of `late.o` it
-/// links, but `var1` takes the member's value (fuzzer: `300` instead of `0`,
-/// `202` instead of `204`), also in `-shared` links and with a bitcode
-/// program object. Likely: the `local` reference path in
-/// crates/bald-resolve-extract-seeds/src/lib.rs and `QueueEntry::
-/// definition_state` (crates/bald-resolve-extract-queue/src/lib.rs), which
-/// lets a non-default-visibility reference ignore shared definitions for
-/// every lazy member, not only those read after it.
+/// With a later COMMON or weak definition instead of `late.o` it links, but
+/// `var1` takes the member's value, also in `-shared` links and with a bitcode
+/// program object.
 #[test]
 fn lld_shared_definition_forgets_a_lazy_member_a_later_hidden_reference_cannot_extract() {
     if !tools(&["clang", "llvm-ar"]) {
@@ -170,28 +151,12 @@ fn lld_shared_definition_forgets_a_lazy_member_a_later_hidden_reference_cannot_e
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: runtime. Input: compiler-generated (found by the round-36
-/// ld.lld resolution fuzzer, x86_64 LTO seed 636 and riscv64 ThinLTO seed
-/// 3267: a program with a plugin interface linked with `--exclude-libs=ALL`
-/// and an export version script with a named node, against a `-flto`
-/// static archive and a plugin DSO that weakly references a name the
-/// archive defines).
-///
 /// LLD 23's `excludeLibs` clears `isExported` for every definition of an
 /// excluded archive member, native or bitcode, and a version script does not
 /// set it again, so an executable (no `-E`) does not export `helper` although
-/// `libplug.so` references it and `v.map` is `V1 { global: *; };`: the
-/// plugin sees no definition and the program prints `6 -1` (`6 3` against
-/// `libpd.so`, which has its own weak `helper = 3`). bald agrees for a native
-/// member, without the version script, and for an anonymous `{ global: *; };`
-/// (the case audit33_lldmix's test covers; repair a1693889c).
-///
-/// With the bitcode member and a named version node, bald exports
-/// `helper@@V1`: the plugins bind to the program's `helper` and it prints
-/// `6 5` both times. a1693889c only stopped anonymous nodes from overriding
-/// the exclusion (`VersionScript::overrides_archive_exclusion` in
-/// crates/bald-version-script/src/lib.rs); for an executable the override
-/// must not create an export that LLD's `isExported` never had.
+/// `libplug.so` references it and `v.map` is `V1 { global: *; };`: the plugin
+/// sees no definition and the program prints `6 -1` (`6 3` against `libpd.so`,
+/// which has its own weak `helper = 3`).
 #[test]
 fn lld_exclude_libs_keeps_a_bitcode_member_unexported_under_a_named_version_node() {
     if !tools(&["clang", "llvm-ar"]) {
@@ -245,27 +210,10 @@ fn lld_exclude_libs_keeps_a_bitcode_member_unexported_under_a_named_version_node
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection. Input: compiler-generated (found by the round-36
-/// ld.lld resolution fuzzer, riscv64 LTO seed 3326 and x86_64 ThinLTO seed
-/// 5059; reduced to C. An `-flto` object that declares a bundled static
-/// library's variable hidden, linked next to a shared library that also
-/// defines it).
-///
 /// A hidden or protected undefined reference cannot bind to a shared
 /// definition: LLD 23 turns the name undefined again
 /// (`Symbol::resolve(Undefined)` on a `SharedSymbol`) and extracts the next
-/// archive member that defines it. For `libp.so ref.o libs.a main.o` the
-/// member `s.o` is loaded and the program prints `5 5`, whether `ref.o` is
-/// native or bitcode (and with a COMMON or weak definition in the member
-/// too); bald agrees for the native `ref.o`.
-///
-/// With `ref.o` compiled `-flto` (full or thin, also on riscv64 and with a
-/// versioned `libp.so`, or with the shared library after `ref.o`), bald does
-/// not extract `s.o` and refuses the link: "undefined symbol: var1 (strong
-/// reference from claimed IR)". The IR symbol table's reference evidently
-/// does not carry the non-default visibility into the archive decision
-/// (`GsymMeta::LOCAL_REFERENCE`, crates/bald-input-scan/src/lib.rs, or the
-/// bitcode reader feeding crates/bald-resolve-extract-seeds).
+/// archive member that defines it.
 #[test]
 fn lld_bitcode_hidden_reference_after_a_shared_definition_extracts_an_archive_member() {
     if !tools(&["clang", "llvm-ar"]) {

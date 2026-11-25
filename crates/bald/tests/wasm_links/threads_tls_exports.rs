@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 26): wasm-ld personality output
-//! features outside LTO (threads and TLS exports, command export wrappers),
-//! compared with the pinned LLD 23 wasm-ld.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,7 +40,6 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
     object
 }
 
-/// Links with the reference wasm-ld or bald and returns the module bytes.
 fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -101,27 +96,12 @@ fn export_names(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-26 wasm-ld
-/// output fuzzing of `--shared-memory` reactors: a `--no-entry` module with a
-/// C constructor and `_Thread_local` data that exports the TLS runtime the
-/// way Rust/wasm-bindgen thread setups do, `--export=__wasm_init_tls
-/// --export=__tls_size --export=__tls_align --export=__tls_base`, plus
-/// `--export=__heap_base`).
-///
 /// When constructors exist and nothing calls or exports `__wasm_call_ctors`,
-/// wasm-ld wraps every exported function in a `<name>.command_export`
-/// function and exports the wrapper instead. The wrappers are new symbols
-/// appended to the symbol table, so in wasm-ld 23 every wrapped function
-/// export follows all global exports, including the optional linker globals:
-/// `__tls_base __tls_size __tls_align __heap_base __wasm_init_tls bump`.
-/// Bald moves wrapped exports of input functions to the end, but its sort
-/// only recognizes wrappers of input symbols, not the wrapper of the
-/// linker-made `__wasm_init_tls`, which keeps its early-synthetic rank and
-/// is exported before `__heap_base`. docs/compatibility.md promises
-/// wasm-ld's export order; `WebAssembly.Module.exports()` and the
-/// `instance.exports` key order seen by JS glue differ. Likely
-/// `crates/bald-wasm-image-sections/src/lib.rs` (the final `export_rows`
-/// sort tests `wrapper_ids` but not `synthetic_wrapper_ids`).
+/// wasm-ld wraps every exported function in a `<name>.command_export` function
+/// and exports the wrapper instead. The wrappers are new symbols appended to
+/// the symbol table, so in wasm-ld 23 every wrapped function export follows all
+/// global exports, including the optional linker globals: `__tls_base
+/// __tls_size __tls_align __heap_base __wasm_init_tls bump`.
 #[test]
 fn wrapped_init_tls_export_follows_the_global_exports() {
     let Some(dir) = wasm_setup() else { return };

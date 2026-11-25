@@ -1,7 +1,3 @@
-//! Round-8 repair sweep over the PE, Mach-O and wasm findings repaired since
-//! round 7: the COFF symbol-table rules of the round-7 lld-link repairs
-//! (`$`/`.` named symbols, `__imp_` slots of thunk-only imports) checked on
-//! the GNU and ld.lld (MinGW) personalities and on neighbouring symbol kinds.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -23,7 +19,6 @@ fn have(tools: &[&str]) -> bool {
     true
 }
 
-/// bald run under `name` (a symlink in the test directory).
 fn bald_as(t: &P, name: &str) -> Command {
     let link = t.path(name);
     if !link.exists() {
@@ -60,29 +55,14 @@ fn names(image: &Path) -> Vec<String> {
     symbols(image).into_iter().map(|(_, name)| name).collect()
 }
 
-/// Link with the reference LLD (`reference`) or bald under the same name.
 fn lld(t: &P, flavor: Flavor, reference: bool) -> Command {
     if reference { reference_lld(flavor) } else { bald_as(t, flavor.name()) }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`x86_64-w64-mingw32-gcc
-/// -O1` for any C file that reads an `extern` variable, which gcc addresses
-/// through a `.refptr.<name>` pointer, and that defines a
-/// `__attribute__((weak))` function, which gcc emits as `.weak.<name>.<other>`
-/// behind a weak external).
 /// GNU ld 2.44 writes every named symbol of its inputs into the image's COFF
-/// symbol table whatever its spelling: `nm` lists `R .refptr.dv` and
-/// `T .weak.hook.get` (the only name GNU gives the weak function's code; the
-/// weak external itself is written as `U hook`). The round-7 repair
-/// (`audit7_lldlink::debug_symtab_keeps_dollar_and_dot_named_symbols`) stopped
-/// the lld-link personality from dropping names that start with `.` or `$`,
-/// but bald's GNU personality still drops them
-/// (`crates/bald-pe-coff-symtab/src/lib.rs`, `symbols`: the `.`/`$` filter now
-/// applies exactly when `!referenced_only`, i.e. in GNU mode), so in bald's
-/// image the weak function's code at `.text`+0 has no name at all: nm, gdb's
-/// `info symbol`/backtraces and addr2line on a build without DWARF show `??`
-/// where GNU ld's image says `.weak.hook.get`, and the `.refptr.dv` pointer
-/// gdb shows for `x/a` is unnamed. Same on i686 (`.weak._hook._get`).
+/// symbol table whatever its spelling: `nm` lists `R .refptr.dv` and `T
+/// .weak.hook.get` (the only name GNU gives the weak function's code; the weak
+/// external itself is written as `U hook`). Same on i686 (`.weak._hook._get`).
 #[test]
 fn gnu_symbol_table_keeps_dot_named_compiler_symbols() {
     if !have(&["x86_64-w64-mingw32-gcc", "llvm-nm"]) {
@@ -117,21 +97,11 @@ fn gnu_symbol_table_keeps_dot_named_compiler_symbols() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang
-/// `__attribute__((weak))` function definitions for `x86_64-w64-mingw32`,
-/// `i686-w64-mingw32` and `x86_64-pc-windows-msvc`; gcc's output for MinGW is
-/// the same shape).
 /// A COFF weak definition is a weak external `hook` (no section) aliasing the
 /// defined `.weak.hook.default.start`. LLD 23 resolves the weak external to
-/// that definition and its symbol table (ld.lld MinGW mode by default,
-/// lld-link with `/DEBUG:SYMTAB`) lists both names at the function: `T hook`
-/// and `T .weak.hook.default.start`. bald lists only
-/// `.weak.hook.default.start`: the weak external is skipped because its own
-/// record has no section, and the resolved definition is never written under
-/// the external name (`crates/bald-pe-coff-symtab/src/lib.rs`, `symbols`).
-/// So `nm` cannot find `hook`, gdb's `break hook` on an image without DWARF
-/// fails, and a backtrace through it names the compiler alias rather than the
-/// function.
+/// that definition and its symbol table (ld.lld MinGW mode by default, lld-link
+/// with `/DEBUG:SYMTAB`) lists both names at the function: `T hook` and `T
+/// .weak.hook.default.start`.
 #[test]
 fn lld_symbol_table_names_resolved_weak_externals() {
     if !have(&["clang", "llvm-nm"]) {
@@ -164,23 +134,12 @@ fn lld_symbol_table_names_resolved_weak_externals() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang for
-/// `x86_64-w64-mingw32` reading an `extern int dv;` that an import library
-/// supplies: MinGW auto-import, the default for DLL data declared without
-/// `__declspec(dllimport)`, e.g. in libtool-built libraries).
-/// clang reads `dv` through a `.refptr.dv` pointer. LLD 23 (ld.lld MinGW
-/// mode, and lld-link `-lldmingw`) replaces that pointer by the import's
-/// address-table slot keeping the `.refptr.dv` name, so its symbol table
-/// names the slot `R .refptr.dv` and has no `__imp_dv`: LLD writes `__imp_`
-/// names only for slots an input names, or for imports with a live jump
-/// thunk. bald names the slot `__imp_dv` and drops `.refptr.dv`, so the table
-/// differs from LLD's (`nm`: `__imp_dv` instead of `.refptr.dv`; a debugger
-/// labels the slot differently). The round-7 repair that adds `__imp_X` for
-/// thunk-only imports (`audit7_lldlink::debug_symtab_names_the_slot_of_a_
-/// thunk_only_import`) is right for code imports; a data import has no thunk.
-/// Same on i686 (`.refptr._dv`) and with lld-link `-lldmingw /debug:symtab`.
-/// Likely `crates/bald-pe-coff-symtab/src/lib.rs` (`import_slots` rows) and
-/// the auto-import `.refptr` replacement.
+/// clang reads `dv` through a `.refptr.dv` pointer. LLD 23 (ld.lld MinGW mode,
+/// and lld-link `-lldmingw`) replaces that pointer by the import's
+/// address-table slot keeping the `.refptr.dv` name, so its symbol table names
+/// the slot `R .refptr.dv` and has no `__imp_dv`: LLD writes `__imp_` names
+/// only for slots an input names, or for imports with a live jump thunk. Same
+/// on i686 (`.refptr._dv`) and with lld-link `-lldmingw /debug:symtab`.
 #[test]
 fn lld_mingw_auto_imported_slot_keeps_the_refptr_name() {
     if !have(&["clang", "llvm-nm", "llvm-dlltool"]) {

@@ -1,6 +1,3 @@
-//! Round-44 COFF differential harness (bald's lld-link and MinGW ld.lld
-//! personalities against LLD 23, scratchpad harness/coff): regression tests
-//! for the new buckets, each reduced to the bucket's minimal configuration.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -9,7 +6,6 @@ use bald_test_support_pe::pe::{P, has, pe_command, run};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -59,24 +55,10 @@ fn exit_code(image: &Path) -> Option<Option<i32>> {
 
 const MSVC: &str = "x86_64-pc-windows-msvc";
 
-/// Severity: rejection. Input: compiler-generated (clang `-O1 -ffunction-sections
-/// -fdata-sections` (clang-cl `/Gy /Gw`) for `x86_64-pc-windows-msvc`: one
-/// native object defines `int s[1] = {101};`, a `-flto=thin` (or `-flto`)
-/// object defines `__declspec(selectany) int s[1] = {102};` as a header
-/// would; found by the round-44 COFF harness, bucket `REJECT bald reject
-/// "conflicting COMDAT selection for s"`, minimal config
-/// `link.exe|-|Mo_U_x_0|o_D_x_1|t_A_x_2`).
-/// LLD 23 (and LLD 18) link it: the bitcode `selectany` copy is not
-/// prevailing beside the native definition, which every reference binds to
-/// (the program exits 101), whether the native object comes before or after
-/// the bitcode one or from an archive. bald refuses the link with
-/// "conflicting COMDAT selection for `s`: 2 in <lto-selection:..> and 1 in
-/// o.obj" (ANY against the NODUPLICATES COMDAT `-fdata-sections` gives the
-/// native definition). With a C++ inline FUNCTION in the bitcode object and a
-/// native definition of it, bald links like LLD; with both objects native
-/// both linkers report a duplicate symbol. Likely the native/IR COMDAT
-/// selection before LTO (`crates/bald-pe-driver-lto`, `crates/bald-pe-comdat`)
-/// treating the bitcode data COMDAT as a native leader.
+/// LLD 23 (and LLD 18) link it: the bitcode `selectany` copy is not prevailing
+/// beside the native definition, which every reference binds to (the program
+/// exits 101), whether the native object comes before or after the bitcode one or
+/// from an archive.
 #[test]
 fn lld_link_lto_selectany_data_yields_to_a_native_definition() {
     if !has("clang") || !has("llvm-dlltool") {
@@ -136,21 +118,11 @@ fn lld_link_lto_selectany_data_yields_to_a_native_definition() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang `-O1 -fcommon` for
-/// `x86_64-pc-windows-msvc`: a native object with the tentative definition
-/// `int s[1];` (a COFF common symbol) and a `-flto` (or `-flto=thin`) object
-/// with `__attribute__((weak)) int s[1] = {102};`; found by the round-44 COFF
-/// harness, bucket `BIND s ...: ref=b:s=W bald=common` (lld-link and MinGW
-/// ld.lld alike), minimal config `link.exe|-|Mo_U_x_0|o_C_x_1|f_W_x_2`).
 /// LLD 23 (and LLD 18) let the bitcode weak definition replace the native
 /// common, in either input order and with the common in an archive member:
 /// every reference reads 102 and the program exits 102, as when both objects
-/// are bitcode. bald keeps the common (zero-initialised `s`), so the
-/// program exits 0. With both objects native both linkers keep the common;
-/// with both bitcode both take the weak definition. Likely the native/IR
-/// symbol merge before LTO (`crates/bald-pe-driver-lto`,
-/// `crates/bald-pe-common-chunks`) ranking a bitcode weak definition below a
-/// native common.
+/// are bitcode. With both objects native both linkers keep the common; with
+/// both bitcode both take the weak definition.
 #[test]
 fn lld_lto_weak_data_definition_replaces_a_native_common() {
     if !has("clang") || !has("llvm-dlltool") {
@@ -216,20 +188,9 @@ fn dll_exporting_t(t: &P, lld: &Path) -> PathBuf {
     t.path("lib.lib")
 }
 
-/// Severity: runtime. Input: compiler-generated (clang `-O1` for
-/// `x86_64-pc-windows-msvc`: `main.c` declares an optional DLL function
-/// `extern int t(void) __attribute__((weak));` and calls it when present,
-/// `use.c` calls the same function through `__declspec(dllimport)`, and the
-/// DLL's import library `lib.lib` defines it; found by the round-44 COFF
-/// harness, bucket `BIND t seen by main: ref=dd:t=D bald=null` (lld-link exe
-/// and DLL, MinGW ld.lld too), minimal config
-/// `link.exe|-|Mo_w_w_0|dd_x_D_1|o_x_I_2`).
 /// LLD 23 loads the import member for `use.c`'s `__imp_t`; that member also
 /// defines the jump thunk `t`, so the weak reference binds to it and `main`
-/// calls the DLL (the program exits 7). bald leaves the weak reference at its
-/// default, `t` is null in `main` (the map lists `t` as absolute) and the
-/// program exits 1. Likely the weak-external resolution order against import
-/// thunks (`crates/bald-pe-weak`, `crates/bald-pe-dll-import`).
+/// calls the DLL (the program exits 7).
 #[test]
 fn lld_weak_reference_binds_to_an_import_thunk_another_object_loads() {
     if !has("clang") || !has("llvm-dlltool") {
@@ -273,21 +234,10 @@ fn lld_weak_reference_binds_to_an_import_thunk_another_object_loads() {
     assert_eq!(codes[1], codes[0], "bald leaves the weak reference null although the import member defines `t`");
 }
 
-/// Severity: runtime. Input: compiler-generated (clang `-O1` for
-/// `x86_64-pc-windows-msvc`: `main.c` calls `t` through
-/// `__declspec(dllimport)`, an archive `fallback.lib` holds
-/// `__attribute__((weak)) int t(void) { return 1; }` (a weak default
-/// implementation), then the DLL's import library `lib.lib`, then `use.c`
-/// calls `t` plainly; found by the round-44 COFF harness, bucket `BIND t
-/// seen by Lo:t=W: ref=dl:t=D bald=Lo:t=W` (lld-link and MinGW ld.lld),
-/// minimal config `link.exe|-|Mo_x_I_0|ao_x_W_1|dl_x_D_2|o_x_U_3`).
 /// LLD 23 defines `t` with the import thunk of the member `main`'s `__imp_t`
-/// loads; the archive member, also loaded, holds only a weak external for
-/// `t`, which does not replace a definition: `use.c` calls the DLL too (the
-/// program exits 77). bald lets the archive's weak default replace the import
-/// thunk, so `main` calls the DLL while `use.c` calls the fallback (exit 71).
-/// Likely weak-external replacement of an import thunk
-/// (`crates/bald-pe-weak`, `crates/bald-pe-dll-import`).
+/// loads; the archive member, also loaded, holds only a weak external for `t`,
+/// which does not replace a definition: `use.c` calls the DLL too (the program
+/// exits 77).
 #[test]
 fn lld_archive_weak_definition_does_not_replace_an_import_thunk() {
     if !has("clang") || !has("llvm-dlltool") || !has("llvm-ar") {
@@ -334,25 +284,9 @@ fn lld_archive_weak_definition_does_not_replace_an_import_thunk() {
     assert_eq!(codes[1], codes[0], "bald: the archive's weak default replaced the import thunk for plain callers");
 }
 
-/// Severity: runtime. Input: compiler-generated (clang `-O1` for
-/// `x86_64-w64-mingw32`, linked by `clang -fuse-ld=lld`: `main.c` calls `t`,
-/// which `libuse.a`'s `-flto` (or `-flto=thin`) member defines as `return
-/// s[0];`; an earlier archive `libsel.a` holds a `-flto` member with
-/// `__declspec(selectany) int s[1] = {101};`, and a later plain object holds
-/// the weak default `__attribute__((weak)) int s[1] = {103};`; found by the
-/// round-44 COFF harness, bucket `BIND s seen by Lb:s=U: ref=o:s=W
-/// bald=Lb:s=A [mingw]`, minimal config
-/// `mingw.exe|-|Mo_x_U_0|af_A_x_1|af_U_D_2|o_W_x_3`).
-/// LLD 23 has read the command line's weak definition of `s` before it
-/// loads the bitcode member that references `s`, so that reference is
-/// satisfied and `libsel.a`'s member stays lazy: `t()` returns 103. bald
-/// extracts `libsel.a`'s member for the bitcode reference and its selectany
-/// copy wins (101); a strong definition in `libsel.a` is likewise extracted
-/// by bald only. With the referencing member native, with the weak default
-/// in bitcode too, or under lld-link instead of the MinGW driver, bald agrees
-/// with LLD. Likely the MinGW archive-extraction chronology of bitcode members'
-/// undefined symbols against weak externals (`crates/bald-pe-extract-*`,
-/// `crates/bald-pe-driver-lto`).
+/// LLD 23 has read the command line's weak definition of `s` before it loads
+/// the bitcode member that references `s`, so that reference is satisfied and
+/// `libsel.a`'s member stays lazy: `t()` returns 103.
 #[test]
 fn lld_mingw_weak_definition_keeps_a_selectany_archive_member_lazy() {
     if !has("clang") || !has("llvm-ar") || !has("x86_64-w64-mingw32-gcc") {

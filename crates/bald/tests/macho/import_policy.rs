@@ -1,4 +1,3 @@
-//! Cached edits preserve import policy, bindings, and section interpretation.
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, fixups_text, have_tools, sym_addr};
 use std::path::{Path, PathBuf};

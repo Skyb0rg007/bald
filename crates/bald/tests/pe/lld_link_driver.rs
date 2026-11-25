@@ -1,7 +1,3 @@
-//! lld-link driver behaviour: input `.edata`, IMAGE_SCN_LNK_INFO sections,
-//! `/SECTION` and `.bss`, executable import libraries, input lookup,
-//! `.drectve` bare tokens, `LINK`/`_LINK_` and `/lib`.
-
 use bald_test_support_pe::pe::{
     P, bald, bald_as_lld_link, lld_link, pe_data_directory, pe_has_section, pe_section, readobj, run, run_err, stderr,
     tools,

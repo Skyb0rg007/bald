@@ -1,7 +1,3 @@
-//! ELF debug output: DWARF, CTF, EH and unwind tables, and checks with gdb, valgrind and objdump.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod binutils_stub_names;
 mod consumer_tools_gdb_valgrind;
 mod cross_debug_ranges;

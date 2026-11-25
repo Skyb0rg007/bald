@@ -1,5 +1,3 @@
-//! Round-36 COFF (lld-link, MinGW ld.lld) and Wasm native/bitcode mixing
-//! fuzzing with extended generators: divergences from LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -8,7 +6,6 @@ use bald_test_support_pe::pe::{P, has, pe_command, run};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -50,31 +47,10 @@ fn link_mingw(linker: &Path, image: &Path, inputs: &[&Path]) -> Output {
         .unwrap()
 }
 
-/// Severity: rejection. Input: compiler-generated (clang++ `-O0`/`-O1` for
-/// `x86_64-w64-mingw32` and `x86_64-pc-windows-msvc`: a native object and an
-/// `-flto` object that both use one header inline function and both read an
-/// `extern int counter;` (MinGW codegen adds a `.refptr.counter` COMDAT) or
-/// use the same `double` literal (MSVC codegen adds a `__real@<bits>`
-/// COMDAT); found by the round-36 COFF mixing fuzzer, MinGW seeds 10011,
-/// 10018, 10075, 10132 (`extern thread_local` objects with dynamic
-/// initialisation, `.refptr._ZTH2e1`), and reduced by hand).
 /// LLD 23 selects COFF COMDATs against the objects LTO actually produces, so
 /// the codegen-only `.refptr.counter` / `__real@...` sections of the native
 /// object and of the LTO object are ordinary `IMAGE_COMDAT_SELECT_ANY`
-/// duplicates; every order links (exit 17 / 7). Once a shared inline COMDAT
-/// makes bald run its pre-codegen native/IR COMDAT selection
-/// (`bald-pe-driver-lto/src/comdat.rs`), the selection also decides these
-/// sections between the native object and the per-module *probe* codegen,
-/// which the final LTO object does not follow: with the native object first
-/// bald refuses `duplicate symbol .refptr.counter defined in a.o and
-/// <x.exe.lto.obj>` (MSVC: `duplicate symbol __real@4005bf0995aaf790`);
-/// with the bitcode first, and `counter` defined in another bitcode module
-/// so the merged LTO object needs no `.refptr`, bald discards the native
-/// copy and fails with `undefined symbol .refptr.counter`. Without the
-/// shared inline function bald links all of these. Likely
-/// `crates/bald-pe-driver-lto/src/comdat.rs` / `crates/bald-pe-comdat`
-/// (COMDATs absent from the IR symbol table are not the probe's to keep or
-/// reject).
+/// duplicates; every order links (exit 17 / 7).
 #[test]
 fn lld_lto_codegen_only_comdats_shared_with_a_native_object_link() {
     if !has("clang++") || !has("llvm-dlltool") {
@@ -163,27 +139,12 @@ fn lld_lto_codegen_only_comdats_shared_with_a_native_object_link() {
     assert_eq!(codes[1], codes[0], "MSVC: same exit code");
 }
 
-/// Severity: rejection. Input: compiler-generated (clang C for
-/// `x86_64-pc-windows-msvc`: a hook with a weak default,
-/// `__attribute__((weak)) int hook(void) { return N; }` next to a
-/// `int (*volatile refN)(void) = hook;` user, in three translation units
-/// `h0.c h3.c h2.c`, `h3` built with `-flto` (or `-flto=thin`), and a strong
-/// override `int hook(void) { return 4; }` in an `-flto` unit `h4.c` linked
-/// last; found by the round-36 COFF mixing fuzzer, arm64 seed 12095 (weak
-/// `const char *` data defaults, a `/DEF` DLL link), reduced by hand).
-/// lld-link 23 rejects two *native* weak definitions with different
-/// fallbacks and no strong definition (`duplicate symbol: hook`), but a
-/// bitcode definition counts as a definition at its input position: once
-/// `h3`'s IR weak definition is in the symbol table, `h2`'s weak external
-/// meets a defined symbol and is no duplicate, so the link succeeds and the
-/// override runs (exit 44). (MinGW mode allows duplicate weak definitions
-/// and is unaffected.) bald
-/// refuses `duplicate symbol: hook >>> defined at h2.obj`: its emulation of
-/// the rule (`crates/bald-pe-weak/src/duplicates.rs`, `definitions`) only
-/// counts native strong definitions seen so far, and the LTO object that
-/// replaces the bitcode inputs (holding the strong override) is not at
-/// `h3`'s position. With the override native, or without any override,
-/// bald links like LLD.
+/// lld-link 23 rejects two *native* weak definitions with different fallbacks
+/// and no strong definition (`duplicate symbol: hook`), but a bitcode
+/// definition counts as a definition at its input position: once `h3`'s IR weak
+/// definition is in the symbol table, `h2`'s weak external meets a defined
+/// symbol and is no duplicate, so the link succeeds and the override runs (exit
+/// 44). MinGW mode allows duplicate weak definitions.
 #[test]
 fn lld_lto_bitcode_weak_definition_between_native_weak_defaults_is_no_duplicate() {
     if !has("clang") || !has("llvm-dlltool") {
@@ -253,30 +214,10 @@ fn lld_lto_bitcode_weak_definition_between_native_weak_defaults_is_no_duplicate(
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (clang++ for
-/// `x86_64-pc-windows-msvc`, and for `x86_64-w64-mingw32`: a header with an
-/// exported inline function, `__declspec(dllexport) inline int shared()`
-/// (an exported class such as `struct __declspec(dllexport) Api { int v =
-/// 1; };` does the same for MSVC), included by a native object compiled with `-ffunction-sections` (clang-cl
-/// `/Gy`) that carries a weak default `extern "C" __attribute__((weak)) int
-/// hook()`, and by an `-flto` (or `-flto=thin`) object with the strong
-/// `hook` override; found by the round-36 COFF mixing fuzzer, msvc seeds
-/// 10366 and 11229 on the binary that repaired the bitcode/bitcode case
-/// (audit33_coffmix / audit34_nonelfregress), and reduced by hand).
-/// clang names a weak default after the first definition of its module, so
-/// both modules use `.weak.hook.default.?shared@@YAHXZ` (MinGW:
-/// `.weak.hook.default._Z6sharedv`); with
-/// `-ffunction-sections` the native fallback is a COMDAT section keyed by
-/// that name. lld-link 23 resolves `hook` to the bitcode override and links
-/// (exit 43); MinGW ld.lld too. bald
-/// refuses: `duplicate COMDAT .weak.hook.default.?shared@@YAHXZ in w.o
-/// and <lto-selection:0>`: the pre-codegen selection still pits the
-/// native weak default's COMDAT against the probe codegen's (now strong)
-/// definition named the same way. With the bitcode first, or the native
-/// object built without `-ffunction-sections`, bald links. Likely
-/// `crates/bald-pe-driver-lto/src/comdat.rs` / `weak.rs` (a native weak
-/// default displaced by an IR strong definition is not dropped from the
-/// COMDAT selection).
+/// clang names a weak default after the first definition of its module, so both modules use
+/// `.weak.hook.default.?shared@@YAHXZ` (MinGW: `.weak.hook.default._Z6sharedv`); with `-ffunction-sections`
+/// the native fallback is a COMDAT section keyed by that name. lld-link 23 resolves `hook` to the bitcode
+/// override and links (exit 43); MinGW ld.lld too.
 #[test]
 fn lld_lto_strong_override_of_a_native_function_section_weak_default_links() {
     if !has("clang++") || !has("llvm-dlltool") {

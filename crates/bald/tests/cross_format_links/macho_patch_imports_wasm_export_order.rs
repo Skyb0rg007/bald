@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Non-ELF audit regressions (round 30): the imports of cached Mach-O
-//! `--incremental` patches under `-dead_strip`, and the wasm-ld export order
-//! of a `--wrap`ped definition whose `__real_` reference comes first,
-//! compared with the pinned LLD 23.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,27 +18,10 @@ fn undefined_symbols(image: &Path) -> Vec<String> {
     names
 }
 
-/// Severity: runtime. Input: compiler-generated (round-30 Mach-O
-/// `--incremental` weak-import fuzzing, the over-reach side of 4f7aa542a:
-/// an executable linked with `-dead_strip` whose `main` calls `q0` and
-/// `q1` from a dylib, while another object's unused helper also calls
-/// `q0`; an edit drops the `q0` call from `main`).
-///
-/// ld64.lld, and Bald's own full link, import only symbols that live code
-/// reaches: after the edit `_q0` is referenced only from the dead-stripped
-/// helper, so the image imports `_q1` alone. The cached patch keeps the
-/// `_q0` import (a strong bind to `libq.dylib`), because 4f7aa542a made the
-/// patch's reference lists count every declaration, dead or not, to get
-/// import strength right, and the same lists also decide which imports
-/// exist. On an OS whose libq lacks `_q0` (code kept behind an
-/// availability check or never called) the patched executable fails to
-/// launch with "Symbol not found: _q0", while the fresh link and ld64.lld
-/// run. arm64 chained fixups shown; the import list is the same issue for
-/// x86-64 and opcode fixups. Likely `crates/bald-macho-incr-next/src/lib.rs`
-/// (`mini_refs`) / `crates/bald-macho-incr-record/src/lib.rs` (references
-/// recorded without the live-symbol filter) feeding
-/// `crates/bald-macho-incr/src/patch.rs`: strength should count all
-/// declarations, membership only live ones.
+/// On an OS whose libq lacks `_q0` (code kept behind an availability check or
+/// never called) the patched executable fails to launch with "Symbol not found:
+/// _q0", while the fresh link and ld64.lld run. arm64 chained fixups shown; the
+/// import list is the same issue for x86-64 and opcode fixups.
 #[test]
 fn incremental_patch_drops_an_import_only_dead_code_references() {
     if !bald_test_support_macho::macho::have_tools() {
@@ -127,7 +105,6 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
     object
 }
 
-/// Links with the reference wasm-ld or bald and returns the module bytes.
 fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -190,27 +167,11 @@ fn export_names(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-30 wasm-ld
-/// `--wrap` fuzzing around af50cd963: an Emscripten-style side module,
-/// `-shared` from `-fPIC` objects, where the wrapper object comes first on
-/// the command line, as test/tracing shims usually do, and the library
-/// object defining the wrapped API function `fn` comes after it; the same
-/// order shows under `--export-all` and `--export-dynamic`, and the import
-/// order of wrapped host functions follows the same rule).
-///
-/// wasm-ld exports in symbol-table insertion order, and `--wrap` only
-/// remaps names: the `fn` symbol is inserted when `lib.o` defines it, after
-/// `helper`, so the export order is `__wrap_fn helper fn go`. The earlier
-/// undefined `__real_fn` in `wrap.o` is a different symbol that `--wrap`
-/// merely points at `fn`. Bald gives the original definition the slot of
-/// that first `__real_fn` reference and exports `__wrap_fn fn helper go`
-/// (the round-29 fix covered only a definition seen before its `__real_`
-/// reference). `WebAssembly.Module.exports()` and the key order of
-/// `instance.exports` seen by JS glue and dynamic loaders differ from
-/// wasm-ld's; docs/compatibility.md promises its first-seen order. Likely
-/// `crates/bald-wasm-wrap/src/wrap.rs` (`apply`: the `__real_` alias and
-/// the original keep the rank of the `__real_` name rather than the
-/// original name's first-seen rank).
+/// wasm-ld exports in symbol-table insertion order, and `--wrap` only remaps
+/// names: the `fn` symbol is inserted when `lib.o` defines it, after `helper`,
+/// so the export order is `__wrap_fn helper fn go`. The earlier undefined
+/// `__real_fn` in `wrap.o` is a different symbol that `--wrap` merely points at
+/// `fn`.
 #[test]
 fn wrapped_definition_after_its_real_reference_keeps_its_first_seen_export_order() {
     if !tool_available("clang") || !reference_lld_path(Flavor::WasmLd).exists() {

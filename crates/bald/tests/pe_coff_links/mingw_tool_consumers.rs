@@ -1,5 +1,3 @@
-//! Round-5 PE/COFF parity audit: MinGW ecosystem tools (binutils, libtool,
-//! CMake, windres) consuming what bald writes, reduced to small inputs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -20,7 +18,6 @@ fn tools(extra: &[&str]) -> bool {
     true
 }
 
-/// bald run under `name` (a symlink in the test directory).
 fn bald_as(t: &P, name: &str) -> Command {
     let link = t.path(name);
     if !link.exists() {
@@ -41,23 +38,12 @@ fn imports(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (a MinGW DLL's
-/// `-Wl,--out-implib` import library, here from a libtool `-shared` build of
-/// a C++ library, after `strip --strip-unneeded`, which binutils documents
-/// as the stripping mode for relocatable objects and archives).
-/// GNU ld 2.44's import members tie each import to its DLL through
-/// relocations: a function member's `.idata$7` holds an ADDR32NB to
-/// `_head_<dll>`, and the head's `.idata$2` relocates against the tail's
-/// `<dll>_iname`. `strip --strip-unneeded` (binutils or llvm-objcopy) keeps
-/// every symbol a relocation needs, so the stripped import library still
-/// pulls the head and the image still imports the DLL. bald's GNU-personality
-/// members name `_head_<dll>_iname` (and the head names
-/// `_head_bald_null_iname`) only as undefined symbols that no relocation
-/// uses; stripping drops them, the head member is never pulled, and an image
-/// linked against the stripped library (by bald or GNU ld) has no import
-/// descriptor for the DLL: its IAT slots stay unbound and the first call
-/// jumps to an RVA (a libtool project's test program crashed under Wine
-/// after its import library was stripped).
+/// GNU ld 2.44's import members tie each import to its DLL through relocations:
+/// a function member's `.idata$7` holds an ADDR32NB to `_head_<dll>`, and the
+/// head's `.idata$2` relocates against the tail's `<dll>_iname`. `strip
+/// --strip-unneeded` (binutils or llvm-objcopy) keeps every symbol a relocation
+/// needs, so the stripped import library still pulls the head and the image
+/// still imports the DLL.
 #[test]
 fn gnu_import_library_survives_strip_unneeded() {
     if !tools(&["x86_64-w64-mingw32-strip"]) {
@@ -93,21 +79,6 @@ fn gnu_import_library_survives_strip_unneeded() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (any MinGW C++ program
-/// linked `-static -Wl,--gc-sections`: libstdc++.a's explicit instantiations
-/// left 382 of 865 `.pdata` entries of a small exception-using program at
-/// BeginAddress 0; reduced to one GCC-shaped `.linkonce` function).
-/// GCC/gas emit an out-of-line COMDAT function as `.text$f` (`.linkonce
-/// discard`) with its unwind entry in `.pdata$f`, a section flagged COMDAT
-/// but carrying no association. GNU ld 2.44's built-in script places
-/// `KEEP (*(.pdata*))`, so under `--gc-sections` every `.pdata$f` is a GC
-/// root and keeps its function: the image has one valid entry per kept
-/// function. bald roots built-in KEEP sections only when they are not
-/// COMDAT, yet exempts every `.pdata*`/`.xdata*` input from the sweep; it
-/// discards `.text$f` but keeps `.pdata$f`, whose relocations to the dropped
-/// function resolve to 0. The exception directory starts with entries
-/// `[0, len)` that overlap each other and the headers (`objdump -x`:
-/// "has same begin address as predecessor"), describing no code.
 #[test]
 fn gnu_gc_keeps_functions_of_kept_comdat_unwind_entries() {
     if !tools(&[]) {

@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 19): re-run of the round-14..18
-//! wasm-ld fuzzers (resolution, layout, LTO x PIC, incremental) against the
-//! post-round-18 repairs, plus matrices around those repairs (explicit
-//! exports through aliases, weak references across LTO, PIE LTO visibility,
-//! runtime-library IR parse order), comparing bald with the pinned LLD 23.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -107,26 +101,16 @@ fn exports(module: &Path) -> Vec<String> {
     exports
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-19 alias x
-/// `export_name` matrix around the repair "Preserve explicit Wasm exports
-/// when a prevailing alias retains the body").
-///
-/// wasm-ld 23 attaches an object's explicit export name (`export_name`) to
-/// that object's own definition of the function symbol; when that
-/// definition loses symbol resolution, the name is not exported, even if
-/// another alias of the same body still prevails. With `lib.o` defining
-/// `__attribute__((weak, export_name("wasm_allocate"))) void
-/// *default_allocate(unsigned long)` plus a strong
-/// `void *allocate(unsigned long) __attribute__((alias("default_allocate")))`,
-/// and `app.o` overriding `default_allocate` strongly and calling both,
-/// `--no-entry --export=run` exports only `memory, run` (either input order,
-/// also with `--no-gc-sections`, `-pie` and `-shared`). bald also exports
-/// `wasm_allocate`, and binds it to app.o's overriding `default_allocate`,
-/// a function the library never named: the host sees an export the
-/// reference module does not have. Before the repair bald matched the
-/// reference; the new `RetainedAlias` slot exports the losing definition's
-/// name whenever any later alias of its body prevails. Likely
-/// `crates/bald-wasm-gc-walk/src/lib.rs` (`ExportSymbol::RetainedAlias`).
+/// wasm-ld 23 attaches an object's explicit export name (`export_name`) to that
+/// object's own definition of the function symbol; when that definition loses
+/// symbol resolution, the name is not exported, even if another alias of the
+/// same body still prevails. With `lib.o` defining `__attribute__((weak,
+/// export_name("wasm_allocate"))) void *default_allocate(unsigned long)` plus a
+/// strong `void *allocate(unsigned long)
+/// __attribute__((alias("default_allocate")))`, and `app.o` overriding
+/// `default_allocate` strongly and calling both, `--no-entry --export=run`
+/// exports only `memory, run` (either input order, also with
+/// `--no-gc-sections`, `-pie` and `-shared`).
 #[test]
 fn losing_export_name_definition_is_not_exported_through_a_prevailing_alias() {
     let Some(dir) = wasm_setup() else { return };
@@ -168,27 +152,14 @@ fn losing_export_name_definition_is_not_exported_through_a_prevailing_alias() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (round-19 runtime-libcall
-/// provider matrix around "Complete WebAssembly parse order for retained
-/// runtime IR"; cases 4/82/88/140 had two `__multi3` providers).
-///
 /// Before LTO, wasm-ld 23 walks LLVM's runtime-libcall names one at a time
-/// (`handleLibcall`) and extracts the lazy bitcode member that defines the
-/// name only if the name is still lazy at that point; a member extracted for
-/// an earlier libcall defines its other libcalls, so later names no longer
-/// pull other providers. With an LTO `main.o`, `libfast.a` holding a bitcode
+/// (`handleLibcall`) and extracts the lazy bitcode member that defines the name
+/// only if the name is still lazy at that point; a member extracted for an
+/// earlier libcall defines its other libcalls, so later names no longer pull
+/// other providers. With an LTO `main.o`, `libfast.a` holding a bitcode
 /// `memset` and `libc.a` holding a bitcode `string.o` that defines both
 /// `memcpy` and `memset`, `main.o libfast.a libc.a` links with the reference
 /// (`memcpy` comes first, extracts `string.o`, and `memset` is then defined).
-/// bald collects every libcall name whose first provider is lazy bitcode
-/// into one set and extracts all of those providers together, so it also
-/// pulls `libfast.a(fastset.o)` and fails with "duplicate LTO symbol memset".
-/// With a weak `memset` in `fastset.o` bald links but keeps the unneeded
-/// member, whose constructor then runs (the reference never extracts it).
-/// The ld.lld personality shows the same rejection for x86-64 ELF bitcode.
-/// Likely `crates/bald-wasm-archive-lto/src/lib.rs` (`runtime.preselected`
-/// inserts all providers into `runtime.needed` at once instead of
-/// extracting sequentially).
 #[test]
 fn runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
     let Some(dir) = wasm_setup() else { return };
@@ -231,7 +202,6 @@ fn runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
     );
 }
 
-/// Runs bald with `args`, returning (success, stderr); fails the test on a panic.
 fn bald_link(args: &[&OsStr], out: &Path) -> (bool, String) {
     let output = Command::new(bald_executable())
         .env("BALD_CACHE", "0")
@@ -252,24 +222,13 @@ fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
     path
 }
 
-/// Severity: crash. Input: compiler-generated (round-19 runtime-libcall
-/// provider matrix, case 75; incomplete repair of "Complete
-/// WebAssembly parse order for retained runtime IR").
-///
 /// wasm-ld 23 extracts a lazy bitcode member that defines a runtime libcall
-/// before LTO; a native weak definition of one of its libcalls simply loses
-/// to (or beats, by input order) the bitcode one. With an LTO `main.o`, an
+/// before LTO; a native weak definition of one of its libcalls simply loses to
+/// (or beats, by input order) the bitcode one. With an LTO `main.o`, an
 /// LTO-built `libc.a(string.o)` defining `memcpy` and `memset`, and a native
 /// `fallback.o` with `__attribute__((weak)) void *memset(...)` (a common
-/// freestanding fallback), `--no-entry --export=run` links with the
-/// reference in either order of `libc.a` and `fallback.o`. bald panics with
-/// "no entry found for key" at `crates/bald-wasm-lto/src/lto.rs:528`
-/// (`resolution.input_order[&self.names[i]]`): `string.o`, selected only as
-/// a runtime provider, is missing from the input ranks. The repair appended
-/// such unreached runtime IR to `bitcode_parse`/`file_parse` in
-/// `crates/bald-wasm-load-order/src/load_order.rs` but not to
-/// `mixed_parse`, from which `bald_wasm_archive_lto::order::parse_ranks`
-/// builds `input_order`.
+/// freestanding fallback), `--no-entry --export=run` links with the reference
+/// in either order of `libc.a` and `fallback.o`.
 #[test]
 fn runtime_bitcode_provider_with_native_weak_libcall_does_not_crash() {
     let Some(dir) = wasm_setup() else { return };
@@ -313,23 +272,14 @@ fn runtime_bitcode_provider_with_native_weak_libcall_does_not_crash() {
     assert!(failures.is_empty(), "wasm-ld links both orders; bald: {failures:?}");
 }
 
-/// Severity: crash. Input: compiler-generated (round-19 runtime-libcall
-/// provider matrix, cases 65/83/122/123).
-///
 /// A call to a runtime libcall that LTO code generation introduces (here
 /// `__multi3` for a 128-bit multiply) extracts a native archive member after
-/// LTO, as in wasm-ld 23; a weak definition in that member loses to the
-/// bitcode program's strong one. With an LTO `main.o` (`mul` multiplying two
+/// LTO, as in wasm-ld 23; a weak definition in that member loses to the bitcode
+/// program's strong one. With an LTO `main.o` (`mul` multiplying two
 /// `__int128`s, `run` calling `get`), an LTO `get.o` defining `get`, and a
 /// native `libbuiltins.a(multi3.o)` defining `__multi3` plus a weak default
 /// `get`, `--no-entry --export=run --export=mul` links with the reference
-/// (`run(3)` returns 9). bald panics with "no entry found for key" at
-/// `crates/bald-wasm-archive-lto/src/lib.rs:171`
-/// (`input_order[&objects[oi].name]` while collecting native definitions
-/// for the next LTO round): the member extracted for the generated
-/// reference has no input rank. Likely `crates/bald-wasm-archive-lto` /
-/// `crates/bald-wasm-archive-resolve` (`parse_ranks` built from a replay that
-/// does not include members selected after the first LTO).
+/// (`run(3)` returns 9).
 #[test]
 fn native_libcall_member_extracted_after_lto_does_not_crash() {
     let Some(dir) = wasm_setup() else { return };

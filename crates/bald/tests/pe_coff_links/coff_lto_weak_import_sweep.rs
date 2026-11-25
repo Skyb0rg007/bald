@@ -1,7 +1,3 @@
-//! Round-17 sweep of the COFF/PE repairs (COFF LTO selection, weak imports,
-//! GNU member placement, MinGW `--Xlink` ordering): the round-14/15 COFF
-//! resolution fuzzers re-run against the repaired binary, compared with LLD
-//! 23 (lld-link, ld.lld's MinGW driver) and GNU ld 2.44 under Wine.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -88,8 +84,6 @@ fn exit_code(image: &Path) -> Option<i32> {
     pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
 }
 
-/// Link with the reference lld-link and with bald as `lld-link` into
-/// `<stem>.ref.exe` / `<stem>.bald.exe`, returning each image and output.
 fn lld_link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
     [(reference_lld(Flavor::LldLink), "ref"), (bald_as_lld_link(t.dir.path()), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
@@ -105,8 +99,6 @@ fn lld_link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
     })
 }
 
-/// Link `args` (run in the test directory) with GNU ld 2.44 and with bald
-/// as `x86_64-w64-mingw32-ld` into `<stem>.<who>.exe`.
 fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
     let link = t.path("x86_64-w64-mingw32-ld");
     if !link.exists() {
@@ -121,23 +113,12 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
     })
 }
 
-/// Severity: rejection. Input: compiler-generated (clang C/C++: a function
-/// defined out of line in a `-flto` translation unit and as an `extern "C"
-/// inline` COMDAT copy in a native object, linked with `/FORCE:MULTIPLE` to
-/// accept the duplicate).
 /// Under `/FORCE:MULTIPLE` lld-link 23 warns about a duplicate and keeps the
-/// first definition, whether the copies are COMDAT or not and whether they
-/// come from bitcode or native objects: `main.obj o2.obj o1.obj` (or
-/// `o1.lib`), with bitcode `o2.obj` defining `f4` (109) and native `o1.obj`
-/// an `inline` `f4` plus the `d0` (112) `main` reads, links with "warning:
-/// duplicate symbol: f4" and exits 221 (`d0 + f4()`) for bitcode first,
-/// or 217 for native first.
-/// bald accepts the same mix with `o2.obj` native, and the F1170/F2027
-/// repairs (`forced_duplicates_keep_the_first_copy_across_ir_comdats`)
-/// cover a bitcode COMDAT against a native plain copy; with the roles
-/// exchanged (bitcode plain, native COMDAT) bald now fails the link:
-/// "o1.obj: COMDAT section 4 has no external leader symbol" (ThinLTO too).
-/// (Round-17 COFF fuzzer seeds 5026, 5059; i686 too, seed 8078.)
+/// first definition, whether the copies are COMDAT or not and whether they come
+/// from bitcode or native objects: `main.obj o2.obj o1.obj` (or `o1.lib`), with
+/// bitcode `o2.obj` defining `f4` (109) and native `o1.obj` an `inline` `f4`
+/// plus the `d0` (112) `main` reads, links with "warning: duplicate symbol: f4"
+/// and exits 221 (`d0 + f4()`) for bitcode first, or 217 for native first.
 #[test]
 fn forced_bitcode_definition_and_native_comdat_copy_link() {
     if !have_msvc() {
@@ -180,21 +161,13 @@ fn forced_bitcode_definition_and_native_comdat_copy_link() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (clang C: an optional
-/// hook tested with `if (hook)` through a weak declaration in a native
-/// object, with its weak default definition in a `-flto` translation unit).
 /// A weak definition in an LLVM bitcode module is an ordinary (weak)
 /// definition, not a COFF weak external with its own `.weak.*.default`
 /// fallback, so it does not collide with another object's weak external:
-/// lld-link 23 links native `main.obj` (`int hook(void)
-/// __attribute__((weak))`, `extern int d0 __attribute__((weak))`) with
-/// bitcode `o.obj` defining both weakly (`return 5`, `= 4`) and exits 45
-/// (`d0 * 10 + hook()`), with `-flto` and `-flto=thin`. bald applies the
-/// native rule for two COFF weak externals with different fallbacks to the
-/// bitcode definition and fails: "duplicate symbol: hook" (and `d0`,
-/// "defined at <bald.exe.lto.obj>"). (With `o.obj` native both linkers
-/// report the duplicate; with `main.obj` bitcode too both link.) (Round-17
-/// COFF fuzzer seeds 5080, 5122, 8019; filtered as "1001" by round 14.)
+/// lld-link 23 links native `main.obj` (`int hook(void) __attribute__((weak))`,
+/// `extern int d0 __attribute__((weak))`) with bitcode `o.obj` defining both
+/// weakly (`return 5`, `= 4`) and exits 45 (`d0 * 10 + hook()`), with `-flto`
+/// and `-flto=thin`.
 #[test]
 fn native_weak_reference_and_bitcode_weak_default_link() {
     if !have_msvc() {
@@ -227,22 +200,13 @@ fn native_weak_reference_and_bitcode_weak_default_link() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW gcc C with
-/// `.CRT$XCU` initializers, as mingw-w64's CRT runs them; two static
-/// libraries linked as a group, or the first repeated after the second, as
-/// libtool and MinGW's own default library list do).
-/// GNU ld's default PE script places input sections in the order the files
-/// were loaded, and an archive member is loaded when an archive scan
-/// extracts it: `m2.o --start-group -la -lb --end-group`, where `m2.o`
-/// calls `f0` from `libb.a(b.o)`, which calls `g` from `liba.a(a.o)`, loads
-/// `b.o` on the first pass and `a.o` on the rescan, so `.data` holds
-/// `data_b` then `data_a` and `b`'s initializer runs before `a`'s (`m2.o`
-/// records 2 then 1: exit 211). `m2.o -la -lb -la` and `-( liba.a libb.a
-/// -)` behave the same. bald's GNU member-placement repair (93ed2f366)
-/// sorts the objects by their archive's command-line rank instead, so
-/// `a.o`, from the earlier `-la`, comes first: `data_a` before `data_b` and
-/// exit 121, the initializers (C++ constructors alike) running in the
-/// other order. (Round-17 MinGW fuzzer seed 7105.)
+/// GNU ld's default PE script places input sections in the order the files were
+/// loaded, and an archive member is loaded when an archive scan extracts it:
+/// `m2.o --start-group -la -lb --end-group`, where `m2.o` calls `f0` from
+/// `libb.a(b.o)`, which calls `g` from `liba.a(a.o)`, loads `b.o` on the first
+/// pass and `a.o` on the rescan, so `.data` holds `data_b` then `data_a` and
+/// `b`'s initializer runs before `a`'s (`m2.o` records 2 then 1: exit 211).
+/// `m2.o -la -lb -la` and `-( liba.a libb.a -)` behave the same.
 #[test]
 fn gnu_members_extracted_on_a_rescan_follow_load_order() {
     if !have_mingw() {
@@ -302,19 +266,12 @@ fn gnu_members_extracted_on_a_rescan_follow_load_order() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW gcc C: a
-/// `__attribute__((weak))` default of a function a DLL exports, the DLL
-/// linked directly by name, as `-lfoo` finds `foo.dll` when no import
-/// library exists).
-/// GNU ld 2.44 treats a COFF weak external as an undefined weak symbol
-/// until the end of the link, so a definition a DLL supplies replaces the
-/// weak default wherever the objects sit: `mm.o w.o -ldl` (or `mm.o -ldl
-/// w.o`), with `-ldl` resolving to `dl.dll` (exporting `f2` returning 9)
-/// and `w.o` defining `g` and a weak `f2` returning 2, imports `f2` from
-/// dl.dll and exits 91 (`f2() * 10 + g()`). bald does the same through an
-/// import library (`libdl.dll.a`, exit 91), but with the DLL itself on the
-/// command line or found by `-l` it keeps the weak default: dl.dll is not
-/// imported and the program exits 21.
+/// GNU ld 2.44 treats a COFF weak external as an undefined weak symbol until
+/// the end of the link, so a definition a DLL supplies replaces the weak
+/// default wherever the objects sit: `mm.o w.o -ldl` (or `mm.o -ldl w.o`), with
+/// `-ldl` resolving to `dl.dll` (exporting `f2` returning 9) and `w.o` defining
+/// `g` and a weak `f2` returning 2, imports `f2` from dl.dll and exits 91
+/// (`f2() * 10 + g()`).
 #[test]
 fn gnu_direct_dll_export_replaces_a_weak_default() {
     if !have_mingw() {
@@ -350,17 +307,10 @@ fn gnu_direct_dll_export_replaces_a_weak_default() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (clang MinGW objects
-/// linked by ld.lld's MinGW driver with `-Wl,--Xlink=...`).
-/// LLD 23's MinGW driver appends each `--Xlink` value verbatim to the
-/// lld-link command line, which parses it like any other lld-link
-/// argument: an input file (`--Xlink=extra.o` links `extra.o`) or an
-/// lld-link option such as `-mllvm:<llvm-option>`. bald's repair that
-/// moves `--Xlink` values after the translated options (db42e70a1) applies
-/// them only through its slash-option handler and fails anything else:
-/// "unknown --Xlink argument: extra.o" and "unknown --Xlink argument:
-/// /mllvm:-time-passes", although bald accepts `extra.o` and
-/// `-mllvm:-time-passes` as `lld-link` arguments.
+/// LLD 23's MinGW driver appends each `--Xlink` value verbatim to the lld-link
+/// command line, which parses it like any other lld-link argument: an input
+/// file (`--Xlink=extra.o` links `extra.o`) or an lld-link option such as
+/// `-mllvm:<llvm-option>`.
 #[test]
 fn xlink_passes_inputs_and_unhandled_lld_link_options_through() {
     if !tools() {
@@ -395,21 +345,14 @@ fn xlink_passes_inputs_and_unhandled_lld_link_options_through() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C: a static library
-/// of weak defaults with a `.CRT$XCU` initializer, then a `-flto` static
-/// library overriding the defaults with strong definitions).
-/// lld-link resolves a reference against the archives in command-line
-/// order and loads the first member whose index defines the name, a weak
-/// (COFF weak external) definition included: `main.obj l0.lib l1.lib`,
-/// where `main.obj` calls `f3` and `f2`, `l0.lib(o3.obj)` holds a weak
-/// `f3` (5) and an initializer adding 100 to `trace`, and `l1.lib(o0.obj)`
-/// defines strong `f3` (10) and `f2` (20), loads `o3.obj` for `f3` and then
-/// `o0.obj` for `f2`; the strong `f3` wins and the initializer runs: exit
-/// 130 (`trace + f3() + f2()`). bald does so when `o0.obj` is native, but
-/// with `o0.obj` bitcode (`-flto`, `-flto=thin`) it never loads `o3.obj`,
-/// so the library's initializer (and anything else only `o3.obj` brings)
-/// is missing: exit 30. ld.lld's MinGW driver (`main.o -ll0 -ll1`) shows
-/// the same. (Round-17 COFF fuzzer seed 5048.)
+/// lld-link resolves a reference against the archives in command-line order and
+/// loads the first member whose index defines the name, a weak (COFF weak
+/// external) definition included: `main.obj l0.lib l1.lib`, where `main.obj`
+/// calls `f3` and `f2`, `l0.lib(o3.obj)` holds a weak `f3` (5) and an
+/// initializer adding 100 to `trace`, and `l1.lib(o0.obj)` defines strong `f3`
+/// (10) and `f2` (20), loads `o3.obj` for `f3` and then `o0.obj` for `f2`; the
+/// strong `f3` wins and the initializer runs: exit 130 (`trace + f3() + f2()`).
+/// ld.lld's MinGW driver (`main.o -ll0 -ll1`) shows the same.
 #[test]
 fn earlier_weak_archive_member_loads_before_a_later_bitcode_definition() {
     if !have_msvc() {

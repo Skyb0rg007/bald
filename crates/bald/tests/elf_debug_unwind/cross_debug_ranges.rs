@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-6 audit findings from realistic C/C++ programs cross-compiled for
-//! aarch64, riscv64, 32-bit ARM, ppc64le and s390x glibc targets, linked by
-//! bald's GNU and ld.lld personalities and compared with GNU ld and LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -33,7 +29,6 @@ fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str])
     obj
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -109,23 +104,14 @@ fn overhanging_ranges(objdump: &str, nm: &str, file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// GNU ld lets a debug section's reference into a discarded COMDAT copy name
 /// the kept copy only when the two are the same size *after relaxation*
-/// (`_bfd_elf_check_kept_section` compares the discarded section's size
-/// with the kept section's final size); otherwise the field is 0. On
-/// RISC-V the kept copy of an inline function that makes a call shrinks when
-/// `call` relaxes to `jal`, so riscv64-linux-gnu-ld 2.44 writes 0 for the
-/// losing unit's `DW_AT_low_pc`/`DW_AT_high_pc` and line-table rows (with
-/// `--no-relax` it redirects, as the sizes then agree). bald's GNU
-/// personality compares the input sizes (`bald-comdat-twins`), so it still
-/// redirects: the losing unit's subprogram DIEs and line rows are rebased
-/// onto the relaxed kept copy with the unrelaxed offsets and length, so the
-/// DIE's range runs past the end of the function into its neighbour and
-/// debuggers attribute the neighbour's code to the wrong function. Found
-/// with a generated C++ project (`ModErr : std::runtime_error` thrown from
-/// two units, `-O2 -g`) built with riscv64-linux-gnu-g++.
+/// (`_bfd_elf_check_kept_section` compares the discarded section's size with
+/// the kept section's final size); otherwise the field is 0. On RISC-V the kept
+/// copy of an inline function that makes a call shrinks when `call` relaxes to
+/// `jal`, so riscv64-linux-gnu-ld 2.44 writes 0 for the losing unit's
+/// `DW_AT_low_pc`/`DW_AT_high_pc` and line-table rows (with `--no-relax` it
+/// redirects, as the sizes then agree).
 #[test]
 fn riscv_kept_comdat_twin_for_debug_needs_the_relaxed_size_to_match() {
     let (gxx, objdump, nm) = ("riscv64-linux-gnu-g++", "riscv64-linux-gnu-objdump", "riscv64-linux-gnu-nm");
@@ -161,20 +147,6 @@ fn riscv_kept_comdat_twin_for_debug_needs_the_relaxed_size_to_match() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// In a fixed-address RISC-V executable (`-static` or `-no-pie`), an IFUNC
-/// whose address is stored in data (`int (*tab[])(int) = { fast_op };`, an
-/// `R_RISCV_64` word) gets a canonical `.iplt` entry, and GNU ld then fills
-/// every `GOT_HI20` slot of that IFUNC with the same canonical address, so
-/// `tab[0] == (void *)fast_op` taken in `-fPIC` code holds (riscv64-linux-gnu-ld
-/// 2.42 and 2.44 alike; AArch64, ARM, ppc64le and s390x bald match). bald
-/// routes the `GOT_HI20` load to the resolver-result `IRELATIVE` slot (the
-/// F2211 repair, right only when no canonical entry exists), so the GOT
-/// yields the implementation while the data word holds the `.iplt` stub:
-/// function-pointer equality fails at run time. Found with a dispatch-table
-/// program (IFUNCs in a `-fPIC` library object, tables in the executable)
-/// linked `-static` and `-no-pie`.
 #[test]
 fn riscv_fixed_executable_got_load_of_ifunc_uses_its_canonical_entry() {
     let (gcc, qemu) = ("riscv64-linux-gnu-gcc", "qemu-riscv64-static");
@@ -235,21 +207,14 @@ fn exported(file: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// s390x-linux-gnu-ld exports a definition that a dynamic executable reaches
-/// through an address GOT slot (`dv` below), but not one reached only
-/// through an initial-exec TLS GOT slot (`R_390_TLS_IEENT`, what gcc emits
-/// for an `extern __thread` in `-fPIE`/`-fno-pie` code): bfd's s390
+/// through an address GOT slot (`dv` below), but not one reached only through
+/// an initial-exec TLS GOT slot (`R_390_TLS_IEENT`, what gcc emits for an
+/// `extern __thread` in `-fPIE`/`-fno-pie` code): bfd's s390
 /// `allocate_dynrelocs` takes the IE-to-static-TPOFF path for those without
-/// recording a dynamic symbol. The F1882 repair (RISC-V's backend does
-/// export TLS GOT symbols) also applied the TLS rule to s390x, so bald puts
-/// `tv` in the executable's `.dynsym`. A plugin that `dlopen`s later and
-/// references `tv` then binds to the executable's copy instead of the
-/// library's, and `dlsym(RTLD_DEFAULT, "tv")` succeeds: found when a
-/// program linking a TLS-using library statically gave a different answer
-/// from its dlopened plugin than the GNU-linked build (`plug 83 1` vs
-/// `plug 82 0`).
+/// recording a dynamic symbol. A plugin that `dlopen`s later and references
+/// `tv` then binds to the executable's copy instead of the library's, and
+/// `dlsym(RTLD_DEFAULT, "tv")` succeeds.
 #[test]
 fn s390x_initial_exec_tls_definition_is_not_exported_from_an_executable() {
     let gcc = "s390x-linux-gnu-gcc";
@@ -314,17 +279,11 @@ fn section_address(readelf: &str, file: &Path, name: &str) -> Option<u64> {
     })
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// GNU ld defaults to `--ld-generated-unwind-info`, and on ELFv2 PowerPC64
-/// that gives the lazy-binding glink code (`__glink_PLTresolve`, which
-/// clobbers LR with `mflr r0; bcl 20,31,.+4` before `mtlr r0`) and the glink
-/// stubs their own `.eh_frame` FDE ("r65 in r0" while LR is saved), so
-/// libgcc/perf/gdb CFI unwinding from a PC inside `.glink` finds the caller.
-/// bald implements the rule for the x86 PLTs only: its ppc64 `.glink` has
-/// no FDE (and `.eh_frame_hdr` no entry), so an unwinder sampling there
-/// stops or uses the clobbered LR. Found comparing the `.eh_frame` of every
-/// library in a ppc64le C++ project build (one FDE fewer per output).
+/// GNU ld defaults to `--ld-generated-unwind-info`, and on ELFv2 PowerPC64 that
+/// gives the lazy-binding glink code (`__glink_PLTresolve`, which clobbers LR
+/// with `mflr r0; bcl 20,31,.+4` before `mtlr r0`) and the glink stubs their
+/// own `.eh_frame` FDE ("r65 in r0" while LR is saved), so libgcc/perf/gdb CFI
+/// unwinding from a PC inside `.glink` finds the caller.
 #[test]
 fn ppc64_lazy_glink_resolver_has_an_unwind_fde() {
     let (gcc, readelf) = ("powerpc64le-linux-gnu-gcc", "powerpc64le-linux-gnu-readelf");

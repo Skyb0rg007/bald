@@ -1,5 +1,3 @@
-//! Round-38 non-ELF native+bitcode mixing audit: lld-link, MinGW ld.lld,
-//! ld64.lld and wasm-ld full links compared with the pinned LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -36,27 +34,15 @@ fn ld64(linker: &Path, arch: &str, out: &Path, inputs: &[&Path]) -> Output {
         .unwrap()
 }
 
-/// Severity: rejection. Input: compiler-generated (round-38 Mach-O
-/// native+bitcode coalescing fuzzer, seed 3054, reduced: clang++ `-O1
-/// -fvisibility=hidden`, a weak `thread_local` default defined next to a
-/// dynamically initialised `thread_local` in two translation units, one of
-/// them built with `-flto` or `-flto=thin`).
-///
 /// clang emits the TLS init function `__ZTH11trace_depth` as a weak hidden
 /// alias of the unit's `__tls_init`; the Mach-O writer drops the alias's
-/// weakness, so the native object defines it as a strong private external
-/// while the bitcode symbol table still says weak. ld64.lld 23 (and 18) lets
-/// the native strong definition win and gives the bitcode copy to LTO as
+/// weakness, so the native object defines it as a strong private external while
+/// the bitcode symbol table still says weak. ld64.lld 23 (and 18) lets the
+/// native strong definition win and gives the bitcode copy to LTO as
 /// non-prevailing (`-r=a.o,__ZTH11trace_depth,lx` in `-save-temps`), so the
-/// generated object only references it and the link succeeds in either
-/// input order. bald resolves the bitcode copy as prevailing
-/// (`-r=a.o,__ZTH11trace_depth,px`) and leaves the decision to the final
-/// symbol table, where the generated object's alias is now strong too:
-/// "duplicate symbol: __ZTH11trace_depth", on arm64 and x86-64, full and
-/// thin LTO. (Ordinary weak functions and variables survive the same
-/// misresolution because their generated copies stay weak.) Likely
-/// `crates/bald-macho-driver-lto` (prevailing state handed to the LTO
-/// session for IR weak definitions a native strong definition overrides).
+/// generated object only references it and the link succeeds in either input
+/// order. (Ordinary weak functions and variables survive the same misresolution
+/// because their generated copies stay weak.)
 #[test]
 fn ld64_lto_weak_tls_init_alias_beside_a_native_strong_alias_links() {
     let reference = reference_lld_path(Flavor::Ld64Lld);
@@ -111,24 +97,11 @@ fn loaded_dylibs(image: &Path) -> Vec<String> {
     dylib_commands(&data).into_iter().filter(|command| command.cmd != 0xd).map(|command| command.name).collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (round-38 Mach-O coalescing
-/// probe; clang `-O1`, a library object whose weak default `report` calls
-/// `x_log` from `libx.dylib` and an application object overriding
-/// `report`, linked with `-dead_strip_dylibs` as Homebrew's build
-/// environment passes it, without `-dead_strip`).
-///
 /// ld64.lld 23 decides that a dylib is used from symbol resolution: the weak
 /// default's undefined `x_log` resolved to `libx.dylib` before the
-/// application's strong `report` coalesced the default away, so libx
-/// "supplied symbols during the link" and keeps its `LC_LOAD_DYLIB`, in
-/// either input order, arm64 and x86-64. bald judges `-dead_strip_dylibs`
-/// from the imports of the surviving code unless `-dead_strip` is given (the
-/// round-15/17 repair in `crates/bald-macho-symbol-plan`
-/// `import_facts` / `crates/bald-macho-prepare` records resolved imports only
-/// under `opts.dead_strip`), so the code that weak-definition coalescing
-/// removes no longer counts: bald drops `/usr/lib/libx.dylib`, and the
-/// library and its initializers (constructors, `+load` methods) are never
-/// loaded. With `-dead_strip -dead_strip_dylibs` bald agrees.
+/// application's strong `report` coalesced the default away, so libx "supplied
+/// symbols during the link" and keeps its `LC_LOAD_DYLIB`, in either input
+/// order, arm64 and x86-64.
 #[test]
 fn ld64_dead_strip_dylibs_keeps_a_dylib_only_a_coalesced_weak_default_used() {
     let reference = reference_lld_path(Flavor::Ld64Lld);
@@ -209,27 +182,12 @@ fn cc_pe(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathB
     object
 }
 
-/// Severity: rejection (with weak definitions: runtime). Input:
-/// compiler-generated (round-38 COFF mixing fuzzer, MinGW seed 60120 with
-/// `-u e2 -u e4`, reduced by hand: clang C `-O1`, `rm.o a0.a a1.a` where
-/// `a1.a`'s `-flto` / `-flto=thin` member defines `plugin_name` and the
-/// `lib_entry` that `rm.o` calls, and `a0.a`'s native member defines
-/// `plugin_name` too).
-///
 /// MinGW `ld.lld -u plugin_name` reaches the COFF driver as
-/// `-includeoptional:plugin_name`, which LLD applies only after every input
-/// has been read, and only if the name is still lazy then (lld-link's own
-/// `/includeoptional:` the same). `rm.o`'s reference to `lib_entry` has
-/// already loaded the bitcode member defining `plugin_name`, so LLD 23 loads
-/// nothing from `a0.a` and links, for both drivers, full and thin LTO. bald
-/// does not count the bitcode member's definition when it applies the
-/// optional include, loads `a0.a(r2.o)` as well and refuses the link with
-/// "duplicate symbol `plugin_name` defined in <x.exe.lto.obj> and
-/// a0.a(r2.o)". With weak definitions in both members bald links but runs
-/// the extra member's constructors (and with a bitcode `a0.a` member, uses
-/// its value). With a native `a1.a` member bald agrees with LLD. Likely
-/// `crates/bald-pe-extract-traverse` (`pending_optional` activated as
-/// alternate roots against a state without the bitcode definitions).
+/// `-includeoptional:plugin_name`, which LLD applies only after every input has
+/// been read, and only if the name is still lazy then (lld-link's own
+/// `/includeoptional:` the same). `rm.o`'s reference to `lib_entry` has already
+/// loaded the bitcode member defining `plugin_name`, so LLD 23 loads nothing
+/// from `a0.a` and links, for both drivers, full and thin LTO.
 #[test]
 fn lld_optional_include_already_defined_by_a_bitcode_member_loads_nothing() {
     if !has("clang") || !has("llvm-ar") {
@@ -305,7 +263,6 @@ fn lld_optional_include_already_defined_by_a_bitcode_member_loads_nothing() {
     assert!(wrong.is_empty(), "LLD 23 links these, bald refuses:\n{}", wrong.join("\n"));
 }
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();

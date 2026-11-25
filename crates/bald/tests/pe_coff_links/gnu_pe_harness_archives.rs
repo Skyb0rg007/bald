@@ -1,7 +1,3 @@
-//! Round-47 GNU PE differential harness findings: bald as
-//! `x86_64-w64-mingw32-ld` against GNU ld 2.44 for MinGW (buckets from
-//! scratchpad/harness/gnupe, round-47 spaces G5/G6: `--wrap`, `--defsym`,
-//! `.def` IMPORTS/EXPORTS variants, delay-load, resources).
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -20,7 +16,6 @@ fn mingw() -> bool {
     true
 }
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -73,8 +68,6 @@ fn imported(image: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// Link `args` (plus `-o out`) with GNU ld 2.44 when installed and with bald,
-/// and assert that each image exits with `expected` under Wine.
 fn check_exit(t: &P, args: &[&str], expected: i32, why: &str) {
     let bald = bald_as(t, "x86_64-w64-mingw32-ld");
     let mut linkers = Vec::new();
@@ -94,20 +87,6 @@ fn check_exit(t: &P, args: &[&str], expected: i32, why: &str) {
     }
 }
 
-/// Severity: runtime (the wrapper is bypassed). Input: compiler-generated
-/// (MinGW GCC 13 `-O1` C: a program calling an optional hook through a weak
-/// reference, `extern int t(void) __attribute__((weak)); ... t ? t() : 1`,
-/// linked with `--wrap=t`, a wrapper object defining `__wrap_t` that calls
-/// `__real_t`, and `t` itself in an archive; found by the GNU PE harness,
-/// bucket `BIND t seen by main: ref=wrap(L:t=D) bald=L:t=D [exe wrap]`, 6
-/// configs, e.g. `exe|wrap|M_x_w_0|o_x_X_1|a_x_D_2`, exe and dll).
-/// GCC writes the PE weak reference as a weak external `t` (default
-/// `.weak.t.<x>`). GNU ld looks every undefined name up through the wrap
-/// table, weak externals included, so the reference becomes `__wrap_t` and
-/// the program runs the wrapper: exit 40 + 2 = 42. bald wraps strong
-/// references (the same link with `extern int t(void);` agrees) but binds
-/// the weak external to `t` itself, so the program calls the real `t`
-/// directly (exit 2), with `t` in an archive or in a plain object alike.
 #[test]
 fn gnu_wrap_redirects_a_weak_reference() {
     if !mingw() {
@@ -150,18 +129,6 @@ fn gnu_wrap_does_not_publish_a_native_weak_fallback_as_the_real_definition() {
     }
 }
 
-/// Severity: runtime (a defined function reads as null). Input:
-/// compiler-generated (MinGW GCC 13 `-O1` C: a weak reference
-/// `extern int t(void) __attribute__((weak)); ... t ? t() : 1` and an
-/// object defining `t2`, linked with `--defsym=t=t2`; found by the GNU PE
-/// harness, bucket `BIND t seen by main: ref=t2:o:t=Q bald=null [exe dst]`,
-/// 6 configs over objects, archives and import libraries, exe and dll, e.g.
-/// `exe|dst|M_x_w_0|o_x_Q_1`).
-/// `--defsym` defines `t` in GNU ld, and a weak external whose name is
-/// defined binds to that definition: the program calls `t2` (exit 42). bald
-/// resolves a strong reference to the `--defsym` value (the same link with
-/// `extern int t(void);` agrees) but leaves the weak external `t` at its
-/// null default, so the program takes the `t == 0` branch (exit 1).
 #[test]
 fn gnu_defsym_definition_satisfies_a_weak_reference() {
     if !mingw() {
@@ -190,21 +157,11 @@ fn gnu_defsym_weak_reference_requires_an_archive_target_through_an_alias_chain()
     );
 }
 
-/// Severity: wrong-output (the program calls and imports another
-/// function). Input: compiler-generated (MinGW GCC 13 `-O1` C: a program
-/// calling `t`, linked with `--defsym=t=t2` (or
-/// `--defsym=__imp_t=__imp_t2` with a `dllimport` call) against the GNU
-/// import library of a DLL exporting both `t` and `t2`; found by the GNU PE
-/// harness, buckets `BIND t seen by main: ref=t2:dw:t=D bald=dw:t=D [exe
-/// dst]` and `IMPORT bald- dw_D_D_1!t2 [exe dsi]`, 10 configs, exe and dll,
-/// e.g. `exe|dst|M_U_U_0|dw_D_D_1`).
 /// A `--defsym` definition is in GNU ld's symbol table before any archive is
-/// searched, so no archive member is extracted for the name it defines and
-/// its expression's symbol is a reference: the image imports `t2` only and
-/// the call reaches `t2` (with plain archives, `libt.a` defining `t` stays
-/// unused and the program returns `t2`'s value). bald extracts the import
-/// member for `t` (or `__imp_t`) anyway and lets it replace the `--defsym`,
-/// so the image imports `t` and never `t2`.
+/// searched, so no archive member is extracted for the name it defines and its
+/// expression's symbol is a reference: the image imports `t2` only and the call
+/// reaches `t2` (with plain archives, `libt.a` defining `t` stays unused and
+/// the program returns `t2`'s value).
 #[test]
 fn gnu_defsym_definition_is_not_replaced_by_an_archive_member() {
     if !mingw() {
@@ -234,20 +191,11 @@ fn gnu_defsym_definition_is_not_replaced_by_an_archive_member() {
     check(&bald, "bald.exe");
 }
 
-/// Severity: rejection. Input: compiler-generated (MinGW GCC 13 `-O1` C: a
-/// program calling `__declspec(dllimport) int t(void)`, an object that also
-/// defines `t` locally, and a `.def` file `IMPORTS t=d.t` naming the DLL
-/// function; found by the GNU PE harness, bucket `REJECT bald reject
-/// "duplicate symbol `t` defined in a:DD(a_D_D_N) and <IMPORTS di_x_D_N>"`,
-/// 6 configs, e.g. `exe|-|M_U_I_0|a_D_D_1|di_x_D_2`).
-/// GNU ld turns a `.def` IMPORTS line into an import of `d.dll!t` for the
-/// names the link still needs: `__imp_t` here (the `dllimport` call), while
-/// the local `t` keeps its own definition, as with an import library, whose
-/// members are only extracted for undefined names. The program imports `t`
-/// from `d.dll` and links in either input order. bald's synthesized IMPORTS
-/// member always defines the `t` thunk next to `__imp_t` and so collides
-/// with the object's `t`: "duplicate symbol `t` defined in o.o and <IMPORTS
-/// d.dll>".
+/// GNU ld turns a `.def` IMPORTS line into an import of `d.dll!t` for the names
+/// the link still needs: `__imp_t` here (the `dllimport` call), while the local
+/// `t` keeps its own definition, as with an import library, whose members are
+/// only extracted for undefined names. The program imports `t` from `d.dll` and
+/// links in either input order.
 #[test]
 fn gnu_def_imports_do_not_define_a_name_an_object_defines() {
     if !mingw() {
@@ -285,17 +233,10 @@ fn gnu_def_imports_do_not_define_a_name_an_object_defines() {
     }
 }
 
-/// Severity: wrong-output (the call is imported from another DLL). Input:
-/// compiler-generated (MinGW GCC 13 `-O1` C: a program calling `t`, linked
-/// with two `.def` files whose IMPORTS sections both name `t`, `t=d.t` and
-/// `t=e.t`; found by the GNU PE harness, buckets `BIND t seen by main:
-/// ref=di:t=D bald=di:t=D` / `ref=dj:t=D bald=di:t=D`, 16 configs, exe and
-/// dll, e.g. `exe|-|M_x_U_0|di_x_D_1|di_x_D_2`).
-/// GNU ld collects every `.def` file of the link into one definition table
-/// and, for a name imported twice, makes the import of the last IMPORTS
-/// entry: `a.def b.def` imports `e.dll!t`, `b.def a.def` imports `d.dll!t`
-/// (the same holds for two lines in one file). bald keeps the first entry,
-/// so its image imports `t` from the other DLL in both orders.
+/// GNU ld collects every `.def` file of the link into one definition table and,
+/// for a name imported twice, makes the import of the last IMPORTS entry:
+/// `a.def b.def` imports `e.dll!t`, `b.def a.def` imports `d.dll!t` (the same
+/// holds for two lines in one file).
 #[test]
 fn gnu_def_imports_repeated_name_imports_the_last_entry() {
     if !mingw() {
@@ -363,18 +304,9 @@ fn gnu_def_imports_keep_the_first_position_of_an_identical_binding() {
     }
 }
 
-/// Severity: wrong-output (the call is imported from another DLL). Input:
-/// compiler-generated (MinGW GCC 13 `-O1` C: a program calling `t`, linked
-/// directly against `d.dll` (no import library) followed by a `.def` file
-/// `IMPORTS t=e.t`; found by the GNU PE harness, buckets `BIND t seen by
-/// main: ref=di:t=D bald=dz:t=D` / `ref=dj:t=D bald=dz:t=D`, 12 configs,
-/// exe and dll, e.g. `exe|-|M_U_U_0|dz_D_D_1|di_x_D_2`).
-/// GNU ld lets the later of the two import definitions of `t` stand:
-/// `d.dll imports.def` imports `e.dll!t`, `imports.def d.dll` imports
-/// `d.dll!t` (an import library, by contrast, wins in both orders in both
-/// linkers). bald binds `t` to the directly linked DLL in both orders, so
-/// `d.dll imports.def` imports `d.dll!t` and the program calls the other
-/// DLL's function.
+/// GNU ld lets the later of the two import definitions of `t` stand: `d.dll
+/// imports.def` imports `e.dll!t`, `imports.def d.dll` imports `d.dll!t` (an
+/// import library, by contrast, wins in both orders in both linkers).
 #[test]
 fn gnu_def_imports_after_a_direct_dll_import_the_name() {
     if !mingw() {
@@ -407,22 +339,11 @@ fn gnu_def_imports_after_a_direct_dll_import_the_name() {
     check(&bald, "bald.exe");
 }
 
-/// Severity: wrong-output (export table / import library). Input:
-/// compiler-generated (MinGW G++ 13 `-O1`: a DLL linked with
-/// `--exclude-libs=ALL` whose archive member defines `s` and a C++ inline
-/// function `t` (address taken, so a `.linkonce` COMDAT copy is emitted),
-/// and whose later plain object emits its own COMDAT copy of `t`; found by
-/// the GNU PE harness, G4 bucket `EXPORT bald- +1 other [dll xl]`
-/// (`dll|xl|M_U_w_0|a_D_V_1|o_U_V_2|a_K_x_3`, an inline function using a
-/// vtable), reduced to `dll|xl|M_U_w_0|a_D_P_1|o_x_P_2`).
 /// GNU ld's auto-export walks each input file that `--exclude-libs` does not
-/// exclude and exports the global names that file defines: the plain
-/// object `o.o` defines `t`, so `t` is exported (at the archive member's
-/// prevailing copy, which was loaded first), and only `s` is excluded.
-/// bald decides by the prevailing definition's file, an excluded archive
-/// member, and drops `t` from the export table and the import library, so
-/// a client of the DLL calling `t` no longer links. With the object first
-/// (its copy prevails) both linkers export `t`.
+/// exclude and exports the global names that file defines: the plain object
+/// `o.o` defines `t`, so `t` is exported (at the archive member's prevailing
+/// copy, which was loaded first), and only `s` is excluded. With the object
+/// first (its copy prevails) both linkers export `t`.
 #[test]
 fn gnu_exclude_libs_keeps_exporting_a_comdat_a_plain_object_also_defines() {
     if !mingw() || !has("x86_64-w64-mingw32-g++") {
@@ -453,21 +374,6 @@ fn gnu_exclude_libs_keeps_exporting_a_comdat_a_plain_object_also_defines() {
     check(&bald, "bald.dll");
 }
 
-/// Severity: rejection (regression: every MinGW program reading DLL data
-/// without `dllimport`, e.g. `g++` hello-world with `std::cout`, fails to
-/// link). Input: compiler-generated (MinGW GCC 13 `-O1` C: a program reading
-/// `extern int s[]` from a DLL that exports it, linked against GNU ld's
-/// import library; found by the GNU PE harness re-run on the bald binary
-/// built from main at 16:05 on 2026-11-12: all configs auto-importing `s`
-/// that matched GNU before (round 46, and with the 14:47 binary) now fail
-/// with `REJECT bald reject "undefined symbol `s`"`, e.g.
-/// `exe|-|M_U_x_0|dl_D_x_1`; MinGW `g++` `std::cout << "hi"` fails with
-/// "undefined symbol `std::cout`").
-/// GNU ld (and bald until this build) resolves an undefined data reference
-/// whose `__imp_` name an import library defines by auto-import: the member
-/// for `s` is extracted, the program imports `ds.dll!s` and a runtime
-/// pseudo-relocation (or the `.refptr` slot) points the reference at the
-/// import. bald's current GNU personality reports `s` undefined.
 #[test]
 fn gnu_auto_import_of_data_from_an_import_library_links() {
     if !mingw() {

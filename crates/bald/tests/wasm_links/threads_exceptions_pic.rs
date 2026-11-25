@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 6): wasm-ld personality against the
-//! pinned wasm-ld 23, covering threads/TLS, exceptions, SjLj, PIC, tables,
-//! memory options, `--wrap` and the undefined-symbol policies.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -41,8 +38,6 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-/// Runs the reference wasm-ld (`reference`) or bald's wasm-ld personality
-/// on `args` and `inputs`, writing `out`.
 fn link(reference: bool, args: &[&str], inputs: &[PathBuf], out: &Path) -> Output {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -129,21 +124,12 @@ fn function_imports(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
 /// wasm-ld `--wrap=X` replaces every reference to `X` with the symbol
 /// `__wrap_X`. That symbol is a fresh undefined function: the
-/// `import_module`/`import_name` attributes of the original `X` references
-/// are not carried over, so when nothing defines `__wrap_X` and undefined
-/// symbols are allowed (the embedder supplies the wrapper), wasm-ld 23 links
-/// and imports it as `env.__wrap_X`. bald renames the object's reference
-/// but keeps its explicit import module, then compares it with the module of
-/// the synthesized wrapper (`env`) and refuses the link with "import module
-/// mismatch for symbol: __wrap_X ... defined as env in <wrapper for X>".
-/// Found by wrapping wasi-libc's `__imported_wasi_snapshot_preview1_fd_write`
-/// (declared `import_module("wasi_snapshot_preview1"), import_name("fd_write")`)
-/// so that the host can intercept output; the same rejection happens with
-/// `--import-undefined --unresolved-symbols=ignore-all` and with `-r`.
+/// `import_module`/`import_name` attributes of the original `X` references are
+/// not carried over, so when nothing defines `__wrap_X` and undefined symbols
+/// are allowed (the embedder supplies the wrapper), wasm-ld 23 links and imports
+/// it as `env.__wrap_X`.
 #[test]
 fn wrapped_explicit_import_reaches_host_wrapper() {
     let Some(dir) = setup() else {

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-24 audit of target-triple handling after the compiler-spelling
-//! repair ("Match compiler target spellings and Android runtime memberships"):
-//! runtime-libcall membership for triples clang writes, probed one name per
-//! archive member against the pinned LLD 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -55,7 +50,6 @@ fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
     path
 }
 
-/// bald behind a symlink named `personality` in `dir/bin`.
 fn bald_as(dir: &Path, personality: &str) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -74,8 +68,6 @@ fn first_line(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).lines().next().unwrap_or("").to_owned()
 }
 
-/// Links `objects` as a static ld.lld executable entered at `entry`, with the
-/// reference and with bald, and asserts that bald also succeeds.
 fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry: &str, why: &str) {
     let reference_out = dir.join("ref.out");
     let bald_out = dir.join("bald.out");
@@ -87,25 +79,14 @@ fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry: &str, why
     assert!(bald.status.success(), "{why}; bald: {}", first_line(&bald));
 }
 
-/// Severity: rejection. Input: compiler-generated (OpenHarmony NDK clang,
-/// `--target=arm-linux-ohos` / `armv7-unknown-linux-ohos` with `-flto`; the
-/// provider is an AEABI division helper built with the project's LTO flags,
-/// as a compiler-rt builtins archive built with LTO is).
-///
-/// LLVM treats OpenHarmony ARM like Android: `Triple::isTargetAEABI()`
-/// includes the `ohos` environment, so LLD 23's runtime-libcall set for
+/// LLVM treats OpenHarmony ARM like Android: `Triple::isTargetAEABI()` includes
+/// the `ohos` environment, so LLD 23's runtime-libcall set for
 /// `armv7-unknown-linux-ohos` has the `__aeabi_*` helpers (`__aeabi_idiv`,
 /// `__aeabi_uldivmod`, `__aeabi_dadd`, ...) and not the generic
 /// `__divsi3`/`__adddf3` names, and ld.lld extracts a lazy bitcode
 /// `__aeabi_idiv` for the `int` division the code generator lowers to that
-/// call. The Android repair (ed19a68a7) added Android profiles only: bald's
-/// `profile` sends `-ohos` through the plain `linux-gnu` profile (non-AEABI,
-/// glibc names), so it misses all 53 `__aeabi_*` names and adds 47 generic
-/// ones (`sincos*` included); the link fails with "undefined symbol:
-/// __aeabi_idiv". AArch64/x86-64 OHOS likewise get glibc `sincos`/`*f128`
-/// names LLD 23 does not list. Likely
-/// `crates/bald-lto-runtime-symbols/src/lib.rs` (`profile`) and
-/// `runtime-data/profiles.txt`.
+/// call. AArch64/x86-64 OHOS likewise get glibc `sincos`/`*f128` names LLD 23
+/// does not list.
 #[test]
 fn ohos_arm_bitcode_extracts_aeabi_runtime_providers() {
     let Some(dir) = setup(Flavor::LdLld) else { return };

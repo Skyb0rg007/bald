@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 3): output that differs from what the
-//! pinned ld64.lld 23 (and Apple's ld64) write.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -59,7 +56,6 @@ fn write_system_stub(t: &Md) -> PathBuf {
     dir
 }
 
-/// Link with bald (`BALD_CACHE=0`) for `arch`, macOS 13, against the stub.
 fn link(t: &Md, out: &str, arch: &str, objs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
     let sdk = write_system_stub(t);
     let path = t.path(out);
@@ -91,13 +87,10 @@ fn target(arch: &str) -> String {
     format!("{arch}-apple-macos13")
 }
 
-/// Severity: wrong-output.
 /// An undefined symbol that resolves to a weak definition in a linked dylib
 /// carries `N_REF_TO_WEAK` (0x80) in its `n_desc`, as ld64 and ld64.lld 23
 /// write it (`nm -m` shows "weak external"), on arm64 and x86_64, in
-/// executables, dylibs and bundles and with both fixup formats. bald writes
-/// only the library ordinal (`n_desc` 0x100), so tools and dyld see a
-/// reference to a strong definition. Round 1/2 dismissed this as equivalent.
+/// executables, dylibs and bundles and with both fixup formats.
 #[test]
 fn undefined_reference_to_dylib_weak_definition_sets_n_ref_to_weak() {
     if !have_tools() {
@@ -127,14 +120,9 @@ fn undefined_reference_to_dylib_weak_definition_sets_n_ref_to_weak() {
     }
 }
 
-/// Severity: wrong-output.
 /// `__mh_dylib_header` and `__mh_bundle_header` are private to their image:
 /// ld64 defines them private-extern (written non-external), and ld64.lld 23
-/// keeps them out of the symbol table altogether. bald writes them as
-/// external, `REFERENCED_DYNAMICALLY` definitions (`nm -g` lists them,
-/// `LC_DYSYMTAB` counts them among the exported definitions) in arm64 and
-/// x86_64 dylibs and bundles linked without an export list (with one, bald
-/// already writes them non-external).
+/// keeps them out of the symbol table altogether.
 #[test]
 fn dylib_and_bundle_header_symbols_are_not_external() {
     if !have_tools() {
@@ -157,11 +145,9 @@ fn dylib_and_bundle_header_symbols_are_not_external() {
     }
 }
 
-/// Severity: wrong-output.
-/// The output `__objc_imageinfo` is a section the linker synthesizes from
-/// the merged image-info records: ld64 and ld64.lld 23 give it no section
-/// attributes (flags 0), on arm64 and x86_64. bald copies the input's
-/// `S_ATTR_NO_DEAD_STRIP` (flags 0x10000000) into the final image.
+/// The output `__objc_imageinfo` is a section the linker synthesizes from the
+/// merged image-info records: ld64 and ld64.lld 23 give it no section
+/// attributes (flags 0), on arm64 and x86_64.
 #[test]
 fn objc_imageinfo_output_section_has_no_attributes() {
     if !have_tools() {
@@ -183,12 +169,10 @@ fn objc_imageinfo_output_section_has_no_attributes() {
     }
 }
 
-/// Severity: wrong-output.
 /// Each synthesized Objective-C selector stub in `__objc_stubs` gets a
-/// private-extern `_objc_msgSend$<selector>` symbol (written non-external),
-/// as ld64 and ld64.lld 23 write them on arm64 and x86_64, so debuggers,
-/// profilers and `nm` can name the stub. bald writes the stubs with no
-/// symbols.
+/// private-extern `_objc_msgSend$<selector>` symbol (written non-external), as
+/// ld64 and ld64.lld 23 write them on arm64 and x86_64, so debuggers, profilers
+/// and `nm` can name the stub.
 #[test]
 fn objc_selector_stubs_have_symbols() {
     if !have_tools() {
@@ -213,12 +197,9 @@ fn objc_selector_stubs_have_symbols() {
     }
 }
 
-/// Severity: rejection.
-/// ld64.lld 23 accepts `-objc_stubs_small`: on arm64 it writes 12-byte
-/// selector stubs that branch to `_objc_msgSend`'s stub, and on x86_64 it
-/// warns and uses the fast form. bald refuses the option outright ("Objective-C
-/// stubs are the fast form only"), so a link that Xcode's driver issues with
-/// it fails. Undocumented in docs/compatibility.md.
+/// ld64.lld 23 accepts `-objc_stubs_small`: on arm64 it writes 12-byte selector
+/// stubs that branch to `_objc_msgSend`'s stub, and on x86_64 it warns and uses
+/// the fast form. Undocumented in docs/compatibility.md.
 #[test]
 fn objc_stubs_small_is_accepted() {
     if !have_tools() {
@@ -239,15 +220,10 @@ fn objc_stubs_small_is_accepted() {
     );
 }
 
-/// Severity: wrong-output.
 /// An image that exports a weak definition sets both `MH_WEAK_DEFINES` and
 /// `MH_BINDS_TO_WEAK` (ld64: "uses or defines weak externals"; ld64.lld 23:
 /// `exports->hasWeakSymbol`), whether or not the image itself refers to that
 /// definition, for executables, dylibs and bundles on arm64 and x86_64.
-/// bald sets `MH_BINDS_TO_WEAK` only when some location is weak-bound, so
-/// an image that merely exports an unreferenced weak definition has
-/// `MH_WEAK_DEFINES` alone. Neighbour of cba500740 (weak-export header
-/// flags), which refreshed only the incremental path.
 #[test]
 fn exported_weak_definition_sets_binds_to_weak() {
     if !have_tools() {

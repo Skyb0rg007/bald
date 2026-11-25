@@ -1,6 +1,3 @@
-//! Round-34 audit (round 17, strict criteria): regressions and incomplete
-//! repairs after FIXREGRESS13's base `3dee9e1b84` (FIXREGRESS14). Every test
-//! below links a program and runs it.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -19,7 +16,6 @@ fn wine_exit(image: &Path) -> i32 {
     })
 }
 
-/// A directory with `lld-link` and `ld.lld` symlinks to bald.
 fn bald_bin(t: &P) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -46,34 +42,12 @@ fn clangxx(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> Pat
     object
 }
 
-/// Severity: wrong-output (category A: the program returns a different
-/// value from the same program linked by LLD 23).
-///
-/// Reference rule: when two bitcode modules both define the same weak
-/// default (`extern "C" __attribute__((weak)) int hook()`), lld-link and
-/// MinGW ld.lld (LLD 23.1.1, and 18.1.3 alike) keep the LATER module's
-/// definition, for `-flto` and `-flto=thin`, with or without a native object
-/// that shares the modules' inline `shared()`: with `d1` (returns 1) before
-/// `d2` (returns 2) the program exits 42, with `d2` before `d1` it exits 41.
-///
-/// Repro: the inputs of
-/// `audit34_nonelfregress::lld_lto_two_weak_defaults_next_to_a_native_inline_copy_link`
-/// (NONELFREGRESS-02, a refused link): `rt.obj m.obj n.obj d1 d2
-/// kernel32.lib` with bald as lld-link (`x86_64-pc-windows-msvc`) or as
-/// MinGW ld.lld (`x86_64-w64-windows-gnu`, `-m i386pep`). Since the repair
-/// `0dfbb81e7d` ("Localize later equal weak IR defaults before COFF COMDAT
-/// selection") bald links, but keeps the EARLIER module's hook: it exits 41
-/// where LLD exits 42, and 42 where LLD exits 41. Without the native `n.obj`
-/// bald agrees with LLD. The NONELFREGRESS test asserts the same exit codes
-/// but compares `pe_command` statuses, and wine aborts under a set `TMPDIR`
-/// (the repair notes validate with `TMPDIR=/dev/shm`), so both sides are
-/// `None` and that test passes without running either program.
-///
-/// Offending function: `crates/bald-pe-lto-support/src/symbols.rs`
-/// `bindings` records the earliest module as `weak_winners`, and
-/// `crates/bald-pe-driver-lto/src/weak.rs` (`Selection`) localizes every
-/// other module's copy, so the first module's definition survives code
-/// generation; LLD's prevails from the last.
+/// When two bitcode modules both define the same weak default (`extern "C"
+/// __attribute__((weak)) int hook()`), lld-link and MinGW ld.lld (LLD 23.1.1, and
+/// 18.1.3 alike) keep the LATER module's definition, for `-flto` and `-flto=thin`, with
+/// or without a native object that shares the modules' inline `shared()`: with `d1`
+/// (returns 1) before `d2` (returns 2) the program exits 42, with `d2` before `d1` it
+/// exits 41.
 #[test]
 fn a34_fixregress14_01_lto_equal_weak_defaults_keep_lld_s_winner_beside_a_native_inline_copy() {
     if !tools() || !has("clang++") || !has("llvm-dlltool") || !has("wine") {

@@ -1,6 +1,3 @@
-//! Round-34 regression re-fuzz of PE/COFF, Mach-O and Wasm after the
-//! round-33 repair wave: neighbours of repaired native/bitcode mixing rules
-//! that still diverge from LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -11,7 +8,6 @@ use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, tools}
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A directory holding an `ld.lld` symlink to bald, for clang's `--ld-path`.
 fn bald_ld_lld(t: &P) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -54,22 +50,11 @@ fn exports(dll: &Path) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-flto` for
-/// MinGW: a DLL source with a weak default hook,
-/// `__attribute__((weak)) int hook(int x) { return x + 1; }`, next to an
-/// ordinary `api` function, nothing marked `dllexport`; found by the
-/// round-33/34 MinGW native/bitcode mixing fuzzer, class KWEXP).
-/// The MinGW driver auto-exports every definition. LLD 23 exports `api`
-/// and `hook` (x86-64 and i686, with or without `--export-all-symbols`):
-/// the definitions its LTO emits are `Defined` in its symbol table, which
-/// is what the auto-exporter walks. bald exports only `api`: the LTO object
-/// defines `hook` as a weak external (`.weak.hook.default.api`), and
-/// `bald-pe-write-exports::add_all_symbols` only takes
-/// `IMAGE_SYM_CLASS_EXTERNAL` definitions. A program using `hook` from the
-/// DLL then fails to link against bald's import library. The round-31
-/// repair (audit31_wrap::lld_mingw_lto_wrapped_definitions_are_auto_exported)
-/// covered only `--wrap` names. Native weak definitions are exported by
-/// neither linker.
+/// The MinGW driver auto-exports every definition. LLD 23 exports `api` and
+/// `hook` (x86-64 and i686, with or without `--export-all-symbols`): the
+/// definitions its LTO emits are `Defined` in its symbol table, which is what
+/// the auto-exporter walks. Native weak definitions are exported by neither
+/// linker.
 #[test]
 fn lld_mingw_lto_weak_definition_is_auto_exported() {
     if !has("clang") || !has("llvm-readobj") || !has("x86_64-w64-mingw32-gcc") {
@@ -118,23 +103,9 @@ fn lld_mingw_lto_weak_definition_is_auto_exported() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (clang++ for
-/// `x86_64-pc-windows-msvc`: a hook with a weak default,
-/// `extern "C" __attribute__((weak)) int hook()`, in two `-flto` (or
-/// `-flto=thin`) translation units, both of which also use a header inline
-/// function `shared()` that a native object uses too; found by the round-34
-/// re-run of the round-33 COFF native/bitcode mixing fuzzer, msvc seed 44).
 /// clang names each weak default after a symbol of its module, here both
-/// `.weak.hook.default.?shared@@YAHXZ`. lld-link 23 links (and so does
-/// MinGW ld.lld, `.weak.hook.default._Z6sharedv`); the program returns the
-/// hook's value. bald refuses: `duplicate COMDAT
-/// .weak.hook.default.?shared@@YAHXZ in <lto-selection:0> and
-/// <lto-selection:1>`. Without the native `shared` copy, or with either
-/// weak default native, bald links. The round-33 repair of
-/// audit33_coffmix::lld_lto_weak_default_and_strong_override_next_to_a_native_inline_copy_link
-/// only handles a weak default displaced by a strong override; here no
-/// definition is strong. Likely `crates/bald-pe-driver-lto/src/comdat.rs`
-/// / `weak.rs` (the rejected second weak default is not localized).
+/// `.weak.hook.default.?shared@@YAHXZ`. lld-link 23 links (and so does MinGW ld.lld,
+/// `.weak.hook.default._Z6sharedv`); the program returns the hook's value.
 #[test]
 fn lld_lto_two_weak_defaults_next_to_a_native_inline_copy_link() {
     if !tools() || !has("clang++") || !has("llvm-dlltool") {
@@ -239,24 +210,11 @@ fn macho_pick(image: &Path) -> u32 {
     u32::from_le_bytes(value.try_into().unwrap())
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `arm64-apple-macos11`: `main.o liba.a b.o`, where `main.o` calls `use_a`
-/// from `liba.a(a.o)` and `use_b` from `b.o`, and `a.o`/`b.o` each have a
-/// weak `int pick` (7001 / 7002); some inputs built with `-flto` or
-/// `-flto=thin`; found by the round-34 re-run of the round-33 Mach-O
-/// native/bitcode coalescing fuzzer, seed 166, and reduced by hand).
-/// ld64.lld 23 loads an archive member as soon as it reaches the archive
-/// when a name the member defines is already undefined, also when the
-/// requesting object or the members are bitcode, so `a.o`'s definitions
-/// come first and the image keeps `pick = 7001`. bald keeps `pick = 7002`
-/// when `main.o` is bitcode (members native), and when both `a.o` and `b.o`
-/// are bitcode (`-flto=thin`, or one full and one thin): the lazily
-/// extracted member still follows the later input. The round-33 repair of
-/// audit33_machomix::lazily_loaded_archive_member_precedes_later_inputs
-/// (`crates/bald-macho-driver-archive/src/ordered.rs`, read order of eager
-/// objects) covers only native objects and members; the LTO input order /
-/// bitcode undefined names do not take part. Which weak definition is kept
-/// (and the constructor order) is runtime-visible.
+/// ld64.lld 23 loads an archive member as soon as it reaches the archive when a
+/// name the member defines is already undefined, also when the requesting
+/// object or the members are bitcode, so `a.o`'s definitions come first and the
+/// image keeps `pick = 7001`. Which weak definition is kept (and the
+/// constructor order) is runtime-visible.
 #[test]
 fn lld_macho_lazily_loaded_member_precedes_later_inputs_with_bitcode() {
     if !have_tools() || !has("llvm-ar") {
@@ -357,22 +315,8 @@ fn wasm_exports(module: &Path) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang C for wasm32:
-/// a weak `shared` defined by an unextracted `-flto=thin` (or `-flto`) lazy
-/// member, `--start-lib l.o --end-lib` or `l.a`, listed before the native
-/// object `m.o` that defines `first`, the weak `shared` and `last`, linked
-/// with `--export-all`; found by the round-34 re-run of the round-33 Wasm
-/// native/bitcode mixing fuzzer, seeds 2097 and 2190).
-/// wasm-ld 23 inserts a lazy member's names into its symbol table when it
-/// reads the member, so `shared` keeps that earlier position when `m.o`
-/// later defines it, and the export section reads `shared, first, last`
-/// (exactly as for a native lazy member, which bald matches). With a
-/// bitcode lazy member bald exports `first, shared, last`. Repair 3de09cf74
-/// ("Replay lazy wasm symbol ranks when a later native definition exports
-/// the name", `crates/bald-wasm-archive-resolve/src/archive_resolve.rs`)
-/// does not cover this: with a bitcode lazy member the rank replay never
-/// applies. Export order is what
-/// `WebAssembly.Module.exports()` and `instance.exports` iteration report.
+/// Export order is what `WebAssembly.Module.exports()` and `instance.exports`
+/// iteration report.
 #[test]
 fn lld_wasm_bitcode_lazy_member_keeps_its_symbol_rank_for_export_order() {
     if !has("clang") || !has("llvm-ar") {
@@ -459,27 +403,11 @@ fn macho_dylib_loads(image: &Path) -> Vec<(bool, String)> {
     loads
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-34 re-run of the
-/// round-30 Mach-O `--incremental` weak-import fuzzer, seed 4057, reduced:
-/// an arm64 executable linked `-dead_strip` against `libouter.dylib`, which
-/// re-exports `libinner.dylib`; an unused helper takes the address of
-/// `ifn`, a `weak_import` function of `libinner`; an edit removes that
-/// reference).
-/// ld64.lld 23 (and bald's own full link) write `LC_LOAD_WEAK_DYLIB
-/// libinner` while the dead weak reference exists, and no load command for
-/// `libinner` once nothing names it. The cached patch (`patch-link`) keeps
-/// a load command for `libinner` and makes it a strong `LC_LOAD_DYLIB`, so
-/// the patched executable fails to launch where `libinner` is absent, while
-/// the fresh link and ld64.lld run. The opposite edit has the same root
-/// cause (seed 4019, x86_64 opcode fixups): adding a dead helper's weak
-/// reference to a `-lp` symbol when nothing else names libp gives the fresh
-/// link and ld64.lld `LC_LOAD_WEAK_DYLIB libp`, the patch a strong
-/// `LC_LOAD_DYLIB`. Neighbour of the repaired
-/// audit29_nonelf::incremental_patch_recomputes_weak_import_after_a_dead_strong_reference_is_removed
-/// and audit30_nonelf::incremental_patch_drops_an_import_only_dead_code_references:
-/// the patch does not recompute load commands of re-exported sub-libraries
-/// that only dead references named (`crates/bald-macho-incr/src/patch.rs`
-/// / `crates/bald-macho-incr-linkedit`).
+/// The cached patch (`patch-link`) keeps a load command for `libinner` and makes it a strong
+/// `LC_LOAD_DYLIB`, so the patched executable fails to launch where `libinner` is absent, while the
+/// fresh link and ld64.lld run. The opposite edit has the same root cause: adding a dead helper's
+/// weak reference to a `-lp` symbol when nothing else names libp gives the fresh link and ld64.lld
+/// `LC_LOAD_WEAK_DYLIB libp`, the patch a strong `LC_LOAD_DYLIB`.
 #[test]
 fn macho_incremental_patch_drops_a_reexported_library_only_dead_code_named() {
     if !have_tools() {

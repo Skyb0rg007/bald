@@ -1,5 +1,3 @@
-//! Round-13 audit: arm64 branch range extension (thunks) in the Mach-O and
-//! COFF personalities.
 #![cfg(target_os = "linux")]
 
 use std::path::Path;
@@ -54,26 +52,13 @@ fn branch_targets(image: &Path, section: &str) -> Vec<u64> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// lld-link gives every ARM64 range-extension thunk it creates a
 /// `range_extension_thunk` symbol (a `DefinedSynthetic`), so with
-/// `/debug:symtab` (the MinGW driver's default) the image's COFF symbol
-/// table has an external `range_extension_thunk` entry at each thunk, and
-/// `/map` lists them as `<linker-defined>`. Bald creates the same thunks
-/// (an `adrp`/`add`/`br x16` island after the calling section) but names
-/// none of them: its symbol table and map have no entry for the thunk, so
-/// `nm`, gdb/lldb with DWARF and profilers attribute the thunk's addresses
-/// to whatever function precedes the island, and a stack sample or
-/// breakpoint inside a thunk is reported as an offset into an unrelated
-/// function. (The Mach-O personality documents its unnamed thunks as a
-/// deviation from ld64; nothing documents it for PE.)
-///
-/// Exposed by large ARM64 Windows images (Chromium-sized `.text`, where
-/// every far call goes through a thunk). The reproducer reaches the same
-/// state with a small file: a 132 MiB zero-initialised buffer puts the
-/// `PAGE` code section (a driver-style `code_seg`) out of `bl` range of
-/// `.text`, so each side's call needs one thunk.
+/// `/debug:symtab` (the MinGW driver's default) the image's COFF symbol table
+/// has an external `range_extension_thunk` entry at each thunk, and `/map`
+/// lists them as `<linker-defined>`. A 132 MiB zero-initialised buffer puts the
+/// `PAGE` code section out of `bl` range of `.text`, so each side's call needs
+/// one thunk.
 #[test]
 fn arm64_range_extension_thunks_get_coff_symbols() {
     if !have("clang") || !have("llvm-nm") || !have("llvm-objdump") {

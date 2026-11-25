@@ -1,7 +1,3 @@
-//! Round-20 audit of the lld-link (MSVC-style COFF) personality against LLD
-//! 23's lld-link: clang `*-pc-windows-msvc` objects, llvm-lib archives,
-//! import libraries, `/DEF` exports and delay-loading, compared by run
-//! output under Wine and by the images' tables.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -40,8 +36,6 @@ fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-/// Link `args` with the reference lld-link (`ref`) and bald (`bald`) into
-/// `<stem>.<who>.<ext>`, returning each image and the link's output.
 fn link_both(t: &P, stem: &str, ext: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
@@ -66,24 +60,13 @@ fn disassembly_has(image: &Path, needle: &str) -> bool {
     run(Command::new("llvm-objdump").arg("-d").arg(image)).contains(needle)
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C: a static library
-/// whose member gives a `__attribute__((weak))` default of a function, and
-/// an earlier static library with a strong definition of the same name).
 /// lld-link lets a COFF weak external replace a lazy archive symbol without
-/// loading its member (`addUndefined(name, file, /*overrideLazy=*/true)`),
-/// so a later reference to the name finds the weak alias and loads nothing:
-/// `m.obj s.lib w.lib`, where `m.obj` calls `f2` and `f3`, `s.lib(s.obj)`
-/// defines `f0` returning 77, and `w.lib` holds `w.obj` (weak `f0`
-/// returning 2, plus `f2`) and `w2.obj` (`f3` returning `f0() * 10`),
-/// leaves `s.obj` out and exits 6 + 20. bald computes the names that weak
-/// externals keep out of the archive scan from the command-line objects
-/// only (`weak_definitions` in `bald-pe-extract-traverse`), so the weak
-/// default of a *member* does not shadow `s.lib`: bald loads `s.obj` and
-/// exits 6 + 770. With `w.obj` given as a plain object both linkers agree;
-/// a `/EXPORT`, `/DEF` or `dllexport` of `f0`, an import library in
-/// place of `s.lib`, or a bitcode `w.obj` show the same divergence.
-/// (Fuzzer seed 8: a `/DEF` export loaded the member and `dl.lib`'s
-/// import replaced the default.)
+/// loading its member (`addUndefined(name, file, /*overrideLazy=*/true)`), so a
+/// later reference to the name finds the weak alias and loads nothing: `m.obj
+/// s.lib w.lib`, where `m.obj` calls `f2` and `f3`, `s.lib(s.obj)` defines `f0`
+/// returning 77, and `w.lib` holds `w.obj` (weak `f0` returning 2, plus `f2`)
+/// and `w2.obj` (`f3` returning `f0() * 10`), leaves `s.obj` out and exits 6 +
+/// 20.
 #[test]
 fn archive_member_weak_default_keeps_an_earlier_library_out() {
     if !have(&["llvm-lib", "llvm-dlltool", "llvm-objdump"]) {
@@ -125,26 +108,12 @@ fn archive_member_weak_default_keeps_an_earlier_library_out() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `i686-pc-windows-msvc`: a 32-bit image exporting functions of a static
-/// library through a `.def` file, each member with a static constructor).
-/// lld-link resolves `/DEF` and `/EXPORT` names after the inputs are read,
-/// one export at a time in the order listed, mangling an undecorated i386
-/// name (`c` → `_c`) as it goes, so each lazy member is loaded in export
-/// order: `m.obj abc.lib /def:e.def`, where `abc.lib` holds `a.obj` ...
-/// `f.obj` (each defining its letter and a `.CRT$XCU` constructor) and
-/// `e.def` lists `f`, `e`, `d`, `c`, `b`, `a`, runs the constructors as
-/// f, e, d, c, b, a (bald agrees for x64 C names, which need no
-/// mangling). bald adds the decorated export roots as a hash set
-/// (`decorated_roots` in `bald-pe-extract-traverse`,
-/// `eager.undefined.extend(decorated_roots.iter())`), so the members load
-/// in hash order: f, b, a, c, d, e (with three members `c a b` the order
-/// depends on the path spellings, e.g. a, c, b). The same happens on x64
-/// when the exported names are C++ functions found through their
-/// `?name@@...` decoration. Static initializers of the DLLs and
-/// executables built this way run in a different order than with
-/// lld-link. (Fuzzer seed 3192: `/DEF` exports of data and functions from
-/// a `/DEFAULTLIB` archive.)
+/// lld-link resolves `/DEF` and `/EXPORT` names after the inputs are read, one
+/// export at a time in the order listed, mangling an undecorated i386 name (`c`
+/// → `_c`) as it goes, so each lazy member is loaded in export order: `m.obj
+/// abc.lib /def:e.def`, where `abc.lib` holds `a.obj` ... The same happens on
+/// x64 when the exported names are C++ functions found through their
+/// `?name@@...` decoration.
 #[test]
 fn i386_def_exports_load_archive_members_in_export_order() {
     if !have(&["llvm-lib", "llvm-dlltool"]) {

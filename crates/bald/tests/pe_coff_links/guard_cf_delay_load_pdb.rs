@@ -1,5 +1,3 @@
-//! Round-41 broad lld-link (MSVC-target COFF) audit against LLD 23:
-//! control-flow-guard tables, delay-load imports and PDB module names.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -8,7 +6,6 @@ use bald_test_support_pe::pe::{P, has, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -58,23 +55,11 @@ fn guard_fids(image: &Path) -> Vec<u64> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-O1 -Xclang
-/// -cfguard`, what `clang-cl /guard:cf` passes, for `x86_64-pc-windows-msvc`:
-/// a program that stores the addresses of two `__declspec(dllimport)`
-/// functions of a DLL it links with `/guard:cf /delayload:mylib.dll`, as
-/// Chromium-style builds do; found by the round-41 lld-link option sweep).
-/// LLD 23 (and LLD 18) give every chunk an address-taken function lives in
-/// at least 16-byte alignment under `/guard:cf`, the delay-load thunks the
+/// LLD 23 (and LLD 18) give every chunk an address-taken function lives in at
+/// least 16-byte alignment under `/guard:cf`, the delay-load thunks the
 /// delay-import address slots initially point at included, so each
 /// `__guard_fids_table` entry starts a 16-byte block and the loader's CFG
-/// bitmap admits exactly those addresses. bald aligns object code that way
-/// but packs the delay-load thunks back to back after the import thunks:
-/// their GuardFidTable entries are not 16-byte aligned (e.g. `+0x6`,
-/// `+0x12` past a block start), which Windows can only express by marking
-/// the whole 16-byte blocks valid, so mid-instruction addresses there become
-/// valid indirect-call targets. Likely the delay-load thunk chunks' alignment
-/// (`crates/bald-pe-write-prepare`, the delay-import synthetics) missing the
-/// guard alignment `crates/bald-pe-section-placement` gives object sections.
+/// bitmap admits exactly those addresses.
 #[test]
 fn lld_link_guard_cf_aligns_address_taken_delay_load_thunks() {
     if !has("clang") || !has("llvm-dlltool") || !has("llvm-readobj") {
@@ -137,21 +122,10 @@ fn lld_link_guard_cf_aligns_address_taken_delay_load_thunks() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-g -gcodeview`
-/// for `x86_64-pc-windows-msvc`; an object and an import library named
-/// `../main.o` and `../lib/kernel32.lib` from a build directory, as a
-/// hand-written makefile or a `/libpath:..\lib` search produces; found by
-/// the round-41 lld-link PDB sweep with llvm-pdbutil).
 /// LLD 23 (and LLD 18) make a relative input path absolute for the PDB with
 /// pdbMakeAbsolute(): joined to the working directory and with `.` and `..`
 /// removed (`remove_dots`), so the DBI module and object names read
-/// `/work/main.o` and `/work/lib/kernel32.lib`. bald joins the working
-/// directory with `std::path::absolute`, which keeps `..` on POSIX: the
-/// modules are named `/work/build/../main.o` and the import modules'
-/// objects `/work/build/../lib/kernel32.lib`, so debuggers and DIA name the
-/// compilands differently from lld-link's PDB. With `/PDBSOURCEPATH` bald
-/// already removes the dots. Likely `pdb_names` in `crates/bald-pe-map`
-/// (and the `library` closure in `crates/bald-pe-image-metadata`).
+/// `/work/main.o` and `/work/lib/kernel32.lib`.
 #[test]
 fn lld_link_pdb_module_names_resolve_parent_directory_components() {
     if !has("clang") || !has("llvm-dlltool") || !has("llvm-pdbutil") {
@@ -206,20 +180,10 @@ fn lld_link_pdb_module_names_resolve_parent_directory_components() {
     assert_eq!(names[1], names[0], "bald names the PDB modules and objects as LLD does");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang `-O1 -flto -g
-/// -gcodeview` for `x86_64-pc-windows-msvc`, two bitcode translation units
-/// and a native one, linked `/debug`; found by the round-41 lld-link PDB
-/// sweep with llvm-pdbutil).
-/// LLD 23 (and LLD 18) give the PDB one module per object LTO compiles and
-/// none for the bitcode inputs themselves: full LTO adds a single module
-/// named for the absolute path `<dir>/out.exe.lto.obj` (ThinLTO one per
-/// input, `out.exe.lto.<input>.obj`). bald adds an extra, empty module (just
-/// an `S_OBJNAME`) for every bitcode input and names the LTO object's module
-/// `<dir>/<out.exe.lto.obj>`, angle brackets inside the path (ThinLTO
-/// `<out.exe.lto.1.obj>` ...), so DIA and debuggers list compilands
-/// lld-link's PDB does not have, under names no file has. Likely the PE PDB
-/// module list for LTO inputs (`crates/bald-pe-map`'s `pdb_names`, the LTO
-/// object's `<...lto.obj>` name from `crates/bald-pe-driver-load`).
+/// LLD 23 (and LLD 18) give the PDB one module per object LTO compiles and none
+/// for the bitcode inputs themselves: full LTO adds a single module named for
+/// the absolute path `<dir>/out.exe.lto.obj` (ThinLTO one per input,
+/// `out.exe.lto.<input>.obj`).
 #[test]
 fn lld_link_lto_pdb_modules_are_the_lto_objects_lld_names() {
     if !has("clang") || !has("llvm-dlltool") || !has("llvm-pdbutil") {

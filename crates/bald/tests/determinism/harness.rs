@@ -1,5 +1,3 @@
-//! Link a case repeatedly and compare the bytes.
-
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

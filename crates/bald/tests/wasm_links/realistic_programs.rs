@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 4): realistic C/C++ programs (a
-//! WASI-style runtime with crt1, a static libc archive, C++ classes, side
-//! modules and LTO) whose module structure differs from the pinned wasm-ld 23.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -51,8 +48,6 @@ fn archive(dir: &Path, name: &str, members: &[PathBuf]) -> PathBuf {
     path
 }
 
-/// Links `inputs` with the reference wasm-ld and with bald, each into its own
-/// `out.wasm`, and returns (reference, bald) module bytes.
 fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
     let mut modules = Vec::new();
     for (label, reference) in [("ref", true), ("bald", false)] {
@@ -164,19 +159,10 @@ fn exports(module: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// wasm-ld 23 registers the signatures named by an input's
-/// `R_WASM_TYPE_INDEX_LEB` relocations (its `call_indirect`s) in the order
-/// of those relocations, i.e. the order of the first indirect call through
-/// each signature, before imports and function signatures. Bald registers an
-/// input's used types in the object's own type-index order (where Clang puts
-/// the signatures of the functions it defines first), so a C file whose first
-/// indirect call uses `void (*)(int)` while a `void (void)` function precedes
-/// it gets `() -> ()` as output type 0 and `(i32) -> ()` as type 1, the
-/// reverse of wasm-ld's; every `call_indirect`, the function section and
-/// the import types then name different type indices. Found in a WASI-style
-/// runtime: `exit.c` (atexit list called through `void (*)(void *)`, a
-/// `call0` thunk through `void (*)(void)`) linked into every command module.
+/// `R_WASM_TYPE_INDEX_LEB` relocations (its `call_indirect`s) in the order of
+/// those relocations, i.e. the order of the first indirect call through each
+/// signature, before imports and function signatures.
 #[test]
 fn type_section_follows_first_type_relocation() {
     let Some(temp) = setup() else { return };
@@ -197,19 +183,12 @@ fn type_section_follows_first_type_relocation() {
     assert_eq!(section(&bald, 1), expected, "type section");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// In a shared library, a called function that the library defines but may
-/// be preempted (a default-visibility weak definition, such as a C++ inline
-/// method or a C weak hook) is imported from `env` like an undefined one.
-/// wasm-ld 23 builds the import section in one walk of the symbol table, so
-/// those imports keep their symbol order among the undefined ones: for
-/// `hook` (weak, defined) called before the undefined `ext` it imports
-/// `env.hook` then `env.ext`. Bald imports every undefined function first and
-/// appends the preemptible definitions after them (`env.ext, env.hook`), so
-/// the function indices of the library and the import order the dynamic
-/// loader resolves differ from wasm-ld's. (The GOT import order is a
-/// separate list, covered in `audit3_wasm`.) Found in a side module holding
-/// C++ classes with inline virtual methods and a C weak event hook.
+/// In a shared library, a called function that the library defines but may be
+/// preempted (a default-visibility weak definition, such as a C++ inline method
+/// or a C weak hook) is imported from `env` like an undefined one. wasm-ld 23
+/// builds the import section in one walk of the symbol table, so those imports
+/// keep their symbol order among the undefined ones: for `hook` (weak, defined)
+/// called before the undefined `ext` it imports `env.hook` then `env.ext`.
 #[test]
 fn shared_library_function_imports_follow_symbol_order() {
     let Some(temp) = setup() else { return };
@@ -230,18 +209,11 @@ fn shared_library_function_imports_follow_symbol_order() {
     assert_eq!(imports(&bald), expected);
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// wasm-ld 23 adds a bitcode file's symbols to the symbol table when it reads
 /// the file, at its command-line position, and the compiled LTO object then
 /// defines those same entries; imports and exports follow that symbol order
 /// (docs/compatibility.md promises wasm-ld's "input names in their first-seen
-/// order"). Bald orders the LTO object's symbols after those of the native
-/// inputs, so with a bitcode `a.o` (exporting `ping`, importing `host.notify`)
-/// linked before a native `b.o` (exporting `pong`, importing `wasi.w`),
-/// wasm-ld exports `ping, pong` and imports `host.notify, wasi.w`, and Bald
-/// exports `pong, ping` and imports `wasi.w, host.notify`. Found linking a
-/// `-flto` reactor (`export_name` entry points, `import_module` host calls)
-/// against a native libc archive.
+/// order").
 #[test]
 fn bitcode_symbols_keep_their_command_line_position() {
     let Some(temp) = setup() else { return };
@@ -267,20 +239,11 @@ fn bitcode_symbols_keep_their_command_line_position() {
     assert_eq!(imports(&bald), imports(&reference), "imports");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// wasm-ld 23 reads an archive member by member and adds each member's
-/// defined symbols to the symbol table then (as lazy symbols, extracting the
-/// member at once if a symbol is already undefined), so a member extracted
-/// later keeps the position its symbols got when the archive was read.
-/// Bald places the symbols of a member that was not needed when the archive
-/// was read at the point it is finally extracted. For an archive
-/// `[b.o (b1, b2), c.o (c1, c2), d.o (d1, d2; calls b1)]` and an input calling
-/// `c1` and `d1`, wasm-ld's symbol order, and so the export order of a shared
-/// library, is `c1 d1 b1 b2 c2 d2`; Bald's is `c1 d1 c2 b1 b2 d2`.
-/// docs/compatibility.md promises wasm-ld's first-seen export order. Found
-/// in a side module and an `--export-all` program linked against a libc
-/// archive whose `strlen.o` precedes `malloc.o` but is only needed by the
-/// later `stdio.o`.
+/// wasm-ld 23 reads an archive member by member and adds each member's defined
+/// symbols to the symbol table then (as lazy symbols, extracting the member at
+/// once if a symbol is already undefined), so a member extracted later keeps
+/// the position its symbols got when the archive was read.
+/// docs/compatibility.md promises wasm-ld's first-seen export order.
 #[test]
 fn archive_member_symbols_take_their_position_when_the_archive_is_read() {
     let Some(temp) = setup() else { return };

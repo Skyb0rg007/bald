@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (audit 34, WASMRAND): random C/C++ programs
-//! (wasi-libc and freestanding, multi-TU, LTO, archives, C++ COMDATs,
-//! dylink.0 modules, shared memory and TLS, exceptions, setjmp/longjmp)
-//! linked by bald's wasm-ld personality and by the pinned wasm-ld 23, then
-//! run in node.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -60,7 +54,6 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-/// Links with the reference wasm-ld or bald; `Err` carries the diagnostics.
 fn link(reference: bool, args: &[&Path], flags: &[&str], out: &Path) -> Result<(), String> {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -82,24 +75,9 @@ fn run(dir: &Path, module: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Severity: build break (category D). Input: compiler-generated (random
-/// C++ generator, any `-O` level, `-g`).
-///
-/// Reference rule: wasm-ld links relocations in DWARF custom sections that
-/// point into a discarded COMDAT copy by writing a tombstone; they never make
-/// the link fail, with or without `--gc-sections`.
-///
-/// Repro: two C++ TUs, both built with `-g`, include
-/// `inline unsigned ivd = f(3);` (an inline variable with a dynamic
-/// initializer, so each TU has a local `__cxx_global_var_init` in the
-/// variable's COMDAT, referenced from `.debug_info`). wasm-ld 23 links with
-/// `--no-gc-sections` and `run` returns 42. Bald refuses the link with
-/// `reference to discarded COMDAT local symbol __cxx_global_var_init`:
-/// under `--no-gc-sections` the walk in `crates/bald-wasm-gc-walk/src/lib.rs`
-/// queues every custom-section relocation target and then rejects the
-/// second TU's discarded local. Every `-g` C++ program with an inline
-/// variable, static data member template or similar dynamically
-/// initialized COMDAT in two TUs fails to link with `--no-gc-sections`.
+/// Wasm-ld links relocations in DWARF custom sections that point into a
+/// discarded COMDAT copy by writing a tombstone; they never make the link fail,
+/// with or without `--gc-sections`.
 #[test]
 fn lld_no_gc_sections_debug_reference_to_discarded_comdat_local_links() {
     let Some(temp) = setup() else { return };

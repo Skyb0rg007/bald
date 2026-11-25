@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 34, MACHOKINDS): less common output
-//! kinds (`-bundle`, `-static`), deployment-target-dependent choices and
-//! platform variants, compared with ld64.lld 23 and ld64 (ld64-954,
-//! `apple-oss-distributions/ld64` main) where ld64.lld does not implement
-//! an option.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -55,24 +49,11 @@ fn load_commands(image: &Path) -> String {
 const POINTERS: &str = "\t.globl _main\n_main:\n\tbl _puts\n\tret\n\
                         \t.data\n\t.p2align 3\n_d:\n\t.quad _main\n\t.quad _puts\n";
 
-/// Severity: wrong-output (low; loader-visible fixup format). Input: any.
-///
-/// Both references back-deploy chained fixups to the first device OS
-/// releases whose dyld reads them: ld64's `supportsChainedFixups` is
-/// `{mac12_0, iOS_13_4, tvOS_14_0, watchOS_7_0, iOS_sim_15_0, ...}`
-/// (rdar://85572905 "Backdeploy chained fixups to 13.4"), and ld64.lld 23's
+/// Both references back-deploy chained fixups to the first device OS releases
+/// whose dyld reads them: ld64's `supportsChainedFixups` is `{mac12_0,
+/// iOS_13_4, tvOS_14_0, watchOS_7_0, iOS_sim_15_0, ...}` (rdar://85572905
+/// "Backdeploy chained fixups to 13.4"), and ld64.lld 23's
 /// `shouldEmitChainedFixups` table has iOS 13.4, tvOS 14.0, watchOS 7.0.
-/// Both write LC_DYLD_CHAINED_FIXUPS for an arm64 iOS 14.0, tvOS 14.0 or
-/// watchOS 7.0 executable; bald writes LC_DYLD_INFO_ONLY (rebase/bind
-/// opcodes) until iOS/tvOS 15 and watchOS 8. In the other direction, an
-/// iOS-simulator 15.x dylib or bundle gets chained fixups from bald while
-/// both references write classic opcodes (ld64: "Disable for
-/// simulator-related code for 2021" for dylibs/bundles below 2022Fall;
-/// ld64.lld: iOS simulator from 16.0). Repro: link `POINTERS` with
-/// `-arch arm64 -platform_version ios 14.0 14.0`, and with `-dylib
-/// -platform_version ios-simulator 15.0 15.0`. Offending code:
-/// `crates/bald-macho-core/src/lib.rs` `chained_fixups_by_default`
-/// (device thresholds 15/15/8, ld64's pre-backdeploy 2021Fall set).
 #[test]
 fn chained_fixups_default_follows_backdeployed_device_minimums() {
     if !have_tools() {
@@ -106,22 +87,12 @@ fn chained_fixups_default_follows_backdeployed_device_minimums() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: wrong-output (a `-static` link becomes a dyld-loaded image).
-/// Input: any (a libSystem stub on a `-static` command line).
-///
 /// ld64 does not load dylibs into a static executable: `InputFiles::makeFile`
 /// sets `dylibsNotAllowed` for `kStaticExecutable` and throws "ignoring
 /// unexpected dylib text stub file" (or "... dylib file"), which the caller
 /// turns into a warning. The output stays a static executable entered at
 /// `start` (LC_UNIXTHREAD, no MH_DYLDLINK). ld64.lld does not implement
-/// `-static`. bald decides the output mode from whether any dylib was loaded
-/// (`OutputMode::resolve(kind, !dylibs.is_empty())`), so a dylib turns
-/// `-static` into a dynamic executable that looks for `_main`: the link
-/// below fails with "entry symbol `_main` not found" (with `-e start` it
-/// writes LC_LOAD_DYLINKER, LC_MAIN and LC_LOAD_DYLIB). Repro: `start: b
-/// start` linked with `-static` and a libSystem `.tbd`. Offending code:
-/// `crates/bald-macho-prepare/src/lib.rs` (`OutputMode::resolve`) /
-/// `crates/bald-macho-core/src/lib.rs` `OutputMode::resolve`.
+/// `-static`.
 #[test]
 fn static_executable_ignores_dylib_inputs() {
     if !have_tools() {
@@ -145,20 +116,12 @@ fn static_executable_ignores_dylib_inputs() {
     );
 }
 
-/// Severity: wrong-output (low; loader-visible fixup format). Input: any.
-///
 /// ld64's `OutputFile::chainedPointerFormat` uses DYLD_CHAINED_PTR_64_OFFSET
 /// for a 64-bit userland image only when the deployment target is
-/// `version2021Fall` or later (macOS 12, iOS 15, ...), and
-/// DYLD_CHAINED_PTR_64 before that (arm64e likewise: ARM64E_USERLAND24 only
-/// from 2021Fall or with more than 0xFFFF imports, else ARM64E); ld64.lld 23
-/// always writes DYLD_CHAINED_PTR_64. For `-fixup_chains` with
-/// `-platform_version macos 11.0 11.0` both references therefore write
-/// pointer_format 2; bald always writes 6 (64_OFFSET), a format the macOS 11
-/// userland dyld was never given by Apple's linker. Repro: link `POINTERS`
-/// with `-arch arm64 -platform_version macos 11 11 -fixup_chains`.
-/// Offending code: `crates/bald-macho-chained/src/lib.rs` (pointer format
-/// fixed at `DYLD_CHAINED_PTR_64_OFFSET`/`ARM64E_USERLAND24`).
+/// `version2021Fall` or later (macOS 12, iOS 15, ...), and DYLD_CHAINED_PTR_64
+/// before that (arm64e likewise: ARM64E_USERLAND24 only from 2021Fall or with
+/// more than 0xFFFF imports, else ARM64E); ld64.lld 23 always writes
+/// DYLD_CHAINED_PTR_64.
 #[test]
 fn chained_pointer_format_follows_deployment_target() {
     if !have_tools() {
@@ -182,17 +145,10 @@ fn chained_pointer_format_follows_deployment_target() {
     );
 }
 
-/// Severity: accepts-invalid (an initializer that never runs). Input: any.
-///
 /// ld64 accepts `-init` only for a dylib: `Options::checkIllegalOptionCombinations`
-/// throws "-init can only be used with -dynamiclib" for any other output
-/// kind (dyld runs LC_ROUTINES only for dylibs it loads; the main
-/// executable's is never called). ld64.lld ignores `-init` with a warning.
-/// bald writes LC_ROUTINES_64 into an MH_EXECUTE and an MH_BUNDLE and
-/// succeeds silently. Repro: `-init _ini` with an executable or `-bundle`.
-/// Offending code: `crates/bald-macho-link-image/src/image.rs`
-/// `init_address` (and the argument handling before it: no output-kind
-/// check).
+/// throws "-init can only be used with -dynamiclib" for any other output kind (dyld
+/// runs LC_ROUTINES only for dylibs it loads; the main executable's is never
+/// called). ld64.lld ignores `-init` with a warning.
 #[test]
 fn init_routine_requires_a_dylib() {
     if !have_tools() {
@@ -214,20 +170,12 @@ fn init_routine_requires_a_dylib() {
     assert!(accepted.is_empty(), "-init outside -dylib was accepted (LC_ROUTINES_64 written?): {accepted:?}");
 }
 
-/// Severity: accepts-invalid (dyld-only options in an image dyld never
-/// loads). Input: any.
-///
-/// ld64 rejects options that only dyld can act on when the output is a
-/// static executable: "-rpath can only be used when creating a dynamic
-/// final linked image", "-dyld_env can only used used when created main
-/// executables" (only `kDynamicExecutable`), and, for `-fixup_chains`, "to
-/// use chained fixups with static executables, use -fixup_chains_section".
-/// ld64.lld does not implement `-static`. bald accepts all three with
-/// `-static`: `-rpath` and `-fixup_chains` are silently dropped and
-/// `-dyld_env` writes an LC_DYLD_ENVIRONMENT that nothing reads (its check
-/// tests only `OutputKind::Executable`). Repro: `-static -e start` plus each
-/// option. Offending code: `crates/bald-macho-driver-ld64/src/lib.rs`
-/// `apply` (output-kind checks ignore `static_executable`).
+/// ld64 rejects options that only dyld can act on when the output is a static
+/// executable: "-rpath can only be used when creating a dynamic final linked
+/// image", "-dyld_env can only used used when created main executables" (only
+/// `kDynamicExecutable`), and, for `-fixup_chains`, "to use chained fixups with
+/// static executables, use -fixup_chains_section". ld64.lld does not implement
+/// `-static`.
 #[test]
 fn static_executable_rejects_dyld_only_options() {
     if !have_tools() {
@@ -248,18 +196,11 @@ fn static_executable_rejects_dyld_only_options() {
     assert!(accepted.is_empty(), "-static accepted dyld-only options: {accepted:?}");
 }
 
-/// Severity: missing-diagnostic (low). Input: a binary dylib built for a
-/// newer deployment target than the link's.
-///
 /// ld64.lld 23 warns "<dylib> has version 13.0.0, which is newer than target
-/// minimum of 12" for a binary dylib whose LC_BUILD_VERSION `minos` exceeds
-/// the `-platform_version` minimum (`checkCompatibility` runs for dylib
-/// files too); ld64 warns "building for macOS-12.0, but linking with dylib
-/// ... which was built for newer version 13.0". bald warns for objects
-/// (A34-MACHOREL-02) but links such a dylib silently. Repro: a dylib linked
-/// for macOS 13, then an executable for macOS 12 against it. Offending
-/// code: dylib loading in `crates/bald-macho-driver-load/src/lib.rs` (only
-/// objects reach the minimum-version warning).
+/// minimum of 12" for a binary dylib whose LC_BUILD_VERSION `minos` exceeds the
+/// `-platform_version` minimum (`checkCompatibility` runs for dylib files too);
+/// ld64 warns "building for macOS-12.0, but linking with dylib ... which was
+/// built for newer version 13.0".
 #[test]
 fn newer_dylib_deployment_target_warns() {
     if !have_tools() {
@@ -290,19 +231,10 @@ fn newer_dylib_deployment_target_warns() {
     assert!(stderr.contains("newer"), "no deployment-target warning for a newer dylib: {stderr:?}");
 }
 
-/// Severity: wrong-output (the recorded SDK version; frameworks key
-/// linked-on-or-after behaviour off it). Input: clang's Darwin driver on a
-/// non-Apple host (`-macos_version_min` plus `-syslibroot <SDK>`).
-///
-/// Without `-platform_version` or `-sdk_version`, ld64 infers the SDK
-/// version from the first `-syslibroot` path: `Options::reconfigureDefaults`
-/// scans back from its last digit over digits and dots, so
-/// `.../MacOSX14.2.sdk` records `sdk 14.2` in LC_BUILD_VERSION (for every
-/// platform but Mac Catalyst). bald records the deployment minimum (13.0)
-/// as the SDK. Repro: `-arch arm64 -macos_version_min 13 -syslibroot
-/// MacOSX14.2.sdk -lSystem`. Offending code:
-/// `crates/bald-args-parse-macho/src/lib.rs` (the `version_min_platform`
-/// arm: `sdk_version.unwrap_or(minos)`).
+/// Without `-platform_version` or `-sdk_version`, ld64 infers the SDK version
+/// from the first `-syslibroot` path: `Options::reconfigureDefaults` scans back
+/// from its last digit over digits and dots, so `.../MacOSX14.2.sdk` records
+/// `sdk 14.2` in LC_BUILD_VERSION (for every platform but Mac Catalyst).
 #[test]
 fn version_min_link_infers_sdk_from_syslibroot() {
     if !have_tools() {
@@ -327,19 +259,11 @@ fn version_min_link_infers_sdk_from_syslibroot() {
     );
 }
 
-/// Severity: wrong-output (low; extra load commands and a signature in an
-/// image the kernel loads without dyld). Input: any `-static` link.
-///
-/// For `kStaticExecutable` ld64 writes no LC_DYSYMTAB unless the image is
-/// PIE (`HeaderAndLoadCommandsAtom` constructor), no LC_BUILD_VERSION
-/// unless forced (`fVersionLoadCommand` stays false), no LC_FUNCTION_STARTS
-/// or LC_DATA_IN_CODE unless forced (`Options::reconfigureDefaults`), and no
-/// ad-hoc code signature by default (signing is gated on
-/// `dyldLoadsOutput()`). bald writes all five for an arm64 macOS
-/// `-static` executable, as for a dynamic one. Repro: `start: b start`
-/// linked `-static`. Offending code: `crates/bald-macho-commands/src/lib.rs`
-/// (load-command set not specialised for `OutputMode::StaticExecutable`)
-/// and the signing default in `crates/bald-macho-driver/src/lib.rs`.
+/// For `kStaticExecutable` ld64 writes no LC_DYSYMTAB unless the image is PIE
+/// (`HeaderAndLoadCommandsAtom` constructor), no LC_BUILD_VERSION unless forced
+/// (`fVersionLoadCommand` stays false), no LC_FUNCTION_STARTS or
+/// LC_DATA_IN_CODE unless forced (`Options::reconfigureDefaults`), and no
+/// ad-hoc code signature by default (signing is gated on `dyldLoadsOutput()`).
 #[test]
 fn static_executable_load_commands_follow_ld64() {
     if !have_tools() {
@@ -360,15 +284,9 @@ fn static_executable_load_commands_follow_ld64() {
     assert!(extra.is_empty(), "static executable has load commands ld64 omits: {extra:?}");
 }
 
-/// Severity: accepts-invalid (low). Input: a zippered link spelled with
-/// ld64's version-min options.
-///
-/// ld64 refuses `-sdk_version` once two platforms are given ("-sdk_version
-/// may not be used for zippered binaries", Options.cpp): it cannot tell
-/// which platform's SDK it names. bald applies it to the macOS
-/// LC_BUILD_VERSION and links. Repro: `-dylib -macos_version_min 13
-/// -maccatalyst_version_min 16 -sdk_version 14`. Offending code:
-/// `crates/bald-args-parse-macho/src/lib.rs` (`-sdk_version` arm).
+/// ld64 refuses `-sdk_version` once two platforms are given ("-sdk_version may
+/// not be used for zippered binaries", Options.cpp): it cannot tell which
+/// platform's SDK it names.
 #[test]
 fn sdk_version_is_refused_for_zippered_output() {
     if !have_tools() {
@@ -393,19 +311,10 @@ fn sdk_version_is_refused_for_zippered_output() {
     assert!(!result.status.success(), "-sdk_version was accepted for a zippered dylib:\n{}", load_commands(&out));
 }
 
-/// Severity: wrong-output (low; an extra load command). Input: any.
-///
-/// ld64 writes LC_SOURCE_VERSION only when `fSourceVersionLoadCommand` is
-/// set: never with `-no_source_version`, and by default only for
-/// deployment targets of `version2012` (macOS 10.8, iOS 6) or later
-/// (`Options::reconfigureDefaults`). ld64.lld 23 never writes it. bald
-/// writes it unconditionally and lists `-no_source_version` among the
-/// options it ignores, so both `-no_source_version` and an x86_64 macOS
-/// 10.7 target still get LC_SOURCE_VERSION. Repro: `_main: ret` with
-/// `-no_source_version`, or `-arch x86_64 -platform_version macos 10.7
-/// 10.7`. Offending code: `crates/bald-args-macho/src/obsolete.rs`
-/// (`-no_source_version` ignored) and the unconditional LC_SOURCE_VERSION
-/// in `crates/bald-macho-commands/src/lib.rs`.
+/// ld64 writes LC_SOURCE_VERSION only when `fSourceVersionLoadCommand` is set:
+/// never with `-no_source_version`, and by default only for deployment targets
+/// of `version2012` (macOS 10.8, iOS 6) or later
+/// (`Options::reconfigureDefaults`). ld64.lld 23 never writes it.
 #[test]
 fn source_version_command_follows_ld64_rules() {
     if !have_tools() {

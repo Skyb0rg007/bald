@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-28 audit findings for sanitizer and instrumentation builds and the
-//! tools that read their output, compared with LLD 23 (ld.lld personality).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -24,7 +21,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -54,22 +50,9 @@ fn symtab_order(file: &Path, names: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang -O1 C with the
-/// glibc-style strong/weak alias pattern; found through clang
-/// `-fsanitize=hwaddress -fsanitize-hwaddress-experimental-aliasing`
-/// reports, whose allocation frames read `__sanitizer_malloc` with bald and
-/// `malloc` with LLD 23, and through `clang -static` glibc programs, where
-/// 143 of 2302 function addresses symbolize to a different alias).
 /// LLD 23 writes the non-local `.symtab` entries in symbol-table insertion
-/// order (files in command-line order, each file's symbols in its own
-/// symtab order). bald's ld.lld personality writes them in an unrelated
-/// (hash-like) order: for an object whose symtab lists `impl alias_m
-/// alias_z alias_a`, LLD keeps that order and bald writes `alias_a impl
-/// alias_m alias_z`. llvm-symbolizer (used by every sanitizer runtime to
-/// symbolize report frames) names an address after the last of the
-/// same-sized symbols there, so LLD's output symbolizes `impl`'s address as
-/// `alias_a` and bald's as `alias_z`: sanitizer stack traces, perf/addr2line
-/// style tools and crash reports name different functions.
+/// order (files in command-line order, each file's symbols in its own symtab
+/// order).
 #[test]
 fn lld_symtab_globals_keep_insertion_order_for_alias_symbolization() {
     if !tools(&["clang", "nm", "readelf", "llvm-symbolizer"]) {

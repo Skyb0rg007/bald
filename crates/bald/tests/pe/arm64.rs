@@ -1,5 +1,3 @@
-//! Windows ARM64 PE/COFF tests.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
     P, arm64_veneer_target, bald, bald_msvc, coff_relocation_offset, first_pointer_in, has, header_field, hex,

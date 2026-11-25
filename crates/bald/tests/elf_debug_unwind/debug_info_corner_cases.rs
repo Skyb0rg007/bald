@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit: debug-info output corner cases, checked against GNU ld
-//! 2.42 and ld.lld 23 (expected values are theirs).
-
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -57,27 +54,12 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output (GNU personality; compressed section header and
-/// placement differ from GNU ld, and the `Elf64_Chdr`/`Elf32_Chdr` sits at a
-/// file offset its own alignment does not allow).
-///
-/// Rule: BFD's `bfd_compress_section_contents` (bfd/compress.c) gives every
-/// section it compresses the compression header's alignment, 8 for ELFCLASS64
-/// and 4 for ELFCLASS32 (`sh_addralign`), and places it at a file offset with
-/// that alignment; `ch_addralign` keeps the uncompressed alignment. GNU ld
-/// 2.42 `--compress-debug-sections=zlib` (also `-r`): `.debug_info ... C 0 0 8`
-/// at offset 0x10a0. LLD keeps `sh_addralign` 1, which bald's ld.lld mode
-/// matches.
-///
-/// Repro: `printf '.text\n.globl _start\n_start: ret\n.section
-/// .debug_aaa,"",@progbits\n.byte 1,2,3\n.section .debug_info,"",@progbits\n.fill
-/// 300,1,7\n' > al.s; as al.s -o al.o; ld al.o --compress-debug-sections=zlib`
-/// → bald: `.debug_info` at offset 0x1004 with `Al` 1 (GNU: 8, 8-aligned offset);
-/// `gcc -m32` objects + `-m elf_i386`: bald `Al` 1 at 0x4067, GNU 4.
-///
-/// Offender: `crates/bald-output-build/src/lib.rs` `compress_sections` /
-/// `apply_compressed_sections` (the output section keeps its original
-/// alignment as `sh_addralign` in GNU mode).
+/// BFD's `bfd_compress_section_contents` (bfd/compress.c) gives every section it
+/// compresses the compression header's alignment, 8 for ELFCLASS64 and 4 for
+/// ELFCLASS32 (`sh_addralign`), and places it at a file offset with that
+/// alignment; `ch_addralign` keeps the uncompressed alignment. GNU ld 2.42
+/// `--compress-debug-sections=zlib` (also `-r`): `.debug_info ... C 0 0 8` at
+/// offset 0x10a0.
 #[test]
 fn gnu_compressed_debug_sections_take_the_compression_header_alignment() {
     for (as_args, emulation, align) in [(&[][..], "elf_x86_64", 8), (&["--32"][..], "elf_i386", 4)] {

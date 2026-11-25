@@ -1,5 +1,3 @@
-//! Mach-O backend tests: icf dynamic.
-
 use bald_test_support_macho::image::{
     LC_LOAD_DYLIB, LC_RPATH, dylib_commands, le32, load_commands, read_at_vmaddr, segments,
 };

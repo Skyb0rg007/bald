@@ -1,9 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-34 audit (round 16, strict criteria): regressions after
-//! FIXREGRESS12's base `bee2597e37`, and an incremental-relink sanity check
-//! of the paths those commits changed (FIXREGRESS13). Every test below links
-//! a program and runs it.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +10,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A directory holding an `ld` symlink to bald, for `gcc -B`.
 fn bald_bin(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -35,7 +29,6 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     obj
 }
 
-/// Links `objects` with gcc driving bald; returns bald's `--stats` log.
 fn link(dir: &Path, flags: &[&str], objects: &[&Path], out: &Path, cache: bool) -> String {
     let mut cmd = Command::new("gcc");
     cmd.current_dir(dir).arg("-B").arg(bald_bin(dir)).args(flags).args(objects).arg("-o").arg(out);
@@ -59,8 +52,6 @@ const MAIN: &str =
 
 const BEFORE: &str = "static char dat[8] = {1};\nint check(void) { return dat[0] + 40; }\n";
 
-/// A Boehm-GC-style root scan: is this object's storage inside the image's
-/// data (`[__data_start, _edata)`) and bss (`[__bss_start, _end)`) ranges?
 const AFTER: &str = r#"#include <stdint.h>
 extern char __data_start[], _edata[], __bss_start[], _end[];
 static char dat[300] = {1};
@@ -77,31 +68,6 @@ int check(void) {
 }
 "#;
 
-/// Severity: wrong-output (category A: the relinked program behaves
-/// differently from a full link of the same inputs).
-///
-/// Reference rule: `__data_start`/`_edata` bound the image's initialized data
-/// and `__bss_start`/`_end` its zero-filled data, so every `.data`/`.bss`
-/// object of the program lies between them. GNU ld 2.42 and a full bald link
-/// both put `lib.c`'s `dat` and `zero` inside those ranges: the program
-/// exits 42. Run-time consumers rely on this: Boehm GC scans
-/// `[__data_start, _end)` for roots on Linux, so an object outside is never
-/// scanned and what it points to is freed while live.
-///
-/// Repro: x86-64, `-pie` and `-no-pie`. Link `main.o lib.o` with
-/// `--incremental` (lib.c = `BEFORE`), then edit only lib.c so that its data
-/// grows and it reads the boundary symbols (`AFTER`), and relink. The relink
-/// is a re-placing patch (`replace-link`): `dat` and `zero` move to the
-/// patch's writable segment above the image, while the boundary symbols keep
-/// the full link's values, so the program exits 0 instead of 42.
-///
-/// Offending function: `bald-elf-replace-relink/src/complete.rs`
-/// `transitions`. It declines ("is bound in unchanged code") only when an
-/// unchanged input refers to a boundary symbol whose value a patch does not
-/// move. A changed object's own reference is accepted, although the patch
-/// always moves that object's data out of the ranges. (Not a regression of
-/// `2ebb341ea9`'s `bounds_unused` shortcut: the changed objects were never
-/// checked.)
 #[test]
 fn a34_fixregress13_01_replaced_object_reading_data_bounds_sees_its_own_data() {
     let mut wrong = Vec::new();
@@ -154,31 +120,10 @@ const PAYLOAD_ASM: &str =
 const PAYLOAD_MAIN: &str = "#include <stdio.h>\nextern unsigned char payload[64];\n\
 int main(void) { int n = 0; for (int i = 0; i < 64; i++) n += payload[i] == 0x5a; printf(\"%d\\n\", n); return n == 64 ? 0 : 1; }\n";
 
-/// Severity: wrong-output (category A: the program reads different bytes
-/// than the same program linked by GNU ld or LLD).
-///
-/// Reference rule: an input section named `.eh_frame_hdr` is ordinary
-/// allocated data to the linker: GNU ld 2.42 and LLD 23.1.1 place its bytes
-/// in the output `.eh_frame_hdr` after the header they build, and code that
-/// refers to a symbol in it reads them. Both programs below print 64 and
-/// exit 0.
-///
-/// Repro: x86-64, GNU mode (`gcc -B<dir with ld -> bald>`) and ld.lld mode
-/// (`clang -fuse-ld=<bald as ld.lld>`), dynamic links (`--eh-frame-hdr`):
-/// an assembler object with `.section .eh_frame_hdr,"a"` holding 64 bytes of
-/// 0x5a under the global `payload`, and a C `main` that counts them. bald's
-/// `-pie` programs (gcc's default) in both modes read 64 zero bytes (print 0,
-/// exit 1). GNU-mode `-no-pie` (checked here as a control) and `-static`
-/// links (no header) keep the bytes.
-///
-/// Offending function: `bald-output-apply-eh/src/lib.rs` `write_eh_frame`.
-/// Since `e80881e8e8` ("Reserve an .eh_frame_hdr row per FDE") it zero-fills
-/// from the end of the written table to `hdr.offset + hdr.size`; in these
-/// links that range also covers the input section's contents placed right
-/// after the table (`payload` is at header + 12 + 8 * rows). It should clear
-/// only reserved rows that were not written.
-/// `elf_eh_frame::inputs_named_like_linker_sections_follow_its_contents`
-/// fails for the same reason.
+/// An input section named `.eh_frame_hdr` is ordinary allocated data to the
+/// linker: GNU ld 2.42 and LLD 23.1.1 place its bytes in the output
+/// `.eh_frame_hdr` after the header they build, and code that refers to a
+/// symbol in it reads them. Both programs below print 64 and exit 0.
 #[test]
 fn a34_fixregress13_02_eh_frame_hdr_input_payload_survives_the_header_writer() {
     let dir = scratch("ehhdr");

@@ -1,5 +1,3 @@
-//! Mach-O backend tests: fixups.
-
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_macho::image::{
     LC_DYLD_CHAINED_FIXUPS, MachoSection, le32, le64, load_commands, macho_sections, read_at_vmaddr, section, segments,

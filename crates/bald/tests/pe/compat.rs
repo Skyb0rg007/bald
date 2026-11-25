@@ -1,4 +1,3 @@
-//! Replays Windows command-line and PDB options through the public driver.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
@@ -9,7 +8,6 @@ use bald_test_support_pe::pe::{
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// bald and the lld-link reference, for links compared option-for-option.
 fn linkers() -> [PathBuf; 2] {
     [bald_executable(), reference_lld_path(Flavor::LldLink)]
 }

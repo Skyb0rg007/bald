@@ -1,6 +1,3 @@
-//! Round-46 GNU PE differential harness findings: bald as
-//! `x86_64-w64-mingw32-ld` against GNU ld 2.44 for MinGW (buckets from
-//! scratchpad/harness/gnupe).
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -18,7 +15,6 @@ fn mingw() -> bool {
     true
 }
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -78,23 +74,13 @@ fn import_address_tables(image: &Path) -> Vec<(String, u64)> {
     out
 }
 
-/// Severity: runtime (on Windows: the loader writes an import address into a
-/// read-only page). Input: compiler-generated (MinGW GCC 13 `-O1` C: a
-/// program reading `extern int s[]` that a DLL exports with
-/// `__declspec(dllexport)`, no `dllimport`, linked with
-/// `--disable-runtime-pseudo-reloc`; found by the GNU PE harness, bucket
-/// `HDR bald+ sec .text CODE X R [exe nrpr]`, config
-/// `exe|nrpr|M_U_w_0|dl_D_x_1`).
 /// GCC reaches `s` through the `.rdata$.refptr.s` pointer. With runtime
 /// pseudo-relocations disabled both linkers auto-import it by making that
-/// pointer the import address table of an extra `d.dll` import descriptor
-/// (a "singleton IAT"), which the Windows loader fills at load time. GNU ld
-/// 2.44 places that pointer in a writable section (`.data`, RVA 0x2000 here;
-/// it also marks `.text` writable), because the loader only unprotects the
-/// IAT data directory (ReactOS/Windows `LdrpSnapIAT`), which covers `.idata`
-/// alone. bald leaves the pointer in read-only `.rdata`, so the second
-/// descriptor's IAT lies in a non-writable page outside the IAT directory and
-/// the loader's write faults (wine unprotects every thunk array and hides it).
+/// pointer the import address table of an extra `d.dll` import descriptor (a
+/// "singleton IAT"), which the Windows loader fills at load time. GNU ld 2.44
+/// places that pointer in a writable section (`.data`, RVA 0x2000 here; it also
+/// marks `.text` writable), because the loader only unprotects the IAT data
+/// directory (ReactOS/Windows `LdrpSnapIAT`), which covers `.idata` alone.
 #[test]
 fn gnu_singleton_import_address_table_lies_in_a_writable_section() {
     if !mingw() {
@@ -153,25 +139,11 @@ fn imported(image: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// Severity: wrong-output (import table / DLL dependency). Input:
-/// compiler-generated (MinGW GCC 13 `-O1` C: a program reading
-/// `extern int s[]` without `dllimport`, linked as `main.o libd.dll.a
-/// other.o`, where the GNU-made import library of a DLL exporting `s` comes
-/// before an object that defines `s` itself; found by the GNU PE harness,
-/// bucket `IMPORT bald- dl_D_D_1!s [exe]`, 30 configs over the dllexport,
-/// auto-export and dlltool import libraries, e.g.
-/// `exe|-|M_U_w_0|dl_D_D_1|o_D_x_2`).
 /// GNU ld scans the import library at its position, while `s` is still
-/// undefined: auto-import finds `__imp_s` and extracts the member, so the
-/// image imports `s` from `d.dll` (and needs that DLL at load time), even
-/// though the later object's definition is the one the program binds.
-/// With the object first GNU imports nothing. bald resolves auto-imports only
-/// for names still undefined after every object, so its image imports
-/// nothing from `d.dll` in either order: the program's DLL dependencies
-/// differ from GNU ld's (a missing DLL fails GNU's program at load, not
-/// bald's). Plain archives keep GNU's chronology in bald (`libs.a other.o`
-/// with `s` in both is GNU's multiple definition in bald too); only the
-/// auto-import member is deferred.
+/// undefined: auto-import finds `__imp_s` and extracts the member, so the image
+/// imports `s` from `d.dll` (and needs that DLL at load time), even though the
+/// later object's definition is the one the program binds. With the object
+/// first GNU imports nothing.
 #[test]
 fn gnu_import_library_member_extracted_before_a_later_definition_stays_imported() {
     if !mingw() {
@@ -199,22 +171,6 @@ fn gnu_import_library_member_extracted_before_a_later_definition_stays_imported(
     check(&bald, "bald.exe");
 }
 
-/// Severity: runtime (the DLL reads its weak default instead of the DLL
-/// export). Input: compiler-generated (MinGW GCC 13 `-O1` C: a DLL whose
-/// object gives `s` a weak default, `__attribute__((weak)) int s[1] = {1};`,
-/// linked with the import library of another DLL that exports `s`; found by
-/// the GNU PE harness, bucket `BIND s seen by main: ref=dl:s=D bald=o:s=W
-/// [dll]`, configs `dll|-|M_U_w_0|o_W_x_1|d{l,a,z,t}_D_D_2`: GNU's DLL prints
-/// `s=102` (the other DLL's), bald's `s=101`; as an executable GNU's program
-/// stops at start-up with "32 bit pseudo relocation ... out of range").
-/// GCC's PE weak definition is a weak external `s` whose default is
-/// `.weak.s.<x>`. GNU ld extracts an archive member that defines the name
-/// (bald does too: a plain archive's strong `s` replaces the weak default
-/// in both linkers), and an import library is no different: its member for
-/// `s` is extracted and the import replaces the weak default, so the DLL
-/// imports `s` from `d.dll` whichever order the inputs come in (auto-import,
-/// a runtime pseudo-relocation patches the default's users). bald keeps the
-/// weak default and imports nothing.
 #[test]
 fn gnu_import_library_definition_replaces_a_weak_default() {
     if !mingw() {

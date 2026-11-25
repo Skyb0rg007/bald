@@ -1,5 +1,3 @@
-//! Round-35 incremental audit: Mach-O `--incremental` patches and library
-//! load-command weakness for references only dead-stripped code makes.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -107,18 +105,7 @@ const NO_P: &str = "int live0(void) { return 0; }\nint dead0(void) { return 0; }
 const DEAD_WEAK_P1: &str = "extern int p1(void) __attribute__((weak_import));\n\
                             int live0(void) { return 0; }\nint dead0(void) { return (int)(long)p1; }\n";
 
-/// Severity: wrong-output. Input: compiler-generated (round-35 Mach-O
-/// `--incremental` dylib fuzzer, seed 25 reduced: an arm64 executable linked
-/// `-flat_namespace -dead_strip -lp` whose only libp reference is an unused
-/// helper taking the address of `weak_import` `p1`, so libp is
-/// `LC_LOAD_WEAK_DYLIB`; an edit deletes that helper's reference).
-/// With nothing naming libp, ld64.lld 23 and bald's full link load it as an
-/// ordinary `LC_LOAD_DYLIB`. The cached patch keeps `LC_LOAD_WEAK_DYLIB`.
-/// The two-level-namespace form of this edit is declined ("dead-only
-/// library declaration presence changed", the 6a7d05614 repair), but that
-/// check and the new declaration pass in `policy::rewrite` run only for
-/// two-level images and ordinals > 0, so flat-namespace images are left
-/// stale (`crates/bald-macho-incr-imports/src/{policy,strength}.rs`).
+/// The cached patch keeps `LC_LOAD_WEAK_DYLIB`.
 #[test]
 fn macho_flat_namespace_patch_restores_a_strong_load_after_the_last_dead_weak_reference_goes() {
     let Some((patched, fresh, reference, stats)) =

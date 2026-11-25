@@ -1,5 +1,3 @@
-//! Mach-O backend tests: option outputs.
-
 use bald_test_support_macho::macho::{Md, have_arm64_clang, ld64, sdk_path};
 use std::path::Path;
 use std::process::Command;

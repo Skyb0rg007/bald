@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-16 audit: differential fuzzing of PE, Mach-O and Wasm relink-cache
-//! and incremental relinks against fresh (`BALD_CACHE=0`) links after random
-//! sequences of realistic source edits.
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -25,7 +22,6 @@ fn clang_macho(dir: &Path, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Links a dylib with bald's ld64.lld personality and returns `--stats`.
 fn ld64(dir: &Path, cache: &str, out: &Path, extra: &[&str], inputs: &[&Path]) -> String {
     let link = dir.join("ld64.lld");
     if !link.exists() {
@@ -53,24 +49,8 @@ fn export_of_f(image: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// `m0.o` calls `f`, which only the archive member `libm.a(m2.o)` defines, so
-/// the first link extracts `m2.o`. Then the loose object `m1.o` gains a weak
-/// default `__attribute__((weak)) int f(int x) { return x * 5 + 889; }`.
-/// ld64 and ld64.lld (LLD 23) search archives only for names still undefined,
-/// so a fresh link resolves `f` to `m1.o`'s weak definition, no longer
-/// extracts `m2.o`, and exports `_f [weak_def]` (bald with `BALD_CACHE=0`
-/// agrees). Bald's Mach-O `--incremental` patch takes the edit (`patch-link`)
-/// although a changed object's new external names must not be names an
-/// unchanged object referenced: the new name is
-/// only weak, and the patch keeps `m2.o` in the image and every reference
-/// bound to its strong `f`. The relinked dylib exports a plain `_f` whose
-/// body is the archive's, so `run()` returns 33 * 79 + 4989 = 7596 instead
-/// of 1054 (observed by loading both images and calling `_run`); an
-/// executable behaves the same way. A strong new definition correctly
-/// declines the patch, and bald's Wasm patch handles the weak case.
-/// Found by the round-16 Mach-O relink fuzzer (weak "shadow" edits).
+/// A changed object's new external names must not be names an unchanged object
+/// referenced, even when the new definition is only weak.
 #[test]
 fn macho_patch_lets_a_new_weak_definition_preempt_an_archive_member() {
     if !tool_available("clang") || !tool_available("llvm-ar") || !tool_available("llvm-objdump") {

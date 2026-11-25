@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 6): realistic compiler output linked with
-//! bald as ld64.lld, where bald differs from the pinned ld64.lld 23 (and
-//! Apple's ld64).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +23,6 @@ fn write_system_stub(t: &Md) -> PathBuf {
     dir
 }
 
-/// Link with bald (`BALD_CACHE=0`) for `arch`, macOS 13, against the stub.
 fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
     let sdk = write_system_stub(t);
     let path = t.path(out);
@@ -49,27 +44,15 @@ fn target(arch: &str) -> String {
     format!("{arch}-apple-macos13")
 }
 
-/// Severity: runtime. Input: compiler-generated.
 /// ld64 and ld64.lld 23 resolve the undefined names of the loaded objects
 /// against the archives in command-line order (ld64.lld extracts a member as
-/// soon as its archive is read and the name is still undefined; ld64 walks
-/// the undefined names in the order they appeared and searches the libraries
-/// in order). With `main.o libfast.a libdefault.a`, where `main.o` calls
-/// `hook` and `other`, `libfast.a(fast.o)` defines a strong `hook` and
+/// soon as its archive is read and the name is still undefined; ld64 walks the
+/// undefined names in the order they appeared and searches the libraries in
+/// order). With `main.o libfast.a libdefault.a`, where `main.o` calls `hook`
+/// and `other`, `libfast.a(fast.o)` defines a strong `hook` and
 /// `libdefault.a(default.o)` a `__attribute__((weak))` default `hook` beside
-/// `other`, both load `fast.o` for `hook` and `default.o` for `other`, and
-/// the strong `hook` wins. bald's native archive extraction pops pending
-/// names last-in first-out (`Order::Stack`), so `other` is handled first,
-/// `default.o`'s weak `hook` makes `hook` defined, and `fast.o` is never
-/// loaded: the program calls the weak default (exit 42 instead of 43) and
-/// exports `_hook` as a weak definition. The same happens with both members
-/// in one archive. When the two `hook`s are both strong, ld64 and ld64.lld
-/// report a duplicate symbol and bald links silently. arm64 and x86_64; the
-/// LTO path (bitcode `main.o`) already resolves in order. Found linking a
-/// program against an override library listed before a library that ships
-/// weak default hooks. Likely `crates/bald-macho-driver-archive/src/lib.rs`
-/// (`extract_ids_lookup`) and `crates/bald-archive-extract/src/lib.rs`
-/// (`extract_ids_with_state` uses `Order::Stack`).
+/// `other`, both load `fast.o` for `hook` and `default.o` for `other`, and the
+/// strong `hook` wins. The same happens with both members in one archive.
 #[test]
 fn archive_members_are_extracted_in_command_line_order() {
     if !have_tools() {
@@ -103,22 +86,12 @@ fn archive_members_are_extracted_in_command_line_order() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// ld64 and ld64.lld 23 dead-strip before identical code folding: a function
 /// nothing live references is removed, and only live functions take part in
 /// folding. In an executable linked `-dead_strip --icf=all`, two unreferenced
-/// global functions whose bodies equal a live one (`unused_a`, `unused_b`
-/// and `used`) are therefore gone from the symbol table and the export trie
-/// (ld64.lld 23: `<<dead>>` in the `-map`). bald computes folds and liveness
-/// independently and then keeps every symbol of an atom folded into a live
-/// representative, so `_unused_a` and `_unused_b` survive as exported names
-/// at `_used`'s address (arm64 and x86_64; `--icf=safe`, which does not fold
-/// them, and plain `-dead_strip` strip them). `dlsym(RTLD_DEFAULT,
-/// "unused_a")` from a `-bundle_loader` plugin finds a function the reference
-/// linkers removed, and symbolizers may name `used`'s frames `unused_a`.
-/// Found comparing `-dead_strip --icf=all` release links of a C program with
-/// duplicated helper functions. Likely `crates/bald-macho-prepare/src/atoms.rs`
-/// (`rehome_folds` after the joint ICF/liveness pass).
+/// global functions whose bodies equal a live one (`unused_a`, `unused_b` and
+/// `used`) are therefore gone from the symbol table and the export trie
+/// (ld64.lld 23: `<<dead>>` in the `-map`).
 #[test]
 fn dead_functions_folded_into_live_ones_are_still_stripped() {
     if !have_tools() {

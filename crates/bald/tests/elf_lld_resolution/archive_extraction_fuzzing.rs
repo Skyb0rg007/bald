@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-13 differential fuzzing of symbol resolution and archive extraction
-//! in bald's `ld.lld` personality against LLD 23: generated sets of objects,
-//! archives (regular, thin, `--start-lib`), shared libraries and clang
-//! `-flto`/`-flto=thin` bitcode with overlapping strong/weak/common/IFUNC/TLS
-//! definitions; programs print which definition won and constructors print
-//! their member, so extraction and load order are observable.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -15,7 +8,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// LLVMgold for the system clang (bald drives it for bitcode inputs).
 fn have_lto() -> bool {
     have("clang")
         && have("llvm-ar")
@@ -59,8 +51,6 @@ impl Case {
         assert!(out.status.success(), "llvm-ar {name}");
     }
 
-    /// Link `args` with clang driving the reference LLD (`bald == false`) or
-    /// bald as `ld.lld` into `exe`, from the case directory.
     fn link(&self, bald: bool, exe: &str, args: &[&str]) {
         let linker = if bald { self.dir.join("bin/ld.lld") } else { reference_lld_path(Flavor::LdLld) };
         let out = Command::new("clang")
@@ -87,7 +77,6 @@ impl Case {
         format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
     }
 
-    /// Link `args` with both linkers and return (LLD's, bald's) program output.
     fn both(&self, args: &[&str]) -> (String, String) {
         self.link(false, "prog_ref", args);
         self.link(true, "prog_bald", args);
@@ -108,23 +97,11 @@ impl Case {
 /// presence alone makes the link an LTO link.
 const UNRELATED_IR: &str = "int lto_unrelated(void) { return 3; }\n";
 
-/// Severity: runtime. Input: compiler-generated (a partly `-flto` C program
-/// and an ordinary static library whose members have constructors; seen by
-/// the round-13 fuzzer in about one seed in forty, seeds 126, 318, 650).
-///
-/// LLD 23 parses an archive member when a reference extracts it, so the
-/// member takes its place in the object list (and so in `.init_array`,
-/// `.text`, `.data`) at extraction time, and among weak or `-z muldefs`
-/// duplicates the definition loaded first wins. For `main.o lib.a` with
-/// `lib.a = [ma.o mb.o]` and `main → x (mb.o) → y (ma.o)`, LLD's order is
-/// `main.o mb.o ma.o`. bald gets that order without LTO, but as soon as any
-/// input is bitcode (here an unrelated `-flto` object) it orders the native
-/// members by archive position: the constructors run `ma` before `mb`.
-/// The same misranking decides resolution: with `lib.a main.o` where the
-/// member and `main.o` both define `f0` weakly and the member is extracted
-/// by `main.o`, LLD keeps `main.o`'s `f0` (loaded first); bald with an LTO
-/// input present takes the member's, as if it had loaded before `main.o`
-/// (and likewise picks the member's copy under `-z muldefs`).
+/// LLD 23 parses an archive member when a reference extracts it, so the member
+/// takes its place in the object list (and so in `.init_array`, `.text`,
+/// `.data`) at extraction time, and among weak or `-z muldefs` duplicates the
+/// definition loaded first wins. For `main.o lib.a` with `lib.a = [ma.o mb.o]`
+/// and `main → x (mb.o) → y (ma.o)`, LLD's order is `main.o mb.o ma.o`.
 #[test]
 fn lld_lto_link_ranks_native_members_at_extraction() {
     if !have_lto() {
@@ -163,24 +140,12 @@ fn lld_lto_link_ranks_native_members_at_extraction() {
     assert_eq!(bald, reference, "the member extracted by wm.o must not win the weak tie over it");
 }
 
-/// Severity: runtime. Input: compiler-generated (`-fcommon` C, as legacy
-/// code that defines globals in headers is still built with GCC 10+ and
-/// clang 11+, linked with `-flto` objects and a static library; round-13
-/// fuzzer seeds 648, 763, 1071).
-///
-/// LLD 23 extracts an archive member only for a symbol that is still
-/// undefined; a symbol defined by any loaded file (bitcode included) is
-/// not, and LLD never extracts a member merely because it defines a
-/// `COMMON` (`--no-fortran-common`). With `main.o ir.o lib.a`, where the
-/// bitcode `ir.o` defines `int v2 = 90;` and `lib.a`'s member has the
-/// tentative definition `int v2;` plus a constructor, LLD leaves the member
-/// out. bald extracts it whenever the existing definition is IR (with a
-/// native `ir.o` it does not): the member's constructor runs, and its other
-/// definitions join the link (in the fuzzer a `COMMON` from such a member
-/// then beat a weak IR definition, changing the variable's value from 80
-/// to 0; in seed 9053 the needlessly extracted member's other function
-/// collides with the one LLD took, and bald refuses the link with
-/// "duplicate symbol").
+/// LLD 23 extracts an archive member only for a symbol that is still undefined;
+/// a symbol defined by any loaded file (bitcode included) is not, and LLD never
+/// extracts a member merely because it defines a `COMMON`
+/// (`--no-fortran-common`). With `main.o ir.o lib.a`, where the bitcode `ir.o`
+/// defines `int v2 = 90;` and `lib.a`'s member has the tentative definition
+/// `int v2;` plus a constructor, LLD leaves the member out.
 #[test]
 fn lld_ir_definition_does_not_extract_a_common_member() {
     if !have_lto() {
@@ -204,24 +169,11 @@ fn lld_ir_definition_does_not_extract_a_common_member() {
     assert_eq!(bald, reference, "an IR definition must stop the COMMON member's extraction");
 }
 
-/// Severity: runtime. Input: compiler-generated (a `-flto` object with a
-/// weak default implementation, a static library with another weak
-/// default, and a later object with the strong override; round-13 fuzzer
-/// seeds 2231, 1634).
-///
-/// LLD 23 decides each archive member when it reads the archive: with
-/// `main.o ir.o lib.a strong.o`, `f0` is defined (weakly, by the bitcode
-/// `ir.o`) when `lib.a` is read, so `lib.a`'s member defining a weak `f0`
-/// stays out; `strong.o` later preempts `ir.o`'s copy. bald extracts the
-/// member (its constructor runs) because the IR definition ends up
-/// preempted, as if it had never defined `f0`. With a native `ir.o`, or
-/// without the later override, bald matches LLD. The same happens when
-/// `--defsym=f0=...` is what preempts the IR definition. The preempted IR
-/// definition's visibility is forgotten the same way (seed 1128): in a
-/// `-shared --defsym=f1=f0` link of a bitcode object that defines a hidden
-/// `f1`, LLD keeps `f1` hidden (as with a native object, and as
-/// docs/compatibility.md promises for preempted IR definitions), while
-/// bald exports it.
+/// LLD 23 decides each archive member when it reads the archive: with `main.o
+/// ir.o lib.a strong.o`, `f0` is defined (weakly, by the bitcode `ir.o`) when
+/// `lib.a` is read, so `lib.a`'s member defining a weak `f0` stays out;
+/// `strong.o` later preempts `ir.o`'s copy. The same happens when
+/// `--defsym=f0=...` is what preempts the IR definition.
 #[test]
 fn lld_preempted_ir_definition_still_blocks_extraction() {
     if !have_lto() {
@@ -256,20 +208,12 @@ fn lld_preempted_ir_definition_still_blocks_extraction() {
     assert!(!exports_f1("libhid_bald.so"), "a --defsym over a hidden IR definition must stay hidden");
 }
 
-/// Severity: runtime. Input: compiler-generated (a native object that tests
-/// an optional dependency with a weak reference, as glibc/libstdc++'s
-/// `__gthread_active_p`-style checks do, and a `-flto` object whose strong
-/// call to it is optimized away; `--as-needed` library; round-13 fuzzer
-/// seed 1841).
-///
-/// LLD 23 merges a symbol's binding from all its undefined references,
-/// bitcode ones included, so a strong IR reference makes `fx` a strong
-/// undefined symbol even when LTO later removes the call; as the symbol is
-/// also used from a regular object, `--as-needed libx.so` stays in
-/// `DT_NEEDED` and `fx` is a GLOBAL import: the program finds `fx`
-/// (prints 1). bald drops `libx.so` and writes `fx` as a WEAK undefined
-/// symbol, so the native weak check reads null at run time (prints -1).
-/// Without the native weak reference both linkers drop the library.
+/// LLD 23 merges a symbol's binding from all its undefined references, bitcode
+/// ones included, so a strong IR reference makes `fx` a strong undefined symbol
+/// even when LTO later removes the call; as the symbol is also used from a
+/// regular object, `--as-needed libx.so` stays in `DT_NEEDED` and `fx` is a
+/// GLOBAL import: the program finds `fx` (prints 1). Without the native weak
+/// reference both linkers drop the library.
 #[test]
 fn lld_ir_strong_reference_keeps_as_needed_library_for_native_weak_use() {
     if !have_lto() {
@@ -302,22 +246,11 @@ fn lld_ir_strong_reference_keeps_as_needed_library_for_native_weak_use() {
     assert_eq!(bald, reference);
 }
 
-/// Severity: runtime. Input: compiler-generated (a `-flto` program that
-/// tests an optional hook with a weak reference, a plugin-style shared
-/// library that calls the hook, and a static library with a default
-/// implementation; round-13 fuzzer seed 1808).
-///
 /// LLD 23 ignores a shared library's undefined references when it merges a
-/// symbol's binding (`Symbol::resolve`: "Undefined symbols in a SharedFile
-/// do not change the binding"), so with `main.o --as-needed libplug.so
-/// lib.a` the hook stays a weak undefined reference, weak references do not
-/// extract archive members, and the program sees no hook (prints -1). With
-/// a native `main.o` bald agrees, but when the weak reference comes from
-/// bitcode bald lets the library's reference make it strong and extracts
-/// the default hook from `lib.a` (prints 20). Where the extracted member
-/// brings its own undefined references or duplicates (fuzzer seed 1211),
-/// bald then refuses a link LLD completes ("undefined symbol", "duplicate
-/// symbol").
+/// symbol's binding (`Symbol::resolve`: "Undefined symbols in a SharedFile do
+/// not change the binding"), so with `main.o --as-needed libplug.so lib.a` the
+/// hook stays a weak undefined reference, weak references do not extract
+/// archive members, and the program sees no hook (prints -1).
 #[test]
 fn lld_shared_library_reference_does_not_strengthen_weak_ir_reference() {
     if !have_lto() {
@@ -344,20 +277,10 @@ fn lld_shared_library_reference_does_not_strengthen_weak_ir_reference() {
     assert_eq!(bald, reference, "the shared library's reference must not make the IR reference strong");
 }
 
-/// Severity: runtime. Input: compiler-generated (a shared library that
-/// bundles a static archive under `--exclude-libs` and interposes one of
-/// the archive's functions with `--wrap`, the wrapper living in the
-/// program, as unit-test mocking setups do; round-13 fuzzer seed 1577).
-///
-/// `--exclude-libs` hides the *definitions* that come from the named
-/// archives. LLD 23 leaves `__wrap_f3`, the undefined symbol the wrapped
-/// calls now reference, a default-visibility import in `.dynsym`. bald
-/// carries the excluded `f3`'s hiding over to `__wrap_f3` and writes it as
-/// an `STV_HIDDEN` undefined symbol: LLD then refuses to link the program
-/// against the library ("non-exported symbol '__wrap_f3' in 'main.o' is
-/// referenced by DSO"), and a GNU ld 2.42-linked program crashes. The same
-/// library without `--exclude-libs`, or with `f3` in a plain object, is
-/// fine.
+/// `--exclude-libs` hides the *definitions* that come from the named archives.
+/// LLD 23 leaves `__wrap_f3`, the undefined symbol the wrapped calls now
+/// reference, a default-visibility import in `.dynsym`. The same library
+/// without `--exclude-libs`, or with `f3` in a plain object, is fine.
 #[test]
 fn lld_exclude_libs_does_not_hide_the_wrap_import() {
     if !have("clang") || !have("llvm-ar") {
@@ -390,19 +313,10 @@ fn lld_exclude_libs_does_not_hide_the_wrap_import() {
     assert_eq!(t.run("prog"), "1000\n");
 }
 
-/// Severity: runtime. Input: compiler-generated (a program that wraps
-/// `malloc` with `--wrap=malloc`, roots a symbol with `-u` in every build
-/// variant, and links an `--as-needed` shared library that happens to define
-/// that symbol; round-13 fuzzer seeds 5111, 5147, 5155).
-///
 /// LLD 23 adds `-u` names as unused undefined symbols (`addUnusedUndefined`)
-/// before reading the inputs: one that only a shared library defines is not
-/// a use, so `--as-needed libl2.so` is dropped and no `.dynsym` import is
-/// written. bald agrees without `--wrap`, but as soon as some `--wrap` name
-/// resolves to a shared library (here libc's `malloc`) it turns the `-u`
-/// name into a real import: `libl2.so` lands in `DT_NEEDED` with a `foo`
-/// import, and the library's constructor runs in a program LLD links
-/// without it.
+/// before reading the inputs: one that only a shared library defines is not a
+/// use, so `--as-needed libl2.so` is dropped and no `.dynsym` import is
+/// written.
 #[test]
 fn lld_wrap_does_not_turn_undefined_roots_into_shared_imports() {
     if !have("clang") {

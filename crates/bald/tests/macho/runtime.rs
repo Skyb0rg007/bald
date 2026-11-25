@@ -1,5 +1,3 @@
-//! Mach-O backend tests: runtime.
-
 use bald_test_support_macho::image::{last_segment_end, le32};
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_tools, llvm_tool, native_sdk,

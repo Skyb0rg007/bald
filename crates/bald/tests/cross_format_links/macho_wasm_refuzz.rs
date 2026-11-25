@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-23 Mach-O (ld64.lld) and WebAssembly (wasm-ld) regression re-fuzz
-//! after the shared archive, LTO-binding and runtime-libcall repairs,
-//! compared structurally with the pinned LLD 23.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -115,29 +111,15 @@ fn cxx_sdk(dir: &Path) -> PathBuf {
     dir.join("sdk")
 }
 
-/// Severity: runtime. Input: compiler-generated (round-23 Mach-O resolution
-/// fuzzing: a strong definition of a name a re-exported sub-library exports
-/// weak; reduced to the jemalloc/mimalloc/tcmalloc pattern of replacing the
-/// global `operator new`/`operator delete` in a program linked with `-lc++`).
-///
-/// An image that defines, non-weak, a name some linked dylib exports as a
-/// weak definition overrides it: ld64.lld 23 (like ld64) writes a `strong`
-/// (`BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION`) entry for it in the weak-bind
-/// table and sets `MH_WEAK_DEFINES`, so dyld's weak coalescing makes the
-/// other images, here libc++/libc++abi's own allocations, use the program's
-/// replacement. In the macOS SDK the weak `operator new`/`operator delete`
-/// definitions belong to `libc++abi.dylib`, which `libc++.1.dylib`
-/// re-exports. ld64.lld 23 records the override through the re-export too:
-/// `main.o -lc++` yields `__Znwm strong` and `__ZdlPv strong` and
-/// `MH_WEAK_DEFINES`, on arm64 and x86_64. bald only looks at the weak
-/// exports of the directly linked dylibs: the weak-bind table is empty and
-/// the header lacks `MH_WEAK_DEFINES` (with a stub that exports the weak
-/// names itself, bald agrees). On macOS libc++ then keeps allocating with
-/// its own `operator new` while the program frees with its replacement
-/// `operator delete` (allocator mismatch). Likely
-/// `crates/bald-macho-finish/src/lib.rs` and `crates/bald-macho-link/src/lib.rs`
-/// (`dylib_weak_exports` collects `dylib.weak_exports` of the loaded dylibs
-/// but not of their re-exported libraries).
+/// An image that defines, non-weak, a name some linked dylib exports as a weak
+/// definition overrides it: ld64.lld 23 (like ld64) writes a `strong`
+/// (`BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION`) entry for it in the weak-bind table
+/// and sets `MH_WEAK_DEFINES`, so dyld's weak coalescing makes the other images,
+/// here libc++/libc++abi's own allocations, use the program's replacement. In
+/// the macOS SDK the weak `operator new`/`operator delete` definitions belong to
+/// `libc++abi.dylib`, which `libc++.1.dylib` re-exports. ld64.lld 23 records the
+/// override through the re-export too: `main.o -lc++` yields `__Znwm strong` and
+/// `__ZdlPv strong` and `MH_WEAK_DEFINES`, on arm64 and x86_64.
 #[test]
 fn strong_override_of_a_reexported_weak_definition_is_announced() {
     let Some(dir) = setup(Flavor::Ld64Lld) else { return };
@@ -216,31 +198,11 @@ fn libsystem_sdk(dir: &Path) -> PathBuf {
     dir.join("sdk")
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-23 Mach-O LTO
-/// fuzzing: thin-LTO executables with a `__attribute__((weak))` global
-/// defined in one translation unit and read in another, the shape of a
-/// default configuration value a library may replace).
-///
-/// A weak definition the image exports stays coalescible: every reference to
-/// it goes through the GOT and the weak-bind table names it, so dyld can
-/// redirect the image to the definition it selects (a non-weak definition in
-/// a loaded dylib wins over the executable's weak one). ld64.lld 23 does this
-/// for native objects and for `-flto=thin`: `main.o def.o -ldefaults`, both
-/// objects thin LTO, with `__attribute__((weak)) int D0 = 150;` in `def.o`
-/// read by both and `libdefaults.dylib` exporting `_D0` weak too (the case
-/// docs/compatibility.md says bald weak-binds in an executable), exports
-/// `_D0 [weak_def]` and writes a weak bind for `_D0` from `__got`, on arm64 and
-/// x86_64. bald (native objects: the same) keeps `_D0` as an exported weak
-/// definition but code-generates the thin-LTO modules as if it were final,
-/// so both reads become direct PC-relative loads (`movl _D0(%rip)`), there is
-/// no GOT slot and no weak bind (dyld_info shows none); if dyld coalesces
-/// `_D0` to another image's definition (a strong override announced by a
-/// loaded dylib), the executable keeps reading its own copy while the rest of
-/// the process uses the other. Full LTO internalizes `_D0` in
-/// both linkers. Likely `crates/bald-macho-driver-lto/src/lib.rs` (the
-/// `interposable` list passed to the LTO adapter only names weak definitions
-/// in `lto_preserve_set`, but ThinLTO leaves this exported weak definition in
-/// place).
+/// A weak definition the image exports stays coalescible: every reference to it
+/// goes through the GOT and the weak-bind table names it, so dyld can redirect
+/// the image to the definition it selects (a non-weak definition in a loaded
+/// dylib wins over the executable's weak one). Full LTO internalizes `_D0` in
+/// both linkers.
 #[test]
 fn thin_lto_keeps_exported_weak_data_coalescible() {
     let Some(dir) = setup(Flavor::Ld64Lld) else { return };
@@ -300,25 +262,13 @@ fn thin_lto_keeps_exported_weak_data_coalescible() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (round-23 wasm-ld
-/// resolution fuzzing; a non-PIC program reading an optional
-/// `extern __attribute__((weak))` variable that a library archive defines in
-/// a member nothing extracts, linked with
-/// `--unresolved-symbols=import-dynamic`).
-///
-/// A weak reference does not extract an archive member, and wasm-ld 23 does
-/// not treat a name that is still lazy (an unextracted member defines it) as
+/// A weak reference does not extract an archive member, and wasm-ld 23 does not
+/// treat a name that is still lazy (an unextracted member defines it) as
 /// unresolved: `--unresolved-symbols=import-dynamic` leaves it alone and it
 /// resolves to address 0 like any absent weak symbol, so `main.o libcfg.a`
 /// links and the program sees `&D0 == 0` (prints -9). Only when no archive
 /// defines the name does wasm-ld try to import it and reject the non-PIC
-/// `R_WASM_MEMORY_ADDR_*` relocation. bald handles the lazy name like an
-/// unresolved one and rejects the link with "relocation
-/// R_WASM_MEMORY_ADDR_SLEB cannot be used against symbol `D0`; recompile
-/// with -fPIC" (the same with a bitcode member, a hidden definition, or
-/// `--gc-sections`). Weak function references are unaffected. Likely
-/// `crates/bald-wasm-imports/src/imports.rs` (import-dynamic classification
-/// of undefined data symbols).
+/// `R_WASM_MEMORY_ADDR_*` relocation.
 #[test]
 fn weak_data_reference_to_a_lazy_member_is_not_imported_dynamically() {
     let Some(dir) = setup(Flavor::WasmLd) else { return };
@@ -376,26 +326,10 @@ fn weak_data_reference_to_a_lazy_member_is_not_imported_dynamically() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "-9", "bald program output");
 }
 
-/// Severity: rejection. Input: compiler-generated (round-23 Mach-O LTO
-/// resolution fuzzing: a native static library whose member carries a weak
-/// default of a hook, referencing a platform variable the program does not
-/// provide, while the program's own `-flto` object supplies the hook).
-///
-/// When a weak definition loses to an earlier one, the losing body is
-/// coalesced away and its relocations are never looked at, so its unresolved
-/// references are not errors: with native objects, `main.o hook.o
-/// libplatform.a`, where `hook.o` defines a weak `hook` and
-/// `libplatform.a(platform.o)` (loaded for `api`) a weak `hook` reading the
-/// undefined `platform_value`, both ld64.lld 23 and bald link (arm64 and
-/// x86_64). ld64.lld 23 keeps doing so on x86_64 when `hook.o` is built with
-/// `-flto` or `-flto=thin`. bald then reports "undefined symbol
-/// _platform_value" for `libplatform.a(platform.o)` and refuses the link:
-/// the native loser is discarded only when the winner is native. (On arm64
-/// ld64.lld 23 also reports it, because it attributes the arm64 relocation to
-/// the section's `ltmp0` symbol rather than to the coalesced `hook`.)
-/// Likely `crates/bald-macho-driver-lto/src/weak.rs` / the post-LTO
-/// re-resolution in `crates/bald-macho-driver-lto/src/lib.rs` (native weak
-/// bodies that lose to IR definitions keep their undefined references).
+/// ld64.lld 23 keeps doing so on x86_64 when `hook.o` is built with `-flto` or
+/// `-flto=thin`. (On arm64 ld64.lld 23 also reports it, because it attributes
+/// the arm64 relocation to the section's `ltmp0` symbol rather than to the
+/// coalesced `hook`.)
 #[test]
 fn native_weak_loser_to_an_lto_definition_does_not_need_its_references() {
     let Some(dir) = setup(Flavor::Ld64Lld) else { return };

@@ -1,7 +1,3 @@
-//! Relocatable output (-r) and --emit-relocs.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod emit_relocs_after_rewrites;
 mod emit_relocs_tls_rewrites;
 mod kernel_style_partial_links;

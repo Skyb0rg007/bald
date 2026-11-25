@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O LTO audit regressions (round 18): differential fuzzing of the
-//! ld64.lld personality against the pinned LLD 23 with `-flto` /
-//! `-flto=thin` objects combined with export control (export lists with
-//! wildcards, `-exported_symbol`, `-no_exported_symbols`, visibility),
-//! dead stripping, Objective-C and C++ bitcode, thread-local variables,
-//! weak definitions coalescing with dylibs and the LTO side options.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -78,24 +71,8 @@ fn exports(image: &Path) -> Vec<String> {
     lines
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-18 Mach-O LTO
-/// fuzzing; reduced from a dylib built with `-flto` that carries a
-/// vendored, `visibility("hidden")` copy of a function another library it
-/// links also exports, and that exports its API by an
-/// `-exported_symbols_list` wildcard covering both names).
-///
-/// A wildcard in an export list re-exports a dylib's symbol only when that
-/// name is not defined by the image itself: ld64.lld 23 resolves `_codec_crc32`
-/// to the image's own hidden definition, so `_codec_c*` matches nothing to
-/// export or re-export (bald agrees when the object is native). When the
-/// object is bitcode (`-flto=full` or `-flto=thin`), LTO internalizes the
-/// hidden definition and bald then matches the pattern against the dylib's
-/// `_codec_crc32` and writes a `[re-export] _codec_crc32 (from libcodec)`
-/// trie entry, on arm64 and x86_64. Clients of the library then see an
-/// export it never meant to provide, bound to another library. Likely
-/// `crates/bald-macho-link/src/reexports.rs` (`plan`'s `from_dylib` asks
-/// whether the post-LTO `globals` define the name; the internalized hidden
-/// definition is no longer there, so the dylib's export looks unclaimed).
+/// Clients of the library then see an export it never meant to provide, bound
+/// to another library.
 #[test]
 fn export_pattern_does_not_reexport_a_name_a_hidden_bitcode_definition_owns() {
     if !have_tools() {
@@ -153,28 +130,9 @@ fn symbol_types(image: &Path, name: &str) -> Vec<u8> {
     symbol_table(&data).into_iter().filter(|s| s.name == name).map(|s| s.n_type).collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (round-18 Mach-O LTO
-/// fuzzing; reduced to a C++ dylib whose plugin translation units are
-/// built with `-fvisibility=hidden`, one of them with `-flto`, while its
-/// API unit is built with default visibility, all using a header's
-/// `static inline` data member).
-///
-/// A weak definition is exported when any of its copies is not
-/// `private_extern` (ld64; ld64.lld 23 ANDs `privateExtern` across the
-/// copies it coalesces). `Registry::count` is a weak private external in the
-/// two hidden-visibility units and a weak external in `api.cpp`, so with
-/// `plugin_a.o plugin_b.o api.o` ld64.lld 23 exports `__ZN8Registry5countE`
-/// `[weak_def]`, as bald does when every object is native. When the middle
-/// unit is bitcode (`-flto=full` or `-flto=thin`), bald makes the merged
-/// definition non-external ("was a private external") and leaves it out of
-/// the export trie, on arm64 and x86_64: the later native default-visibility
-/// copy's vote is lost once a bitcode copy took part. Another image's copy
-/// of `Registry::count` then no longer coalesces with the dylib's, so the
-/// program sees two counters. Distinct from
-/// `audit5_macho::bitcode_auto_hidden_copy_does_not_hide_a_native_exported_copy`
-/// (auto-hide, now passing) and `audit4_macho::native_and_bitcode_auto_hidden_copies_stay_hidden`.
-/// Likely the weak-definition visibility merge around LTO in
-/// `crates/bald-macho-driver-lto` / `crates/bald-macho-coalesce`.
+/// A weak definition is exported when any of its copies is not `private_extern` (ld64; ld64.lld 23
+/// ANDs `privateExtern` across the copies it coalesces). Another image's copy of `Registry::count`
+/// then no longer coalesces with the dylib's, so the program sees two counters.
 #[test]
 fn native_default_visibility_copy_keeps_a_weak_definition_exported_after_a_bitcode_hidden_copy() {
     if !have_tools() || !have_clangxx() {
@@ -287,24 +245,10 @@ fn binds_of(image: &Path, symbol: &str) -> Vec<String> {
     lines
 }
 
-/// Severity: runtime. Input: compiler-generated (round-18 Mach-O LTO
-/// fuzzing; reduced to an app that weak-links an optional framework,
-/// `-weak_framework Haptics`, and stores one of its functions in a hook
-/// pointer, built with `-flto`).
-///
 /// Every symbol imported from a library linked with `-weak_framework` /
-/// `-weak_library` / `-weak-l` is a weak import, so dyld binds it to NULL
-/// when the library is missing at run time. ld64.lld 23 writes the data
-/// pointer's bind `(weak_import)` (classic opcodes) / `(weak import)`
-/// (chained fixups) whether `main.o` is native or bitcode, and bald does for
-/// a native object. For a `-flto=full` or `-flto=thin` object bald writes an
-/// ordinary strong bind, on arm64 and x86_64 and in both fixup formats, so on
-/// a system without the framework dyld refuses to launch the program
-/// ("Symbol not found") instead of leaving the hook NULL. Also seen for
-/// thread-local variables imported from a `-weak_library` dylib. Likely the
-/// weak-library import flag is applied to the input objects' undefined
-/// symbols before LTO and not to the LTO-generated object's
-/// (`crates/bald-macho-driver-lto` / `crates/bald-macho-link`).
+/// `-weak_library` / `-weak-l` is a weak import, so dyld binds it to NULL when
+/// the library is missing at run time. Also seen for thread-local variables
+/// imported from a `-weak_library` dylib.
 #[test]
 fn lto_references_to_a_weak_framework_are_weak_imports() {
     if !have_tools() {
@@ -364,25 +308,9 @@ fn lto_references_to_a_weak_framework_are_weak_imports() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (round-18 Mach-O LTO
-/// fuzzing; an optional entry point declared `__attribute__((weak_import))`
-/// in availability-guarded code, required with `-u`, in a `-flto` build).
-///
-/// A `-u` name is a strong reference, so a symbol only weakly referenced by
-/// the objects becomes a strong import from a library loaded with
-/// `LC_LOAD_DYLIB` (ld64.lld 23; for native objects this is
-/// `audit15_rlto::macho_u_option_makes_a_weak_import_strong`, which bald now
-/// passes). With `main.o -lopt -u _opt_feature`, where `main.o` refers to
-/// `opt_feature` only through a `weak_import` declaration, ld64.lld 23 binds
-/// `_opt_feature` strongly whether `main.o` is native or bitcode. For a
-/// `-flto=full` or `-flto=thin` `main.o` bald writes the bind
-/// `(weak_import)` and loads `libopt.dylib` with `LC_LOAD_WEAK_DYLIB`, on
-/// arm64 and x86_64, so dyld starts the program without the library `-u`
-/// made mandatory. The repair applies `-u` to the input objects' weak
-/// references but not to those of the LTO-generated object (possibly the
-/// same post-LTO import-flag path as
-/// `lto_references_to_a_weak_framework_are_weak_imports`, but the opposite
-/// rule). Likely `crates/bald-macho-driver-lto` / `crates/bald-macho-symbol-plan`.
+/// With `main.o -lopt -u _opt_feature`, where `main.o` refers to `opt_feature`
+/// only through a `weak_import` declaration, ld64.lld 23 binds `_opt_feature`
+/// strongly whether `main.o` is native or bitcode.
 #[test]
 fn u_option_makes_a_weak_import_from_bitcode_strong() {
     if !have_tools() {

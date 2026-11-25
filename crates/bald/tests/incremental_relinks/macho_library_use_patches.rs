@@ -1,5 +1,3 @@
-//! Round-37 Mach-O incremental audit: `--incremental` patches compared
-//! with a fresh bald link and ld64.lld 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -58,9 +56,8 @@ struct Edit {
 }
 
 /// Compile `fixed` and `first` for `arch`, link them `--incremental` with a
-/// private cache, then recompile `second` in place of `first` and relink
-/// with the same cache. The final inputs are also linked fresh by bald and
-/// by ld64.lld 23 (when present).
+/// private cache, then recompile `second` in place of `first` and relink with
+/// the same cache.
 fn edit(
     arch: &str,
     version: &str,
@@ -123,21 +120,9 @@ fn edit(
     Some((t, Edit { cached, fresh, reference, stats }))
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-37 Mach-O
-/// `--incremental` structural fuzzer: round-36 seed 4023, which matched in
-/// round 36, and seed 4102 reduced: one object defines `pw`, a function
-/// libp also exports, and the edited object calls it next to libp's `p1`).
-/// The edited object's last strong libp reference becomes `weak_import`.
-/// A reference that a definition in the image satisfies is not a libp use,
-/// so ld64.lld 23 and bald's full link make libp `LC_LOAD_WEAK_DYLIB`.
-/// The incremental state records the image's own definition as an import
-/// with a strong user (relinking without the call is declined with "nothing
-/// uses _p1 any more, which the image imports"), and the patch
-/// (`patch-place`; strength in `crates/bald-macho-incr-imports`
-/// `policy::rewrite`) counts that user as a strong libp reference: the
-/// patched image loads libp strongly and refuses to launch where libp is
-/// absent. Fails for a weak (coalesced with libp's weak `_pw`) and a strong
-/// local definition, with opcode and chained fixups, arm64 and x86-64.
+/// The edited object's last strong libp reference becomes `weak_import`. Fails
+/// for a weak (coalesced with libp's weak `_pw`) and a strong local definition,
+/// with opcode and chained fixups, arm64 and x86-64.
 #[test]
 fn macho_patch_does_not_count_a_locally_defined_dylib_export_as_a_strong_library_use() {
     const FIRST: &str = "int p1(void); int pw(void);\nint g(void) { return p1() + pw(); }\n";
@@ -165,20 +150,10 @@ fn exports(image: &Path, name: &str) -> bool {
     String::from_utf8_lossy(&output.stdout).lines().any(|line| line.split_whitespace().nth(1) == Some(name))
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-37 Mach-O
-/// `--incremental` structural fuzzer, seed 4064 reduced: an executable
-/// whose `-flto` object defines a function that only a native object
-/// calls; the edit removes that call).
-/// LTO internalizes a bitcode definition that no native object or dylib
-/// references, so ld64.lld 23 and bald's full link do not export `_h`
-/// from the executable once the native caller is gone. The patch
-/// (`patch-place`) keeps the LTO output generated while the native
-/// reference existed, so the patched executable still exports `_h` (visible
-/// to `dlsym` and `-bundle_loader` bundles). Removing a native weak copy of
-/// a bitcode weak definition goes the same way and also leaves
-/// `MH_WEAK_DEFINES | MH_BINDS_TO_WEAK` set; the open round-36 test covers
-/// the opposite edit (a native strong definition added over a bitcode weak
-/// one). arm64 and x86-64, with and without `-dead_strip`.
+/// The patch (`patch-place`) keeps the LTO output generated while the native
+/// reference existed, so the patched executable still exports `_h` (visible to
+/// `dlsym` and `-bundle_loader` bundles). arm64 and x86-64, with and without
+/// `-dead_strip`.
 #[test]
 fn macho_patch_reinternalizes_a_bitcode_definition_whose_last_native_reference_goes() {
     const BITCODE: &str = "int puts(const char *);\n\
@@ -207,22 +182,9 @@ fn header_flags(image: &Path) -> u32 {
 
 const MH_WEAK_DEFINES: u32 = 0x8000;
 
-/// Severity: wrong-output. Input: compiler-generated (round-37 Mach-O
-/// `--incremental` structural fuzzer, seeds 30188 and 30219 reduced: a
-/// chained-fixup image with a strong definition of `pw`, which libp
-/// exports as a weak definition, the way programs replace libc++abi's weak
-/// `operator new`; the edit adds an exported function).
-/// A strong definition that overrides a dylib's weak definition makes
-/// ld64.lld 23 and bald's full link set `MH_WEAK_DEFINES`, which tells dyld
-/// to consult the image when it coalesces weak definitions (with chained
-/// fixups there is no weak-bind stream to carry a strong-override entry).
-/// When the edit changes the export trie, the patch recomputes the flag
-/// from the trie's weak exports alone (`crates/bald-macho-incr/src/patch.rs`,
-/// the `if let Some(exports)` block before `policy::rewrite`), so it clears
-/// the flag: dyld then binds libp's own uses of `pw` to libp's weak copy
-/// instead of the image's override. The same happens when the edit itself
-/// adds the override. Opcode-fixup images decline ("changed exports need a
-/// fresh classic weak-bind stream"). arm64 and x86-64.
+/// The same happens when the edit itself adds the override. Opcode-fixup images
+/// decline ("changed exports need a fresh classic weak-bind stream"). arm64 and
+/// x86-64.
 #[test]
 fn macho_chained_patch_keeps_weak_defines_for_a_strong_override_of_a_dylib_weak_definition() {
     const OVERRIDE: &str = "int pw(void) { return 7; }\nint fb(void) { return pw(); }\n";

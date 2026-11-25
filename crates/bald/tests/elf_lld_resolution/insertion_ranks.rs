@@ -1,5 +1,3 @@
-//! Round-13 audit: LLD-compatible symbol-table insertion ranks (ld.lld
-//! personality), which number `.iplt`/PLT slots and order `.dynsym`.
 #![cfg(target_os = "linux")]
 
 use std::{
@@ -22,7 +20,6 @@ fn run(command: &mut Command) -> Output {
     out
 }
 
-/// A directory whose `ld.lld` is bald, for `gcc -B<dir>/ -fuse-ld=lld`.
 fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -46,8 +43,6 @@ fn compile(dir: &Path, sources: &[(&str, &str)], extra: &[&str]) {
     }
 }
 
-/// Link with gcc driving the reference LLD (`bald == false`) or bald's
-/// ld.lld personality, run the program, and return (stdout, exit code).
 fn link_and_run(dir: &Path, bald: bool, mode: &str, inputs: &[&str]) -> (String, Option<i32>) {
     let exe = dir.join(format!("{}{mode}", if bald { "bald" } else { "lld" }));
     let mut command = Command::new("gcc");
@@ -62,26 +57,11 @@ fn link_and_run(dir: &Path, bald: bool, mode: &str, inputs: &[&str]) -> (String,
     (String::from_utf8_lossy(&out.stdout).into_owned(), out.status.code())
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2` objects with
-/// GNU `ifunc` attributes, archived by `ar rcs` in plain file order; seen
-/// first as `.dynsym` order differences by the round-13 differential
-/// fuzzer of archives/`--start-lib` groups, seeds 100 and 28).
-///
-/// LLD 23's `ObjFile::initializeSymbols` inserts *every* global of a file
-/// being parsed into the symbol table first, and only then resolves its
-/// undefined symbols, so an archive member extracted by one of those
-/// undefined references (a lazy symbol already in the table) is parsed
-/// after all of the current file's names are inserted. bald's rank replay
-/// (`IdReplay::drain` and `epochs::Replay::expand` in
-/// `crates/bald-symbol-insertion`) loads the member at the undefined
-/// reference itself, ranking the nested member's names before the rest of
-/// the current file's symbols. gcc and clang list an ifunc symbol after the
-/// undefined symbols its file references, so `libm.a = [m2.o m1.o m3.o]`
-/// with `main → x (m1) → y (m2) → h (m3)` gives LLD the rank order
-/// `x y g … h` but bald `x y h … g`; `.iplt` slots follow that order, so
-/// bald applies `h`'s IRELATIVE first and `h`'s resolver calls `g` through
-/// an unfilled `.igot` slot: `-no-pie` prints `12` (LLD `11`) and `-pie`
-/// crashes with SIGSEGV. Same result with `--threads=1`.
+/// LLD 23's `ObjFile::initializeSymbols` inserts *every* global of a file being
+/// parsed into the symbol table first, and only then resolves its undefined
+/// symbols, so an archive member extracted by one of those undefined references
+/// (a lazy symbol already in the table) is parsed after all of the current
+/// file's names are inserted.
 #[test]
 fn lld_member_extracted_by_undefined_ranks_after_the_whole_parent_file() {
     if !cfg!(target_arch = "x86_64") || !have("gcc") || !have("ar") {
@@ -121,23 +101,10 @@ fn lld_member_extracted_by_undefined_ranks_after_the_whole_parent_file() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2` objects with
-/// GNU `ifunc` attributes and a `gcc -shared -fPIC` plugin library that
-/// calls back into the program; seen first as `.dynsym` order differences
-/// by the round-13 differential fuzzer, seed 3).
-///
-/// LLD 23's `SharedFile::parse` inserts a shared library's dynamic symbols
-/// in `.dynsym` order when the library is read, its *undefined* ones too
+/// LLD 23's `SharedFile::parse` inserts a shared library's dynamic symbols in
+/// `.dynsym` order when the library is read, its *undefined* ones too
 /// (`addSymbol(Undefined{...})`), so a name the library references gets its
-/// insertion rank at the library's command-line position. bald's
-/// `bald_symbol_insertion_names::names` gives a DSO only its definitions
-/// (`dso.defs`), so the library's undefined `g` is ranked only where a
-/// later object first mentions it. With `main.o -lplug a.o c.o b.o`, where
-/// `libplug.so` calls `g`, `a.o` defines ifunc `h` whose resolver calls
-/// `helper` (`c.o`), which calls ifunc `g` (`b.o`), LLD ranks `g` before
-/// `h` and fills `g`'s `.iplt` slot first (`1 1`); bald applies `h`'s
-/// IRELATIVE first, its resolver reaches `g` through an unfilled slot:
-/// `-no-pie` prints `2 1`, `-pie` crashes with SIGSEGV.
+/// insertion rank at the library's command-line position.
 #[test]
 fn lld_shared_library_undefined_references_rank_at_the_library() {
     if !cfg!(target_arch = "x86_64") || !have("gcc") {

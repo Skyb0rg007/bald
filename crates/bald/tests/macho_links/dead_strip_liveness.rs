@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O liveness audit regressions (round 15), found by differential
-//! fuzzing of bald as ld64.lld against the pinned ld64.lld 23 (random C,
-//! C++ and Objective-C objects linked with `-dead_strip`, `--icf`,
-//! `-order_file`, export lists and dependent dylibs; structural oracle on
-//! the surviving symbols, every pointer and branch target, unwind entries,
-//! exports and load commands).
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -53,27 +46,15 @@ fn loads(image: &Path) -> Vec<(u32, String)> {
     dylib_commands(&data).into_iter().filter(|c| c.cmd != 0xd).map(|c| (c.cmd, c.name)).collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// ld64.lld 23 (like ld64, whose man page says `-dead_strip_dylibs`
-/// "suppresses the generation of load commands for dylibs which supplied no
-/// symbols during the link") decides whether a dylib is used from symbol
-/// resolution: a dylib that resolved any undefined reference is referenced
-/// (`DylibFile::isReferenced`), even when `-dead_strip` later removes the
-/// code holding that reference. bald judges dylib use from the imports of
-/// the live atoms only. With `main.o` whose only call into `liblog.dylib`
-/// (`log_event`) sits in a function nothing calls, `-dead_strip
-/// -dead_strip_dylibs` makes bald drop `LC_LOAD_DYLIB
-/// /usr/lib/liblog.dylib` (ld64.lld keeps it), so the library is no longer
-/// loaded and its initializers (here a constructor; in practice framework
-/// `+load` methods, categories, registration constructors) never run. The
-/// same rule makes plain `-dead_strip` weak-load a dylib (`LC_LOAD_WEAK_DYLIB`)
-/// when the live code's only reference to it is `weak_import` and the dead
-/// code's strong one is ignored (ld64.lld: `LC_LOAD_DYLIB`). arm64 and
-/// x86_64. Found by the round-15 `-dead_strip` liveness fuzzer (dependent
-/// dylib defining a pool symbol referenced only from stripped code). Likely
-/// `crates/bald-macho-dylib-plan/src/lib.rs` (`unused` / `weaken_optional`
-/// fed the live imports) via `crates/bald-macho-link`.
+/// ld64.lld 23 (like ld64, whose man page says `-dead_strip_dylibs` "suppresses
+/// the generation of load commands for dylibs which supplied no symbols during
+/// the link") decides whether a dylib is used from symbol resolution: a dylib
+/// that resolved any undefined reference is referenced
+/// (`DylibFile::isReferenced`), even when `-dead_strip` later removes the code
+/// holding that reference. The same rule makes plain `-dead_strip` weak-load a
+/// dylib (`LC_LOAD_WEAK_DYLIB`) when the live code's only reference to it is
+/// `weak_import` and the dead code's strong one is ignored (ld64.lld:
+/// `LC_LOAD_DYLIB`). arm64 and x86_64.
 #[test]
 fn dead_strip_dylibs_keeps_a_dylib_referenced_only_from_stripped_code() {
     if !have_tools() {

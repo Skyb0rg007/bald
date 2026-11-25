@@ -1,5 +1,3 @@
-//! Mach-O backend tests: diagnostics.
-
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_macho::macho::{
     ARM64, Md, assert_success, exit_code, have_arm64_clang, have_tools, llvm_tool, native_sdk, nm, nm_with,

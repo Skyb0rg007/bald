@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Non-ELF repair audit (round 20, second wave): matrices and fuzzing around
-//! the fresh GNU PE member-scheduling, Mach-O export-literal, WebAssembly
-//! runtime-libcall and resolved-export repairs, compared with the pinned
-//! LLD 23 / GNU ld 2.44.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -114,25 +109,14 @@ fn lib_body_exported(module: &Path) -> Option<bool> {
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim() == "true")
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-20 `export_name`
-/// alias fuzzing around the repair "Preserve WebAssembly runtime extraction
-/// order and resolved exports"; seeds 1/57, 3/30, 3/95, 2/94 reduce here).
-///
-/// wasm-ld 23 names a function export after its body: when the symbol to
-/// export is a `DefinedFunction` whose input function carries an explicit
-/// export name, that name is used (`Writer::calculateExports`). With
-/// `lib.o` defining `__attribute__((weak, export_name("wasm_allocate")))
-/// default_allocate` plus a strong `allocate` alias of it, and `app.o`
-/// overriding `default_allocate`, `--export=allocate` (or `--export-all`)
-/// makes the reference export lib's body, through the prevailing `allocate`,
-/// as `wasm_allocate` (either input order). Since the repair, bald exports
-/// nothing for `allocate`: the explicit `--export` row is skipped because
-/// the winner has an export name, and the export-section scan now ignores
-/// the losing first alias that owns that name. The host finds neither
-/// `allocate` nor `wasm_allocate`, although the user asked for the export.
-/// (Before the repair bald exported `wasm_allocate` but bound it to app's
-/// override.) Likely `crates/bald-wasm-gc-walk/src/lib.rs` (`renamed`
-/// root-export skip vs `ExportSymbol::First` flag check).
+/// wasm-ld 23 names a function export after its body: when the symbol to export
+/// is a `DefinedFunction` whose input function carries an explicit export name,
+/// that name is used (`Writer::calculateExports`). With `lib.o` defining
+/// `__attribute__((weak, export_name("wasm_allocate"))) default_allocate` plus
+/// a strong `allocate` alias of it, and `app.o` overriding `default_allocate`,
+/// `--export=allocate` (or `--export-all`) makes the reference export lib's
+/// body, through the prevailing `allocate`, as `wasm_allocate` (either input
+/// order).
 #[test]
 fn explicit_export_of_prevailing_alias_uses_the_bodys_export_name() {
     let Some(dir) = wasm_setup() else { return };
@@ -201,8 +185,6 @@ fn mingw_cc(dir: &Path, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// The global symbol names of a linked image (GNU ld and bald keep the COFF
-/// symbol table of an unstripped MinGW image).
 fn image_symbols(image: &Path) -> Vec<String> {
     let output = Command::new("llvm-nm").arg(image).output().unwrap();
     String::from_utf8_lossy(&output.stdout)
@@ -211,26 +193,16 @@ fn image_symbols(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (round-20 MinGW archive
-/// resolution fuzzing around "Schedule GNU PE archive members by their
-/// actual input scans"; seeds 321 and 330 reduce here).
-///
-/// GNU ld (`_bfd_generic_link_add_archive_symbols`, used for PE) repeats
-/// its walk over one archive's map until it loads nothing more, before it
-/// reads the next input: a member loaded by the scan pulls in any other
-/// member of the same archive for the names it leaves undefined, whatever a
-/// later input will define. With `m.o -ll o.o`, `m.o` calling
-/// `f1`, `libl.a` holding `a.o` (defines `f2`, `data_a`) then `b.o`
-/// (defines `f1`, calls `f2`), and the later `o.o` also defining `f2`, GNU
-/// ld 2.44 loads `b.o` and then `a.o`, so `o.o`'s `f2` is a "multiple
-/// definition" error; with `--allow-multiple-definition` the archive's
-/// first `f2` wins (exit 11 under Wine). bald never loads `a.o`: it treats
-/// `o.o`'s `f2` as already defined while `-ll` is scanned, so the plain link
-/// succeeds and with `--allow-multiple-definition` the program calls `o.o`'s
-/// `f2` (exit 21). The member order in `libl.a` does not matter (`b.o a.o`
-/// fails the same way); the ELF GNU personality loads `a.o` (exit 11). Likely
-/// `crates/bald-pe-extract-traverse` / `bald-archive-extract::member_order`
-/// (later objects' definitions pre-marked `DEFINED` in the scheduled walk).
+/// GNU ld (`_bfd_generic_link_add_archive_symbols`, used for PE) repeats its
+/// walk over one archive's map until it loads nothing more, before it reads the
+/// next input: a member loaded by the scan pulls in any other member of the
+/// same archive for the names it leaves undefined, whatever a later input will
+/// define. With `m.o -ll o.o`, `m.o` calling `f1`, `libl.a` holding `a.o`
+/// (defines `f2`, `data_a`) then `b.o` (defines `f1`, calls `f2`), and the
+/// later `o.o` also defining `f2`, GNU ld 2.44 loads `b.o` and then `a.o`, so
+/// `o.o`'s `f2` is a "multiple definition" error; with
+/// `--allow-multiple-definition` the archive's first `f2` wins (exit 11 under
+/// Wine).
 #[test]
 fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_defines() {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"] {
@@ -307,27 +279,12 @@ fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_defines() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (round-20 MinGW archive
-/// resolution fuzzing around "Schedule GNU PE archive members by their
-/// actual input scans"; seeds 1382 and 1064 reduce here).
-///
-/// GNU ld loads, during one archive's scan, every member that defines a
-/// name still undefined, repeating the archive map walk until nothing more
-/// loads; a member pulled in by another member counts even when it precedes
-/// it in the archive. With `m.o -ll1 o.o`, `m.o` calling `f3`, `libl1.a`
-/// holding `a.o` (defines `f4`) then `b.o` (defines `f3`, calls `f4`), and
-/// the later `o.o` also calling `f4`, GNU ld 2.44 loads `b.o` and then `a.o`
-/// and links (exit 11 under Wine). bald dates `f4`'s reference by the
-/// command-line object `o.o` rather than by the member `b.o` that loaded
-/// at `-ll1`, finds no eligible provider in `libl1.a`, and fails with
-/// "undefined symbol `f4`"; with `-lzz` (another `f4`) after `o.o` it links
-/// and calls the wrong definition (exit 31), also with `-ll1` in a group.
-/// Without `o.o`'s reference, or with `o.o` before `-ll1`, bald matches;
-/// the member order in `libl1.a` does not matter (`b.o a.o` fails alike).
-/// Unlike `gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_defines`
-/// no later object defines the name. Likely `crates/bald-pe-extract-traverse/src/gnu.rs`
-/// (`Providers::arrival`/`initial` precomputing each name's provider from
-/// command-line references only).
+/// GNU ld loads, during one archive's scan, every member that defines a name still
+/// undefined, repeating the archive map walk until nothing more loads; a member pulled
+/// in by another member counts even when it precedes it in the archive. With `m.o -ll1
+/// o.o`, `m.o` calling `f3`, `libl1.a` holding `a.o` (defines `f4`) then `b.o` (defines
+/// `f3`, calls `f4`), and the later `o.o` also calling `f4`, GNU ld 2.44 loads `b.o` and
+/// then `a.o` and links (exit 11 under Wine).
 #[test]
 fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_references() {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"] {

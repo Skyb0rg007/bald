@@ -1,4 +1,3 @@
-//! New imports in cached Mach-O links must use full-link lookup rules.
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{c_str, chained_imports, le32, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};

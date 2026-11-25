@@ -1,6 +1,3 @@
-//! Round-22 audit of the COFF/PE repairs (deferred export roots, GNU PE
-//! archive scan order and input-definition batches): MinGW GCC objects and
-//! archives linked by GNU ld 2.44 and by bald's GNU PE personality.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -45,7 +42,6 @@ fn mingw_ar(t: &P, name: &str, members: &[&PathBuf]) {
     run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).arg("rcs").arg(name).args(members));
 }
 
-/// Link `args` with GNU ld 2.44 and with bald's GNU PE personality.
 fn gnu_link_both(t: &P, stem: &str, args: &[&OsStr]) -> [(PathBuf, Output); 2] {
     let link = t.path("x86_64-w64-mingw32-ld");
     if !link.exists() {
@@ -63,26 +59,6 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// Severity: rejection. Input: compiler-generated (`x86_64-w64-mingw32-gcc
-/// -O1` objects in `ar` archives; found by differential fuzzing of GNU PE
-/// archive groups. The command-line shape is what build systems emit when
-/// they wrap all libraries in one group and link one of them whole, e.g.
-/// Meson's `-Wl,--start-group ... -Wl,--whole-archive libw.a
-/// -Wl,--no-whole-archive ... -Wl,--end-group` for `link_whole`).
-/// GNU ld links every member of a `--whole-archive` library exactly once,
-/// also inside `--start-group`/`--end-group`: a group rescan never loads a
-/// member that is already part of the link. bald's GNU PE personality loads
-/// `libw.a(w.o)` a second time when the whole archive follows another
-/// archive in the group and an earlier object references a symbol the
-/// member defines, then refuses the link with "duplicate symbol `w` defined
-/// in ./libw.a(w.o) and ./libw.a(w.o)". With `--allow-multiple-definition`
-/// the link succeeds but the member's `.CRT$XCU` constructor runs twice.
-/// Without the group, or with the whole archive first in it, bald matches;
-/// the ELF GNU and `ld.lld -m i386pep` personalities are unaffected, and
-/// i686 MinGW fails the same way. Likely in the GNU PE archive scan rewrite
-/// (`crates/bald-pe-extract-scan/src/walk.rs`, cefba4352/6e62b8038): the
-/// group's archive-map rescan treats the eagerly expanded whole-archive
-/// member as a fresh, unpulled member.
 #[test]
 fn gnu_whole_archive_member_in_a_group_is_linked_once() {
     if !have_mingw() {
@@ -111,24 +87,10 @@ fn gnu_whole_archive_member_in_a_group_is_linked_once() {
     assert!(bald_out.status.success(), "bald rejects what GNU ld links: {}", stderr(&bald_out));
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`clang
-/// --target=x86_64-pc-windows-msvc -O1 -flto=thin`: an external function
-/// `int ref_o1_f1(void) { return f1(); }` that nothing calls, with `f1`
-/// imported from `dl.dll`; the shape of any `clang-cl -flto=thin` Debug build
-/// linked with `/DEBUG`, which makes `/OPT:NOREF` the default, and of a MinGW
-/// `clang -flto` build linked by `ld.lld -m i386pep` without `--gc-sections`).
 /// Under `/OPT:NOREF` LLD keeps an import for every undefined symbol that
 /// resolved to one, including the undefined symbols of bitcode inputs, even
 /// when LTO later drops the only caller: the image still imports `f1` from
-/// `dl.dll`. bald drops the import and the whole `dl.dll` dependency, so the
-/// DLL is no longer loaded (its DllMain and TLS callbacks never run, and a
-/// missing `dl.dll` no longer stops the program from starting). With the same
-/// source compiled natively bald keeps the import (the F984 repair: "under
-/// NOREF select an import for every undefined symbol table entry that
-/// resolves to one"); that repair misses LTO inputs, whose undefined symbols
-/// never reach `select_relocation_imports` in
-/// `crates/bald-pe-write-symbols/src/imports.rs`. `ld.lld -m i386pep` mode
-/// fails the same way.
+/// `dl.dll`.
 #[test]
 fn noref_keeps_imports_resolved_by_bitcode_references() {
     if !tools() || !has("llvm-dlltool") {
@@ -221,9 +183,8 @@ fn constructor_inputs(t: &P) -> Vec<PathBuf> {
     vec![runtime, kernel32, t.llvm_lib("impl.lib", &members)]
 }
 
-/// Link with LLD 23 and bald, and verify the actual constructor pointers.
-/// Also run both images when a PE runner is available;
-/// returns `None` when there is no PE runner.
+/// Also run both images when a PE runner is available; returns `None` when
+/// there is no PE runner.
 fn lld_link_run(t: &P, stem: &str, args: &[&OsStr], order: &str) -> Option<[(i32, String); 2]> {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
@@ -251,20 +212,11 @@ fn lld_link_run(t: &P, stem: &str, args: &[&OsStr], order: &str) -> Option<[(i32
     Some([run_image(&images[0])?, run_image(&images[1])?])
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C: `main.obj` with
-/// `#pragma comment(linker, "/export:impl_c")` and `"/export:impl_a"`, plus a
-/// command-line `/EXPORT:impl_d` (the same with `/DEF` naming `impl_d`),
-/// all three functions in one static library whose members have `.CRT$XCU`
-/// constructors).
 /// lld-link appends `.drectve` exports to its export list when the object is
-/// read, which happens before the command-line `/EXPORT` options are parsed,
-/// so the lazy members load in the order c, a, d: the constructors print
-/// `ctor c`, `ctor a`, `ctor d`. bald, after the deferred-export repair
-/// (0e8fcf61e), activates the command-line exports first (`export_roots`
-/// starts with `exports.requests`, directive exports are appended later in
-/// `crates/bald-pe-extract-traverse/src/lib.rs`), so the constructors run d,
-/// c, a. Same on arm64 (checked through the `/map` `.CRT$XCU` order); the
-/// i386 link (decorated `/export:_impl_c` directives) matches.
+/// read, which happens before the command-line `/EXPORT` options are parsed, so
+/// the lazy members load in the order c, a, d: the constructors print `ctor c`,
+/// `ctor a`, `ctor d`. Same on arm64 (checked through the `/map` `.CRT$XCU`
+/// order); the i386 link (decorated `/export:_impl_c` directives) matches.
 #[test]
 fn directive_exports_load_before_command_line_exports() {
     if !tools() || !has("llvm-lib") || !has("llvm-dlltool") {
@@ -288,20 +240,9 @@ fn directive_exports_load_before_command_line_exports() {
     assert_eq!(actual, expected, "constructor order of the exported members");
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C: `main.obj` calls
-/// `impl_x`, has `#pragma comment(linker, "/alternatename:impl_x=impl_f")`
-/// (the MSVC CRT's way of giving a function a library default) and
-/// `#pragma comment(linker, "/export:impl_c")`; both targets live in a
-/// static library whose members have `.CRT$XCU` constructors).
 /// lld-link's resolution loop adds every export's undefined symbol before it
 /// applies the `/ALTERNATENAME` fallbacks of still-undefined symbols, so the
-/// export's member loads first: `ctor c`, `ctor f`, exit 1. bald's repaired
-/// loop (0e8fcf61e, `crates/bald-pe-extract-traverse/src/lib.rs`) activates
-/// alternate-name targets first and resolves exports only once no alternate
-/// name added anything, so the constructors run f, c. The same happens with
-/// a command-line `/EXPORT` instead of the directive (lld-link: c, d, f for
-/// directive `impl_c` plus `/export:impl_d`; bald f, d, c), on arm64 and on
-/// i386.
+/// export's member loads first: `ctor c`, `ctor f`, exit 1.
 #[test]
 fn exports_load_before_alternate_name_targets() {
     if !tools() || !has("llvm-lib") || !has("llvm-dlltool") {
@@ -324,28 +265,13 @@ fn exports_load_before_alternate_name_targets() {
     assert_eq!(actual, expected, "constructor order of the export and alternate-name members");
 }
 
-/// Severity: rejection. Input: compiler-generated (MinGW gcc C) plus a
-/// realistic `.def` file (`EXPORTS helper`) given as a link input after the
-/// objects, as hand-written MinGW makefiles do (`gcc -shared -o x.dll
-/// $(OBJS) $(LIBS) x.def`); found by differential fuzzing of GNU PE links with
-/// `.def` exports. `main.o -ld h.o x.def`: `libd.dll.a` is GNU ld's
-/// `--out-implib` library of a DLL that also exports `helper`, `h.o` defines
-/// `helper`.
-/// GNU ld reads a `.def` file at its command-line position: its exports
-/// reference their symbols only from there on, so an archive scanned before
-/// it never loads a member for them. Here `helper` is unreferenced when
-/// `libd.dll.a` is scanned, `h.o` defines it, and the export binds to that
-/// definition. (With `x.def` before `-ld` GNU ld itself loads the import
-/// member and reports the multiple definition, as bald does.) bald dates the
-/// `.def` exports before the inputs: it loads `libd.dll.a`'s `helper` member
-/// and refuses the link with "duplicate symbol `helper` defined in
-/// ./libd.dll.a(d_dll_d000001.o) and h.o"; under
-/// `--allow-multiple-definition` the export becomes the DLL's `helper`
-/// instead of the local one (wrong function at run time). Same with
-/// `-shared` output. Likely the GNU PE scan-order model
-/// (`crates/bald-pe-extract-scan`, `command_line::roots` in
-/// `crates/bald-pe-extract-traverse`), which gives `.def` exports no input
-/// position.
+/// `main.o -ld h.o x.def`: `libd.dll.a` is GNU ld's `--out-implib` library of a
+/// DLL that also exports `helper`, `h.o` defines `helper`. GNU ld reads a
+/// `.def` file at its command-line position: its exports reference their
+/// symbols only from there on, so an archive scanned before it never loads a
+/// member for them. Here `helper` is unreferenced when `libd.dll.a` is scanned,
+/// `h.o` defines it, and the export binds to that definition. Same with
+/// `-shared` output.
 #[test]
 fn gnu_def_file_exports_reference_from_the_def_file_position() {
     if !have_mingw() {

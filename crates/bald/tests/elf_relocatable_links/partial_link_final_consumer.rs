@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 RRUN (round 13, strict criteria): relocatable (`-r`) links whose
-//! results are consumed by a second (final) link. Random multi-file C/C++
-//! programs were split into groups, partially linked by bald (both
-//! personalities), GNU ld 2.42/2.44 and LLD 23, final-linked by each linker,
-//! then run (natively or under qemu-user) and their debug information read
-//! back, and compared against a direct final link of the original objects.
-
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,7 +14,6 @@ fn have(tools: &[&str]) -> bool {
     tools.iter().all(|tool| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()))
 }
 
-/// `ld` (GNU personality) or `ld.lld` naming bald.
 fn driver(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -55,29 +47,11 @@ fn symbol_address(dir: &Path, exe: &str, name: &str) -> String {
     format!("0x{address}")
 }
 
-/// Severity: wrong-output (category C: debug consumers misread the output).
-/// Reference: GNU ld 2.42 and 2.44 (`riscv64-linux-gnu-ld -r --gc-sections`)
-/// drop the local symbols of an input section that garbage collection
-/// removes, and neutralize the debug relocations that reference them; LLD 23
-/// does the same. Only a discarded COMDAT/linkonce duplicate has a "twin"
-/// whose kept copy may take over such references.
-/// Repro: riscv64 `f0.c` (no `-g`) defines a used `static helper`; `f1.c`
-/// (`clang -g -O1 -ffunction-sections`) defines a different `static helper`
-/// only reachable from the unrooted `unused1`; both sit in input sections
-/// named `.text.helper`. `ld -r --gc-sections -u main f0.o f1.o` (GNU
-/// personality) collects f1's `.text.helper`, but its assembler-local
-/// labels (`.Lfunc_begin0`, line-table labels, which RISC-V keeps as symbols
-/// because of relaxation) are re-homed into f0's surviving `.text.helper`
-/// at their old offsets, and the debug relocations through them follow. In
-/// any final link of that object, `.debug_info`/`.debug_line` describe f0's
-/// `helper` as f1.c line 3: llvm-addr2line/llvm-symbolizer (sanitizer
-/// reports) and gdb (`break f1.c:3`, backtraces, `list`) show the wrong
-/// source for that code; with the reference `-r` it has no line info.
-/// Offending function: `crates/bald-output-rel-plan/src/lib.rs` `plan`
-/// (local-symbol loop: for `EM_RISCV`/`EM_LOONGARCH` a local in a `DROPPED`
-/// section takes `survivors.find(..)`, whose name-only fallback matches an
-/// ordinary same-named section; the section-symbol path below guards the
-/// same lookup with the COMDAT/linkonce `twin` test, this path does not).
+/// GNU ld 2.42 and 2.44 (`riscv64-linux-gnu-ld -r --gc-sections`) drop the
+/// local symbols of an input section that garbage collection removes, and
+/// neutralize the debug relocations that reference them; LLD 23 does the same.
+/// Only a discarded COMDAT/linkonce duplicate has a "twin" whose kept copy may
+/// take over such references.
 #[test]
 fn gnu_riscv_partial_gc_does_not_move_collected_locals_into_a_same_named_section() {
     if !have(&["clang", "llvm-nm", "llvm-addr2line"]) {

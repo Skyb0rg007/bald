@@ -1,7 +1,5 @@
-//! Mach-O backend tests: ld64 options, as Apple `ld` treats them.
-//!
-//! Several of these were misread by the generic parser's prefix rules before
-//! the ld64 options were claimed first: `-oso_prefix` as `-o so_prefix`,
+//! The generic parser's prefix rules misread ld64 options unless they are
+//! claimed first: `-oso_prefix` as `-o so_prefix`,
 //! `-exported_symbol`'s argument as an input, `-macos_version_min` as an
 //! `-m` emulation.
 
@@ -342,7 +340,7 @@ fn needed_duplicate_install_name_survives_dead_strip() {
 }
 
 /// `-reexport_library` loads the dylib with LC_REEXPORT_DYLIB, and the
-/// output no longer claims to have none.
+/// header must not claim MH_NO_REEXPORTED_DYLIBS.
 #[test]
 fn reexported_dylib_command() {
     let Some(sdk) = tools_and_sdk() else {

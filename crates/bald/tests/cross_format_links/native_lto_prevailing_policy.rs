@@ -1,6 +1,3 @@
-//! Round-42 non-ELF repair audit: the Mach-O, Wasm and PE parts of
-//! 9f7ca78de (native LTO prevailing policy, section-bound export order and
-//! retry, optional includes after codegen), compared with the pinned LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -13,23 +10,6 @@ use std::process::{Command, Output};
 
 const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 
-/// Severity: runtime. Input: compiler-generated (round-42 probe of the
-/// 9f7ca78de Mach-O native-prevailing LTO policy: a legacy C unit built with
-/// `-fcommon` holding a tentative definition `int counter;` and a library
-/// unit built with `-flto` or `-flto=thin` holding the weak default
-/// `__attribute__((weak)) int counter = 0x5eed1234;`).
-///
-/// ld64.lld 23 (and 18) lets a defined symbol, weak or not, replace a common
-/// one, so the bitcode weak definition prevails over the native common and
-/// the image holds `_counter` in `__DATA,__data` with its initial value, as
-/// in an all-native link (bald agrees there). Since 9f7ca78de bald hands
-/// LLVM every native definition with `native_prevailing: true`, and the
-/// native set (`crates/bald-macho-driver-lto`, `run_lto`) includes common
-/// symbols, so `bald-llvm-lto-policy` (`plan` mode 3: `symbol.weak() &&
-/// in_native`) makes the IR weak definition non-prevailing; the final
-/// image has a zero-filled `__DATA,__common` `_counter` instead, and the
-/// program reads 0 where it reads 0x5eed1234 when linked by ld64.lld, in
-/// either input order, arm64 and x86-64, full and thin LTO.
 #[test]
 fn ld64_lto_weak_ir_definition_prevails_over_a_native_common() {
     let reference = reference_lld_path(Flavor::Ld64Lld);
@@ -122,7 +102,6 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
     object
 }
 
-/// Runs the reference wasm-ld or bald with `options` and `inputs`.
 fn wasm_link(reference: bool, options: &[&str], inputs: &[&Path], out: &Path) -> Output {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -172,19 +151,10 @@ fn exports(module: &[u8]) -> Vec<String> {
     Vec::new()
 }
 
-/// Severity: crash. Input: compiler-generated (round-42 probe of the
-/// 9f7ca78de repair of `--export-if-defined` section bounds: an object whose
-/// `EM_ASM`-style string in section `em_asm` sits in an unused function).
-///
 /// wasm-ld 23 defines `__start_<sec>`/`__stop_<sec>` only for live output
 /// segments; when the only `em_asm` segment is garbage collected, an explicit
 /// `--export=__start_em_asm` is an ordinary error ("symbol exported via
-/// --export not found: __start_em_asm"). The repair drops collected bounds
-/// only for `--export-if-defined` names (`crates/bald-wasm-gc-walk`, the
-/// `collected_optional` filter excludes names in `opts.exports`), so with
-/// `--export` bald still panics computing the bound's address ("unknown
-/// linker-defined symbol" in `crates/bald-wasm-memory-values`), exit status
-/// 101 instead of a diagnostic.
+/// --export not found: __start_em_asm").
 #[test]
 fn wasm_explicit_export_of_a_collected_section_bound_is_an_error_not_a_panic() {
     let Some(temp) = wasm_setup() else { return };
@@ -210,22 +180,10 @@ fn wasm_explicit_export_of_a_collected_section_bound_is_an_error_not_a_panic() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-42 probe of the
-/// 9f7ca78de section-bound export order: a threaded module, `-matomics
-/// -mbulk-memory`, linked with `--shared-memory --export-all` as an
-/// Emscripten pthreads `MAIN_MODULE` is, with data in sections `zz_sec` and
-/// `aa_sec`).
-///
 /// wasm-ld 23 makes `__wasm_init_memory_flag` while laying out memory, before
 /// `addStartStopSymbols` makes the section bounds, so `--export-all` exports
 /// `..., __wasm_first_page_end, __wasm_init_memory_flag, __start_zz_sec,
-/// __stop_zz_sec, __start_aa_sec, __stop_aa_sec, __wasm_init_memory`. The
-/// repair ranks the bounds in their own group (4) ahead of every writer
-/// symbol (`crates/bald-wasm-image-sections/src/export_order.rs`, `rank`),
-/// so bald exports `__wasm_init_memory_flag` after the bounds: the export
-/// section and the global indices of the flag and the bounds differ from
-/// wasm-ld's (JS glue walking `WebAssembly.Module.exports()` sees another
-/// order). Without section bounds bald agrees.
+/// __stop_zz_sec, __start_aa_sec, __stop_aa_sec, __wasm_init_memory`.
 #[test]
 fn wasm_shared_memory_init_flag_export_precedes_section_bounds() {
     let Some(temp) = wasm_setup() else { return };
@@ -261,7 +219,6 @@ fn wasm_shared_memory_init_flag_export_precedes_section_bounds() {
     assert_eq!(modules[1], modules[0], "export order of the init flag and the section bounds");
 }
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -287,25 +244,11 @@ fn cc_pe(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathB
     object
 }
 
-/// Severity: runtime. Input: compiler-generated (round-42 probe of the
-/// 9f7ca78de optional-include repair; a plugin registry walked between
-/// `.plug$a`/`.plug$z` markers, as MSVC-style section registries are, whose
-/// `-flto` / `-flto=thin` archive member `libzp.a(zp.o)` defines the entry
-/// `zlib_plugin` in `.plug$m` and is linked with `clang
-/// --target=x86_64-w64-mingw32 -fuse-ld=lld -Wl,-u,zlib_plugin -lzp`).
-///
 /// MinGW `ld.lld -u zlib_plugin` reaches the COFF driver as
 /// `-includeoptional:zlib_plugin` (lld-link's own `/includeoptional:` the
-/// same): the name is lazy after all inputs are read, so LLD 23 (and 18)
-/// loads the member and adds `zlib_plugin` as a GC root, which LTO preserves;
-/// the program finds one plugin. bald loads the bitcode member but the
-/// optional root does not survive LTO: `zlib_plugin` is not in the image (not
-/// in the map, not in `.rdata`), and under wine the MinGW program prints "0
-/// plugins" instead of "plugin zlib". With a native member, or with
-/// non-optional `/include:`, bald agrees. Likely the optional roots that
-/// `crates/bald-pe-extract-types` (`reset_after_lto` now drops the names
-/// "satisfied by selected IR") and the LTO preserve set in
-/// `crates/bald-pe-driver-lto` no longer hand to codegen and the final GC.
+/// same): the name is lazy after all inputs are read, so LLD 23 (and 18) loads
+/// the member and adds `zlib_plugin` as a GC root, which LTO preserves; the
+/// program finds one plugin.
 #[test]
 fn lld_optional_include_satisfied_by_a_bitcode_member_keeps_its_definition() {
     if !has("clang") || !has("llvm-ar") {

@@ -1,5 +1,3 @@
-//! Round-6 PE/COFF parity audit: MinGW and lld-link images consumed by
-//! resource editors and loaders, reduced to small inputs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -20,7 +18,6 @@ fn tools(extra: &[&str]) -> bool {
     true
 }
 
-/// bald run under `name` (a symlink in the test directory).
 fn bald_as(t: &P, name: &str) -> Command {
     let link = t.path(name);
     if !link.exists() {
@@ -58,26 +55,14 @@ fn mapped_after_rsrc(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (any MinGW program with a
-/// `windres` resource object, e.g. an icon or VERSIONINFO, linked by
-/// `x86_64-w64-mingw32-gcc`; reduced to a startup object with `.data` and
-/// `.bss` plus a windres-compiled RCDATA).
 /// GNU ld 2.44's PE script places `.rsrc` after every other mapped section,
-/// right before `.reloc` (`.text .data .rdata .pdata .xdata .bss .idata
-/// .tls .rsrc .reloc` for a gcc-driven link), and LLD sorts `.rsrc` last
-/// among the non-discardable sections for the same reason: Win32
+/// right before `.reloc` (`.text .data .rdata .pdata .xdata .bss .idata .tls
+/// .rsrc .reloc` for a gcc-driven link), and LLD sorts `.rsrc` last among the
+/// non-discardable sections for the same reason: Win32
 /// `UpdateResource`/`EndUpdateResource` (used by rcedit, electron-builder,
 /// installers and signing pipelines to stamp icons and version data) grows
 /// `.rsrc` in place and moves whatever lies after it, which code addressing
-/// those sections RIP-relatively cannot follow. bald orders output sections
-/// with every non-special name in creation order, so `.rsrc`, created when
-/// the resource object is read, lands before the synthesized `.tls`,
-/// `.idata` and `.bss` (gcc-driven link: `.text .rdata .xdata .pdata .data
-/// .rsrc .tls .idata .bss .reloc`; the ld.lld and lld-link personalities put
-/// `.tls`/`.data` after `.rsrc` the same way). Under Wine, updating one
-/// resource of the gcc-driven bald image moves `.idata` under the new
-/// resource data and the program no longer loads ("import_dll ... Library
-/// xxxx..."), while GNU ld's image keeps running.
+/// those sections RIP-relatively cannot follow.
 #[test]
 fn gnu_resource_section_is_the_last_mapped_section() {
     if !tools(&["x86_64-w64-mingw32-windres"]) {
@@ -111,21 +96,10 @@ fn gnu_resource_section_is_the_last_mapped_section() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (a MinGW program with its
-/// own entry point, `clang --target=x86_64-w64-mingw32 n.c -nostartfiles
-/// -Wl,-e,mymain -fuse-ld=lld`, calling `printf`/`fflush`: the default
-/// libraries still pull `libmingwex.a(misc.o)`, whose gcc-compiled code
-/// reads `atexit` RIP-relatively, so the link has one runtime
-/// pseudo-relocation while crt2.o, the only caller of
-/// `_pei386_runtime_relocator`, is absent; reduced to one REL32 reference to
-/// DLL data and an archive defining the relocator).
 /// LLD 23 (`Writer::createRuntimePseudoRelocs`) only checks that the symbol
-/// table knows `_pei386_runtime_relocator`: a lazy archive definition
-/// satisfies it, nothing is pulled, and the image is written (the program
-/// prints its output under Wine). It errors only when no input knows the
-/// name. bald's ld.lld personality requires a linked definition and fails
-/// "auto-import requires the MinGW runtime function
-/// `_pei386_runtime_relocator`", so such a program does not link at all.
+/// table knows `_pei386_runtime_relocator`: a lazy archive definition satisfies
+/// it, nothing is pulled, and the image is written (the program prints its
+/// output under Wine). It errors only when no input knows the name.
 #[test]
 fn lld_mingw_pseudo_relocations_accept_a_lazy_relocator() {
     if !tools(&[]) {

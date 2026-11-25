@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-29 audit: PE re-placing patches of position-sensitive list sections
-//! compared with fresh links of the same inputs.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -21,24 +19,6 @@ fn wine_exit(dir: &Path, exe: &str) -> Option<i32> {
     Command::new("wine").current_dir(dir).arg(exe).env("WINEDEBUG", "-all").output().unwrap().status.code()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A linker set built from a `$` section group (`plug$a` start marker,
-/// `plug$m` entries from each object, `plug$z` end marker; the idiom
-/// Windows ports use for `__start_`/`__stop_` registries) is a contiguous
-/// array of the entries the linked objects define: lld-link and a fresh
-/// bald `/incremental` link lay out exactly the remaining entries, so a
-/// walker over `[plug_a + 1, plug_z)` calls every slot. When an edit
-/// removes `u1.o`'s only entry, bald's re-placing patch (`patch-link`)
-/// keeps `plug$m` sections in place ("never move") and leaves the removed
-/// entry's slot as a zero pointer inside the table, so the patched table
-/// still has two slots, one of them null: the walker calls address 0 and the
-/// program crashes, while the fresh link and lld-link exit 11. The same
-/// patch now reflows `.CRT$X*` tables to their exact contents (ec667ecf8),
-/// but other `$`-grouped tables keep the hole; a shrinking table also
-/// changes `plug_z - plug_a`, which registries use as their entry count.
-/// Found by removing one registration from a three-TU plugin registry
-/// linked `/incremental`.
 #[test]
 fn pe_patch_removing_a_linker_set_entry_leaves_no_null_slot() {
     if !tool_available("clang") || !tool_available("wine") {

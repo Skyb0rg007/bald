@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-44 audit: ELF incremental re-placing found by the exhaustive
-//! incremental harness (scratchpad/harness/incr). Each test links an
-//! initial program with `--incremental` under a private cache, applies the
-//! harness's minimal edit sequence, relinks under the cache, and compares
-//! the patched image with a fresh (`BALD_CACHE=0`) bald link and the
-//! reference linker of the same final inputs.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -44,8 +38,6 @@ enum Personality {
     Lld,
 }
 
-/// A scratch directory with `bald/` (symlinks to bald) and `reference/`
-/// (symlinks to the reference linkers).
 struct Scratch {
     temp: tempfile::TempDir,
     personality: Personality,
@@ -105,8 +97,6 @@ impl Scratch {
         checked(self.dir(), "ar", "0", &args);
     }
 
-    /// Links `args` into `out` through `side` ("bald" or "reference")
-    /// under relink cache `cache`; returns stderr.
     fn link(&self, side: &str, cache: &str, args: &[&str], out: &str) -> String {
         let bin = self.dir().join(format!("bin-{side}"));
         let (driver, selector) = if self.personality == Personality::Gnu {
@@ -131,8 +121,7 @@ impl Scratch {
         self.link("bald", cache.to_str().unwrap(), &all, "prog");
     }
 
-    /// Relinks `args` into `prog` under the cache, and links `fresh`
-    /// (bald, `BALD_CACHE=0`) and `reference`. Returns the relink's stats.
+    /// Returns the relink's stats.
     fn relink(&self, args: &[&str]) -> String {
         let cache = self.dir().join("cache");
         let mut all = args.to_vec();
@@ -154,21 +143,8 @@ fn path_lines(stats: &str) -> String {
     stats.lines().filter(|line| line.contains("re-place")).collect::<Vec<_>>().join("\n")
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// An archive member is extracted only for a name that is undefined when
-/// the archive is searched; a definition an earlier object gives, weak or
-/// not, leaves the member in the archive (GNU ld, LLD, fresh bald). The
-/// first link extracts p.o from libp.a for main's call to `f`. An edit
-/// gives c.o (an object before the archive) a weak default `f`, the
-/// optional-override pattern. A fresh link no longer extracts p.o, so
-/// `f()` is c's 101 and p's report is absent. The re-placing patch keeps
-/// the member it selected before (it only re-checks selection where a
-/// changed object stops referring to a name) and keeps binding `f` to
-/// p's strong definition: the program prints `f=102` and runs p's code.
-/// The same happens for a thin archive, a `--start-lib` object, every
-/// output kind and the ld.lld personality (harness bucket `RUN lines M,p
-/// ... edit=c.F=W`, 18 configs of space R1).
+/// An edit gives c.o (an object before the archive) a weak default `f`: a
+/// fresh link no longer extracts p.o, so `f()` is c's 101.
 #[test]
 fn patch_drops_an_archive_member_whose_name_a_changed_object_now_defines_weakly() {
     let Some(s) = Scratch::new(Personality::Gnu) else { return };
@@ -199,21 +175,9 @@ fn patch_drops_an_archive_member_whose_name_a_changed_object_now_defines_weakly(
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// An archive is searched where it is on the command line: a name still
 /// undefined there extracts the member that defines it, even if an object
-/// after the archive defines the name weakly (GNU ld, LLD, fresh bald). The
-/// link line is `main.o c.o libp.a q.o`: q.o has a weak default `f`, and
-/// libp.a's p.o a strong `f` nothing asks for at first, so p.o stays in
-/// the archive. An edit makes c.o call `f`. A fresh link extracts p.o
-/// (c's reference is undefined when libp.a is searched) and `f()` is p's
-/// 102. The re-placing patch binds the new reference to q's weak
-/// definition, which the image already has, and never looks at the
-/// archive before it: the program prints `f=103` and p's report is
-/// missing. Same for thin archives, `--start-lib` objects and the ld.lld
-/// personality (harness buckets `RUN lines c,p ... edit=c.R=c|a`, 30
-/// configs of space R1U).
+/// after the archive defines the name weakly (GNU ld, LLD).
 #[test]
 fn patch_extracts_an_archive_member_for_a_new_reference_a_later_weak_definition_answers() {
     let Some(s) = Scratch::new(Personality::Gnu) else { return };
@@ -244,20 +208,8 @@ fn patch_extracts_an_archive_member_for_a_new_reference_a_later_weak_definition_
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A shared library may leave a name undefined for the loader to bind
-/// (ld.lld's default `--allow-shlib-undefined` for `-shared`): LLD and a
-/// fresh bald link then give the library an undefined `.dynsym` entry for
-/// `f` and a `GLOB_DAT`/`JUMP_SLOT` relocation its call goes through. p.c
-/// defines `f` and calls it; an edit moves the definition out (into
-/// libf.so, which the program loads). The re-placing patch removes the
-/// export `f` but adds no import for p's remaining call: the patched
-/// library has no `f` in `.dynsym` and no relocation naming it, so the call
-/// jumps through an unrelocated slot and the program crashes where the
-/// fresh library prints `p f=7`. A GNU-personality link of the same edit
-/// links in full ("a dynamic relocation names an export that goes").
-/// Harness bucket `RUN lines RC=-11,RC=127 [lld] ... edit=P.F=-` (space V1).
+/// p.c defines `f` and calls it; an edit moves the definition into libf.so, so
+/// p's remaining call needs an import.
 #[test]
 fn lld_patch_imports_a_name_a_shared_library_stops_defining_but_still_calls() {
     let Some(s) = Scratch::new(Personality::Lld) else { return };
@@ -290,23 +242,10 @@ fn lld_patch_imports_a_name_a_shared_library_stops_defining_but_still_calls() {
     assert_eq!(outputs[0], "Some(0) p f=7\n", "the patched library calls f through no import\n{}", path_lines(&stats));
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// LLD extracts a lazy member (a thin archive's, or an object between
 /// `--start-lib` and `--end-lib`) for a name undefined when it is met, even
-/// when a shared library later on the line defines the name too. The link
-/// line is `main.o c.o libp.a(thin) libq.so`; nothing asks for `f` at first,
-/// so p.o is not loaded. An edit makes c.o call `f`. LLD and a fresh bald
-/// link load p.o and bind `f` to its 102. The re-placing patch makes `f` a
-/// new import from libq.so (103, and interposable). Likely cause:
-/// 6aa2b1c9f made the patch skip thin archives when it reads the other
-/// inputs ("a thin archive holds no object") and map an unloaded
-/// `--start-lib` object only for names it already counts
-/// as differing, so it never sees that an earlier lazy input defines `f`.
-/// A regular archive in the same place is handled (the patch extracts the
-/// member), and a GNU-personality link declines ("archive and DSO providers
-/// need command-line resolution"). Harness space R1S: 20 configs (thin and
-/// `--start-lib`, functions and data, pie and -shared).
+/// when a shared library later on the line defines the name too. The link line
+/// is `main.o c.o libp.a(thin) libq.so`.
 #[test]
 fn lld_patch_loads_a_thin_archive_member_for_a_new_reference_a_later_shared_library_also_defines() {
     let Some(s) = Scratch::new(Personality::Lld) else { return };
@@ -341,22 +280,8 @@ fn lld_patch_loads_a_thin_archive_member_for_a_new_reference_a_later_shared_libr
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A weak undefined reference does not extract an archive member (GNU ld,
-/// LLD, fresh bald): it resolves to zero unless something else loads the
-/// definition. main.c calls `f`, which only libp.a's p.o defines, so the
-/// first link extracts p.o. An edit makes main's reference weak (the
-/// optional-hook pattern, `f ? f() : -1`). A fresh link no longer extracts
-/// p.o and prints `f=-1`. The re-placing patch keeps p.o and binds the
-/// weak reference to it (`f=102`): its demand check refuses a patch when
-/// a changed object stops referring to a member's name ("no longer
-/// demands its selected archive member"), but not when the reference only
-/// turns weak. Same for the ld.lld personality. The round-42 test
-/// `lld_patch_unbinds_a_weak_reference_when_a_lazy_object_is_no_longer_loaded`
-/// (now passing) covered a strong reference that goes while a weak one
-/// stays. Found by the harness after main.c's edits were un-masked (space
-/// R1 second run, edit `M.R=w`).
+/// A weak reference does not extract an archive member, so once main's only
+/// reference to `f` turns weak a fresh link drops p.o and prints `f=-1`.
 #[test]
 fn patch_drops_an_archive_member_whose_only_reference_turns_weak() {
     let Some(s) = Scratch::new(Personality::Gnu) else { return };

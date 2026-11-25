@@ -1,6 +1,3 @@
-//! Round-7 lld-link audit: MSVC-style objects (clang for the
-//! `*-pc-windows-msvc` targets, rustc's `x86_64-pc-windows-msvc` standard
-//! library) linked by the lld-link personality and compared with LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -22,7 +19,6 @@ fn have(extra: &[&str]) -> bool {
     true
 }
 
-/// The reference lld-link and bald as lld-link, each ready for inputs.
 fn linkers(t: &P) -> [(Command, &'static str); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
@@ -75,26 +71,16 @@ fn symtab_names(image: &Path) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output. Input: real-project:rustc x86_64-pc-windows-msvc
-/// std program (reduced).
-/// lld-link numbers each DLL when the first import member naming it is
-/// loaded (`config.dllOrder`, set in `ImportFile::parse`) and emits the
-/// import descriptors in that order; archive members are loaded from a FIFO
-/// queue, so a member an archive member pulls in is loaded after the
-/// members already queued by later archives. `m.obj A.lib kernel32.lib`,
-/// where `m.obj` calls `a_func` and `ExitProcess` and `A.lib`'s `a.obj`
-/// imports `ProcessPrng` from an import member in `A.lib` itself (as every
-/// rustc rlib carries its raw-dylib imports), loads kernel32's member
-/// before bcryptprimitives': LLD lists kernel32.dll first. bald orders
-/// the descriptors by the command-line position of the library supplying
-/// each import (`A.lib` before `kernel32.lib`), not by when its member is
-/// loaded, and lists bcryptprimitives.dll first (in every Rust std program
-/// bcryptprimitives.dll and api-ms-win-core-synch-l1-2-0.dll come before
-/// kernel32.dll; with `m.obj` importing from a later library and `a.obj`
-/// from `A.lib` itself the order flips the other way). The import
-/// directory is the loader's DLL load and initialisation order (the F449
-/// repair took "first seen" as library order, not lld-link's member-load
-/// order).
+/// lld-link numbers each DLL when the first import member naming it is loaded
+/// (`config.dllOrder`, set in `ImportFile::parse`) and emits the import
+/// descriptors in that order; archive members are loaded from a FIFO queue, so
+/// a member an archive member pulls in is loaded after the members already
+/// queued by later archives. `m.obj A.lib kernel32.lib`, where `m.obj` calls
+/// `a_func` and `ExitProcess` and `A.lib`'s `a.obj` imports `ProcessPrng` from
+/// an import member in `A.lib` itself (as every rustc rlib carries its
+/// raw-dylib imports), loads kernel32's member before bcryptprimitives': LLD
+/// lists kernel32.dll first. The import directory is the loader's DLL load and
+/// initialisation order.
 #[test]
 fn import_descriptors_follow_lld_link_member_load_order() {
     if !have(&["llvm-dlltool", "llvm-lib"]) {
@@ -141,15 +127,6 @@ fn import_descriptors_follow_lld_link_member_load_order() {
     assert_eq!(bald, reference, "import descriptor order");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (any C call to a
-/// Win32 function declared without `__declspec(dllimport)`).
-/// lld-link's /DEBUG:SYMTAB symbol table names each import's address slot
-/// `__imp_X` as well as its jump thunk `X`, and bald's documentation
-/// promises the same ("import thunks and `__imp_` slots"). bald writes the
-/// slot only for imports some input names through `__imp_`; an import only
-/// called bare (through its thunk) loses `__imp_X`, so `nm`, gdb and
-/// objdump cannot name the IAT slot the thunk jumps through (in a Rust std
-/// program: `__imp_memcpy`, `__imp_memset`, `__imp___CxxFrameHandler3`...).
 #[test]
 fn debug_symtab_names_the_slot_of_a_thunk_only_import() {
     if !have(&["llvm-dlltool", "llvm-nm"]) {
@@ -179,17 +156,9 @@ fn debug_symtab_names_the_slot_of_a_thunk_only_import() {
     assert_eq!(bald, reference, "symbol table names");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang-cl C++ with
-/// exceptions: `$cppxdata$`, `$ip2state$`, `$ehgcr_` symbols; clang's
-/// `.weak.<name>.default.<other>` and `.refptr.` symbols likewise).
 /// lld-link's /DEBUG:SYMTAB writes every live defined symbol of each object
-/// except section definitions and IMAGE_SYM_CLASS_LABEL symbols, whatever
-/// its name. bald's COFF symbol table drops every symbol whose name starts
-/// with `$` or `.`, so the C++ EH tables (`$cppxdata$?f@@YAHH@Z`,
-/// `$tryMap$...`, `$ip2state$...`) and catch-continuation labels
-/// (`$ehgcr_0_1`) vanish from images built with `/DEBUG:SYMTAB` or
-/// `/DEBUG:DWARF`, which llvm-symbolizer, objdump and gdb label addresses
-/// with.
+/// except section definitions and IMAGE_SYM_CLASS_LABEL symbols, whatever its
+/// name.
 #[test]
 fn debug_symtab_keeps_dollar_and_dot_named_symbols() {
     if !have(&["llvm-mc", "llvm-nm"]) {
@@ -273,19 +242,10 @@ _load_config_used:
 .fill 0x140-(.-_load_config_used),1,0
 "#;
 
-/// Severity: wrong-output. Input: real-project:rustc
-/// `-C control-flow-guard` program against the uninstrumented prebuilt std
-/// (reduced: an instrumented `/guard:cf` object beside an uninstrumented
-/// one, `/OPT:ICF`).
-/// For an object without `.gfids$y` (no `@feat.00` CFG bit) lld-link takes
-/// the targets of the relocations in its live section chunks as address
-/// taken (`markSymbolsWithRelocations`); a section ICF folded into another
-/// is no longer live, so its relocations add nothing. bald also scans the
-/// folded copy: `wrap2` (uninstrumented, folded into the instrumented
-/// `wrap`) calls `helper`, and bald lists `helper` in the
-/// GuardCFFunctionTable, which LLD leaves out, making it a valid indirect
-/// call target. In a Rust std program, `<usize as UpperHex>::fmt` becomes a
-/// CFG target only in bald's image.
+/// For an object without `.gfids$y` (no `@feat.00` CFG bit) lld-link takes the
+/// targets of the relocations in its live section chunks as address taken
+/// (`markSymbolsWithRelocations`); a section ICF folded into another is no
+/// longer live, so its relocations add nothing.
 #[test]
 fn guard_cf_ignores_icf_folded_sections_of_uninstrumented_objects() {
     if !have(&["llvm-mc"]) {

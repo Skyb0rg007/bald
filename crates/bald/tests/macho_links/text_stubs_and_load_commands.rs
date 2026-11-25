@@ -1,5 +1,3 @@
-//! Round-39 ld64.lld audit: Mach-O full links with text stubs, library
-//! options and load commands, compared with the pinned ld64.lld 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -75,25 +73,8 @@ fn dependencies(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-39 Mach-O
-/// option fuzzer, seeds 42 and 92: a framework named twice on the command
-/// line, as build systems that merge per-target link flags write it).
-///
-/// ld64.lld 23 loads a framework named twice once, and the options of every
-/// occurrence apply to that one dylib: `-framework CoreKit -weak_framework
-/// CoreKit` gives `LC_LOAD_WEAK_DYLIB` (as `-lz -weak-lz` does, in bald
-/// too), and `-reexport-l`/`-needed_framework` that follow apply to the
-/// libraries they name. bald drops the repeated `-framework` input in
-/// `crates/bald-macho-driver-load` (`resolve_input_paths`, the `frameworks`
-/// set) before the dylib plan merges duplicate occurrences, so the later
-/// occurrence's weak/re-export marking is lost, and because the needed and
-/// re-export options are recorded by input index and resolved against the
-/// deduplicated path list (`crates/bald-macho-driver-ld64`, `dylib_uses`),
-/// every library after the duplicate is shifted by one: `-framework CoreKit -framework CoreKit
-/// -reexport-lzlog -framework Haptics` re-exports Haptics and only loads
-/// libzlog. A client of the dylib then cannot see libzlog's exports through
-/// it, and the weak framework is a hard dependency that stops the program
-/// from launching where CoreKit is absent.
+/// A client of the dylib then cannot see libzlog's exports through it, and the weak framework
+/// is a hard dependency that stops the program from launching where CoreKit is absent.
 #[test]
 fn ld64_repeated_framework_keeps_later_library_options_on_their_own_libraries() {
     let reference = reference_lld_path(Flavor::Ld64Lld);
@@ -135,26 +116,11 @@ fn ld64_repeated_framework_keeps_later_library_options_on_their_own_libraries() 
     assert!(wrong.is_empty(), "dependency load commands differ:\n{}", wrong.join("\n"));
 }
 
-/// Severity: runtime. Input: compiler-generated (round-39 Mach-O option
-/// fuzzer, seed 224: a library named with `-l` and again with `-weak-l`,
-/// as build systems that merge per-target link flags write it; the library
-/// re-exports a public `/usr/lib` library, as `Cocoa` re-exports `AppKit`).
-///
-/// A public library a linked dylib re-exports gets its own load command,
-/// and ld64.lld 23 binds its symbols as weak imports whenever the
-/// re-exporter is weak-linked: `-lui -weak-lui`, `-weak-lui -lui` and
-/// `-weak-lui` all give `BIND_SYMBOL_FLAGS_WEAK_IMPORT` (and `N_WEAK_REF`)
-/// for `_render` from `/usr/lib/librender.dylib`. bald does so (and even
-/// makes the implicit library's load command weak, as documented) when the
-/// first occurrence is weak, but when the weakness arrives with a later
-/// occurrence only the re-exporter's own load command becomes weak: the
-/// implicit library keeps a strong load and its symbols are strong
-/// imports. On a system whose `librender` lacks `_render` (the reason to
-/// weak-link it), dyld refuses to launch the program instead of binding
-/// the symbol to null. Likely `crates/bald-macho-driver-ld64` (`dylib_uses`
-/// gives each implicit library its parent's first occurrence's `weak`;
-/// `crates/bald-macho-dylib-plan` merges a later occurrence's `weak` into
-/// the parent only afterwards).
+/// A public library a linked dylib re-exports gets its own load command, and
+/// ld64.lld 23 binds its symbols as weak imports whenever the re-exporter is
+/// weak-linked: `-lui -weak-lui`, `-weak-lui -lui` and `-weak-lui` all give
+/// `BIND_SYMBOL_FLAGS_WEAK_IMPORT` (and `N_WEAK_REF`) for `_render` from
+/// `/usr/lib/librender.dylib`.
 #[test]
 fn ld64_later_weak_occurrence_weak_imports_symbols_of_a_reexported_public_library() {
     let reference = reference_lld_path(Flavor::Ld64Lld);

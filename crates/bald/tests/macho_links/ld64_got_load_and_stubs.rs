@@ -1,18 +1,13 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 2): output that differs from what ld64 writes.
-
 use bald_test_support_macho::image::{le32, read_at_vmaddr, section};
 use bald_test_support_macho::macho::{Md, Sdk, have_tools, sym_addr};
 
-/// An x86_64 `X86_64_RELOC_GOT_LOAD` (`movq _x@GOTPCREL(%rip), %reg`)
-/// only asks for the address of `_x`; turning the load into
-/// `leaq _x(%rip)` is an optional optimisation that ld64 applies only when
-/// the target lies within the instruction's signed 32-bit reach. A target
-/// behind a zero-fill section larger than 2 GiB is out of that reach, but
-/// its GOT slot (in `__DATA_CONST`, next to `__TEXT`) is not, so ld64 keeps
-/// the GOT load. bald relaxes unconditionally and then rejects its own
-/// rewritten displacement with "pc-relative relocation out of range",
-/// refusing to link a valid program.
+/// An x86_64 `X86_64_RELOC_GOT_LOAD` (`movq _x@GOTPCREL(%rip), %reg`) only asks
+/// for the address of `_x`; turning the load into `leaq _x(%rip)` is an
+/// optional optimisation that ld64 applies only when the target lies within the
+/// instruction's signed 32-bit reach. A target behind a zero-fill section
+/// larger than 2 GiB is out of that reach, but its GOT slot (in `__DATA_CONST`,
+/// next to `__TEXT`) is not, so ld64 keeps the GOT load.
 #[test]
 fn x86_64_got_load_to_far_target_keeps_the_got_slot() {
     if !have_tools() {

@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-42 audit: images the re-placing incremental patch leaves,
-//! compared with a fresh (`BALD_CACHE=0`) link of the same inputs and with
-//! the reference LLD.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -26,15 +23,12 @@ fn stdout_of(program: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// A scratch directory holding an `ld.lld` symlink to bald.
 fn scratch() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld.lld")).unwrap();
     temp
 }
 
-/// Links `objects` (and `extra`) into `out` with clang, through bald's
-/// `ld.lld` in `dir` or through `linker` when given.
 fn link(dir: &Path, linker: Option<&Path>, cache: &str, objects: &[&str], extra: &[&str], out: &str) -> String {
     let ld_path = format!("--ld-path={}", linker.map_or_else(|| dir.join("ld.lld"), Path::to_path_buf).display());
     let mut args = vec!["-fuse-ld=lld", ld_path.as_str()];
@@ -44,21 +38,9 @@ fn link(dir: &Path, linker: Option<&Path>, cache: &str, objects: &[&str], extra:
     checked(dir, "clang", cache, &args)
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// Under `--icf=safe` LLD folds only sections none of whose symbols clang's
 /// `.llvm_addrsig` table marks address-significant, so two functions whose
 /// addresses a program takes keep distinct addresses (C requires `f != g`).
-/// `f` (u.c) and `g` (v.c) have identical bodies and nobody takes their
-/// address, so the first link folds them. An edit to c.c takes both
-/// addresses and compares them. A fresh link (reference LLD, fresh bald)
-/// no longer folds them and `c_func` returns 0; the re-placing patch keeps
-/// the fold recorded in `<cache>.elf-folds` (it re-checks only whether a
-/// changed object's own folded sections still match, never whether a
-/// changed object made a folded section address-significant), binds both
-/// pointers to the one body and the program prints 1: two distinct
-/// functions compare equal. Found by probing `--icf=safe` re-place links
-/// with function-pointer comparisons.
 #[test]
 fn lld_icf_safe_patch_unfolds_functions_an_edit_makes_address_significant() {
     if !tool_available("clang") {
@@ -105,22 +87,9 @@ fn lld_icf_safe_patch_unfolds_functions_an_edit_makes_address_significant() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// An object between `--start-lib` and `--end-lib` is loaded, as an archive
-/// member is, only when a strong reference asks for a name it defines; a
-/// weak reference does not load it and resolves to zero. main.c tests a
-/// weak `f3` (the optional-hook pattern); c.c calls `f3`, so the first
-/// link loads lazy.o and main prints `f3 present`. An edit leaves c.c
-/// calling nothing. A fresh link (reference LLD, fresh bald) does not load
-/// lazy.o and prints `f3 absent`. For an archive member the patch links in
-/// full ("no longer demands its selected archive member"), but the lazy
-/// object check added by 223b8073f only refuses one with ordered sections
-/// or exported names ("an input with no such section that a full link
-/// would no longer load stays"): the patch keeps lazy.o, main's weak
-/// reference stays bound to it and the patched program takes the other
-/// branch. Found by probing `--start-lib` re-place links with weak
-/// references.
+/// member is, only when a strong reference asks for a name it defines; a weak
+/// reference does not load it and resolves to zero.
 #[test]
 fn lld_patch_unbinds_a_weak_reference_when_a_lazy_object_is_no_longer_loaded() {
     if !tool_available("gcc") || !tool_available("clang") {

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-16 audit: differential fuzzing of ELF relink-cache and
-//! `--incremental` relinks against fresh (`BALD_CACHE=0`) links of the same
-//! inputs, after random edit sequences of generated multi-file C/C++
-//! programs.
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +7,6 @@ fn tool_available(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
-/// A scratch directory holding an `ld` symlink to bald for `gcc -B`.
 fn gnu_dir(lld: bool) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     let linker = temp.path().join(if lld { "ld.lld" } else { "bald-gnu" });
@@ -22,8 +17,6 @@ fn gnu_dir(lld: bool) -> tempfile::TempDir {
     temp
 }
 
-/// Runs `gcc` in `dir` with `args`, linking through bald's GNU personality
-/// with relink cache `cache`; returns stderr.
 fn gcc(dir: &Path, cache: &str, args: &[&str]) -> String {
     let output = Command::new("gcc")
         .current_dir(dir)
@@ -61,25 +54,7 @@ fn map_text_size(lines: &[String], lld: bool) -> u64 {
     u64::from_str_radix(line.split_ascii_whitespace().nth(2).unwrap().trim_start_matches("0x"), 16).unwrap()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// `docs/compatibility.md`: under `--incremental` "a function that grows or
-/// shrinks within its slot ... is patched in place ... output stays
-/// byte-identical to a scratch incremental link", and `-Map` is not among
-/// the options that force a full link, so the patch writes the map too. The
-/// in-place patch writes the executable correctly (`work` shrinks from 0x14
-/// to 0xc bytes, `st_size` 0xc, byte-identical to a fresh link), but the
-/// map it writes still gives `a.o`'s `.text` the size the previous full
-/// link recorded (`.text 0x12d0 0x14 a.o`); a fresh link (bald with
-/// `BALD_CACHE=0`, as GNU ld) says `0xc`. The ld.lld personality's map is
-/// stale the same way (`12d0 12d0 14 1 a.o:(.text)` and `work`). Map
-/// consumers (size/bloat reports, embedded memory budgets) see the previous
-/// build's sizes. Found by the round-16 incremental fuzzer (`-Map` with a
-/// one-statement edit under `-Wl,--incremental`). The patch reuses the
-/// cached map through `bald-elf-relink`'s `map::rewrite`, which looks for
-/// drifted sections as `"    {name:<20} ... {path}"` rows; neither the GNU
-/// (` .text          0x...`) nor the LLD row format matches, so no row is
-/// rewritten and the stale map is accepted.
+/// `-Map` does not force a full link, so an in-place patch must rewrite the map.
 #[test]
 fn in_slot_patch_writes_the_current_section_sizes_to_the_map() {
     if !tool_available("gcc") {

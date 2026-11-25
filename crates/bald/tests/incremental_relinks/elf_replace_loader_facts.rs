@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-39 audit: loader-visible facts of an ELF image the re-placing
-//! incremental patch leaves (after 7aa9e89c4), compared with a fresh
-//! (`BALD_CACHE=0`) link of the same inputs and with GNU ld.
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
@@ -10,7 +7,6 @@ fn tool_available(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
-/// A scratch directory holding an `ld` symlink to bald for `gcc -B`.
 fn scratch() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
@@ -56,25 +52,9 @@ fn edit_and_relink(dir: &Path, compile: &[&str], edit: (&str, &str), objects: &[
     stats
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A program that pins a library symbol to a version with
-/// `__asm__(".symver new_fn,new_fn@V2")` makes GNU ld (and a fresh bald
-/// link) require `V2` of the library in `.gnu.version_r`, and only while
-/// some object still references `new_fn@V2`: once the edit that drops the
-/// call is linked, the image requires `V1` alone and runs against an older
-/// build of the library that lacks `V2`. The re-placing patch's proof that
-/// an import lost its last reference (`bald-elf-replace-imports`'s `prove`,
-/// via `Shelf::previously_named`) matches the image's import `new_fn`
-/// against the names the changed object used to mention, which the object
-/// spelled `new_fn@V2`, so it never sees that the import went: the patched
-/// image keeps the `new_fn@V2` import, its `GLOB_DAT`/`JUMP_SLOT` relocation
-/// and the `V2` requirement, and glibc refuses to start it against the older
-/// library (`version 'V2' not found (required by ./out)`) where the fresh
-/// link and GNU ld's output run. The same holds for a weak `.symver`
-/// reference and for ld.lld links (a plain-named reference that goes links
-/// in full: `new_fn loses its last import reference`). Found re-placing
-/// edits that drop calls to `.symver`-pinned library functions.
+/// The same holds for a weak `.symver` reference and for ld.lld links (a
+/// plain-named reference that goes links in full: `new_fn loses its last import
+/// reference`).
 #[test]
 fn gnu_patch_drops_a_version_only_a_symver_reference_required() {
     if !tool_available("gcc") || !tool_available("readelf") {
@@ -121,25 +101,10 @@ fn gnu_patch_drops_a_version_only_a_symver_reference_required() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// GNU ld (and a fresh bald link) merge the x86 feature properties every
-/// input must have (`GNU_PROPERTY_X86_FEATURE_1_AND`: IBT, SHSTK) by AND
-/// and the ISA levels any input needs (`GNU_PROPERTY_X86_ISA_1_NEEDED`) by
-/// OR, over all inputs. The re-placing patch's
-/// `bald-elf-replace-image::check_metadata` (`merges_into`) compares the
-/// changed object only with the image's merged note, asking whether merging
-/// it in would change the note: when the changed object was the input that
-/// restricted the note (built with `-fcf-protection=branch`, or with
-/// `-march=x86-64-v3 -mneeded`) and is now rebuilt with the project's
-/// default flags, the note should gain SHSTK (or drop to the baseline ISA
-/// level) but the patch keeps the old one. The patched program's
-/// `.note.gnu.property` then says `IBT` where the fresh link and GNU ld say
-/// `IBT, SHSTK`, so the kernel and glibc never enable the shadow stack for
-/// it and hardening checkers report it unprotected (and a stale
-/// `ISA needed: x86-64-v3` would make the loader reject it on older CPUs).
-/// Found changing a file's `-fcf-protection` setting under
-/// `gcc -Wl,--incremental`.
+/// GNU ld (and a fresh bald link) merge the x86 feature properties every input
+/// must have (`GNU_PROPERTY_X86_FEATURE_1_AND`: IBT, SHSTK) by AND and the ISA
+/// levels any input needs (`GNU_PROPERTY_X86_ISA_1_NEEDED`) by OR, over all
+/// inputs, so rebuilding the one input that restricted the note can widen it.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn patch_merges_cet_properties_again_when_the_restricting_object_changes() {

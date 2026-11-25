@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (round 18): differential fuzzing of wasm-ld
-//! LTO combined with PIC/dynamic linking (side modules, PIE main modules,
-//! GOT.mem/GOT.func references across modules, weak symbols, export lists,
-//! `--unresolved-symbols=import-dynamic`, `-Bsymbolic`, TLS, GC and data
-//! segment options) and static memory/table layout options, comparing bald
-//! with the pinned LLD 23 wasm-ld through a two-module loader.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -128,10 +121,6 @@ fn imports(module: &Path) -> Vec<String> {
     imports
 }
 
-/// Severity: rejection. Input: compiler-generated (round-18 LTO x PIC fuzzer
-/// seeds 9086 and 10170: a PIE main module built with `--no-gc-sections`
-/// kept a dead weak function and with it a GOT import wasm-ld does not have).
-///
 /// wasm-ld 23 tells LTO a definition is visible outside the IR only when a
 /// regular object uses it or it is exported; in a `-pie` main module without
 /// `--export-dynamic` nothing is exported by default, so an unused weak
@@ -142,17 +131,7 @@ fn imports(module: &Path) -> Vec<String> {
 /// platform_log(msg); }` (a default error hook nothing calls) next to the
 /// exported `run`, `-pie --experimental-pic --import-memory --no-entry
 /// --export=run --no-gc-sections` links with the reference (no import of
-/// `platform_log`). bald marks every public weak definition of PIC output as
-/// visible to regular objects, so LTO keeps `report_error`, and the link
-/// fails with "undefined symbol: platform_log"; with
-/// `--unresolved-symbols=import-dynamic` it links but the PIE gains a strong
-/// `env.platform_log` import that the host must supply before the module can
-/// instantiate. A strong unused function, or a native object, matches the
-/// reference, as does `-shared` (where the weak hook is exported anyway).
-/// Same in wasm64 (`-mwasm64`). Likely `crates/bald-wasm-lto/src/lto.rs`
-/// (the `visible` resolution bit: `opts.pic() && kind == 0x300 && public`
-/// applies to PIE output, where wasm-ld exports nothing without
-/// `--export-dynamic`).
+/// `platform_log`).
 #[test]
 fn pie_lto_drops_unexported_weak_function_without_gc_sections() {
     let Some(dir) = wasm_setup() else { return };

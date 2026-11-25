@@ -1,13 +1,6 @@
-//! Mach-O relink differential fuzzing: generated C programs compiled for
-//! arm64 macOS, edited step by step, and linked through a relink cache and
-//! from scratch (against a stand-in libSystem when there is no SDK) after
-//! every edit. Patches without `--incremental` must write the scratch
-//! link's bytes. An `--incremental` patch re-places atoms, so it matches
-//! only in behaviour: it is compared symbolically, with every branch,
-//! ADRP pair and pointer named by the symbol it reaches, and its symbols,
-//! global data, fixups, exports and unwind entries likewise. On an arm64
-//! Mac the programs also run. See `bald-test-support-relink` and the long
-//! mode in `scripts/README.md`.
+//! Patches without `--incremental` must write the scratch link's bytes. An
+//! `--incremental` patch re-places atoms, so it is compared symbolically. The
+//! long mode is in `scripts/README.md`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

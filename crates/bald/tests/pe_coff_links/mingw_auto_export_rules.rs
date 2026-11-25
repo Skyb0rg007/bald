@@ -1,5 +1,3 @@
-//! Round-36 sweep of the MinGW automatic-export, `.def` and import-library
-//! rules against GNU ld 2.44 and LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -7,7 +5,6 @@ use bald_test_support_pe::pe::{P, has, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -27,23 +24,10 @@ fn exports(dll: &Path) -> Vec<String> {
     names
 }
 
-/// Severity: wrong-output. Input: compiler-generated (i686 MinGW GCC C: a
-/// DLL whose API is `WINAPI` (`__stdcall`) functions `api_open`/`api_close`
-/// next to internal `__stdcall`/`__fastcall` callbacks, linked with an
-/// FFmpeg-style version script `LIBAPI_1 { global: api_*; local: *; };`,
-/// the way projects that pass one version script on every platform link
-/// their MinGW DLLs; found sweeping GNU PE auto-export filters).
 /// GNU ld 2.44 (`-m i386pe`) matches the script's patterns against the
 /// undecorated-underscore names as plain names, so `local: *` hides
 /// `internal_callback@4` and `@internal_fast@4` and the DLL exports only
-/// `api_close@4 api_open@4` (`api_close api_open` with `--kill-at`). bald
-/// also exports both internal callbacks (and lists them in the import
-/// library and `--output-def`): `AutoExportFilter::allows` calls
-/// `VersionScript::classify`, whose ELF symbol-version handling treats any
-/// name containing `@` (every stdcall/fastcall name) as a versioned
-/// definition and returns `Base` when no exact pattern names it. Likely
-/// `crates/bald-pe-auto-export/src/filter.rs` (`allows`) /
-/// `crates/bald-version-script/src/lib.rs` (`classify_with`).
+/// `api_close@4 api_open@4` (`api_close api_open` with `--kill-at`).
 #[test]
 fn gnu_i386_version_script_local_star_hides_stdcall_decorated_auto_exports() {
     if !has("i686-w64-mingw32-gcc") || !has("llvm-readobj") {

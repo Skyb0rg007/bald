@@ -1,7 +1,3 @@
-//! Round-45 ld64.lld differential harness findings (scratchpad/harness/macho, extended
-//! with TLV, C++ unwind, ObjC category / Swift-section, ICF, order-file, alias, -r,
-//! -sectcreate and -export_dynamic atoms): bald's ld64.lld personality against the
-//! pinned LLD 23 ld64.lld, compared structurally (header flags, binds), arm64 and x86-64.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -66,28 +62,15 @@ fn weak_bound(image: &Path) -> (bool, bool) {
     (flag, weak_binds.lines().any(|line| line.trim_end().ends_with(" _s")))
 }
 
-/// Severity: runtime. Input: compiler-generated (harness buckets `BIND bald+
-/// _s weakbind [exe flat]` / `FLAGS bald+ BINDS_TO_WEAK [dylib flat]` (round
-/// 44, 27 configs, untested until now) and `BIND bald+ _s weakbind [bundle
-/// bl]`: a reference to a name one linked dylib exports strongly and another
-/// exports as a weak definition, as C++ inline and template symbols are, in a
-/// `-flat_namespace` image or in a plug-in bundle whose `-bundle_loader` host
-/// defines the name).
-///
 /// ld64.lld 23 resolves the reference to one provider and takes weakness from
 /// that provider only: under `-flat_namespace` the first (strong) export, so the
 /// import is a plain flat-lookup bind; with `-bundle_loader` the host's strong
 /// definition, so a plain main-executable bind. Neither image gets a weak-bind
-/// entry (chained fixups: a weak-lookup import) or `MH_BINDS_TO_WEAK`. Bald
-/// marks every import bound through a special ordinal (flat lookup, main
-/// executable) weak as soon as ANY linked dylib exports the name weak
-/// (bald-macho-finish `imported_weak_defs`: `ordinal.is_special() || ...`), so
-/// it adds the weak-bind entry, or with `-fixup_chains` replaces the flat or
-/// main-executable ordinal by `BIND_SPECIAL_DYLIB_WEAK_LOOKUP`, and sets
-/// `MH_BINDS_TO_WEAK`. dyld's weak lookup searches only images with weak
-/// definitions, so it skips the strong provider (the first dylib, the host) and
-/// binds `_s` to the other dylib's weak copy: the program reads a different
-/// variable than ld64.lld's image does.
+/// entry (chained fixups: a weak-lookup import) or `MH_BINDS_TO_WEAK`. dyld's
+/// weak lookup searches only images with weak definitions, so it skips the
+/// strong provider (the first dylib, the host) and binds `_s` to the other
+/// dylib's weak copy: the program reads a different variable than ld64.lld's
+/// image does.
 #[test]
 fn ld64_flat_or_bundle_loader_import_takes_weakness_only_from_its_provider() {
     let reference = reference_lld_path(Flavor::Ld64Lld);

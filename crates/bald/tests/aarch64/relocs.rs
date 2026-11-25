@@ -1,8 +1,3 @@
-//! AArch64 relocations against GNU ld: GOT loads out of a relaxed ADRP's
-//! reach, and the less common relocation forms compilers and hand-written
-//! assembly use. The programs run under qemu against the cross glibc; every
-//! test skips cleanly without the toolchain or emulator.
-
 use bald_test_support_base::cross::Cross;
 
 fn setup() -> Option<Cross> {

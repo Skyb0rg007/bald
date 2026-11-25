@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 audit findings for sanitizer and instrumentation runtimes and
-//! the linker features they rely on, compared with LLD 23 (ld.lld
-//! personality) and GNU ld 2.44 (GNU personality).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -35,7 +31,6 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// bald invoked through a symlink called `name`, which picks the personality.
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);
     if !link.exists() {
@@ -69,25 +64,15 @@ fn symbol_value(file: &Path, name: &str) -> u64 {
     u64::from_str_radix(line.split_whitespace().next().expect("value"), 16).expect("symbol value")
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
 /// `clang --target=aarch64-linux-gnu -fsanitize=hwaddress` tags every
-/// instrumented global by defining its symbol as an alias with the tag in
-/// the top byte (`.set g, g.hwasan + 0x3b00000000000000`) and addresses it
-/// through the GOT (`adrp :got:g` + `ldr :got_lo12:g`), so the loaded
-/// pointer carries the tag (AArch64 Linux user space always has top-byte
-/// ignore). LLD 23 relaxes an adjacent ADRP+LDR GOT pair to ADRP+ADD only
-/// when the symbol's address is within ADRP's ±4 GiB of the site
-/// (`AArch64Relaxer::tryRelaxAdrpLdr`), otherwise it keeps the GOT slot
-/// holding the tagged address; GNU ld 2.44 keeps the GOT slot. bald decides
-/// the relaxation at scan time without a range check and then refuses the
-/// link in `bald-output-apply-aarch64` ("relocation R_AARCH64_ADR_GOT_PAGE
-/// against `g` GOT page out of ±4GB range"), in both the ld.lld and the GNU
-/// personality, `-no-pie` and `-pie`. Every `-O0` HWASan build with a global
-/// (debug builds are where adjacent GOT pairs appear; `-O1` code happened to
-/// split them) fails to link with bald; on aarch64 Linux with gcc's
-/// libhwasan and an LLVM-compiled object the reference links run and report
-/// tag mismatches.
+/// instrumented global by defining its symbol as an alias with the tag in the
+/// top byte (`.set g, g.hwasan + 0x3b00000000000000`) and addresses it through
+/// the GOT (`adrp :got:g` + `ldr :got_lo12:g`), so the loaded pointer carries
+/// the tag (AArch64 Linux user space always has top-byte ignore). LLD 23
+/// relaxes an adjacent ADRP+LDR GOT pair to ADRP+ADD only when the symbol's
+/// address is within ADRP's ±4 GiB of the site
+/// (`AArch64Relaxer::tryRelaxAdrpLdr`), otherwise it keeps the GOT slot holding
+/// the tagged address; GNU ld 2.44 keeps the GOT slot.
 #[test]
 fn aarch64_hwasan_tagged_global_got_load_is_not_relaxed_out_of_range() {
     if !tools(&["clang", "readelf", "nm"]) {

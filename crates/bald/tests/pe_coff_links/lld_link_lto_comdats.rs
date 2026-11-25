@@ -1,7 +1,3 @@
-//! Round-32 audit of lld-link (MSVC-style COFF) links that mix native
-//! objects with clang `-flto`/`-flto=thin` bitcode: COMDAT selection and
-//! `/OPT:REF` between a native copy and a bitcode copy of the same C++
-//! inline entity.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -39,9 +35,6 @@ fn msvc_cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-/// Link `inputs` into `<tag>.<who>.exe` with LLD 23 and with bald's lld-link
-/// personality (the default `/OPT:REF` of a link without `/DEBUG`), and
-/// return each linker's output and the image path.
 fn link_both(t: &P, tag: &str, inputs: &[&Path]) -> [(std::process::Output, PathBuf); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
@@ -63,27 +56,11 @@ fn exit_code(image: &Path) -> Option<i32> {
     pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
 }
 
-/// Severity: runtime. Input: compiler-generated (clang++ `-std=c++17` for
-/// `x86_64-pc-windows-msvc`: a C++17 `inline` variable with a dynamic
-/// initializer, `inline int shared_value = next_value();`, in a header used
-/// by a native object and by an `-flto` (or `-flto=thin`) object, as when a
-/// prebuilt non-LTO library and LTO application code share a header with
-/// `inline const std::string`-style globals or template static members;
-/// found by probing COMDAT selection between bitcode and native copies).
 /// clang puts the variable in an ANY COMDAT and its initializer pointer in a
 /// `.CRT$XCU` section associative to it. When the native copy comes first it
-/// prevails, and lld-link keeps its associative `.CRT$XCU` contribution
-/// alive with the variable under `/OPT:REF` (the default without `/DEBUG`),
-/// so the initializer runs and the program exits 42. bald keeps the native
-/// variable but collects its associative initializer pointer (and the
-/// initializer function): `.CRT` holds only the CRT's zero markers, the
-/// variable stays 0 and the program exits 216. `/OPT:NOREF`, `/DEBUG`, the
-/// bitcode object first, both objects native or both bitcode all match LLD;
-/// the same happens with a template static data member
-/// (`template<class T> int S<T>::m = f();`). Likely the PE `/OPT:REF`
-/// liveness of native associative COMDAT children whose leader also has a
-/// bitcode copy (`crates/bald-pe-section-gc` with
-/// `crates/bald-pe-driver-lto`'s pre-LTO COMDAT selection).
+/// prevails, and lld-link keeps its associative `.CRT$XCU` contribution alive
+/// with the variable under `/OPT:REF` (the default without `/DEBUG`), so the
+/// initializer runs and the program exits 42.
 #[test]
 fn lld_native_inline_variable_initializer_survives_opt_ref_next_to_its_bitcode_copy() {
     if !tools() || !super_tools() {
@@ -135,26 +112,11 @@ fn super_tools() -> bool {
     ["clang++", "llvm-dlltool"].iter().all(|tool| Command::new(tool).arg("--version").output().is_ok())
 }
 
-/// Severity: rejection. Input: compiler-generated (clang++ for
-/// `x86_64-pc-windows-msvc`: a polymorphic class with inline virtual
-/// functions in a header, `struct Shape { virtual int sides() ... }`, used
-/// by a native object and an `-flto` (or `-flto=thin`) object, as in any
-/// C++ project that links LTO code against a non-LTO static library or
-/// object sharing such a class; found by probing COMDAT selection between
-/// bitcode and native copies).
-/// With RTTI, clang emits the vftable `??_7Shape@@6B@` as an alias at offset
-/// 8 of a private array `{ complete-object-locator, slots... }` in a LARGEST
+/// With RTTI, clang emits the vftable `??_7Shape@@6B@` as an alias at offset 8
+/// of a private array `{ complete-object-locator, slots... }` in a LARGEST
 /// COMDAT, in bitcode and in the native object alike. lld-link treats the
-/// bitcode copy as another member of the same COMDAT group and keeps one
-/// copy, so the link succeeds (and the program exits 42). bald reports
-/// `duplicate symbol ??_7Shape@@6B@ defined in c.obj and <....lto.obj>` and
-/// writes no image, in both input orders. A bitcode LARGEST/ANY COMDAT whose
-/// leader is a plain global (no alias) next to a native copy links, and
-/// bitcode/bitcode and native/native pairs link, so the failure is the
-/// alias leader of a bitcode COMDAT next to a native copy (it also fails
-/// against a `-fno-rtti` native copy, whose vftable is an ANY COMDAT).
-/// Likely `crates/bald-pe-driver-lto/src/comdat.rs`, which does not map a
-/// bitcode alias symbol to the COMDAT group of its aliasee.
+/// bitcode copy as another member of the same COMDAT group and keeps one copy,
+/// so the link succeeds (and the program exits 42).
 #[test]
 fn lld_bitcode_rtti_vftable_alias_and_native_copy_share_one_comdat() {
     if !tools() || !super_tools() {
@@ -190,25 +152,11 @@ fn lld_bitcode_rtti_vftable_alias_and_native_copy_share_one_comdat() {
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (clang C for
-/// `x86_64-pc-windows-msvc`: a header that defines a default hook,
-/// `__attribute__((weak)) int hook(void) { return 7; }`, included by two
-/// native objects that do not call it themselves, and an `-flto` (or
-/// `-flto=thin`) object listed first that overrides it with a strong
-/// `hook`; found by differential fuzzing of weak/alternatename/archive
-/// resolution across bitcode and native inputs).
 /// lld-link resolves bitcode symbols when it reads the bitcode file, so the
-/// strong bitcode `hook` is already defined when the two native weak
-/// externals arrive; they lose, the link succeeds and `pmain` returns the
-/// strong 42. bald fails with `duplicate symbol: hook >>> defined at w2.obj`
-/// (the diagnostic lld-link gives only when the strong definition comes
-/// after two weak externals), as if the strong definition arrived with the
-/// LTO output object after the native inputs. `/OPT:NOREF`, native objects
-/// that also call `hook`, a native strong object first, or one native weak
-/// copy link as LLD does. Likely the PE LTO weak-external handling in
-/// `crates/bald-pe-driver-lto/src/weak.rs` (or `crates/bald-pe-weak`),
-/// which replays the native weak externals against the LTO output's
-/// definition.
+/// strong bitcode `hook` is already defined when the two native weak externals
+/// arrive; they lose, the link succeeds and `pmain` returns the strong 42.
+/// `/OPT:NOREF`, native objects that also call `hook`, a native strong object
+/// first, or one native weak copy link as LLD does.
 #[test]
 fn lld_strong_bitcode_definition_read_first_beats_two_native_weak_definitions() {
     if !tools() || !super_tools() {
@@ -244,25 +192,10 @@ fn lld_strong_bitcode_definition_read_first_beats_two_native_weak_definitions() 
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C for
-/// `x86_64-pc-windows-msvc`: a static library `l.lib` with a strong `hook`
-/// in one member and `helper`, which calls `hook`, in another; a native
-/// `main.obj` with a weak default `__attribute__((weak)) int hook(void)`
-/// that calls `helper`; and an unrelated `-flto` (or `-flto=thin`) object,
-/// with the library named before the objects, `l.lib rt.obj main.obj
-/// bc.obj`; found by differential fuzzing of weak/alternatename/archive
-/// resolution across bitcode and native inputs).
 /// lld-link reads `l.lib` first, so `hook` is lazy when `main.obj`'s weak
-/// external arrives; a weak external replaces a lazy symbol without loading
-/// its member, and the later reference from `helper.obj` (loaded for
-/// `helper`) does not load it either, so the weak default stays and the
-/// program exits 7. Without the bitcode object bald does the same, but with
-/// any bitcode input in the link it also loads `l.lib(strong.obj)` and binds
-/// `hook` to its strong definition: the program exits 42. With the objects
-/// before the library, or a native object in place of the bitcode one, bald
-/// matches LLD. Likely the PE LTO archive rescan (`crates/bald-pe-driver-lto`
-/// with `crates/bald-pe-extract-scan`), which treats a weak external
-/// over a lazy symbol as an unresolved reference.
+/// external arrives; a weak external replaces a lazy symbol without loading its
+/// member, and the later reference from `helper.obj` (loaded for `helper`) does
+/// not load it either, so the weak default stays and the program exits 7.
 #[test]
 fn lld_unrelated_bitcode_does_not_make_a_weak_external_load_a_lazy_member() {
     if !tools() || !super_tools() || !bald_test_support_pe::pe::has("llvm-lib") {

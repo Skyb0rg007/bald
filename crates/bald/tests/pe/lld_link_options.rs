@@ -1,6 +1,3 @@
-//! lld-link's options and defaults, run as `lld-link` and compared with the
-//! real lld-link where it is installed.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};

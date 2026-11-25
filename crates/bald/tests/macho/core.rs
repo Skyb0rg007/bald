@@ -1,5 +1,3 @@
-//! Mach-O backend tests: core.
-
 use bald_test_support_macho::image::{
     LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, le64, load_commands, read_at_vmaddr, section,
 };

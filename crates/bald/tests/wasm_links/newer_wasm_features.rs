@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! WebAssembly audit regressions (audit 34, WASMFEAT): newer and less common
-//! wasm features (exception tags, reference-typed tables, multivalue,
-//! memory64, TLS with shared memory, PIC and dylink.0) compared end to end
-//! with the pinned LLD 23 wasm-ld.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -47,7 +42,6 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
     object
 }
 
-/// Links with the reference wasm-ld or bald and returns the module bytes.
 fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
     let mut command = if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -122,22 +116,11 @@ fn exports(module: &[u8]) -> Vec<(String, u8)> {
     exports
 }
 
-/// Severity: wrong-output (extra export).
-///
-/// Reference rule: wasm-ld exports only symbols of its global symbol table
-/// (`Writer::calculateExports` walks `symtab->symbols()`), so an
-/// `export_name` on a local (static) function is ignored: the function is
-/// neither exported nor kept alive by it. LLD 23.1.1 links the repro below
-/// to a module exporting only `memory` and `gx`.
-///
-/// Repro: `__attribute__((export_name("sx"), used)) static int s(void)` plus
-/// a global `export_name("gx")` function, `wasm-ld --no-entry`. Bald also
-/// exports `sx` (and keeps `s`). The same happens for a local function with
-/// `.export_name` that is live through a call, without `NO_STRIP`.
-///
-/// Offending code: `crates/bald-wasm-gc-walk/src/lib.rs` (`for (name, index)
-/// in &o.exports`), which adds every object EXPORT entry whose first symbol
-/// is a local without checking `s.local()`.
+/// Wasm-ld exports only symbols of its global symbol table
+/// (`Writer::calculateExports` walks `symtab->symbols()`), so an `export_name`
+/// on a local (static) function is ignored: the function is neither exported
+/// nor kept alive by it. LLD 23.1.1 links the repro below to a module exporting
+/// only `memory` and `gx`.
 #[test]
 fn lld_local_export_name_is_not_exported() {
     let Some(dir) = wasm_setup() else { return };

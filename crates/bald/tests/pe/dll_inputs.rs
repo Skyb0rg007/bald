@@ -1,7 +1,3 @@
-//! GNU ld's direct linking to a DLL: a MinGW link names `foo.dll`, or finds
-//! it with `-lfoo`, where it would use an import library. Each test links the
-//! same command with GNU ld and bald and compares the import tables.
-
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, has, pe_command, pe_section, read_u32, run, run_err, stderr};
 use std::path::{Path, PathBuf};

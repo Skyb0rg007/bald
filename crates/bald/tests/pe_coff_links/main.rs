@@ -1,7 +1,3 @@
-//! PE/COFF links: lld-link and MinGW personalities, COFF resolution, imports and import libraries, PDB and ARM64 PE.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod arm64_images;
 mod coff_lto_weak_import_sweep;
 mod coff_resolution_fuzzing;

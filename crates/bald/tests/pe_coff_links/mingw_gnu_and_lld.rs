@@ -1,6 +1,3 @@
-//! Round-10 MinGW audit: GNU PE personality (`x86_64-w64-mingw32-ld`) and
-//! ld.lld's MinGW mode against GNU ld 2.44 and LLD 23, reduced from MinGW
-//! program builds to small inputs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -25,7 +22,6 @@ fn tools(extra: &[&str]) -> bool {
     true
 }
 
-/// bald run under `name` (a symlink in the test directory).
 fn bald_as(t: &P, name: &str) -> Command {
     let link = t.path(name);
     if !link.exists() {
@@ -49,18 +45,11 @@ fn imported_dlls(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: rejection. Input: real-script:GNU ld's own `i386pep` default
-/// script (`ld --verbose`), which projects copy to adjust their layout.
-///
 /// GNU ld links a program that imports from one DLL named directly on the
-/// command line (pe-dll.c's implied import library) and from another
-/// through an import library, with a `-T` script whose `.idata` output
-/// section lists the `.idata$2`..`.idata$7` groups as GNU's default script
-/// does; the image imports from both DLLs. Bald overlays the synthetic
-/// table it plans for the direct DLL onto the script's `.idata` output
-/// section without reserving room for it and stops with "internal-invariant:
-/// PE import-table buffer is 117 bytes, but the plan requires 190". Without
-/// `-T`, or with only import libraries, the same link succeeds.
+/// command line (pe-dll.c's implied import library) and from another through an
+/// import library, with a `-T` script whose `.idata` output section lists the
+/// `.idata$2`..`.idata$7` groups as GNU's default script does; the image
+/// imports from both DLLs.
 #[test]
 fn gnu_script_idata_holds_a_directly_linked_dll_beside_import_libraries() {
     if !tools(&[]) {
@@ -119,21 +108,13 @@ fn gnu_script_idata_holds_a_directly_linked_dll_beside_import_libraries() {
     assert_eq!(dlls, ["lib.dll", "lib2.dll"]);
 }
 
-/// Severity: runtime. Input: compiler-generated (a MinGW program linked
-/// straight against two DLLs found in different `-L` directories, e.g.
-/// `-L/opt/sdl/bin -lSDL2 -L../zlib/bin -lzlib1`).
-///
-/// GNU ld turns a DLL input into an implied import library whose members
-/// are named after the DLL its export directory names (`alpha_dll_d000000.o`)
-/// and sorts the `.idata$N` groups by those names (`SORT(*)`), so the import
+/// GNU ld turns a DLL input into an implied import library whose members are
+/// named after the DLL its export directory names (`alpha_dll_d000000.o`) and
+/// sorts the `.idata$N` groups by those names (`SORT(*)`), so the import
 /// descriptors follow the DLL names: with `z/alpha.dll` and `a/zeta.dll`,
-/// alpha.dll comes first whichever order or directory the command line
-/// uses. Bald orders a directly linked DLL's descriptor by the path it was
-/// found under, so zeta.dll (`a/...`) comes first. The descriptor order is
-/// the loader's load order and, for independent DLLs, the order their
-/// DllMain and constructors run in (under Wine a GNU-linked program runs
-/// alpha's DllMain first, the bald-linked one zeta's), and what `objdump -p`
-/// lists.
+/// alpha.dll comes first whichever order or directory the command line uses.
+/// The descriptor order is the loader's load order and, for independent DLLs,
+/// the order their DllMain and constructors run in.
 #[test]
 fn gnu_direct_dll_import_descriptors_follow_the_dll_names() {
     if !tools(&[]) {

@@ -1,6 +1,3 @@
-//! Round-34 audit (LLDLINKOPTS): the effect of lld-link options and
-//! directives on the image, compared with LLD 23.1.1's lld-link on small
-//! x86-64 inputs (llvm-readobj / llvm-objdump of both images).
 #![cfg(target_os = "linux")]
 
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -14,7 +11,6 @@ fn x64(t: &P, name: &str, source: &str) -> PathBuf {
     t.assemble(name, "x86_64-pc-windows-msvc", source)
 }
 
-/// Run bald as lld-link in the test directory with `args`; returns stderr.
 fn lld_link(t: &P, args: &[&str]) -> String {
     let output =
         bald_as_lld_link(t.dir.path()).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().unwrap();
@@ -58,15 +54,10 @@ fn section_extent(image: &Path, name: &[u8]) -> (u32, u32) {
 
 const MAIN: &str = ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n";
 
-/// Severity: wrong-output (header bytes). LLD's `Writer.cpp` writes its own
-/// 56-byte DOS program (`dosProgram`: the "This program cannot be run in DOS
-/// mode." message ending `.$\0\0`, no `\r\r\n`), so `e_lfanew` and the DOS
-/// image size (`e_cblp`) are 0x78 and the PE signature starts at 120; LLD 18
-/// and 23 agree. Repro: `lld-link a.obj /entry:mainCRTStartup
-/// /subsystem:console /nodefaultlib` -> LLD 23 `AddressOfNewExeHeader: 120`,
-/// bald 128 (GNU ld's 64-byte link.exe-style program, `mode.\r\r\n$`, used
-/// for the lld-link personality too). Offender:
-/// crates/bald-pe-write-headers/src/lib.rs `DOS_STUB` / `pe_offset`.
+/// LLD's `Writer.cpp` writes its own 56-byte DOS program (`dosProgram`: the
+/// "This program cannot be run in DOS mode." message ending `.$\0\0`, no
+/// `\r\r\n`), so `e_lfanew` and the DOS image size (`e_cblp`) are 0x78 and the
+/// PE signature starts at 120; LLD 18 and 23 agree.
 #[test]
 fn a34_lldlinkopts_01_lld_link_writes_lld_dos_program() {
     if !tools() {
@@ -81,16 +72,9 @@ fn a34_lldlinkopts_01_lld_link_writes_lld_dos_program() {
     assert_eq!(&image[0x78..0x7c], b"PE\0\0");
 }
 
-/// Severity: wrong-output (code layout). Under `/guard:cf` LLD raises to 16
-/// bytes only the alignment of the chunks that hold an address-taken
-/// function (`Writer::createGuardCFTables`: "Ensure sections referenced in
-/// the gfid table are 16-byte aligned"). Repro: a `/guard:cf`-compiled
-/// object (`@feat.00` 0x800) whose `.text`, `.text$b` (`q`, listed in
-/// `.gfids$y`) and `.text$c` (local `r`) are all byte aligned, `lld-link
-/// t2.obj /guard:cf /opt:noref` -> LLD 23: `q` at 0x10, `r` at 0x11, `.text`
-/// VirtualSize 0x12; bald aligns every executable input to 16 (`r` at 0x20,
-/// size 0x21). Offender: crates/bald-pe-section-placement/src/lib.rs `place`
-/// (`guard_cf && IMAGE_SCN_MEM_EXECUTE` -> 16).
+/// Under `/guard:cf` LLD raises to 16 bytes only the alignment of the chunks
+/// that hold an address-taken function (`Writer::createGuardCFTables`: "Ensure
+/// sections referenced in the gfid table are 16-byte aligned").
 #[test]
 fn a34_lldlinkopts_02_guard_cf_aligns_only_address_taken_chunks() {
     if !tools() {
@@ -125,17 +109,10 @@ r: .byte 0x90
     assert_eq!(section_extent(&image, b".text").1, 0x12, ".text: `r` stays byte aligned right after `q`");
 }
 
-/// Severity: wrong-output (layout; an extra section). LLD sizes each
-/// `/guard:cf` table from the deduplicated symbols that resolve
-/// (`maybeAddRVATable` adds a table chunk only when the set is non-empty),
-/// and the entry point counts only if it is a function symbol in an
-/// executable section. Repro: a non-CFG object with no relocations and an
-/// untyped `mainCRTStartup`, `lld-link t1.obj /guard:cf /opt:noref` -> LLD 23
-/// image has only `.text`; bald adds a 4-byte zero `.rdata` (the slot it
-/// reserved for the entry before resolving it). With real CFG objects the
-/// over-reservation grows `.rdata` (g.c + load config: LLD 0x150, bald
-/// 0x17c). Offender: crates/bald-pe-security/src/lib.rs (tables reserved
-/// with `entries.len() * 4` before `Security::resolve` resolves/dedups them).
+/// LLD sizes each `/guard:cf` table from the deduplicated symbols that resolve
+/// (`maybeAddRVATable` adds a table chunk only when the set is non-empty), and
+/// the entry point counts only if it is a function symbol in an executable
+/// section.
 #[test]
 fn a34_lldlinkopts_03_guard_tables_take_only_resolved_entries() {
     if !tools() {
@@ -147,17 +124,11 @@ fn a34_lldlinkopts_03_guard_tables_take_only_resolved_entries() {
     assert!(!pe_has_section(&image, b".rdata"), "no CFG table entries, so no table and no .rdata");
 }
 
-/// Severity: wrong-output (layout of `.rdata`). LLD's `Writer::run` adds the
-/// linker's own chunks to their output sections (`createMiscChunks`: debug
-/// directory and CodeView record, CFG/SafeSEH tables, ...) before
-/// `mergeSections` appends every `/merge`d section, the default `.xdata`,
-/// `.00cfg`, `.idata` ... merges into `.rdata` included, after them. Repro:
-/// `lld-link m1.obj /merge:.foo=.rdata /debug /pdb:x.pdb` (m1 has `.rdata`
-/// "RD01" and `.foo` "FOO1") -> LLD 23: `RD01`, debug directory (DebugRVA
-/// 0x2004), CodeView record, then `FOO1`; bald puts `FOO1` before the debug
-/// directory (DebugRVA 0x2008). Plain `/debug` on clang output moves
-/// `.xdata` the same way. Offender: bald-pe-write-prepare synthetic
-/// reservations (`reserve_rdata` appends after the merged inputs).
+/// LLD's `Writer::run` adds the linker's own chunks to their output sections
+/// (`createMiscChunks`: debug directory and CodeView record, CFG/SafeSEH
+/// tables, ...) before `mergeSections` appends every `/merge`d section, the
+/// default `.xdata`, `.00cfg`, `.idata` ... merges into `.rdata` included,
+/// after them.
 #[test]
 fn a34_lldlinkopts_04_merged_sections_follow_linker_chunks() {
     if !tools() {
@@ -178,16 +149,11 @@ fn a34_lldlinkopts_04_merged_sections_follow_linker_chunks() {
     assert!(foo > 4 + 28, "merged .foo comes after the debug directory and CodeView record (at {foo:#x})");
 }
 
-/// Severity: wrong-output (manifest bytes). Without `/manifestinput`, LLD
-/// writes `createDefaultXml()` verbatim, both to `<out>.manifest` and to
-/// the `/manifest:embed` RT_MANIFEST resource: an indented, newline-
-/// terminated document with `<?xml version="1.0" standalone="yes"?>` and the
-/// UAC values as given (default `'asInvoker'`, `'false'`, single quotes).
-/// Repro: `lld-link a.obj /manifest` -> LLD 23's `a.exe.manifest` below;
-/// bald writes a one-line `<?xml version="1.0" encoding="UTF-8"
-/// standalone="yes"?><assembly ...>` with `level="asInvoker"` and no final
-/// newline (embedded: resource data 0x16c vs 0x13b bytes). Offender:
-/// crates/bald-pe-resources/src/resources.rs `default_manifest`.
+/// Without `/manifestinput`, LLD writes `createDefaultXml()` verbatim, both to
+/// `<out>.manifest` and to the `/manifest:embed` RT_MANIFEST resource: an
+/// indented, newline- terminated document with `<?xml version="1.0"
+/// standalone="yes"?>` and the UAC values as given (default `'asInvoker'`,
+/// `'false'`, single quotes).
 #[test]
 fn a34_lldlinkopts_05_generated_manifest_is_lld_default_xml() {
     if !tools() {
@@ -239,14 +205,9 @@ fn res_file(entries: &[(u16, u16, &[u8])]) -> Vec<u8> {
     out
 }
 
-/// Severity: wrong-output (resource directory layout). LLD converts `.res`
-/// inputs with `WindowsResourceCOFFWriter` (as llvm-cvtres does), which
-/// writes the directory tables breadth first: the root, then every type's
-/// table, then the name tables, then the language tables. Repro: a `.res`
-/// with RCDATA (10) names 1 and 2 and RT_MANIFEST (24) name 5, `lld-link
-/// a.obj r.res` -> LLD 23 root entries point at 0x20 and 0x40; bald writes
-/// each subtree depth first (type 24's table at 0x70). Offender:
-/// crates/bald-pe-resources/src/resources/coff.rs `object` (directory tree).
+/// LLD converts `.res` inputs with `WindowsResourceCOFFWriter` (as llvm-cvtres
+/// does), which writes the directory tables breadth first: the root, then every
+/// type's table, then the name tables, then the language tables.
 #[test]
 fn a34_lldlinkopts_06_resource_directories_are_breadth_first() {
     if !tools() {
@@ -262,14 +223,9 @@ fn a34_lldlinkopts_06_resource_directories_are_breadth_first() {
     assert_eq!(read_u32(&rsrc, 24 + 4), 0x8000_0040, "RT_MANIFEST's table follows RCDATA's");
 }
 
-/// Severity: wrong-output (resource layout). In LLD's resource object the
-/// data is a separate `.rsrc$02` section (default 16-byte alignment) and
-/// each data block is padded to 8 bytes, so after a 0x58-byte tree the data
-/// starts at 0x60. Repro: one RCDATA "hello", `lld-link a.obj r.res` (or
-/// `/manifest:embed` alone) -> LLD 23 data entry RVA `.rsrc`+0x60, section
-/// VirtualSize 0x68; bald +0x58, 0x60. Offender:
-/// crates/bald-pe-resources/src/resources/coff.rs `object` and
-/// resources.rs `manifest_object` (data appended right after the tree).
+/// In LLD's resource object the data is a separate `.rsrc$02` section (default
+/// 16-byte alignment) and each data block is padded to 8 bytes, so after a
+/// 0x58-byte tree the data starts at 0x60.
 #[test]
 fn a34_lldlinkopts_07_resource_data_is_16_aligned_and_8_padded() {
     if !tools() {
@@ -285,12 +241,9 @@ fn a34_lldlinkopts_07_resource_data_is_16_aligned_and_8_padded() {
     assert_eq!(section_extent(&image, b".rsrc").1, 0x68, ".rsrc VirtualSize");
 }
 
-/// Severity: wrong-output (export table layout). LLD's `EdataContents`
-/// places the DLL name right after the export directory, then the address,
-/// name-pointer and ordinal tables, then the export names (LLD 18 and 23).
-/// Repro: `lld-link /dll /noentry dll.obj /export:fx` -> LLD 23 Name RVA =
-/// directory + 0x28; bald writes the name last (GNU ld's order). Offender:
-/// bald-pe-write-exports (export table builder).
+/// LLD's `EdataContents` places the DLL name right after the export directory,
+/// then the address, name-pointer and ordinal tables, then the export names
+/// (LLD 18 and 23).
 #[test]
 fn a34_lldlinkopts_08_export_dll_name_follows_the_directory() {
     if !tools() {
@@ -306,17 +259,9 @@ fn a34_lldlinkopts_08_export_dll_name_follows_the_directory() {
     assert_eq!(read_u32(&directory, 12), edata + 40, "Name RVA");
 }
 
-/// Severity: wrong-output (code layout). LLD gives each import thunk its
-/// machine's alignment: `ImportThunkChunkX64` 16 ("all branch targets should
-/// be 16-byte aligned. MSVC linker does this too"), ARM64 4, x86 1 (LLD 18
-/// and 23 agree). Repro: `call kf1; call kf2; ret` against an import library
-/// for kf1/kf2, `lld-link a.obj k.lib` -> LLD 23 x64 thunks at 0x10 and 0x20
-/// (`.text` 0x26), ARM64 at 0xc/0x18 (0x24), i386 at 0xb/0x11 (0x17); bald
-/// packs x64 thunks 6 bytes apart (0x10/0x16, 0x1c) and starts the ARM64 and
-/// i386 blocks 16-aligned (0x28, 0x1c); under `/guard:cf` the last x64 thunk
-/// is padded to 16 (`.text` 0x50 vs 0x46). Offender:
-/// crates/bald-pe-write-prepare/src/synthetics.rs (thunk block `alignment`)
-/// and lib.rs `prepare_timed` (`thunk_size`).
+/// LLD gives each import thunk its machine's alignment: `ImportThunkChunkX64`
+/// 16 ("all branch targets should be 16-byte aligned. MSVC linker does this
+/// too"), ARM64 4, x86 1 (LLD 18 and 23 agree).
 #[test]
 fn a34_lldlinkopts_11_import_thunks_take_lld_alignment() {
     if !tools() {
@@ -344,14 +289,9 @@ fn a34_lldlinkopts_11_import_thunks_take_lld_alignment() {
     }
 }
 
-/// Severity: wrong-output (string table layout). When lld-link writes a
-/// COFF symbol table (`/debug:dwarf`, MinGW), `Writer::createSymbolAndStringTable`
-/// adds the long output-section names to the string table first and the
-/// symbol names after them (LLD 18 and 23). Repro: an object with a
-/// `.debug_xyzzy` section and `mainCRTStartup`, `lld-link a.obj
-/// /debug:dwarf` -> LLD 23 string table `.debug_xyzzy\0mainCRTStartup\0`,
-/// section name `/4`; bald writes the symbol first (`/19`). Offender: the
-/// PE COFF symbol/string table writer (bald-pe-write-image).
+/// When lld-link writes a COFF symbol table (`/debug:dwarf`, MinGW),
+/// `Writer::createSymbolAndStringTable` adds the long output-section names to the
+/// string table first and the symbol names after them (LLD 18 and 23).
 #[test]
 fn a34_lldlinkopts_12_section_names_lead_the_string_table() {
     if !tools() {
@@ -371,17 +311,9 @@ fn a34_lldlinkopts_12_section_names_lead_the_string_table() {
     );
 }
 
-/// Severity: wrong-output (archive member missing). LLD's `.drectve`
-/// `/entry:` handler adds the name as a GC root (`addGCRoot`: undefined,
-/// pulls the archive member defining it, kept live) even when the command
-/// line or a later `/entry` chooses another entry point. Repro: `m1.obj`
-/// (defines `mainCRTStartup`), `dr.obj` (only `.drectve " /entry:foo"`),
-/// `fm.lib` whose member defines `foo` and a `.data` "FOOMEMBER";
-/// `lld-link /entry:mainCRTStartup m1.obj dr.obj fm.lib` -> LLD 23 links the
-/// member (`.data` present; with `foo` undefined it fails "undefined symbol:
-/// foo"); bald ignores the overridden directive. Offender:
-/// crates/bald-pe-driver-directives/src/lib.rs `image_settings` (keeps only
-/// the last `/entry`, which the command line then replaces).
+/// LLD's `.drectve` `/entry:` handler adds the name as a GC root (`addGCRoot`:
+/// undefined, pulls the archive member defining it, kept live) even when the
+/// command line or a later `/entry` chooses another entry point.
 #[test]
 fn a34_lldlinkopts_13_directive_entry_is_a_root_even_when_overridden() {
     if !tools() {
@@ -396,17 +328,11 @@ fn a34_lldlinkopts_13_directive_entry_is_a_root_even_when_overridden() {
     assert!(pe_has_section(&image, b".data"), "the member defining the directive's entry is linked");
 }
 
-/// Severity: wrong-output (code bytes and layout). LLD 23 (`DLL.cpp`)
-/// emits each x64 `__imp_load_<name>` thunk (`lea rax, [rip+slot]; jmp
-/// __tailMerge_<dll>`, 12 bytes, unaligned) right after the import thunks
-/// and then `__tailMerge_<dll>` as `tailMergeX64`: `mov [rsp+8], rcx; mov
-/// [rsp+10h], rdx; mov [rsp+18h], r8; mov [rsp+20h], r9; sub rsp, 68h; ...`.
-/// Repro: `call kf1; call kf2` with `__delayLoadHelper2` defined, `lld-link
-/// a.obj k.lib /delayload:k.dll` -> LLD 23 load thunks at 0x1036/0x1042 and
-/// the helper at 0x104e; bald writes its own helper (`sub rsp, 88h; mov
-/// [rsp+20h], rcx; ...`) first and then the load thunks 16-aligned
-/// (0x10b0/0x10c0). Offender: crates/bald-pe-import/src/delay.rs (x64
-/// tail-merge code and chunk order).
+/// LLD 23 (`DLL.cpp`) emits each x64 `__imp_load_<name>` thunk (`lea rax,
+/// [rip+slot]; jmp __tailMerge_<dll>`, 12 bytes, unaligned) right after the
+/// import thunks and then `__tailMerge_<dll>` as `tailMergeX64`: `mov [rsp+8],
+/// rcx; mov [rsp+10h], rdx; mov [rsp+18h], r8; mov [rsp+20h], r9; sub rsp, 68h;
+/// ...`.
 #[test]
 fn a34_lldlinkopts_14_delay_load_code_is_lld_tail_merge() {
     if !tools() {
@@ -454,15 +380,9 @@ fn k_lib(t: &P, machine: &str) -> PathBuf {
     lib
 }
 
-/// Severity: wrong-output (delay-import data layout). LLD's
-/// `DelayLoadContents::create` makes each module handle a `NullChunk(8)`
+/// LLD's `DelayLoadContents::create` makes each module handle a `NullChunk(8)`
 /// and ends the delay IAT and name table with 8-byte null chunks, on every
-/// machine (LLD 18 and 23). Repro: i386 `call _kf1; call _kf2` with
-/// `___delayLoadHelper2@8` defined, `lld-link a.obj k.lib /delayload:k.dll
-/// /safeseh:no` -> LLD 23 ModuleHandle 0x3000, ImportAddressTable 0x3008,
-/// `.data` 0x18; bald uses 4-byte handle and terminators (IAT 0x3004,
-/// `.data` 0x10). Offender: crates/bald-pe-import/src/delay.rs (PE32 slot
-/// sizes).
+/// machine (LLD 18 and 23).
 #[test]
 fn a34_lldlinkopts_15_i386_delay_handles_and_terminators_are_8_bytes() {
     if !tools() {
@@ -491,10 +411,9 @@ fn pe_data_directory_32(image: &Path, index: usize) -> (u32, u32) {
     (read_u32(&file, at), read_u32(&file, at + 4))
 }
 
-/// Bald deliberately supplies ARM64 delay-resolver unwind metadata (the PE
-/// compatibility contract), although pinned LLD23 omits it. The identical
-/// nonleaf resolver adjusts SP by224 and calls __delayLoadHelper2; treating
-/// it as a leaf cannot recover its caller during an exception or stack walk.
+/// The identical nonleaf resolver adjusts SP by224 and calls
+/// __delayLoadHelper2; treating it as a leaf cannot recover its caller during
+/// an exception or stack walk.
 #[test]
 fn a34_lldlinkopts_16_arm64_delay_helper_has_precise_unwind() {
     if !tools() {
@@ -599,16 +518,10 @@ fn a34_lldlinkopts_16_arm64_delay_helper_has_precise_unwind() {
     }
 }
 
-/// Severity: wrong-output (identical data not folded). LLD's
-/// `ICF::isEligible` folds code, `.pdata`/`.xdata` and vtables, and then
+/// LLD's `ICF::isEligible` folds code, `.pdata`/`.xdata` and vtables, and then
 /// "anything else not in an address-significance table" (`!keepUnique`):
 /// read-only COMDAT data that no `.llvm_addrsig` entry names is folded under
-/// `/OPT:ICF` (the default with `/OPT:REF`). Repro: two `.rdata` COMDATs
-/// `ca`/`cb` with equal contents, an empty `.addrsig`, code taking both
-/// addresses; `lld-link a.obj` -> LLD 23 folds them (`.rdata` 0x10, both
-/// `lea`s reach 0x140002000); bald keeps both (0x20). Offender:
-/// crates/bald-pe-icf-candidates/src/lib.rs `eligible` (read-only data
-/// other than unwind info and vtables is never a candidate).
+/// `/OPT:ICF` (the default with `/OPT:REF`).
 #[test]
 fn a34_lldlinkopts_17_icf_folds_read_only_data_without_address_significance() {
     if !tools() {

@@ -1,7 +1,3 @@
-//! WebAssembly links in the wasm-ld personality: PIC and shared modules, threads and TLS, LTO, exports and resolution.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod differential_harness;
 mod emit_relocs_symbol_table;
 mod export_options_sweep;

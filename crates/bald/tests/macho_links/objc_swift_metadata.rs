@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O Objective-C and Swift metadata audit regressions (round 34):
-//! inputs built with clang/llvm-mc, linked by bald as ld64.lld and compared
-//! with the pinned ld64.lld 23.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -32,7 +28,6 @@ fn sdk(t: &Md) -> PathBuf {
     root
 }
 
-/// Link `inputs` for arm64 macOS with bald (`bald`) or ld64.lld 23.
 fn link(t: &Md, bald: bool, inputs: &[&Path], args: &[&str], out: &Path) -> Output {
     link_for(t, bald, "arm64", inputs, args, out)
 }
@@ -62,24 +57,13 @@ fn section_headers(image: &Path) -> Vec<(String, String, u64)> {
     macho_sections(&data).1.into_iter().map(|s| (s.segment, s.name, s.size)).collect()
 }
 
-/// Severity: wrong-output (runtime: Objective-C classes, categories or
-/// protocols never registered). Input: hand-written assembly (an object
-/// whose producer names `__DATA_CONST` itself, linked with one that uses
-/// clang's `__DATA` spelling).
-///
-/// ld64.lld 23 (like ld64) maps `__DATA,__objc_classlist` (and the other
-/// lists, `__const`, `__cfstring`, `__mod_init_func`, ...) to
-/// `__DATA_CONST` before it merges input sections, so an input that already
-/// says `__DATA_CONST,__objc_classlist` lands in the same output section:
-/// one 16-byte `__objc_classlist`. bald groups input sections into output
-/// sections by their original names (`bald-macho-prepare` `sections.rs`
-/// `section_names`, unrouted path) and only afterwards renames
-/// `__DATA,X` to `__DATA_CONST,X` (`bald-macho-layout` `layout_regions`,
-/// via `bald_macho_section_renames::const_data`), so the image gets two
-/// section headers both named `__DATA_CONST,__objc_classlist`, 8 bytes
-/// each. The Objective-C runtime finds its lists with `getsectiondata`,
-/// which returns the first matching header only, so the classes in the
-/// second copy are never realized. The same happens to
+/// ld64.lld 23 (like ld64) maps `__DATA,__objc_classlist` (and the other lists,
+/// `__const`, `__cfstring`, `__mod_init_func`, ...) to `__DATA_CONST` before it
+/// merges input sections, so an input that already says
+/// `__DATA_CONST,__objc_classlist` lands in the same output section: one
+/// 16-byte `__objc_classlist`. The Objective-C runtime finds its lists with
+/// `getsectiondata`, which returns the first matching header only, so the
+/// classes in the second copy are never realized. The same happens to
 /// `__objc_imageinfo` (a second, empty header after the merged one).
 #[test]
 fn data_const_and_data_spellings_merge_into_one_output_section() {
@@ -114,23 +98,11 @@ fn data_const_and_data_spellings_merge_into_one_output_section() {
     assert_eq!(lists[1], expected, "bald splits one output section into two headers of the same name");
 }
 
-/// Severity: wrong-output (dead Objective-C metadata kept; spurious
-/// undefined-symbol error). Input: compiler-generated (clang 18) and
-/// hand-written assembly.
-///
 /// ld64.lld 23 treats the Objective-C sections like any other under
 /// `-dead_strip`: the lists clang marks `no_dead_strip` (`__objc_classlist`,
 /// `__objc_catlist`, `__objc_selrefs`, `__objc_classrefs`, ...) are roots and
 /// everything else (`__objc_const`, `__objc_data`, `__objc_methlist`,
 /// `__objc_methname`, ...) lives only if something live refers to it.
-/// bald's `is_root` (`crates/bald-macho-live/src/roots.rs`) makes every
-/// section whose name starts with `__objc_` a root. Two consequences:
-/// (1) two clang objects that both use `@protocol(P)` each emit the
-/// protocol; the weak `__OBJC_PROTOCOL_$_P` coalesces to one copy, and
-/// ld64.lld drops the losing copy's method and protocol lists from
-/// `__objc_const` (0x280 bytes against bald's 0x370);
-/// (2) an unreferenced `__objc_const` record pointing at an undefined
-/// symbol links with ld64.lld but fails with bald ("undefined symbol").
 #[test]
 fn dead_strip_does_not_root_every_objc_section() {
     if !have_tools() {

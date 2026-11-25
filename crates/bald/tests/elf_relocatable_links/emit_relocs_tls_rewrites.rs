@@ -1,4 +1,3 @@
-//! Round-25 audit: relocatable output and `--emit-relocs`.
 #![cfg(target_os = "linux")]
 
 use std::path::Path;
@@ -33,24 +32,16 @@ fn text_records(image: &Path) -> Vec<(String, String)> {
     records
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// GNU ld rewrites the ppc64 `--emit-relocs` records of a TLS sequence it
-/// optimizes so they describe the instructions it wrote: once a
-/// general-dynamic access in an executable becomes local-exec, the
-/// `GOT_TLSGD16_HA/LO` pair turns into `TPREL16_HA/LO`, and the marker and
-/// the `__tls_get_addr` call (now an `addi`/`nop`) become `R_PPC64_NONE`.
-/// bald performs the same code rewrite but keeps the original records, so
-/// a `GOT_TLSGD16_HA` names a `nop`, a `GOT_TLSGD16_LO` names
-/// `addis r3,r13,...` and an `R_PPC64_REL24` to `__tls_get_addr` names an
-/// instruction that is no longer a call. Post-link tools that read
-/// `--emit-relocs` (re-linkers, binary rewriters, call-graph extractors)
-/// see a call to `__tls_get_addr` and GOT accesses that do not exist, and
-/// re-applying the records corrupts the code. (Same for the initial-exec to
-/// local-exec rewrite: `GOT_TPREL16_*` and `R_PPC64_TLS` survive at a `nop`
-/// and an `addis`.) Found partially linking and relinking C++ objects with
-/// TLS for ppc64le with `-Wl,--emit-relocs`. (LLD 23 also keeps the
-/// original types; bald's GNU personality should match GNU ld here, as its
-/// AArch64 path already rewrites relaxed TLS records.)
+/// optimizes so they describe the instructions it wrote: once a general-dynamic
+/// access in an executable becomes local-exec, the `GOT_TLSGD16_HA/LO` pair
+/// turns into `TPREL16_HA/LO`, and the marker and the `__tls_get_addr` call
+/// (now an `addi`/`nop`) become `R_PPC64_NONE`. Post-link tools that read
+/// `--emit-relocs` (re-linkers, binary rewriters, call-graph extractors) see a
+/// call to `__tls_get_addr` and GOT accesses that do not exist, and re-applying
+/// the records corrupts the code. (Same for the initial-exec to local-exec
+/// rewrite: `GOT_TPREL16_*` and `R_PPC64_TLS` survive at a `nop` and an
+/// `addis`.)
 #[test]
 fn ppc64_emit_relocs_records_follow_the_tls_rewrite() {
     let Some((gcc, qemu)) = gnu_and_qemu("powerpc64le-linux-gnu-gcc", &["qemu-ppc64le-static", "qemu-ppc64le"]) else {

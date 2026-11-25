@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-23 audit of the LLVM 23 runtime-libcall catalog repair ("Include
-//! LLVM 23 runtime names with pinned target membership"): per-target
-//! membership of the lazy bitcode providers bald extracts, probed one name per
-//! archive member against the pinned LLD 23 for every target triple spelling
-//! clang writes into bitcode.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -56,7 +50,6 @@ fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
     path
 }
 
-/// bald behind a symlink named `personality` in `dir/bin`.
 fn bald_as(dir: &Path, personality: &str) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -75,8 +68,6 @@ fn first_line(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).lines().next().unwrap_or("").to_owned()
 }
 
-/// Links `objects` as a static ld.lld executable entered at `entry`, with the
-/// reference and with bald, and asserts that bald also succeeds.
 fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry: &str, why: &str) {
     let reference_out = dir.join("ref.out");
     let bald_out = dir.join("bald.out");
@@ -88,22 +79,12 @@ fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry: &str, why
     assert!(bald.status.success(), "{why}; bald: {}", first_line(&bald));
 }
 
-/// Severity: rejection. Input: compiler-generated (`clang --target=arm64-windows`
-/// / `--target=arm64-pc-windows-msvc`, the spelling Chromium-style clang-cl
-/// builds use; also `arm64-w64-mingw32` through the MinGW ld.lld driver).
-///
-/// LLVM parses the architecture `arm64` as AArch64, and clang keeps that
-/// spelling in the bitcode triple (`arm64-pc-windows-msvc19.33.0`). lld-link
-/// 23 links `-flto` objects with that triple as ARM64 COFF. bald's PE LTO input
-/// reader maps only the literal arch strings `x86_64`, `aarch64` and `i?86` to
-/// a machine and rejects every such object with "unsupported PE LLVM target
-/// `arm64-pc-windows-msvc19.33.0`", so no ARM64 Windows LTO build spelled with
-/// `arm64` links (the same with `ld.lld -m arm64pe` for `arm64-w64-windows-gnu`).
-/// Once accepted, the runtime-libcall catalog
-/// (`bald_lto_runtime_symbols::profile`) also needs the `arm64` alias: its
-/// `arm*` prefix rule maps `arm64` to the 32-bit ARMv7 profile. Likely
-/// `crates/bald-pe-driver-lto/src/lto.rs` (machine match on the triple's first
-/// component).
+/// LLVM parses the architecture `arm64` as AArch64, and clang keeps that spelling
+/// in the bitcode triple (`arm64-pc-windows-msvc19.33.0`). lld-link 23 links
+/// `-flto` objects with that triple as ARM64 COFF. Once accepted, the
+/// runtime-libcall catalog (`bald_lto_runtime_symbols::profile`) also needs the
+/// `arm64` alias: its `arm*` prefix rule maps `arm64` to the 32-bit ARMv7
+/// profile.
 #[test]
 fn lld_link_accepts_arm64_spelled_windows_bitcode() {
     let Some(dir) = setup(Flavor::LldLink) else { return };
@@ -129,26 +110,12 @@ fn lld_link_accepts_arm64_spelled_windows_bitcode() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (OpenBSD's clang writes its
-/// versioned default triple, e.g. `amd64-unknown-openbsd7.5`, into `-flto`
-/// bitcode; OpenBSD enables `-fstack-protector-strong` by default and uses
-/// LLD as its system linker; the provider is an SSP runtime built with the
-/// project's LTO flags).
-///
 /// LLVM's `Triple` ignores the OS version, so LLD 23's runtime-libcall set for
 /// `amd64-unknown-openbsd7.5` is the OpenBSD one: the stack protector uses
 /// `__guard_local` and `__stack_smash_handler` (the code generator adds both
 /// references; the bitcode symbol table has neither), and ld.lld extracts a
-/// lazy bitcode member defining them. bald's catalog
-/// (`bald_lto_runtime_symbols::profile`) matches OS components literally, so
-/// `openbsd7.5` is not `openbsd` and the triple falls back to the bare-metal
-/// `x86_64-unknown-none-elf` profile (which has `__stack_chk_fail`/
-/// `__stack_chk_guard` instead). bald never extracts `libssp.a(ssp.o)`, and
-/// the generated code fails with "hidden symbol `__guard_local` isn't defined"
-/// / "undefined symbol: __stack_smash_handler". The unversioned
-/// `x86_64-unknown-openbsd` triple links. Versioned FreeBSD/NetBSD triples
-/// happen to share the bare-metal x86-64/AArch64 sets. Likely
-/// `crates/bald-lto-runtime-symbols/src/lib.rs` (`profile`).
+/// lazy bitcode member defining them. Versioned FreeBSD/NetBSD triples happen to share the
+/// bare-metal x86-64/AArch64 sets.
 #[test]
 fn versioned_openbsd_triple_extracts_openbsd_stack_protector_providers() {
     let Some(dir) = setup(Flavor::LdLld) else { return };
@@ -185,24 +152,14 @@ fn versioned_openbsd_triple_extracts_openbsd_stack_protector_providers() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (Android NDK
-/// `--target=armv7a-linux-androideabi21 -flto`; the provider is an AEABI
-/// division helper built with the project's LTO flags).
-///
 /// LLVM treats 32-bit ARM Android as an AEABI target, so LLD 23's
-/// runtime-libcall set for `armv7-unknown-linux-android21` has the
-/// `__aeabi_*` helpers (`__aeabi_idiv`, `__aeabi_uldivmod`, `__aeabi_d2f`,
-/// `__aeabi_dadd`, ...) and not the generic `__divsi3`/`__adddf3` names;
-/// ld.lld extracts a lazy bitcode `__aeabi_idiv` for an `int` division the
-/// code generator lowers to that call (armv7-a has no divide instruction).
-/// bald's catalog has no Android profile: `profile` selects
-/// `armv7-unknown-linux-gnu` (non-EABI) for every `-android*` environment, so
-/// it extracts providers of 44 generic names LLD ignores and misses 54
-/// `__aeabi_*` ones; here the link fails with "undefined symbol:
-/// __aeabi_idiv". (x86-64/AArch64 Android likewise get the glibc `*f128`
-/// names and lack `__safestack_pointer_address`.) Likely
-/// `crates/bald-lto-runtime-symbols/src/lib.rs` (`profile`) and
-/// `runtime-data/profiles.txt`.
+/// runtime-libcall set for `armv7-unknown-linux-android21` has the `__aeabi_*`
+/// helpers (`__aeabi_idiv`, `__aeabi_uldivmod`, `__aeabi_d2f`, `__aeabi_dadd`,
+/// ...) and not the generic `__divsi3`/`__adddf3` names; ld.lld extracts a lazy
+/// bitcode `__aeabi_idiv` for an `int` division the code generator lowers to
+/// that call (armv7-a has no divide instruction). (x86-64/AArch64 Android
+/// likewise get the glibc `*f128` names and lack
+/// `__safestack_pointer_address`.)
 #[test]
 fn android_arm_bitcode_extracts_aeabi_runtime_providers() {
     let Some(dir) = setup(Flavor::LdLld) else { return };
@@ -229,22 +186,11 @@ fn android_arm_bitcode_extracts_aeabi_runtime_providers() {
     );
 }
 
-/// Severity: rejection. Input: compiler-generated (`--target=sparc64-linux-gnu`,
-/// the Debian/GCC triple for 64-bit SPARC Linux; the provider is a
-/// compiler-rt-style `__multi3` built with the project's LTO flags).
-///
-/// LLVM parses the architecture `sparc64` as SPARCv9, and clang keeps the
-/// spelling in the bitcode triple (`sparc64-unknown-linux-gnu`); LLD 23 uses
-/// the SPARCv9 runtime-libcall set (475 names here) and extracts a lazy bitcode
-/// `__multi3` for the 128-bit multiply the code generator lowers to that
-/// call. bald's catalog (`bald_lto_runtime_symbols::profile`) aliases only a
-/// few arch spellings, finds no `sparc64-unknown-linux-gnu` profile, and falls
-/// back to `memcpy`/`memmove`/`memset`/`memcmp`, so the member is never
-/// extracted and the link fails with "undefined symbol: __multi3"
-/// (`--target=sparcv9-linux-gnu` links). The same table sends ELF
-/// `arm64-unknown-linux-gnu` through its `arm*` prefix rule to the 32-bit
-/// ARMv7 profile (AArch64 names such as the `__aarch64_cas*` outline
-/// atomics missing, `__gnu_f2h_ieee` added). Likely `crates/bald-lto-runtime-symbols/src/lib.rs` (`profile`).
+/// LLVM parses the architecture `sparc64` as SPARCv9, and clang keeps the spelling in the bitcode triple
+/// (`sparc64-unknown-linux-gnu`); LLD 23 uses the SPARCv9 runtime-libcall set (475 names here) and extracts a
+/// lazy bitcode `__multi3` for the 128-bit multiply the code generator lowers to that call. The same table
+/// sends ELF `arm64-unknown-linux-gnu` through its `arm*` prefix rule to the 32-bit ARMv7 profile (AArch64
+/// names such as the `__aarch64_cas*` outline atomics missing, `__gnu_f2h_ieee` added).
 #[test]
 fn sparc64_spelled_bitcode_extracts_sparcv9_runtime_providers() {
     let Some(dir) = setup(Flavor::LdLld) else { return };

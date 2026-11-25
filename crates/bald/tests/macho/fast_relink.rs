@@ -1,9 +1,5 @@
-//! Mach-O relinks that patch the previous output in place.
-//!
-//! Every relink here is checked against a scratch link of the same inputs
-//! to the same file name (the ad-hoc signature names the file): a patch
-//! must leave exactly the bytes a full link writes when geometry is unchanged.
-//! Import declaration edits compare fresh binding policy across code-size changes.
+//! Scratch links use the same file name as the relink: the ad-hoc signature
+//! names the file.
 
 use bald_test_support_macho::image::{c_str, chained_imports, le32, load_commands};
 use bald_test_support_macho::macho::{
@@ -2161,9 +2157,7 @@ fn incremental_mixed_imports_keep_patching_until_the_last_strong_reference_goes(
     assert!(patched(&stats), "{stats}");
 }
 
-/// A forked teardown must record the input generation that produced the
-/// output. Rapid rewrites of an implicit addend used to reopen later bytes
-/// and could arm a null link or patch against the earlier pointer.
+/// A forked teardown must record the input generation that produced the output.
 #[test]
 fn rapid_forked_relinks_do_not_record_new_inputs_against_old_outputs() {
     if !have_tools() {
@@ -2735,8 +2729,7 @@ fn check_x86_64_self_addresses(tail: bool) {
         t.compile(&compiler, "self.c", &body(160), &flags);
         let (_, stats) = link(false);
         assert!(patched(&stats), "{stats}");
-        // Full fallbacks can use the retained hot-object ordering. The audit
-        // checks behavior against scratch rather than assuming identical layout.
+        // Full fallbacks can use the retained hot-object ordering.
         let (_, scratch_stats) = link(true);
         assert!(!patched(&scratch_stats) && !scratch_stats.contains("null-link"));
     }

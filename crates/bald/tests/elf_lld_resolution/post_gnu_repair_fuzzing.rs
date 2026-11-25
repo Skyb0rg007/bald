@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-23 audit of the ld.lld personality after the GNU-focused repair
-//! waves that edited shared resolution and LTO crates: differential fuzzing
-//! against LLD 23 (archives, `--start-lib`, groups, `--as-needed` DSOs,
-//! symbol versions, weak/hidden/protected, C++ COMDATs, clang full/thin LTO,
-//! `-u`/`--undefined-glob`/`--export-dynamic-symbol`, scripts, GC/ICF,
-//! `-shared`/`-pie`/`-static`/`-r`, x86-64/AArch64/RISC-V).
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::PathBuf;
@@ -82,25 +75,14 @@ impl Case {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (two static libraries of
-/// self-registering plugins pulled in whole with `--undefined-glob='m_a*'`;
-/// one plugin probes another's entry point through a weak reference;
-/// round-23 ld.lld differential fuzzer seed 1493, reduced).
-///
 /// LLD 23 handles `--undefined-glob` after reading every input: it snapshots
-/// the matching symbols in symbol-table insertion order and then extracts
-/// each lazy one. `libL0.a` is read first (lazy `m_a01`), then `libL1.a`
-/// (lazy `m_a10`, `m_a13`), so the snapshot is `m_a01, m_a10, m_a13`.
-/// Extracting `a01.o` adds only a *weak* undefined `m_a13`, which neither
-/// re-inserts the existing lazy symbol nor extracts its member, so `a10.o`
-/// is extracted before `a13.o` and the constructors run `ctor a10`,
-/// `ctor a13`. bald (which since the round-19 repair orders glob matches by
-/// insertion) treats `a01.o`'s weak reference as if it had inserted
-/// `m_a13` at `libL0.a`'s position and extracts `a13.o` first (`ctor a13`,
-/// `ctor a10`), as LLD only does for a strong reference. Registration order,
-/// and the output's section/symbol order, differ from LLD's. The same with
-/// two globs (`m_a01`, `m_a1*`), with `--gc-sections`, and for bitcode
-/// members.
+/// the matching symbols in symbol-table insertion order and then extracts each
+/// lazy one. `libL0.a` is read first (lazy `m_a01`), then `libL1.a` (lazy
+/// `m_a10`, `m_a13`), so the snapshot is `m_a01, m_a10, m_a13`. Extracting
+/// `a01.o` adds only a *weak* undefined `m_a13`, which neither re-inserts the
+/// existing lazy symbol nor extracts its member, so `a10.o` is extracted before
+/// `a13.o` and the constructors run `ctor a10`, `ctor a13`. The same with two
+/// globs (`m_a01`, `m_a1*`), with `--gc-sections`, and for bitcode members.
 #[test]
 fn lld_undefined_glob_weak_reference_from_extracted_member_keeps_insertion_order() {
     if !have("clang") || !have("llvm-ar") {
@@ -131,22 +113,13 @@ fn lld_undefined_glob_weak_reference_from_extracted_member_keeps_insertion_order
     assert_eq!(bald, reference, "a weak reference from a glob-extracted member must not move m_a13 earlier");
 }
 
-/// Severity: runtime. Input: compiler-generated (a static library of
-/// self-registering plugins pulled in with `--undefined-glob='m_a*'`, one of
-/// which also provides a function that `--defsym` or an implicit linker
-/// script assignment aliases; round-23 ld.lld differential fuzzer seed 1624,
-/// reduced).
-///
 /// LLD 23 runs `handleUndefinedGlob` first and only then
-/// `addScriptReferencedSymbolsToSymTable`, which adds the names that
-/// `--defsym` and script assignment expressions read. So the glob extracts
-/// `a02.o` and then `a03.o` (whose call to `m_b01` extracts `libB.a(b01.o)`),
-/// and the expression read `alt_a03` is already defined: constructors run
-/// `ctor a02`, `ctor b01`. bald extracts for the expression read before the
-/// glob matches, as it does (correctly) for `-u`/`EXTERN`, so `a03.o` and
-/// `b01.o` come first (`ctor b01`, `ctor a02`). The same for a `--start-lib`
-/// `b01.o`; `PROVIDE` and `EXTERN` already match LLD. Registration order and
-/// output section order differ from LLD's.
+/// `addScriptReferencedSymbolsToSymTable`, which adds the names that `--defsym`
+/// and script assignment expressions read. So the glob extracts `a02.o` and
+/// then `a03.o` (whose call to `m_b01` extracts `libB.a(b01.o)`), and the
+/// expression read `alt_a03` is already defined: constructors run `ctor a02`,
+/// `ctor b01`. The same for a `--start-lib` `b01.o`; `PROVIDE` and `EXTERN`
+/// already match LLD.
 #[test]
 fn lld_expression_reads_extract_after_undefined_glob() {
     if !have("clang") || !have("llvm-ar") {

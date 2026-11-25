@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-37 audit: the ELF re-placing incremental patch after edits that the
-//! round-17 expansions admit (initializer arrays kept in place, export-set
-//! changes), compared with a fresh (`BALD_CACHE=0`) link of the same inputs.
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
@@ -10,7 +7,6 @@ fn tool_available(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
-/// A scratch directory holding an `ld` symlink to bald for `gcc -B`.
 fn gnu_dir() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
@@ -83,23 +79,10 @@ const REG_H: &str = "#include <cstdio>\n\
 const MAIN_CPP: &str = "#include \"reg.h\"\nReg early(\"main\");\nint registry_size();\n\
     int main() { std::printf(\"size %d\\n\", registry_size()); }\n";
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// GNU ld (and a fresh bald link) sort `.init_array.NNNNN` input sections
-/// by priority ahead of the plain `.init_array` entries, so a C++ global
-/// with `__attribute__((init_priority(200)))` is constructed before every
-/// default-priority global. Commit 3a05be2e9 lets a re-placing patch keep a
-/// changed object's initializer entry where its old one was when the object
-/// still has one array section of the same size
-/// (`bald-elf-replace-plan`'s `array_slot`), but it compares only the size,
-/// not the section's priority. The textbook fix for a static
-/// initialization order problem - adding `init_priority` to the global that
-/// must come first - is therefore patched in at the old, default-priority
-/// slot: the patched program still constructs `main.cpp`'s global first
-/// (`init main`, `init registry`) while a fresh link and GNU ld construct
-/// `registry` first. The same holds for `constructor(N)`/`destructor(N)` in
-/// C and for changing or dropping a priority. Found editing a two-file C++
-/// program under `g++ -Wl,--incremental`.
+/// Adding `init_priority` moves the constructor to another `.init_array`
+/// slot: GNU ld constructs `registry` first. The same holds for
+/// `constructor(N)`/`destructor(N)` in C and for changing or dropping a
+/// priority.
 #[test]
 fn replace_keeps_initializer_priority_order() {
     if !tool_available("g++") {
@@ -121,22 +104,10 @@ fn replace_keeps_initializer_priority_order() {
     assert_eq!(patched, fresh, "the patched program runs its initializers out of priority order\n{stats}");
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Under `--export-dynamic` (or a dynamic list / `--export-dynamic-symbol`
-/// that names it) GNU ld and ld.lld export a protected-visibility
-/// definition: it goes in `.dynsym` as `GLOBAL PROTECTED`, and `dlsym`
-/// finds it. Commit cd6e43bd4 lets a re-placing patch add the names a
-/// changed object newly defines to `.dynsym`, and
-/// `bald-elf-replace-relink`'s `Policy::added` counts protected
-/// definitions among them, but the patch's symbol-table rewrite
-/// (`bald-elf-replace/src/symtab.rs`) treats every non-default visibility
-/// as hidden: the protected global becomes a LOCAL `.symtab` entry and is
-/// left out of the definitions the `.dynsym` rewrite reads, so the export
-/// is silently dropped. A plugin host built with `-rdynamic` whose new API
-/// function is declared protected then fails `dlsym` (and plugins that
-/// call it fail to load) until the next full link. Protected data behaves
-/// the same.
+/// Under `--export-dynamic` (or a dynamic list / `--export-dynamic-symbol` that
+/// names it) GNU ld and ld.lld export a protected-visibility definition: it
+/// goes in `.dynsym` as `GLOBAL PROTECTED`, and `dlsym` finds it. Protected
+/// data behaves the same.
 #[test]
 fn replace_exports_a_new_protected_definition() {
     if !tool_available("gcc") {

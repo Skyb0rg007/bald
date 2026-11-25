@@ -1,7 +1,3 @@
-//! Round-21 audit of the lld-link (MSVC-style COFF) personality around the
-//! round-20 repairs of member weak defaults and PE export-root order: clang
-//! `x86_64-pc-windows-msvc` objects and llvm-lib archives, linked by LLD 23's
-//! lld-link and by bald, compared by run output under Wine.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -42,8 +38,6 @@ fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-/// Link `args` with the reference lld-link (`ref`) and bald (`bald`) into
-/// `<stem>.<who>.exe`, returning each image and the link's output.
 fn link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
@@ -108,11 +102,6 @@ fn constructor_library(t: &P) -> PathBuf {
     t.llvm_lib("impl.lib", &members)
 }
 
-/// The weak-default scenario of round 20's
-/// `archive_member_weak_default_keeps_an_earlier_library_out`: `m.obj`
-/// calls `f2` and `f3`, `s.lib(s.obj)` defines `f0` returning 77, `w.lib`
-/// holds `w.obj` (weak `f0` returning 2, plus `f2` returning 6) and `w2.obj`
-/// (`f3` returning `f0() * 10`). Returns (reference, bald) images.
 fn weak_default_link(t: &P, w_flags: &[&str], extra: &[&str]) -> [(PathBuf, Output); 2] {
     let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let m = cc(
@@ -154,23 +143,11 @@ fn assert_weak_default_wins(images: &[(PathBuf, Output); 2]) {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C, `-flto` for one
-/// archive member: the round-20 weak-default scenario with the member that
-/// holds the `__attribute__((weak))` default compiled to bitcode; the same
-/// happens with `-flto=thin`, for `aarch64-pc-windows-msvc`, and with
-/// clang's MinGW target through `ld.lld -m i386pep`).
-/// lld-link adds a bitcode member's weak definition as a defined symbol
-/// when the member is loaded, replacing the lazy archive symbol of the same
-/// name, so a later native reference finds it and loads nothing:
-/// `m.obj s.lib w.lib` with `w.obj` bitcode (weak `f0` = 2, `f2` = 6) and
-/// `w2.obj` native (`f3` = `f0() * 10`) leaves `s.obj` out and exits 26.
-/// The round-20 repair ("Honor member weak defaults", `weak_ids` of
-/// `bald-pe-extract-traverse`) publishes only native COFF weak externals of
-/// a loaded member: bald still loads `s.lib(s.obj)` for `w2.obj`'s `f0`, its
-/// strong 77 overrides the bitcode default, and the program exits 776 & 255
-/// = 8. With `w2.obj` bitcode too, or `w.obj` native, both linkers agree.
-/// Likely `crates/bald-pe-extract-traverse/src/lib.rs` (bitcode members'
-/// summaries have no `weak_indices`).
+/// lld-link adds a bitcode member's weak definition as a defined symbol when
+/// the member is loaded, replacing the lazy archive symbol of the same name, so
+/// a later native reference finds it and loads nothing: `m.obj s.lib w.lib`
+/// with `w.obj` bitcode (weak `f0` = 2, `f2` = 6) and `w2.obj` native (`f3` =
+/// `f0() * 10`) leaves `s.obj` out and exits 26.
 #[test]
 fn bitcode_member_weak_default_keeps_an_earlier_library_out() {
     if !have(&["llvm-lib", "llvm-dlltool", "llvm-objdump"]) {
@@ -180,27 +157,12 @@ fn bitcode_member_weak_default_keeps_an_earlier_library_out() {
     assert_weak_default_wins(&weak_default_link(&t, &["-flto"], &[]));
 }
 
-/// Severity: rejection. Input: compiler-generated (clang C: an executable
-/// exporting, by `/EXPORT:f0` or a `/DEF` file, a function of its own static
-/// library while an earlier library also provides that name).
-/// lld-link resolves `/EXPORT` and `/DEF` names after it has read the
-/// inputs (and loaded the members their references need), so an export
-/// binds to whatever definition the link already has: `m.obj a.lib b.lib
-/// /export:f0`, where `m.obj` calls `g` and `b.lib(b.obj)` defines `g` and
-/// `f0` (returning 5) while `a.lib(a.obj)` also defines `f0` (77), never
-/// loads `a.obj`, exports `b.obj`'s `f0` and exits 5. bald queues
-/// command-line export names as eager roots of the archive walk
-/// (`eager.undefined.extend(export_roots)` in `bald-pe-extract-traverse`),
-/// so `f0` loads `a.lib(a.obj)` first and the link fails with "duplicate
-/// symbol `f0` defined in b.lib(b.obj) and a.lib(a.obj)" (a `/DEF` file
-/// listing `f0` fails the same way). When `b.obj`'s `f0` is a
-/// weak default (round 20's weak-default scenario plus `/export:f0`) bald
-/// links but calls and exports `a.obj`'s 77 (exit 8 instead of 26). A
-/// `.drectve` export behaves like lld-link here. With an import library as
-/// the earlier provider and `/opt:noref`, bald fails with "duplicate symbol:
-/// f0 is defined by an object and an import library" (round-21 lld-link
-/// fuzzer seed 20131 reduces to that form; lld-link lets the member's
-/// definition replace the import).
+/// lld-link resolves `/EXPORT` and `/DEF` names after it has read the inputs
+/// (and loaded the members their references need), so an export binds to
+/// whatever definition the link already has: `m.obj a.lib b.lib /export:f0`,
+/// where `m.obj` calls `g` and `b.lib(b.obj)` defines `g` and `f0` (returning
+/// 5) while `a.lib(a.obj)` also defines `f0` (77), never loads `a.obj`, exports
+/// `b.obj`'s `f0` and exits 5.
 #[test]
 fn command_line_export_binds_to_the_definition_the_inputs_loaded() {
     if !have(&["llvm-lib", "llvm-dlltool"]) {
@@ -238,20 +200,11 @@ fn command_line_export_binds_to_the_definition_the_inputs_loaded() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C with
-/// `#pragma comment(linker, "/alternatename:<name>=impl_<name>")` defaults
-/// for six functions whose implementations live in a static library, each
-/// member with a `.CRT$XCU` constructor; the command-line `/ALTERNATENAME`
-/// spelling behaves the same).
-/// lld-link resolves remaining undefined symbols through their alternate
-/// names by walking its `alternateNames` map, which is ordered by source
-/// name, so the alternate targets' members load (and their constructors run)
-/// in that order: `m.obj rt.obj impl.lib` with directives for `c a f b e d`
-/// prints `ctor a` ... `ctor f`. bald collects the alternate targets in a hash
-/// set (`alternate_roots` in `bald-pe-extract-traverse`,
-/// `eager.undefined.extend(alternate_roots.iter())`), so the members load in
-/// hash order: f, b, a, c, e, d. Static initializers run in a different
-/// order than with lld-link. Likely `crates/bald-pe-extract-traverse/src/lib.rs`.
+/// lld-link resolves remaining undefined symbols through their alternate names by
+/// walking its `alternateNames` map, which is ordered by source name, so the
+/// alternate targets' members load (and their constructors run) in that order:
+/// `m.obj rt.obj impl.lib` with directives for `c a f b e d` prints `ctor a` ...
+/// `ctor f`. Static initializers run in a different order than with lld-link.
 #[test]
 fn alternate_name_targets_load_archive_members_in_source_name_order() {
     if !have(&["llvm-lib", "llvm-dlltool"]) {
@@ -287,23 +240,8 @@ fn alternate_name_targets_load_archive_members_in_source_name_order() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (clang C: an object whose
-/// `#pragma comment(linker, "/export:impl_<x>")` directives export six
-/// functions of a static library, each member with a `.CRT$XCU`
-/// constructor - the usual way MSVC code exports library functions from a
-/// DLL or executable).
-/// lld-link resolves exports, from the command line and from `.drectve`
-/// sections alike, after the inputs are read, one at a time in the order
-/// they were given, so each lazy member loads in export order: directives
-/// for `c a f b e d` run the constructors c, a, f, b, e, d (bald agrees when
-/// the same names are given as command-line `/EXPORT` options or in a
-/// `/DEF` file). bald loads the members of directive exports during the
-/// archive scan, in archive symbol-table (name) order, as if they were
-/// `/INCLUDE` directives: the constructors run a, b, c, d, e, f. Mixing
-/// `/include:` and `/export:` directives shows the same: lld-link loads the
-/// includes in symbol order first, then the exports in directive order.
-/// Likely `crates/bald-pe-extract-traverse` (directive exports treated as
-/// object references instead of deferred export roots).
+/// Mixing `/include:` and `/export:` directives shows the same: lld-link loads
+/// the includes in symbol order first, then the exports in directive order.
 #[test]
 fn directive_exports_load_archive_members_in_directive_order() {
     if !have(&["llvm-lib", "llvm-dlltool"]) {
@@ -355,7 +293,6 @@ fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Link `args` with GNU ld 2.44 and with bald's GNU PE personality.
 fn gnu_link_both(t: &P, stem: &str, args: &[&OsStr]) -> [(PathBuf, Output); 2] {
     let link = t.path("x86_64-w64-mingw32-ld");
     if !link.exists() {
@@ -369,31 +306,6 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&OsStr]) -> [(PathBuf, Output); 2] {
     })
 }
 
-/// Severity: rejection. Input: compiler-generated (`x86_64-w64-mingw32-gcc
-/// -O1`: `extern int counter; int start(void) { return counter; }` against
-/// the `--out-implib` import library of a DLL exporting `counter`, the
-/// MinGW default for DLL data declared without `__declspec(dllimport)`, as
-/// in libtool-built libraries. Real-project form: the default dynamic
-/// `x86_64-w64-mingw32-g++ hello.cpp` using `std::cout` fails with bald as
-/// the linker, "undefined symbol `_ZSt4cout`", because `std::cout` is
-/// auto-imported from `libstdc++-6.dll`'s import library).
-/// GNU ld auto-imports the data: the undefined `counter` binds to the
-/// import library member that defines `__imp_counter`, the image imports
-/// `counter` from `d.dll`, and with `--disable-runtime-pseudo-reloc` the
-/// `.refptr.counter` field becomes the import address slot itself, so the
-/// program exits 42 under Wine. bald's GNU personality refuses both links:
-/// "undefined symbol `counter`" by default, and "invalid auto-import
-/// directory size" with `--disable-runtime-pseudo-reloc`. Given the import
-/// library's members as plain objects, bald links and runs; `ld.lld -m
-/// i386pep` finds the auto-import. The incremental lld-link-style tests in
-/// `incremental_pe_auto_import.rs` (`--enable-auto-import` against an
-/// archive) also fail with "undefined symbol" on this binary. Likely a
-/// regression of "Schedule GNU PE archive members by their actual input
-/// scans" (01c31a205): `command_line::roots` in
-/// `crates/bald-pe-extract-traverse` now dates every reference of an object
-/// after an archive past that archive's scan, and the generated
-/// `<auto-import>` object (whose weak `counter` aliases `__imp_counter`) is
-/// appended after all inputs, so `__imp_counter` never loads its member.
 #[test]
 fn gnu_auto_import_of_dll_data_loads_the_import_library_member() {
     for tool in ["x86_64-w64-mingw32-gcc", "llvm-readobj"] {

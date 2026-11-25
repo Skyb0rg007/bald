@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O audit regressions (round 7): realistic compiler output linked with
-//! bald as ld64.lld, where bald differs from the pinned ld64.lld 23 (and
-//! Apple's ld64).
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -27,7 +23,6 @@ fn write_stub(dir: &Path, file: &str, install: &str, symbols: &str) -> PathBuf {
     path
 }
 
-/// Link with bald (`BALD_CACHE=0`) for `arch`, macOS 13, against a libSystem stub.
 fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {
     let sdk = t.path("sdk");
     write_stub(&sdk, "libSystem.tbd", "/usr/lib/libSystem.B.dylib", "_puts, dyld_stub_binder");
@@ -84,23 +79,13 @@ fn compile_with_module(t: &Md, arch: &str, name: &str, src: &str) -> PathBuf {
     t.compile(&["clang", "-target", &target(arch)], name, src, &flags)
 }
 
-/// Severity: runtime. Input: compiler-generated.
-/// ld64 and ld64.lld 23 search auto-linked libraries (`LC_LINKER_OPTION`,
-/// here from a clang module map's `link "foo"`) only after every
-/// command-line input, and only for names still undefined then (ld64.lld's
+/// ld64 and ld64.lld 23 search auto-linked libraries (`LC_LINKER_OPTION`, here
+/// from a clang module map's `link "foo"`) only after every command-line input,
+/// and only for names still undefined then (ld64.lld's
 /// `resolveLCLinkerOptions`; ld64 adds them to the search list last). When a
 /// dylib on the command line exports `f`, a call to `f` from an object that
-/// auto-links a static `libfoo.a` that also defines `f` binds to the dylib,
-/// and `libfoo.a(foo.o)` is never loaded. bald extracts `foo.o` anyway and
-/// calls its static copy (`_foo_marker` and a defined `_f` appear in the
-/// image) while still writing the dylib's load command, whether the dylib
-/// comes before or after the object, on arm64 and x86_64. A command-line
-/// archive defining `f` is handled correctly (it wins over the auto-linked
-/// one). Found linking a program whose module map auto-links a vendored
-/// static library from a `-L` directory while the command line names the
-/// shared build of the same library. Likely
-/// `crates/bald-macho-driver-load/src/lib.rs` (`add_autolinked_libraries`
-/// loads archives as ordinary inputs, ahead of the dylib precedence check).
+/// auto-links a static `libfoo.a` that also defines `f` binds to the dylib, and
+/// `libfoo.a(foo.o)` is never loaded.
 #[test]
 fn auto_linked_archive_does_not_override_a_command_line_dylib() {
     if !have_tools() {
@@ -142,20 +127,8 @@ fn auto_linked_archive_does_not_override_a_command_line_dylib() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
 /// `-ObjC` loads every Objective-C member of the archives the command line
-/// names. It does not apply to auto-linked (`LC_LINKER_OPTION`) archives:
-/// ld64 never calls `forEachAtom` on an archive it found through a linker
-/// option unless `-force_load_swift_libs` asks for it, and ld64.lld 23 loads
-/// them without `-ObjC`'s member scan; both leave an auto-linked archive's
-/// unreferenced Objective-C members out (as both, and bald, do for
-/// `-all_load`). bald passes `-ObjC` to the auto-linked archive, so an
-/// unreferenced class (`_OBJC_CLASS_$_Cat`) and everything else in its member
-/// (`_unrelated_c`) are linked and registered with the runtime, on arm64 and
-/// x86_64. Found linking an app with Xcode's usual `-ObjC` whose sources
-/// `#import` a module that auto-links a static Objective-C library. Likely
-/// `crates/bald-macho-driver-load/src/lib.rs` (`add_autolinked_libraries`
-/// passes `request.options.objc_load` to `load_resolved_input`).
+/// names.
 #[test]
 fn objc_flag_does_not_load_members_of_auto_linked_archives() {
     if !have_tools() {

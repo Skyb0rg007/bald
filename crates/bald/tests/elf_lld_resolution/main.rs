@@ -1,7 +1,3 @@
-//! ld.lld-personality symbol resolution: archive extraction, insertion ranks, symbol table order, --wrap.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod archive_extraction_fuzzing;
 mod commons_lto_partial_groups;
 mod default_version_bitcode;

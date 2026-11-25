@@ -1,7 +1,3 @@
-//! The relink cache, --incremental, and re-placing patches for ELF, PE and Mach-O.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod elf_relink_fuzzing;
 mod elf_replace_admitted_edits;
 mod elf_replace_exhaustive_harness;

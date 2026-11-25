@@ -1,4 +1,3 @@
-//! Round-8 audit: PE and Mach-O incremental relinks against cold links.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -40,19 +39,8 @@ fn gnu_link(t: &P, image: &Path, cache: &str, inputs: &[&Path]) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// GNU ld orders import descriptors as it extracts the import members, so
-/// when `helper.o` starts calling `alpha_fn` and `alpha.lib` precedes
-/// `zeta.lib` on the command line, a fresh link (GNU ld 2.44 and bald with
-/// `BALD_CACHE=0` alike) lists `alpha.dll` before `zeta.dll`. Bald's GNU
-/// re-placing patch instead appends the new DLL's descriptor after the
-/// existing ones (`append_import_dlls`, kept for GNU when round 7 made LLD
-/// personalities refuse it). The Windows loader loads and initialises DLLs
-/// in descriptor order, so after the incremental relink `zeta.dll`'s
-/// `DllMain` runs before `alpha.dll`'s, unlike the cold link (observed under
-/// Wine with printing DllMains and short import libraries from llvm-dlltool,
-/// as llvm-mingw and Rust raw-dylib produce).
+/// The Windows loader loads and initialises DLLs in descriptor order, so
+/// descriptor order decides which `DllMain` runs first.
 #[test]
 fn gnu_patch_places_a_new_dll_where_a_fresh_link_discovers_it() {
     if !coff_tools() {
@@ -103,17 +91,8 @@ fn clang_arm64(t: &P, name: &str, source: &str) -> std::path::PathBuf {
     object
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// ld64.lld sets MH_WEAK_DEFINES and MH_BINDS_TO_WEAK on a dylib because it
-/// exports a weak definition, and sets neither once no weak export remains
-/// (LLD 23 and bald's cold link agree). When the only weak definition
-/// (`__attribute__((weak)) int lib_w`, which nothing in the dylib calls)
-/// becomes a strong one, bald's Mach-O incremental patch clears
-/// MH_WEAK_DEFINES but keeps MH_BINDS_TO_WEAK: `bald-macho-incr/src/patch.rs`
-/// recomputes 0x8000 from the new exports, then only ever ORs 0x10000 in.
-/// The patched dylib's header (`otool -hv`, dyld's `usesWeakDefs`) still
-/// claims weak binding a fresh link no longer has.
+/// The patched dylib's header (`otool -hv`, dyld's `usesWeakDefs`) still claims
+/// weak binding a fresh link no longer has.
 #[test]
 fn macho_patch_clears_binds_to_weak_with_the_last_weak_export() {
     if !have_arm64_clang() || !has("llvm-objdump") {
@@ -179,17 +158,10 @@ fn bind_dylib(image: &Path, symbol: &str) -> Option<String> {
     })
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// A reference to a name a dylib defines weakly is bound by weak lookup
-/// (`BIND_SPECIAL_DYLIB_WEAK_LOOKUP`, ordinal -3 in the chained-fixup
-/// imports): dyld coalesces it with the first weak or strong definition
-/// among the loaded images, which is how C++ inline/template definitions
-/// keep one identity. LLD 23 and bald's cold link bind `_wfn` that way.
-/// When an edit makes `g.o` start calling `wfn`, bald's Mach-O incremental
-/// patch adds the import with `libw.dylib`'s two-level ordinal instead, so
-/// the patched program binds straight to libw's copy and skips coalescing
-/// with any other image's definition.
+/// (`BIND_SPECIAL_DYLIB_WEAK_LOOKUP`, ordinal -3 in the chained-fixup imports):
+/// dyld coalesces it with the first weak or strong definition among the loaded
+/// images, which is how C++ inline/template definitions keep one identity.
 #[test]
 fn macho_patch_binds_a_new_weak_import_through_weak_lookup() {
     if !have_arm64_clang() || !has("llvm-objdump") {

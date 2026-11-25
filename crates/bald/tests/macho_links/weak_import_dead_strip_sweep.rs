@@ -1,11 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Mach-O and WebAssembly audit regressions (round 17): a sweep of the
-//! round-16 repairs to Mach-O weak-import / dead-strip resolution and to
-//! WebAssembly export binding and mixed-LTO weak references, by re-running
-//! the round-14/15/16 differential fuzzers against the pinned LLD 23 and by
-//! varying the repaired cases across input kinds (native vs full/thin LTO),
-//! architectures and output kinds.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -58,32 +51,10 @@ fn liblog_loads(linker: &Path, arch: &str, root: &Path, out: &Path, inputs: &[&P
     dylib_commands(&data).into_iter().filter(|c| c.name == "/usr/lib/liblog.dylib").map(|c| c.cmd).collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (round-16 repair sweep:
-/// the `-dead_strip`/`-dead_strip_dylibs` rule of
-/// `audit15_machostrip::dead_strip_dylibs_keeps_a_dylib_referenced_only_from_stripped_code`
-/// with the dead code in an LTO object instead of a native one).
-///
-/// ld64.lld 23 decides whether a dylib is used, and whether it is loaded
-/// weakly, from symbol resolution, which includes the undefined symbols of
-/// bitcode files: a dylib that resolved a bitcode file's reference is
-/// referenced, and a strong bitcode reference makes the import strong, even
-/// when LTO later drops the function that made it. With a native `main.o`
-/// and a `-flto` / `-flto=thin` `util.o` whose `debug_dump` (called by
-/// nothing) calls `log_event` and `log_optional` from `liblog.dylib`:
-/// `-dead_strip_dylibs` (even without `-dead_strip`: LTO internalizes and
-/// drops `debug_dump` in an executable) keeps `LC_LOAD_DYLIB
-/// /usr/lib/liblog.dylib` in the reference, bald drops it (so the library and its initializers are not
-/// loaded); and with `main.o` referring to `log_optional` only through a
-/// `weak_import` declaration, `-dead_strip` gives `LC_LOAD_DYLIB` and a
-/// strong `_log_optional` import in the reference, but bald emits
-/// `LC_LOAD_WEAK_DYLIB` with a weak import, so dyld starts the program
-/// without the library. arm64 and x86_64. The round-16 repair counts
-/// references of stripped native code (and patches only the LTO-generated
-/// object's own weak undefineds), not references that LTO removed. Likely
-/// `crates/bald-macho-link/src/lib.rs` (`resolved_imports` is built from
-/// the post-LTO objects, and only under `-dead_strip`) and
-/// `crates/bald-macho-driver-lto` (`strong_imports` is not applied to
-/// native objects' weak references).
+/// ld64.lld 23 decides whether a dylib is used, and whether it is loaded weakly, from symbol
+/// resolution, which includes the undefined symbols of bitcode files: a dylib that resolved a bitcode
+/// file's reference is referenced, and a strong bitcode reference makes the import strong, even when
+/// LTO later drops the function that made it. arm64 and x86_64.
 #[test]
 fn lto_dropped_references_still_count_for_dylib_use_and_weak_import() {
     if !have_tools() {
@@ -307,26 +278,11 @@ fn imports_exports(module: &Path) -> (Vec<String>, Vec<String>) {
     (imports, exports)
 }
 
-/// Severity: runtime. Input: compiler-generated (round-16 repair sweep of
-/// `audit14_wasmresolve::bitcode_strong_reference_keeps_symbol_strongly_undefined`,
-/// with the weak reference in a native object and the strong one in
-/// bitcode that LTO removes).
-///
-/// wasm-ld 23 merges symbol binding at resolution time: an undefined
-/// symbol stays strong once any input (native or bitcode) refers to it
-/// strongly, whatever LTO later keeps. With a native `main.o` testing an
-/// optional host function (`__attribute__((weak)) int hook(int); ...
-/// hook ? hook(1) : 7`) and a `-flto` / `-flto=thin` `util.o` whose
-/// unexported `other` calls `hook` normally, `--no-entry --export=main
-/// --allow-undefined` makes the reference import `env.hook` (a strong
-/// undefined function), so `main` calls the host's `hook`. bald leaves
-/// `hook` a weak undefined, imports nothing and `main` returns 7: the
-/// module silently stops calling the host function. Same in wasm64
-/// (`-mwasm64`); with a native `util.o` bald matches the reference. The round-16 repair clears the weak flag only on the LTO-generated
-/// object's own undefined symbols; the native object's weak reference is
-/// left weak when the strong reference disappears in LTO. Likely
-/// `crates/bald-wasm-archive-lto/src/lib.rs` (`strong_references` applied
-/// only to generated objects).
+/// wasm-ld 23 merges symbol binding at resolution time: an undefined symbol stays strong once any input (native or bitcode) refers to
+/// it strongly, whatever LTO later keeps. With a native `main.o` testing an optional host function (`__attribute__((weak)) int
+/// hook(int); ... hook ? hook(1) : 7`) and a `-flto` / `-flto=thin` `util.o` whose unexported `other` calls `hook` normally,
+/// `--no-entry --export=main --allow-undefined` makes the reference import `env.hook` (a strong undefined function), so `main` calls
+/// the host's `hook`.
 #[test]
 fn native_weak_reference_stays_strong_after_lto_drops_the_strong_one() {
     let Some(dir) = wasm_setup() else { return };
@@ -370,29 +326,13 @@ fn native_weak_reference_stays_strong_after_lto_drops_the_strong_one() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (round-16 repair sweep
-/// of `audit14_wasmresolve::shared_library_exports_weak_export_name_function_once`;
-/// round-17 fuzzer seeds 500102, 500163, 500179, 500474, 500477, 500495,
-/// 500774 all reduce to it).
-///
-/// wasm-ld 23 exports a function carrying `export_name` under that name
-/// only, also in a `-shared` side module and also when another object
-/// refers to the function weakly. With a `-fPIC -fvisibility=default`
-/// `lib.o` defining `__attribute__((export_name("api"))) int impl(int)`
-/// (strong) and `user.o` declaring `__attribute__((weak)) int impl(int)`
-/// and calling `impl ? impl(x) * 2 : 0`, `-shared` gives the exports
-/// `__wasm_call_ctors, other, api` (either input order). bald also exports
-/// `impl`, so the side module offers a global symbol the reference library
-/// does not have: a dynamic loader resolves the library's own
-/// `GOT.func.impl` import (and other modules' references to `impl`) to it,
-/// whereas with the reference `impl` stays null and the guarded call is
-/// skipped (seed 500163 prints different output under an emscripten-style
-/// loader). The round-14 test that the repair made pass covers only a weak
-/// `export_name` definition; its documentation already named this
-/// weak-reference case. `-pie --export-dynamic` and executables agree.
-/// Likely `crates/bald-wasm-gc-walk/src/lib.rs` (the shared-library
-/// export of default-visibility symbols reached through the weak
-/// reference ignores the definition's `export_name`).
+/// wasm-ld 23 exports a function carrying `export_name` under that name only, also
+/// in a `-shared` side module and also when another object refers to the function
+/// weakly. With a `-fPIC -fvisibility=default` `lib.o` defining
+/// `__attribute__((export_name("api"))) int impl(int)` (strong) and `user.o`
+/// declaring `__attribute__((weak)) int impl(int)` and calling `impl ? impl(x) * 2
+/// : 0`, `-shared` gives the exports `__wasm_call_ctors, other, api` (either input
+/// order). `-pie --export-dynamic` and executables agree.
 #[test]
 fn shared_library_does_not_export_export_name_function_by_symbol_name_for_a_weak_reference() {
     let Some(dir) = wasm_setup() else { return };
@@ -446,8 +386,6 @@ fn clang_macho_common(dir: &Path, name: &str, source: &str) -> PathBuf {
     object
 }
 
-/// Links a dylib with bald's ld64.lld personality (`--incremental`) and
-/// returns `--stats`.
 fn ld64_incremental(dir: &Path, cache: &str, out: &Path, inputs: &[&Path]) -> String {
     let link = dir.join("ld64.lld");
     if !link.exists() {
@@ -465,26 +403,7 @@ fn ld64_incremental(dir: &Path, cache: &str, out: &Path, inputs: &[&Path]) -> St
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated (round-16 repair sweep of
-/// `audit16_incrfuzz_nonelf::macho_patch_lets_a_new_weak_definition_preempt_an_archive_member`,
-/// with a tentative definition instead of a weak one).
-///
-/// ld64 and ld64.lld 23 search an archive only for names that are still
-/// undefined, and a tentative (common) definition is not undefined: with
-/// `m0.o` reading `extern int g`, `m1.o` and `libm.a(m2.o)` defining
-/// `int g = 77` (plus `f`), a fresh link extracts `m2.o` while `m1.o` has
-/// no `g`, but once `m1.o` (built with `-fcommon`, as legacy C projects
-/// are) gains `int g;`, ld64.lld 23 and bald with `BALD_CACHE=0` leave
-/// `m2.o` out and `_g` is a zero-filled `__DATA,__common` symbol. Bald's
-/// Mach-O `--incremental` patch takes this edit (`patch-link`) and keeps
-/// `m2.o`: the relinked dylib still contains `_f` and binds `g` to the
-/// archive's `__DATA,__data` copy, so `run()` returns 77 instead of 0 and
-/// the member's constructors and other definitions stay in the image.
-/// The round-16 repair declines the patch for a new loose *weak*
-/// definition of a name an archive member supplied, but not for a new
-/// common symbol. Same on arm64 and for executables. Likely
-/// `crates/bald-macho-incr-place/src/place.rs` (the archive-preemption
-/// check only runs for `is_weak_def() && is_defined_sect()` symbols).
+/// Same on arm64 and for executables.
 #[test]
 fn macho_patch_lets_a_new_common_definition_preempt_an_archive_member() {
     if !tool_available("clang") || !tool_available("llvm-ar") {

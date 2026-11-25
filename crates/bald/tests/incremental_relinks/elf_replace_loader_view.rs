@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-38 audit: what the loader sees of an ELF image the re-placing
-//! incremental patch leaves (after 99ec9e610 and 6922840b0), compared with
-//! a fresh (`BALD_CACHE=0`) link of the same inputs and with the reference
-//! linkers.
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
@@ -11,7 +7,6 @@ fn tool_available(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
-/// A scratch directory holding `ld` and `ld.lld` symlinks to bald.
 fn scratch() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     for name in ["ld", "ld.lld"] {
@@ -79,24 +74,11 @@ fn edit_and_relink(
 /// function and leaves a jump at its old address.
 const ROOM: &str = "{ volatile int s = 1; for (int i = 0; i < x; i++) s = s * 3 + i ^ (s >> 2); return s; }";
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// LLD marks a version a library is required for `VER_FLG_WEAK` in
-/// `.gnu.version_r` when only weak references use it, and clears the mark
-/// once a strong reference does; glibc's loader then only warns where the
-/// library lacks a weak version (`weak version 'V1' not found`) and refuses
-/// to load the program where it lacks a strong one. A fresh bald ld.lld link
-/// does the same. The re-placing patch (`bald-elf-replace-dynsym`'s
-/// `Requirements`) writes a version it adds with flags 0 and keeps the
-/// flags of a version the image already requires: an edit adding
-/// `if (optional) optional(x);` against a library of the link, whose
-/// version only that weak reference needs, leaves a strong requirement, so
-/// the patched program fails to start against a build of the library
-/// without that version, which a full link's runs against. The other
-/// direction shows in a hello world: an edit adding a `puts` call to a
-/// clang PIE keeps `GLIBC_2.2.5` weak (only crtbegin's weak
-/// `__cxa_finalize` used it) where a full link clears it. Found comparing
-/// `readelf -V` of re-placed clang `-fuse-ld=lld` PIEs with fresh links.
+/// `.gnu.version_r` when only weak references use it, and clears the mark once
+/// a strong reference does; glibc's loader then only warns where the library
+/// lacks a weak version (`weak version 'V1' not found`) and refuses to load the
+/// program where it lacks a strong one.
 #[test]
 fn lld_patch_keeps_a_weakly_needed_version_weak() {
     if !tool_available("clang") || !tool_available("gcc") || !tool_available("readelf") {
@@ -148,21 +130,8 @@ fn lld_patch_keeps_a_weakly_needed_version_weak() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// GNU ld sets `EI_OSABI` to `ELFOSABI_GNU` (3) when its output has a
-/// `STB_GNU_UNIQUE` (or `STT_GNU_IFUNC`) symbol, since those values are in
-/// the OS-specific range; a fresh bald link does the same. g++ gives every
-/// static local of an inline function (and every static data member of a
-/// class template) `STB_GNU_UNIQUE` binding. An edit that adds the first
-/// such function to a C++ program is re-placed (`bald-elf-replace`) with
-/// the unique symbol in `.symtab` (and, with `-rdynamic`, in `.dynsym`),
-/// but the header keeps `ELFOSABI_SYSV`: `file` calls the patched program
-/// `SYSV` where a full link's is `GNU/Linux`, and `readelf` shows the
-/// symbol's binding as `<OS specific>: 10` instead of `UNIQUE`, so the
-/// loader view a full link has (`loader_view`'s dynamic symbol binding)
-/// differs. Found editing a two-file C++ program under `g++
-/// -Wl,--incremental`.
+/// g++ gives every static local of an inline function (and every static data
+/// member of a class template) `STB_GNU_UNIQUE` binding.
 #[test]
 fn gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol() {
     if !tool_available("g++") {
@@ -201,22 +170,6 @@ fn gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// A link makes a copy relocation for a shared library's variable only
-/// while some object reads it directly (a PIE's `-fPIE` code reads extern
-/// data PC-relatively); GNU ld 2.44 and a fresh bald link of objects that
-/// only take its address in data (`int *slot = &table[3];`) import it with
-/// an `R_X86_64_64 table + 0xc` instead. A re-placing patch of an edit that
-/// drops the last direct read but keeps such a pointer keeps the image's
-/// `R_X86_64_COPY` and its 16-byte `.dynsym` definition of `table`
-/// (`bald-elf-replace-image`'s `copied_imports` binds the remaining
-/// reference to the copy): the program then carries the library's object
-/// size, and against a newer build of the library whose `table` has grown
-/// the loader warns that `table` has a different size and copies only 16
-/// bytes, which the library itself then reads through: `lib_sum()` returns
-/// 10 instead of the 36 a full link's program prints. Found editing a
-/// program that uses a library's lookup table through a pointer.
 #[test]
 fn patch_drops_a_copy_relocation_whose_last_direct_read_goes() {
     if !tool_available("gcc") || !tool_available("readelf") {

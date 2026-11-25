@@ -1,5 +1,3 @@
-//! Mach-O backend tests: debug symbols.
-
 use bald_test_support_macho::image::{
     DylibCommand, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, be32, dylib_commands, le32, le64, load_commands, macho_sections,
     section, section_size, segments, symbol_table,
@@ -59,12 +57,6 @@ fn a_debug_build_gets_a_debug_map_instead_of_embedded_dwarf() {
     }
 }
 
-/// `-dead_strip` prunes __eh_frame, and every FDE that survives still points
-/// at its own function: moving an entry must recompute its CIE pointer and
-/// the `pc_begin` addend.
-///
-/// Written in assembly: on arm64 a C++ program has no `__eh_frame`, and only
-/// `.cfi_personality` forces the DWARF form.
 /// The debug map names a thin archive's member by its stored name, as
 /// ld64 does and dsymutil looks it up: `libt.a(deep/f.o)` for `deep/f.o` in
 /// `sub/libt.a`, not by the path it was opened by.
