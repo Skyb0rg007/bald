@@ -6,6 +6,7 @@ use crate::support::target;
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{LC_SEGMENT_64, LC_SYMTAB, c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, have_tools};
+use bald_test_support_macho::tbd::Tbd;
 
 const N_EXT: u8 = 0x01;
 const N_REF_TO_WEAK: u16 = 0x80;
@@ -41,20 +42,11 @@ fn section_flags(d: &[u8], name: &str) -> Option<(u64, u32)> {
 
 /// A libSystem stub exporting `_puts` plus a weak definition `_weak_in_lib`.
 fn write_system_stub(t: &Md) -> PathBuf {
-    let dir = t.path("sdk");
-    std::fs::create_dir_all(&dir).unwrap();
-    let targets = "arm64-macos, x86_64-macos";
-    std::fs::write(
-        dir.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {targets} ]\n\
-             install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-             exports:\n  - targets: [ {targets} ]\n    symbols: [ _puts, _objc_msgSend, dyld_stub_binder ]\n    \
-             weak-symbols: [ _weak_in_lib ]\n...\n"
-        ),
-    )
-    .unwrap();
-    dir
+    Tbd::new("/usr/lib/libSystem.B.dylib", "_puts, _objc_msgSend, dyld_stub_binder")
+        .version("1319")
+        .weak("_weak_in_lib")
+        .write(t.path("sdk/libSystem.tbd"));
+    t.path("sdk")
 }
 
 fn link(t: &Md, out: &str, arch: &str, objs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {

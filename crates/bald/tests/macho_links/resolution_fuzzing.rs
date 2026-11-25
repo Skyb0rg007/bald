@@ -2,40 +2,26 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::TARGETS;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{dylib_commands, read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::{TARGETS, Tbd};
 
 /// A TAPI v4 text stub at `<root><install>` (with a `.tbd` suffix).
 fn write_stub(root: &Path, install: &str, symbols: &str, extra: &str) -> PathBuf {
     let path = root.join(install.trim_start_matches('/').replace(".B.dylib", ".tbd").replace(".dylib", ".tbd"));
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(
-        &path,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '{install}'\n\
-             current-version: 1\n{extra}exports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]\n...\n"
-        ),
-    )
-    .unwrap();
-    path
+    Tbd::new(install, symbols).version("1").head(extra).write(path)
 }
 
 /// A stand-in SDK root holding a libSystem stub.
 fn sdk(t: &Md) -> PathBuf {
     let root = t.path("sdk");
     write_stub(&root, "/usr/lib/libSystem.B.dylib", "_puts, dyld_stub_binder", "");
-    std::fs::write(
-        root.join("usr/lib/libobjc.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libobjc.A.dylib'\n\
-             current-version: 228\nexports:\n  - targets: {TARGETS}\n    symbols: [ _objc_msgSend ]\n    \
-             objc-classes: [ NSObject ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new("/usr/lib/libobjc.A.dylib", "_objc_msgSend")
+        .version("228")
+        .tail("    objc-classes: [ NSObject ]\n")
+        .write(root.join("usr/lib/libobjc.tbd"));
     root
 }
 

@@ -4,6 +4,7 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld_path;
+use bald_test_support_wasm_reader::{leb, name, section};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
@@ -35,45 +36,6 @@ pub(crate) fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> P
     object
 }
 
-/// The function names of the `name` section, by function index.
-pub(crate) fn function_names(module: &[u8]) -> Vec<(u64, String)> {
-    let Some((_, _, payload)) = sections(module).into_iter().find(|(id, name, _)| *id == 0 && name == "name") else {
-        return Vec::new();
-    };
-    let mut at = 0;
-    while at < payload.len() {
-        let kind = payload[at];
-        at += 1;
-        let size = leb(payload, &mut at) as usize;
-        let end = at + size;
-        if kind == 1 {
-            let count = leb(payload, &mut at);
-            return (0..count)
-                .map(|_| {
-                    let index = leb(payload, &mut at);
-                    (index, wasm_name(payload, &mut at))
-                })
-                .collect();
-        }
-        at = end;
-    }
-    Vec::new()
-}
-
-pub(crate) fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
 pub(crate) fn wasm_linker(reference: bool) -> Command {
     if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
@@ -102,40 +64,9 @@ pub(crate) fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u
     (modules.pop().unwrap(), bald)
 }
 
-pub(crate) fn name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
-}
-
-/// The payload of each section, with custom sections keyed by name.
-pub(crate) fn sections(module: &[u8]) -> Vec<(u8, String, &[u8])> {
-    let mut at = 8;
-    let mut out = Vec::new();
-    while at < module.len() {
-        let id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        let end = at + size;
-        let mut payload = at;
-        let name = if id == 0 { wasm_name(module, &mut payload) } else { String::new() };
-        out.push((id, name, &module[payload..end]));
-        at = end;
-    }
-    out
-}
-
 pub(crate) fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
     wasm_link_output(reference, args, out);
     std::fs::read(out).unwrap()
-}
-
-pub(crate) fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
-    let len = leb(bytes, at) as usize;
-    let name = String::from_utf8_lossy(&bytes[*at..*at + len]).into_owned();
-    *at += len;
-    name
 }
 
 /// A scratch directory, when `tools` and the reference wasm-ld exist.
@@ -161,24 +92,6 @@ pub(crate) fn wasm_setup() -> Option<tempfile::TempDir> {
 /// A scratch directory, when clang, llvm-ar and the reference wasm-ld exist.
 pub(crate) fn setup_with_ar() -> Option<tempfile::TempDir> {
     setup_with(&["clang", "llvm-ar"])
-}
-
-/// The payload of the first section with this `id` (and, for custom
-/// sections, this name).
-pub(crate) fn section(module: &[u8], id: u8, custom: &str) -> Vec<u8> {
-    let mut at = 8;
-    while at < module.len() {
-        let section_id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        let end = at + size;
-        let mut start = at;
-        if section_id == id && (id != 0 || name(module, &mut start) == custom) {
-            return module[start..end].to_vec();
-        }
-        at = end;
-    }
-    Vec::new()
 }
 
 /// The names in one `name` subsection (1: functions, 7: globals), in index

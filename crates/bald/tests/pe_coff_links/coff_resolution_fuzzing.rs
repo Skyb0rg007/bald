@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::kernel32_import;
 use crate::support::{exit_code, gnu_ld, have, link_both, mingw_cc};
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -416,12 +417,7 @@ fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
 
 /// A kernel32 import library with `ExitProcess`, as `libk32.a`.
 fn mingw_kernel32(t: &P) {
-    std::fs::write(t.path("k32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
-    run(Command::new("llvm-dlltool")
-        .args(["-m", "i386:x86-64", "-d"])
-        .arg(t.path("k32.def"))
-        .arg("-l")
-        .arg(t.path("libk32.a")));
+    kernel32_import(t, &["llvm-dlltool", "-m", "i386:x86-64"], &t.path("libk32.a"));
 }
 
 /// GNU ld loads an archive member when it searches the archive, at the

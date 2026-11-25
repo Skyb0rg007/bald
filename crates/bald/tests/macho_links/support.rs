@@ -4,12 +4,11 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_macho::macho::Md;
 use bald_test_support_macho::macho::assert_success;
 use bald_test_support_macho::macho::llvm_tool;
+use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Output;
-
-pub(crate) const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 
 pub(crate) fn run_linker(program: &Path, bald: bool, args: &[&str], out: &Path, inputs: &[&Path]) -> Output {
     let mut command = Command::new(program);
@@ -76,54 +75,26 @@ pub(crate) fn target(arch: &str) -> String {
 
 /// A libSystem stub exporting the few C library names these tests import.
 pub(crate) fn write_system_stub(t: &Md) -> PathBuf {
-    let dir = t.path("sdk");
-    std::fs::create_dir_all(&dir).unwrap();
-    let targets = "arm64-macos, x86_64-macos";
-    std::fs::write(
-        dir.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {targets} ]\n\
-             install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-             exports:\n  - targets: [ {targets} ]\n    symbols: [ _puts, ___cxa_atexit, dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
-    dir
+    Tbd::new("/usr/lib/libSystem.B.dylib", "_puts, ___cxa_atexit, dyld_stub_binder")
+        .version("1319")
+        .write(t.path("sdk/libSystem.tbd"));
+    t.path("sdk")
 }
 
 /// A libSystem stub with what the inputs here import.
 pub(crate) fn system_tbd(t: &Md) -> PathBuf {
-    let system = t.path("libSystem.tbd");
-    std::fs::write(
-        &system,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             exports:\n  - targets: {TARGETS}\n    symbols: [ dyld_stub_binder, _printf ]\n...\n"
-        ),
-    )
-    .unwrap();
-    system
+    Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder, _printf").write(t.path("libSystem.tbd"))
 }
 
 /// A stand-in SDK: libSystem and a libobjc stub.
 pub(crate) fn objc_sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    let stub = |file: &str, install: &str, symbols: &str| {
-        std::fs::write(
-            lib.join(file),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '{install}'\n\
-                 current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
-    };
-    stub("libSystem.tbd", "/usr/lib/libSystem.B.dylib", "_printf, _puts, dyld_stub_binder");
-    stub("libobjc.tbd", "/usr/lib/libobjc.A.dylib", "_objc_msgSend, __objc_empty_cache");
-    root
+    stub_sdk(
+        t.path("sdk"),
+        &[
+            ("libSystem.tbd", Tbd::new("/usr/lib/libSystem.B.dylib", "_printf, _puts, dyld_stub_binder").version("1")),
+            ("libobjc.tbd", Tbd::new("/usr/lib/libobjc.A.dylib", "_objc_msgSend, __objc_empty_cache").version("1")),
+        ],
+    )
 }
 
 /// A stand-in SDK root with libSystem and the text stubs in `stubs`
@@ -138,14 +109,7 @@ pub(crate) fn sdk_with_stubs(t: &Md, stubs: &[(&str, &str)]) -> PathBuf {
         } else {
             format!("/usr/lib/lib{name}.dylib")
         };
-        std::fs::write(
-            root.join(format!("usr/lib/lib{name}.tbd")),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '{install}'\n\
-                 current-version: 1\nexports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
+        Tbd::new(&install, symbols).version("1").write(root.join(format!("usr/lib/lib{name}.tbd")));
     }
     root
 }

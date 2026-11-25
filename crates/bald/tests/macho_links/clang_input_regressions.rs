@@ -5,32 +5,21 @@ use std::process::{Command, Output};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
+use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 
 /// A stand-in SDK whose libSystem stub exports `_puts`, plus `libw`, a
 /// dylib exporting the weak definition `_wdef` and the strong `_strong`.
 fn sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    std::fs::write(
-        lib.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ _puts, dyld_stub_binder, __tlv_bootstrap ]\n...\n"
-        ),
+    stub_sdk(
+        t.path("sdk"),
+        &[
+            (
+                "libSystem.tbd",
+                Tbd::new("/usr/lib/libSystem.B.dylib", "_puts, dyld_stub_binder, __tlv_bootstrap").version("1"),
+            ),
+            ("libw.tbd", Tbd::new("/usr/lib/libw.dylib", "_strong").version("1").weak("_wdef")),
+        ],
     )
-    .unwrap();
-    std::fs::write(
-        lib.join("libw.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libw.dylib'\n\
-             current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ _strong ]\n\
-             \x20   weak-symbols: [ _wdef ]\n...\n"
-        ),
-    )
-    .unwrap();
-    root
 }
 
 fn link(program: &Path, arch: &str, root: &Path, out: &Path, args: &[&str]) -> Output {

@@ -2,34 +2,25 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::TARGETS;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{dylib_commands, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 
 const LC_LOAD_DYLIB: u32 = 0xc;
 const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
 
 /// A stand-in SDK root with libSystem and a `liblog` text stub.
 fn macho_sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
-    for (file, install, symbols) in [
-        ("libSystem.tbd", "/usr/lib/libSystem.B.dylib", "dyld_stub_binder"),
-        ("liblog.tbd", "/usr/lib/liblog.dylib", "_log_event, _log_optional"),
-    ] {
-        std::fs::write(
-            root.join("usr/lib").join(file),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '{install}'\n\
-                 current-version: 1\nexports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
-    }
-    root
+    stub_sdk(
+        t.path("sdk"),
+        &[
+            ("libSystem.tbd", Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder").version("1")),
+            ("liblog.tbd", Tbd::new("/usr/lib/liblog.dylib", "_log_event, _log_optional").version("1")),
+        ],
+    )
 }
 
 /// The load commands naming `/usr/lib/liblog.dylib` in the image `linker`

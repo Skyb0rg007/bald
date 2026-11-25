@@ -64,20 +64,6 @@ pub(crate) fn first_line(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).lines().next().unwrap_or("").to_owned()
 }
 
-pub(crate) fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
 pub(crate) fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
     let path = dir.join(archive);
     let status = Command::new("llvm-ar").arg("rcs").arg(&path).args(members).status().unwrap();
@@ -122,14 +108,7 @@ pub(crate) fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry
 }
 
 pub(crate) fn run_program(program: &Path, args: &[&OsStr], out: &Path) -> Output {
-    Command::new(program)
-        .env("BALD_CACHE", "0")
-        .env("RUST_BACKTRACE", "0")
-        .args(args)
-        .arg("-o")
-        .arg(out)
-        .output()
-        .unwrap()
+    run_command(&mut Command::new(program), args, out)
 }
 
 pub(crate) fn run_command(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {

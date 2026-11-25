@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_wasm_reader::export_names;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::leb;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -119,36 +119,6 @@ fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     std::fs::read(out).unwrap()
-}
-
-fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
-    let len = leb(bytes, at) as usize;
-    let name = String::from_utf8_lossy(&bytes[*at..*at + len]).into_owned();
-    *at += len;
-    name
-}
-
-/// The export names of a module, in export-section order.
-fn export_names(module: &[u8]) -> Vec<String> {
-    let mut at = 8;
-    while at < module.len() {
-        let id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        if id == 7 {
-            let mut at = at;
-            let count = leb(module, &mut at);
-            let mut names = Vec::new();
-            for _ in 0..count {
-                names.push(wasm_name(module, &mut at));
-                at += 1;
-                leb(module, &mut at);
-            }
-            return names;
-        }
-        at += size;
-    }
-    Vec::new()
 }
 
 /// wasm-ld exports in symbol-table insertion order, and `--wrap` only remaps

@@ -3,10 +3,11 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::run_program;
+use crate::support::{run_command, run_program};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
+use bald_test_support_macho::tbd::{TARGETS, Tbd};
 
 /// A scratch directory, when clang, clang++, llvm-ar, llvm-objdump and the
 /// reference `flavor` exist.
@@ -68,22 +69,15 @@ fn weak_defines(image: &Path) -> bool {
     u32::from_le_bytes(data[24..28].try_into().unwrap()) & 0x8000 != 0
 }
 
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
-
 /// A stand-in SDK whose `libc++.tbd` is shaped like the macOS SDK's: the
 /// `libc++.1.dylib` document re-exports `libc++abi.dylib`, whose document
 /// lists `operator new`/`operator delete` under `weak-symbols`.
 fn cxx_sdk(dir: &Path) -> PathBuf {
     let lib = dir.join("sdk/usr/lib");
     std::fs::create_dir_all(&lib).unwrap();
-    std::fs::write(
-        lib.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             current-version: 1351\nexports:\n  - targets: {TARGETS}\n    symbols: [ _malloc, _free, dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new("/usr/lib/libSystem.B.dylib", "_malloc, _free, dyld_stub_binder")
+        .version("1351")
+        .write(lib.join("libSystem.tbd"));
     std::fs::write(
         lib.join("libc++.tbd"),
         format!(
@@ -166,14 +160,7 @@ fn strong_override_of_a_reexported_weak_definition_is_announced() {
 fn libsystem_sdk(dir: &Path) -> PathBuf {
     let lib = dir.join("sdk/usr/lib");
     std::fs::create_dir_all(&lib).unwrap();
-    std::fs::write(
-        lib.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             current-version: 1351\nexports:\n  - targets: {TARGETS}\n    symbols: [ _puts, dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new("/usr/lib/libSystem.B.dylib", "_puts, dyld_stub_binder").version("1351").write(lib.join("libSystem.tbd"));
     std::fs::write(
         lib.join("libdefaults.tbd"),
         format!(
@@ -296,14 +283,7 @@ fn weak_data_reference_to_a_lazy_member_is_not_imported_dynamically() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "-9", "reference program output");
     let mut command = Command::new(bald_executable());
     command.arg("--wasm");
-    let bald = command
-        .env("BALD_CACHE", "0")
-        .env("RUST_BACKTRACE", "0")
-        .args(args)
-        .arg("-o")
-        .arg(dir.join("bald.wasm"))
-        .output()
-        .unwrap();
+    let bald = run_command(&mut command, &args, &dir.join("bald.wasm"));
     assert!(
         bald.status.success(),
         "wasm-ld 23 leaves the lazy, weakly referenced `D0` unimported (address 0); bald rejected the link: {}",

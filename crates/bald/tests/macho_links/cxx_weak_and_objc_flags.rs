@@ -7,6 +7,7 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::le32;
 use bald_test_support_macho::macho::{Md, assert_success, have_clangxx};
+use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 
 const MH_WEAK_DEFINES: u32 = 0x8000;
 const MH_BINDS_TO_WEAK: u32 = 0x1_0000;
@@ -14,30 +15,19 @@ const MH_BINDS_TO_WEAK: u32 = 0x1_0000;
 /// A stand-in SDK whose libc++ stub defines `operator new`/`operator delete`
 /// weakly, as the macOS SDK's `libc++.tbd` lists them under `weak-symbols`.
 fn cxx_sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    std::fs::write(
-        lib.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\n\
-             install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-             exports:\n  - targets: {targets}\n    symbols: [ _malloc, _free, _puts, dyld_stub_binder ]\n...\n"
-        ),
+    stub_sdk(
+        t.path("sdk"),
+        &[
+            (
+                "libSystem.tbd",
+                Tbd::new("/usr/lib/libSystem.B.dylib", "_malloc, _free, _puts, dyld_stub_binder").version("1319"),
+            ),
+            (
+                "libc++.tbd",
+                Tbd::new("/usr/lib/libc++.1.dylib", "__ZNSt3__14coutE").version("1500").weak("__ZdlPv, __Znwm"),
+            ),
+        ],
     )
-    .unwrap();
-    std::fs::write(
-        lib.join("libc++.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\n\
-             install-name: '/usr/lib/libc++.1.dylib'\ncurrent-version: 1500\n\
-             exports:\n  - targets: {targets}\n    symbols: [ __ZNSt3__14coutE ]\n    \
-             weak-symbols: [ __ZdlPv, __Znwm ]\n...\n"
-        ),
-    )
-    .unwrap();
-    root
 }
 
 fn header_flags(path: &Path) -> u32 {

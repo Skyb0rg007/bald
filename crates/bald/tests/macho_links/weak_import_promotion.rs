@@ -4,26 +4,20 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::dylib_commands;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 use std::process::Command;
 
 #[test]
 fn original_strong_ir_reference_promotes_native_weak_import_after_optimization() {
     assert!(have_tools(), "clang and LLVM tools are required for this regression");
     let t = Md::new();
-    let root = t.path("sdk");
-    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
-    for (file, install, symbols) in
-        [("libSystem.tbd", "libSystem.B.dylib", "dyld_stub_binder"), ("libnew.tbd", "libnew.dylib", "_newapi")]
-    {
-        std::fs::write(
-            root.join("usr/lib").join(file),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n\
-             install-name: '/usr/lib/{install}'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
-    }
+    let root = stub_sdk(
+        t.path("sdk"),
+        &[
+            ("libSystem.tbd", Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder")),
+            ("libnew.tbd", Tbd::new("/usr/lib/libnew.dylib", "_newapi")),
+        ],
+    );
     for arch in ["arm64", "x86_64"] {
         for strong_history in [false, true] {
             let tag = format!("{arch}_{strong_history}");

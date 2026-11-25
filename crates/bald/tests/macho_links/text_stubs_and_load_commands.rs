@@ -1,24 +1,16 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::TARGETS;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, have_tools};
+use bald_test_support_macho::tbd::{TARGETS, Tbd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// Writes a TAPI v4 stub for `install` exporting `symbols` at `path`.
 fn stub(path: &Path, install: &str, symbols: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(
-        path,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '{install}'\n\
-             exports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new(install, symbols).write(path);
 }
 
 /// An SDK-like root: libSystem, two frameworks and a plain library.
@@ -131,15 +123,11 @@ fn ld64_later_weak_occurrence_weak_imports_symbols_of_a_reexported_public_librar
     let root = t.path("sdk");
     stub(&root.join("usr/lib/libSystem.tbd"), "/usr/lib/libSystem.B.dylib", "dyld_stub_binder");
     stub(&root.join("usr/lib/librender.tbd"), "/usr/lib/librender.dylib", "_render");
-    std::fs::write(
-        root.join("usr/lib/libui.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libui.dylib'\n\
-             reexported-libraries:\n  - targets: {TARGETS}\n    libraries: [ '/usr/lib/librender.dylib' ]\n\
-             exports:\n  - targets: {TARGETS}\n    symbols: [ _ui_open ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new("/usr/lib/libui.dylib", "_ui_open")
+        .head(&format!(
+            "reexported-libraries:\n  - targets: {TARGETS}\n    libraries: [ '/usr/lib/librender.dylib' ]\n"
+        ))
+        .write(root.join("usr/lib/libui.tbd"));
     let main = t.cc(
         "main.c",
         "int ui_open(void); int render(void);\n\

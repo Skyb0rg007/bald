@@ -1,14 +1,10 @@
 #![cfg(unix)]
+use bald_test_support_incremental::checked;
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::have_arm64_clang;
 use std::path::Path;
 use std::process::Command;
 
-fn checked(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stderr).unwrap()
-}
 fn compile(dir: &Path, output: &Path, source: &str) {
     std::fs::write(dir.join("source.s"), source).unwrap();
     checked(

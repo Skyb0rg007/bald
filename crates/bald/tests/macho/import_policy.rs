@@ -1,12 +1,12 @@
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, fixups_text, have_tools, sym_addr};
+use bald_test_support_macho::tbd::Tbd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn stub(t: &Md, name: &str, exports: &str) -> PathBuf {
     let path = t.path(&format!("{name}.tbd"));
-    std::fs::write(&path, format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: '{}'\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ {exports} ]\n...\n", path.display())).unwrap();
-    path
+    Tbd::new(&path.display().to_string(), exports).targets("[ arm64-macos ]").write(&path)
 }
 
 fn link(t: &Md, name: &str, inputs: &[&Path], extra: &[&str], cached: bool) -> (PathBuf, Output) {

@@ -6,6 +6,8 @@ use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 #[cfg(target_os = "linux")]
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+#[cfg(target_os = "linux")]
+use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Output;
@@ -121,27 +123,11 @@ pub(crate) fn libp_weak(image: &Path) -> bool {
     panic!("no load command for libp.dylib in {}", image.display());
 }
 
-/// A stand-in SDK: libSystem exporting `system`, and `libp.dylib` exporting
-/// `libp` (with `weak`, the weak definitions' line).
+/// A stand-in SDK: libSystem exporting `system`, and the `libp.dylib` stub
+/// `libp`.
 #[cfg(target_os = "linux")]
-pub(crate) fn macho_sdk(t: &Md, system: &str, libp: &str, weak: &str) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    for (file, install, symbols, weak) in
-        [("libSystem.tbd", "libSystem.B.dylib", system, ""), ("libp.tbd", "libp.dylib", libp, weak)]
-    {
-        std::fs::write(
-            lib.join(file),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/{install}'\n\
-                 exports:\n  - targets: {targets}\n    symbols: [ {symbols} ]{weak}\n...\n"
-            ),
-        )
-        .unwrap();
-    }
-    root
+pub(crate) fn macho_sdk(t: &Md, system: &str, libp: Tbd) -> PathBuf {
+    stub_sdk(t.path("sdk"), &[("libSystem.tbd", Tbd::new("/usr/lib/libSystem.B.dylib", system)), ("libp.tbd", libp)])
 }
 
 #[cfg(target_os = "linux")]
@@ -170,7 +156,7 @@ pub(crate) fn macho_edit(
         return None;
     }
     let t = Md::new();
-    let root = macho_sdk(&t, system, "_p1", "\n    weak-symbols: [ _pw ]");
+    let root = macho_sdk(&t, system, Tbd::new("/usr/lib/libp.dylib", "_p1").weak("_pw"));
     let triple = format!("{arch}-apple-macos11");
     let target = ["clang", "-target", triple.as_str()];
     let fixed = t.compile(&target, "fixed.c", fixed, &[&["-O1"], fixed_flags].concat());

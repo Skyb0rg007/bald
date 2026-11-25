@@ -89,9 +89,11 @@ dependencies = [
  "bald-test-support-lld-work",
  "bald-test-support-lto",
  "bald-test-support-macho",
+ "bald-test-support-output-edits",
  "bald-test-support-pe",
  "bald-test-support-relink",
  "bald-test-support-relink-program",
+ "bald-test-support-wasm-reader",
  "bald-wasm-binary",
  "bald-wasm-frontend",
  "bald-wasm-lib",
@@ -17531,6 +17533,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-output-edits"
+version = "1.0.0"
+dependencies = [
+ "bald-test-support-relink",
+]
+
+[[package]]
 name = "bald-test-support-output-section"
 version = "1.0.0"
 dependencies = [
@@ -17640,6 +17649,10 @@ dependencies = [
  "wasm-encoder",
  "wasmparser",
 ]
+
+[[package]]
+name = "bald-test-support-wasm-reader"
+version = "1.0.0"
 
 [[package]]
 name = "bald-test-support-wasm-types"

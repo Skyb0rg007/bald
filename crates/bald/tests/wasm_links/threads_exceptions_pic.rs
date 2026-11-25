@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{compile, leb, link, name, wasm_setup};
+use crate::support::{compile, link, wasm_setup};
+use bald_test_support_wasm_reader::{leb, name};
 
 /// The function imports (`module.field`), in order.
 fn function_imports(module: &[u8]) -> Vec<String> {

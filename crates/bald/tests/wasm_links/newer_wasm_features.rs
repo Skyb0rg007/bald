@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 
-use crate::support::{compile, leb, sections, setup_with, wasm_link, wasm_name};
+use crate::support::{compile, setup_with, wasm_link};
+use bald_test_support_wasm_reader::{leb, name, sections};
 
 /// A scratch directory, when clang, llvm-mc and the reference wasm-ld exist.
 fn wasm_setup() -> Option<tempfile::TempDir> {
@@ -17,7 +18,7 @@ fn exports(module: &[u8]) -> Vec<(String, u8)> {
     let count = leb(payload, &mut at);
     let mut exports = Vec::new();
     for _ in 0..count {
-        let name = wasm_name(payload, &mut at);
+        let name = name(payload, &mut at);
         let kind = payload[at];
         at += 1;
         leb(payload, &mut at);

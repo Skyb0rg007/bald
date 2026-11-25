@@ -1,12 +1,7 @@
 //! Moving a thin archive changes the base of its relative member paths.
 use bald_test_support_base::bald_executable;
+use bald_test_support_incremental::checked;
 use std::process::Command;
-
-fn checked(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stderr).unwrap()
-}
 
 #[test]
 fn moved_thin_archives_use_the_current_directory() {

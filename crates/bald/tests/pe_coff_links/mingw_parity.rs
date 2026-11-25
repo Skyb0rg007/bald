@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::section_names;
 use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -43,16 +44,6 @@ fn bald_gnu(out: &Path, inputs: &[&Path]) {
         .args(["--no-fork", "-m", "i386pep", "-e", "entry", "-o"])
         .arg(out)
         .args(inputs));
-}
-
-/// Section names (long names resolved) of an image, in header order.
-fn section_names(image: &Path) -> Vec<String> {
-    let out = Command::new("llvm-readobj").arg("--sections").arg(image).output().unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("Name: "))
-        .map(|name| name.split(' ').next().unwrap().to_string())
-        .collect()
 }
 
 /// `(address, kind, name)` rows of `llvm-nm`.

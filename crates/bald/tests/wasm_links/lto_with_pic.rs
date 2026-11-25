@@ -3,7 +3,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{leb, limits, wasm_linker, wasm_name, wasm_setup};
+use crate::support::{limits, wasm_linker, wasm_setup};
+use bald_test_support_wasm_reader::{leb, name};
 
 /// Compiles C `source` at -O2 for `target` with `flags` into `dir/name.o`.
 fn wasm_compile(dir: &Path, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -39,8 +40,8 @@ fn imports(module: &Path) -> Vec<String> {
         let end = at + size;
         if id == 2 {
             for _ in 0..leb(&bytes, &mut at) {
-                let module = wasm_name(&bytes, &mut at);
-                let field = wasm_name(&bytes, &mut at);
+                let module = name(&bytes, &mut at);
+                let field = name(&bytes, &mut at);
                 imports.push(format!("{module}.{field}"));
                 let kind = bytes[at];
                 at += 1;

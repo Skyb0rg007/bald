@@ -1,5 +1,6 @@
 #![cfg(unix)]
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::Tbd;
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
@@ -16,9 +17,7 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
     let stub = |weak| {
         let symbols = if weak { unused.clone() } else { format!("_api, {unused}") };
         let weak = if weak { "    weak-symbols: [ _api ]\n" } else { "" };
-        let bytes = format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libcache-test.dylib'\ncurrent-version: 2\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ {symbols} ]\n{weak}...\n"
-        );
+        let bytes = Tbd::new("/usr/lib/libcache-test.dylib", &symbols).version("2").tail(weak).text();
         assert!(bytes.len() > 64 << 10);
         std::fs::write(t.path("stub.tbd"), bytes).unwrap();
     };

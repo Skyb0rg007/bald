@@ -2,7 +2,8 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use crate::support::{leb, wasm_compile_o1, wasm_link_output, wasm_name, wasm_setup};
+use crate::support::{wasm_compile_o1, wasm_link_output, wasm_setup};
+use bald_test_support_wasm_reader::{leb, name};
 
 /// The `module.field flags` rows of the `dylink.0` import-info subsection
 /// (`WASM_DYLINK_IMPORT_INFO`, 4), which loaders such as Emscripten's read
@@ -16,7 +17,7 @@ fn dylink_import_info(module: &Path) -> Vec<String> {
         at += 1;
         let size = leb(&bytes, &mut at) as usize;
         let end = at + size;
-        if id == 0 && wasm_name(&bytes, &mut at) == "dylink.0" {
+        if id == 0 && name(&bytes, &mut at) == "dylink.0" {
             while at < end {
                 let kind = bytes[at];
                 at += 1;
@@ -24,8 +25,8 @@ fn dylink_import_info(module: &Path) -> Vec<String> {
                 let next = at + length;
                 if kind == 4 {
                     for _ in 0..leb(&bytes, &mut at) {
-                        let module = wasm_name(&bytes, &mut at);
-                        let field = wasm_name(&bytes, &mut at);
+                        let module = name(&bytes, &mut at);
+                        let field = name(&bytes, &mut at);
                         let flags = leb(&bytes, &mut at);
                         rows.push(format!("{module}.{field} {flags:#x}"));
                     }

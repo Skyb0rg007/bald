@@ -7,6 +7,7 @@ use crate::support::run_program;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
+use bald_test_support_macho::tbd::Tbd;
 
 /// A scratch directory, when clang, llvm-objdump and the reference `flavor`
 /// exist.
@@ -63,26 +64,10 @@ fn reexports(image: &Path) -> Vec<String> {
 fn flat_namespace_reexport_names_its_dylib_ordinal() {
     let Some(dir) = setup(Flavor::Ld64Lld) else { return };
     let dir = dir.path();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    let lib = dir.join("sdk/usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    std::fs::write(
-        lib.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             current-version: 1351\nexports:\n  - targets: {targets}\n    symbols: [ dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
-    let dep = dir.join("libdep.tbd");
-    std::fs::write(
-        &dep,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libdep.dylib'\n\
-             current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ _fwd ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder")
+        .version("1351")
+        .write(dir.join("sdk/usr/lib/libSystem.tbd"));
+    let dep = Tbd::new("/usr/lib/libdep.dylib", "_fwd").version("1").write(dir.join("libdep.tbd"));
     let list = dir.join("exports.txt");
     std::fs::write(&list, "_fwd\n_run\n").unwrap();
     let sdk = dir.join("sdk");

@@ -6,22 +6,11 @@ use crate::support::target;
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::symbol_table;
 use bald_test_support_macho::macho::{Md, have_tools};
-
-const TARGETS: &str = "arm64-macos, x86_64-macos";
+use bald_test_support_macho::tbd::Tbd;
 
 /// A text stub named `file` with `install` as its install name, exporting `symbols`.
 fn write_stub(dir: &Path, file: &str, install: &str, symbols: &str) -> PathBuf {
-    std::fs::create_dir_all(dir).unwrap();
-    let path = dir.join(file);
-    std::fs::write(
-        &path,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {TARGETS} ]\ninstall-name: '{install}'\n\
-             current-version: 1\nexports:\n  - targets: [ {TARGETS} ]\n    symbols: [ {symbols} ]\n...\n"
-        ),
-    )
-    .unwrap();
-    path
+    Tbd::new(install, symbols).version("1").write(dir.join(file))
 }
 
 fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {

@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{leb, limits, link, name, names, section, setup_with};
+use crate::support::{limits, link, names, setup_with};
+use bald_test_support_wasm_reader::{leb, name, section};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

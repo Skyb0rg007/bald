@@ -1,24 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{archive, compile, leb, link_both, name, section, setup_with_ar};
+use crate::support::{archive, compile, link_both, setup_with_ar};
+use bald_test_support_wasm_reader::{export_names, leb, name, section};
 use std::path::{Path, PathBuf};
-
-/// The export names, in order.
-fn exports(module: &[u8]) -> Vec<String> {
-    let payload = section(module, 7, "");
-    if payload.is_empty() {
-        return Vec::new();
-    }
-    let mut at = 0;
-    let count = leb(&payload, &mut at);
-    (0..count)
-        .map(|_| {
-            let export = name(&payload, &mut at);
-            at += 1;
-            leb(&payload, &mut at);
-            export
-        })
-        .collect()
-}
 
 /// The `linking` section's symbol table, in order: each symbol's name, or
 /// `?<kind>` for an undefined symbol without a name, `section` for section
@@ -147,15 +130,15 @@ fn exported_table_follows_legacy_object_symbols() {
     );
     let inputs = [main, crt1];
     let (reference, bald) = link_both(dir, &["--export-table"], &inputs);
-    let expected = exports(&reference);
+    let expected = export_names(&reference);
     assert_eq!(expected, ["memory", "__indirect_function_table", "_start"]);
-    assert_eq!(exports(&bald), expected, "--export-table");
+    assert_eq!(export_names(&bald), expected, "--export-table");
     let (reference, bald) = link_both(dir, &["--export-all"], &inputs);
-    let expected = exports(&reference);
+    let expected = export_names(&reference);
     let table = expected.iter().position(|e| e == "__indirect_function_table").unwrap();
     let start = expected.iter().position(|e| e == "_start").unwrap();
     assert!(table < start, "{expected:?}");
-    assert_eq!(exports(&bald), expected, "--export-all");
+    assert_eq!(export_names(&bald), expected, "--export-all");
 }
 
 fn compile_legacy(dir: &Path, name: &str, source: &str) -> PathBuf {
@@ -194,7 +177,7 @@ fn exported_legacy_table_keeps_archive_replay_position() {
     for inputs in [[main, libcrt], [libmain, crt]] {
         for flag in ["--export-table", "--export-all"] {
             let (reference, bald) = link_both(dir, &[flag], &inputs);
-            assert_eq!(exports(&bald), exports(&reference), "{flag}: {inputs:?}");
+            assert_eq!(export_names(&bald), export_names(&reference), "{flag}: {inputs:?}");
         }
     }
 }

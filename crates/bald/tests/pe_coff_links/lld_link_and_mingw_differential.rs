@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::section_names;
 use crate::support::x64;
 use bald_test_support_base::bald_as;
 use bald_test_support_pe::pe::{P, bald, bald_as_lld_link, readobj, tools};
@@ -18,15 +19,6 @@ fn link(t: &P, out: &str, inputs: &[&Path], extra: &[&str]) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "bald lld-link failed: {}", String::from_utf8_lossy(&output.stderr));
     image
-}
-
-/// The image's section names in header order.
-fn section_names(image: &Path) -> Vec<String> {
-    readobj(&["--sections"], image)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("Name: "))
-        .map(|name| name.split(' ').next().unwrap().to_string())
-        .collect()
 }
 
 /// LLD's `Writer::createSections` creates the standard output sections first,

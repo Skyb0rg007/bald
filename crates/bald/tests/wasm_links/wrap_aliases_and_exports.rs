@@ -3,25 +3,10 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{compile, function_names, leb, sections, wasm_link, wasm_name, wasm_setup};
+use crate::support::{compile, wasm_link, wasm_setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// The export names of a module, in export-section order.
-fn export_names(module: &[u8]) -> Vec<String> {
-    let Some((_, _, payload)) = sections(module).into_iter().find(|(id, _, _)| *id == 7) else {
-        return Vec::new();
-    };
-    let mut at = 0;
-    let count = leb(payload, &mut at);
-    let mut names = Vec::new();
-    for _ in 0..count {
-        names.push(wasm_name(payload, &mut at));
-        at += 1;
-        leb(payload, &mut at);
-    }
-    names
-}
+use bald_test_support_wasm_reader::{export_names, function_names};
 
 /// wasm-ld names every function in the `name` section after the first symbol
 /// its object defines for it. `--wrap=al` only swaps which symbol the names

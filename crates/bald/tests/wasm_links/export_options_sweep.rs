@@ -3,7 +3,8 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Output;
 
-use crate::support::{leb, wasm_compile_o1, wasm_linker, wasm_name, wasm_setup};
+use crate::support::{wasm_compile_o1, wasm_linker, wasm_setup};
+use bald_test_support_wasm_reader::export_names;
 
 fn run(reference: bool, args: &[&OsStr], out: &Path) -> Output {
     wasm_linker(reference).args(args).arg("-o").arg(out).output().unwrap()
@@ -30,31 +31,6 @@ fn link_both(dir: &Path, options: &[&str], inputs: &[&Path]) -> (Vec<u8>, Vec<u8
     (modules.pop().unwrap(), bald)
 }
 
-/// Export names in export-section order (what `WebAssembly.Module.exports`
-/// reports).
-fn exports(module: &[u8]) -> Vec<String> {
-    let mut at = 8;
-    while at < module.len() {
-        let id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        if id == 7 {
-            let payload = &module[at..at + size];
-            let mut p = 0;
-            let count = leb(payload, &mut p);
-            let mut names = Vec::new();
-            for _ in 0..count {
-                names.push(wasm_name(payload, &mut p));
-                p += 1;
-                leb(payload, &mut p);
-            }
-            return names;
-        }
-        at += size;
-    }
-    Vec::new()
-}
-
 /// wasm-ld 23 defines `__start_<sec>`/`__stop_<sec>` only for output data
 /// segments with a C-identifier name, so `--export-if-defined=__start_em_asm`
 /// is silently dropped when the `em_asm` section's only object was garbage
@@ -77,9 +53,9 @@ fn export_if_defined_bounds_of_a_collected_section_are_dropped() {
         &["--no-entry", "--export=go", "--export-if-defined=__start_em_asm", "--export-if-defined=__stop_em_asm"],
         &[&main, &em],
     );
-    let expected = exports(&reference);
+    let expected = export_names(&reference);
     assert_eq!(expected, ["memory", "go"]);
-    assert_eq!(exports(&bald), expected);
+    assert_eq!(export_names(&bald), expected);
 }
 
 /// wasm-ld 23 makes the section bounds in output segment order, `__start_` then
@@ -105,20 +81,20 @@ fn section_bound_exports_follow_segment_order() {
         names.into_iter().filter(|name| name.starts_with("__start_") || name.starts_with("__stop_")).collect()
     };
     let (reference, bald) = link_both(dir, &["--no-entry", "--export-all"], &[&object]);
-    let expected = bounds(exports(&reference));
+    let expected = bounds(export_names(&reference));
     assert_eq!(
         expected,
         ["__start_zz_sec", "__stop_zz_sec", "__start_mm_sec", "__stop_mm_sec", "__start_aa_sec", "__stop_aa_sec"]
     );
-    assert_eq!(bounds(exports(&bald)), expected, "--export-all");
+    assert_eq!(bounds(export_names(&bald)), expected, "--export-all");
     let (reference, bald) = link_both(
         dir,
         &["--no-entry", "--export=__start_aa_sec", "--export=__stop_zz_sec", "--export=__start_zz_sec"],
         &[&object],
     );
-    let expected = exports(&reference);
+    let expected = export_names(&reference);
     assert_eq!(expected, ["memory", "__start_zz_sec", "__stop_zz_sec", "__start_aa_sec"]);
-    assert_eq!(exports(&bald), expected, "--export");
+    assert_eq!(export_names(&bald), expected, "--export");
 }
 
 /// When no input refers to `__indirect_function_table` (code that takes no
@@ -135,7 +111,7 @@ fn linker_made_exported_table_follows_optional_linker_symbols() {
     let object = wasm_compile_o1(dir, "reactor", "int go(void) { return 1; }\n", &[]);
     let (reference, bald) =
         link_both(dir, &["--no-entry", "--export=go", "--export-table", "--export=__heap_base"], &[&object]);
-    let expected = exports(&reference);
+    let expected = export_names(&reference);
     assert_eq!(expected, ["memory", "go", "__heap_base", "__indirect_function_table"]);
-    assert_eq!(exports(&bald), expected);
+    assert_eq!(export_names(&bald), expected);
 }

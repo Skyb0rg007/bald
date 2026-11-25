@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{leb, link_both, name, wasm_compile_o2, wasm_setup};
+use crate::support::{link_both, wasm_compile_o2, wasm_setup};
+use bald_test_support_wasm_reader::{leb, name};
 
 /// The payload of the custom section called `custom`.
 fn custom_section(module: &[u8], custom: &str) -> Vec<u8> {

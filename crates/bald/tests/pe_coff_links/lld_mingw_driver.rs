@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::clang_tools;
+use crate::support::section_names;
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, readobj};
@@ -43,14 +44,6 @@ fn export_names(image: &Path) -> Vec<String> {
         .lines()
         .filter_map(|line| line.trim().strip_prefix("Name: "))
         .map(str::to_string)
-        .collect()
-}
-
-fn section_names(image: &Path) -> Vec<String> {
-    readobj(&["--sections"], image)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("Name: "))
-        .map(|name| name.split_whitespace().next().unwrap_or("").to_string())
         .collect()
 }
 

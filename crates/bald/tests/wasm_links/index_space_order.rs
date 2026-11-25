@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{compile, leb, link_both, name, names, setup_with};
+use crate::support::{compile, link_both, names, setup_with};
+use bald_test_support_wasm_reader::{leb, name, section};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,31 +23,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-/// The module's sections as (id, custom name, payload).
-fn sections(module: &[u8]) -> Vec<(u8, String, &[u8])> {
-    let mut sections = Vec::new();
-    let mut at = 8;
-    while at < module.len() {
-        let id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        let end = at + size;
-        let mut start = at;
-        let custom = if id == 0 { name(module, &mut start) } else { String::new() };
-        sections.push((id, custom, &module[start..end]));
-        at = end;
-    }
-    sections
-}
-
-fn section(module: &[u8], id: u8, custom: &str) -> Vec<u8> {
-    sections(module)
-        .into_iter()
-        .find(|(i, c, _)| *i == id && c == custom)
-        .map(|(_, _, payload)| payload.to_vec())
-        .unwrap_or_default()
 }
 
 /// The import section as `module.field` strings, in order.

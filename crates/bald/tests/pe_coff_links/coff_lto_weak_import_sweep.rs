@@ -4,6 +4,7 @@ use crate::support::cc;
 use crate::support::exit_code;
 use crate::support::gnu_ld;
 use crate::support::have_mingw;
+use crate::support::kernel32_import;
 use crate::support::mingw_cc;
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
@@ -22,21 +23,15 @@ fn have_msvc() -> bool {
 
 /// `kernel32.lib` (llvm-dlltool) with `ExitProcess`, for the lld-link links.
 fn kernel32_lib(t: &P) -> PathBuf {
-    std::fs::write(t.path("k32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
     let lib = t.path("k32.lib");
-    run(Command::new("llvm-dlltool").args(["-m", "i386:x86-64", "-d"]).arg(t.path("k32.def")).arg("-l").arg(&lib));
+    kernel32_import(t, &["llvm-dlltool", "-m", "i386:x86-64"], &lib);
     lib
 }
 
 /// `libk32.a` (GNU dlltool) with `ExitProcess`, in `dir`.
 fn mingw_kernel32(t: &P, dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(t.path("k32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
-    run(Command::new("x86_64-w64-mingw32-dlltool")
-        .arg("-d")
-        .arg(t.path("k32.def"))
-        .arg("-l")
-        .arg(dir.join("libk32.a")));
+    kernel32_import(t, &["x86_64-w64-mingw32-dlltool"], &dir.join("libk32.a"));
 }
 
 fn lld_link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {

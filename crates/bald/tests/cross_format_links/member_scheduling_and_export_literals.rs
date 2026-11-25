@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_wasm_reader::export_names;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::leb;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -55,33 +55,9 @@ fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Output {
     output
 }
 
-fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
-}
-
 /// The module's export names, in section order.
 fn exports(module: &Path) -> Vec<String> {
-    let bytes = std::fs::read(module).unwrap();
-    let mut at = 8;
-    let mut exports = Vec::new();
-    while at < bytes.len() {
-        let id = bytes[at];
-        at += 1;
-        let size = leb(&bytes, &mut at) as usize;
-        let end = at + size;
-        if id == 7 {
-            for _ in 0..leb(&bytes, &mut at) {
-                exports.push(wasm_name(&bytes, &mut at));
-                at += 1;
-                leb(&bytes, &mut at);
-            }
-        }
-        at = end;
-    }
-    exports
+    export_names(&std::fs::read(module).unwrap())
 }
 
 /// Whether `wasm_allocate` returns another address than app's

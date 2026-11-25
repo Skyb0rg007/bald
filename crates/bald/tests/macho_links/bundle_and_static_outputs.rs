@@ -5,21 +5,13 @@ use std::process::{Command, Output};
 use crate::support::assemble;
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
+use bald_test_support_macho::tbd::Tbd;
 
 const TARGETS: &str = "[ arm64-macos, x86_64-macos, arm64-ios, arm64-ios-simulator, arm64-tvos, arm64-watchos ]";
 
 /// A libSystem stub exporting `_puts` for every target the tests use.
 fn system_stub(t: &Md) -> PathBuf {
-    let path = t.path("libSystem.tbd");
-    std::fs::write(
-        &path,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             current-version: 1\nexports:\n  - targets: {TARGETS}\n    symbols: [ _puts ]\n...\n"
-        ),
-    )
-    .unwrap();
-    path
+    Tbd::new("/usr/lib/libSystem.B.dylib", "_puts").targets(TARGETS).version("1").write(t.path("libSystem.tbd"))
 }
 
 fn bald(args: &[&str], inputs: &[&Path], out: &Path) -> Output {

@@ -6,22 +6,14 @@ use crate::support::target;
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::symbol_table;
 use bald_test_support_macho::macho::{Md, have_tools};
+use bald_test_support_macho::tbd::Tbd;
 
 /// A libSystem stub exporting the few C library names these tests import.
 fn write_system_stub(t: &Md) -> PathBuf {
-    let dir = t.path("sdk");
-    std::fs::create_dir_all(&dir).unwrap();
-    let targets = "arm64-macos, x86_64-macos";
-    std::fs::write(
-        dir.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {targets} ]\n\
-             install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-             exports:\n  - targets: [ {targets} ]\n    symbols: [ _puts, dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
-    dir
+    Tbd::new("/usr/lib/libSystem.B.dylib", "_puts, dyld_stub_binder")
+        .version("1319")
+        .write(t.path("sdk/libSystem.tbd"));
+    t.path("sdk")
 }
 
 fn link(t: &Md, out: &str, arch: &str, inputs: &[&Path], extra: &[&str]) -> (PathBuf, Output) {

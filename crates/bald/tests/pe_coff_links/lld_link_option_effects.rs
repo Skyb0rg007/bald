@@ -1,19 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::bald_lld_link_ok;
 use crate::support::x64;
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{
-    P, bald_as_lld_link, pe_data_directory, pe_has_section, pe_section, read_at_rva, read_u32, tools,
-};
+use bald_test_support_pe::pe::{P, pe_data_directory, pe_has_section, pe_section, read_at_rva, read_u32, tools};
 use std::path::{Path, PathBuf};
-
-fn lld_link(t: &P, args: &[&str]) -> String {
-    let output =
-        bald_as_lld_link(t.dir.path()).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "bald lld-link failed: {stderr}");
-    stderr
-}
 
 /// Link `inputs` into `out` as a console program entered at
 /// `mainCRTStartup`, no default libraries, plus `extra`.
@@ -27,7 +18,7 @@ fn link(t: &P, out: &str, inputs: &[&Path], extra: &[&str]) -> PathBuf {
     ];
     args.extend(inputs.iter().map(|input| input.display().to_string()));
     args.extend(extra.iter().map(ToString::to_string));
-    lld_link(t, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    bald_lld_link_ok(t, &args.iter().map(String::as_str).collect::<Vec<_>>());
     image
 }
 
@@ -249,7 +240,7 @@ fn a34_lldlinkopts_08_export_dll_name_follows_the_directory() {
     let object = x64(&t, "d", ".text\n.globl fx\nfx: ret\n");
     let image = t.path("x.dll");
     let out = format!("/out:{}", image.display());
-    lld_link(&t, &["/dll", "/noentry", "/nodefaultlib", "/export:fx", out.as_str(), object.to_str().unwrap()]);
+    bald_lld_link_ok(&t, &["/dll", "/noentry", "/nodefaultlib", "/export:fx", out.as_str(), object.to_str().unwrap()]);
     let (edata, _) = pe_data_directory(&image, 0);
     let directory = read_at_rva(&image, u64::from(edata), 40);
     assert_eq!(read_u32(&directory, 12), edata + 40, "Name RVA");

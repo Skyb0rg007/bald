@@ -8,6 +8,7 @@ use bald_test_support_macho::macho::{
     Md, Sdk, assert_success, can_execute_macho, exit_code, exports_text, fixups_text, have_arm64_clang, have_tools,
     ld64, llvm_tool, nm, nm_with, sym_addr,
 };
+use bald_test_support_macho::tbd::Tbd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -745,14 +746,7 @@ fn stub_libsystem() -> Option<(Md, PathBuf)> {
         return None;
     }
     let t = Md::new();
-    let stub = t.path("libSystem.tbd");
-    std::fs::write(
-        &stub,
-        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n\
-         install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n\
-         \x20   symbols: [ _printf, dyld_stub_binder ]\n...\n",
-    )
-    .unwrap();
+    let stub = Tbd::new("/usr/lib/libSystem.B.dylib", "_printf, dyld_stub_binder").write(t.path("libSystem.tbd"));
     Some((t, stub))
 }
 
@@ -889,12 +883,7 @@ fn sub_library_and_sub_umbrella_reexport_inputs() {
     };
     let framework = t.path("fw/Foo.framework");
     std::fs::create_dir_all(&framework).unwrap();
-    let tbd = |install: &str, symbol: &str| {
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: '{install}'\n\
-             exports:\n  - targets: [ arm64-macos ]\n    symbols: [ {symbol} ]\n...\n"
-        )
-    };
+    let tbd = |install: &str, symbol: &str| Tbd::new(install, symbol).targets("[ arm64-macos ]").text();
     std::fs::write(framework.join("Foo.tbd"), tbd("/F/Foo.framework/Foo", "_foo")).unwrap();
     let bar = t.path("libbar.tbd");
     std::fs::write(&bar, tbd("/usr/lib/libbar.dylib", "_bar")).unwrap();
@@ -2114,16 +2103,7 @@ fn commons_treatments_accept_images_without_conflicts() {
 
 /// A one-library text stub exporting `symbols`, for `arm64-macos`.
 fn write_stub(path: &Path, install: &str, symbols: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(
-        path,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
-             install-name: '{install}'\nexports:\n  - targets: [ arm64-macos ]\n\
-             \x20   symbols: [ {symbols} ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new(install, symbols).targets("[ arm64-macos ]").write(path);
 }
 
 /// `-framework Name,suffix` prefers `Name<suffix>` in `Name.framework`,

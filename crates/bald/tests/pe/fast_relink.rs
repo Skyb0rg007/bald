@@ -1,4 +1,7 @@
 use bald_test_support_base::bald_executable;
+#[cfg(unix)]
+use bald_test_support_output_edits::coarse_times_prove_the_output;
+use bald_test_support_output_edits::flip_byte_keeping_mtime;
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, file_has_u64, has, header_field, pdb_streams_without_invocation,
     pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj, run_arm64_pe_payload, stderr, tools,
@@ -161,16 +164,8 @@ fn output_edits_that_restore_the_mtime_link_in_full() {
     assert!(!null(&link(&t, &o, &[])));
     assert!(null(&link(&t, &o, &[])));
     let image = read(&t, "app.exe");
-    // One byte changed in place, the mtime put back (`touch -r`): only the
-    // ctime tells (Windows keeps none in the metadata bald reads).
-    let output = t.path("app.exe");
-    let mtime = fs::metadata(&output).unwrap().modified().unwrap();
-    let mut edited = image.clone();
-    let last = edited.len() - 1;
-    edited[last] ^= 1;
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    fs::write(&output, &edited).unwrap();
-    set_mtime(&output, mtime);
+    // Windows keeps no ctime in the metadata bald reads.
+    flip_byte_keeping_mtime(&t.path("app.exe"), |length| length - 1);
     let relinked = link(&t, &o, &[]);
     if cfg!(unix) {
         assert_full(&relinked, "edited output");
@@ -178,15 +173,8 @@ fn output_edits_that_restore_the_mtime_link_in_full() {
         assert!(null(&link(&t, &o, &[])));
     }
     // The same for the PDB, a side output the cache proves separately.
-    let pdb_path = t.path("app.pdb");
     let pdb = read(&t, "app.pdb");
-    let mtime = fs::metadata(&pdb_path).unwrap().modified().unwrap();
-    let mut edited = pdb.clone();
-    let last = edited.len() - 1;
-    edited[last] ^= 1;
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    fs::write(&pdb_path, &edited).unwrap();
-    set_mtime(&pdb_path, mtime);
+    flip_byte_keeping_mtime(&t.path("app.pdb"), |length| length - 1);
     let relinked = link(&t, &o, &[]);
     if cfg!(unix) {
         assert_full(&relinked, "edited PDB");
@@ -3192,19 +3180,7 @@ fn a_weak_alias_an_archive_member_already_overrides_still_patches() {
     }
 }
 
-/// Flip `path`'s last byte in place, keeping its size.
-#[cfg(unix)]
-fn flip_last_byte(path: &Path) {
-    let bytes = fs::read(path).unwrap();
-    let last = bytes.len() - 1;
-    let file = fs::File::options().write(true).open(path).unwrap();
-    std::os::unix::fs::FileExt::write_all_at(&file, &[bytes[last] ^ 1], last as u64).unwrap();
-}
-
-/// On a filesystem with coarse times the cache records the image's digest,
-/// which full links and patches take from the bytes they wrote rather than
-/// read back: the untouched image null-links against it, and an edit within
-/// the tick, which moves no time, relinks. Skipped without FUSE.
+/// Skipped without FUSE.
 #[cfg(unix)]
 #[test]
 fn coarse_times_prove_the_image_by_the_digest_it_was_written_with() {
@@ -3216,22 +3192,14 @@ fn coarse_times_prove_the_image_by_the_digest_it_was_written_with() {
     };
     let t = P { dir: tempfile::tempdir_in(mount.path()).unwrap() };
     let o = t.cc("entry.c", "int entry(void){return 42;}");
-    let output = t.path("app.exe");
-    CoarseMount::start_of_second();
-    assert_full(&link(&t, &o, &[]), "first link");
-    let image = read(&t, "app.exe");
-    flip_last_byte(&output);
-    assert_full(&link(&t, &o, &[]), "edited after a full link");
-    assert_eq!(read(&t, "app.exe"), image);
-    assert!(null(&link(&t, &o, &[])), "the written digest proves it");
-    CoarseMount::start_of_second();
-    t.cc("entry.c", "int entry(void){return 43;}");
-    assert_patched(&link(&t, &o, &[]), "patch");
-    let patched = read(&t, "app.exe");
-    assert!(null(&link(&t, &o, &[])), "the patched digest proves it");
-    flip_last_byte(&output);
-    assert_full(&link(&t, &o, &[]), "edited after a patch");
-    assert_eq!(read(&t, "app.exe"), patched);
+    coarse_times_prove_the_output(
+        &t.path("app.exe"),
+        |length| length - 1,
+        || stderr(&link(&t, &o, &[])),
+        || {
+            t.cc("entry.c", "int entry(void){return 43;}");
+        },
+    );
 }
 
 /// Shared inspection ceilings belong to that proof, not to PE's larger

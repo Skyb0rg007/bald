@@ -1,10 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{TARGETS, system_tbd};
+use crate::support::system_tbd;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{read_at_vmaddr, section, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::TARGETS;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

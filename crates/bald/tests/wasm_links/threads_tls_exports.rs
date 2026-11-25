@@ -1,31 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 
-use crate::support::{leb, wasm_compile_o1, wasm_link, wasm_setup};
-
-/// The export names of a module, in export-section order.
-fn export_names(module: &[u8]) -> Vec<String> {
-    let mut at = 8;
-    while at < module.len() {
-        let id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        let end = at + size;
-        if id == 7 {
-            let count = leb(module, &mut at);
-            let mut names = Vec::new();
-            for _ in 0..count {
-                let len = leb(module, &mut at) as usize;
-                names.push(String::from_utf8_lossy(&module[at..at + len]).into_owned());
-                at += len + 1;
-                leb(module, &mut at);
-            }
-            return names;
-        }
-        at = end;
-    }
-    Vec::new()
-}
+use crate::support::{wasm_compile_o1, wasm_link, wasm_setup};
+use bald_test_support_wasm_reader::export_names;
 
 /// When constructors exist and nothing calls or exports `__wasm_call_ctors`,
 /// wasm-ld wraps every exported function in a `<name>.command_export` function

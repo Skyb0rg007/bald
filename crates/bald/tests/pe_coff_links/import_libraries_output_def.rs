@@ -1,14 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_pe::pe::{P, bald_as_lld_link, tools};
+use crate::support::bald_lld_link_ok;
+use bald_test_support_pe::pe::{P, tools};
 use std::path::Path;
-
-/// Run bald as `lld-link` in the test directory with `args`; it must succeed.
-fn lld_link(t: &P, args: &[&str]) {
-    let output =
-        bald_as_lld_link(t.dir.path()).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().unwrap();
-    assert!(output.status.success(), "bald lld-link failed: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 /// The `(symbol, DLL)` names of every short-import member of an archive.
 fn short_imports(archive: &Path) -> Vec<(String, String)> {
@@ -39,11 +33,11 @@ fn a34_implib_01_definition_only_import_library_names_the_definitions_dll() {
     }
     let t = P::new();
     std::fs::write(t.path("q.def"), "LIBRARY zz.dll\nEXPORTS\n f1\n").unwrap();
-    lld_link(&t, &["/def:q.def", "/machine:x64", "/out:other.lib"]);
+    bald_lld_link_ok(&t, &["/def:q.def", "/machine:x64", "/out:other.lib"]);
     assert_eq!(short_imports(&t.path("other.lib")), [("f1".to_owned(), "zz.dll".to_owned())], "LIBRARY zz.dll");
 
     std::fs::write(t.path("n.def"), "EXPORTS\n g1\n").unwrap();
-    lld_link(&t, &["/def:n.def", "/machine:x64", "/out:o3.lib"]);
+    bald_lld_link_ok(&t, &["/def:n.def", "/machine:x64", "/out:o3.lib"]);
     assert_eq!(short_imports(&t.path("o3.lib")), [("g1".to_owned(), "o3.dll".to_owned())], "no LIBRARY");
 }
 
@@ -59,7 +53,7 @@ fn a34_implib_02_lld_output_def_marks_data_by_section_not_keyword() {
     let object = t.cc("x.c", "int fn(void){return 1;}\nint var1 = 5;\n");
     std::fs::write(t.path("x.def"), "EXPORTS\n var1\n fn DATA\n").unwrap();
     let object = object.display().to_string();
-    lld_link(&t, &["/dll", "/noentry", &object, "/def:x.def", "/out:x.dll", "/output-def:o.def"]);
+    bald_lld_link_ok(&t, &["/dll", "/noentry", &object, "/def:x.def", "/out:x.dll", "/output-def:o.def"]);
     assert_eq!(std::fs::read_to_string(t.path("o.def")).unwrap(), "EXPORTS\n    fn @1\n    var1 @2 DATA\n");
 }
 
@@ -76,10 +70,10 @@ fn a34_implib_07_incremental_relink_keeps_an_unchanged_import_library() {
     let object = t.cc("a.c", "__declspec(dllexport) int f1(int x){return x+1;}\n");
     let object = object.display().to_string();
     let args = ["/dll", "/noentry", "/debug", &object, "/out:x.dll"];
-    lld_link(&t, &args);
+    bald_lld_link_ok(&t, &args);
     let before = std::fs::metadata(t.path("x.lib")).unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(50));
-    lld_link(&t, &args);
+    bald_lld_link_ok(&t, &args);
     let after = std::fs::metadata(t.path("x.lib")).unwrap().modified().unwrap();
     assert_eq!(before, after, "the unchanged import library was rewritten");
 }

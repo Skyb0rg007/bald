@@ -3,6 +3,7 @@
 use crate::support::exit_code;
 use crate::support::gnu_ld;
 use crate::support::have_mingw;
+use crate::support::kernel32_import;
 use crate::support::mingw_cc;
 use bald_test_support_base::bald_as;
 use bald_test_support_pe::pe::{P, run, stderr};
@@ -16,8 +17,7 @@ fn ar(t: &P, archive: &str, members: &[&str]) {
 }
 
 fn mingw_kernel32(t: &P) {
-    std::fs::write(t.path("k32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
-    run(Command::new("x86_64-w64-mingw32-dlltool").arg("-d").arg(t.path("k32.def")).arg("-l").arg(t.path("libk32.a")));
+    kernel32_import(t, &["x86_64-w64-mingw32-dlltool"], &t.path("libk32.a"));
 }
 
 fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [(Output, PathBuf); 2] {

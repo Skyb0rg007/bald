@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::header_section_names;
 use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section, read_u32};
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -617,21 +618,6 @@ fn a34_coffin_18_gnu_collects_every_data_input_into_one_section() {
     assert_eq!(lea_targets(&image, 1)[0], pe_section(&image, b".data").0 + 0x40, "GNU ld: d at .data+0x40");
 }
 
-/// The section header names, in header order.
-fn section_names(image: &Path) -> Vec<String> {
-    let file = std::fs::read(image).unwrap();
-    let coff = read_u32(&file, 0x3c) as usize + 4;
-    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
-    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
-    (0..count)
-        .map(|index| {
-            let header = coff + 20 + optional + 40 * index;
-            let raw = &file[header..header + 8];
-            String::from_utf8(raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)].to_vec()).unwrap()
-        })
-        .collect()
-}
-
 /// GNU ld places an orphan section (one the default script does not name) after
 /// the output section of its kind (pep.em `place_orphan` with the `.text`,
 /// `.rdata`, `.data`, `.bss` holds): code after `.text`, writable data after
@@ -680,7 +666,8 @@ fn a34_coffin_19_gnu_orphans_follow_the_section_of_their_kind() {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let named = [".text", ".zcode", ".data", ".adata", ".rdata", ".brdata", ".bss", ".cbss"];
-    let order: Vec<String> = section_names(&image).into_iter().filter(|name| named.contains(&name.as_str())).collect();
+    let order: Vec<String> =
+        header_section_names(&image).into_iter().filter(|name| named.contains(&name.as_str())).collect();
     assert_eq!(order, named, "GNU ld 2.41.90 section order");
 }
 

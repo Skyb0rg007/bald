@@ -4,6 +4,7 @@ use std::{path::Path, process::Command};
 use crate::support::success;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_lto::{HELPER_FILE_NAME, helper::native_helper, llvm_toolchain};
+use bald_test_support_macho::tbd::Tbd;
 
 #[test]
 fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
@@ -503,14 +504,9 @@ fn macho_lld_lto_options_reach_the_helper() {
     let (bin, library) = llvm_toolchain();
     let t = tempfile::tempdir().unwrap();
     let path = |name: &str| t.path().join(name);
-    let stub = path("libSystem.tbd");
-    std::fs::write(
-        &stub,
-        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
-         install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos ]\n\
-         \x20   symbols: [ dyld_stub_binder ]\n...\n",
-    )
-    .unwrap();
+    let stub = Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder")
+        .targets("[ arm64-macos ]")
+        .write(path("libSystem.tbd"));
     let compile = |name: &str, source: &str| {
         let src = path(&format!("{name}.c"));
         let obj = path(&format!("{name}.o"));
@@ -653,14 +649,9 @@ fn lto_emit_writes_bitcode_or_assembly_as_lld_does() {
     let lto_macho = |command: &mut Command| {
         command.env("BALD_CACHE", "0").arg("-lto_library").arg(&library).arg("--lto-adapter").arg(&worker);
     };
-    let stub = path("libSystem.tbd");
-    std::fs::write(
-        &stub,
-        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
-         install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-macos ]\n\
-         \x20   symbols: [ dyld_stub_binder ]\n...\n",
-    )
-    .unwrap();
+    let stub = Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder")
+        .targets("[ arm64-macos ]")
+        .write(path("libSystem.tbd"));
     let main = compile("arm64-apple-macos11", "-flto=full", "mmain", main_source);
     let sum = compile("arm64-apple-macos11", "-flto=full", "msum", sum_source);
     let macho = ["-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"];

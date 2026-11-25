@@ -1,11 +1,12 @@
 #![cfg(target_os = "linux")]
 use std::path::Path;
 
-use crate::support::{TARGETS, binds_of, ld64, sdk_with_stubs};
+use crate::support::{binds_of, ld64, sdk_with_stubs};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{dylib_commands, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_clangxx, have_tools, llvm_tool};
+use bald_test_support_macho::tbd::Tbd;
 
 const N_EXT: u8 = 0x01;
 const N_PEXT: u8 = 0x10;
@@ -200,17 +201,9 @@ fn lto_references_to_a_weak_framework_are_weak_imports() {
     }
     let t = Md::new();
     let root = sdk_with_stubs(&t, &[]);
-    let framework = root.join("System/Library/Frameworks/Haptics.framework");
-    std::fs::create_dir_all(&framework).unwrap();
-    std::fs::write(
-        framework.join("Haptics.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\n\
-             install-name: '/System/Library/Frameworks/Haptics.framework/Versions/A/Haptics'\n\
-             current-version: 1\nexports:\n  - targets: {TARGETS}\n    symbols: [ _haptics_play ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new("/System/Library/Frameworks/Haptics.framework/Versions/A/Haptics", "_haptics_play")
+        .version("1")
+        .write(root.join("System/Library/Frameworks/Haptics.framework/Haptics.tbd"));
     let reference = reference_lld_path(Flavor::Ld64Lld);
     let source = "void haptics_play(int);\nvoid (*volatile feedback_hook)(int) = haptics_play;\n\
                   int main(void) { if (feedback_hook) feedback_hook(3); return 0; }\n";

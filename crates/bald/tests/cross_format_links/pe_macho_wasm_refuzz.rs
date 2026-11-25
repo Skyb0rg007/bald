@@ -5,7 +5,9 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::{TARGETS, Tbd, stub_sdk};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, tools};
+use bald_test_support_wasm_reader::export_names;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -168,19 +170,10 @@ fn lld_lto_two_weak_defaults_next_to_a_native_inline_copy_link() {
 
 /// A stand-in SDK with a libSystem stub for ld64.lld links.
 fn macho_sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    std::fs::write(
-        lib.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ _puts, dyld_stub_binder ]\n...\n"
-        ),
+    stub_sdk(
+        t.path("sdk"),
+        &[("libSystem.tbd", Tbd::new("/usr/lib/libSystem.B.dylib", "_puts, dyld_stub_binder").version("1"))],
     )
-    .unwrap();
-    root
 }
 
 /// The value of the coalesced weak `_pick` in a Mach-O image.
@@ -257,44 +250,9 @@ fn lld_macho_lazily_loaded_member_precedes_later_inputs_with_bitcode() {
     );
 }
 
-/// Read an unsigned LEB128 at `*at`.
-fn leb(bytes: &[u8], at: &mut usize) -> usize {
-    let (mut value, mut shift) = (0usize, 0);
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= usize::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
 /// The export names of a Wasm module, in export-section order.
 fn wasm_exports(module: &Path) -> Vec<String> {
-    let bytes = std::fs::read(module).unwrap();
-    let mut at = 8;
-    while at < bytes.len() {
-        let id = bytes[at];
-        at += 1;
-        let size = leb(&bytes, &mut at);
-        let end = at + size;
-        if id == 7 {
-            let count = leb(&bytes, &mut at);
-            return (0..count)
-                .map(|_| {
-                    let len = leb(&bytes, &mut at);
-                    let name = String::from_utf8_lossy(&bytes[at..at + len]).into_owned();
-                    at += len + 1;
-                    leb(&bytes, &mut at);
-                    name
-                })
-                .collect();
-        }
-        at = end;
-    }
-    Vec::new()
+    export_names(&std::fs::read(module).unwrap())
 }
 
 /// Export order is what `WebAssembly.Module.exports()` and `instance.exports`
@@ -395,25 +353,11 @@ fn macho_incremental_patch_drops_a_reexported_library_only_dead_code_named() {
     }
     let t = Md::new();
     let root = macho_sdk(&t);
-    let targets = "[ arm64-macos, x86_64-macos ]";
     let lib = root.join("usr/lib");
-    std::fs::write(
-        lib.join("libouter.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libouter.dylib'\n\
-             reexported-libraries:\n  - targets: {targets}\n    libraries: [ '/usr/lib/libinner.dylib' ]\n\
-             exports:\n  - targets: {targets}\n    symbols: [ _of ]\n...\n"
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        lib.join("libinner.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libinner.dylib'\n\
-             exports:\n  - targets: {targets}\n    symbols: [ _ifn ]\n...\n"
-        ),
-    )
-    .unwrap();
+    Tbd::new("/usr/lib/libouter.dylib", "_of")
+        .head(&format!("reexported-libraries:\n  - targets: {TARGETS}\n    libraries: [ '/usr/lib/libinner.dylib' ]\n"))
+        .write(lib.join("libouter.tbd"));
+    Tbd::new("/usr/lib/libinner.dylib", "_ifn").write(lib.join("libinner.tbd"));
     let target = ["clang", "-target", "arm64-apple-macos11"];
     let main = t.compile(&target, "main.c", "int main(void) { return 0; }\n", &["-O1"]);
     let helper_source = |body: &str| {

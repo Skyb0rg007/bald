@@ -1,24 +1,10 @@
 #![cfg(target_os = "linux")]
-use crate::support::{archive, compile, leb, link_both, name, setup_with_ar};
-
-/// The payload of the first non-custom section with this `id`.
-fn section(module: &[u8], id: u8) -> Vec<u8> {
-    let mut at = 8;
-    while at < module.len() {
-        let section_id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        if section_id == id {
-            return module[at..at + size].to_vec();
-        }
-        at += size;
-    }
-    Vec::new()
-}
+use crate::support::{archive, compile, link_both, setup_with_ar};
+use bald_test_support_wasm_reader::{export_names, leb, name, section};
 
 /// The import section as `module.field` strings, in order.
 fn imports(module: &[u8]) -> Vec<String> {
-    let payload = section(module, 2);
+    let payload = section(module, 2, "");
     if payload.is_empty() {
         return Vec::new();
     }
@@ -53,24 +39,6 @@ fn imports(module: &[u8]) -> Vec<String> {
     imports
 }
 
-/// The export names, in order.
-fn exports(module: &[u8]) -> Vec<String> {
-    let payload = section(module, 7);
-    if payload.is_empty() {
-        return Vec::new();
-    }
-    let mut at = 0;
-    let count = leb(&payload, &mut at);
-    (0..count)
-        .map(|_| {
-            let export = name(&payload, &mut at);
-            at += 1;
-            leb(&payload, &mut at);
-            export
-        })
-        .collect()
-}
-
 /// wasm-ld 23 registers the signatures named by an input's
 /// `R_WASM_TYPE_INDEX_LEB` relocations (its `call_indirect`s) in the order of
 /// those relocations, i.e. the order of the first indirect call through each
@@ -89,10 +57,10 @@ fn type_section_follows_first_type_relocation() {
         &["-O1", "-fno-inline"],
     );
     let (reference, bald) = link_both(dir, &[], &[object]);
-    let expected = section(&reference, 1);
+    let expected = section(&reference, 1, "");
     // (i32) -> (), then () -> (): the order of the first indirect calls.
     assert_eq!(expected.get(..7), Some(&[4, 0x60, 1, 0x7f, 0, 0x60, 0][..]), "{expected:02x?}");
-    assert_eq!(section(&bald, 1), expected, "type section");
+    assert_eq!(section(&bald, 1, ""), expected, "type section");
 }
 
 /// In a shared library, a called function that the library defines but may be
@@ -145,9 +113,9 @@ fn bitcode_symbols_keep_their_command_line_position() {
         &["-O2"],
     );
     let (reference, bald) = link_both(dir, &["--no-entry"], &[bitcode, native]);
-    assert_eq!(exports(&reference), ["memory", "ping", "pong"]);
+    assert_eq!(export_names(&reference), ["memory", "ping", "pong"]);
     assert_eq!(imports(&reference), ["host.notify", "wasi.w"]);
-    assert_eq!(exports(&bald), exports(&reference), "exports");
+    assert_eq!(export_names(&bald), export_names(&reference), "exports");
     assert_eq!(imports(&bald), imports(&reference), "imports");
 }
 
@@ -167,8 +135,8 @@ fn archive_member_symbols_take_their_position_when_the_archive_is_read() {
     let lib = compile(dir, "lib", "int c1(int); int d1(int);\nint entry(void) { return c1(2) + d1(3); }\n", &flags);
     let members = archive(dir, "libm.a", &[b, c, d]);
     let (reference, bald) = link_both(dir, &["--experimental-pic", "-shared"], &[lib, members]);
-    let expected = exports(&reference);
+    let expected = export_names(&reference);
     let functions: Vec<_> = expected.iter().filter(|e| e.len() == 2).collect();
     assert_eq!(functions, ["c1", "d1", "b1", "b2", "c2", "d2"], "{expected:?}");
-    assert_eq!(exports(&bald), expected);
+    assert_eq!(export_names(&bald), expected);
 }

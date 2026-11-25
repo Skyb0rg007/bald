@@ -1,5 +1,6 @@
 #![cfg(unix)]
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::Tbd;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::PathBuf;
 use std::process::Command;
@@ -19,9 +20,8 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
         } else {
             ""
         };
-        let bytes = format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\ninstall-name: '/usr/lib/libcache-test.dylib'\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    symbols: [ _api, _spare, {unused}{more} ]\n    weak-symbols: [ _weak ]\n{reexport}...\n"
-        );
+        let symbols = format!("_api, _spare, {unused}{more}");
+        let bytes = Tbd::new("/usr/lib/libcache-test.dylib", &symbols).weak("_weak").tail(reexport).text();
         assert!(bytes.len() > 64 << 10);
         std::fs::write(t.path("stub.tbd"), bytes).unwrap();
     };
@@ -151,7 +151,7 @@ fn closed_rows_track_imports_roots_targets_directives_and_corruption() {
     // External dependencies must still be read on every full fallback.
     std::fs::create_dir_all(t.path("sdk/usr/lib")).unwrap();
     let nested = |name| {
-        std::fs::write(t.path("sdk/usr/lib/libnested.tbd"), format!("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: '/usr/lib/libnested.dylib'\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ {name} ]\n...\n")).unwrap()
+        Tbd::new("/usr/lib/libnested.dylib", name).targets("[ arm64-macos ]").write(t.path("sdk/usr/lib/libnested.tbd"))
     };
     write_stub(false, true);
     nested("_nested");

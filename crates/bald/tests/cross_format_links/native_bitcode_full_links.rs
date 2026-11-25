@@ -5,24 +5,14 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::dylib_commands;
 use bald_test_support_macho::macho::{Md, assert_success, have_clangxx, have_tools};
+use bald_test_support_macho::tbd::Tbd;
 use bald_test_support_pe::pe::{P, has, run};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
-
 /// A libSystem stub exporting what thread-local variables need.
 fn libsystem(t: &Md) -> PathBuf {
-    let path = t.path("libSystem.tbd");
-    std::fs::write(
-        &path,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             exports:\n  - targets: {TARGETS}\n    symbols: [ __tlv_bootstrap, dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
-    path
+    Tbd::new("/usr/lib/libSystem.B.dylib", "__tlv_bootstrap, dyld_stub_binder").write(t.path("libSystem.tbd"))
 }
 
 fn ld64(linker: &Path, arch: &str, out: &Path, inputs: &[&Path]) -> Output {
@@ -115,16 +105,7 @@ fn ld64_dead_strip_dylibs_keeps_a_dylib_only_a_coalesced_weak_default_used() {
     for (file, install, symbols) in
         [("libSystem.tbd", "libSystem.B.dylib", "_puts, dyld_stub_binder"), ("libx.tbd", "libx.dylib", "_x_log")]
     {
-        let path = t.path(file);
-        std::fs::write(
-            &path,
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/{install}'\n\
-                 exports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
-        tbds.push(path);
+        tbds.push(Tbd::new(&format!("/usr/lib/{install}"), symbols).write(t.path(file)));
     }
     let library = "void x_log(const char *);\n\
                    __attribute__((weak)) void report(const char *m) { x_log(m); }\n\

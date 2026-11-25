@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{archive, leb, name, setup_with, wasm_compile_o1, wasm_linker};
+use crate::support::{archive, setup_with, wasm_compile_o1, wasm_linker};
+use bald_test_support_wasm_reader::export_names;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -61,25 +62,7 @@ fn run(dir: &Path, module: &Path) -> String {
 
 /// The export names, in order.
 fn exports(module: &Path) -> Vec<String> {
-    let bytes = std::fs::read(module).unwrap();
-    let mut at = 8;
-    let mut names = Vec::new();
-    while at < bytes.len() {
-        let id = bytes[at];
-        at += 1;
-        let size = leb(&bytes, &mut at) as usize;
-        let end = at + size;
-        if id == 7 {
-            let count = leb(&bytes, &mut at);
-            for _ in 0..count {
-                names.push(name(&bytes, &mut at));
-                at += 1;
-                leb(&bytes, &mut at);
-            }
-        }
-        at = end;
-    }
-    names
+    export_names(&std::fs::read(module).unwrap())
 }
 
 /// wasm-ld 23 takes a function's `export_name` (the object's

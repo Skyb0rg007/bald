@@ -6,6 +6,7 @@ use bald_test_support_pe::pe::P;
 use bald_test_support_pe::pe::bald_as_lld_link;
 use bald_test_support_pe::pe::has;
 use bald_test_support_pe::pe::pe_command;
+use bald_test_support_pe::pe::read_u32;
 use bald_test_support_pe::pe::readobj;
 use bald_test_support_pe::pe::run;
 use bald_test_support_pe::pe::tools;
@@ -85,6 +86,15 @@ pub(crate) fn clang_tools(extra: &[&str]) -> bool {
 /// Read the actual `.CRT$XCU` pointer words; the map identifies their
 /// functions and archive members without requiring a Windows runner.
 pub(crate) fn constructor_order(image: &Path) -> String {
+    constructor_order_by(image, |symbol, member| {
+        let symbol = ["ctor", "ctor_ptr"].into_iter().find(|kind| *kind == symbol)?;
+        Some((symbol, member.chars().next()?))
+    })
+}
+
+/// [`constructor_order`] with `row` naming a map line's symbol (`ctor` or
+/// `ctor_ptr`) and label from its symbol and member names.
+pub(crate) fn constructor_order_by(image: &Path, row: impl Fn(&str, &str) -> Option<(&'static str, char)>) -> String {
     let bytes = std::fs::read(image).unwrap();
     let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
     let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
@@ -111,13 +121,9 @@ pub(crate) fn constructor_order(image: &Path) -> String {
         .lines()
         .filter_map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();
-            let symbol = *fields.get(1)?;
-            if symbol != "ctor" && symbol != "ctor_ptr" {
-                return None;
-            }
             let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
-            let member = fields.get(3)?.rsplit([':', '/', '\\']).next()?;
-            Some((symbol, address, member.chars().next()?))
+            let (symbol, label) = row(fields.get(1)?, fields.get(3)?.rsplit([':', '/', '\\']).next()?)?;
+            Some((symbol, address, label))
         })
         .collect();
     let mut slots: Vec<_> = rows.iter().filter(|row| row.0 == "ctor_ptr").map(|row| row.1).collect();
@@ -281,4 +287,45 @@ pub(crate) fn text(output: &Output) -> String {
 /// Assemble `source` for `x86_64-pc-windows-msvc` into `<name>.obj`.
 pub(crate) fn x64(t: &P, name: &str, source: &str) -> PathBuf {
     t.assemble(name, "x86_64-pc-windows-msvc", source)
+}
+
+/// The section header names, in header order.
+pub(crate) fn header_section_names(image: &Path) -> Vec<String> {
+    let file = std::fs::read(image).unwrap();
+    let coff = read_u32(&file, 0x3c) as usize + 4;
+    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
+    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
+    (0..count)
+        .map(|index| {
+            let header = coff + 20 + optional + 40 * index;
+            let raw = &file[header..header + 8];
+            String::from_utf8(raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)].to_vec()).unwrap()
+        })
+        .collect()
+}
+
+/// The image's section names in header order.
+pub(crate) fn section_names(image: &Path) -> Vec<String> {
+    readobj(&["--sections"], image)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("Name: "))
+        .map(|name| name.split(' ').next().unwrap().to_string())
+        .collect()
+}
+
+/// A kernel32 import library with `ExitProcess` at `lib`, from `dlltool`
+/// (the program and its leading arguments).
+pub(crate) fn kernel32_import(t: &P, dlltool: &[&str], lib: &Path) {
+    std::fs::write(t.path("k32.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
+    run(Command::new(dlltool[0]).args(&dlltool[1..]).arg("-d").arg(t.path("k32.def")).arg("-l").arg(lib));
+}
+
+/// Run bald as `lld-link` in the test directory with `args`; it must
+/// succeed. Returns its stderr.
+pub(crate) fn bald_lld_link_ok(t: &P, args: &[&str]) -> String {
+    let output =
+        bald_as_lld_link(t.dir.path()).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "bald lld-link failed: {stderr}");
+    stderr
 }

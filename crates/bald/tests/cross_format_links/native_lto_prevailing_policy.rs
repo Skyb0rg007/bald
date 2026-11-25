@@ -1,15 +1,15 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{bald_as, cc_pe, leb};
+use crate::support::{bald_as, cc_pe};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::Tbd;
 use bald_test_support_pe::pe::{P, contains_bytes, has, run};
+use bald_test_support_wasm_reader::export_names;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 
 #[test]
 fn ld64_lto_weak_ir_definition_prevails_over_a_native_common() {
@@ -19,15 +19,7 @@ fn ld64_lto_weak_ir_definition_prevails_over_a_native_common() {
         return;
     }
     let t = Md::new();
-    let system = t.path("libSystem.tbd");
-    std::fs::write(
-        &system,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             exports:\n  - targets: {TARGETS}\n    symbols: [ dyld_stub_binder ]\n...\n"
-        ),
-    )
-    .unwrap();
+    let system = Tbd::new("/usr/lib/libSystem.B.dylib", "dyld_stub_binder").write(t.path("libSystem.tbd"));
     let legacy = "int counter;\nint get_legacy(void) { return counter; }\n";
     let library = "__attribute__((weak)) int counter = 0x5eed1234;\nint get_library(void) { return counter; }\n";
     let main = "int get_legacy(void); int get_library(void);\n\
@@ -114,30 +106,6 @@ fn wasm_link(reference: bool, options: &[&str], inputs: &[&Path], out: &Path) ->
     command.args(options.iter().map(OsStr::new)).args(inputs).arg("-o").arg(out).output().unwrap()
 }
 
-/// Export names in export-section order.
-fn exports(module: &[u8]) -> Vec<String> {
-    let mut at = 8;
-    while at < module.len() {
-        let id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        if id == 7 {
-            let payload = &module[at..at + size];
-            let mut p = 0;
-            let mut names = Vec::new();
-            for _ in 0..leb(payload, &mut p) {
-                let len = leb(payload, &mut p) as usize;
-                names.push(String::from_utf8_lossy(&payload[p..p + len]).into_owned());
-                p += len + 1;
-                leb(payload, &mut p);
-            }
-            return names;
-        }
-        at += size;
-    }
-    Vec::new()
-}
-
 /// wasm-ld 23 defines `__start_<sec>`/`__stop_<sec>` only for live output
 /// segments; when the only `em_asm` segment is garbage collected, an explicit
 /// `--export=__start_em_asm` is an ordinary error ("symbol exported via
@@ -189,7 +157,7 @@ fn wasm_shared_memory_init_flag_export_precedes_section_bounds() {
         let out = dir.join(name);
         let output = wasm_link(reference, &options, &[&object], &out);
         assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
-        let names = exports(&std::fs::read(&out).unwrap());
+        let names = export_names(&std::fs::read(&out).unwrap());
         modules.push(
             names
                 .into_iter()

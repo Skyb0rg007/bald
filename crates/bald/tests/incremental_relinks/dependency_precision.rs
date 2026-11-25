@@ -2,9 +2,7 @@ use bald_test_support_incremental::compile_asm as compile;
 use std::path::Path;
 use std::process::Command;
 fn checked(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let log = String::from_utf8(output.stderr).unwrap();
+    let log = bald_test_support_incremental::checked(command);
     if log.contains("incremental replan:") {
         assert!(!log.contains("fell back to full link"), "intermediate refusal misreported the final strategy: {log}");
     }

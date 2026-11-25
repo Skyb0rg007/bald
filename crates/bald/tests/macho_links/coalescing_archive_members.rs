@@ -6,22 +6,14 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{read_at_vmaddr, section, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::{Tbd, stub_sdk};
 
 /// A stand-in SDK with a libSystem stub.
 fn sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    std::fs::write(
-        lib.join("libSystem.tbd"),
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ _puts, dyld_stub_binder ]\n...\n"
-        ),
+    stub_sdk(
+        t.path("sdk"),
+        &[("libSystem.tbd", Tbd::new("/usr/lib/libSystem.B.dylib", "_puts, dyld_stub_binder").version("1"))],
     )
-    .unwrap();
-    root
 }
 
 fn link(program: &Path, arch: &str, root: &Path, out: &Path, inputs: &[&str], cache: bool) -> Output {

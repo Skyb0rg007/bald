@@ -3,8 +3,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{archive, compile, function_names, leb, sections, setup_with_ar, wasm_link, wasm_name};
+use crate::support::{archive, compile, setup_with_ar, wasm_link};
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_wasm_reader::{function_names, leb, name, sections};
 
 /// The function exports of a module as `(name, function index)`, in
 /// export-section order.
@@ -16,7 +17,7 @@ fn function_exports(module: &[u8]) -> Vec<(String, u64)> {
     let count = leb(payload, &mut at);
     let mut exports = Vec::new();
     for _ in 0..count {
-        let name = wasm_name(payload, &mut at);
+        let name = name(payload, &mut at);
         let kind = payload[at];
         at += 1;
         let index = leb(payload, &mut at);

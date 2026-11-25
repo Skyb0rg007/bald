@@ -5,57 +5,8 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_wasm_reader::function_names;
 use std::process::Command;
-
-fn uleb(bytes: &[u8], at: &mut usize) -> u64 {
-    let (mut value, mut shift) = (0u64, 0);
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
-fn function_names(module: &[u8]) -> Vec<(u64, String)> {
-    let mut at = 8;
-    while at < module.len() {
-        let id = module[at];
-        at += 1;
-        let size = uleb(module, &mut at) as usize;
-        let end = at + size;
-        if id == 0 {
-            let mut inner = at;
-            let length = uleb(module, &mut inner) as usize;
-            if &module[inner..inner + length] == b"name" {
-                inner += length;
-                while inner < end {
-                    let kind = module[inner];
-                    inner += 1;
-                    let length = uleb(module, &mut inner) as usize;
-                    if kind == 1 {
-                        let mut entry = inner;
-                        let count = uleb(module, &mut entry);
-                        return (0..count)
-                            .map(|_| {
-                                let index = uleb(module, &mut entry);
-                                let length = uleb(module, &mut entry) as usize;
-                                entry += length;
-                                (index, String::from_utf8_lossy(&module[entry - length..entry]).into_owned())
-                            })
-                            .collect();
-                    }
-                    inner += length;
-                }
-            }
-        }
-        at = end;
-    }
-    Vec::new()
-}
 
 #[test]
 fn wasm_relocatable_names_every_function() {

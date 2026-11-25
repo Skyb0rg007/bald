@@ -4,6 +4,7 @@ use crate::support::{libp_weak, macho_sdk};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
+use bald_test_support_macho::tbd::Tbd;
 use std::path::Path;
 use std::process::Command;
 
@@ -17,7 +18,7 @@ fn edit(first: &str, second: &str, u1: &str, flags: &[&str]) -> Option<(bool, bo
         return None;
     }
     let t = Md::new();
-    let root = macho_sdk(&t, "_puts, dyld_stub_binder", "_p1, _p2", "");
+    let root = macho_sdk(&t, "_puts, dyld_stub_binder", Tbd::new("/usr/lib/libp.dylib", "_p1, _p2"));
     let target = ["clang", "-target", "arm64-apple-macos11"];
     let main = t.compile(&target, "main.c", "int live0(void);\nint main(void) { return live0(); }\n", &["-O1"]);
     let u1 = t.compile(&target, "u1.c", u1, &["-O1"]);

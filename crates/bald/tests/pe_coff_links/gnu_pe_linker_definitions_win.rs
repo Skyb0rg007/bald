@@ -6,6 +6,7 @@
 //!   script defines (libgcc's `.bss` `__CTOR_LIST__`).
 #![cfg(target_os = "linux")]
 
+use crate::support::header_section_names;
 use bald_test_support_pe::pe::{P, has, tools};
 use std::process::Command;
 
@@ -31,17 +32,6 @@ fn gnu_ld(t: &P, args: &[&str]) {
     run(t, bald.to_str().unwrap(), &all);
 }
 
-fn section_names(t: &P, image: &str) -> Vec<String> {
-    let bytes = std::fs::read(t.path(image)).unwrap();
-    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
-    let half = |at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
-    let coff = word(0x3c) + 4;
-    let table = coff + 20 + half(coff + 16);
-    (0..half(coff + 2))
-        .map(|index| String::from_utf8_lossy(&bytes[table + index * 40..][..8]).trim_end_matches('\0').to_string())
-        .collect()
-}
-
 #[test]
 fn gnu_pe_script_assignment_does_not_extract_a_member_defining_it() {
     if !available() {
@@ -55,11 +45,11 @@ fn gnu_pe_script_assignment_does_not_extract_a_member_defining_it() {
                     .data BLOCK(__section_alignment__) : { *(.data) }\n}\n";
     std::fs::write(t.path("def.x"), format!("foo = ADDR(.text);\n{sections}")).unwrap();
     gnu_ld(&t, &["-T", "def.x", "a.o", "libm.a", "-o", "def.exe"]);
-    assert!(!section_names(&t, "def.exe").contains(&".data".to_string()), "m.o was extracted");
+    assert!(!header_section_names(&t.path("def.exe")).contains(&".data".to_string()), "m.o was extracted");
     // PROVIDE defines only what nothing else does: the member is extracted.
     std::fs::write(t.path("provide.x"), format!("PROVIDE (foo = ADDR(.text));\n{sections}")).unwrap();
     gnu_ld(&t, &["-T", "provide.x", "a.o", "libm.a", "-o", "provide.exe"]);
-    assert!(section_names(&t, "provide.exe").contains(&".data".to_string()));
+    assert!(header_section_names(&t.path("provide.exe")).contains(&".data".to_string()));
 }
 
 #[test]
@@ -72,7 +62,7 @@ fn gnu_pe_gc_drops_the_archive_copy_of_a_linker_runtime_list() {
     assemble(&t, "c", ".bss\n.globl __CTOR_LIST__\n__CTOR_LIST__: .space 0x100\n");
     run(&t, "ar", &["rcs", "libc.a", "c.o"]);
     gnu_ld(&t, &["--gc-sections", "a.o", "libc.a", "-o", "gc.exe"]);
-    assert!(!section_names(&t, "gc.exe").contains(&".bss".to_string()));
+    assert!(!header_section_names(&t.path("gc.exe")).contains(&".bss".to_string()));
     gnu_ld(&t, &["a.o", "libc.a", "-o", "kept.exe"]);
-    assert!(section_names(&t, "kept.exe").contains(&".bss".to_string()));
+    assert!(header_section_names(&t.path("kept.exe")).contains(&".bss".to_string()));
 }

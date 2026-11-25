@@ -3,30 +3,14 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{leb, wasm_compile_o2, wasm_link_output, wasm_name, wasm_setup};
+use crate::support::{wasm_compile_o2, wasm_link_output, wasm_setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_wasm_reader::export_names;
 
 /// The module's export names, in section order.
 fn exports(module: &Path) -> Vec<String> {
-    let bytes = std::fs::read(module).unwrap();
-    let mut at = 8;
-    let mut exports = Vec::new();
-    while at < bytes.len() {
-        let id = bytes[at];
-        at += 1;
-        let size = leb(&bytes, &mut at) as usize;
-        let end = at + size;
-        if id == 7 {
-            for _ in 0..leb(&bytes, &mut at) {
-                exports.push(wasm_name(&bytes, &mut at));
-                at += 1;
-                leb(&bytes, &mut at);
-            }
-        }
-        at = end;
-    }
-    exports
+    export_names(&std::fs::read(module).unwrap())
 }
 
 /// wasm-ld 23 attaches an object's explicit export name (`export_name`) to that

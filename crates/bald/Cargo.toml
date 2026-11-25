@@ -65,6 +65,8 @@ bald-test-support-cross-tools = { path = "../bald-test-support-cross-tools" }
 bald-test-support-drivers = { path = "../bald-test-support-drivers" }
 bald-test-support-host-tools = { path = "../bald-test-support-host-tools" }
 bald-test-support-elf-rewrite = { path = "../bald-test-support-elf-rewrite" }
+bald-test-support-wasm-reader = { path = "../bald-test-support-wasm-reader" }
+bald-test-support-output-edits = { path = "../bald-test-support-output-edits" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-args = { path = "../bald-args" }
 libc.workspace = true
