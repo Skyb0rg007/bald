@@ -33,11 +33,12 @@ pub fn patch(
         return None;
     }
     let (paths, members) = &plan.renamed;
+    let (paths, members) = (by_old(paths), by_old(members));
     let rename = |name: &str| {
         // A member's new name, under its archive's old path; then the path,
         // a whole input's or an archive's before its member.
-        let member = members.iter().find(|(old, _)| old == name).map_or(name, |(_, new)| new.as_str());
-        let path = |path: &str| paths.iter().find(|(old, _)| old == path).map(|(_, new)| new.as_str());
+        let member = members.get(name).copied().unwrap_or(name);
+        let path = |path: &str| paths.get(path).copied();
         let moved = path(member).map(str::to_owned).or_else(|| {
             let (archive, rest) = member.split_once('(')?;
             path(archive).map(|new| format!("{new}({rest}"))
@@ -76,4 +77,9 @@ pub fn patch(
         });
     }
     Some(result)
+}
+
+/// Each old name's new one: the first pair's, as a search finds it.
+fn by_old(pairs: &[(String, String)]) -> rustc_hash::FxHashMap<&str, &str> {
+    (pairs.iter()).rev().map(|(old, new)| (old.as_str(), new.as_str())).collect()
 }
