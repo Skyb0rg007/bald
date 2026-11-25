@@ -321,7 +321,8 @@ jobs:
           LLVM_CONFIG: ${{ runner.temp }}/missing-llvm-config
           CXX: ${{ runner.temp }}/missing-clang++
           CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
-        run: cargo test --locked --profile ci-test -p bald --no-default-features --test native_lto_runtime -- source_install_without_lto:: --nocapture
+        run: |
+          cargo test --locked --profile ci-test -p bald --no-default-features --test native_lto_runtime -- source_install_without_lto:: --nocapture
       - name: cargo install each linker
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
