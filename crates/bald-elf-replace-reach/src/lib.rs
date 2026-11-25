@@ -121,7 +121,7 @@ impl Reach {
     /// through no object `changed` holds of (by that entry too), the
     /// section's own aside.
     pub fn holds(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool) -> bool {
-        self.walk(owner, section, changed, None)
+        self.walk(owner, section, (changed, None), None)
     }
 
     /// [`Self::holds`], asked of many sections for the same `changed`:
@@ -129,20 +129,49 @@ impl Reach {
     /// meets one already asked of stops there. An edit asks of thousands
     /// of sections whose chains are long and mostly shared.
     pub fn holds_noting(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool, noted: &mut Vec<u8>) -> bool {
+        self.holds_rescued(owner, section, (changed, &|_, _| false), noted)
+    }
+
+    /// [`Self::holds_noting`], with a chain that comes to an object that
+    /// changes, or to a section kept for a reason not on record, held all
+    /// the same where `rescued` holds of the section it came to there (by
+    /// its object's owner and its index in it): what the changed objects
+    /// refer to now keeps it.
+    pub fn holds_rescued(
+        &self,
+        owner: u32,
+        section: usize,
+        (changed, rescued): (&dyn Fn(u32) -> bool, &dyn Fn(u32, usize) -> bool),
+        noted: &mut Vec<u8>,
+    ) -> bool {
         if noted.is_empty() {
             noted.resize(self.map.len() / 4, 0);
         }
-        self.walk(owner, section, changed, Some(noted))
+        self.walk(owner, section, (changed, Some(rescued)), Some(noted))
     }
 
-    fn walk(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool, mut noted: Option<&mut Vec<u8>>) -> bool {
+    /// The owner of the object that has section `at`, and its index in it.
+    fn place(&self, at: u32) -> Option<(u32, usize)> {
+        let file = self.file_of(at)?;
+        Some((self.owner(file)?, (at - self.base(file)?) as usize))
+    }
+
+    fn walk(
+        &self,
+        owner: u32,
+        section: usize,
+        (changed, rescued): (&dyn Fn(u32) -> bool, Option<&dyn Fn(u32, usize) -> bool>),
+        mut noted: Option<&mut Vec<u8>>,
+    ) -> bool {
         let file = self.by_owner.get(&owner).copied().filter(|_| owner != u32::MAX);
         let start = file.and_then(|file| {
             let (first, next) = (self.base(file)?, self.base(file + 1)?);
             u32::try_from(section).ok().map(|within| first + within).filter(|&at| at < next)
         });
+        // A section the record does not have, as one kept for a reason not
+        // on record.
         let Some(mut at) = start else {
-            return false;
+            return owner != u32::MAX && rescued.is_some_and(|rescued| rescued(owner, section));
         };
         let unchanged = |file: usize| self.owner(file).is_some_and(|owner| owner != u32::MAX && !changed(owner));
         let mut chain = Vec::new();
@@ -154,14 +183,18 @@ impl Reach {
                 break;
             }
             chain.push(at);
+            let rescue =
+                || rescued.zip(self.place(at)).is_some_and(|(rescued, (owner, section))| rescued(owner, section));
             match self.parent(at) {
                 Some(ROOT) => held = true,
-                Some(file) if file & FILE != 0 => held = unchanged((file & !FILE) as usize),
+                Some(file) if file & FILE != 0 => held = unchanged((file & !FILE) as usize) || rescue(),
                 Some(parent) if parent >= SECTION && self.file_of(parent - SECTION).is_some_and(unchanged) => {
                     at = parent - SECTION;
                     continue;
                 }
-                Some(_) | None => {}
+                // Kept for a reason not on record, or through an object that
+                // changes: what the changed objects refer to now may hold it.
+                Some(_) | None => held = rescue(),
             }
             break;
         }

@@ -4,7 +4,7 @@ use crate::{versioned, with_spellings};
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::Shelf;
-use bald_elf_types::{SHN_UNDEF, STB_LOCAL};
+use bald_elf_types::{SHN_UNDEF, STB_GLOBAL, STB_LOCAL};
 use bald_input_name::{name_bytes_hash, name_confirm};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -222,11 +222,54 @@ pub fn settle(
         record.map_or_else(order, |record| Some(record.owner)).unwrap_or(u32::MAX)
     };
     let noted = std::cell::RefCell::new(Vec::new());
+    // The link records one chain that kept each section. Where it runs
+    // through an object that changes, a section that defines what the
+    // patch's kept sections refer to is kept by them: `core::panicking`'s
+    // `panic_fmt` by any of thousands, though its chain ran through the
+    // codegen unit an edit changed.
+    let facts = std::cell::RefCell::new(rustc_hash::FxHashMap::<String, Option<Facts>>::default());
+    // Owners back to keys, for a chain that comes to a changed object.
+    let keyed = std::cell::OnceCell::new();
+    let rescued = |owner: u32, section: usize| {
+        let keyed = keyed.get_or_init(|| {
+            let orders = orders.get_or_init(|| bald_elf_replace_old::orders(shelf.loaded));
+            let mut keyed: rustc_hash::FxHashMap<u32, String> = (orders.iter())
+                .filter_map(|(key, &order)| {
+                    Some((u32::try_from(order).ok()?, std::str::from_utf8(key).ok()?.to_owned()))
+                })
+                .collect();
+            keyed.extend(records.values().map(|record| (record.owner, record.key.clone())));
+            keyed
+        });
+        let (Some(key), Some(reach)) = (keyed.get(&owner), reach) else { return false };
+        let mut facts = facts.borrow_mut();
+        let Some(facts) = facts.entry(key.clone()).or_insert_with(|| Facts::of(shelf, key)) else { return false };
+        // From the section, through those of the object that refer to it.
+        let changed = |other: u32| moved.contains(&other);
+        let (mut queue, mut seen) = (vec![section], FxHashSet::default());
+        while let Some(at) = queue.pop() {
+            if !seen.insert(at) || seen.len() > 256 {
+                return false;
+            }
+            if facts.defines.get(&at).is_some_and(|names| names.iter().any(|name| used.contains(name.as_slice()))) {
+                return true;
+            }
+            for &from in facts.referred.get(&at).into_iter().flatten() {
+                if reach.holds(owner, from, &changed) {
+                    return true;
+                }
+                queue.push(from);
+            }
+        }
+        false
+    };
     let held = |key: &str, section: usize| {
         let owner = *owners.borrow_mut().entry(key.to_owned()).or_insert_with(|| recorded(key));
-        let reach = reach.filter(|_| !moved.contains(&u32::MAX));
+        // (A changed object of no owner is a codegen unit the link did not
+        // have, on no chain it noted, or one whose sections the record
+        // names by no owner: a chain through it holds for no one.)
         let changed = |other: u32| moved.contains(&other);
-        reach.is_some_and(|reach| reach.holds_noting(owner, section, &changed, &mut noted.borrow_mut()))
+        reach.is_some_and(|reach| reach.holds_rescued(owner, section, (&changed, &rescued), &mut noted.borrow_mut()))
     };
     let users = (&skip, &keys, &held as &bald_elf_replace_inputs::live::Kept<'_>);
     let live = shelf.live_users(&asked, users).ok_or("the sections that still use a name are not told")?;
@@ -240,4 +283,42 @@ pub fn settle(
         return Err(format!("{name} loses its last use in a section the link keeps"));
     }
     Ok(Settled { dead, lost, used: used_by })
+}
+
+/// What a patch asks of an unchanged object whose section's chain on
+/// record does not hold: the names each section defines strongly (a weak
+/// definition may have lost to another's), and the loaded sections that
+/// refer to each.
+struct Facts {
+    defines: rustc_hash::FxHashMap<usize, Vec<Vec<u8>>>,
+    referred: rustc_hash::FxHashMap<usize, Vec<usize>>,
+}
+
+impl Facts {
+    fn of(shelf: &Shelf<'_, '_, '_>, key: &str) -> Option<Self> {
+        let elf = bald_elf_replace_elf::Elf::parse(bald_elf_replace_drops::object(shelf, key)?)?;
+        let table = elf.sections.iter().position(|section| section.kind == bald_elf_types::SHT_SYMTAB)?;
+        let symbols = elf.symbols(table)?;
+        let mut defines: rustc_hash::FxHashMap<usize, Vec<Vec<u8>>> = rustc_hash::FxHashMap::default();
+        for symbol in symbols.iter().filter(|symbol| symbol.binding() == STB_GLOBAL && symbol.in_section()) {
+            defines.entry(symbol.shndx as usize).or_default().push(elf.symbol_name(table, *symbol)?.to_vec());
+        }
+        let mut referred: rustc_hash::FxHashMap<usize, Vec<usize>> = rustc_hash::FxHashMap::default();
+        let relocations = (0..elf.sections.len()).filter(|&i| {
+            let section = elf.sections[i];
+            let from = elf.sections.get(section.info as usize);
+            matches!(section.kind, bald_elf_types::SHT_RELA | bald_elf_types::SHT_CREL)
+                && from.is_some_and(|from| from.flags & bald_elf_types::SHF_ALLOC != 0)
+        });
+        for i in relocations {
+            let from = elf.sections[i].info as usize;
+            for rela in elf.relas(i)? {
+                let to = symbols.get(rela.sym as usize).filter(|symbol| symbol.in_section()).map(|s| s.shndx as usize);
+                if let Some(to) = to.filter(|&to| to != from) {
+                    referred.entry(to).or_default().push(from);
+                }
+            }
+        }
+        Some(Self { defines, referred })
+    }
 }

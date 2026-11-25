@@ -24,7 +24,7 @@ fn lossy(name: &[u8]) -> String {
 }
 
 /// The bytes of the object the cache records as `key`.
-fn object<'link>(shelf: &Shelf<'_, '_, 'link>, key: &str) -> Option<&'link [u8]> {
+pub fn object<'link>(shelf: &Shelf<'_, '_, 'link>, key: &str) -> Option<&'link [u8]> {
     let member = key.strip_suffix(')').and_then(|key| key.rsplit_once('('));
     let (_, file) = bald_elf_replace_others::mapped(shelf.others.context, member.map_or(key, |(archive, _)| archive));
     match member {
@@ -48,7 +48,14 @@ pub fn harmless(
     bound: &FxHashSet<&[u8]>,
     (skip, keys, known): (&FxHashSet<usize>, &FxHashSet<&str>, &bald_elf_replace_inputs::live::Kept<'_>),
 ) -> Result<(), String> {
-    let mut skip = skip.clone();
+    // The sections that go with what is followed, by their objects' keys:
+    // the objects' other sections still use what they did (`core`'s
+    // `panic_fmt` its panic handler, when a `Duration` printed no longer
+    // is). A whole object left out made that handler's last use go.
+    let going = std::cell::RefCell::new(rustc_hash::FxHashMap::<String, Vec<usize>>::default());
+    let still = |key: &str, section: usize| {
+        !going.borrow().get(key).is_some_and(|sections| sections.contains(&section)) && known(key, section)
+    };
     let (mut pending, mut followed) = (names, FxHashSet::default());
     while let Some(name) = pending.pop() {
         let untold = || format!("{} loses its last use, and what a full link drops with it is not told", lossy(&name));
@@ -104,8 +111,8 @@ pub fn harmless(
             }
             let held = image.globals(&uses.iter().map(Vec::as_slice).collect());
             uses.retain(|used| bound.contains(used.as_slice()) || held.contains_key(used));
-            skip.insert(data.as_ptr() as usize);
-            let live = shelf.live_users(&uses, (&skip, keys, known)).ok_or_else(untold)?;
+            going.borrow_mut().entry(path.to_owned()).or_default().extend(sections.iter().copied());
+            let live = shelf.live_users(&uses, (skip, keys, &still)).ok_or_else(untold)?;
             for used in uses.into_iter().filter(|used| !live.contains(used)) {
                 if bound.contains(used.as_slice()) {
                     return Err(format!("{} loses its last use, and {} with it", lossy(&name), lossy(&used)));
