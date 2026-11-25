@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::archive;
-use crate::support::{have, have_gcc_lto, ok};
+use crate::support::have_gcc_lto;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::compiler_archiver;
+use bald_test_support_host_tools::{have, ok};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

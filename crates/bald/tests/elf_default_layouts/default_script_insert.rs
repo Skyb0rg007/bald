@@ -1,11 +1,11 @@
 #![cfg(target_os = "linux")]
-use crate::support::bald_bin;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
 use bald_test_support_base::cross::Cross;
+use bald_test_support_drivers::bald_bin;
 
 fn hex(field: &str) -> u64 {
     u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("not hex: {field}"))

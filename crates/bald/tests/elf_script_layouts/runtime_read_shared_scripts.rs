@@ -1,14 +1,14 @@
 #![cfg(target_os = "linux")]
-use crate::support::bald_bin;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald_bin;
 use std::path::Path;
 use std::process::Command;
 
 /// Compiles and links `source` with gcc through bald (`-B` to the bald
 /// symlinks; `-fuse-ld=lld` in `args` selects the ld.lld personality).
 fn gcc_link(dir: &Path, source: &str, args: &[&str], out: &str) -> Result<(), String> {
-    let bin = bald_bin(dir);
+    let bin = bald_bin(dir, &["ld", "ld.lld"]);
     let src = dir.join(format!("{out}.c"));
     std::fs::write(&src, source).unwrap();
     let result = Command::new("gcc")
@@ -199,7 +199,7 @@ fn a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable() {
         .unwrap();
     assert!(asm.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&asm.stderr));
     std::fs::write(dir.join("i.ld"), "SECTIONS { .tb : { KEEP(*(.tb.*)) } } INSERT BEFORE .data;\n").unwrap();
-    let bin = bald_bin(dir);
+    let bin = bald_bin(dir, &["ld", "ld.lld"]);
     let exe = dir.join("a.out");
     let link = Command::new(bin.join("ld"))
         .current_dir(dir)

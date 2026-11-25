@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{gnu_ld, have, have_gcc_lto, ok};
+use crate::support::have_gcc_lto;
 use bald_test_support_base::bald_executable;
+use bald_test_support_host_tools::{gnu_ld, have, ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;

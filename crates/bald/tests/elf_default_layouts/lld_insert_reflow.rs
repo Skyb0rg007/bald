@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 use crate::support::gcc_lld;
-use crate::support::{assemble, bald_bin, exit_code};
+use crate::support::{assemble, exit_code};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::tools_available;
+use bald_test_support_drivers::bald_bin;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

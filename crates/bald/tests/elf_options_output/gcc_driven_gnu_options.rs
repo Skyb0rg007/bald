@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::driver_dir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -13,24 +13,13 @@ fn tools(cc: &str) -> bool {
     ok
 }
 
-fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        for name in ["ld", "aarch64-linux-gnu-ld", "riscv64-linux-gnu-ld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).expect("symlink bald");
-        }
-    }
-    dir
-}
-
 fn gcc_link(t: &TestDir, cc: &str, name: &str, source: &str, args: &[&str]) -> (PathBuf, Output) {
     let src = t.path(&format!("{name}.c"));
     std::fs::write(&src, source).unwrap();
     let image = t.path(name);
     let out = Command::new(cc)
         .env("BALD_CACHE", "0")
-        .arg(format!("-B{}/", driver_dir(t).display()))
+        .arg(format!("-B{}/", driver_dir(t, &["ld", "aarch64-linux-gnu-ld", "riscv64-linux-gnu-ld"]).display()))
         .arg("-O2")
         .arg(&src)
         .args(args)

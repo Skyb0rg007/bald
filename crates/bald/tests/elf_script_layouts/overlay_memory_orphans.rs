@@ -3,8 +3,9 @@ use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_as, link, nm_values, write};
+use crate::support::{link, nm_values, write};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_drivers::bald_link;
 
 const OVERLAY_SCRIPT: &str = "MEMORY
 {
@@ -47,7 +48,7 @@ fn orphan_between_overlay_members_does_not_corrupt_the_load_region() {
     );
     let out = Command::new("gcc").args(["-O1", "-c"]).arg(&src).arg("-o").arg(t.path("fw.o")).output().expect("gcc");
     assert!(out.status.success(), "gcc: {}", String::from_utf8_lossy(&out.stderr));
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     for (name, tcm) in [("itcm.ld", "0x00000000"), ("dtcm.ld", "0x30000000")] {
         write(&t, name, &OVERLAY_SCRIPT.replace("@TCM@", tcm));
         let out = link(&t, &ld, &["-T", name, "fw.o", "-o", "fw.elf"]);
@@ -91,7 +92,7 @@ fn gnu_alias_in_an_empty_output_section_is_not_relocated_twice() {
          \x20 .bss :\n  {\n    _sbss = .;\n    __bss_start__ = _sbss;\n    *(.bss*)\n    *(COMMON)\n\
          \x20   _ebss = .;\n    __bss_end__ = _ebss;\n  } > RAM\n  end = .;\n}\n",
     );
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     let out = link(&t, &ld, &["-T", "flash.ld", "app.o", "-o", "app.elf"]);
     assert!(out.status.success(), "bald: {}", String::from_utf8_lossy(&out.stderr));
     let symbols = nm_values(&t.path("app.elf"));
@@ -161,7 +162,7 @@ fn lld_ram_section_after_an_overlay_loads_at_its_vma() {
          \x20 .bss : { _sbss = .; *(.bss*) *(COMMON) _ebss = .; } > RAM\n\
          \x20 ._user_heap_stack : { . = ALIGN(8); PROVIDE(end = .); . = . + 0x600; } > RAM\n}\n",
     );
-    let ld = bald_as(&t, "ld.lld");
+    let ld = bald_link(&t, "ld.lld");
     let out = link(&t, &ld, &["-T", "fw.ld", "fw.o", "-o", "fw.elf"]);
     assert!(out.status.success(), "bald: {}", String::from_utf8_lossy(&out.stderr));
     let all = loads(&t.path("fw.elf"));

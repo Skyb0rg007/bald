@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
-use crate::support::bald_as;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_drivers::bald_link;
 
 fn nm_value(image: &Path, name: &str) -> u64 {
     let out = Command::new("nm").arg(image).output().expect("run nm");
@@ -50,7 +50,7 @@ fn gnu_unwind_index_inside_the_text_output_section_gets_its_cantunwind_entries()
          __exidx_start = .;\n    *(.ARM.exidx*)\n    __exidx_end = .;\n  }\n}\n",
     )
     .unwrap();
-    let ld = bald_as(&t, "arm-linux-gnueabihf-ld");
+    let ld = bald_link(&t, "arm-linux-gnueabihf-ld");
     let image = t.path("image");
     let out = Command::new(&ld)
         .env("BALD_CACHE", "0")

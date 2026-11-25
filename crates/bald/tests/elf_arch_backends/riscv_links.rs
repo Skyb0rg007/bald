@@ -4,8 +4,8 @@ use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::bald;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald;
 
 /// Compile or assemble `source` (named `name`) with clang for `target`.
 fn clang_object(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {

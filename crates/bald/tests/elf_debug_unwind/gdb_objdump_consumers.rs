@@ -2,19 +2,9 @@
 use crate::support::{have_all, run_ok_uncached, write};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use std::path::{Path, PathBuf};
+use bald_test_support_drivers::driver_dir;
+use std::path::Path;
 use std::process::Command;
-
-fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).expect("symlink bald");
-        }
-    }
-    dir
-}
 
 const LIB: &str = "int lib_work(int x) {\n  return x + 1;\n}\nint lib_two(int x) {\n  return x + 2;\n}\n";
 const MAIN: &str =
@@ -38,7 +28,7 @@ fn gnu_ibt_plt_lets_gdb_break_on_library_function_before_run() {
         return;
     }
     let t = TestDir::new();
-    let bin = format!("-B{}/", driver_dir(&t).display());
+    let bin = format!("-B{}/", driver_dir(&t, &["ld", "ld.lld"]).display());
     let lib = write(&t, "l.c", LIB);
     let main = write(&t, "m.c", MAIN);
     let so = t.path("libl.so");
@@ -130,7 +120,7 @@ fn lld_ibt_plt_stubs_are_recognised_by_binutils() {
         return;
     }
     let t = TestDir::new();
-    let ld_path = format!("--ld-path={}", driver_dir(&t).join("ld.lld").display());
+    let ld_path = format!("--ld-path={}", driver_dir(&t, &["ld", "ld.lld"]).join("ld.lld").display());
     let lib = write(&t, "l.c", LIB);
     let main = write(&t, "m.c", MAIN);
     let so = t.path("libl.so");

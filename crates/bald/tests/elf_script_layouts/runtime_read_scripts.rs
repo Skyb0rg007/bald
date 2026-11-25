@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::bald_bin;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald_bin;
 use std::path::Path;
 use std::process::Command;
 
@@ -16,7 +16,7 @@ fn cc_link(
     args: &[&str],
     out: &str,
 ) -> Result<(), String> {
-    let bin = bald_bin(dir);
+    let bin = bald_bin(dir, &["ld", "ld.lld"]);
     let mut objects = Vec::new();
     for (name, text) in sources {
         let src = dir.join(name);

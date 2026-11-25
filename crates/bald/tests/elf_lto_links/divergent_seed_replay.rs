@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::GnuCase as Case;
-use crate::support::{have, have_gcc_lto};
+use crate::support::have_gcc_lto;
+use bald_test_support_host_tools::have;
 
 /// With a command-line root beside an IR reference, GNU ld does not make the
 /// `--as-needed` library that defines the root needed when a later IR file

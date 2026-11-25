@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{driver_dir, gcc_ok, hex, x86_64_tools};
+use crate::support::{gcc_ok, hex, x86_64_tools};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_drivers::driver_dir;
 use std::path::Path;
 use std::process::Command;
 
@@ -31,7 +32,7 @@ fn section_addr(image: &Path, name: &str) -> u64 {
 /// The script between the `=====` rules of `ld --verbose` output, extracted
 /// as build systems do (`sed -e '/^=========/,/^=========/!d;/^=========/d'`).
 fn verbose_script(t: &TestDir, args: &[&str]) -> String {
-    let out = Command::new(driver_dir(t).join("ld"))
+    let out = Command::new(driver_dir(t, &["ld"]).join("ld"))
         .env("BALD_CACHE", "0")
         .args(args)
         .arg("--verbose")

@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::support::{gnu_ld, have, ok};
 use bald_test_support_base::bald_executable;
+use bald_test_support_host_tools::{gnu_ld, have, ok};
 
 /// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for `gcc -B`.
 struct Case {

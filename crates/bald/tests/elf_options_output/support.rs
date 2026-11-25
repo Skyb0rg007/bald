@@ -3,7 +3,6 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object};
-use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -72,102 +71,6 @@ pub(crate) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
 
 pub(crate) fn x86_64(t: &TestDir, name: &str, source: &str) -> PathBuf {
     clang_object(&t.path(name), source, &["-target", "x86_64-linux-gnu"])
-}
-
-pub(crate) struct Work {
-    dir: tempfile::TempDir,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Linker {
-    Reference,
-    Bald,
-}
-
-impl Work {
-    /// A scratch directory, or `None` (after explaining) when a tool is missing.
-    pub(crate) fn new(tools: &[&str]) -> Option<Work> {
-        for tool in tools {
-            if !available(tool) {
-                eprintln!("skipping: {tool} not found");
-                return None;
-            }
-        }
-        if !reference_lld_path(Flavor::LdLld).is_file() {
-            eprintln!("skipping: no reference ld.lld");
-            return None;
-        }
-        Some(Work { dir: tempfile::tempdir().expect("create temp dir") })
-    }
-
-    pub(crate) fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    pub(crate) fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).expect("write input");
-    }
-
-    pub(crate) fn read(&self, name: &str) -> String {
-        std::fs::read_to_string(self.path(name)).unwrap_or_else(|err| panic!("read {name}: {err}"))
-    }
-
-    pub(crate) fn run(&self, program: &Path, args: &[&str]) -> Output {
-        Command::new(program)
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap_or_else(|err| panic!("run {}: {err}", program.display()))
-    }
-
-    pub(crate) fn ok(&self, program: &str, args: &[&str]) -> Output {
-        let out = self.run(Path::new(program), args);
-        assert!(out.status.success(), "{program} {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-        out
-    }
-
-    /// Assembles `source` for x86-64 Linux into `name`.
-    pub(crate) fn asm(&self, name: &str, source: &str) {
-        let src = format!("{name}.s");
-        self.write(&src, source);
-        self.ok("llvm-mc", &["-triple=x86_64-linux-gnu", "-filetype=obj", &src, "-o", name]);
-    }
-
-    pub(crate) fn ld_path(&self, linker: Linker) -> PathBuf {
-        match linker {
-            Linker::Reference => reference_lld_path(Flavor::LdLld),
-            Linker::Bald => {
-                let dir = self.path("bald-bin");
-                let lld = dir.join("ld.lld");
-                if !lld.exists() {
-                    std::fs::create_dir_all(&dir).expect("create bald dir");
-                    std::os::unix::fs::symlink(bald_executable(), &lld).expect("symlink bald as ld.lld");
-                }
-                lld
-            }
-        }
-    }
-
-    pub(crate) fn ld(&self, linker: Linker, args: &[&str]) -> Output {
-        self.run(&self.ld_path(linker), args)
-    }
-
-    /// Links with `ld.lld` (LLD 23 or bald under that name); must succeed.
-    pub(crate) fn ld_ok(&self, linker: Linker, args: &[&str]) -> Output {
-        let out = self.ld(linker, args);
-        assert!(out.status.success(), "{linker:?} ld.lld {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-        out
-    }
-
-    pub(crate) fn needed(&self, file: &str) -> Vec<String> {
-        let out = self.ok("llvm-readelf", &["-d", file]);
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|line| line.contains("(NEEDED)"))
-            .filter_map(|line| Some(line.split('[').nth(1)?.trim_end_matches(']').to_owned()))
-            .collect()
-    }
 }
 
 pub(crate) fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {

@@ -2,8 +2,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::works;
 use bald_test_support_base::bald_executable;
+use bald_test_support_host_tools::works;
 
 struct Case {
     _tmp: tempfile::TempDir,

@@ -1,14 +1,5 @@
 use bald_test_support_base::cross::Cross;
-
-fn setup() -> Option<Cross> {
-    Cross::glibc(
-        "aarch64-linux-gnu-",
-        &["qemu-aarch64-static", "qemu-aarch64"],
-        "/usr/aarch64-linux-gnu",
-        false,
-        "skipping: no aarch64 cross toolchain, sysroot or qemu",
-    )
-}
+use bald_test_support_cross_tools::aarch64_glibc;
 
 /// Each function returns the address of `tv` through a TLSDESC call.
 const SEQUENCES: &str = r#"
@@ -96,7 +87,7 @@ fn code(t: &Cross, exe: &str, func: &str) -> Vec<String> {
 
 #[test]
 fn tiny_and_large_tlsdesc_run_kept_and_relaxed_as_gnu_ld_writes_them() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("seq.s", SEQUENCES);
@@ -138,7 +129,7 @@ fn tiny_and_large_tlsdesc_run_kept_and_relaxed_as_gnu_ld_writes_them() {
 
 #[test]
 fn gotoff_loads_reach_the_symbols_slot() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write(
@@ -184,7 +175,7 @@ var:	.quad	1
 
 #[test]
 fn kept_tlsdesc_with_an_addend_addresses_the_descriptor_as_gnu_ld_does() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     // GNU ld 2.42 drops the addend, whose dynamic R_AARCH64_TLSDESC has
@@ -215,7 +206,7 @@ fn kept_tlsdesc_with_an_addend_addresses_the_descriptor_as_gnu_ld_does() {
 
 #[test]
 fn tls_sequence_past_its_section_end_is_refused() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     for rtype in [

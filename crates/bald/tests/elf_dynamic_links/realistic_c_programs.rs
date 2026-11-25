@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{BOTH, Work};
+use bald_test_support_lld_work::{BOTH, Work};
 
 fn x86_64_work(tools: &[&str]) -> Option<Work> {
     if !cfg!(target_arch = "x86_64") {
@@ -10,17 +10,15 @@ fn x86_64_work(tools: &[&str]) -> Option<Work> {
     Work::new(tools)
 }
 
-impl Work {
-    fn dynsym_type(&self, file: &str, name: &str) -> Option<String> {
-        self.readelf(&["--dyn-syms"], file).lines().find_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            (fields.len() >= 8 && fields[7] == name && fields[6] != "UND").then(|| fields[3].to_string())
-        })
-    }
+fn dynsym_type(work: &Work, file: &str, name: &str) -> Option<String> {
+    work.readelf(&["--dyn-syms"], file).lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.len() >= 8 && fields[7] == name && fields[6] != "UND").then(|| fields[3].to_string())
+    })
+}
 
-    fn run_program(&self, name: &str) -> String {
-        String::from_utf8_lossy(&self.ok(&self.path(name).display().to_string(), &[]).stdout).into_owned()
-    }
+fn run_program(work: &Work, name: &str) -> String {
+    String::from_utf8_lossy(&work.ok(work.path(name), &[]).stdout).into_owned()
 }
 
 /// LLD 23 (`handleNonPreemptibleIfunc`) makes a non-preemptible IFUNC's
@@ -49,9 +47,9 @@ fn lld_non_pie_exported_call_only_ifunc_stays_ifunc_export() {
     for linker in BOTH {
         let exe = format!("host-{linker:?}");
         w.clang_link(linker, &["-no-pie", "-rdynamic", "dispatch.o", "main.o", "-o", &exe]);
-        assert_eq!(w.run_program(&exe), "7\n", "{linker:?}: program output");
+        assert_eq!(run_program(&w, &exe), "7\n", "{linker:?}: program output");
         assert_eq!(
-            w.dynsym_type(&exe, "f").as_deref(),
+            dynsym_type(&w, &exe, "f").as_deref(),
             Some("IFUNC"),
             "{linker:?}: exported `f` should stay an IFUNC at its resolver:\n{}",
             w.readelf(&["--dyn-syms", "-r"], &exe)
@@ -73,7 +71,7 @@ fn lld_non_pie_pack_relative_relocs_requires_glibc_abi_dt_relr() {
     for linker in BOTH {
         let exe = format!("tool-{linker:?}");
         w.clang_link(linker, &["-no-pie", "-Wl,-z,pack-relative-relocs", "tool.o", "-o", &exe]);
-        assert_eq!(w.run_program(&exe), "ok\n", "{linker:?}: program output");
+        assert_eq!(run_program(&w, &exe), "ok\n", "{linker:?}: program output");
         let versions = w.readelf(&["-V"], &exe);
         assert!(
             versions.contains("GLIBC_ABI_DT_RELR"),

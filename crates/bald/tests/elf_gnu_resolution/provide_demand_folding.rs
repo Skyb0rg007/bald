@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{ProvideCase, have, ok};
+use crate::support::ProvideCase;
+use bald_test_support_host_tools::{have, ok};
 use std::process::Command;
 
 /// A scratch directory with `bald/` (bald as `ld`, `ld.bfd` and `ld.lld`)

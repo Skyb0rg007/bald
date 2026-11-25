@@ -1,14 +1,5 @@
 use bald_test_support_base::cross::Cross;
-
-fn setup() -> Option<Cross> {
-    Cross::glibc(
-        "aarch64-linux-gnu-",
-        &["qemu-aarch64-static", "qemu-aarch64"],
-        "/usr/aarch64-linux-gnu",
-        false,
-        "skipping: no aarch64 cross toolchain, sysroot or qemu",
-    )
-}
+use bald_test_support_cross_tools::aarch64_glibc;
 
 /// The instruction mnemonics of `func` in `exe`.
 fn mnemonics(t: &Cross, exe: &str, func: &str) -> Vec<String> {
@@ -21,7 +12,7 @@ fn mnemonics(t: &Cross, exe: &str, func: &str) -> Vec<String> {
 /// the ADRP could not reach. `--no-relax` keeps every GOT load.
 #[test]
 fn got_load_out_of_adrp_reach_keeps_its_slot() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("big.c", "char big[5UL << 30];\n");
@@ -65,7 +56,7 @@ int main(void) {
 /// loader-less weak references.
 #[test]
 fn undefined_weak_thread_local_is_at_the_thread_pointer() {
-    let Some(mut t) = setup() else {
+    let Some(mut t) = aarch64_glibc() else {
         return;
     };
     t.env.push(("BALD_PERSONALITY", "gnu".into()));
@@ -135,7 +126,7 @@ int main(void) {
 /// slots in every output, as in GNU ld.
 #[test]
 fn tiny_code_model_literal_got_loads_run() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write(
@@ -233,7 +224,7 @@ int main(void) {
 
 #[test]
 fn local_dynamic_and_large_initial_exec_run() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("tls.s", TLS_SEQUENCES);
@@ -313,7 +304,7 @@ sabs_gv:
 
 #[test]
 fn signed_and_pc_relative_movw_forms_run() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("movw.s", MOVW_SEQUENCES);
@@ -352,7 +343,7 @@ int main(void) {
 /// object links once the variable is the module's own.
 #[test]
 fn local_dynamic_offset_of_another_modules_thread_local_is_refused() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("def.c", "__thread int c = 100;\n");

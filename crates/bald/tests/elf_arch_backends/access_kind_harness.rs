@@ -2,8 +2,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::works;
 use bald_test_support_base::bald_executable;
+use bald_test_support_host_tools::works;
 
 const GNU_AARCH64_LD: &str = "/opt/bald-test/binutils-2.44-aarch64-linux-gnu/bin/aarch64-linux-gnu-ld";
 

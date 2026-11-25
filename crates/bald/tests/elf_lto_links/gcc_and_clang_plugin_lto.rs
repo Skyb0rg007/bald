@@ -1,58 +1,6 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-struct Work {
-    dir: tempfile::TempDir,
-}
-
-impl Work {
-    fn new(tools: &[&str]) -> Option<Work> {
-        for tool in tools {
-            if !Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success()) {
-                eprintln!("skipping: {tool} not found");
-                return None;
-            }
-        }
-        Some(Work { dir: tempfile::tempdir().expect("create temp dir") })
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).expect("write source");
-    }
-
-    fn run(&self, program: &Path, args: &[&str]) -> Output {
-        Command::new(program)
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap_or_else(|err| panic!("run {}: {err}", program.display()))
-    }
-
-    fn ok(&self, program: &str, args: &[&str]) -> Output {
-        let out = self.run(Path::new(program), args);
-        assert!(out.status.success(), "{program} {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-        out
-    }
-
-    fn bald_dir(&self, name: &str) -> PathBuf {
-        let dir = self.path("bald-bin");
-        std::fs::create_dir_all(&dir).expect("create bin dir");
-        bald_as(&dir, name);
-        dir
-    }
-
-    fn stdout(&self, program: &str, args: &[&str]) -> String {
-        String::from_utf8_lossy(&self.ok(program, args).stdout).into_owned()
-    }
-}
+use bald_test_support_lld_work::Work;
 
 /// `.dynsym` lines (binding, visibility, section and name) naming `symbol`.
 fn dynsym(work: &Work, file: &str, symbol: &str) -> Vec<String> {
@@ -75,7 +23,7 @@ fn dynsym(work: &Work, file: &str, symbol: &str) -> Vec<String> {
 /// (bald and LLD both import it GLOBAL).
 #[test]
 fn lld_thinlto_wrapped_bitcode_definition_keeps_a_strong_wrapper_import() {
-    let Some(work) = Work::new(&["clang", "readelf"]) else {
+    let Some(work) = Work::with_tools(&["clang", "readelf"]) else {
         return;
     };
     if !reference_lld_path(Flavor::LdLld).is_file() {

@@ -4,8 +4,9 @@ use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald_ok, call_labels, fde_ranges, ppc32_gcc};
+use crate::support::{bald_ok, call_labels, ppc32_gcc};
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_cross_tools::fde_ranges;
 use bald_test_support_lld::{Flavor, reference_lld};
 
 /// `<gcc> -c` of `source`, written as `name` in `dir`.
@@ -143,8 +144,11 @@ fn ppc32_glink_has_an_unwind_fde() {
         &["-O2", "-fPIC", "-fasynchronous-unwind-tables"],
     );
     let obj = obj.to_str().unwrap();
-    let covered =
-        |file: &Path, address: u64| fde_ranges(file).iter().any(|&(start, end)| start <= address && address < end);
+    let covered = |file: &Path, address: u64| {
+        fde_ranges(bald_test_support_base::elf_tools::readelf(), file)
+            .iter()
+            .any(|&(start, end)| start <= address && address < end)
+    };
     if let Some(mut gnu) = gnu_ppc32_ld() {
         let reference = dir.path().join("reference.so");
         output_ok(gnu.args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
@@ -161,6 +165,6 @@ fn ppc32_glink_has_an_unwind_fde() {
         "GNU ld's default --ld-generated-unwind-info describes the ppc32 PLT stubs and resolver in \
          .eh_frame; bald's .glink at {glink:#x} (size {size:#x}) has no FDE for {} of its words: {:x?}",
         uncovered.len(),
-        fde_ranges(&output)
+        fde_ranges(bald_test_support_base::elf_tools::readelf(), &output)
     );
 }

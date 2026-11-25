@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::{bald_as, output};
+use crate::support::output;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald_link;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,9 +68,9 @@ fn ppc64_call_across_input_section_larger_than_branch_range_links() {
             "reference ld.lld",
         );
     }
-    let ld_lld = bald_as(&t, "ld.lld");
+    let ld_lld = bald_link(&t, "ld.lld");
     ok(Command::new(&ld_lld).arg(&object).args(["-e", "before", "-o"]).arg(t.path("lld.out")), "bald ld.lld");
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     ok(
         Command::new(&ld).args(["-m", "elf64lppc"]).arg(&object).args(["-e", "before", "-o"]).arg(t.path("gnu.out")),
         "bald ld",

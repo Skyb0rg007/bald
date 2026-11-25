@@ -2,10 +2,10 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_host_tools::{gnu_ld, ok};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
-use std::process::Output;
 
 pub(crate) fn archive(dir: &Path, name: &str, members: &[&str]) {
     let _ = std::fs::remove_file(dir.join(name));
@@ -25,21 +25,6 @@ pub(crate) fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-pub(crate) fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
-
-pub(crate) fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
 pub(crate) fn have_gcc_lto(dir: &Path) -> bool {
     std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
     let ok = Command::new("gcc")
@@ -51,16 +36,6 @@ pub(crate) fn have_gcc_lto(dir: &Path) -> bool {
         eprintln!("skipping: gcc -flto unavailable");
     }
     ok
-}
-
-pub(crate) fn ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
-    assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-pub(crate) fn works(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
 }
 
 /// A scratch directory with `bald/ld` and, when installed, `ref/ld` (GNU ld

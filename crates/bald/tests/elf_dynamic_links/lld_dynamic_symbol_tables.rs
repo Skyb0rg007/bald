@@ -2,33 +2,30 @@
 
 use std::process::Command;
 
-use crate::support::{BOTH, Linker, Work};
+use bald_test_support_lld_work::{BOTH, Linker, Work};
 
-impl Work {
-    fn assemble(&self, triple: &str, name: &str, source: &str) -> String {
-        self.write(&format!("{name}.s"), source);
-        let triple = format!("-triple={triple}");
-        let object = format!("{name}.o");
-        self.ok("llvm-mc", &[triple.as_str(), "-filetype=obj", &format!("{name}.s"), "-o", object.as_str()]);
-        object
-    }
+fn assemble(work: &Work, triple: &str, name: &str, source: &str) -> String {
+    work.write(&format!("{name}.s"), source);
+    let triple = format!("-triple={triple}");
+    let object = format!("{name}.o");
+    work.ok("llvm-mc", &[triple.as_str(), "-filetype=obj", &format!("{name}.s"), "-o", object.as_str()]);
+    object
+}
 
-    /// `.dynsym` rows as (type, bind, name) in table order.
-    fn dynsyms(&self, file: &str) -> Vec<(String, String, String)> {
-        self.readelf(&["--dyn-syms"], file)
-            .lines()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.split_whitespace().collect();
-                (fields.len() >= 8
-                    && fields[0].strip_suffix(':').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n != 0)))
+/// `.dynsym` rows as (type, bind, name) in table order.
+fn dynsyms(work: &Work, file: &str) -> Vec<(String, String, String)> {
+    work.readelf(&["--dyn-syms"], file)
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[0].strip_suffix(':').is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n != 0)))
                 .then(|| (fields[3].to_string(), fields[4].to_string(), fields[7].to_string()))
-            })
-            .collect()
-    }
+        })
+        .collect()
+}
 
-    fn dynsym_names(&self, file: &str) -> Vec<String> {
-        self.dynsyms(file).into_iter().map(|(_, _, name)| name).collect()
-    }
+fn dynsym_names(work: &Work, file: &str) -> Vec<String> {
+    dynsyms(work, file).into_iter().map(|(_, _, name)| name).collect()
 }
 
 /// LLD 23 (`redirectSymbols`) merges a non-default `foo@V1` definition into
@@ -86,12 +83,12 @@ fn lld_unversioned_undefined_dynamic_symbols_get_version_index_zero() {
         return;
     };
     let obj =
-        w.assemble("x86_64-linux-gnu", "vu", ".globl api\napi:\n call ext@PLT\n call wext@PLT\n ret\n.weak wext\n");
+        assemble(&w, "x86_64-linux-gnu", "vu", ".globl api\napi:\n call ext@PLT\n call wext@PLT\n ret\n.weak wext\n");
     w.write("vu.map", "V1 { global: api; local: *; };\n");
     for linker in BOTH {
         let out = format!("vu-{linker:?}.so");
         w.ld_ok(linker, &["-shared", &obj, "--version-script=vu.map", "-o", &out]);
-        let names = w.dynsym_names(&out);
+        let names = dynsym_names(&w, &out);
         let versym = w.readelf(&["-V"], &out);
         let row = versym
             .lines()
@@ -117,9 +114,10 @@ fn lld_non_pie_executable_lists_statically_settled_undefined_symbols() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {
         return;
     };
-    let lib = w.assemble("x86_64-linux-gnu", "s", ".globl s\ns: ret\n");
+    let lib = assemble(&w, "x86_64-linux-gnu", "s", ".globl s\ns: ret\n");
     w.ld_ok(Linker::Reference, &["-shared", &lib, "-o", "libs.so"]);
-    let obj = w.assemble(
+    let obj = assemble(
+        &w,
         "x86_64-linux-gnu",
         "w1",
         ".globl _start\n.weak w1\n_start:\n mov $w1, %eax\n mov $s1, %eax\n call s@PLT\n ret\n",
@@ -127,7 +125,7 @@ fn lld_non_pie_executable_lists_statically_settled_undefined_symbols() {
     for linker in BOTH {
         let out = format!("w1-{linker:?}");
         w.ld_ok(linker, &[&obj, "libs.so", "--unresolved-symbols=ignore-all", "-o", &out]);
-        let names = w.dynsym_names(&out);
+        let names = dynsym_names(&w, &out);
         for name in ["w1", "s1"] {
             assert!(names.iter().any(|n| n == name), "{linker:?}: {name} missing from .dynsym {names:?}");
         }
@@ -235,7 +233,7 @@ fn lld_protected_ifunc_reached_only_through_got_stays_ifunc_export() {
                 };
                 args.extend([o1.as_str(), o2.as_str(), "-o", out.as_str()]);
                 w.ld_ok(linker, &args);
-                let s0 = w.dynsyms(&out).into_iter().find(|(_, _, name)| name == "s0").expect("s0 exported");
+                let s0 = dynsyms(&w, &out).into_iter().find(|(_, _, name)| name == "s0").expect("s0 exported");
                 assert_eq!(
                     s0.0,
                     "IFUNC",
@@ -313,8 +311,8 @@ fn lld_why_extract_attributes_defsym_extraction_to_internal() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-ar"]) else {
         return;
     };
-    let main = w.assemble("x86_64-linux-gnu", "main", ".globl _start\n_start: ret\n");
-    let member = w.assemble("x86_64-linux-gnu", "m4", ".globl a4\na4: ret\n");
+    let main = assemble(&w, "x86_64-linux-gnu", "main", ".globl _start\n_start: ret\n");
+    let member = assemble(&w, "x86_64-linux-gnu", "m4", ".globl a4\na4: ret\n");
     w.ok("llvm-ar", &["rc", "libb.a", &member]);
     for linker in BOTH {
         let report = format!("why-{linker:?}.txt");
@@ -336,8 +334,8 @@ fn lld_why_extract_names_undefined_glob_roots() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-ar"]) else {
         return;
     };
-    let main = w.assemble("x86_64-linux-gnu", "main", ".globl _start\n_start: ret\n");
-    let member = w.assemble("x86_64-linux-gnu", "m4", ".globl a4\na4: ret\n");
+    let main = assemble(&w, "x86_64-linux-gnu", "main", ".globl _start\n_start: ret\n");
+    let member = assemble(&w, "x86_64-linux-gnu", "m4", ".globl a4\na4: ret\n");
     w.ok("llvm-ar", &["rc", "libb.a", &member]);
     for linker in BOTH {
         let report = format!("glob-{linker:?}.txt");
@@ -358,7 +356,7 @@ fn lld_android_packed_relocations_keep_relaent() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {
         return;
     };
-    let obj = w.assemble("aarch64-linux-android", "an", ".data\n.globl d\nd:\n .quad d\n .quad ext\n .quad d+8\n");
+    let obj = assemble(&w, "aarch64-linux-android", "an", ".data\n.globl d\nd:\n .quad d\n .quad ext\n .quad d+8\n");
     for pack in ["--pack-dyn-relocs=android", "--pack-dyn-relocs=android+relr"] {
         for linker in BOTH {
             let out = format!("an-{linker:?}.so");
@@ -379,7 +377,8 @@ fn lld_copy_relocation_aliases_keep_shared_library_order() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {
         return;
     };
-    let lib = w.assemble(
+    let lib = assemble(
+        &w,
         "x86_64-linux-gnu",
         "al",
         ".data\n.globl v, za, ab, mm\n.weak za\n\
@@ -387,11 +386,11 @@ fn lld_copy_relocation_aliases_keep_shared_library_order() {
          .size v,8\n.size za,8\n.size ab,8\n.size mm,8\nv:\nza:\nab:\nmm:\n .quad 5\n",
     );
     w.ld_ok(Linker::Reference, &["-shared", &lib, "--hash-style=sysv", "-o", "libal.so"]);
-    let main = w.assemble("x86_64-linux-gnu", "alm", ".globl _start\n_start:\n mov v, %eax\n ret\n");
+    let main = assemble(&w, "x86_64-linux-gnu", "alm", ".globl _start\n_start:\n mov v, %eax\n ret\n");
     for linker in BOTH {
         let out = format!("al-{linker:?}");
         w.ld_ok(linker, &[&main, "libal.so", "-o", &out]);
-        assert_eq!(w.dynsym_names(&out), ["v", "za", "ab", "mm"], "{linker:?}");
+        assert_eq!(dynsym_names(&w, &out), ["v", "za", "ab", "mm"], "{linker:?}");
     }
 }
 
@@ -400,10 +399,10 @@ fn lld_why_extract_keeps_expression_provenance_with_trailing_and_real_references
     let Some(w) = Work::new(&["llvm-mc", "llvm-ar"]) else {
         return;
     };
-    let main = w.assemble("x86_64-linux-gnu", "provenance_main", ".globl _start\n_start: ret\n");
-    let member = w.assemble("x86_64-linux-gnu", "provenance_member", ".globl a4\na4: ret\n");
-    let trailing = w.assemble("x86_64-linux-gnu", "provenance_tail", ".data\n.quad 0\n");
-    let regular = w.assemble("x86_64-linux-gnu", "provenance_ref", ".data\n.quad a4\n");
+    let main = assemble(&w, "x86_64-linux-gnu", "provenance_main", ".globl _start\n_start: ret\n");
+    let member = assemble(&w, "x86_64-linux-gnu", "provenance_member", ".globl a4\na4: ret\n");
+    let trailing = assemble(&w, "x86_64-linux-gnu", "provenance_tail", ".data\n.quad 0\n");
+    let regular = assemble(&w, "x86_64-linux-gnu", "provenance_ref", ".data\n.quad a4\n");
     w.ok("llvm-ar", &["rc", "provenance.a", &member]);
     for linker in BOTH {
         for ordinary_reference in [false, true] {

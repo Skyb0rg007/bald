@@ -5,11 +5,9 @@ use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_libc::glibc_static_available;
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::elf_tools::tools_available;
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_base::{bald_as, bald_executable};
-use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -287,105 +285,6 @@ impl ClangDir {
     pub(crate) fn tool(&self, tool: &str, args: &[&str], file: &str) -> String {
         let out = Command::new(tool).current_dir(self.dir.path()).args(args).arg(self.path(file)).output().unwrap();
         assert!(out.status.success(), "{tool}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-}
-
-/// Which linker performs a link.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Linker {
-    Reference,
-    Bald,
-}
-
-pub(crate) const BOTH: [Linker; 2] = [Linker::Reference, Linker::Bald];
-
-pub(crate) struct Work {
-    pub(crate) dir: tempfile::TempDir,
-    bald_lld: PathBuf,
-}
-
-impl Work {
-    pub(crate) fn new(tools: &[&str]) -> Option<Self> {
-        for tool in tools {
-            if !available(tool) {
-                eprintln!("skipping: {tool} not found");
-                return None;
-            }
-        }
-        if !reference_lld_path(Flavor::LdLld).is_file() {
-            eprintln!("skipping: no reference ld.lld");
-            return None;
-        }
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let bald_dir = dir.path().join("bald-bin");
-        std::fs::create_dir(&bald_dir).expect("create bald dir");
-        let bald_lld = bald_dir.join("ld.lld");
-        std::os::unix::fs::symlink(bald_executable(), &bald_lld).expect("symlink bald as ld.lld");
-        Some(Self { dir, bald_lld })
-    }
-
-    pub(crate) fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    pub(crate) fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.path(name);
-        std::fs::write(&path, text).expect("write input");
-        path
-    }
-
-    pub(crate) fn ld_path(&self, linker: Linker) -> PathBuf {
-        match linker {
-            Linker::Reference => reference_lld_path(Flavor::LdLld),
-            Linker::Bald => self.bald_lld.clone(),
-        }
-    }
-
-    pub(crate) fn run(&self, program: &Path, args: &[&str]) -> Output {
-        Command::new(program)
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap_or_else(|err| panic!("run {}: {err}", program.display()))
-    }
-
-    pub(crate) fn ok(&self, program: &str, args: &[&str]) -> Output {
-        let out = self.run(Path::new(program), args);
-        assert!(out.status.success(), "{program} {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-        out
-    }
-
-    /// Run `ld.lld` (reference or bald) directly.
-    pub(crate) fn ld(&self, linker: Linker, args: &[&str]) -> Output {
-        self.run(&self.ld_path(linker), args)
-    }
-
-    pub(crate) fn ld_ok(&self, linker: Linker, args: &[&str]) {
-        let out = self.ld(linker, args);
-        assert!(out.status.success(), "{linker:?} ld.lld {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// Link through clang with `-fuse-ld=lld --ld-path=<linker>`.
-    pub(crate) fn clang_link(&self, linker: Linker, args: &[&str]) {
-        let ld_path = format!("--ld-path={}", self.ld_path(linker).display());
-        let mut all = vec!["-fuse-ld=lld", ld_path.as_str()];
-        all.extend_from_slice(args);
-        let out = self.run(Path::new("clang"), &all);
-        assert!(
-            out.status.success(),
-            "{linker:?} clang link {args:?} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-
-    pub(crate) fn readelf(&self, args: &[&str], file: &str) -> String {
-        let mut all = vec!["-W"];
-        all.extend_from_slice(args);
-        all.push(file);
-        let out = self.run(Path::new("llvm-readelf"), &all);
-        assert!(out.status.success(), "llvm-readelf {all:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 }

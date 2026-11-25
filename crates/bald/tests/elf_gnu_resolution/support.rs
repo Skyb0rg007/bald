@@ -1,6 +1,7 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_host_tools::{gnu_ld, ok, works};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::path::PathBuf;
@@ -30,21 +31,6 @@ pub(crate) fn gcc_link_and_run(dir: &Path, linker: &str, args: &[&str]) -> Resul
     let run = Command::new(dir.join(&out)).env("LD_LIBRARY_PATH", dir).output().unwrap();
     assert!(run.status.success(), "{linker} program failed: {}", String::from_utf8_lossy(&run.stderr));
     Ok(String::from_utf8_lossy(&run.stdout).into_owned())
-}
-
-pub(crate) fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
-
-pub(crate) fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
 }
 
 /// GCC's LTO plugin, which `gcc -flto` hands to the linker.
@@ -86,12 +72,6 @@ pub(crate) fn needed(path: &Path) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
-    assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
 pub(crate) fn reference_gnu_ld() -> Option<PathBuf> {
     let path = PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
     path.exists().then_some(path)
@@ -101,10 +81,6 @@ pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
     let out = command.env("BALD_CACHE", "0").output().expect("spawn tool");
     assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
     out
-}
-
-pub(crate) fn works(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
 }
 
 pub(crate) const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";

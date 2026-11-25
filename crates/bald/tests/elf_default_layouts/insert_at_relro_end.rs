@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::bald_bin;
 use crate::support::hex;
 use crate::support::llvm_mc;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::tools_available;
+use bald_test_support_drivers::bald_bin;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

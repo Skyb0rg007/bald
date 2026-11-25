@@ -1,85 +1,27 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use bald_test_support_lld_work::{Linker, Work};
+use std::path::Path;
+use std::process::Command;
 
-struct Work {
-    dir: tempfile::TempDir,
+fn compile(work: &Work, name: &str, source: &str, flags: &[&str]) {
+    std::fs::write(work.path(name), source).expect("write source");
+    let mut args = vec!["-c", name];
+    args.extend_from_slice(flags);
+    work.ok("clang", &args);
 }
 
-impl Work {
-    fn new() -> Option<Work> {
-        if !Command::new("clang").arg("--version").output().is_ok_and(|out| out.status.success()) {
-            eprintln!("skipping: clang not found");
-            return None;
-        }
-        if !reference_lld_path(Flavor::LdLld).is_file() {
-            eprintln!("skipping: no reference ld.lld");
-            return None;
-        }
-        Some(Work { dir: tempfile::tempdir().expect("create temp dir") })
-    }
+fn archive(work: &Work, name: &str, members: &[&str]) {
+    let mut args = vec!["rcs", name];
+    args.extend_from_slice(members);
+    work.ok("ar", &args);
+}
 
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    fn run(&self, program: &Path, args: &[&str]) -> Output {
-        Command::new(program)
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap_or_else(|err| panic!("run {}: {err}", program.display()))
-    }
-
-    fn ok(&self, program: &Path, args: &[&str]) -> Output {
-        let out = self.run(program, args);
-        assert!(
-            out.status.success(),
-            "{} {args:?} failed:\n{}",
-            program.display(),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        out
-    }
-
-    fn compile(&self, name: &str, source: &str, flags: &[&str]) {
-        std::fs::write(self.path(name), source).expect("write source");
-        let mut args = vec!["-c", name];
-        args.extend_from_slice(flags);
-        self.ok(Path::new("clang"), &args);
-    }
-
-    fn archive(&self, name: &str, members: &[&str]) {
-        let mut args = vec!["rcs", name];
-        args.extend_from_slice(members);
-        self.ok(Path::new("ar"), &args);
-    }
-
-    fn link(&self, bald: bool, output: &str, args: &[&str]) {
-        let linker = if bald {
-            let dir = self.path("bald-bin");
-            let program = dir.join("ld.lld");
-            if !program.exists() {
-                std::fs::create_dir_all(&dir).expect("create bald dir");
-                std::os::unix::fs::symlink(bald_executable(), &program).expect("symlink bald");
-            }
-            program
-        } else {
-            reference_lld_path(Flavor::LdLld)
-        };
-        let ld_path = format!("--ld-path={}", linker.display());
-        let mut full = vec!["-fuse-ld=lld", ld_path.as_str(), "-o", output];
-        full.extend_from_slice(args);
-        self.ok(Path::new("clang"), &full);
-    }
-
-    fn stdout(&self, program: &str, args: &[&str]) -> String {
-        let out = self.ok(&self.path(program), args);
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
+fn link(work: &Work, bald: bool, output: &str, args: &[&str]) {
+    let linker = work.ld_path(if bald { Linker::Bald } else { Linker::Reference });
+    let ld_path = format!("--ld-path={}", linker.display());
+    let mut full = vec!["-fuse-ld=lld", ld_path.as_str(), "-o", output];
+    full.extend_from_slice(args);
+    work.ok("clang", &full);
 }
 
 fn tool_stdout(tool: &str, args: &[&str], file: &Path) -> String {
@@ -99,14 +41,16 @@ fn tool_stdout(tool: &str, args: &[&str], file: &Path) -> String {
 /// import), in `-shared` outputs too, and in `.symtab`.
 #[test]
 fn lld_unreferenced_wrapped_original_adds_no_import() {
-    let Some(work) = Work::new() else { return };
-    work.compile(
+    let Some(work) = Work::new(&["clang"]) else { return };
+    compile(
+        &work,
         "m.c",
         "#include <stdio.h>\n#include <string.h>\n\
          int main(int c, char **v) { char b[64]; memcpy(b, \"wrapped\", 8); (void)v; printf(\"%s %d\\n\", b, c); return 0; }\n",
         &["-O0", "-fno-builtin", "-fPIE"],
     );
-    work.compile(
+    compile(
+        &work,
         "wrap.c",
         "#include <string.h>\n\
          void *memcpy_old(void *, const void *, size_t);\n\
@@ -117,8 +61,8 @@ fn lld_unreferenced_wrapped_original_adds_no_import() {
     let mut imports = Vec::new();
     for bald in [false, true] {
         let output = if bald { "bald" } else { "reference" };
-        work.link(bald, output, &["m.o", "wrap.o", "-Wl,--wrap=memcpy"]);
-        assert_eq!(work.stdout(output, &[]), "wrapped 1\n");
+        link(&work, bald, output, &["m.o", "wrap.o", "-Wl,--wrap=memcpy"]);
+        assert_eq!(work.stdout(work.path(output), &[]), "wrapped 1\n");
         let dynsym = tool_stdout("readelf", &["--dyn-syms", "-W"], &work.path(output));
         let mut names: Vec<String> = dynsym
             .lines()
@@ -145,31 +89,34 @@ fn lld_unreferenced_wrapped_original_adds_no_import() {
 /// real one and its constructor runs first.
 #[test]
 fn lld_wrap_extracts_wrapper_member_before_real_member() {
-    let Some(work) = Work::new() else { return };
-    work.compile(
+    let Some(work) = Work::new(&["clang"]) else { return };
+    compile(
+        &work,
         "t.c",
         "#include <stdio.h>\nint __real_foo(void);\nint main(void) { printf(\"%d\\n\", __real_foo()); return 0; }\n",
         &["-O0"],
     );
-    work.compile(
+    compile(
+        &work,
         "mock.c",
         "#include <stdio.h>\n__attribute__((constructor)) static void init(void) { puts(\"mock\"); }\n\
          int __wrap_foo(void) { return 7; }\n",
         &["-O0"],
     );
-    work.compile(
+    compile(
+        &work,
         "real.c",
         "#include <stdio.h>\n__attribute__((constructor)) static void init(void) { puts(\"real\"); }\n\
          int foo(void) { return 1; }\n",
         &["-O0"],
     );
-    work.archive("libmock.a", &["mock.o"]);
-    work.archive("libreal.a", &["real.o"]);
+    archive(&work, "libmock.a", &["mock.o"]);
+    archive(&work, "libreal.a", &["real.o"]);
     let mut outputs = Vec::new();
     for bald in [false, true] {
         let output = if bald { "bald" } else { "reference" };
-        work.link(bald, output, &["t.o", "-L.", "-lmock", "-lreal", "-Wl,--wrap=foo"]);
-        outputs.push(work.stdout(output, &[]));
+        link(&work, bald, output, &["t.o", "-L.", "-lmock", "-lreal", "-Wl,--wrap=foo"]);
+        outputs.push(work.stdout(work.path(output), &[]));
     }
     assert_eq!(outputs[0], "mock\nreal\n1\n", "reference behaviour changed");
     assert_eq!(outputs[1], outputs[0], "constructor order of extracted members (bald)");

@@ -4,8 +4,9 @@ use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_ok, compile, elfv1_gcc, fde_ranges};
+use crate::support::{bald_ok, elfv1_gcc};
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_cross_tools::{compile, fde_ranges};
 
 /// Value of the `.symtab` symbol `name`, from `nm`.
 fn symbol_value(nm: &str, file: &Path, name: &str) -> Option<u64> {
@@ -49,8 +50,11 @@ fn ppc64_elfv1_lazy_glink_resolver_has_an_unwind_fde() {
     let obj =
         compile(dir.path(), gcc, "api.c", "int ext(int);\nint api(int x) { return ext(x) + 1; }\n", &["-O2", "-fPIC"]);
     let obj = obj.to_str().unwrap();
-    let covered =
-        |file: &Path, address: u64| fde_ranges(file).iter().any(|&(start, end)| start <= address && address < end);
+    let covered = |file: &Path, address: u64| {
+        fde_ranges(bald_test_support_base::elf_tools::readelf(), file)
+            .iter()
+            .any(|&(start, end)| start <= address && address < end)
+    };
     if available("powerpc64-linux-gnu-ld") {
         let reference = dir.path().join("reference.so");
         output_ok(Command::new("powerpc64-linux-gnu-ld").args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
@@ -60,13 +64,15 @@ fn ppc64_elfv1_lazy_glink_resolver_has_an_unwind_fde() {
     bald_ok(dir.path(), "ld", &["-m", "elf64ppc", "-shared", obj, "-o", "bald.so"]);
     let output = dir.path().join("bald.so");
     let (glink, size) = section_range(&output, ".glink").expect("bald writes .glink");
-    let described = fde_ranges(&output).iter().any(|&(start, end)| start < glink + size && glink < end);
+    let described = fde_ranges(bald_test_support_base::elf_tools::readelf(), &output)
+        .iter()
+        .any(|&(start, end)| start < glink + size && glink < end);
     assert!(
         described,
         "GNU ld's default --ld-generated-unwind-info describes the ELFv1 glink resolver in .eh_frame, as on \
          ELFv2; no FDE of bald's output covers its .glink [{glink:#x}, {:#x}): {:x?}",
         glink + size,
-        fde_ranges(&output)
+        fde_ranges(bald_test_support_base::elf_tools::readelf(), &output)
     );
 }
 

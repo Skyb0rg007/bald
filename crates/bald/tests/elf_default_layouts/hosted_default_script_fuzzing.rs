@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::driver_dir;
 use crate::support::x86_64_tools;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::driver_dir;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -11,7 +11,7 @@ fn gcc_ok(t: &TestDir, bald: bool, args: &[&str]) {
     let mut command = Command::new("gcc");
     command.env("BALD_CACHE", "0").current_dir(t.path(""));
     if bald {
-        command.arg(format!("-B{}/", driver_dir(t).display()));
+        command.arg(format!("-B{}/", driver_dir(t, &["ld"]).display()));
     }
     let out = command.args(args).output().expect("run gcc");
     assert!(out.status.success(), "gcc {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -127,7 +127,7 @@ fn gnu_provided_start_stop_markers_keep_default_visibility() {
         "SECTIONS {\n  PROVIDE(__start_foo_set = .);\n  foo_set : { KEEP(*(foo_set)) }\n  PROVIDE(__stop_foo_set = .);\n}\nINSERT AFTER .data;\n",
     );
     gcc_ok(&t, false, &["-O2", "-fPIC", "-c", "set.c", "-o", "set.o"]);
-    let ld = driver_dir(&t).join("ld");
+    let ld = driver_dir(&t, &["ld"]).join("ld");
     let out = Command::new(&ld)
         .env("BALD_CACHE", "0")
         .current_dir(t.path(""))

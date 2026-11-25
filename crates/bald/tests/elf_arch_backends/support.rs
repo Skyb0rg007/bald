@@ -1,6 +1,5 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
@@ -21,12 +20,6 @@ pub(crate) fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> Pa
         .unwrap();
     assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
     obj
-}
-
-pub(crate) fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    bald_test_support_base::bald_as(&dir, name)
 }
 
 /// The big-endian ELFv1 cross compiler (Ubuntu ships it only versioned).
@@ -168,10 +161,6 @@ pub(crate) fn tool(name: &str, args: &[&str], image: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-pub(crate) fn works(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
-}
-
 pub(crate) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, text).expect("write input");
@@ -226,15 +215,6 @@ impl Case {
     }
 }
 
-/// `<compiler> -c` of `source`, written as `name` in `dir`.
-pub(crate) fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let src = dir.join(name);
-    std::fs::write(&src, source).expect("write source");
-    let obj = src.with_extension("o");
-    output_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
-    obj
-}
-
 pub(crate) fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
     output_ok(
         Command::new(bald_test_support_base::bald_as(dir, personality))
@@ -243,21 +223,6 @@ pub(crate) fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
             .args(args),
         &format!("bald ({personality}) {args:?}"),
     )
-}
-
-/// `(start, end)` of every FDE in `file`, from `readelf --debug-dump=frames`.
-pub(crate) fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
-    let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = output_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| line.contains(" FDE "))
-        .filter_map(|line| {
-            let range = line.split("pc=").nth(1)?.trim();
-            let (start, end) = range.split_once("..")?;
-            Some((u64::from_str_radix(start, 16).ok()?, u64::from_str_radix(end, 16).ok()?))
-        })
-        .collect()
 }
 
 /// `(function, bl target label)` for every `bl` inside a `<call_*>` function
@@ -291,13 +256,4 @@ pub(crate) fn clang_assemble(dir: &Path, triple: &str, name: &str, source: &str)
         .expect("run clang");
     assert!(out.status.success(), "clang failed: {}", String::from_utf8_lossy(&out.stderr));
     obj
-}
-
-pub(crate) fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(bald_test_support_base::bald_as(dir, personality))
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run bald")
 }

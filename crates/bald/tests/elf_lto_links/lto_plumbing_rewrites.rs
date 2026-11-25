@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{GnuCase, have, have_gcc_lto, ok};
+use crate::support::{GnuCase, have_gcc_lto};
+use bald_test_support_host_tools::{have, ok};
 use std::process::Command;
 
 /// GNU ld extracts an archive member only for a symbol that is still undefined.

@@ -1,63 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-struct Work {
-    dir: tempfile::TempDir,
-    /// A directory holding `ld.lld -> bald`, for `-B` / `--ld-path`.
-    bald_bin: PathBuf,
-}
-
-impl Work {
-    /// A scratch directory, or `None` (after explaining) when a tool is missing.
-    fn new(tools: &[&str]) -> Option<Work> {
-        for tool in tools {
-            if !available(tool) {
-                eprintln!("skipping: {tool} not found");
-                return None;
-            }
-        }
-        if !reference_lld_path(Flavor::LdLld).is_file() {
-            eprintln!("skipping: no reference ld.lld");
-            return None;
-        }
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let bald_bin = dir.path().join("bald-bin");
-        std::fs::create_dir(&bald_bin).expect("create bald dir");
-        std::os::unix::fs::symlink(bald_executable(), bald_bin.join("ld.lld")).expect("symlink bald as ld.lld");
-        Some(Work { dir, bald_bin })
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).expect("write input");
-    }
-
-    fn run(&self, program: &Path, args: &[&str]) -> Output {
-        Command::new(program)
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap_or_else(|err| panic!("run {}: {err}", program.display()))
-    }
-
-    fn ok(&self, program: &str, args: &[&str]) -> Output {
-        let out = self.run(Path::new(program), args);
-        assert!(out.status.success(), "{program} {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-        out
-    }
-
-    fn bald_lld(&self) -> PathBuf {
-        self.bald_bin.join("ld.lld")
-    }
-}
+use bald_test_support_lld_work::{Linker, Work};
+use std::path::Path;
 
 /// gcc's ARM TLS descriptor dialect (`arm-linux-gnueabihf-gcc -fPIC
 /// -mtls-dialect=gnu2`) calls the descriptor through `bl/blx sym` carrying
@@ -78,7 +22,7 @@ fn lld_arm_tls_descriptor_call_in_shared_library_is_not_a_plain_branch() {
     w.write("def.c", "__thread int counter = 41;\n");
     w.write("main.c", "#include <stdio.h>\nint bump(void);\nint main(void) { printf(\"%d\\n\", bump()); return 0; }\n");
     w.ok(gcc, &["-O2", "-fPIC", "-mtls-dialect=gnu2", "-c", "bump.c", "def.c"]);
-    let b = format!("-B{}", w.bald_bin.display());
+    let b = format!("-B{}", w.bald_dir("ld.lld").display());
     let lib = w.run(Path::new(gcc), &["-fuse-ld=lld", &b, "-shared", "bump.o", "def.o", "-o", "libbump.so"]);
     if !lib.status.success() {
         // Refused, as LLD 23 refuses it: acceptable.
@@ -113,7 +57,7 @@ fn lld_full_lto_emit_asm_and_emit_llvm_links_succeed() {
         let out_name = if flag == "--lto-emit-asm" { "asm.so" } else { "llvm.so" };
         let r = w.run(&reference, &["-shared", "b.o", flag, "-o", &format!("ref-{out_name}")]);
         assert!(r.status.success(), "reference {flag}: {}", String::from_utf8_lossy(&r.stderr));
-        let out = w.run(&w.bald_lld(), &["-shared", "b.o", flag, "-o", out_name]);
+        let out = w.run(&w.ld_path(Linker::Bald), &["-shared", "b.o", flag, "-o", out_name]);
         assert!(
             out.status.success(),
             "bald ld.lld {flag} failed (LLD 23 succeeds):\n{}",
@@ -127,8 +71,7 @@ fn lld_full_lto_emit_asm_and_emit_llvm_links_succeed() {
 #[test]
 fn lld_arm_tls_descriptor_calls_are_refused_in_arm_and_thumb_objects() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else { return };
-    let gnu = w.bald_bin.join("ld");
-    std::os::unix::fs::symlink(bald_executable(), &gnu).expect("GNU personality symlink");
+    let gnu = w.bald_dir("ld").join("ld");
     for (state, mode, instruction, relocation, number) in [
         ("arm", ".arm", ".inst 0xebfffffe", "R_ARM_TLS_CALL", 91),
         ("thumb", ".thumb\n.thumb_func", ".short 0xf7ff, 0xfffe", "R_ARM_THM_TLS_CALL", 93),
@@ -148,7 +91,7 @@ fn lld_arm_tls_descriptor_calls_are_refused_in_arm_and_thumb_objects() {
             "unexpected LLD refusal: {}",
             String::from_utf8_lossy(&reference.stderr)
         );
-        let linked = w.run(&w.bald_lld(), &["-shared", "desc.o", "-o", "candidate.so"]);
+        let linked = w.run(&w.ld_path(Linker::Bald), &["-shared", "desc.o", "-o", "candidate.so"]);
         assert!(!linked.status.success(), "LLD personality accepted {state} {relocation}");
         assert!(
             String::from_utf8_lossy(&linked.stderr).contains(relocation),

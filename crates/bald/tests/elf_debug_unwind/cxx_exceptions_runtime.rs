@@ -1,18 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald_bin;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        bald_as(&bin, name);
-    }
-    bin
-}
 
 /// Assembles x86-64 `source` with the host `as`.
 fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
@@ -26,7 +17,7 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
 
 fn link(dir: &Path, name: &str, tag: &str, args: &[&str]) -> Result<PathBuf, String> {
     let exe = dir.join(format!("{name}-{tag}.out"));
-    let out = Command::new(bald_bin(dir).join(name))
+    let out = Command::new(bald_bin(dir, &["ld", "ld.lld"]).join(name))
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(args)

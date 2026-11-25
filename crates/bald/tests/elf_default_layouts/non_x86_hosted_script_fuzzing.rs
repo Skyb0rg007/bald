@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::driver_dir;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::driver_dir;
 use std::process::Command;
 
 /// GNU ld's own `-pie -z now` script for ppc64le (`elf64lppc`), as
@@ -45,7 +45,7 @@ fn ppc64_iplt_statement_in_the_default_data_segment_gets_no_code() {
     let out = Command::new(gcc)
         .env("BALD_CACHE", "0")
         .current_dir(t.path(""))
-        .arg(format!("-B{}/", driver_dir(&t).display()))
+        .arg(format!("-B{}/", driver_dir(&t, &["ld"]).display()))
         .args(["-O1", "ifunc.c", "-Wl,-z,now", "-Wl,-T,pie-now.ld", "-o", "prog"])
         .output()
         .expect("run gcc");

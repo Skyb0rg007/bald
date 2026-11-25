@@ -1,10 +1,9 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::tools_available;
+use bald_test_support_drivers::bald;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use crate::support::bald;
 
 /// `clang --target=<triple> -c` of `source`, written as `name` in `dir`.
 fn clang_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {

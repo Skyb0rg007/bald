@@ -1,19 +1,13 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::elf_tools::available;
-use std::path::PathBuf;
 use std::process::Command;
 
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_drivers::bald_link;
 
 /// Two compiler-generated functions, the second 32-byte aligned, so the
 /// linker pads between their input sections (`-ffunction-sections`).
 const SOURCE: &str = "int first(void) { return 0; }\n__attribute__((aligned(32))) int second(void) { return 1; }\n";
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    bald_test_support_base::bald_as(&dir, name)
-}
 
 fn run_ok(command: &mut Command, what: &str) {
     let out = command.output().unwrap_or_else(|e| panic!("run {what}: {e}"));
@@ -33,7 +27,7 @@ fn compile(t: &TestDir, compiler: &str, flags: &[&str], name: &str) -> bool {
 }
 
 fn text_of(t: &TestDir, personality: &str, args: &[&str]) -> Vec<u8> {
-    let ld = bald_as(t, personality);
+    let ld = bald_link(t, personality);
     run_ok(Command::new(&ld).env("BALD_CACHE", "0").current_dir(t.path("")).args(args), "bald");
     let out = args.iter().skip_while(|&&a| a != "-o").nth(1).expect("-o");
     run_ok(

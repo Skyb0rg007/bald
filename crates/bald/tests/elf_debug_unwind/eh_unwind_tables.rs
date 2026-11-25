@@ -5,11 +5,7 @@ use std::process::Command;
 
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, m32_links};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
+use bald_test_support_host_tools::gnu_ld;
 
 /// A directory holding only an `ld` symlink to `target`, for `gcc -B`.
 fn ld_dir(dir: &Path, name: &str, target: &Path) -> PathBuf {

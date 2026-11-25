@@ -5,8 +5,9 @@ use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_ok, call_labels, compile, elfv1_gcc};
+use crate::support::{bald_ok, call_labels, elfv1_gcc};
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_cross_tools::compile;
 
 /// Defined, non-section `.dynsym` names of `file`.
 fn exported(file: &Path) -> Vec<String> {

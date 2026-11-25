@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::{bald_as, output};
+use crate::support::output;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald_link;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -89,7 +90,7 @@ fn gnu_ppc64_orphan_toc_under_a_text_only_script_is_within_the_toc_window() {
 
     let exe = t.path("bald.exe");
     let out = output(
-        Command::new(bald_as(&t, "ld")).args(["-m", "elf64lppc", "-T"]).arg(&script).arg(&object).arg("-o").arg(&exe),
+        Command::new(bald_link(&t, "ld")).args(["-m", "elf64lppc", "-T"]).arg(&script).arg(&object).arg("-o").arg(&exe),
     );
     assert!(
         out.status.success(),
@@ -136,7 +137,7 @@ fn ppc64_small_model_toc_sections_are_placed_before_medium_model_ones() {
     }
 
     let exe = t.path("bald.exe");
-    let out = output(Command::new(bald_as(&t, "ld.lld")).arg(&big).arg(&start).arg("-o").arg(&exe));
+    let out = output(Command::new(bald_link(&t, "ld.lld")).arg(&big).arg(&start).arg("-o").arg(&exe));
     assert!(
         out.status.success(),
         "bald's ld.lld personality does not move the small-code-model .toc in front of the medium-model one \
@@ -168,8 +169,8 @@ fn ppc64_non_executable_toc16_relocations_keep_the_small_toc_first() {
     let linkers = [
         ("gnu", PathBuf::from(GNU_LD)),
         ("lld", reference),
-        ("bald-gnu", bald_as(&t, "ld")),
-        ("bald-lld", bald_as(&t, "ld.lld")),
+        ("bald-gnu", bald_link(&t, "ld")),
+        ("bald-lld", bald_link(&t, "ld.lld")),
     ];
     for (name, linker) in linkers {
         if !available(linker.to_str().unwrap()) {
@@ -202,7 +203,7 @@ fn ppc64_data_toc16_rejects_a_truncated_halfword() {
          .section .toc,\"aw\",@progbits\n.Lslot:\n.quad 42\n",
     );
     for driver in ["ld", "ld.lld"] {
-        let out = output(Command::new(bald_as(&t, driver)).arg(&object).arg("-o").arg(t.path("bad.exe")));
+        let out = output(Command::new(bald_link(&t, driver)).arg(&object).arg("-o").arg(t.path("bad.exe")));
         assert!(!out.status.success(), "{driver} accepted a one-byte TOC16 field");
         let message = describe(&out);
         assert!(message.contains("R_PPC64_TOC16") && message.contains("out-of-bounds"), "{message}");

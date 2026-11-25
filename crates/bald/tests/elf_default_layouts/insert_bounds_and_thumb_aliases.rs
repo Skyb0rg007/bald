@@ -1,16 +1,11 @@
 #![cfg(target_os = "linux")]
 use crate::support::assemble_with;
 use bald_test_support_base::elf_tools::available;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use bald_test_support_base::elf_core::TestDir;
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    bald_test_support_base::bald_as(&dir, name)
-}
+use bald_test_support_drivers::bald_link;
 
 fn link(t: &TestDir, linker: &Path, args: &[&str]) -> std::process::Output {
     Command::new(linker).env("BALD_CACHE", "0").current_dir(t.path("")).args(args).output().expect("run bald")
@@ -52,7 +47,7 @@ fn s390x_insert_before_bss_keeps_inserted_data_below_edata() {
          \t.bss\n\t.zero 8\n",
     );
     std::fs::write(t.path("i.ld"), "SECTIONS { hooks : { KEEP(*(hooks)) } } INSERT BEFORE .bss;\n").unwrap();
-    let ld = bald_as(&t, "s390x-linux-gnu-ld");
+    let ld = bald_link(&t, "s390x-linux-gnu-ld");
     let out = link(&t, &ld, &["z.o", "-T", "i.ld", "-o", "image"]);
     assert!(out.status.success(), "bald: {}", String::from_utf8_lossy(&out.stderr));
     let image = t.path("image");
@@ -96,7 +91,7 @@ fn gnu_arm_exidx_followed_by_other_inputs_in_one_output_section_links() {
          PROVIDE_HIDDEN (__exidx_end = .);\n    *(.rodata .rodata.* .gnu.linkonce.r.*)\n  }\n}\n",
     )
     .unwrap();
-    let ld = bald_as(&t, "arm-linux-gnueabihf-ld");
+    let ld = bald_link(&t, "arm-linux-gnueabihf-ld");
     let out = link(&t, &ld, &["f.o", "-T", "s.ld", "-o", "image"]);
     assert!(
         out.status.success(),
@@ -122,7 +117,7 @@ fn aarch64_empty_bss_keeps_the_arm_bss_aliases_at_the_data_end() {
         "n",
         "\t.text\n\t.globl _start\n_start:\tb _start\n\t.data\n\t.globl dv\ndv:\t.word 7\n",
     );
-    let ld = bald_as(&t, "aarch64-linux-gnu-ld");
+    let ld = bald_link(&t, "aarch64-linux-gnu-ld");
     for flag in ["-n", "-Tbss=0x600000"] {
         let out = link(&t, &ld, &["n.o", flag, "-o", "image"]);
         assert!(out.status.success(), "bald {flag}: {}", String::from_utf8_lossy(&out.stderr));

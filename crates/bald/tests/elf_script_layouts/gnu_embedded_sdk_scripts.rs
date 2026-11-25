@@ -3,8 +3,9 @@ use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald_as, link_ok, write};
+use crate::support::{link_ok, write};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_drivers::bald_link;
 
 /// Compile (or assemble) `source` with clang for `target`.
 fn clang(t: &TestDir, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -122,7 +123,7 @@ fn lld_heap_after_a_bss_holding_only_the_linker_bss_stays_writable() {
         &[],
     );
     write(&t, "flash.ld", CUBEMX_SCRIPT);
-    let ld = bald_as(&t, "ld.lld");
+    let ld = bald_link(&t, "ld.lld");
     link_ok(&t, &ld, &["-T", "flash.ld", object.to_str().unwrap(), "-o", "app.elf"]);
     let image = t.path("app.elf");
     // LLD 23: `.bss` NOBITS WA, `._user_heap_stack` PROGBITS WA in an RW LOAD.
@@ -155,7 +156,7 @@ fn lld_section_after_an_empty_bss_loads_at_its_vma_not_the_data_lma() {
         &[],
     );
     write(&t, "flash.ld", CUBEMX_SCRIPT);
-    let ld = bald_as(&t, "ld.lld");
+    let ld = bald_link(&t, "ld.lld");
     link_ok(&t, &ld, &["-T", "flash.ld", object.to_str().unwrap(), "-o", "data.elf"]);
     let image = t.path("data.elf");
     let all = loads(&image);
@@ -197,7 +198,7 @@ fn lld_overlay_after_text_at_sizeof_headers_links() {
         "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
          OVERLAY 0x800000 : AT (0x900000)\n  {\n    .ov1 { *(.ov1) }\n    .ov2 { *(.ov2) }\n  }\n}\n",
     );
-    let ld = bald_as(&t, "ld.lld");
+    let ld = bald_link(&t, "ld.lld");
     link_ok(&t, &ld, &["-T", "ovl.ld", object.to_str().unwrap(), "-o", "ovl.elf"]);
     let all = loads(&t.path("ovl.elf"));
     let members: Vec<_> = all.iter().filter(|load| load.0 == 0x80_0000).map(|load| load.1).collect();
@@ -235,7 +236,7 @@ fn gnu_skipped_provide_does_not_need_its_provided_operand() {
          \x20 PROVIDE(_ram_end = ORIGIN(RAM) + LENGTH(RAM));\n  PROVIDE(_stack_start = _ram_end);\n\
          \x20 .text : { *(.text*) } > FLASH\n  .data : { *(.data*) } > RAM AT > FLASH\n}\n",
     );
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     link_ok(&t, &ld, &["rt.o", "-T", "link.x", "-o", "rt.elf"]);
     let nm = Command::new("nm").arg(t.path("rt.elf")).output().expect("run nm");
     let text = String::from_utf8_lossy(&nm.stdout);

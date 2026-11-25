@@ -1,18 +1,16 @@
 #![cfg(target_os = "linux")]
-use crate::support::{Linker, Work};
+use bald_test_support_lld_work::{Linker, Work};
 
-impl Work {
-    /// Defined function names in address order.
-    fn function_order(&self, file: &str) -> Vec<String> {
-        let out = self.ok("llvm-nm", &["-n", "--defined-only", file]);
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|line| {
-                let fields: Vec<&str> = line.split_whitespace().collect();
-                (fields.len() == 3 && fields[1] == "T").then(|| fields[2].to_owned())
-            })
-            .collect()
-    }
+/// Defined function names in address order.
+fn function_order(work: &Work, file: &str) -> Vec<String> {
+    let out = work.ok("llvm-nm", &["-n", "--defined-only", file]);
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.len() == 3 && fields[1] == "T").then(|| fields[2].to_owned())
+        })
+        .collect()
 }
 
 /// Five functions, each in its own section, with the call-graph profile clang
@@ -75,9 +73,9 @@ fn lld_symbol_ordering_file_keeps_call_graph_order_for_unlisted_sections() {
     for (linker, name) in [(Linker::Reference, "ref"), (Linker::Bald, "bald")] {
         w.ld_ok(linker, &["cg.o", "--symbol-ordering-file=order.txt", "-o", name]);
     }
-    let reference = w.function_order("ref");
+    let reference = function_order(&w, "ref");
     assert_eq!(reference, ["f1", "f2", "_start", "f4", "f3"], "reference LLD changed its order");
-    assert_eq!(w.function_order("bald"), reference, "unlisted functions must keep the call-graph-profile order");
+    assert_eq!(function_order(&w, "bald"), reference, "unlisted functions must keep the call-graph-profile order");
 }
 
 /// With `--call-graph-ordering-file`, LLD reads its edges *instead of* the
@@ -96,9 +94,9 @@ fn lld_call_graph_ordering_file_replaces_object_profiles() {
     for (linker, name) in [(Linker::Reference, "ref"), (Linker::Bald, "bald")] {
         w.ld_ok(linker, &["cg.o", "--call-graph-ordering-file=edges.txt", "-o", name]);
     }
-    let reference = w.function_order("ref");
+    let reference = function_order(&w, "ref");
     assert_eq!(reference, ["f3", "f1", "_start", "f4", "f2"], "reference LLD changed its order");
-    assert_eq!(w.function_order("bald"), reference, "the ordering file's edges must replace the objects' profiles");
+    assert_eq!(function_order(&w, "bald"), reference, "the ordering file's edges must replace the objects' profiles");
 }
 
 /// `ld.lld -Map` writes LLD's link map: a `VMA LMA Size Align Out In Symbol`

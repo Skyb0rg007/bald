@@ -1,33 +1,31 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{BOTH, Work};
+use bald_test_support_lld_work::{BOTH, Work};
 
-impl Work {
-    /// Names in `.dynsym`, without version suffixes.
-    fn unversioned_dynsym_names(&self, file: &str) -> Vec<String> {
-        let out = self.ok("llvm-readelf", &["--dyn-syms", "-W", file]);
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|line| line.trim_start().split(':').next().is_some_and(|n| n.parse::<u32>().is_ok()))
-            .filter_map(|line| line.split_whitespace().last())
-            .filter(|name| !name.ends_with(':'))
-            .map(|name| name.split('@').next().unwrap_or(name).to_owned())
-            .collect()
-    }
+/// Names in `.dynsym`, without version suffixes.
+fn unversioned_dynsym_names(work: &Work, file: &str) -> Vec<String> {
+    let out = work.ok("llvm-readelf", &["--dyn-syms", "-W", file]);
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| line.trim_start().split(':').next().is_some_and(|n| n.parse::<u32>().is_ok()))
+        .filter_map(|line| line.split_whitespace().last())
+        .filter(|name| !name.ends_with(':'))
+        .map(|name| name.split('@').next().unwrap_or(name).to_owned())
+        .collect()
+}
 
-    /// `(p_vaddr, p_filesz)` of every PT_LOAD.
-    fn loads(&self, file: &str) -> Vec<(u64, u64)> {
-        let out = self.ok("llvm-readelf", &["-lW", file]);
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|line| line.trim_start().starts_with("LOAD "))
-            .map(|line| {
-                let fields: Vec<&str> = line.split_whitespace().collect();
-                let hex = |text: &str| u64::from_str_radix(text.trim_start_matches("0x"), 16).expect("hex field");
-                (hex(fields[2]), hex(fields[4]))
-            })
-            .collect()
-    }
+/// `(p_vaddr, p_filesz)` of every PT_LOAD.
+fn loads(work: &Work, file: &str) -> Vec<(u64, u64)> {
+    let out = work.ok("llvm-readelf", &["-lW", file]);
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| line.trim_start().starts_with("LOAD "))
+        .map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let hex = |text: &str| u64::from_str_radix(text.trim_start_matches("0x"), 16).expect("hex field");
+            (hex(fields[2]), hex(fields[4]))
+        })
+        .collect()
 }
 
 /// LLD computes a symbol's output binding first: a global whose visibility
@@ -58,7 +56,7 @@ fn lld_non_default_visibility_undefined_weak_is_not_exported() {
         for linker in BOTH {
             let out = format!("libh-{target}-{linker:?}.so");
             w.ld_ok(linker, &["-shared", &obj, "-o", &out]);
-            let names = w.unversioned_dynsym_names(&out);
+            let names = unversioned_dynsym_names(&w, &out);
             for name in ["hw", "hd", "pw"] {
                 assert!(
                     !names.iter().any(|n| n == name),
@@ -95,7 +93,7 @@ fn lld_pie_without_shared_inputs_exports_no_weak_undefined() {
             let mut args = mode.to_vec();
             args.extend(["w.o", "-o", &out]);
             w.ld_ok(linker, &args);
-            let names = w.unversioned_dynsym_names(&out);
+            let names = unversioned_dynsym_names(&w, &out);
             for name in ["w1", "w2"] {
                 assert!(!names.iter().any(|n| n == name), "{linker:?} {mode:?}: {name} exported: {names:?}");
             }
@@ -129,7 +127,7 @@ fn lld_omagic_load_starts_at_text_above_image_base() {
                 linker,
                 &["-m", "elf_i386", magic, "-e", "_start", "-Ttext=0x100000", "--image-base=0", "boot.o", "-o", &out],
             );
-            let loads = w.loads(&out);
+            let loads = loads(&w, &out);
             let first = loads.first().copied().unwrap_or_default();
             assert!(
                 first.0 == 0x100000 && first.1 < 0x1000,

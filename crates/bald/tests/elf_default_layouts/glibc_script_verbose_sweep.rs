@@ -1,9 +1,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use crate::support::driver_dir;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::driver_dir;
 use std::path::Path;
 use std::process::Command;
 
@@ -83,7 +83,7 @@ fn glibc_237_shlib_lds_from_verbose_parses() {
         return;
     }
     let t = TestDir::new();
-    let verbose = Command::new(driver_dir(&t).join("ld"))
+    let verbose = Command::new(driver_dir(&t, &["ld"]).join("ld"))
         .env("BALD_CACHE", "0")
         .args(["-shared", "-O1", "-z", "relro", "--verbose"])
         .output()
@@ -105,7 +105,7 @@ fn glibc_237_shlib_lds_from_verbose_parses() {
     let link = Command::new("gcc")
         .current_dir(t.path(""))
         .env("BALD_CACHE", "0")
-        .arg(format!("-B{}/", driver_dir(&t).display()))
+        .arg(format!("-B{}/", driver_dir(&t, &["ld"]).display()))
         .args(["-shared", "-nostdlib", "-Wl,-O1", "-Wl,-z,relro", "-Wl,-T,shlib.lds", "freeres.o", "-o", "libfr.so"])
         .output()
         .expect("run gcc");

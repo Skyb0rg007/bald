@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::GnuCase as Case;
-use crate::support::{have, have_gcc_lto, ok};
+use crate::support::have_gcc_lto;
+use bald_test_support_host_tools::{have, ok};
 use std::process::Command;
 
 /// GNU ld keeps an `--as-needed` library that defines a name another loaded

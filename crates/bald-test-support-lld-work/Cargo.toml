@@ -1,0 +1,16 @@
+[package]
+name = "bald-test-support-lld-work"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+bald-test-support-base = { path = "../bald-test-support-base" }
+bald-test-support-lld = { path = "../bald-test-support-lld" }
+tempfile.workspace = true
+
+[lints]
+workspace = true

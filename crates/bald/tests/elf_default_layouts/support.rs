@@ -1,9 +1,9 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald_bin;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -35,24 +35,6 @@ pub(crate) fn bald(t: &TestDir, args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("run bald")
-}
-
-pub(crate) fn bald_bin(dir: &Path, names: &[&str]) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in names {
-        bald_as(&bin, name);
-    }
-    bin
-}
-
-pub(crate) fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
-    }
-    dir
 }
 
 pub(crate) fn exit_code(exe: &Path) -> Option<i32> {

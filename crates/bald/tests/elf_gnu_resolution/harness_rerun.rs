@@ -3,7 +3,8 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{GNU_LD, LtoCase, Style, works};
+use crate::support::{GNU_LD, LtoCase, Style};
+use bald_test_support_host_tools::works;
 
 const STYLE: Style = Style { search_here: false, run_ok: false, exit_line: true, needed: false, dlopen: None };
 

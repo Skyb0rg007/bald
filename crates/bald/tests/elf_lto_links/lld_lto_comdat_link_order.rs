@@ -2,9 +2,10 @@
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use bald_test_support_base::bald_as;
+use bald_test_support_drivers::bald;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// `clang++ --target=<triple> -c` of `source`, written as `name` in `dir`.
@@ -17,15 +18,6 @@ fn clangxx_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&
         "clang++",
     );
     obj
-}
-
-fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(bald_as(dir, personality))
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run bald")
 }
 
 /// When an LTO (bitcode) input wins a COMDAT group, LLD discards the losing

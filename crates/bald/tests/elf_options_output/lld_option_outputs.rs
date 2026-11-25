@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::support::{Linker, Work};
+use bald_test_support_lld_work::{Linker, Work};
 use std::path::Path;
 
 /// LLD 23 takes the target, and with it EI_OSABI, from the first input only

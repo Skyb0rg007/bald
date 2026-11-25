@@ -3,8 +3,9 @@ use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::support::{bald_as, link, nm_values, write};
+use crate::support::{link, nm_values, write};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_drivers::bald_link;
 
 fn gcc(t: &TestDir, flags: &[&str], source: &str, text: &str) -> PathBuf {
     let src = write(t, source, text);
@@ -45,7 +46,7 @@ fn gnu_alias_in_an_empty_progbits_output_section_is_not_relocated_twice() {
          \x20 .bss :\n  {\n    _sbss = .;\n    __bss_start__ = _sbss;\n    *(.bss*)\n    *(COMMON)\n\
          \x20   _ebss = .;\n    __bss_end__ = _ebss;\n  } > RAM\n}\n",
     );
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     let out = link(&t, &ld, &["--gc-sections", "-T", "flash.ld", "app.o", "-o", "app.elf"]);
     assert!(out.status.success(), "bald: {}", String::from_utf8_lossy(&out.stderr));
     let symbols = nm_values(&t.path("app.elf"));
@@ -79,7 +80,7 @@ fn gnu_empty_later_overlay_member_symbols_are_at_the_overlay_address() {
         "__attribute__((section(\".ovl_a\"))) int filter_a(int x) { return x * 3 + 1; }\n\
          int sample;\nvoid Reset_Handler(void) { for (;;) sample = filter_a(sample); }\n",
     );
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     let mut failures = Vec::new();
     for (head, tail, base) in [
         ("OVERLAY 0x20001000 : AT (0x08010000)", "}", 0x2000_1000u64),

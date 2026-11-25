@@ -3,12 +3,12 @@ use crate::support::assemble_with;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::driver_dir;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_drivers::driver_dir;
 
 fn gnu_ld(t: &TestDir, args: &[&str]) -> std::process::Output {
-    Command::new(driver_dir(t).join("ld"))
+    Command::new(driver_dir(t, &["ld"]).join("ld"))
         .env("BALD_CACHE", "0")
         .current_dir(t.path(""))
         .args(args)
@@ -144,7 +144,7 @@ fn gnu_page_aligned_data_segment_after_data_segment_align_links() {
     let out = Command::new("gcc")
         .env("BALD_CACHE", "0")
         .current_dir(t.path(""))
-        .arg(format!("-B{}/", driver_dir(&t).display()))
+        .arg(format!("-B{}/", driver_dir(&t, &["ld"]).display()))
         .args(["-O2", "hi.c", "-Wl,-T,pie.ld", "-o", "hi"])
         .output()
         .expect("run gcc");

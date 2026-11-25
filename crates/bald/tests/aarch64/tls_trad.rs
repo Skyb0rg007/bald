@@ -1,14 +1,5 @@
 use bald_test_support_base::cross::Cross;
-
-fn setup() -> Option<Cross> {
-    Cross::glibc(
-        "aarch64-linux-gnu-",
-        &["qemu-aarch64-static", "qemu-aarch64"],
-        "/usr/aarch64-linux-gnu",
-        false,
-        "skipping: no aarch64 cross toolchain, sysroot or qemu",
-    )
-}
+use bald_test_support_cross_tools::aarch64_glibc;
 
 const CFLAGS: [&str; 3] = ["-O2", "-mtls-dialect=trad", "-pthread"];
 
@@ -74,7 +65,7 @@ fn tls_relocations(t: &Cross, name: &str) -> Vec<String> {
 
 #[test]
 fn trad_general_dynamic_runs_kept_and_relaxed() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("lib.c", LIB);
@@ -150,7 +141,7 @@ fn code(t: &Cross, exe: &str, func: &str) -> Vec<String> {
 
 #[test]
 fn trad_relaxations_match_gnu_ld() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("lib.c", LIB);
@@ -236,7 +227,7 @@ int main(void) {
 
 #[test]
 fn trad_tiny_and_large_sequences_run() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write("seq.s", SEQUENCES);
@@ -280,7 +271,7 @@ fn trad_tiny_and_large_sequences_run() {
 
 #[test]
 fn trad_sequence_without_its_call_is_refused_in_an_executable() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write(
@@ -300,7 +291,7 @@ fn trad_sequence_without_its_call_is_refused_in_an_executable() {
 /// pointer at a block of its own and exits with what it stored there.
 #[test]
 fn relaxed_sequence_needs_no_tls_get_addr() {
-    let Some(t) = setup() else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write(

@@ -1,18 +1,16 @@
 #![cfg(target_os = "linux")]
-use crate::support::{Linker, Work};
+use bald_test_support_lld_work::{Linker, Work};
 
-impl Work {
-    /// The output's code and data section names, sorted (duplicates kept).
-    fn content_sections(&self, file: &str) -> Vec<String> {
-        let out = self.ok("llvm-objdump", &["-h", file]);
-        let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|line| line.split_whitespace().nth(1).map(str::to_owned))
-            .filter(|name| [".text", ".data", ".rodata", ".bss"].iter().any(|p| name.starts_with(p)))
-            .collect();
-        names.sort();
-        names
-    }
+/// The output's code and data section names, sorted (duplicates kept).
+fn content_sections(work: &Work, file: &str) -> Vec<String> {
+    let out = work.ok("llvm-objdump", &["-h", file]);
+    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1).map(str::to_owned))
+        .filter(|name| [".text", ".data", ".rodata", ".bss"].iter().any(|p| name.starts_with(p)))
+        .collect();
+    names.sort();
+    names
 }
 
 /// Assembly in the shape `gcc -O2 -ffunction-sections -fdata-sections`
@@ -75,12 +73,12 @@ fn lld_unique_keeps_output_section_names() {
     w.asm("a.o", SPLIT_SECTIONS);
     w.ld_ok(Linker::Reference, &["--unique", "a.o", "-o", "ref"]);
     w.ld_ok(Linker::Bald, &["--unique", "a.o", "-o", "bald"]);
-    let reference = w.content_sections("ref");
+    let reference = content_sections(&w, "ref");
     assert!(
         reference.iter().filter(|n| *n == ".text").count() >= 4 && reference.contains(&".data".to_owned()),
         "LLD 23 names unique sections .text/.data/...: {reference:?}"
     );
-    let bald = w.content_sections("bald");
+    let bald = content_sections(&w, "bald");
     assert_eq!(bald, reference, "bald's --unique output section names differ from LLD 23's");
 }
 

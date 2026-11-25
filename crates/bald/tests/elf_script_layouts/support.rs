@@ -5,6 +5,7 @@ use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::driver_dir;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -13,23 +14,6 @@ use std::process::Output;
 pub(crate) fn bald(t: &TestDir, args: &[&str]) -> Output {
     let linker = bald_test_support_base::bald_as(t.dir.path(), "ld");
     Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().expect("run bald")
-}
-
-pub(crate) fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    bald_test_support_base::bald_as(&dir, name)
-}
-
-/// A directory holding `ld` (GNU personality) and `ld.lld` symlinks to
-/// bald, for `gcc -B<dir>` (and `-fuse-ld=lld`).
-pub(crate) fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        bald_test_support_base::bald_as(&bin, name);
-    }
-    bin
 }
 
 /// `dir/bin/ld.lld`, a symlink to bald (selects the ld.lld personality).
@@ -51,20 +35,11 @@ pub(crate) fn clang(t: &TestDir, target: &str, name: &str, source: &str, flags: 
     obj
 }
 
-pub(crate) fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
-    }
-    dir
-}
-
 pub(crate) fn gcc(t: &TestDir, args: &[&str]) -> Output {
     Command::new("gcc")
         .env("BALD_CACHE", "0")
         .current_dir(t.path(""))
-        .arg(format!("-B{}/", driver_dir(t).display()))
+        .arg(format!("-B{}/", driver_dir(t, &["ld"]).display()))
         .args(args)
         .output()
         .expect("run gcc")

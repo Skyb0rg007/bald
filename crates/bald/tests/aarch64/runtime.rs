@@ -1,4 +1,5 @@
 use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc};
+use bald_test_support_cross_tools::aarch64_glibc;
 use bald_test_support_elf::aarch64::A;
 use bald_test_support_lld::{Flavor, reference_lld};
 
@@ -54,13 +55,7 @@ int main(int argc, char **argv) {
 /// bitmap runs of word-aligned sites; execute both forms under QEMU.
 #[test]
 fn relr_keeps_misaligned_relative_sites_in_rela_dyn() {
-    let Some(t) = Cross::glibc(
-        "aarch64-linux-gnu-",
-        &["qemu-aarch64-static", "qemu-aarch64"],
-        "/usr/aarch64-linux-gnu",
-        false,
-        "skipping: no aarch64 cross toolchain, sysroot or qemu",
-    ) else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write(
@@ -154,13 +149,7 @@ fn default_separate_code_follows_gnu_ld_per_target() {
 /// R+X text LOAD even with the read-only segment.
 #[test]
 fn lld_mode_keeps_the_headers_out_of_the_code() {
-    let Some(t) = Cross::glibc(
-        "aarch64-linux-gnu-",
-        &["qemu-aarch64-static", "qemu-aarch64"],
-        "/usr/aarch64-linux-gnu",
-        false,
-        "skipping: no aarch64 cross toolchain, sysroot or qemu",
-    ) else {
+    let Some(t) = aarch64_glibc() else {
         return;
     };
     t.write(

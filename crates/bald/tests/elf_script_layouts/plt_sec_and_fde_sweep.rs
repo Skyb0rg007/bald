@@ -4,6 +4,7 @@ use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
+use bald_test_support_cross_tools::fde_ranges;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::Path;
 use std::process::Command;
@@ -65,19 +66,6 @@ fn lld_script_empty_plt_sec_description_does_not_split_the_code_segment() {
         "LLD drops the script's empty `.plt.sec` and keeps .plt and .text in one R+E PT_LOAD; bald's \
          executable PT_LOADs: {got:x?}"
     );
-}
-
-/// `[start, end)` of every FDE in `file`'s `.eh_frame`.
-fn fde_ranges(readelf: &str, file: &Path) -> Vec<(u64, u64)> {
-    let out = output_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| line.contains(" FDE "))
-        .filter_map(|line| {
-            let (start, end) = line.split("pc=").nth(1)?.trim().split_once("..")?;
-            Some((u64::from_str_radix(start, 16).ok()?, u64::from_str_radix(end, 16).ok()?))
-        })
-        .collect()
 }
 
 /// `(address, name)` of the local symbols whose name contains `needle`.

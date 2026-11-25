@@ -1,29 +1,13 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::tools_available;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_tools::available;
-
-/// `<compiler> -c` of `source`, written as `name` in `dir`.
-fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let src = dir.join(name);
-    std::fs::write(&src, source).expect("write source");
-    let obj = src.with_extension("o");
-    output_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
-    obj
-}
-
-fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(bald_as(dir, personality))
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run bald")
-}
+use bald_test_support_cross_tools::{compile, fde_ranges};
+use bald_test_support_drivers::bald;
 
 /// `(low_pc, length)` of every DIE with a non-zero `DW_AT_low_pc` followed by
 /// a length-form `DW_AT_high_pc`, from `objdump --dwarf=info`.
@@ -232,20 +216,6 @@ fn s390x_initial_exec_tls_definition_is_not_exported_from_an_executable() {
         !names.contains(&"tv".to_string()),
         "s390x-linux-gnu-ld does not export a TLS definition reached only through an IE GOT slot; bald: {names:?}"
     );
-}
-
-/// `(start, end)` of every FDE in `file`, from `readelf --debug-dump=frames`.
-fn fde_ranges(readelf: &str, file: &Path) -> Vec<(u64, u64)> {
-    let out = output_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| line.contains(" FDE "))
-        .filter_map(|line| {
-            let range = line.split("pc=").nth(1)?.trim();
-            let (start, end) = range.split_once("..")?;
-            Some((u64::from_str_radix(start, 16).ok()?, u64::from_str_radix(end, 16).ok()?))
-        })
-        .collect()
 }
 
 /// Address of the first section called `name`, from `readelf -SW`.

@@ -3,8 +3,9 @@ use bald_test_support_base::elf_core::output_ok;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald, ppc32_gcc};
+use crate::support::ppc32_gcc;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_drivers::bald;
 
 fn qemu(candidates: &[&'static str]) -> Option<&'static str> {
     candidates.iter().copied().find(|q| available(q))

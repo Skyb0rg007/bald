@@ -60,6 +60,10 @@ bald-test-support-macho = { path = "../bald-test-support-macho" }
 bald-test-support-pe = { path = "../bald-test-support-pe" }
 bald-test-support-lto = { path = "../bald-test-support-lto" }
 bald-test-support-lld = { path = "../bald-test-support-lld" }
+bald-test-support-lld-work = { path = "../bald-test-support-lld-work" }
+bald-test-support-cross-tools = { path = "../bald-test-support-cross-tools" }
+bald-test-support-drivers = { path = "../bald-test-support-drivers" }
+bald-test-support-host-tools = { path = "../bald-test-support-host-tools" }
 bald-test-support-elf-rewrite = { path = "../bald-test-support-elf-rewrite" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-args = { path = "../bald-args" }

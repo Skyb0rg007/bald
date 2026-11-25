@@ -3,8 +3,9 @@ use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_as, link_ok, write};
+use crate::support::{link_ok, write};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_drivers::bald_link;
 
 fn run_ok(command: &mut Command, what: &str) {
     let out = command.output().unwrap_or_else(|e| panic!("run {what}: {e}"));
@@ -68,7 +69,7 @@ fn gnu_skipped_provide_operand_does_not_extract_an_archive_member() {
          \x20 .text : { *(.text*) } > FLASH\n  .init_array : { KEEP(*(.init_array)) } > FLASH\n\
          \x20 .data : { *(.data*) } > RAM AT > FLASH\n}\n",
     );
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     link_ok(&t, &ld, &["rt.o", "-T", "link.x", "-L.", "-lbsp", "-o", "rt.elf"]);
     let symbols = nm(&t.path("rt.elf"));
     let stack = symbols.iter().find(|(name, _)| name == "_stack_start").map(|s| s.1);
@@ -109,7 +110,7 @@ fn aarch64_empty_bss_end_alias_is_not_rounded_past_the_data_end() {
          1: cmp x0, x1\n b.hs 2f\n str wzr, [x0], #4\n b 1b\n2: bl get\n mov x8, #93\n svc #0\n",
     );
     run_ok(Command::new("aarch64-linux-gnu-as").current_dir(t.path("")).args(["s.s", "-o", "s.o"]), "as");
-    let ld = bald_as(&t, "aarch64-linux-gnu-ld");
+    let ld = bald_link(&t, "aarch64-linux-gnu-ld");
     link_ok(&t, &ld, &["s.o", "c.o", "-o", "image"]);
     let symbols = nm(&t.path("image"));
     let value = |name: &str| symbols.iter().find(|s| s.0 == name).map(|s| s.1);
@@ -160,7 +161,7 @@ fn private_popular_prototype_keeps_the_minority_binding_out_of_the_parent() {
             return;
         }
     }
-    let ld = bald_as(&t, "ld");
+    let ld = bald_link(&t, "ld");
     link_ok(&t, &ld, &["-r", "a.o", "b.o", "c.o", "-o", "all.o"]);
     let dump = Command::new("objdump").current_dir(t.path("")).args(["--ctf=.ctf", "all.o"]).output().unwrap();
     let text = String::from_utf8_lossy(&dump.stdout).into_owned();
@@ -204,7 +205,7 @@ fn s390x_insert_with_empty_bss_keeps_bss_start_after_edata() {
     );
     run_ok(Command::new("s390x-linux-gnu-as").current_dir(t.path("")).args(["v.s", "-o", "v.o"]), "as");
     write(&t, "v.ld", "SECTIONS { .banner : { KEEP(*(.banner)) } } INSERT BEFORE .bss;\n");
-    let ld = bald_as(&t, "s390x-linux-gnu-ld");
+    let ld = bald_link(&t, "s390x-linux-gnu-ld");
     link_ok(&t, &ld, &["v.o", "-T", "v.ld", "-o", "image"]);
     let symbols = nm(&t.path("image"));
     let value = |name: &str| symbols.iter().find(|s| s.0 == name).map(|s| s.1).unwrap_or_else(|| panic!("{name}"));
