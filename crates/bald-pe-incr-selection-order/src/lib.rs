@@ -12,6 +12,7 @@ use bald_pe_incr_source_state::Pending;
 use bald_pe_incr_state::state::State;
 use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 mod small;
 type Id = [u8; 16];
@@ -88,11 +89,25 @@ fn record_present(
     let mut order = Vec::new();
     let mut commutative = true;
     let mut native_order_independent = !inputs.options.auto_import;
-    for (oi, object) in inputs.objects.iter().enumerate().filter(|(_, o)| semantic(&o.name)) {
-        native_order_independent &= namespace::native_order_independent(object);
-        let scope = match &mut shared {
-            Some(scopes) => scopes.get_mut(oi)?.take(),
-            None => namespace::parse(object),
+    // Each object's facts are its own: work them out in parallel, then
+    // consume them in object order.
+    let semantic_objects: Vec<usize> =
+        (0..inputs.objects.len()).filter(|&oi| semantic(&inputs.objects[oi].name)).collect();
+    let parse = shared.is_none();
+    let facts: Vec<_> = semantic_objects
+        .par_iter()
+        .map(|&oi| {
+            let object = &inputs.objects[oi];
+            let parsed = parse.then(|| namespace::parse(object));
+            (namespace::native_order_independent(object), namespace::dependencies(object), parsed)
+        })
+        .collect();
+    for (&oi, (native, dependencies, parsed)) in semantic_objects.iter().zip(facts) {
+        native_order_independent &= native;
+        let scope = match (parsed, &mut shared) {
+            (Some(parsed), _) => parsed,
+            (None, Some(scopes)) => scopes.get_mut(oi)?.take(),
+            (None, None) => None,
         };
         let mut row = states.get(oi)?.digest.to_vec();
         if let Some(scope) = scope {
@@ -105,7 +120,7 @@ fn record_present(
             commutative = false;
             row.extend_from_slice(&[0; 16]);
         }
-        row.extend_from_slice(&namespace::dependencies(object));
+        row.extend_from_slice(&dependencies);
         owners.push((oi as u128, row));
         order.push(u32::try_from(oi).ok()?);
     }

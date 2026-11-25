@@ -20,6 +20,7 @@ bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-relink-state-map = { path = "../bald-relink-state-map" }
+rayon.workspace = true
 
 [lints]
 workspace = true
