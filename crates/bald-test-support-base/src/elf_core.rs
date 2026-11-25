@@ -1,10 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Run `command`, panicking with its stderr unless it succeeds.
+/// Run `command`, panicking with its stdout and stderr unless it succeeds.
 pub fn output_ok(command: &mut Command, what: &str) -> Output {
     let output = command.output().unwrap_or_else(|error| panic!("cannot run {what}: {error}"));
-    assert!(output.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{what} failed:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     output
 }
 

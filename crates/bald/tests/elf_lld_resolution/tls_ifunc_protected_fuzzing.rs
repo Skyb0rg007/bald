@@ -1,8 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, compile, run_ok, shared, tools};
+use crate::support::{archive, compile, shared};
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -25,8 +27,8 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<(
     if !linked.status.success() {
         return Err(String::from_utf8_lossy(&linked.stderr).into_owned());
     }
-    let ran = run_ok(&mut Command::new(dir.join(out)), out);
-    let dynamic = run_ok(Command::new("llvm-readelf").arg("-d").arg(dir.join(out)), "llvm-readelf -d");
+    let ran = output_ok(&mut Command::new(dir.join(out)), out);
+    let dynamic = output_ok(Command::new("llvm-readelf").arg("-d").arg(dir.join(out)), "llvm-readelf -d");
     let needed = String::from_utf8_lossy(&dynamic.stdout)
         .lines()
         .filter_map(|line| line.split("Shared library: [").nth(1))
@@ -46,7 +48,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<(
 /// itself: the glob then matches only the versioned `var1@V1` entry.)
 #[test]
 fn lld_undefined_glob_matching_only_a_weak_shared_definition_keeps_an_as_needed_library_unneeded() {
-    if !tools(&["clang", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-readelf"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -85,7 +87,7 @@ fn lld_undefined_glob_matching_only_a_weak_shared_definition_keeps_an_as_needed_
 /// before the shared library, and with `--start-lib`.
 #[test]
 fn lld_weak_hidden_reference_does_not_bind_to_a_shared_definition_a_later_reference_extracts() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -126,7 +128,7 @@ fn lld_weak_hidden_reference_does_not_bind_to_a_shared_definition_a_later_refere
 /// to the wrapper.
 #[test]
 fn lld_lto_wrap_of_an_unreferenced_bitcode_definition_needs_no_wrapper() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -157,7 +159,7 @@ fn lld_lto_wrap_of_an_unreferenced_bitcode_definition_needs_no_wrapper() {
 /// };`) LLD links and writes `api_b` as a weak import.
 #[test]
 fn lld_version_script_name_left_lazy_by_a_weak_reference_is_not_undefined() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();

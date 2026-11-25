@@ -1,14 +1,15 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// The address of `name` in `.symtab`.
 fn symbol_address(file: &Path, name: &str) -> String {
-    let out = run_ok(Command::new("nm").arg(file), "nm");
+    let out = output_ok(Command::new("nm").arg(file), "nm");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let line = text.lines().find(|line| line.split_whitespace().nth(2) == Some(name)).expect("symbol in nm output");
     format!("0x{}", line.split_whitespace().next().expect("address"))
@@ -16,7 +17,7 @@ fn symbol_address(file: &Path, name: &str) -> String {
 
 /// The `.symtab` order of the global and weak symbols in `names`.
 fn symtab_order(file: &Path, names: &[&str]) -> Vec<String> {
-    let out = run_ok(Command::new("readelf").args(["-sW"]).arg(file), "readelf -s");
+    let out = output_ok(Command::new("readelf").args(["-sW"]).arg(file), "readelf -s");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let symtab = text.split("Symbol table '.symtab'").nth(1).expect(".symtab present");
     symtab
@@ -32,7 +33,7 @@ fn symtab_order(file: &Path, names: &[&str]) -> Vec<String> {
 /// order).
 #[test]
 fn lld_symtab_globals_keep_insertion_order_for_alias_symbolization() {
-    if !tools(&["clang", "nm", "readelf", "llvm-symbolizer"]) {
+    if !tools_available(&["clang", "nm", "readelf", "llvm-symbolizer"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -46,12 +47,12 @@ fn lld_symtab_globals_keep_insertion_order_for_alias_symbolization() {
          int main(int c, char **v) { return alias_a(c) + alias_z(c) + alias_m(c); }\n",
     )
     .expect("write al.c");
-    run_ok(Command::new("clang").current_dir(dir).args(["-O1", "-c", "al.c", "-o", "al.o"]), "clang -c");
+    output_ok(Command::new("clang").current_dir(dir).args(["-O1", "-c", "al.c", "-o", "al.o"]), "clang -c");
     let bald = bald_as(dir, "ld.lld");
     let names = ["impl", "alias_m", "alias_z", "alias_a"];
     let mut results = Vec::new();
     for (linker, output) in [(reference_lld_path(Flavor::LdLld), "ref"), (bald, "bald")] {
-        run_ok(
+        output_ok(
             Command::new("clang")
                 .current_dir(dir)
                 .env("BALD_CACHE", "0")
@@ -62,7 +63,7 @@ fn lld_symtab_globals_keep_insertion_order_for_alias_symbolization() {
         );
         let file = dir.join(output);
         let address = symbol_address(&file, "impl");
-        let out = run_ok(
+        let out = output_ok(
             Command::new("llvm-symbolizer").arg(format!("--obj={}", file.display())).arg(&address),
             "llvm-symbolizer",
         );
@@ -76,7 +77,7 @@ fn lld_symtab_globals_keep_insertion_order_for_alias_symbolization() {
 
 #[test]
 fn lld_emitted_relocations_follow_global_insertion_order() {
-    if !tools(&["clang", "readelf"]) {
+    if !tools_available(&["clang", "readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -85,10 +86,10 @@ fn lld_emitted_relocations_follow_global_insertion_order() {
         ".text\n.globl _start,z,a\n_start: ret\nz: ret\na: ret\n.data\n.quad z\n.quad a\n",
     )
     .unwrap();
-    run_ok(Command::new("clang").current_dir(dir.path()).args(["-c", "refs.s", "-o", "refs.o"]), "assemble");
+    output_ok(Command::new("clang").current_dir(dir.path()).args(["-c", "refs.s", "-o", "refs.o"]), "assemble");
     let mut results = Vec::new();
     for (linker, out) in [(reference_lld_path(Flavor::LdLld), "ref"), (bald_as(dir.path(), "ld.lld"), "bald")] {
-        run_ok(
+        output_ok(
             Command::new(linker).current_dir(dir.path()).env("BALD_CACHE", "0").args([
                 "--emit-relocs",
                 "refs.o",
@@ -97,7 +98,7 @@ fn lld_emitted_relocations_follow_global_insertion_order() {
             ]),
             "link",
         );
-        let dump = run_ok(Command::new("readelf").current_dir(dir.path()).args(["-rW", out]), "read relocations");
+        let dump = output_ok(Command::new("readelf").current_dir(dir.path()).args(["-rW", out]), "read relocations");
         let names: Vec<_> = String::from_utf8_lossy(&dump.stdout)
             .lines()
             .filter_map(|line| {

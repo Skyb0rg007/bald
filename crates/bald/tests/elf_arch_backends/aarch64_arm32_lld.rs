@@ -1,21 +1,23 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, tools, write};
+use crate::support::write;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
-    run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
+    output_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
 }
 
 fn lld_ok(dir: &Path, args: &[&str]) {
-    run_ok(Command::new(reference_lld_path(Flavor::LdLld)).current_dir(dir).args(args), "reference ld.lld");
+    output_ok(Command::new(reference_lld_path(Flavor::LdLld)).current_dir(dir).args(args), "reference ld.lld");
 }
 
 fn readelf(args: &[&str], file: &Path) -> String {
-    let out = run_ok(Command::new("readelf").args(args).arg(file), "readelf");
+    let out = output_ok(Command::new("readelf").args(args).arg(file), "readelf");
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -31,7 +33,7 @@ fn dynamic_tag(file: &Path, tag: &str) -> Option<String> {
 /// `(symbol, size)` of each MTE global descriptor `llvm-readelf --memtag`
 /// decodes, naming each tagged address by the `.symtab` symbol there.
 fn memtag_globals(file: &Path) -> Vec<(String, String)> {
-    let out = run_ok(Command::new("llvm-readelf").arg("--memtag").arg(file), "llvm-readelf --memtag");
+    let out = output_ok(Command::new("llvm-readelf").arg("--memtag").arg(file), "llvm-readelf --memtag");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let symbols = readelf(&["-sW"], file);
     let name_at = |address: u64| {
@@ -70,7 +72,7 @@ fn memtag_globals(file: &Path) -> Vec<(String, String)> {
 /// tagged).
 #[test]
 fn lld_aarch64_memtag_globals_get_dynamic_descriptors() {
-    if !tools(&["clang", "readelf", "llvm-readelf"]) {
+    if !tools_available(&["clang", "readelf", "llvm-readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -107,7 +109,7 @@ fn lld_aarch64_memtag_globals_get_dynamic_descriptors() {
     // without a large object or output payload. The planning layout must still
     // value the tagged symbols whose dynamic descriptors finalization reads.
     let padding = write(dir, "padding.s", ".section .bss.lazy_planning,\"aw\",@nobits\n.space 67108864\n");
-    run_ok(
+    output_ok(
         Command::new("clang")
             .args(["--target=aarch64-linux-android34", "-c"])
             .arg(&padding)

@@ -150,12 +150,6 @@ pub(crate) fn run_la32(image: &Path) -> Option<i32> {
     Command::new("qemu-loongarch64-static").arg(&wrapped).status().ok()?.code()
 }
 
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
 pub(crate) fn symbol(dir: &Path, image: &str, name: &str) -> u64 {
     let output = run(Command::new("nm").current_dir(dir).arg(image), "nm");
     String::from_utf8_lossy(&output.stdout)
@@ -171,16 +165,6 @@ pub(crate) fn tool(name: &str, args: &[&str], image: &Path) -> String {
     let out = Command::new(name).args(args).arg(image).output().unwrap();
     assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap()
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn works(program: &str, args: &[&str]) -> bool {

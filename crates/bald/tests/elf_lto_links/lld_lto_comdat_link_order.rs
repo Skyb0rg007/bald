@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -11,7 +12,7 @@ fn clangxx_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(
+    output_ok(
         Command::new("clang++").arg(format!("--target={triple}")).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj),
         "clang++",
     );
@@ -39,7 +40,7 @@ fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
 /// does too.
 #[test]
 fn lld_lto_winning_comdat_discards_native_link_order_members() {
-    if !tools(&["clang++"]) {
+    if !tools_available(&["clang++"]) {
         return;
     }
     let reference = reference_lld_path(Flavor::LdLld);
@@ -85,7 +86,7 @@ fn lld_lto_winning_comdat_discards_native_link_order_members() {
 /// Check both winner directions and lazy native extraction with full/ThinLTO.
 #[test]
 fn lld_lto_comdat_link_order_metadata_follows_winners_and_archive_extraction() {
-    if !tools(&["clang++", "llvm-ar"]) {
+    if !tools_available(&["clang++", "llvm-ar"]) {
         return;
     }
     let reference = reference_lld_path(Flavor::LdLld);
@@ -116,7 +117,7 @@ fn lld_lto_comdat_link_order_metadata_follows_winners_and_archive_extraction() {
             );
             let archive = dir.path().join("member.a");
             let _ = std::fs::remove_file(&archive);
-            run_ok(Command::new("llvm-ar").arg("rcs").arg(&archive).arg(&member), "archive member");
+            output_ok(Command::new("llvm-ar").arg("rcs").arg(&archive).arg(&member), "archive member");
             for native in [&member, &archive] {
                 for native_first in [false, true] {
                     let inputs = if native_first { [native, &main] } else { [&main, native] };

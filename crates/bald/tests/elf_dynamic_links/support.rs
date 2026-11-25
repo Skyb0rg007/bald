@@ -3,7 +3,6 @@
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::elf_x86_64_host;
 use bald_test_support_base::elf_libc::glibc_static_available;
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::{bald_as, bald_executable};
 use std::path::Path;
 use std::path::PathBuf;
@@ -91,17 +90,6 @@ pub(crate) fn output(command: &mut Command) -> Output {
     command.env("BALD_CACHE", "0").output().expect("spawn")
 }
 
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
-
 pub(crate) fn s(path: &Path) -> &str {
     path.to_str().unwrap()
 }
@@ -109,14 +97,4 @@ pub(crate) fn s(path: &Path) -> &str {
 pub(crate) fn script(t: &TestDir, name: &str, text: &str) -> String {
     std::fs::write(t.path(name), text).unwrap();
     format!("--version-script={}", t.path(name).display())
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }

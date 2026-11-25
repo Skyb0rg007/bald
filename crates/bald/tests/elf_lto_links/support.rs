@@ -1,7 +1,7 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_core::output_ok;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -9,7 +9,7 @@ use std::process::Output;
 
 pub(crate) fn archive(dir: &Path, name: &str, members: &[&str]) {
     let _ = std::fs::remove_file(dir.join(name));
-    run_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
+    output_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
 }
 
 /// Compile `source` with `gcc -O1 <flags> -c`; false when gcc (or its LTO
@@ -57,22 +57,6 @@ pub(crate) fn ok(command: &mut Command, what: &str) -> Output {
     let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
     assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
     out
-}
-
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn works(program: &str, args: &[&str]) -> bool {

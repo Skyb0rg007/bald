@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::tools;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::cross::Cross;
+use bald_test_support_base::elf_tools::tools_available;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -54,7 +54,7 @@ const FIRMWARE_C: &str = "int counter = 3;\nint zeroed[8];\n\
 /// flash (the program's zero-initialised data lives in ROM).
 #[test]
 fn lld_script_section_after_addressed_successor_of_removed_section_resumes_after_it() {
-    if !tools(&["clang", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");

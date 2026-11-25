@@ -1,19 +1,20 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, write};
+use crate::support::write;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 fn link(linker: &Path, args: &[&str], what: &str) {
-    run_ok(Command::new(linker).env("BALD_CACHE", "0").args(args), what);
+    output_ok(Command::new(linker).env("BALD_CACHE", "0").args(args), what);
 }
 
 /// `(value, size, type, name)` of every `.symtab` entry, from `readelf -sW`.
 fn symbols(file: &Path) -> Vec<(u64, u64, String, String)> {
-    let out = run_ok(Command::new("readelf").arg("-sW").arg(file), "readelf -sW");
+    let out = output_ok(Command::new("readelf").arg("-sW").arg(file), "readelf -sW");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -63,7 +64,7 @@ fn aarch64_execute_only_thunk_beyond_4gib_reads_no_literal() {
     let dir = dir.path();
     let src = write(dir, "xo.s", XO_CALLER);
     let obj = dir.join("xo.o");
-    run_ok(Command::new("aarch64-linux-gnu-as").arg(&src).arg("-o").arg(&obj), "aarch64-linux-gnu-as");
+    output_ok(Command::new("aarch64-linux-gnu-as").arg(&src).arg("-o").arg(&obj), "aarch64-linux-gnu-as");
     let script = write(
         dir,
         "xo.lds",
@@ -81,7 +82,7 @@ fn aarch64_execute_only_thunk_beyond_4gib_reads_no_literal() {
             problems.push(format!("{name}: no thunk to `far`"));
             continue;
         };
-        let dump = run_ok(
+        let dump = output_ok(
             Command::new("aarch64-linux-gnu-objdump").args([
                 "-d",
                 &format!("--start-address={thunk:#x}"),
@@ -131,7 +132,7 @@ fn lld_armv6m_execute_only_thunks_are_named_xo() {
     let dir = dir.path();
     let src = write(dir, "m0.c", M0_RAMFUNC);
     let obj = dir.join("m0.o");
-    run_ok(
+    output_ok(
         Command::new("clang")
             .args(["--target=thumbv6m-none-eabi", "-mexecute-only", "-O2", "-c"])
             .arg(&src)
@@ -194,7 +195,7 @@ fn aarch64_bti_pad_and_its_veneer_are_named_like_the_references() {
     let dir = dir.path();
     let src = write(dir, "bti.c", BTI_FAR);
     let obj = dir.join("bti.o");
-    run_ok(
+    output_ok(
         Command::new("aarch64-linux-gnu-gcc")
             .args([
                 "-O1",

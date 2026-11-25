@@ -1,8 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, run_ok, tools};
+use crate::support::archive;
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -12,7 +14,7 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-c", "-O2", "-fPIE"])
@@ -28,7 +30,7 @@ fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
 fn shared(dir: &Path, stem: &str, source: &str) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-O2", "-fPIC", "-shared", "-fuse-ld=lld"])
@@ -83,7 +85,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
 /// COMMONs.
 #[test]
 fn lld_exclude_libs_common_owner_counts_an_earlier_shared_definitions_size() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -165,7 +167,7 @@ fn exclude_libs_common_case(
 /// executable's `0`: `0 0 0`.
 #[test]
 fn lld_exclude_libs_common_owner_is_the_same_for_mixed_bitcode_and_native_commons() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -207,7 +209,7 @@ fn lld_exclude_libs_common_owner_is_the_same_for_mixed_bitcode_and_native_common
 /// Here the hidden reference is weak and the strong one is default.
 #[test]
 fn lld_weak_hidden_reference_lets_a_later_strong_reference_extract_past_a_shared_definition() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -261,7 +263,7 @@ fn lld_weak_hidden_reference_lets_a_later_strong_reference_extract_past_a_shared
 /// the IR copy global and both print `2020 2020`).
 #[test]
 fn lld_member_extracted_after_lto_keeps_its_weak_definition_of_an_internalized_ir_name() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -320,7 +322,7 @@ fn lld_member_extracted_after_lto_keeps_its_weak_definition_of_an_internalized_i
 /// only `main` (LLD 18 agrees, full and thin LTO).
 #[test]
 fn lld_unused_bitcode_real_reference_does_not_keep_an_as_needed_library() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let tmp = TestDir::new();

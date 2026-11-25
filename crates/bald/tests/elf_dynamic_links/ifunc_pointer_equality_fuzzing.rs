@@ -1,9 +1,11 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_bin, run_ok, tools};
+use crate::support::bald_bin;
 use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_tools::m32_links;
 
@@ -16,12 +18,12 @@ struct Target {
 
 impl Target {
     fn usable(&self) -> bool {
-        if !tools(&[self.gcc]) {
+        if !tools_available(&[self.gcc]) {
             return false;
         }
         match self.qemu {
             Some((qemu, sysroot)) => {
-                if !tools(&[qemu]) || !sysroot_path(sysroot).join("lib").exists() {
+                if !tools_available(&[qemu]) || !sysroot_path(sysroot).join("lib").exists() {
                     eprintln!("skipping: no {qemu} sysroot");
                     return false;
                 }
@@ -40,17 +42,17 @@ impl Target {
 
     fn run(&self, dir: &Path, exe: &str) -> String {
         let out = match self.qemu {
-            Some((qemu, sysroot)) => run_ok(
+            Some((qemu, sysroot)) => output_ok(
                 Command::new(qemu).current_dir(dir).arg("-L").arg(sysroot_path(sysroot)).arg(format!("./{exe}")),
                 qemu,
             ),
-            None if self.cflags.contains(&"-m32") && std::env::var_os("BALD_TEST_I386_RUNNER").is_some() => run_ok(
+            None if self.cflags.contains(&"-m32") && std::env::var_os("BALD_TEST_I386_RUNNER").is_some() => output_ok(
                 Command::new(std::env::var_os("BALD_TEST_I386_RUNNER").unwrap())
                     .arg(format!("./{exe}"))
                     .current_dir(dir),
                 exe,
             ),
-            None => run_ok(Command::new(format!("./{exe}")).current_dir(dir), exe),
+            None => output_ok(Command::new(format!("./{exe}")).current_dir(dir), exe),
         };
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
@@ -91,7 +93,7 @@ fn bsymbolic_functions_ifunc(target: &Target, call: bool) -> String {
          int main(void) { printf(\"call=%d tab=%d code=%d\\n\", lib_call(), lib_tab[0](), lib_code()()); return 0; }\n",
     )
     .expect("write main.c");
-    run_ok(
+    output_ok(
         target.gcc(dir.path(), &bin).args([
             "-O2",
             "-fPIC",
@@ -103,7 +105,7 @@ fn bsymbolic_functions_ifunc(target: &Target, call: bool) -> String {
         ]),
         "link library",
     );
-    run_ok(
+    output_ok(
         target.gcc(dir.path(), &bin).args([
             "-O2",
             "-fPIE",
@@ -186,8 +188,8 @@ fn arm_library_word_vs_dlsym(lib: &str, flags: &[&str], map: Option<&str>) -> St
         std::fs::write(dir.path().join("lib.map"), map).expect("write lib.map");
         link.arg("-Wl,--version-script=lib.map");
     }
-    run_ok(link.args(["lib.c", "-ldl", "-o", "libf.so"]), "link library");
-    run_ok(
+    output_ok(link.args(["lib.c", "-ldl", "-o", "libf.so"]), "link library");
+    output_ok(
         ARM.gcc(dir.path(), &bin).args(["-O2", "main.c", "./libf.so", "-Wl,-rpath,.", "-ldl", "-o", "prog"]),
         "link program",
     );
@@ -257,7 +259,7 @@ fn x86_64_pic_executable_ifunc(lld: bool) -> String {
     if lld {
         link.arg("-fuse-ld=lld");
     }
-    run_ok(link.args(["-O2", "-fPIC", "-no-pie", "-rdynamic", "main.c", "-ldl", "-o", "prog"]), "link program");
+    output_ok(link.args(["-O2", "-fPIC", "-no-pie", "-rdynamic", "main.c", "-ldl", "-o", "prog"]), "link program");
     X86_64.run(dir.path(), "prog")
 }
 

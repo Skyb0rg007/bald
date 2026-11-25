@@ -2,31 +2,12 @@
 use crate::support::write;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const GNU_LD_244: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn tools(names: &[&str]) -> bool {
-    let missing: Vec<&&str> = names.iter().filter(|t| !available(t)).collect();
-    if missing.is_empty() {
-        return true;
-    }
-    eprintln!("skipping: missing {missing:?}");
-    false
-}
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|e| panic!("run {what}: {e}"));
-    assert!(
-        out.status.success(),
-        "{what} failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
 
 /// A directory holding `linker` under `name`, for `gcc -B` / `-fuse-ld`.
 fn driver_dir(t: &TestDir, dir: &str, name: &str, linker: &Path) -> PathBuf {
@@ -41,12 +22,12 @@ fn driver_dir(t: &TestDir, dir: &str, name: &str, linker: &Path) -> PathBuf {
 
 fn compile(t: &TestDir, compiler: &str, source: &Path, object: &str, flags: &[&str]) -> PathBuf {
     let out = t.path(object);
-    run_ok(Command::new(compiler).args(flags).arg("-c").arg(source).arg("-o").arg(&out), compiler);
+    output_ok(Command::new(compiler).args(flags).arg("-c").arg(source).arg("-o").arg(&out), compiler);
     out
 }
 
 fn stdout(command: &mut Command, what: &str) -> String {
-    String::from_utf8_lossy(&run_ok(command, what).stdout).into_owned()
+    String::from_utf8_lossy(&output_ok(command, what).stdout).into_owned()
 }
 
 fn one_one_entries(image: &Path) -> usize {
@@ -59,7 +40,7 @@ fn one_one_entries(image: &Path) -> usize {
 
 #[test]
 fn gnu_debug_loc_tombstone_for_collected_function_is_zero() {
-    if !cfg!(target_arch = "x86_64") || !tools(&["gcc", "readelf"]) {
+    if !cfg!(target_arch = "x86_64") || !tools_available(&["gcc", "readelf"]) {
         return;
     }
     let t = TestDir::new();
@@ -73,7 +54,7 @@ fn gnu_debug_loc_tombstone_for_collected_function_is_zero() {
     let object = compile(&t, "gcc", &source, "loc.o", &["-g", "-gdwarf-4", "-O1", "-ffunction-sections"]);
     let link = |dir: &Path, out: &str| {
         let image = t.path(out);
-        run_ok(
+        output_ok(
             Command::new("gcc")
                 .env("BALD_CACHE", "0")
                 .arg(format!("-B{}/", dir.display()))
@@ -115,7 +96,7 @@ fn gdb_index_addresses(image: &Path) -> Vec<(u64, u64, u32)> {
 
 #[test]
 fn lld_gdb_index_skips_custom_tombstone_low_pc_ranges() {
-    if !cfg!(target_arch = "x86_64") || !tools(&["gcc", "readelf"]) {
+    if !cfg!(target_arch = "x86_64") || !tools_available(&["gcc", "readelf"]) {
         return;
     }
     let t = TestDir::new();
@@ -125,7 +106,7 @@ fn lld_gdb_index_skips_custom_tombstone_low_pc_ranges() {
     let objects = [compile(&t, "gcc", &main, "main.o", &flags), compile(&t, "gcc", &dead, "dead.o", &flags)];
     let link = |prefix: &[String], out: &str| {
         let image = t.path(out);
-        run_ok(
+        output_ok(
             Command::new("gcc")
                 .env("BALD_CACHE", "0")
                 .args(prefix)
@@ -166,7 +147,7 @@ fn compile_units(image: &Path) -> usize {
 /// sections.
 #[test]
 fn gnu_gc_sections_keeps_lto_early_debug_objects() {
-    if !cfg!(target_arch = "x86_64") || !tools(&["gcc", "llvm-dwarfdump"]) {
+    if !cfg!(target_arch = "x86_64") || !tools_available(&["gcc", "llvm-dwarfdump"]) {
         return;
     }
     let t = TestDir::new();
@@ -188,7 +169,7 @@ fn gnu_gc_sections_keeps_lto_early_debug_objects() {
         if gc {
             command.arg("-Wl,--gc-sections");
         }
-        run_ok(command.arg("-o").arg(&image), out);
+        output_ok(command.arg("-o").arg(&image), out);
         compile_units(&image)
     };
     let bald = driver_dir(&t, "bald", "ld", &bald_executable());

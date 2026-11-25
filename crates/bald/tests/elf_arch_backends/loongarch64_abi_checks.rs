@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-use crate::support::{run_ok, tools};
 
 fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
     Command::new(bald_as(dir, personality))
@@ -18,7 +18,7 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(
+    output_ok(
         Command::new("llvm-mc")
             .args(["-triple=loongarch64", "-mattr=+d", "-filetype=obj"])
             .arg(&src)
@@ -70,7 +70,7 @@ lib_fn:
 /// shared library whatever its `e_flags`. GNU mode links both, as LLD does.
 #[test]
 fn lld_object_abi_check_skips_dsos_and_objects_without_code() {
-    if !tools(&["llvm-mc", "llvm-objcopy"]) {
+    if !tools_available(&["llvm-mc", "llvm-objcopy"]) {
         return;
     }
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -79,7 +79,7 @@ fn lld_object_abi_check_skips_dsos_and_objects_without_code() {
     let library_user = assemble(dir, "library_user.s", LIBRARY_USER);
     let lib = assemble(dir, "lib.s", OLD_LIBRARY);
     std::fs::write(dir.join("blob.bin"), b"hello blob\n").expect("write blob");
-    run_ok(
+    output_ok(
         Command::new("llvm-objcopy").current_dir(dir).args([
             "-I",
             "binary",

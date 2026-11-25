@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
 use std::process::Command;
 
-use crate::support::run_ok;
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
@@ -39,8 +39,8 @@ fn gnu_gc_keeps_direct_personality_of_non_pic_cie() {
          int c_apply(int (*fp)(int), int x) { int g __attribute__((cleanup(cl))) = x; return fp(x) + 1; }\n",
     )
     .expect("write c.c");
-    run_ok(Command::new("g++").current_dir(&dir).args(["-O1", "-fno-pie", "-c", "a.cc"]), "g++ -c");
-    run_ok(Command::new("gcc").current_dir(&dir).args(["-O1", "-fno-pie", "-fexceptions", "-c", "c.c"]), "gcc -c");
+    output_ok(Command::new("g++").current_dir(&dir).args(["-O1", "-fno-pie", "-c", "a.cc"]), "g++ -c");
+    output_ok(Command::new("gcc").current_dir(&dir).args(["-O1", "-fno-pie", "-fexceptions", "-c", "c.c"]), "gcc -c");
     bald_as(&dir, "ld");
     let link = Command::new("g++")
         .env("BALD_CACHE", "0")

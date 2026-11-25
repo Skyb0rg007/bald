@@ -2,9 +2,10 @@
 use crate::support::driver_dir;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn tools() -> bool {
     let ok = ["gcc", "readelf", "nm"].iter().all(|t| available(t));
@@ -14,14 +15,8 @@ fn tools() -> bool {
     ok
 }
 
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let output = command.output().unwrap_or_else(|e| panic!("{what}: {e}"));
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
-}
-
 fn stdout(command: &mut Command, what: &str) -> String {
-    String::from_utf8_lossy(&run_ok(command, what).stdout).into_owned()
+    String::from_utf8_lossy(&output_ok(command, what).stdout).into_owned()
 }
 
 /// glibc 2.37's `Makerules` recipe for `shlib.lds` (the script libc.so and
@@ -103,7 +98,7 @@ fn glibc_237_shlib_lds_from_verbose_parses() {
          long freeres_count(void) { return __stop___libc_freeres_ptrs - __start___libc_freeres_ptrs; }\n",
     )
     .unwrap();
-    run_ok(
+    output_ok(
         Command::new("gcc").current_dir(t.path("")).args(["-O1", "-fPIC", "-c", "freeres.c", "-o", "freeres.o"]),
         "compile freeres.c",
     );
@@ -144,7 +139,7 @@ fn script_note_output_led_by_build_id_stays_a_note() {
          }\n",
     )
     .unwrap();
-    run_ok(
+    output_ok(
         Command::new("gcc").current_dir(t.path("")).args([
             "-O1",
             "-ffreestanding",
@@ -169,7 +164,7 @@ fn script_note_output_led_by_build_id_stays_a_note() {
          }\n",
     )
     .unwrap();
-    run_ok(
+    output_ok(
         Command::new(bald_executable()).current_dir(t.path("")).env("BALD_CACHE", "0").args([
             "--build-id",
             "-T",
@@ -240,7 +235,7 @@ fn script_less_link_without_data_keeps_bss_start_at_bss() {
         ),
     )
     .unwrap();
-    run_ok(
+    output_ok(
         Command::new("gcc").current_dir(t.path("")).args([
             "-O1",
             "-ffreestanding",
@@ -255,7 +250,7 @@ fn script_less_link_without_data_keeps_bss_start_at_bss() {
     );
     let mut bad = Vec::new();
     for flags in [&["-static"][..], &["-Ttext=0x100000"]] {
-        run_ok(
+        output_ok(
             Command::new(bald_executable())
                 .current_dir(t.path(""))
                 .env("BALD_CACHE", "0")
@@ -278,7 +273,7 @@ fn script_less_link_without_data_keeps_bss_start_at_bss() {
     if available("riscv64-linux-gnu-gcc") {
         let source = format!("{BSS_BOUNDS}void _start(void) {{ check(); for (;;) {{}} }}\n");
         std::fs::write(t.path("r.c"), source).unwrap();
-        run_ok(
+        output_ok(
             Command::new("riscv64-linux-gnu-gcc").current_dir(t.path("")).args([
                 "-O1",
                 "-ffreestanding",
@@ -290,7 +285,7 @@ fn script_less_link_without_data_keeps_bss_start_at_bss() {
             ]),
             "compile r.c",
         );
-        run_ok(
+        output_ok(
             Command::new(bald_executable()).current_dir(t.path("")).env("BALD_CACHE", "0").args(["r.o", "-o", "r"]),
             "bald riscv64 link",
         );

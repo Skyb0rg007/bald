@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-use crate::support::tools;
 
 fn clang(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(name);
@@ -61,7 +60,7 @@ fn disassemble(path: &Path, triple: &str, section: &str) -> Vec<String> {
 /// use only instructions ARMv6-M has.
 #[test]
 fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
-    if !tools(&["clang", "llvm-objdump"]) {
+    if !tools_available(&["clang", "llvm-objdump"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -144,7 +143,7 @@ fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 /// personality the link must fail as LLD's does.
 #[test]
 fn ppc64_conditional_branch_to_misaligned_target_is_refused() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");

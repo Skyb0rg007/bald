@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -18,7 +19,7 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
 
 /// The bytes of section `name` of an ELF file, located through readelf.
 fn section_bytes(file: &Path, name: &str) -> Vec<u8> {
-    let out = run_ok(Command::new("readelf").arg("-SW").arg(file), "readelf -S");
+    let out = output_ok(Command::new("readelf").arg("-SW").arg(file), "readelf -S");
     let text = String::from_utf8_lossy(&out.stdout).replace("[ ", "[");
     let line = text
         .lines()
@@ -32,7 +33,7 @@ fn section_bytes(file: &Path, name: &str) -> Vec<u8> {
 
 /// The value of symbol `name` in `.symtab`.
 fn symbol_value(file: &Path, name: &str) -> u64 {
-    let out = run_ok(Command::new("nm").arg(file), "nm");
+    let out = output_ok(Command::new("nm").arg(file), "nm");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let line = text
         .lines()
@@ -52,7 +53,7 @@ fn symbol_value(file: &Path, name: &str) -> u64 {
 /// the tagged address; GNU ld 2.44 keeps the GOT slot.
 #[test]
 fn aarch64_hwasan_tagged_global_got_load_is_not_relaxed_out_of_range() {
-    if !tools(&["clang", "readelf", "nm"]) {
+    if !tools_available(&["clang", "readelf", "nm"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -84,7 +85,7 @@ fn aarch64_hwasan_tagged_global_got_load_is_not_relaxed_out_of_range() {
         eprintln!("skipping: clang cannot build aarch64 hwasan objects");
         return;
     }
-    run_ok(
+    output_ok(
         Command::new("clang").current_dir(dir).args([
             "--target=aarch64-linux-gnu",
             "-O1",
@@ -98,7 +99,7 @@ fn aarch64_hwasan_tagged_global_got_load_is_not_relaxed_out_of_range() {
     );
 
     let reference = dir.join("ref.out");
-    run_ok(
+    output_ok(
         Command::new(reference_lld_path(Flavor::LdLld)).current_dir(dir).args(["m.o", "stub.o", "-o"]).arg(&reference),
         "reference ld.lld",
     );

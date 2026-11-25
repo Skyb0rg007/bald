@@ -1,8 +1,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -12,7 +13,7 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 fn compile(dir: &Path, stem: &str, source: &str) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-c", "-O1", "-fPIC", "-fcommon"])
@@ -24,14 +25,14 @@ fn compile(dir: &Path, stem: &str, source: &str) {
 }
 
 fn archive(dir: &Path, name: &str, members: &[&str]) {
-    run_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
+    output_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
 }
 
 /// `lib<stem>.so` built from `source` by the reference LLD.
 fn shared(dir: &Path, stem: &str, source: &str) {
     compile(dir, stem, source);
     let reference = reference_lld_path(Flavor::LdLld);
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .arg("-shared")
@@ -65,7 +66,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
     if !link.status.success() {
         return Err(String::from_utf8_lossy(&link.stderr).into_owned());
     }
-    let ran = run_ok(&mut Command::new(dir.join(out)), out);
+    let ran = output_ok(&mut Command::new(dir.join(out)), out);
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
@@ -79,7 +80,7 @@ const MAIN_PRINTS_S: &str =
 /// variable, and `main.o common.o compat.o` prints `0`.
 #[test]
 fn lld_common_is_not_combined_with_a_non_default_version_of_its_name() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -107,7 +108,7 @@ fn lld_common_is_not_combined_with_a_non_default_version_of_its_name() {
 /// `101`.
 #[test]
 fn lld_excluded_archive_definition_is_not_combined_with_a_non_default_version_of_its_name() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -144,7 +145,7 @@ fn lld_excluded_archive_definition_is_not_combined_with_a_non_default_version_of
 /// prints `3 3`.
 #[test]
 fn lld_shared_definition_does_not_satisfy_a_hidden_reference_so_a_later_archive_member_is_extracted() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();

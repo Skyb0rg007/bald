@@ -3,7 +3,6 @@
 use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -74,20 +73,4 @@ pub(crate) fn run(dir: &Path, runner: &[&str], exe: &str) -> (Option<i32>, Strin
     };
     let output = command.current_dir(dir).output().unwrap();
     (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }

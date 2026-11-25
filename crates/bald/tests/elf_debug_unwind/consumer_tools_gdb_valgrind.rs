@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
 use std::process::Command;
 
-use crate::support::run_ok;
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
@@ -36,7 +36,7 @@ fn lld_noseparate_code_read_only_data_keeps_valgrind_unwinding() {
     .expect("write source");
     let ld = bald_as(&dir, "ld.lld");
     let exe = dir.join("t");
-    run_ok(
+    output_ok(
         Command::new("clang")
             .env("BALD_CACHE", "0")
             .current_dir(&dir)

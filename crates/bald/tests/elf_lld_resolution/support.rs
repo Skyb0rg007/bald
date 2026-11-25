@@ -1,15 +1,14 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld_path;
 use std::path::Path;
 use std::process::Command;
-use std::process::Output;
 
 pub(crate) fn archive(dir: &Path, name: &str, members: &[&str]) {
     let _ = std::fs::remove_file(dir.join(name));
-    run_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
+    output_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
 }
 
 /// Write `source` to `<stem>.c` and compile it with `clang -c -O1 -fPIE`
@@ -17,7 +16,7 @@ pub(crate) fn archive(dir: &Path, name: &str, members: &[&str]) {
 pub(crate) fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-c", "-O1", "-fPIE"])
@@ -29,18 +28,12 @@ pub(crate) fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
     );
 }
 
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
 /// Build `lib<stem>.so` (soname `lib<stem>.so`) from `source` with the
 /// reference LLD.
 pub(crate) fn shared(dir: &Path, stem: &str, source: &str) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-O1", "-fPIC", "-shared", "-fuse-ld=lld"])
@@ -51,14 +44,4 @@ pub(crate) fn shared(dir: &Path, stem: &str, source: &str) {
             .arg(format!("lib{stem}.so")),
         &file,
     );
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }

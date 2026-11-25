@@ -1,35 +1,26 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{ppc32_gcc, tools};
+use crate::support::ppc32_gcc;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld};
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
 
 /// `<gcc> -c` of `source`, written as `name` in `dir`.
 fn compile(dir: &Path, gcc: (&str, &[&str]), name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(Command::new(gcc.0).args(gcc.1).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), gcc.0);
+    output_ok(Command::new(gcc.0).args(gcc.1).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), gcc.0);
     obj
 }
 
 fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
     let link = bald_as(dir, personality);
-    run_ok(
+    output_ok(
         Command::new(&link).env("BALD_CACHE", "0").current_dir(dir).args(args),
         &format!("bald ({personality}) {args:?}"),
     )
@@ -54,7 +45,7 @@ fn ppc_objdump() -> Option<&'static str> {
 /// `(function, bl target label)` for every `bl` inside a `<call_*>` function
 /// of `objdump -d`.
 fn call_labels(objdump: &str, file: &Path) -> Vec<(String, String)> {
-    let out = run_ok(Command::new(objdump).arg("-d").arg(file), objdump);
+    let out = output_ok(Command::new(objdump).arg("-d").arg(file), objdump);
     let mut function = String::new();
     let mut calls = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -114,11 +105,11 @@ fn ppc32_plt_call_stubs_are_labelled_with_their_own_imports() {
     };
     if let Some(mut gnu) = gnu_ppc32_ld() {
         let reference = dir.path().join("gnu.so");
-        run_ok(gnu.current_dir(dir.path()).args(["-shared", user, "liblib.so", "-o"]).arg(&reference), "GNU ld");
+        output_ok(gnu.current_dir(dir.path()).args(["-shared", user, "liblib.so", "-o"]).arg(&reference), "GNU ld");
         expect_named("GNU ld", &call_labels(objdump, &reference));
     }
     let reference = dir.path().join("lld.so");
-    run_ok(
+    output_ok(
         reference_lld(Flavor::LdLld).current_dir(dir.path()).args(["-shared", user, "liblib.so", "-o"]).arg(&reference),
         "LLD",
     );
@@ -133,7 +124,7 @@ fn ppc32_plt_call_stubs_are_labelled_with_their_own_imports() {
 /// `(start, end)` of every FDE in `file`'s `.eh_frame`.
 fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
     let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|line| line.contains(" FDE "))
@@ -148,7 +139,7 @@ fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
 /// `(address, size)` of the first section called `name`, from `readelf -SW`.
 fn section(file: &Path, name: &str) -> Option<(u64, u64)> {
     let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let line = line.split_once(']')?.1;
         let parts: Vec<&str> = line.split_whitespace().collect();
@@ -162,7 +153,7 @@ fn section(file: &Path, name: &str) -> Option<(u64, u64)> {
 /// Address of `symbol` in `file`'s `.symtab`.
 fn symbol(file: &Path, name: &str) -> Option<u64> {
     let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).arg("-sW").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("-sW").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let parts: Vec<&str> = line.split_whitespace().collect();
         (parts.len() == 8 && parts[7] == name).then(|| u64::from_str_radix(parts[1], 16).ok()).flatten()
@@ -181,7 +172,7 @@ fn ppc32_glink_has_an_unwind_fde() {
         eprintln!("skipping: no 32-bit PowerPC gcc");
         return;
     };
-    if !tools(&[bald_test_support_base::elf_tools::readelf()]) {
+    if !tools_available(&[bald_test_support_base::elf_tools::readelf()]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -197,7 +188,7 @@ fn ppc32_glink_has_an_unwind_fde() {
         |file: &Path, address: u64| fde_ranges(file).iter().any(|&(start, end)| start <= address && address < end);
     if let Some(mut gnu) = gnu_ppc32_ld() {
         let reference = dir.path().join("reference.so");
-        run_ok(gnu.args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
+        output_ok(gnu.args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
         if let Some(resolver) = symbol(&reference, "__glink_PLTresolve") {
             assert!(covered(&reference, resolver), "GNU ld gives __glink_PLTresolve an FDE");
         }

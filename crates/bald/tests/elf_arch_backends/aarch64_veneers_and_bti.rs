@@ -1,26 +1,28 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{run_ok, tools, write};
+use crate::support::write;
 use bald_test_support_base::elf_tools::available;
 
 /// `aarch64-linux-gnu-as` of `source`, written as `name` in `dir`.
 fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     let src = write(dir, name, source);
     let obj = src.with_extension("o");
-    run_ok(Command::new("aarch64-linux-gnu-as").arg(&src).arg("-o").arg(&obj), "aarch64-linux-gnu-as");
+    output_ok(Command::new("aarch64-linux-gnu-as").arg(&src).arg("-o").arg(&obj), "aarch64-linux-gnu-as");
     obj
 }
 
 fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
-    run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
+    output_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
 }
 
 /// `(value, type, name)` of every `.symtab` entry, from `readelf -sW`.
 fn symbols(file: &Path) -> Vec<(u64, String, String)> {
-    let out = run_ok(Command::new("readelf").arg("-sW").arg(file), "readelf");
+    let out = output_ok(Command::new("readelf").arg("-sW").arg(file), "readelf");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -36,7 +38,7 @@ fn symbols(file: &Path) -> Vec<(u64, String, String)> {
 
 /// The target of the `bl` at `site`, decoded from the image's bytes.
 fn bl_target(file: &Path, site: u64) -> u64 {
-    let out = run_ok(
+    let out = output_ok(
         Command::new("aarch64-linux-gnu-objdump")
             .arg("-d")
             .arg(format!("--start-address={site:#x}"))
@@ -114,7 +116,7 @@ SECTIONS {
 /// caller as GCC writes it for `-mcmodel=large`.
 #[test]
 fn aarch64_range_veneers_get_symbols_and_code_mapping_symbols() {
-    if !tools(&["aarch64-linux-gnu-as", "aarch64-linux-gnu-objdump", "readelf"]) {
+    if !tools_available(&["aarch64-linux-gnu-as", "aarch64-linux-gnu-objdump", "readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -174,7 +176,7 @@ const BTI_NOTE: &str = "\t.section .note.gnu.property,\"a\"
 /// the wrong import.
 #[test]
 fn aarch64_gnu_bti_shared_library_plt_entries_match_gnu_ld() {
-    if !tools(&["aarch64-linux-gnu-as", "aarch64-linux-gnu-objdump", "readelf"]) {
+    if !tools_available(&["aarch64-linux-gnu-as", "aarch64-linux-gnu-objdump", "readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -202,7 +204,7 @@ fn aarch64_gnu_bti_shared_library_plt_entries_match_gnu_ld() {
     let mut tagged = vec![dir.join("libuser.so")];
     if available("aarch64-linux-gnu-ld") {
         let reference = dir.join("libuser-gnu.so");
-        run_ok(
+        output_ok(
             Command::new("aarch64-linux-gnu-ld")
                 .current_dir(dir)
                 .args(["-shared", user.to_str().unwrap(), "libdep.so", "-o"])
@@ -212,14 +214,14 @@ fn aarch64_gnu_bti_shared_library_plt_entries_match_gnu_ld() {
         tagged.push(reference);
     }
     for file in tagged {
-        let dynamic = run_ok(Command::new("readelf").arg("-dW").arg(&file), "readelf dynamic");
+        let dynamic = output_ok(Command::new("readelf").arg("-dW").arg(&file), "readelf dynamic");
         assert!(
             String::from_utf8_lossy(&dynamic.stdout).contains("AARCH64_BTI_PLT"),
             "{}: the BTI PLT header requires its dynamic tag even without landing pads on entries",
             file.display()
         );
     }
-    let out = run_ok(Command::new("aarch64-linux-gnu-objdump").arg("-d").arg(dir.join("libuser.so")), "objdump");
+    let out = output_ok(Command::new("aarch64-linux-gnu-objdump").arg("-d").arg(dir.join("libuser.so")), "objdump");
     let text = String::from_utf8_lossy(&out.stdout);
     let calls: Vec<&str> = text
         .lines()
