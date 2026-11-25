@@ -195,12 +195,15 @@ reference) assign a class: `bug`, `backlog`, `documented`,
 `reference-bug`, `version`, `equivalent`, `harness`. `grid.py report`
 re-applies them without linking and lists rules that matched nothing.
 
-## Repros
+## Regression tests
 
-`repros/` holds one script per confirmed bug (`CG-<n>-*.sh`). Each sources
-`repros/common.sh`, which finds the six linkers (`ARCH=amd64|i386`), makes
-`kernel32.lib`, and links with `link_all <lld-link args> -- <MinGW args>`,
-printing each linker's outcome; `runall` runs the outputs under Wine.
+The confirmed bugs below are fixed, and their fixes are pinned by tests:
+`crates/bald/tests/pe/mingw_gnu.rs` (`gnu_relocation_reach_follows_bfd`)
+and `crates/bald-pe-gnu-reach` cover CG-2 to CG-5. CG-1 was settled the
+other way: LLD's silent REL32 truncation is classed as an LLD bug
+(`REF-LLD-rel32-wrapped`), and bald refuses it in every personality. A new
+finding gets such a test with its fix; the shell repros the results below
+mention have been removed.
 
 ## Results (2026-10-22, debug bald built 19:04, GNU ld 2.41.90.20240122 (Ubuntu's 2.42), LLD 23.1.1, Wine 9.0)
 

@@ -30,12 +30,12 @@
 #   shape_diff   regex over a shape mismatch's "+extra -missing" tokens
 #   expected     "none" to match only cells without an expected value
 #
-# Classes: bug (confirmed bald bug, not yet in the backlog: give the repro),
+# Classes: bug (confirmed bald bug, not yet in the backlog: give its test),
 # backlog (a ff79dcc5d:CORRECTNESS-BACKLOG.md id), documented, reference-bug (GNU ld
 # or LLD is wrong), version, equivalent, harness. Narrow rules first.
 
 # ======================================================================
-# Confirmed new bugs (repros in repros/)
+# Confirmed new bugs
 # ======================================================================
 
 # ======================================================================
