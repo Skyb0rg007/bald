@@ -96,7 +96,7 @@ mod tests {
         {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
-        bytes[24] = 2; // required empty/NOLOAD placement proof
+        bytes[24] = 0; // ordinary, without window proofs
         bytes[25] = 2; // x86-64, ordinary, no dynsym
         bytes[26..28].copy_from_slice(&u16::MAX.to_le_bytes());
         bytes[112..114].copy_from_slice(&[16, 8]);
