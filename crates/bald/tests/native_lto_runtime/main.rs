@@ -1,6 +1,4 @@
 //! The native LTO runtime: the worker, the libLTO C API, bundles, setup, caches, MSYS2 and builds without LTO.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod coff_comdats;
 mod liblto_c_api;

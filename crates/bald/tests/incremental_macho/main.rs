@@ -1,6 +1,4 @@
 //! Incremental links and relinks of Mach-O outputs, and their TBD stub caches.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod binding_safety;
 mod binding_tables;

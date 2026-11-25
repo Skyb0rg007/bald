@@ -1,6 +1,4 @@
 //! Incremental links and relinks of PE outputs.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod absolute_import;
 mod associations;

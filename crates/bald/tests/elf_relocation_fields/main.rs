@@ -1,6 +1,4 @@
 //! ELF relocation field arithmetic, relaxation and the binding of relocation sites on each target.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod aarch64_checked_fields;
 mod aarch64_tls_ie_registers;

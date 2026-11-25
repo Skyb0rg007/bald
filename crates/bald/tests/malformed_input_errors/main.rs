@@ -1,6 +1,4 @@
 //! Malformed inputs and address overflows that must give clean errors rather than panics.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod bad_symbol_index_in_non_alloc_input;
 mod eh_frame_malformed_input_category;

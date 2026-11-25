@@ -1,6 +1,4 @@
 //! The output symbol table: contents, values and names, symbol versioning and .symver.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod empty_symbol_strings;
 mod executable_symver_definitions;

@@ -1,6 +1,4 @@
 //! Incremental links and relinks of ELF outputs.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod archive_merging;
 mod argument_roles;

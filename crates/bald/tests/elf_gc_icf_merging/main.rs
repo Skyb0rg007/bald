@@ -1,6 +1,4 @@
 //! Section garbage collection, ICF, SHF_MERGE, COMDAT groups, link-order metadata and start/stop markers.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod gc_frontier_reuse;
 mod gc_pipeline_small_members;

@@ -1,6 +1,4 @@
 //! bald run inside a host process or as one: the library API, signals, umask, allocator startup, exit paths and file names.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod allocator_startup;
 mod embedded_library_api;

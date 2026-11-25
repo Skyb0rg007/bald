@@ -1,6 +1,4 @@
 //! Whole-target ELF suites, one module per architecture or ABI variant.
-//!
-//! Each module holds the regression tests for one subject.
 
 mod arm32;
 mod big_endian_variants;
