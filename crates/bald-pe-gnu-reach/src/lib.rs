@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR32NB,
-    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5,
+    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_I386_REL32,
 };
 
 /// A relocation GNU ld may refuse as "truncated to fit".
@@ -25,10 +25,11 @@ pub struct Field {
 
 /// Whether GNU ld checks `rtype`'s reach on `machine` for a target that is
 /// (or is not) absolute: AMD64's RVA fields and relative displacements,
-/// whose final values need checking in the AMD64 writer.
+/// whose final values need checking in the AMD64 writer, and i386's DISP32.
 #[inline]
 pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
-    (machine == IMAGE_FILE_MACHINE_AMD64 && rtype == IMAGE_REL_AMD64_ADDR32)
+    (machine == IMAGE_FILE_MACHINE_I386 && rtype == IMAGE_REL_I386_REL32)
+        || (machine == IMAGE_FILE_MACHINE_AMD64 && rtype == IMAGE_REL_AMD64_ADDR32)
         || (machine == IMAGE_FILE_MACHINE_AMD64
             && ((absolute && rtype == IMAGE_REL_AMD64_ADDR32NB)
                 || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype)))
@@ -62,9 +63,21 @@ pub fn apply_relative(file: &mut [u8], relocation: bald_coff_types::Reloc, (targ
 /// [-2**32, 2**32), and like-signed A and B keep the sum there; its REL32
 /// forms require only A + B to fit signed 32 bits. GNU lets a plain REL32
 /// to an undefined weak symbol (`if (f) f();`) wrap.
+///
+/// i386's DISP32 lives in a 32-bit address space: A, taken modulo 2**32,
+/// always fits, so a displacement may wrap around it; only adding B can
+/// overflow, when A and B share a sign the sum does not.
 pub(crate) fn truncated(field: Field) -> Option<String> {
     if !checked(field.machine, field.rtype, field.absolute) {
         return None;
+    }
+    if field.machine == IMAGE_FILE_MACHINE_I386 {
+        if field.undefined_weak {
+            return None;
+        }
+        let target = i128::from(field.target) - if field.absolute { i128::from(field.image_base) } else { 0 };
+        let a = (target - i128::from(field.site_rva) - 4) as u32 as i32;
+        return a.checked_add(field.addend).is_none().then(|| "DISP32".to_owned());
     }
     if field.machine == IMAGE_FILE_MACHINE_AMD64 && field.rtype == IMAGE_REL_AMD64_ADDR32 {
         let address = if field.absolute {
@@ -302,9 +315,9 @@ mod tests {
     }
 
     #[test]
-    fn i386_disp32_uses_native_modular_arithmetic() {
-        assert!(!checked(IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, false));
-        assert!(!checked(IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, true));
+    fn i386_disp32_wraps_its_distance_but_checks_the_addend_sum() {
+        assert!(checked(IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, false));
+        assert!(checked(IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, true));
         let disp = |target: u64, absolute: bool, addend: i32| {
             truncated(Field {
                 machine: IMAGE_FILE_MACHINE_I386,
@@ -317,7 +330,13 @@ mod tests {
                 image_base: 0x40_0000,
             })
         };
-        assert!(disp(0x2000, false, i32::MIN).is_none());
+        // The field's own label less 2**31: A = -4 and B = -2**31 overflow.
+        assert_eq!(disp(0x2000, false, i32::MIN).as_deref(), Some("DISP32"));
+        assert_eq!(disp(0x2008, false, i32::MAX).as_deref(), Some("DISP32"));
+        assert!(disp(0x2004, false, i32::MAX).is_none());
+        assert!(disp(0x2000, false, i32::MIN + 4).is_none());
+        // A distance across the top of the address space wraps.
+        assert!(disp(0xffff_f000, false, 0).is_none());
         assert!(disp(0x8040_1005, true, -1).is_none());
     }
 }

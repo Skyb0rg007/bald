@@ -827,9 +827,10 @@ fn gnu_calls_to_undefined_weak_functions_link() {
     assert_eq!(output(&t, "m.exe"), "-1\r\n");
 }
 
-/// GNU mode retains detailed AMD64 overflow diagnostics. Both modes use
-/// modular i386 displacements. x86 SECREL to an absolute symbol holds its
-/// value and SECTION holds 0.
+/// GNU mode retains detailed AMD64 overflow diagnostics. An i386 DISP32
+/// wraps its distance to the target but, as in BFD, GNU mode refuses one
+/// whose addend overflows that distance; ld.lld mode wraps it. x86 SECREL to
+/// an absolute symbol holds its value and SECTION holds 0.
 #[test]
 fn gnu_relocation_reach_follows_bfd() {
     let t = P::new();
@@ -885,11 +886,13 @@ fn gnu_relocation_reach_follows_bfd() {
             stderr(&out)
         );
         // Both AMD64 displacements and absolute RVAs must preserve their
-        // target in both modes. i386 retains its native displacement policy.
+        // target in both modes.
         #[cfg(unix)]
         assert!(!link("l", false, inputs).status.success());
     }
-    assert_ok(&link("disp-gnu", true, &["disp", "far"]));
+    let out = link("disp-gnu", true, &["disp", "far"]);
+    assert!(!out.status.success(), "an overflowing DISP32 addend linked");
+    assert!(stderr(&out).contains("relocation truncated to fit: DISP32 against symbol `far'"), "{}", stderr(&out));
     #[cfg(unix)]
     assert_ok(&link("disp-lld", false, &["disp", "far"]));
     assert!(!link("w", true, &["weak_rel"]).status.success(), "a weak LEA must still reach null");
