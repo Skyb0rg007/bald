@@ -1060,3 +1060,30 @@ fn new_references_to_names_a_later_object_defines_link_in_full() {
         assert_eq!(app.len(), fresh.len());
     }
 }
+
+/// CMake names system libraries more than once on a link line. A repeated
+/// path is the same input, so an edit still patches.
+#[test]
+fn repeated_libraries_still_patch() {
+    if !tools() || !has("llvm-lib") {
+        return;
+    }
+    let t = P::new();
+    let helper = cc(&t, "h.c", "int helper(int x){return x*3;}");
+    let library = t.llvm_lib("helper.lib", &[&helper]);
+    let body = |n: u32| {
+        cc(
+            &t,
+            "m.c",
+            &format!(
+                "int helper(int);__declspec(noinline) int f(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return k;}}\
+                 int entry(void){{return helper(f(2));}}"
+            ),
+        )
+    };
+    let main = body(3);
+    let objects: [&Path; 3] = [&main, &library, &library];
+    link(&t, &objects);
+    body(40);
+    assert_patched(&link(&t, &objects), "edit with a repeated library");
+}

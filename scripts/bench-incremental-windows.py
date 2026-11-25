@@ -160,7 +160,7 @@ def outcome(text: str) -> str:
         return 'null'
     if 'patch-link' in text:
         return 'patched'
-    reasons = re.findall(r'fell back to full link: (.*)', text)
+    reasons = re.findall(r'(?:fell back to full link|declined): (.*)', text)
     return 'full: ' + ' / '.join(reasons) if reasons else 'full'
 
 

@@ -263,8 +263,14 @@ fn patch(
     let old_order = (0..notes.counts.direct_inputs)
         .map(|_| notes.cursor.next_path().map(|p| p.path).ok_or(CACHE))
         .collect::<Result<Vec<_>, _>>()?;
-    let old_direct: rustc_hash::FxHashMap<_, _> =
-        old_order.iter().map(|p| (bald_input_name::stable_input_name(p), *p)).collect();
+    // A command line may name one input more than once (CMake repeats
+    // system libraries); only one name standing for two paths is ambiguous.
+    let mut old_direct = rustc_hash::FxHashMap::default();
+    for &path in &old_order {
+        if *old_direct.entry(bald_input_name::stable_input_name(path)).or_insert(path) != path {
+            return Err("ambiguous prior direct input manifest".into());
+        }
+    }
     let was: Vec<_> = old_order
         .iter()
         .map(|p| bald_input_name::stable_input_name(p))
@@ -284,9 +290,6 @@ fn patch(
         .collect();
     if was != now {
         return Err("retained direct inputs changed order".into());
-    }
-    if old_direct.len() != notes.counts.direct_inputs {
-        return Err("ambiguous prior direct input manifest".into());
     }
     if !notes.cursor.is_finished() {
         return Err(CACHE.into());
