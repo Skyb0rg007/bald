@@ -252,7 +252,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("unlink after each", report["fresh_output_lifecycle"])
 
-    def test_reuse_seeds_are_outside_scored_samples_and_old_lifecycle_cannot_resume(self):
+    def test_reuse_seeds_are_outside_scored_samples_and_schema_mismatch_cannot_resume(self):
         code, report, _ = self.run_matrix()
         self.assertEqual(code, 0)
         self.assertEqual(sum(len(cell.get("seed_links", {})) for cell in report["cells"]), 42)
@@ -261,7 +261,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(sum(s["round"] >= 0 for cell in report["cells"]
                              for s in cell["samples"]), 84 * 2 * 4)
         with self.assertRaisesRegex(RuntimeError, "schema changed"):
-            load_runner().resume_report(dict(report, schema="bald.large-cpp.v2"), report)
+            load_runner().resume_report(dict(report, schema="bald.other"), report)
 
     def test_output_space_gate_refuses_a_nearly_full_disk(self):
         import bench_host

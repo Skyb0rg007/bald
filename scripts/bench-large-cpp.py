@@ -435,7 +435,7 @@ def main():
     args.output_root.mkdir(parents=True, exist_ok=True)
     args.json.parent.mkdir(parents=True, exist_ok=True)
     report = {
-        "schema": "bald.large-cpp.v3",
+        "schema": "bald.large-cpp",
         "crel_capability": capabilities,
         "icf_capability": icf_capabilities,
         "suite": args.suite,
