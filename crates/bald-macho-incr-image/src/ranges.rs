@@ -38,6 +38,17 @@ impl Ranges {
         let index = self.0.partition_point(|&(from, _)| from <= address);
         index > 0 && address < self.0[index - 1].1
     }
+
+    /// `contains`, for addresses asked in ascending order: one pass.
+    pub fn ascending(&self) -> impl FnMut(u64) -> bool + '_ {
+        let mut index = 0;
+        move |address| {
+            while self.0.get(index).is_some_and(|&(_, end)| end <= address) {
+                index += 1;
+            }
+            self.0.get(index).is_some_and(|&(from, _)| from <= address)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -53,6 +64,15 @@ mod tests {
         assert_eq!(ranges.gaps(40, 50).collect::<Vec<_>>(), [(40, 50)]);
         assert_eq!(ranges.gaps(40, 40).count(), 0);
         assert_eq!(Ranges::new(&[]).gaps(1, 9).collect::<Vec<_>>(), [(1, 9)]);
+    }
+
+    #[test]
+    fn ascending_queries_match_contains() {
+        let ranges = Ranges::new(&[(10, 20), (15, 30), (40, 41), (5, 5), (50, 60)]);
+        let mut ascending = ranges.ascending();
+        for address in [0, 5, 9, 10, 10, 19, 29, 30, 39, 40, 41, 55, 60, 99] {
+            assert_eq!(ascending(address), ranges.contains(address), "{address}");
+        }
     }
 
     #[test]

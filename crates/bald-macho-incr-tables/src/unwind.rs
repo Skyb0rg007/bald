@@ -30,11 +30,18 @@ fn decode(section: &[u8]) -> Option<(Vec<UnwindEntry>, Vec<u32>, u32)> {
     let end_off = read_u32_le(section, sentinel)?;
     let (lsda_start, lsda_end) =
         (read_u32_le(section, index_at + 8)? as usize, read_u32_le(section, sentinel + 8)? as usize);
-    let lsdas: FxHashMap<u32, u32> = (lsda_start..lsda_end)
-        .step_by(8)
-        .map(|at| Some((read_u32_le(section, at)?, read_u32_le(section, at + 4)?)))
-        .collect::<Option<_>>()?;
-    let mut entries = Vec::new();
+    // The LSDA array follows the entries' order.
+    let lsdas = section.get(lsda_start..lsda_end)?.as_chunks::<8>().0;
+    let mut lsdas = (lsdas.iter())
+        .map(|lsda| {
+            let (func, lsda) = lsda.split_at(4);
+            (
+                u32::from_le_bytes(func.try_into().unwrap_or_default()),
+                u32::from_le_bytes(lsda.try_into().unwrap_or_default()),
+            )
+        })
+        .peekable();
+    let mut entries = Vec::with_capacity(section.len() / 8);
     for page in 0..index_count - 1 {
         let at = read_u32_le(section, index_at + page * 12 + 4)? as usize;
         if read_u32_le(section, at)? != REGULAR_PAGE {
@@ -44,7 +51,9 @@ fn decode(section: &[u8]) -> Option<(Vec<UnwindEntry>, Vec<u32>, u32)> {
         for entry in 0..usize::from(read_u16_le(section, at + 6)?) {
             let func_off = read_u32_le(section, first + entry * 8)?;
             let encoding = read_u32_le(section, first + entry * 8 + 4)?;
-            let lsda_off = (encoding & HAS_LSDA != 0).then(|| lsdas.get(&func_off).copied()).flatten();
+            while lsdas.next_if(|&(at, _)| at < func_off).is_some() {}
+            let lsda_off = lsdas.next_if(|&(at, _)| at == func_off).map(|(_, lsda)| lsda);
+            let lsda_off = lsda_off.filter(|_| encoding & HAS_LSDA != 0);
             entries.push(UnwindEntry { func_off, encoding, lsda_off });
         }
     }
@@ -63,13 +72,15 @@ pub fn rewrite(
         return Ok(());
     };
     let section = &mini.out_secs[out];
+    // Unchanged pages of the section stay out of the overlay.
     let bytes =
-        overlay.read(u64::from(section.offset), section.size as usize).ok_or("__unwind_info lies outside the file")?;
+        overlay.peek(u64::from(section.offset), section.size as usize).ok_or("__unwind_info lies outside the file")?;
     let (mut entries, personalities, end_off) = decode(&bytes).ok_or("__unwind_info is not one bald wrote")?;
     let base = image.base();
     // Drop the changed objects' old functions.
     let freed = bald_macho_incr_image::ranges::Ranges::new(&mini.old_ranges);
-    entries.retain(|entry| !freed.contains(base + u64::from(entry.func_off)));
+    let mut freed = freed.ascending();
+    entries.retain(|entry| !freed(base + u64::from(entry.func_off)));
     // The changed objects' personalities, by the GOT slot the array names.
     let mut personality_indices: FxHashMap<SymbolKey, PersonalityId> = FxHashMap::default();
     for (object_index, object) in mini.objects.iter().enumerate() {
@@ -142,15 +153,15 @@ pub fn rewrite(
         fde_offsets: &fde_offsets,
         base,
     };
-    let mut end = end_off;
+    let (mut added, mut end) = (Vec::new(), end_off);
     for object in 0..mini.objects.len() {
-        let (added, object_end) =
+        let (entries, object_end) =
             bald_macho_unwind_write::object_entries(&inputs, object).map_err(|error| error.to_string())?;
-        entries.extend(added);
+        added.extend(entries);
         end = end.max(object_end);
     }
     let (entries, end) =
-        bald_macho_unwind_write::complete_entries(&inputs, entries, end).map_err(|error| error.to_string())?;
+        bald_macho_unwind_write::complete_added(&inputs, entries, added, end).map_err(|error| error.to_string())?;
     let blob = bald_macho_unwind::encode(&entries, &personalities, end).map_err(|error| error.to_string())?;
     if blob.len() > section.size as usize {
         return Err("__unwind_info has no room left".into());

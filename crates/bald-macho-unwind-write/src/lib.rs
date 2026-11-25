@@ -156,9 +156,62 @@ pub fn complete_entries(
     mut entries: Vec<UnwindEntry>,
     mut end_off: u32,
 ) -> Result<(Vec<UnwindEntry>, u32)> {
-    let &UnwindInfoInputs { arch, out_secs, fde_offsets, base, .. } = inputs;
     let mut covered: Vec<u32> = (entries.iter()).filter(|entry| !is_empty(entry)).map(|entry| entry.func_off).collect();
     covered.sort_unstable();
+    add_dwarf_entries(inputs, &mut entries, &mut end_off, |func_off| covered.binary_search(&func_off).is_ok());
+    // A function's own entry wins over the end of the one before it.
+    // Folded functions share an address and each kept its own record; the
+    // encoder needs strictly increasing offsets, and equivalent code has
+    // equivalent unwind, so keep the first.
+    sort_entries(&mut entries);
+    Ok(finish(entries, end_off))
+}
+
+/// As [`complete_entries`] of `kept` followed by `added`, where `kept`,
+/// an image's own entries, is already complete, sorted and one per address:
+/// only `added` is completed and sorted, then merged in.
+pub fn complete_added(
+    inputs: &UnwindInfoInputs<'_>,
+    kept: Vec<UnwindEntry>,
+    mut added: Vec<UnwindEntry>,
+    mut end_off: u32,
+) -> Result<(Vec<UnwindEntry>, u32)> {
+    let mut covered: Vec<u32> = (added.iter()).filter(|entry| !is_empty(entry)).map(|entry| entry.func_off).collect();
+    covered.sort_unstable();
+    let kept_covers = |func_off: u32| {
+        (kept.binary_search_by_key(&func_off, |entry| entry.func_off)).is_ok_and(|index| !is_empty(&kept[index]))
+    };
+    add_dwarf_entries(inputs, &mut added, &mut end_off, |func_off| {
+        covered.binary_search(&func_off).is_ok() || kept_covers(func_off)
+    });
+    Ok(finish(merge(kept, added), end_off))
+}
+
+/// `kept`, sorted, and `added`, in the order a stable sort of the two
+/// would leave them: a kept entry before an added one of the same key.
+fn merge(kept: Vec<UnwindEntry>, mut added: Vec<UnwindEntry>) -> Vec<UnwindEntry> {
+    sort_entries(&mut added);
+    let mut entries = Vec::with_capacity(kept.len() + added.len());
+    let mut added = added.into_iter().peekable();
+    for entry in kept {
+        while let Some(next) = added.next_if(|next| entry_key(next) < entry_key(&entry)) {
+            entries.push(next);
+        }
+        entries.push(entry);
+    }
+    entries.extend(added);
+    entries
+}
+
+/// A DWARF-mode entry for each FDE of placed code that `covered` says has
+/// no entry of its own, and the encoding-0 entry at its end.
+fn add_dwarf_entries(
+    inputs: &UnwindInfoInputs<'_>,
+    entries: &mut Vec<UnwindEntry>,
+    end_off: &mut u32,
+    covered: impl Fn(u32) -> bool,
+) {
+    let &UnwindInfoInputs { arch, out_secs, fde_offsets, base, .. } = inputs;
     let code = |address: u64| {
         out_secs.iter().any(|section| {
             section.flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS) != 0
@@ -173,7 +226,7 @@ pub fn complete_entries(
         let Some(func_off) = (fde.address.checked_sub(base)).and_then(|o| u32::try_from(o).ok()) else {
             continue;
         };
-        if covered.binary_search(&func_off).is_ok() {
+        if covered(func_off) {
             continue;
         }
         // An offset the field cannot hold leaves the unwinder to search
@@ -181,19 +234,18 @@ pub fn complete_entries(
         let hint = if fde.offset & !UNWIND_DWARF_OFFSET_MASK == 0 { fde.offset } else { 0 };
         entries.push(UnwindEntry { func_off, encoding: dwarf_mode(arch) | hint, lsda_off: None });
         if let Some(end) = u32::try_from(fde.length).ok().and_then(|length| func_off.checked_add(length)) {
-            end_off = end_off.max(end);
+            *end_off = (*end_off).max(end);
             entries.push(UnwindEntry { func_off: end, encoding: 0, lsda_off: None });
         }
     }
-    // A function's own entry wins over the end of the one before it.
-    // Folded functions share an address and each kept its own record; the
-    // encoder needs strictly increasing offsets, and equivalent code has
-    // equivalent unwind, so keep the first.
-    sort_entries(&mut entries);
+}
+
+/// Sorted `entries`, one per address, the first of each; nothing past the
+/// last function.
+fn finish(mut entries: Vec<UnwindEntry>, end_off: u32) -> (Vec<UnwindEntry>, u32) {
     entries.dedup_by_key(|entry| entry.func_off);
-    // Nothing follows the last function.
     entries.retain(|entry| entry.func_off < end_off || !is_empty(entry));
-    Ok((entries, end_off))
+    (entries, end_off)
 }
 
 /// The personality array: the image offset of each discovered
@@ -341,7 +393,7 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
 
 #[cfg(test)]
 mod ordering_tests {
-    use super::{is_empty, sort_entries};
+    use super::{finish, is_empty, merge, sort_entries};
     use bald_macho_unwind::UnwindEntry;
 
     #[test]
@@ -372,6 +424,37 @@ mod ordering_tests {
                 };
                 assert_eq!(values(actual), values(expected));
             }
+        }
+    }
+
+    #[test]
+    fn merging_kept_entries_matches_sorting_everything() {
+        let entry = |func_off: u32, i: u32| UnwindEntry {
+            func_off,
+            encoding: if i.is_multiple_of(3) { 0 } else { i },
+            lsda_off: i.is_multiple_of(7).then_some(i),
+        };
+        for seed in 0..64u32 {
+            let mut state = seed.wrapping_mul(2_654_435_761) | 1;
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state
+            };
+            // A complete table: sorted, one entry per address.
+            let mut kept: Vec<UnwindEntry> = (0..200).map(|i| entry(next() % 400, i)).collect();
+            sort_entries(&mut kept);
+            kept.dedup_by_key(|entry| entry.func_off);
+            let added: Vec<UnwindEntry> = (0..next() % 40).map(|i| entry(next() % 420, 1000 + i)).collect();
+            let end = 380 + next() % 60;
+            let copy = |entry: &UnwindEntry| UnwindEntry { ..*entry };
+            let mut all: Vec<UnwindEntry> = kept.iter().chain(&added).map(copy).collect();
+            sort_entries(&mut all);
+            let values = |entries: Vec<UnwindEntry>| {
+                entries.into_iter().map(|entry| (entry.func_off, entry.encoding, entry.lsda_off)).collect::<Vec<_>>()
+            };
+            assert_eq!(values(finish(merge(kept, added), end).0), values(finish(all, end).0), "seed {seed}");
         }
     }
 }
