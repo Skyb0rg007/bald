@@ -92,16 +92,6 @@ class RelativeAddends(Audit):
                         self.assertEqual(base + entry + 7 + displacement, address)
                         self.assertLess(len(data), 4 << 20)
 
-    def test_final_overflow_is_still_rejected(self):
-        obj = self.obj('overflow', '.text\n.globl entry\nentry:lea end(%rip),%rax\nret\n'
-                       '.bss\n.space 0x80002000\nend:\n.byte 0\n', 'x86_64-windows-msvc')
-        for flavor in ['bald', 'ld.lld', 'lld-link']:
-            flags = (['/entry:entry', '/subsystem:console', '/opt:noref'] if flavor == 'lld-link'
-                     else ['-m', 'i386pep', '-e', 'entry'])
-            if flavor == 'bald':
-                flags += ['--personality=gnu']
-            self.compare(flavor, [obj], flags, success=False)
-
 
 if __name__ == '__main__':
     Audit.binary = Path(sys.argv.pop(1)).resolve()

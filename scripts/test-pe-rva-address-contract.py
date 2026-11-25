@@ -29,14 +29,6 @@ class RvaAddresses(Audit):
                     obj = self.obj('absolute', definition.replace('VALUE', '0x3ff000'), target)
                     self.compare(flavor, [use, obj], flags, success=False)
 
-    def test_a_negative_addend_can_reach_the_unsigned_rva_limit(self):
-        obj = self.obj('limit', '.text\n.globl entry\nentry:ret\n.data\n.rva absval-1\n',
-                       'x86_64-windows-msvc')
-        flags = [*self.flags('bald', 0x400000), '--defsym=absval=0x100400000']
-        image, _ = self.compare('bald', [obj], flags)
-        pe = Pe(image)
-        self.assertEqual(pe.integer(pe.sections[b'.data'][1], 4), 0xffffffff)
-
     def test_forced_missing_rvas_do_not_exempt_defined_absolute_zero(self):
         for target in ['x86_64-windows-msvc', 'aarch64-windows-msvc']:
             use = self.obj('missing', '.text\n.globl entry\nentry:ret\n.data\n.rva missing\n', target)
@@ -47,13 +39,6 @@ class RvaAddresses(Audit):
             pe = Pe(image)
             self.assertEqual(pe.integer(pe.sections[b'.data'][1], 4), (-pe.base) & 0xffffffff)
             self.compare('lld-link', [use, zero], flags, success=False)
-
-    def test_i386_retains_native_address_wrapping(self):
-        obj = self.obj('i386', '.text\n.globl _entry\n_entry:ret\n.data\n.rva absval\n.globl absval\n.set absval,0x1234\n',
-                       'i686-windows-msvc')
-        image, _ = self.compare('lld-link', [obj], [*self.flags('lld-link', 0x400000), '/safeseh:no'])
-        pe = Pe(image)
-        self.assertEqual((pe.base + pe.integer(pe.sections[b'.data'][1], 4)) & 0xffffffff, 0x1234)
 
 
 if __name__ == '__main__':

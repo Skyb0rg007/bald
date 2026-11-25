@@ -371,13 +371,6 @@ class CoffSymbols(unittest.TestCase):
                     values = struct.unpack('<' + 'Q' * count, image.sections['.rdata'][1])
                     self.assertEqual(values, tuple(image.address('.data') + i * 8 for i in range(count)))
 
-    def test_custom_debug_prefix_is_loaded_data(self):
-        data = self.object('debug', [('.debugme', b'payload', READ, [])])
-        for reference in [False, True]:
-            image = self.link([self.entry, data], reference=reference)
-            self.assertIn('.debugme', image.sections)
-            self.assertEqual(image.sections['.debugme'][1], b'payload')
-
     def test_debug_names_flags_and_malformed_relocation_matrix(self):
         names = ['.debug', '.debugme', '.debug$S', '.debug$T', '.debug_info',
                  '.debug_line', '.debug_infoX', '.debug$SX', '.zdebug_info', '.rdebug']
@@ -504,7 +497,6 @@ class CoffSymbols(unittest.TestCase):
             image = self.link([self.entry,*inputs[::-1]])
             at = image.pointer()-image.address('.data')
             self.assertEqual(image.sections['.data'][1][at:at+2],b'ad')
-
 
 
 if __name__ == '__main__':

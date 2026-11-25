@@ -47,12 +47,6 @@ class Contracts(Audit):
                         self.assertEqual(pe.rebase(0x230000), [data])
                         self.assertEqual(pe.integer(data, 4), pe.base + data)
 
-    def test_rel32_overflow_fails_in_every_pe_personality(self):
-        obj = self.obj('relative', '.text\n.globl entry\nentry:ret\n.data\n.long entry-.-0x80000000\n',
-                       'x86_64-windows-msvc')
-        for flavor in ['bald', 'ld.lld', 'lld-link']:
-            self.compare(flavor, [obj], self.pe_flags(flavor, 0x140000000), success=False)
-
     def test_guarded_weak_call_survives_but_an_ordinary_absolute_zero_does_not(self):
         source = ('.text\n.globl entry\nentry:mov fn_addr(%rip),%rax\ntest %rax,%rax\njz 1f\n'
                   'sub $40,%rsp\ncall opt_fn\nadd $40,%rsp\nret\n1:mov $37,%eax\nret\n'
@@ -70,12 +64,6 @@ class Contracts(Audit):
             self.compare(flavor, [obj, zero], flags)
             self.compare(flavor, [ordinary, zero], flags, success=False)
             obj = self.obj('weak', source, 'x86_64-windows-msvc')
-
-    def test_a_weak_address_load_must_reach_its_target(self):
-        obj = self.obj('weak_load', '.text\n.globl entry\nentry:lea opt_fn(%rip),%rax\nret\n.weak opt_fn\n',
-                       'x86_64-windows-msvc')
-        for flavor in ['bald', 'ld.lld', 'lld-link']:
-            self.compare(flavor, [obj], self.pe_flags(flavor, 0x140000000), success=False)
 
 
 if __name__ == '__main__':

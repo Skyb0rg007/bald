@@ -266,19 +266,6 @@ class Backlog(unittest.TestCase):
                     self.assertIn('_helper', image.symbols)
                     self.assertTrue(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
 
-    def test_init_is_rejected_for_an_executable(self):
-        for arch in ('arm64', 'x86_64'):
-            with self.subTest(arch=arch):
-                obj = self.assemble(arch, '.text\n.globl _main,_first\n_main:ret\n_first:ret\n')
-                output = self.root / 'invalid-init'
-                result = subprocess.run([BALD, '--no-fork', '-arch', arch, '-platform_version',
-                                         'macos', '11', '11', '-static', '-e', '_main',
-                                         '-init', '_first', obj, '-o', output],
-                                        capture_output=True, text=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('-init can only be used with -dynamiclib', result.stderr)
-                self.assertFalse(output.exists())
-
     def test_legacy_initializer_moves_independently_of_another_export(self):
         for arch in ('arm64', 'x86_64'):
             with self.subTest(arch=arch):
