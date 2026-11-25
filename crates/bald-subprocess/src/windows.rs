@@ -4,13 +4,14 @@
 //! first process exits at once. The worker's teardown (the kernel freeing
 //! a large link's committed memory takes seconds) is off the build's path.
 //!
-//! The worker is told by [`WORKER`]: the inherited pipe handle and the
-//! first process's ID. A worker whose first process dies before the link
+//! The worker is told by [`WORKER`]: the inherited pipe handle, the
+//! first process's ID and the caller's standard handles it inherited. A worker whose first process dies before the link
 //! completes (a cancelled build) stops too, clearing its working files.
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    CloseHandle, GENERIC_WRITE, GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    SetHandleInformation,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -20,7 +21,8 @@ use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OU
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
-/// `<pipe handle>:<first process ID>`, set for the worker only.
+/// `<pipe handle>:<first process ID>:<caller's handles, comma-separated>`,
+/// set for the worker only.
 const WORKER: &str = "BALD_EARLY_EXIT_WORKER";
 
 /// Set once the first process has been released: its exit no longer stops
@@ -41,8 +43,21 @@ pub fn early_exit(output: &Path, worth: bool) -> Option<i32> {
 }
 
 fn worker(value: &str, output: &Path) -> Option<i32> {
-    let (handle, parent) = value.split_once(':')?;
+    let mut fields = value.split(':');
+    let (handle, parent) = (fields.next()?, fields.next()?);
     let (handle, parent): (usize, u32) = (handle.parse().ok()?, parent.parse().ok()?);
+    // The caller's own standard handles came along with every inheritable
+    // handle of the first process, beside the copies this process uses as
+    // its standard output and error. A caller reading its pipes to their
+    // end would wait for this process to exit: close those copies now.
+    let ours = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(|which| unsafe { GetStdHandle(which) } as usize);
+    for caller in fields.next().unwrap_or("").split(',').filter_map(|h| h.parse::<usize>().ok()) {
+        if caller != 0 && caller != handle && !ours.contains(&caller) {
+            // SAFETY: an inherited handle is at the value it had in the first
+            // process, which only passes values it holds inheritable.
+            unsafe { CloseHandle(caller as HANDLE) };
+        }
+    }
     // SAFETY: plain Win32 calls on a process ID; a null result is checked.
     let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, parent) };
     if process.is_null() {
@@ -75,9 +90,26 @@ fn first(output: &Path) -> Option<i32> {
     }
     // SAFETY: `read` is a valid handle just created.
     unsafe { SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0) };
+    // The caller's standard output and error, when the worker inherits them
+    // as they are: spawning gives it copies of its own to write to.
+    let mut callers: Vec<usize> = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .into_iter()
+        .filter_map(|which| {
+            // SAFETY: a query of this process's standard handle and its flags.
+            let handle = unsafe { GetStdHandle(which) };
+            let mut flags = 0u32;
+            (!handle.is_null()
+                && handle != INVALID_HANDLE_VALUE
+                && unsafe { GetHandleInformation(handle, &mut flags) } != 0
+                && flags & HANDLE_FLAG_INHERIT != 0)
+                .then_some(handle as usize)
+        })
+        .collect();
+    callers.dedup();
+    let callers: Vec<String> = callers.iter().map(usize::to_string).collect();
     let spawned = std::process::Command::new(&program)
         .args(std::env::args_os().skip(1))
-        .env(WORKER, format!("{}:{}", write as usize, std::process::id()))
+        .env(WORKER, format!("{}:{}:{}", write as usize, std::process::id(), callers.join(",")))
         .spawn();
     // SAFETY: only the worker holds the write end from here on.
     unsafe { CloseHandle(write) };
