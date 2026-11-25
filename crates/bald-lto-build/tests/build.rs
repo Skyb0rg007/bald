@@ -251,7 +251,6 @@ fn check_without_host_llvm(target: &Path, extra: Option<&Path>, cxx: Option<&Pat
         .env("RUSTC", bin.join("rustc"))
         .env_remove("LLVM_CONFIG")
         .env_remove("CXX")
-        .env_remove("BALD_PE_LTO_SDK")
         .env("BALD_MOCK_SHARED", "static");
     if let Some(cxx) = cxx {
         command.env("CXX", cxx);

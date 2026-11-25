@@ -201,8 +201,8 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 ```
 
 Setup is idempotent. `build-pe-llvm-sdk.py` builds LLVM as a DLL with
-`LTO.dll` and Bald's helper beside it (`BALD_PE_LTO_SDK`), and
-`windows-env.ps1` puts it first on `PATH`, because a release `LTO.dll` links
+`LTO.dll` and Bald's helper beside it, and `windows-env.ps1` puts it first
+on `PATH` (so builds find its `llvm-config`), because a release `LTO.dll` links
 LLVM statically and no helper can share its runtime. `build-windows-test-llvm.py`
 builds clang for every target the tests assemble for (the installer's clang
 has no PowerPC, SystemZ, LoongArch, Sparc or Mips), about 15 minutes once.

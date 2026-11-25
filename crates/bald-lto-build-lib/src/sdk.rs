@@ -34,11 +34,7 @@ pub fn find() -> Result<OsString> {
         query(&program, &["--version"])?;
         return Ok(program);
     }
-    let mut candidates = Vec::new();
-    if let Some(root) = std::env::var_os("BALD_PE_LTO_SDK") {
-        candidates.push(PathBuf::from(root).join("install/bin/llvm-config.exe").into_os_string());
-    }
-    candidates.push("llvm-config".into());
+    let mut candidates = vec![OsString::from("llvm-config")];
     candidates.extend((14..=30).rev().map(|major| format!("llvm-config-{major}").into()));
     candidates.extend(["/opt/homebrew/opt/llvm/bin/llvm-config".into(), "/usr/local/opt/llvm/bin/llvm-config".into()]);
     find_from(candidates)

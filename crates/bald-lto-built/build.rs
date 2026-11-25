@@ -6,7 +6,7 @@ use bald_lto_build_lib::{build, sdk, verify};
 use std::path::{Path, PathBuf};
 
 fn run() -> Result<()> {
-    for name in ["LLVM_CONFIG", "CXX", "BALD_PE_LTO_SDK", "PATH"] {
+    for name in ["LLVM_CONFIG", "CXX", "PATH"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     let sources =
