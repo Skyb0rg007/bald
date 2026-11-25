@@ -50,21 +50,25 @@ if [ ! -x "$ld" ] || [ ! -x "$ar" ] || [ ! -e "$ctf" ] || [ ! -x "$mingw" ] || !
     (cd "$dir" &&
       "../binutils-$binutils/configure" --prefix="$1" "${@:3}" \
         --disable-gdb --disable-gdbserver --disable-sim --disable-gprofng \
-        --disable-nls --disable-werror --without-zstd >/dev/null &&
+        --disable-nls --disable-werror --without-zstd CFLAGS=-O2 CXXFLAGS=-O2 >/dev/null &&
       make -j"$(nproc)" $(printf 'all-%s ' $2) >/dev/null &&
       make $(printf 'install-%s ' $2) >/dev/null)
   }
-  [ -x "$ld" ] && [ -x "$ar" ] || build "$prefix/binutils-$binutils" "ld binutils"
-  # libctf alone is shared, so ld and ar stay as they were built.
-  [ -e "$ctf" ] || build "$prefix/binutils-$binutils" libctf --enable-shared
-  [ -x "$mingw" ] || build "$prefix/binutils-$binutils-x86_64-w64-mingw32" ld --target=x86_64-w64-mingw32
+  # The builds run concurrently: most of each is a serial configure.
+  pids=()
+  spawn() { "$@" & pids+=("$!"); }
+  # One tree builds ld, ar and the shared libctf, which shares their libbfd.
+  [ -x "$ld" ] && [ -x "$ar" ] && [ -e "$ctf" ] ||
+    spawn build "$prefix/binutils-$binutils" "ld binutils libctf" --enable-shared
+  [ -x "$mingw" ] || spawn build "$prefix/binutils-$binutils-x86_64-w64-mingw32" ld --target=x86_64-w64-mingw32
   for target in $targets; do
-    [ -x "$cross/$target-ld" ] || build "$prefix/binutils-$binutils-cross" ld --target="$target"
+    [ -x "$cross/$target-ld" ] || spawn build "$prefix/binutils-$binutils-cross" ld --target="$target"
   done
   for target in $own; do
     [ -x "$prefix/binutils-$binutils-$target/bin/$target-ld" ] ||
-      build "$prefix/binutils-$binutils-$target" ld --target="$target"
+      spawn build "$prefix/binutils-$binutils-$target" ld --target="$target"
   done
+  for pid in "${pids[@]}"; do wait "$pid"; done
 fi
 echo "$ld"
 echo "$mingw"
