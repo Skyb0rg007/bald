@@ -394,20 +394,16 @@ fn x86_64_relinks_as_lld_match_scratch_links() {
     }
 }
 
-#[test]
-fn aarch64_relinks_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
-        if let Some(elf) = cross("aarch64-linux-gnu-", "qemu-aarch64-static", shape) {
-            fuzz(&elf, 1, 8);
-        }
-    }
-}
+const CROSS: [(&str, &str); 2] =
+    [("aarch64-linux-gnu-", "qemu-aarch64-static"), ("riscv64-linux-gnu-", "qemu-riscv64-static")];
 
 #[test]
-fn riscv64_relinks_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
-        if let Some(elf) = cross("riscv64-linux-gnu-", "qemu-riscv64-static", shape) {
-            fuzz(&elf, 1, 8);
+fn cross_relinks_match_scratch_links() {
+    for (prefix, qemu) in CROSS {
+        for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+            if let Some(elf) = cross(prefix, qemu, shape) {
+                fuzz(&elf, 1, 8);
+            }
         }
     }
 }
@@ -415,19 +411,12 @@ fn riscv64_relinks_match_scratch_links() {
 /// A link run as `ld` takes LLD's behaviour unless told otherwise, on every
 /// machine.
 #[test]
-fn aarch64_relinks_as_lld_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
-        if let Some(elf) = cross("aarch64-linux-gnu-", "qemu-aarch64-static", shape) {
-            fuzz(&elf.lld(), 1, 8);
-        }
-    }
-}
-
-#[test]
-fn riscv64_relinks_as_lld_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
-        if let Some(elf) = cross("riscv64-linux-gnu-", "qemu-riscv64-static", shape) {
-            fuzz(&elf.lld(), 1, 8);
+fn cross_relinks_as_lld_match_scratch_links() {
+    for (prefix, qemu) in CROSS {
+        for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+            if let Some(elf) = cross(prefix, qemu, shape) {
+                fuzz(&elf.lld(), 1, 8);
+            }
         }
     }
 }
@@ -447,19 +436,12 @@ fn x86_64_incremental_relinks_match_scratch_links() {
 }
 
 #[test]
-fn aarch64_incremental_relinks_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
-        if let Some(elf) = cross("aarch64-linux-gnu-", "qemu-aarch64-static", shape) {
-            fuzz(&elf.lld().incremental(), 1, 8);
-        }
-    }
-}
-
-#[test]
-fn riscv64_incremental_relinks_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
-        if let Some(elf) = cross("riscv64-linux-gnu-", "qemu-riscv64-static", shape) {
-            fuzz(&elf.lld().incremental(), 1, 8);
+fn cross_incremental_relinks_match_scratch_links() {
+    for (prefix, qemu) in CROSS {
+        for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+            if let Some(elf) = cross(prefix, qemu, shape) {
+                fuzz(&elf.lld().incremental(), 1, 8);
+            }
         }
     }
 }

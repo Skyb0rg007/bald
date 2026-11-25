@@ -1,6 +1,4 @@
-use bald_test_support_base::elf_tools::{
-    AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt,
-};
+use bald_test_support_base::elf_tools::{bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr, sym_addr_opt};
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_elf::aarch64::{A, tools};
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -53,51 +51,6 @@ int use(int x){ return call_a(x)+call_b(x)+call_c(x)+leaf_a(x)+leaf_b(x)+leaf_d(
     // Leaf twins fold; distinct leaf stays.
     let leaf = survivor("leaf_a", "leaf_b", "identical leaves did not fold");
     assert_ne!(leaf, kept("leaf_d"), "distinct leaf wrongly folded");
-}
-
-#[test]
-fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
-    // adrp/add builds an imported symbol's address inside the executable's
-    // own image, so the linker owes it one: a canonical PLT for a function, a
-    // copy relocation for data, as GNU ld emits.
-    if !tools() {
-        eprintln!("skipping: tools unavailable");
-        return;
-    }
-    let t = A::new();
-    let libo = clang_object(&t.path("lib.c"), "int f(void){ return 5; }\nint shared_data = 7;\n", AARCH64_PIC);
-    let so = t.path("libimp.so");
-    assert!(
-        reference_lld(Flavor::LdLld)
-            .args(["-m", "aarch64linux", "-shared", "-soname", "libimp.so", "-o"])
-            .arg(&so)
-            .arg(&libo)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    let cli = t.cc(
-        "client.c",
-        "extern int f(void);\nextern int shared_data;\nvoid *taken;\n\
-         void _start(void){ taken = (void*)&f; shared_data = 9;\n\
-         register long x8 asm(\"x8\")=93, x0 asm(\"x0\")=0; asm volatile(\"svc #0\"::\"r\"(x8),\"r\"(x0)); }\n",
-    );
-    let exe = t.path("client.elf");
-    bald_ok(&exe, &["--no-pie", "-e", "_start"], &[&cli, &so]);
-    let relocs = readelf_stdout(&["-rW"], &exe);
-    assert!(
-        relocs.contains("R_AARCH64_COPY") && relocs.contains("shared_data"),
-        "a non-PIC write to imported data needs a copy relocation:\n{relocs}"
-    );
-    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
-    assert!(
-        dynsyms.lines().any(|line| {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            f.len() >= 8 && f[7] == "f" && !f[1].trim_start_matches('0').is_empty()
-        }),
-        "an address-taken import needs a canonical PLT the library can find:\n{dynsyms}"
-    );
 }
 
 #[test]

@@ -52,38 +52,24 @@ fn cxx_exceptions_unwind_and_catch_native() {
 }
 
 #[test]
-fn cxx_exceptions_unwind_and_catch_aarch64() {
-    on(AARCH64, cross_cxx_exceptions);
+fn cxx_exceptions_unwind_and_catch_on_cross_targets() {
+    for target in [AARCH64, RISCV64] {
+        on(target, cross_cxx_exceptions);
+    }
 }
 
 #[test]
-fn cross_dso_polymorphism_native() {
-    on(NATIVE, cross_dso_polymorphism);
+fn cross_dso_polymorphism_on_each_target() {
+    for target in [NATIVE, AARCH64, RISCV64] {
+        on(target, cross_dso_polymorphism);
+    }
 }
 
 #[test]
-fn cross_dso_polymorphism_aarch64() {
-    on(AARCH64, cross_dso_polymorphism);
-}
-
-#[test]
-fn cross_dso_polymorphism_riscv64() {
-    on(RISCV64, cross_dso_polymorphism);
-}
-
-#[test]
-fn interpose_intra_dso_call_native() {
-    on(NATIVE, interpose_intra_dso_call);
-}
-
-#[test]
-fn interpose_intra_dso_call_aarch64() {
-    on(AARCH64, interpose_intra_dso_call);
-}
-
-#[test]
-fn interpose_intra_dso_call_riscv64() {
-    on(RISCV64, interpose_intra_dso_call);
+fn interpose_intra_dso_call_on_each_target() {
+    for target in [NATIVE, AARCH64, RISCV64] {
+        on(target, interpose_intra_dso_call);
+    }
 }
 
 /// Under lazy binding the JUMP_SLOT cells in `.got.plt` stay outside RELRO,
@@ -147,53 +133,24 @@ fn preinit_array_does_not_drag_got_plt_into_relro() {
 }
 
 #[test]
-fn nopie_dynamic_lazy_binding_native() {
-    on(NATIVE, nopie_dynamic_lazy_binding);
+fn nopie_dynamic_lazy_binding_on_each_target() {
+    for target in [NATIVE, AARCH64, RISCV64] {
+        on(target, nopie_dynamic_lazy_binding);
+    }
 }
 
 #[test]
-fn nopie_dynamic_lazy_binding_aarch64() {
-    on(AARCH64, nopie_dynamic_lazy_binding);
+fn gc_keeps_definitions_dsos_reference_on_each_target() {
+    for target in [NATIVE, AARCH64, RISCV64] {
+        on(target, gc_keeps_definitions_dsos_reference);
+    }
 }
 
 #[test]
-fn nopie_dynamic_lazy_binding_riscv64() {
-    on(RISCV64, nopie_dynamic_lazy_binding);
-}
-
-#[test]
-fn cxx_exceptions_unwind_and_catch_riscv64() {
-    on(RISCV64, cross_cxx_exceptions);
-}
-
-#[test]
-fn gc_keeps_definitions_dsos_reference_native() {
-    on(NATIVE, gc_keeps_definitions_dsos_reference);
-}
-
-#[test]
-fn gc_keeps_definitions_dsos_reference_aarch64() {
-    on(AARCH64, gc_keeps_definitions_dsos_reference);
-}
-
-#[test]
-fn gc_keeps_definitions_dsos_reference_riscv64() {
-    on(RISCV64, gc_keeps_definitions_dsos_reference);
-}
-
-#[test]
-fn protected_function_pointer_in_writable_data_native() {
-    on(NATIVE, protected_function_pointer_in_writable_data);
-}
-
-#[test]
-fn protected_function_pointer_in_writable_data_aarch64() {
-    on(AARCH64, protected_function_pointer_in_writable_data);
-}
-
-#[test]
-fn protected_function_pointer_in_writable_data_riscv64() {
-    on(RISCV64, protected_function_pointer_in_writable_data);
+fn protected_function_pointer_in_writable_data_on_each_target() {
+    for target in [NATIVE, AARCH64, RISCV64] {
+        on(target, protected_function_pointer_in_writable_data);
+    }
 }
 
 #[test]

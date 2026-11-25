@@ -346,26 +346,6 @@ fn dynamic_link_against_shared_library() {
 }
 
 #[test]
-fn shared_library_output() {
-    // bald builds an aarch64 shared object: ET_DYN with a SONAME and its
-    // default-visibility globals exported in the dynamic symbol table.
-    if !tools() {
-        eprintln!("skipping: tools unavailable");
-        return;
-    }
-    let t = A::new();
-    let o = clang_object(
-        &t.path("mylib.c"),
-        "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n",
-        AARCH64_PIC,
-    );
-    let so = t.path("mylib.so");
-    bald_ok(&so, &["-shared", "-soname", "mylib.so"], &[&o]);
-
-    bald_test_support_elf::elf_metadata::assert_dso_exports(&so, "mylib.so", &["bump", "get_counter"]);
-}
-
-#[test]
 fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
     // No dynamic relocation fills a 32-bit word, a MOVW sequence, or an
     // adrp to a fixed address: ld.lld, GNU ld and mold refuse these in a

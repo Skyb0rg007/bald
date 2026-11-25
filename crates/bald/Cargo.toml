@@ -162,10 +162,6 @@ name = "elf_replace"
 path = "tests/elf/replace.rs"
 
 [[test]]
-name = "elf_replace_aarch64"
-path = "tests/elf/replace_aarch64.rs"
-
-[[test]]
 name = "elf_replace_riscv64"
 path = "tests/elf/replace_riscv64.rs"
 

@@ -114,36 +114,38 @@ fn load_flags(t: &Cross, name: &str) -> Vec<String> {
 }
 
 /// binutils turns `-z separate-code` on by default only for x86 Linux
-/// (ld/configure.tgt), so GNU ld for AArch64 maps the headers, code and
-/// read-only data with one R+X LOAD and the data with an RW one.
+/// (ld/configure.tgt), so GNU ld for AArch64 and riscv64 maps the headers,
+/// code and read-only data with one R+X LOAD and the data with an RW one.
+/// bald's GNU personality follows that per-target default, and `-z
+/// separate-code` still separates them as GNU ld does; every image runs.
 #[test]
 fn default_separate_code_follows_gnu_ld_per_target() {
-    let Some(t) = Cross::glibc(
-        "aarch64-linux-gnu-",
-        &["qemu-aarch64-static", "qemu-aarch64"],
-        "/usr/aarch64-linux-gnu",
-        false,
-        "skipping: no aarch64 cross toolchain, sysroot or qemu",
-    ) else {
-        return;
-    };
-    t.write(
-        "m.c",
-        "#include <stdio.h>\nstatic const char msg[] = \"ro\";\nint rw = 41;\n\
-         int main(void) { printf(\"%s %d\\n\", msg, rw + 1); return 0; }\n",
-    );
-    t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
-    for (extra, want) in [
-        (&["-static"][..], &["RE", "RW"][..]),
-        (&["-static", "-Wl,-z,separate-code"], &["R", "RE", "R", "RW"]),
-        (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
-        (&[], &["RE", "RW"]),
+    for (prefix, qemus, sysroot, arch) in [
+        ("aarch64-linux-gnu-", ["qemu-aarch64-static", "qemu-aarch64"], "/usr/aarch64-linux-gnu", "aarch64"),
+        ("riscv64-linux-gnu-", ["qemu-riscv64-static", "qemu-riscv64"], "/usr/riscv64-linux-gnu", "riscv64"),
     ] {
-        t.gnu(&[&["m.o", "-o", "gnu"], extra].concat());
-        t.cc(&[&["m.o", "-o", "bald"], extra].concat());
-        assert_eq!(load_flags(&t, "gnu"), want, "GNU ld {extra:?}");
-        assert_eq!(load_flags(&t, "bald"), want, "bald {extra:?}");
-        t.expect("bald", "ro 42\n");
+        let skip = format!("skipping: no {arch} cross toolchain, sysroot or qemu");
+        let Some(t) = Cross::glibc(prefix, &qemus, sysroot, false, &skip) else {
+            continue;
+        };
+        t.write(
+            "m.c",
+            "#include <stdio.h>\nstatic const char msg[] = \"ro\";\nint rw = 41;\n\
+             int main(void) { printf(\"%s %d\\n\", msg, rw + 1); return 0; }\n",
+        );
+        t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
+        for (extra, want) in [
+            (&["-static"][..], &["RE", "RW"][..]),
+            (&["-static", "-Wl,-z,separate-code"], &["R", "RE", "R", "RW"]),
+            (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
+            (&[], &["RE", "RW"]),
+        ] {
+            t.gnu(&[&["m.o", "-o", "gnu"], extra].concat());
+            t.cc(&[&["m.o", "-o", "bald"], extra].concat());
+            assert_eq!(load_flags(&t, "gnu"), want, "{arch} GNU ld {extra:?}");
+            assert_eq!(load_flags(&t, "bald"), want, "{arch} bald {extra:?}");
+            t.expect("bald", "ro 42\n");
+        }
     }
 }
 

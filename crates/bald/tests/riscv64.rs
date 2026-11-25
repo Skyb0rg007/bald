@@ -3,9 +3,9 @@ use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc, sysroot_path};
+use bald_test_support_base::cross::{gnu_and_qemu, link_glibc, run_glibc, sysroot_path};
 use bald_test_support_base::elf_core::output_ok;
-use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
+use bald_test_support_base::elf_tools::{AARCH64_PIC, clang_object, read_at_va, readelf, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_elf::elf_debug::{RELR_SHIFT_ASM, relr_places};
 
@@ -1013,56 +1013,106 @@ unsigned ifn(unsigned x) __attribute__((ifunc("res")));
     run_glibc(gcc, qemu, &exe, true, "ifn=21");
 }
 
+struct Machine {
+    tools: fn() -> bool,
+    pic: &'static [&'static str],
+    fixed: &'static [&'static str],
+    emulation: &'static str,
+    exit: &'static str,
+    copy: &'static str,
+}
+
+const MACHINES: [Machine; 2] = [
+    Machine {
+        tools: bald_test_support_elf::aarch64::tools,
+        pic: AARCH64_PIC,
+        fixed: &["-target", "aarch64-linux-gnu", "-O1", "-fno-pic", FREESTANDING[0], FREESTANDING[1]],
+        emulation: "aarch64linux",
+        exit: "register long x8 asm(\"x8\")=93, x0 asm(\"x0\")=0; asm volatile(\"svc #0\"::\"r\"(x8),\"r\"(x0));",
+        copy: "R_AARCH64_COPY",
+    },
+    Machine {
+        tools,
+        pic: &["-target", "riscv64-linux-gnu", "-march=rv64gc", "-O1", "-fpic", FREESTANDING[0], FREESTANDING[1]],
+        fixed: &[
+            "-target",
+            "riscv64-linux-gnu",
+            "-march=rv64gc",
+            "-mcmodel=medlow",
+            "-O1",
+            "-fno-pic",
+            FREESTANDING[0],
+            FREESTANDING[1],
+        ],
+        emulation: "elf64lriscv",
+        exit: "register long a7 asm(\"a7\")=93, a0 asm(\"a0\")=0; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0));",
+        copy: "R_RISCV_COPY",
+    },
+];
+
 #[test]
 fn shared_library_output() {
-    // bald builds a rv64 shared object: ET_DYN with a SONAME and its
-    // default-visibility globals exported in the dynamic symbol table.
-    if !tools() {
-        eprintln!("skipping: tools unavailable");
-        return;
+    // bald builds an aarch64 and a rv64 shared object: ET_DYN with a SONAME
+    // and its default-visibility globals exported in the dynamic symbol table.
+    for machine in &MACHINES {
+        if !(machine.tools)() {
+            eprintln!("skipping: tools unavailable");
+            continue;
+        }
+        let t = R::new();
+        let o = clang_object(
+            &t.path("mylib.c"),
+            "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n",
+            machine.pic,
+        );
+        let so = t.bald_ok("mylib.so", &["-shared", "-soname", "mylib.so"], &[&o]);
+        bald_test_support_elf::elf_metadata::assert_dso_exports(&so, "mylib.so", &["bump", "get_counter"]);
     }
-    let t = R::new();
-    let o = cc_pic(
-        &t,
-        "mylib.c",
-        "static int counter = 10;\nint bump(int d){ counter += d; return counter; }\nint get_counter(void){ return counter; }\n",
-    );
-    let so = t.bald_ok("mylib.so", &["-shared", "-soname", "mylib.so"], &[&o]);
-
-    bald_test_support_elf::elf_metadata::assert_dso_exports(&so, "mylib.so", &["bump", "get_counter"]);
 }
 
 #[test]
 fn non_pic_reference_to_an_import_gets_a_plt_entry_and_a_copy() {
-    // Non-PIC code builds an imported symbol's address with lui/addi, and the
-    // linker owes it one out of the executable's own image: a canonical PLT
-    // for a function, a copy relocation for data, as GNU ld emits.
-    if !tools() {
-        eprintln!("skipping: tools unavailable");
-        return;
+    // Non-PIC code builds an imported symbol's address with adrp/add or
+    // lui/addi, inside the executable's own image, so the linker owes it one:
+    // a canonical PLT for a function, a copy relocation for data, as GNU ld
+    // emits.
+    for machine in &MACHINES {
+        if !(machine.tools)() {
+            eprintln!("skipping: tools unavailable");
+            continue;
+        }
+        let t = R::new();
+        let libo = clang_object(&t.path("lib.c"), "int f(void){ return 5; }\nint shared_data = 7;\n", machine.pic);
+        let so = t.path("libimp.so");
+        assert!(
+            reference_lld(Flavor::LdLld)
+                .args(["-m", machine.emulation, "-shared", "-soname", "libimp.so", "-o"])
+                .arg(&so)
+                .arg(&libo)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let client = format!(
+            "extern int f(void);\nextern int shared_data;\nvoid *taken;\n\
+             void _start(void){{ taken = (void*)&f; shared_data = 9;\n{} }}\n",
+            machine.exit
+        );
+        let cli = clang_object(&t.path("client.c"), &client, machine.fixed);
+        let exe = t.link_ok("client.elf", "_start", &[&cli, &so], &["--no-pie"]);
+        let relocs = readelf_stdout(&["-rW"], &exe);
+        assert!(
+            relocs.contains(machine.copy) && relocs.contains("shared_data"),
+            "a non-PIC write to imported data needs a copy relocation:\n{relocs}"
+        );
+        let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+        let canonical = dynsyms.lines().any(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            f.len() >= 8 && f[7] == "f" && !f[1].trim_start_matches('0').is_empty()
+        });
+        assert!(canonical, "an address-taken import needs a canonical PLT the library can find:\n{dynsyms}");
     }
-    let t = R::new();
-    let libo = cc_pic(&t, "lib.c", "int f(void){ return 5; }\nint shared_data = 7;\n");
-    let so = t.lld_shared("libimp.so", &libo);
-    let cli = t.cc(
-        "client.c",
-        "extern int f(void);\nextern int shared_data;\nvoid *taken;\n\
-         void _start(void){ taken = (void*)&f; shared_data = 9;\n\
-         register long a7 asm(\"a7\")=93, a0 asm(\"a0\")=0; asm volatile(\"ecall\"::\"r\"(a7),\"r\"(a0)); }\n",
-        "medlow",
-    );
-    let exe = t.link_ok("client.elf", "_start", &[&cli, &so], &["--no-pie"]);
-    let relocs = readelf_stdout(&["-rW"], &exe);
-    assert!(
-        relocs.contains("R_RISCV_COPY") && relocs.contains("shared_data"),
-        "a non-PIC write to imported data needs a copy relocation:\n{relocs}"
-    );
-    let dynsyms = readelf_stdout(&["--dyn-syms", "-W"], &exe);
-    let canonical = dynsyms.lines().any(|line| {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        f.len() >= 8 && f[7] == "f" && !f[1].trim_start_matches('0').is_empty()
-    });
-    assert!(canonical, "an address-taken import needs a canonical PLT the library can find:\n{dynsyms}");
 }
 
 #[test]
@@ -2262,54 +2312,6 @@ fn a_missing_stack_alignment_attribute_imposes_none() {
     assert_eq!(stack_align(&partial), None);
     let (_, conflict) = t.link("conflict", "plain", &[&eight, &sixteen]);
     assert!(!conflict.status.success(), "8 and 16 were accepted");
-}
-
-/// Each LOAD's permissions, in order, as `readelf -lW` prints them.
-fn load_flags(t: &Cross, name: &str) -> Vec<String> {
-    t.readelf(&["-l"], name)
-        .lines()
-        .filter(|line| line.trim_start().starts_with("LOAD"))
-        .map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            fields[6..fields.len() - 1].concat()
-        })
-        .collect()
-}
-
-/// binutils turns `-z separate-code` on by default only for x86 Linux
-/// (ld/configure.tgt), so GNU ld for riscv64 maps the headers, code and
-/// read-only data with one R+X LOAD and the data with an RW one. bald's GNU
-/// personality follows that per-target default, and `-z separate-code`
-/// still separates them as GNU ld does; every image runs.
-#[test]
-fn default_separate_code_follows_gnu_ld_per_target() {
-    let Some(t) = Cross::glibc(
-        "riscv64-linux-gnu-",
-        &["qemu-riscv64-static", "qemu-riscv64"],
-        "/usr/riscv64-linux-gnu",
-        false,
-        "skipping: no riscv64 cross toolchain, sysroot or qemu",
-    ) else {
-        return;
-    };
-    t.write(
-        "m.c",
-        "#include <stdio.h>\nstatic const char msg[] = \"ro\";\nint rw = 41;\n\
-         int main(void) { printf(\"%s %d\\n\", msg, rw + 1); return 0; }\n",
-    );
-    t.cc(&["-O1", "-c", "m.c", "-o", "m.o"]);
-    for (extra, want) in [
-        (&["-static"][..], &["RE", "RW"][..]),
-        (&["-static", "-Wl,-z,separate-code"], &["R", "RE", "R", "RW"]),
-        (&["-static", "-Wl,-z,noseparate-code"], &["RE", "RW"]),
-        (&[], &["RE", "RW"]),
-    ] {
-        t.gnu(&[&["m.o", "-o", "gnu"], extra].concat());
-        t.cc(&[&["m.o", "-o", "bald"], extra].concat());
-        assert_eq!(load_flags(&t, "gnu"), want, "GNU ld {extra:?}");
-        assert_eq!(load_flags(&t, "bald"), want, "bald {extra:?}");
-        t.expect("bald", "ro 42\n");
-    }
 }
 
 #[test]
