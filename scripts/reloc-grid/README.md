@@ -316,22 +316,16 @@ Then run `grid.py report`; no new link is needed. The report also lists
 the rules that matched nothing. Such a rule usually means the item was
 fixed: Y28-1…5 match nothing on bald built after 14:03 on 2026-10-22.
 
-## Repros
+## Regression tests
 
-`repros/` holds one script per confirmed bug: `RG*` for findings of this
-grid, `WARM-<n>-*` for the warm mode (none so far), `Y28-*` for the prototype's backlog items, and `<ARCH>-<n>-*` (I386,
-ARM, PPC64, LA) for the findings on the later architectures, `Z2-<arch>-<n>-*`
-for the third round's (s390x, sparc64, ppc32, m68k, sh4), and `OPT-<n>-*`
-for the options axis (`ARCH=aarch64` selects the aarch64 form where the
-script has one). Each script sources
-`repros/common.sh`, which finds the same four linkers as the grid
-(`ARCH=` picks the target) and prints each linker's outcome; most also
-run the outputs.
-
-A repro is deleted once its bug is fixed: the regression test that keeps it
-fixed lives in `crates/bald/tests` (`elf_relocation_edge_fields.rs` and
-`elf_relocation_i386_arm_fields.rs` hold the grid's). The findings below
-still name the repros as they stood in each round.
+Every bug this grid confirmed is fixed, and each fix is pinned by a test in
+`crates/bald/tests`: `elf_relocation_edge_fields.rs`,
+`elf_relocation_i386_arm_fields.rs` and
+`elf_relocation_repro_regressions_{a,b}.rs` hold the grid's. A new finding
+gets such a test with its fix; the triage rule that classified it as a bug
+is deleted then too. The rounds below name findings by their IDs (`RG*`,
+`Y28-*`, `<ARCH>-<n>`, `Z2-<arch>-<n>`, `OPT-<n>`); the shell repros they
+mention have been removed.
 
 ## Results (2026-10-22, debug bald built 14:03, GNU ld 2.44, LLD 23.1.1)
 
