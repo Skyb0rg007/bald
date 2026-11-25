@@ -520,7 +520,6 @@ fn aarch64_pc_relative_references_to_an_unbound_weak_symbol() {
 /// A GNU PIE with an interpreter leaves weak calls to its loader. LLD
 /// requires explicit dynamic weak binding when no shared library is linked.
 /// GNU AArch64 ignores the -z switches; x86-64 and LLD honor them.
-
 #[test]
 fn a_pie_with_an_interpreter_lets_the_loader_bind_weak_calls() {
     for (target, call, loader) in

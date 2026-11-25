@@ -58,8 +58,8 @@ pub struct ResolveInputs<'a, 'link> {
     /// No replacing SECTIONS script: define the standard image bounds.
     pub standard_symbols: bool,
 }
-/// Script expression reads are references that take up `PROVIDE` definitions.
 
+/// Script expression reads are references that take up `PROVIDE` definitions.
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
     pub gc_sections: bool,
