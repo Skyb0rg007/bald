@@ -175,11 +175,14 @@ pub fn forget(context: &bald_input_load::InputContext<'_>) {
     bald_relink_artifact::forget(context);
 }
 
-/// Capture the full link's maps and side identities only after publication.
-pub fn record<'a>(
-    context: &bald_input_load::InputContext<'a>,
-    cache: CacheCommit<'a>,
-    transaction: &bald_output_io::OutputTransaction,
+/// Capture the full link's maps and side identities once its outputs are
+/// committed. That waits for the build's release: hashing every input for
+/// the manifest took Debug clang's link 0.17 s. The manifest still reads
+/// the bytes this link mapped, so an input rebuilt since cannot pass for
+/// what was linked.
+pub fn record(
+    context: &bald_input_load::InputContext<'_>,
+    cache: CacheCommit<'_>,
     paths: &[PathBuf],
     maps: &[PathBuf],
     output: &Path,
@@ -195,20 +198,22 @@ pub fn record<'a>(
         return Ok(());
     }
     let (paths, output, maps) = (paths.to_vec(), output.to_owned(), maps.to_vec());
-    let manifest = bald_relink_artifact::input_manifest(cache.read());
     let args_hash = bald_input_cache_state::args_identity(cache.read()).map(|a| a.args_hash());
     let cache_path = cache.cache_path().map(Path::to_path_buf);
-    // A rollback after publication withdraws the proof and its replay bytes.
-    let retract = (path.clone(), cache_path.clone());
-    let record = move || {
+    // Deferred jobs run only after a commit, before the cache consumes the
+    // input notes the manifest is made of.
+    context.defer_before_cache(move |context| {
         let record = || -> Option<()> {
+            let manifest = bald_relink_artifact::input_manifest(context.cache_read());
             let proof = output_proof(&paths)?;
             let payload = args_hash.and_then(|args| {
-                cache_path.as_deref().and_then(|base| {
-                    let maps: Vec<&Path> = maps.iter().map(PathBuf::as_path).collect();
-                    capture(&paths, base, &maps)
-                })
-                .and_then(|m| encode(&m, args))
+                cache_path
+                    .as_deref()
+                    .and_then(|base| {
+                        let maps: Vec<&Path> = maps.iter().map(PathBuf::as_path).collect();
+                        capture(&paths, base, &maps)
+                    })
+                    .and_then(|m| encode(&m, args))
             });
             if output_proof(&paths)? != proof {
                 return None;
@@ -221,12 +226,6 @@ pub fn record<'a>(
         };
         if record().is_none() {
             let _ = std::fs::remove_file(&path);
-        }
-    };
-    transaction.after_publish(record, move || {
-        let _ = std::fs::remove_file(&retract.0);
-        if let Some(cache) = &retract.1 {
-            bald_relink_artifact::retract(cache);
         }
     });
     Ok(())
