@@ -1222,7 +1222,7 @@ fn edits_may_add_failifmismatch_pairs_the_image_agrees_on() {
             &t,
             "a.c",
             &format!(
-                "{directives}__declspec(noinline) int f(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return k;}}\
+                "#pragma comment(linker, \"/INCLUDE:entry\")\n{directives}__declspec(noinline) int f(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return k;}}\
                  int entry(void){{return f(0);}}"
             ),
         )
@@ -1231,8 +1231,10 @@ fn edits_may_add_failifmismatch_pairs_the_image_agrees_on() {
     let a = edited("", 3);
     let objects: [&Path; 2] = [&a, &other];
     link(&t, &objects);
-    // (Wine reports the exit code's low byte: the sums stay under 256.)
-    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n", 20);
+    // (Wine reports the exit code's low byte: the sums stay under 256.) With
+    // a new global too, as a header's inline functions add sections ahead of
+    // the object's directives.
+    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n__declspec(selectany) int extra=1;\n", 20);
     assert_patched(&link(&t, &objects), "a pair the image agrees on");
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 190);
     edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n#pragma comment(linker, \"/FAILIFMISMATCH:Other=1\")\n", 21);

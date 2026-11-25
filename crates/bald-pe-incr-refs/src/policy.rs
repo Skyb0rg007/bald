@@ -64,14 +64,20 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
     } else {
         // Every directive of every section, as parsed, except
         // /FAILIFMISMATCH: it changes nothing in the image, and a patch
-        // admits only pairs the image already agrees on (`place`).
+        // admits only pairs the image already agrees on (`place`). Sections
+        // count among `.drectve`s alone: an edit that adds code before one
+        // renumbers it.
+        let (mut section, mut ordinal) = (None, 0u32);
         for directive in object.directive_sources() {
+            if section.replace(directive.source_section()).is_some_and(|last| last != directive.source_section()) {
+                ordinal += 1;
+            }
             let (name, value) = directive.value();
             if name.eq_ignore_ascii_case(b"failifmismatch") {
                 continue;
             }
             bytes.push(0);
-            bytes.extend_from_slice(&directive.source_section().to_le_bytes());
+            bytes.extend_from_slice(&ordinal.to_le_bytes());
             bytes.push(u8::from(directive.gnu_export()));
             write_blob(&mut bytes, &name.to_ascii_lowercase());
             bytes.push(u8::from(value.is_some()));
