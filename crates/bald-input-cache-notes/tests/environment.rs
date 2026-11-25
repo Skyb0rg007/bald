@@ -17,11 +17,11 @@ fn encode(record: &str) -> Vec<u8> {
 
 #[test]
 fn environment_snapshot_validation_is_scoped_and_rejects_changed_proofs() {
-    // Test runs leave BALD_EQUIV_EXPLAIN unset, which the probe records.
-    let record = snapshot(&[bald_env::Var::Path, bald_env::Var::EquivExplain]);
+    // Test runs leave BALD_INTERNAL_EQUIV_EXPLAIN unset, which the probe records.
+    let record = snapshot(&[bald_env::Var::Path, bald_env::Var::InternalEquivExplain]);
     assert_eq!(matches_probe(&record), Some(true));
     // A name this build does not read never proves a cache.
-    let unknown = record.replace("BALD_EQUIV_EXPLAIN", "BALD_ABSENT_ENV_PROBE_3278EFA");
+    let unknown = record.replace("BALD_INTERNAL_EQUIV_EXPLAIN", "BALD_ABSENT_ENV_PROBE_3278EFA");
     assert_eq!(matches_probe(&unknown), Some(false));
     let encoded = encode(&record);
     assert_ne!(encoded[12] & 1, 0);

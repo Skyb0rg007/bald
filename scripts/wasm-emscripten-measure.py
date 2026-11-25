@@ -30,7 +30,7 @@ if '-o' not in expanded or os.environ.get('BALD_EMCC_USE_REFERENCE') == '1':
 output = Path(expanded[expanded.index('-o')+1])
 report = json.loads(a.report.read_text())
 results = {name: {'instructions': [], 'counter_running_percent': [], 'elapsed_seconds': []} for name in ['bald', 'lld']}
-env = {**os.environ, 'LC_ALL': 'C', 'RAYON_NUM_THREADS': '2'}
+env = {**os.environ, 'LC_ALL': 'C', 'BALD_THREADS': '2'}
 # Both linkers receive precisely the SDK's arguments and response files. Each
 # sample removes the output; no persistent ThinLTO cache is configured here.
 with tempfile.TemporaryDirectory(prefix='bald-emcc-perf-') as tmp:

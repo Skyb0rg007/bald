@@ -43,7 +43,7 @@ def main():
     env = dict(os.environ)
     for key in ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'BALD_REAL_LINKER', 'BALD_LTO_ADAPTER'):
         env.pop(key, None)
-    env.update(CARGO_BUILD_JOBS='2', RAYON_NUM_THREADS='2')
+    env.update(CARGO_BUILD_JOBS='2', BALD_THREADS='2')
     report = {'status': 'running', 'source': {'url': URL, 'sha256': SHA256},
               'lock_sha256': digest(source/'Cargo.lock'), 'runs': []}
 

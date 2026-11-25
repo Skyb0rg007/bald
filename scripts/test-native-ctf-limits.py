@@ -31,7 +31,7 @@ def main():
     source.write_text("struct node { struct node *next; long value; }; struct node root;\n")
     base.run(["gcc", "-gctf", "-c", source, "-o", obj])
     base.run(["gcc", "-c", source, "-o", plain])
-    env = {k: v for k, v in os.environ.items() if not k.startswith("BALD_CTF_MAX_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BALD_INTERNAL_CTF_MAX_")}
     env.update(BALD_CACHE="0", LD_PRELOAD=str(base.denial_shim(work, "gcc")))
     results = []
 
@@ -47,17 +47,17 @@ def main():
         results.append({"name": name, "returncode": result.returncode, "stderr": result.stderr})
 
     case("default")
-    case("low-types", overrides={"BALD_CTF_MAX_TYPES": "1"}, error="limit")
-    case("low-strings", overrides={"BALD_CTF_MAX_STRINGS": "1"}, error="limit")
-    case("low-references", overrides={"BALD_CTF_MAX_REFERENCES": "1"}, error="ELF symbols for CTF")
-    case("raised-types", overrides={"BALD_CTF_MAX_TYPES": "2000000"})
-    case("other-limit-remains", overrides={"BALD_CTF_MAX_TYPES": "2000000", "BALD_CTF_MAX_BYTES": "1"}, error="limit")
+    case("low-types", overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "1"}, error="limit")
+    case("low-strings", overrides={"BALD_INTERNAL_CTF_MAX_STRINGS": "1"}, error="limit")
+    case("low-references", overrides={"BALD_INTERNAL_CTF_MAX_REFERENCES": "1"}, error="ELF symbols for CTF")
+    case("raised-types", overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "2000000"})
+    case("other-limit-remains", overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "2000000", "BALD_INTERNAL_CTF_MAX_BYTES": "1"}, error="limit")
     for suffix in ("BYTES", "STRINGS", "TYPES", "REFERENCES", "DICTIONARIES"):
-        variable = f"BALD_CTF_MAX_{suffix}"
+        variable = f"BALD_INTERNAL_CTF_MAX_{suffix}"
         for index, value in enumerate(("", "0", "-1", "999999999999999999999999")):
             case(f"invalid-{suffix}-{index}", overrides={variable: value}, error=variable)
-    case("type-id-overflow", overrides={"BALD_CTF_MAX_TYPES": "2147483648"}, error="type ID")
-    case("ordinary-link-ignores-ctf-config", input_file=plain, overrides={"BALD_CTF_MAX_TYPES": "invalid"})
+    case("type-id-overflow", overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "2147483648"}, error="type ID")
+    case("ordinary-link-ignores-ctf-config", input_file=plain, overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "invalid"})
     empty_peer = work / "empty-peer.o"
     base.run(["objcopy", "--rename-section", ".note.GNU-stack=.ctf", obj, empty_peer])
     case("empty-ctf-peer", input_file=empty_peer)
@@ -85,8 +85,8 @@ def main():
     path, wrapped = work / "two-dictionaries.ctf", work / "two-dictionaries.o"
     path.write_bytes(archive)
     base.run(["objcopy", "--update-section", f".ctf={path}", obj, wrapped])
-    case("low-dictionaries", input_file=wrapped, overrides={"BALD_CTF_MAX_DICTIONARIES": "1"}, error="dictionary limit")
-    case("raised-dictionaries", input_file=wrapped, overrides={"BALD_CTF_MAX_DICTIONARIES": "2"})
+    case("low-dictionaries", input_file=wrapped, overrides={"BALD_INTERNAL_CTF_MAX_DICTIONARIES": "1"}, error="dictionary limit")
+    case("raised-dictionaries", input_file=wrapped, overrides={"BALD_INTERNAL_CTF_MAX_DICTIONARIES": "2"})
     (work / "results.json").write_text(json.dumps({"passed": results, "failed": []}, indent=2) + "\n")
     print(f"PASS {len(results)} CTF budget/model integration checks; artifacts: {work}")
     return 0

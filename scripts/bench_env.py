@@ -61,11 +61,16 @@ def matching_files(directory: str, pattern: str) -> list[str]:
 
 
 def thread_environment(environment, threads):
+    """Size Bald (`BALD_THREADS`) and other rayon-based linkers alike."""
     environment = dict(environment)
-    environment.pop('RAYON_NUM_THREADS', None)
+    for key in THREAD_VARIABLES:
+        environment.pop(key, None)
     if threads:
-        environment['RAYON_NUM_THREADS'] = str(threads)
+        environment.update(dict.fromkeys(THREAD_VARIABLES, str(threads)))
     return environment
+
+
+THREAD_VARIABLES = ('BALD_THREADS', 'RAYON_NUM_THREADS')
 
 
 def thread_command(command, threads):

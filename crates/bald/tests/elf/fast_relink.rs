@@ -1183,7 +1183,7 @@ fn output_identical_across_thread_counts() {
     );
     let deflt = link_image(&t, "out.def", &["--no-fork"], &[]);
     for threads in ["1", "2", "3"] {
-        let image = link_image(&t, &format!("out.{threads}"), &["--no-fork"], &[("RAYON_NUM_THREADS", threads)]);
+        let image = link_image(&t, &format!("out.{threads}"), &["--no-fork"], &[("BALD_THREADS", threads)]);
         assert_eq!(deflt, image, "default vs {threads} threads");
     }
 }

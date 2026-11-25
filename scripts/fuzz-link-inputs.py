@@ -155,7 +155,7 @@ def worker(args):
                                         mutate(seeds[key][victim], rng))
             command = link_command(bald, target, out, inputs)
             # Many links run at once: two workers each keeps the host responsive.
-            env = dict(os.environ, RUST_BACKTRACE="1", BALD_CACHE="0", RAYON_NUM_THREADS="2")
+            env = dict(os.environ, RUST_BACKTRACE="1", BALD_CACHE="0", BALD_THREADS="2")
             try:
                 proc = subprocess.run(command, capture_output=True, timeout=20, env=env)
                 stderr = proc.stderr.decode(errors="replace")
@@ -177,7 +177,7 @@ def worker(args):
                               map(Path, command)]
                     replay[replay.index(str(out))] = "/tmp/fuzz-replay.out"
                     (case / "replay.sh").write_text(
-                        "#!/bin/sh\nRUST_BACKTRACE=1 BALD_CACHE=0 RAYON_NUM_THREADS=2 exec "
+                        "#!/bin/sh\nRUST_BACKTRACE=1 BALD_CACHE=0 BALD_THREADS=2 exec "
                         + " ".join(f"'{part}'" for part in replay) + "\n")
                     (case / "replay.sh").chmod(0o755)
             elif finding:

@@ -839,7 +839,7 @@ const LLD_HINT: &str = "this command line looks written for ld.lld; run bald thr
 fn invalid_worker_count() -> CliFailure {
     CliFailure::new(bald_error::message(
         ErrorKind::InvalidInvocation,
-        "invalid RAYON_NUM_THREADS: expected a positive integer",
+        "invalid BALD_THREADS: expected a positive integer",
     ))
 }
 

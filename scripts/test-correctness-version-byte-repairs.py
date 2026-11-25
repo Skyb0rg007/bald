@@ -21,7 +21,7 @@ EXPORTS = runpy.run_path(str(HERE / 'discover-correctness-inline-version.py'))['
 
 def run(command, cache='0'):
     return subprocess.run(list(map(str, command)), capture_output=True, timeout=120,
-                          env={**os.environ, 'BALD_CACHE': str(cache), 'RAYON_NUM_THREADS': '1'})
+                          env={**os.environ, 'BALD_CACHE': str(cache), 'BALD_THREADS': '1'})
 
 
 def checked(command):
@@ -173,7 +173,7 @@ class Gate:
                                 'sha256': hashlib.sha256(self.assembler.read_bytes()).hexdigest(),
                                 'version': checked([self.assembler, '--version']).stdout.decode().splitlines()[0]},
                   'worker_policy': {'candidate': ['--threads=1', '--no-fork'],
-                                    'reference_lld': ['--threads=1'], 'RAYON_NUM_THREADS': '1'},
+                                    'reference_lld': ['--threads=1'], 'BALD_THREADS': '1'},
                   'candidate': str(self.args.bald.resolve()),
                   'candidate_sha256': hashlib.sha256(self.args.bald.read_bytes()).hexdigest(),
                   'references': {mode: {'path': str(path),

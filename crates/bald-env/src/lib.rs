@@ -28,36 +28,37 @@ macro_rules! vars {
 
 vars! {
     // Bald's user-facing settings (listed in the README).
-    /// Relink cache: unset, `0`/`off`, or a path.
+    /// Relink cache: unset (or on), off, or a path; see [`cache`].
     Cache = "BALD_CACHE",
     /// ELF behaviour, `gnu` or `lld`, below `--personality=` and the program name.
     Personality = "BALD_PERSONALITY",
     /// The LLVM LTO helper, like `--lto-adapter=PATH`.
     LtoAdapter = "BALD_LTO_ADAPTER",
-    /// Windows: `0` disables large pages; see [`large_pages_disabled`].
+    /// Windows: off disables large pages; see [`large_pages_disabled`].
     LargePages = "BALD_LARGE_PAGES",
     /// Worker-pool size when `--threads` is absent.
-    RayonNumThreads = "RAYON_NUM_THREADS",
-    /// Resource limit on merged CTF: bytes.
-    CtfMaxBytes = "BALD_CTF_MAX_BYTES",
-    /// Resource limit on merged CTF: strings.
-    CtfMaxStrings = "BALD_CTF_MAX_STRINGS",
-    /// Resource limit on merged CTF: types.
-    CtfMaxTypes = "BALD_CTF_MAX_TYPES",
-    /// Resource limit on merged CTF: type references.
-    CtfMaxReferences = "BALD_CTF_MAX_REFERENCES",
-    /// Resource limit on merged CTF: dictionaries.
-    CtfMaxDictionaries = "BALD_CTF_MAX_DICTIONARIES",
+    Threads = "BALD_THREADS",
 
-    // Diagnostics and test controls.
+    // Diagnostics and test controls. Every Bald variable outside the README
+    // is named `BALD_INTERNAL_*`, and may change or go in any release.
+    /// Resource limit on merged CTF: bytes.
+    InternalCtfMaxBytes = "BALD_INTERNAL_CTF_MAX_BYTES",
+    /// Resource limit on merged CTF: strings.
+    InternalCtfMaxStrings = "BALD_INTERNAL_CTF_MAX_STRINGS",
+    /// Resource limit on merged CTF: types.
+    InternalCtfMaxTypes = "BALD_INTERNAL_CTF_MAX_TYPES",
+    /// Resource limit on merged CTF: type references.
+    InternalCtfMaxReferences = "BALD_INTERNAL_CTF_MAX_REFERENCES",
+    /// Resource limit on merged CTF: dictionaries.
+    InternalCtfMaxDictionaries = "BALD_INTERNAL_CTF_MAX_DICTIONARIES",
     /// `eager` counts every relink refusal; `0` disables refusal spacing.
-    ReplaceSpacing = "BALD_REPLACE_SPACING",
+    InternalReplaceSpacing = "BALD_INTERNAL_REPLACE_SPACING",
     /// Prints where lazily built shared-library definition maps are first needed.
-    DefsTrace = "BALD_DEFS_TRACE",
+    InternalDefsTrace = "BALD_INTERNAL_DEFS_TRACE",
     /// Names one section whose ICF equivalence hash is explained on stderr.
-    EquivExplain = "BALD_EQUIV_EXPLAIN",
+    InternalEquivExplain = "BALD_INTERNAL_EQUIV_EXPLAIN",
     /// Forces an incremental code-reserve level, for tests of small images.
-    TestIncrementalCodeLevel = "BALD_TEST_INCREMENTAL_CODE_LEVEL",
+    InternalTestIncrementalCodeLevel = "BALD_INTERNAL_TEST_INCREMENTAL_CODE_LEVEL",
     /// Narrows the AArch64 (and ARM, PowerPC) branch range to force thunks.
     InternalTestAarch64BranchRange = "BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE",
     /// `0` keeps PE relinks to the in-place patch.
@@ -71,7 +72,7 @@ vars! {
     /// Set by Bald's GCC LTO wrapper for its MAKE helper.
     InternalGccMakeRoute = "BALD_INTERNAL_GCC_MAKE_ROUTE",
     /// Windows: the handle a link worker reports completion on.
-    EarlyExitWorker = "BALD_EARLY_EXIT_WORKER",
+    InternalEarlyExitWorker = "BALD_INTERNAL_EARLY_EXIT_WORKER",
 
     // Toolchain and platform conventions.
     /// Program search.
@@ -168,16 +169,46 @@ pub fn mimalloc_set(option: &str) -> bool {
     })
 }
 
-/// Windows: `BALD_LARGE_PAGES=0` disables large pages. Read without
-/// allocating, since the allocator asks.
+/// A switch's spelling, in any case: `0`, `off`, `false` or `no` is off;
+/// `1`, `on`, `true` or `yes` is on. Anything else is neither.
+fn switch(value: &[u8]) -> Option<bool> {
+    let is = |words: [&str; 4]| words.iter().any(|word| value.eq_ignore_ascii_case(word.as_bytes()));
+    if is(["0", "off", "false", "no"]) {
+        Some(false)
+    } else if is(["1", "on", "true", "yes"]) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Windows: `BALD_LARGE_PAGES=0` (or another [`switch`] spelling of off)
+/// disables large pages. Read without allocating, since the allocator asks.
 #[cfg(windows)]
 pub fn large_pages_disabled() -> bool {
     use windows_sys::Win32::System::Environment::GetEnvironmentVariableW;
-    let mut setting = [0u16; 2];
+    let mut setting = [0u16; 6];
     // SAFETY: the name is a static NUL-terminated wide string and the buffer
-    // holds the two units passed.
-    let length = unsafe { GetEnvironmentVariableW(windows_sys::core::w!("BALD_LARGE_PAGES"), setting.as_mut_ptr(), 2) };
-    length == 1 && setting[0] == u16::from(b'0')
+    // holds the six units passed.
+    let length = unsafe { GetEnvironmentVariableW(windows_sys::core::w!("BALD_LARGE_PAGES"), setting.as_mut_ptr(), 6) };
+    // A value that fits returns its length, below the buffer's; a longer one
+    // returns the size it needs, and no spelling of a switch is that long.
+    large_pages_off(setting.get(..length as usize).unwrap_or_default())
+}
+
+#[cfg(any(windows, test))]
+fn large_pages_off(value: &[u16]) -> bool {
+    let mut bytes = [0u8; 5];
+    if value.len() > bytes.len() {
+        return false;
+    }
+    for (byte, &unit) in bytes.iter_mut().zip(value) {
+        let Ok(ascii) = u8::try_from(unit) else {
+            return false;
+        };
+        *byte = ascii;
+    }
+    switch(&bytes[..value.len()]) == Some(false)
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -205,7 +236,11 @@ pub fn cache(unprovable: bool) -> CacheMode {
 fn cache_mode_value(value: Option<OsString>) -> CacheMode {
     match value {
         None => CacheMode::Default,
-        Some(value) if value == "0" || value == "off" => CacheMode::Disabled,
+        // An empty value reads as unset; so do spellings of on, which
+        // would otherwise name a cache file `1` or `on`.
+        Some(value) if value.is_empty() => CacheMode::Default,
+        Some(value) if switch(value.as_encoded_bytes()) == Some(true) => CacheMode::Default,
+        Some(value) if switch(value.as_encoded_bytes()) == Some(false) => CacheMode::Disabled,
         Some(value) if !holds_cache(Path::new(&value)) => CacheMode::Disabled,
         Some(value) => CacheMode::Path(PathBuf::from(value)),
     }
@@ -237,7 +272,7 @@ pub fn layout() -> LayoutConfig {
     LayoutConfig { aarch64_branch_range: aarch64_branch_range() }
 }
 
-/// What `RAYON_NUM_THREADS` asks for.
+/// What `BALD_THREADS` asks for.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WorkerConfig(Workers);
 
@@ -268,7 +303,7 @@ impl WorkerConfig {
 }
 
 pub fn workers() -> WorkerConfig {
-    worker_config_value(get(Var::RayonNumThreads))
+    worker_config_value(get(Var::Threads))
 }
 
 fn worker_config_value(raw: Option<OsString>) -> WorkerConfig {
@@ -338,7 +373,12 @@ mod tests {
     #[test]
     fn cache_mode_distinguishes_disable_from_shared_path() {
         assert_eq!(cache_mode_value(None), CacheMode::Default);
-        assert_eq!(cache_mode_value(Some(OsString::from("off"))), CacheMode::Disabled);
+        for off in ["0", "off", "OFF", "false", "no"] {
+            assert_eq!(cache_mode_value(Some(OsString::from(off))), CacheMode::Disabled, "{off}");
+        }
+        for on in ["", "1", "on", "True", "yes"] {
+            assert_eq!(cache_mode_value(Some(OsString::from(on))), CacheMode::Default, "{on:?}");
+        }
         assert_eq!(
             cache_mode_value(Some(OsString::from("/tmp/shared.cache"))),
             CacheMode::Path(PathBuf::from("/tmp/shared.cache"))
@@ -374,6 +414,17 @@ mod tests {
             assert_eq!(default_cache_path(&output), None);
         }
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn large_pages_turn_off_with_any_spelling_of_off() {
+        let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+        for off in ["0", "off", "Off", "false", "no"] {
+            assert!(large_pages_off(&units(off)), "{off}");
+        }
+        for other in ["", "1", "on", "offf", "falsey", "\u{100}"] {
+            assert!(!large_pages_off(&units(other)), "{other:?}");
+        }
     }
 
     #[test]

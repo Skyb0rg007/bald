@@ -86,7 +86,10 @@ fn environment(plan: &Plan) -> BTreeMap<OsString, OsString> {
         env.insert(key.into(), value.into());
     }
     if plan.threads != "auto" {
-        env.insert("RAYON_NUM_THREADS".into(), plan.threads.to_string().into());
+        // Bald reads BALD_THREADS; rayon-based comparison linkers read RAYON_NUM_THREADS.
+        for key in ["BALD_THREADS", "RAYON_NUM_THREADS"] {
+            env.insert(key.into(), plan.threads.to_string().into());
+        }
     }
     env
 }
@@ -269,7 +272,7 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
         process::install_signals()?;
         report["affinity"] = affinity(&plan.affinity)?;
         let env = environment(plan);
-        report["benchmark_env"] = json!({"BALD_CACHE":"0","RAYON_NUM_THREADS":env.get(&OsString::from("RAYON_NUM_THREADS")).map(|s|s.to_string_lossy())});
+        report["benchmark_env"] = json!({"BALD_CACHE":"0","BALD_THREADS":env.get(&OsString::from("BALD_THREADS")).map(|s|s.to_string_lossy())});
         let mut identities = BTreeMap::<PathBuf, String>::new();
         let mut paths = plan.inputs.clone();
         paths.extend(plan.binaries.values().cloned());

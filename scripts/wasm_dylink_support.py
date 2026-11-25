@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def prepare_tools(directory, sdk, linker, *, partial=False):
-    environment = dict(os.environ, EMCC_CORES="2", RAYON_NUM_THREADS="2",
+    environment = dict(os.environ, EMCC_CORES="2", BALD_THREADS="2",
                        EMCC_SKIP_SANITY_CHECK="1")
     if partial:
         environment["BALD_REAL_LINKER"] = str(linker)

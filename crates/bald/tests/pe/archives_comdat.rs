@@ -804,7 +804,7 @@ fn parallel_comdat_and_reachability_match_serial_on_a_large_cyclic_graph() {
     for threads in [1, 4] {
         let output = t.path(&format!("graph-{threads}.exe"));
         run(Command::new(bald_executable())
-            .env("RAYON_NUM_THREADS", threads.to_string())
+            .env("BALD_THREADS", threads.to_string())
             .args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE", "/OPT:REF,NOICF", "/TIMESTAMP:0"])
             .arg(format!("/OUT:{}", output.display()))
             .args([&object, &duplicate]));
@@ -854,7 +854,7 @@ fn archive_prefetch_ignores_unused_malformed_members_but_rejects_selected_ones()
         for selected in [false, true] {
             let mut command = Command::new(bald_executable());
             command
-                .env("RAYON_NUM_THREADS", threads.to_string())
+                .env("BALD_THREADS", threads.to_string())
                 .args(["--no-fork", "/ENTRY:entry", "/SUBSYSTEM:CONSOLE"])
                 .arg(format!("/OUT:{}", t.path("prefetch.exe").display()))
                 .args([&root, &library]);

@@ -168,7 +168,7 @@ def main():
     before = a.before.resolve() if a.before else linker
     directory = a.directory.resolve()
     directory.mkdir(exist_ok=False)
-    env = {**os.environ, 'RAYON_NUM_THREADS': '2', 'EMCC_CORES': '2',
+    env = {**os.environ, 'BALD_THREADS': '2', 'EMCC_CORES': '2',
            'BINARYEN_CORES': '2', 'EMCC_SKIP_SANITY_CHECK': '1', 'LC_ALL': 'C'}
     report = {'status': 'running', 'direct': a.direct,
               'scope': ('native O2; unchanged direct-link arguments; ' if a.direct else
@@ -182,7 +182,7 @@ def main():
               'cpu_affinity': sorted(os.sched_getaffinity(0)), 'uname': list(os.uname()),
               'cpu_model': next(line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
                                 if line.startswith('model name')),
-              'thread_environment': {key: env[key] for key in ('RAYON_NUM_THREADS', 'EMCC_CORES', 'BINARYEN_CORES')},
+              'thread_environment': {key: env[key] for key in ('BALD_THREADS', 'EMCC_CORES', 'BINARYEN_CORES')},
               'cases': []}
     driver = Path(__file__).resolve().with_name('wasm-partial-driver.py')
     route = 'direct' if a.direct else 'partial'

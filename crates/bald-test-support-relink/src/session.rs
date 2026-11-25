@@ -524,7 +524,7 @@ impl<'f> Session<'f> {
             self.diverged = false;
         }
         let mut verdicts = live.verdicts.clone();
-        // A link that rests (`BALD_REPLACE_SPACING=eager`) is made as one no
+        // A link that rests (`BALD_INTERNAL_REPLACE_SPACING=eager`) is made as one no
         // patch is asked of: its bytes are not an `--incremental` link's.
         if self.diverged || live.log.contains("incremental link resting") {
             verdicts.push("diverged");

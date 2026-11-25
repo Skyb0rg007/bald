@@ -187,7 +187,7 @@ def run(args):
                 scripts = [Path(__file__), Path(common.__file__), Path(applications.__file__), Path(probe.__file__), Path(chromium.__file__)]
                 report['harness'] = [common.record(p) for p in scripts]
                 report['debugger'] = common.record(lldb)
-                report['environment'] = {k: os.environ.get(k) for k in ('BALD_LARGE_PAGES', 'RAYON_NUM_THREADS')}
+                report['environment'] = {k: os.environ.get(k) for k in ('BALD_LARGE_PAGES', 'BALD_THREADS')}
             for name in args.only:
                 manifest_path = args.root / f'{name}-capture/capture.json'
                 manifest = json.loads(common.read_text(manifest_path))

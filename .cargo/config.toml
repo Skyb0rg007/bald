@@ -4,7 +4,7 @@
 BALD_PERSONALITY = "gnu"
 # An `--incremental` link stops trying patches for a while after ones that
 # were refused or slow. Tests compare links, not their times: not here.
-BALD_REPLACE_SPACING = "0"
+BALD_INTERNAL_REPLACE_SPACING = "0"
 
 # See scripts/link-ordered.sh.
 [target.x86_64-unknown-linux-gnu]

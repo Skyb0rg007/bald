@@ -173,7 +173,7 @@ def main():
               'diagnostic': args.diagnostic, 'rounds': rounds, 'complete': False, 'workloads': {},
               'started_utc': datetime.now(timezone.utc).isoformat(), 'directory': str(directory),
               'allocator_environment': {'BALD_LARGE_PAGES': os.environ.get('BALD_LARGE_PAGES')},
-              'worker_environment': {'RAYON_NUM_THREADS': os.environ.get('RAYON_NUM_THREADS')}}
+              'worker_environment': {'BALD_THREADS': os.environ.get('BALD_THREADS')}}
     save_json(report_path, report)
     try:
         chromium = load_script('bench-chromium-windows.py', 'chromium_bench')

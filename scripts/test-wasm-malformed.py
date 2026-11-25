@@ -131,7 +131,7 @@ def main():
     a = p.parse_args();d=a.directory.resolve();d.mkdir(parents=True,exist_ok=True)
     tools=[('reference',a.reference.absolute()), *[(f'{i}-{x.name}',x.absolute()) for i,x in enumerate(a.linker)]]
     report={'status':'running','limits':{'wall_seconds':10,'cpu_seconds':5,'address_space_bytes':2*1024**3},'tools':{n:{'path':str(x),'sha256':hashlib.sha256(x.read_bytes()).hexdigest()} for n,x in tools},'runs':[],'failures':[],'reference_observations':[]}
-    env={**os.environ,'RAYON_NUM_THREADS':'2','LLVM_DISABLE_SYMBOLIZATION':'1'}
+    env={**os.environ,'BALD_THREADS':'2','LLVM_DISABLE_SYMBOLIZATION':'1'}
     marker=b'existing output must survive a failed link\n'
     def save(): (d/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     save()

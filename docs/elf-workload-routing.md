@@ -6,7 +6,7 @@ estimated bytes, density, host topology). Constants and precedence live in
 whose boundary tests cover every branch; estimate bounds live in
 [`crates/bald-performance-policy/src/estimate.rs`](../crates/bald-performance-policy/src/estimate.rs).
 
-`--threads=N`, `--no-threads` and `RAYON_NUM_THREADS` (in that precedence)
+`--threads=N`, `--no-threads` and `BALD_THREADS` (in that precedence)
 disable automatic routing and refinement, although very wide explicit pools
 on many-input links still get a narrower bootstrap pool for input expansion.
 

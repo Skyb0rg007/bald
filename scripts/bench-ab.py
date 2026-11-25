@@ -60,7 +60,7 @@ def run(binary, wl, tag, threads=None):
     out = f"{OUTD}/{wl}.{tag}"
     env = bench_env.cold_link_environment()
     if threads:
-        env["RAYON_NUM_THREADS"] = str(threads)
+        env["BALD_THREADS"] = str(threads)
     ms, returncode, drained, _ = bench_exec.run(
         [binary] + args + ["-o", out], cwd=cwd, environment=env
     )

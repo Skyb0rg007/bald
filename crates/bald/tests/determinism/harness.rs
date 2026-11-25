@@ -60,7 +60,7 @@ enum Cache {
 /// One link's settings beyond the case's arguments.
 struct Run {
     threads: Option<usize>,
-    /// Workers through RAYON_NUM_THREADS rather than the option.
+    /// Workers through BALD_THREADS rather than the option.
     env_threads: bool,
     no_fork: bool,
     cache: Cache,
@@ -105,7 +105,7 @@ impl Link {
         let mut command = Command::new(bald());
         command.current_dir(&self.dir);
         for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("BALD_") || key == "RAYON_NUM_THREADS" {
+            if key.to_string_lossy().starts_with("BALD_") {
                 command.env_remove(key);
             }
         }
@@ -117,7 +117,7 @@ impl Link {
         }
         if let Some(n) = run.threads {
             if run.env_threads {
-                command.env("RAYON_NUM_THREADS", n.to_string());
+                command.env("BALD_THREADS", n.to_string());
             } else {
                 command.args(self.threads.args(n));
             }
@@ -256,7 +256,7 @@ pub fn check(link: &Link, mode: &Mode, findings: &mut Findings) {
             link.remove_outputs();
             let got = link.link(&run);
             let how = if run.env_threads {
-                "RAYON_NUM_THREADS"
+                "BALD_THREADS"
             } else if run.no_fork {
                 "threads, --no-fork"
             } else {

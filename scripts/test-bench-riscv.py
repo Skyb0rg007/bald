@@ -90,11 +90,12 @@ class ScorecardTests(unittest.TestCase):
                 MODULE.require_cases(invalid)
 
     def test_automatic_clears_prior_width_and_preserves_unrelated_options(self):
-        environment = {'LC_ALL': 'C', 'RAYON_NUM_THREADS': '96'}
+        environment = {'LC_ALL': 'C', 'BALD_THREADS': '96', 'RAYON_NUM_THREADS': '96'}
         automatic = MODULE.thread_environment(environment, 0)
         self.assertEqual(automatic, {'LC_ALL': 'C'})
-        self.assertEqual(environment['RAYON_NUM_THREADS'], '96')
-        self.assertEqual(MODULE.thread_environment(automatic, 48)['RAYON_NUM_THREADS'], '48')
+        self.assertEqual(environment['BALD_THREADS'], '96')
+        sized = MODULE.thread_environment(automatic, 48)
+        self.assertEqual((sized['BALD_THREADS'], sized['RAYON_NUM_THREADS']), ('48', '48'))
         for option in ('--threads={threads}', '--thread-count={threads}'):
             command = ['wild', '--no-fork', option, '-m', 'elf64lriscv']
             self.assertEqual(MODULE.thread_command(command, 0), ['wild', '--no-fork', '-m', 'elf64lriscv'])

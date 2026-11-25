@@ -18,7 +18,7 @@ class Generations(unittest.TestCase):
             with self.subTest(target=target),tempfile.TemporaryDirectory(prefix='bald-pe-generation-') as directory:
                 d=Path(directory)
                 def run(args,**env):
-                    r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE=str(d/'cache'),RAYON_NUM_THREADS='1',**env),capture_output=True,timeout=90)
+                    r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE=str(d/'cache'),BALD_THREADS='1',**env),capture_output=True,timeout=90)
                     self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'));return r.stderr.decode(errors='replace')
                 def compile(name,code):
                     (d/(name+'.c')).write_text(code)

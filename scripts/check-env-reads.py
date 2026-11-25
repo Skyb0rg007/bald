@@ -3,7 +3,9 @@
 
 Production code reads the environment through `bald_env` (its `Var` enum
 lists every variable). Tests, benchmarks, build scripts and build tooling
-may read the environment directly.
+may read the environment directly. Each `BALD_*` variable in `Var` is either
+in the README's table or named `BALD_INTERNAL_*`, which carries no stability
+promise.
 """
 
 from pathlib import Path
@@ -77,6 +79,26 @@ def accesses(source: Path) -> tuple[list[int], list[Path]]:
     return lines, test_files
 
 
+VARIABLE = re.compile(r'=\s*"(BALD_[A-Z0-9_]+)"')
+DOCUMENTED = re.compile(r"^\| `(BALD_[A-Z0-9_]+)` \|", re.MULTILINE)
+
+
+def naming(root: Path) -> list[str]:
+    """Bald's variables that are neither in the README nor named internal."""
+    listing, readme = root / "crates/bald-env/src/lib.rs", root / "README.md"
+    if not listing.exists():
+        return []
+    names = set(VARIABLE.findall(listing.read_text("utf-8")))
+    documented = set(DOCUMENTED.findall(readme.read_text("utf-8"))) if readme.exists() else set()
+    problems = [
+        f"{name}: not in the README's table; name it BALD_INTERNAL_* or document it"
+        for name in sorted(names - documented)
+        if not name.startswith("BALD_INTERNAL_")
+    ]
+    problems += [f"{name}: in the README's table but not in bald_env::Var" for name in sorted(documented - names)]
+    return problems
+
+
 def main(root: Path | None = None) -> int:
     root = root if root is not None else Path(__file__).resolve().parent.parent
     found = []
@@ -98,6 +120,10 @@ def main(root: Path | None = None) -> int:
         print(entry)
     if found:
         print("env-reads: add the variable to bald_env::Var and read it with bald_env::get")
+        return 1
+    if problems := naming(root):
+        for entry in problems:
+            print(f"env-reads: {entry}")
         return 1
     print("env-reads: OK")
     return 0

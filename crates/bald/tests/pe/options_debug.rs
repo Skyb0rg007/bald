@@ -1529,7 +1529,7 @@ fn failed_image_or_pdb_write_cleans_up_both_outputs() {
                     "/nodefaultlib",
                     "/debug:full",
                 ])
-                .env("RAYON_NUM_THREADS", "2")
+                .env("BALD_THREADS", "2")
                 .arg(format!("/out:{}", image.display()))
                 .arg(format!("/pdb:{}", pdb.display()))
                 .arg(&object)

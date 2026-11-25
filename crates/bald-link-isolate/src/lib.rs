@@ -28,7 +28,6 @@ pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {
         // Insert before a positional-only tail, retaining literal input names.
         let end = arguments.iter().position(|s| s == "--").unwrap_or(arguments.len());
         arguments.insert(end, format!("--threads={maximum}"));
-        command.env("RAYON_NUM_THREADS", maximum.to_string());
     }
     let output = command
         .args(arguments)

@@ -22,7 +22,7 @@ class ScalingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'placeholder'):
             m.validate_commands('wasm', manifest, {**arms, 'bald': {'command': ['bald', '--threads=8']}})
         with self.assertRaisesRegex(ValueError, 'policy'):
-            m.validate_commands('wasm', {**manifest, 'environment': {'RAYON_NUM_THREADS': '8'}}, arms)
+            m.validate_commands('wasm', {**manifest, 'environment': {'BALD_THREADS': '8'}}, arms)
 
     def test_epyc_grid_keeps_smt_and_defaults_separate(self):
         rows = [dict(cpu=i, core=i % 48, socket=0) for i in range(96)]

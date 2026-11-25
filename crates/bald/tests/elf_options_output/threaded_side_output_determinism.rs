@@ -30,7 +30,7 @@ fn run(command: &mut Command) {
 fn bald_as(t: &P, name: &str) -> Command {
     let link = bald_test_support_base::bald_as(t.dir.path(), name);
     let mut command = Command::new(link);
-    command.env("BALD_CACHE", "0").env("RAYON_NUM_THREADS", "4").current_dir(t.dir.path());
+    command.env("BALD_CACHE", "0").env("BALD_THREADS", "4").current_dir(t.dir.path());
     command
 }
 

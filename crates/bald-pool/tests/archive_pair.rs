@@ -78,7 +78,7 @@ fn archive_hints_preserve_environment_controls() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "archive_hints_preserve_environment_controls"])
             .env("BALD_TEST_ARCHIVE_WORKER_CHILD", "1")
-            .env("RAYON_NUM_THREADS", value)
+            .env("BALD_THREADS", value)
             .output()
             .unwrap();
         assert!(result.status.success(), "{value}: {}", String::from_utf8_lossy(&result.stdout));

@@ -645,6 +645,7 @@ def main() -> int:
 
     environment = os.environ.copy()
     for name in (
+        "BALD_THREADS",
         "RAYON_NUM_THREADS",
         "BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE",
     ):

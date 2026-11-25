@@ -1,5 +1,5 @@
 //! Worker-pool sizing and lifecycle. Explicit thread options take precedence
-//! over `RAYON_NUM_THREADS`, then automatic policy.
+//! over `BALD_THREADS`, then automatic policy.
 
 use bald_pool_policy::{AutomaticRoute, ExpandedWorkload, PRODUCTION, PeRoute, SinglePoolWorkload, Workload};
 use bald_pool_topology::TopologySnapshot;
@@ -59,7 +59,7 @@ fn automatic_route_for_capacity(inputs: usize, bytes: Option<u64>, capacity: usi
 }
 
 /// Select the normal automatic ELF route when no explicit width overrides it.
-/// `--threads=N` and `RAYON_NUM_THREADS` keep their single-pool meaning.
+/// `--threads=N` and `BALD_THREADS` keep their single-pool meaning.
 pub fn automatic_route(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,

@@ -72,7 +72,7 @@ fn environment_requests_obey_the_same_bound_and_explicit_precedence() {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "environment_requests_obey_the_same_bound_and_explicit_precedence"])
             .env("BALD_TEST_WORKER_CHILD", "1")
-            .env("RAYON_NUM_THREADS", requested.to_string())
+            .env("BALD_THREADS", requested.to_string())
             .output()
             .unwrap();
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));

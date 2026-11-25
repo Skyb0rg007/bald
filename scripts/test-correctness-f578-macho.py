@@ -20,7 +20,7 @@ class MachoCases(unittest.TestCase):
         self.root = Path(temp.name)
         (self.root/'ld64.lld').symlink_to(BINARY)
         (self.root/'libSystem.tbd').write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos, arm64-maccatalyst, x86_64-maccatalyst ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ arm64-macos, x86_64-macos, arm64-maccatalyst, x86_64-maccatalyst ]\n    symbols: [ dyld_stub_binder, __tlv_bootstrap ]\n...\n')
-        self.env = dict(os.environ, BALD_CACHE='0', RAYON_NUM_THREADS='1')
+        self.env = dict(os.environ, BALD_CACHE='0', BALD_THREADS='1')
     def run_cmd(self, args, success=True):
         result = subprocess.run(list(map(str,args)), cwd=self.root, env=self.env, capture_output=True, text=True, timeout=90)
         self.assertEqual(result.returncode == 0, success, (args,result.stderr))

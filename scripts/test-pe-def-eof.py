@@ -44,7 +44,7 @@ def main():
 
         def run(argv, cache='0'):
             return subprocess.run(list(map(str, argv)), capture_output=True,
-                                  env=dict(os.environ, BALD_CACHE=cache, RAYON_NUM_THREADS='1'), timeout=120)
+                                  env=dict(os.environ, BALD_CACHE=cache, BALD_THREADS='1'), timeout=120)
 
         def checked(argv):
             result = run(argv)

@@ -3476,7 +3476,7 @@ fn links_no_patch_is_tried_for_keep_nothing_for_one_but_the_last() {
     let relink = |t: &TestDir, cold: bool| {
         let image = t.path(if cold { "fresh" } else { "out" });
         let mut command = driver(t, "cc");
-        command.args(LINK).arg("-o").arg(&image).args(&inputs).env_remove("BALD_REPLACE_SPACING");
+        command.args(LINK).arg("-o").arg(&image).args(&inputs).env_remove("BALD_INTERNAL_REPLACE_SPACING");
         let out = command.env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") }).output().unwrap();
         assert_success(&out);
         (image, String::from_utf8_lossy(&out.stderr).into_owned())
