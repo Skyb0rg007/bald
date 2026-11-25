@@ -666,12 +666,13 @@ fn new_references_to_local_imports_link_in_full() {
     assert!(stderr(&out).contains(&warning(&c)), "{}", stderr(&out));
 }
 
-/// A fresh link imports only what something refers to: a patch after
-/// which nothing refers to an import any more links in full, rather than
-/// keep the import (and its thunk) in the image. The last references may
-/// go in separate patches, and there may be many.
+/// A patch after which nothing refers to an import any more keeps it while
+/// its DLL serves other imports in use, as it keeps code nothing reaches:
+/// the loader still loads the same DLLs. The last references may go in
+/// separate patches, and there may be many. (`dropped_uses` covers the
+/// last import from a DLL, which links in full.)
 #[test]
-fn imports_left_unreferenced_link_in_full() {
+fn imports_left_unreferenced_stay_while_their_dll_is_used() {
     if !tools() {
         return;
     }
@@ -701,9 +702,11 @@ fn imports_left_unreferenced_link_in_full() {
         } else {
             (0..callers).for_each(|i| drop(caller(i, drop_b)));
         }
-        assert_full(&link(&t, &inputs), &context, "import would no longer");
+        // other.dll still serves ext_a: the patch keeps the unused ext_b,
+        // and the loader loads what a full link's image would make it load.
+        assert_patched(&link(&t, &inputs), &context);
         let imports = readobj(&["--coff-imports"], &t.path("app.exe"));
-        assert!(!imports.contains("ext_b"), "{context}: {imports}");
+        assert!(imports.contains("ext_b"), "{context}: {imports}");
     }
 }
 
@@ -756,7 +759,7 @@ fn local_imports_left_unreferenced_link_in_full() {
     let inputs: [&Path; 2] = [&main, &a];
     link(&t, &inputs);
     cc(&t, "a.c", "extern int val;int f(int x){return val+x+3;}");
-    assert_full(&link(&t, &inputs), "dropped", "import would no longer");
+    assert_full(&link(&t, &inputs), "dropped", "a local import would no longer");
     let app = fs::read(t.path("app.exe")).unwrap();
     assert!(app == fs::read(scratch(&t, &inputs, &[])).unwrap());
 }

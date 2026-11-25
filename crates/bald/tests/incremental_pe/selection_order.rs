@@ -2,6 +2,7 @@
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
+use crate::support::{assemble, link_incremental};
 use bald_test_support_pe::pe::{P, has, run, tools};
 use std::process::Command;
 #[test]
@@ -252,39 +253,6 @@ fn new_codegen_units_keep_native_patching_with_archive_dependency_tracking() {
             }
         }
     }
-}
-
-/// Assemble `source` for x86-64 MinGW into `<dir>/<name>.obj`.
-fn assemble(t: &P, name: &str, source: &str) {
-    std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
-    run(Command::new("clang")
-        .args(["-target", "x86_64-w64-windows-gnu", "-c"])
-        .arg(t.path(&format!("{name}.s")))
-        .arg("-o")
-        .arg(t.path(&format!("{name}.obj"))));
-}
-
-/// An /INCREMENTAL link of `inputs` into `app.exe`, with its cache, and its log.
-fn link_incremental(t: &P, inputs: &[&str]) -> String {
-    let output = Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "--stats",
-            "/incremental",
-            "/nodefaultlib",
-            "/entry:entry",
-            "/subsystem:console",
-            "/opt:noref",
-            "/safeseh:no",
-            "/machine:x64",
-        ])
-        .arg(format!("/out:{}", t.path("app.exe").display()))
-        .args(inputs.iter().map(|input| t.path(input)))
-        .env("BALD_CACHE", t.path("app.cache"))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stderr).unwrap()
 }
 
 /// A changed archive too large for the byte-level fast relink to inspect

@@ -108,15 +108,37 @@ pub fn dropped(
         }
     };
     // An import nothing refers to any more: a full link would not import
-    // it (nor make its thunk, or a local import's pointer).
+    // it (nor make its thunk, or a local import's pointer). The patch keeps
+    // it, as it keeps code nothing reaches, while its DLL has other imports
+    // that are still used: the loader then loads the same DLLs, and binding
+    // one more of their exports does nothing else. Without one, a full link
+    // would not load the DLL at all, nor run its initialization.
     let local = |key: u128| (state.local_imports).binary_search(&(key, u32::MAX)).is_ok();
-    let live_imports = std::cell::OnceCell::new();
-    if keys.iter().any(|&key| {
-        if !(matches!(state.resolve_key(key), Some(Resolved::Address(_))) || local(key))
+    // The imports still referred to, by spec, and the DLLs they load.
+    let live = std::cell::OnceCell::new();
+    let live = || {
+        live.get_or_init(|| {
+            let specs: FxHashSet<u32> = (state.importable.names.iter())
+                .filter(|(key, _)| !unreferenced(*key))
+                .map(|(_, entry)| entry >> 1)
+                .collect();
+            let dlls: FxHashSet<Vec<u8>> = (specs.iter())
+                .filter_map(|&spec| state.importable.specs.get(spec as usize))
+                .map(|spec| spec.dll.to_ascii_lowercase())
+                .collect();
+            (specs, dlls)
+        })
+    };
+    let retired = keys.iter().find_map(|&key| {
+        let local = local(key);
+        if !(matches!(state.resolve_key(key), Some(Resolved::Address(_))) || local)
             || !unreferenced(key)
             || managed_import(key)
         {
-            return false;
+            return None;
+        }
+        if local {
+            return Some("a local import would no longer be referenced");
         }
         // A function thunk and its __imp_ cell name the same loader import.
         // Changing how a source calls it does not retire that import.
@@ -126,22 +148,42 @@ pub fn dropped(
             .binary_search_by_key(&key, |entry| entry.0)
             .ok()
             .map(|at| state.importable.names[at].1 >> 1);
-        alias.is_none_or(|spec| {
-            !live_imports
-                .get_or_init(|| {
-                    state
-                        .importable
-                        .names
-                        .iter()
-                        .filter(|(key, _)| !unreferenced(*key))
-                        .map(|(_, entry)| entry >> 1)
-                        .collect::<FxHashSet<_>>()
-                })
-                .contains(&spec)
-        })
-    }) {
-        return Some("an import would no longer be referenced".into());
+        let Some(spec) = alias else {
+            return Some("an import would no longer be referenced");
+        };
+        let (specs, dlls) = live();
+        let loaded = (state.importable.specs.get(spec as usize))
+            .is_some_and(|spec| dlls.contains(&spec.dll.to_ascii_lowercase()));
+        (!specs.contains(&spec) && !loaded).then_some("the last import from a DLL would no longer be referenced")
+    });
+    if let Some(reason) = retired {
+        return Some(reason.into());
     }
+    // Whether the name's definer was its only user: a member's own use,
+    // such as of a string literal's COMDAT, never pulled the member in.
+    let self_only = |key: u128, owner: u32| {
+        let start = state.referenced.partition_point(|r| r.0 < key);
+        let patched_users = (state.referenced[start..].iter()).take_while(|r| r.0 == key).map(|r| r.1);
+        let full_link_users = state.names.search(key).ok().map(|at| {
+            match state.referencers.binary_search_by_key(&(at as u32), |r| r.0) {
+                Ok(i) => {
+                    let end =
+                        (state.referencers.get(i + 1)).map_or(state.referencer_objects.len(), |next| next.1 as usize);
+                    Some(state.referencer_objects[state.referencers[i].1 as usize..end].to_vec())
+                }
+                // Many users or a root, or the full link's users are unknown.
+                Err(_) => None,
+            }
+        });
+        let Some(Some(full_link_users)) = full_link_users.or(Some(Some(Vec::new()))) else {
+            return false;
+        };
+        full_link_users
+            .into_iter()
+            .filter(|&user| !state.superseded(user))
+            .chain(patched_users)
+            .all(|user| user == owner)
+    };
     // Most names something else still refers to; only the rest need their
     // definer looked up.
     let owner = keys.into_iter().find_map(|key| {
@@ -152,7 +194,7 @@ pub fn dropped(
             return None;
         };
         let owner = state.owner_of(rva)?;
-        member(owner).then_some(owner)
+        (member(owner) && !self_only(key, owner as u32)).then_some(owner)
     })?;
     let effects = (0..state.objects.len()).any(|index| {
         let object = &state.objects[index];
