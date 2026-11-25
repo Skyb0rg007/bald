@@ -18,8 +18,7 @@ const HUGE: usize = 2 << 20;
 
 /// Undo a `PR_SET_THP_DISABLE` inherited from a parent process: the flag
 /// survives fork and exec and silently turns off transparent huge pages,
-/// and with them every huge-page decision below. Mold clears it too; its
-/// Chromium debug link took 6.2 s instead of 3.4 s under such a parent.
+/// and with them every huge-page decision below. Mold clears it too.
 pub fn clear_inherited_thp_disable() {
     #[cfg(target_os = "linux")]
     // SAFETY: both prctl calls take no pointers; the get returns 0 or 1.
@@ -78,9 +77,8 @@ pub fn configure(input_bytes: u64) {
             };
             // Large buffers outside the magazine take huge pages from free
             // blocks but not past them: on fragmented memory, unbounded
-            // advice made their faults compact synchronously (Chrome debug
-            // 3.8 s -> 4.1-4.5 s), while a share of half of free huge memory
-            // left too many of them on small pages (+3.5%).
+            // advice made their faults compact synchronously, while a share
+            // of half of free huge memory left too many of them on small pages.
             LARGE.store(bytes / HUGE * HUGE, Ordering::Relaxed);
             HEAP.store(total / 3 / HUGE * HUGE, Ordering::Relaxed);
             ARENA.store(total * 2 / 3 / HUGE * HUGE, Ordering::Relaxed);

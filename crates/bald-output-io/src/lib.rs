@@ -648,8 +648,6 @@ fn displaced_path(path: &Path) -> PathBuf {
     unreachable!()
 }
 
-// Platform policy stays outside the shared replacement/transaction sequence.
-
 fn open_output_mode(
     path: &Path,
     transaction: &OutputTransaction,

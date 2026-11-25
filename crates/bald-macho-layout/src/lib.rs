@@ -361,7 +361,6 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
     } else {
         header_and_cmds
     };
-    // __TEXT layout: sections begin after the header+commands.
     let mut addr = base.checked_add(header_and_cmds).context("Mach-O image base plus header size exceeds u64")?;
     for &i in &text_out {
         let i = i.index();

@@ -55,7 +55,6 @@ impl<'f, 'i> Overlay<'f, 'i> {
         }
     }
 
-    /// The file under the overlay.
     pub fn file(&self) -> &'f File {
         self.file
     }
@@ -137,12 +136,10 @@ impl<'f, 'i> Overlay<'f, 'i> {
         self.pages.get(&index).map(|(_, current)| current.as_ref())
     }
 
-    /// Where writes must stop.
     pub fn limit(&self) -> u64 {
         self.limit
     }
 
-    /// Put `bytes` at file offset `at`.
     pub fn write(&mut self, at: u64, bytes: &[u8]) -> Option<()> {
         self.write_inner(at, bytes, None)
     }
@@ -205,7 +202,6 @@ impl<'f, 'i> Overlay<'f, 'i> {
         Some(())
     }
 
-    /// Zero `len` bytes at file offset `at`.
     pub fn zero(&mut self, at: u64, len: u64) -> Option<()> {
         self.fill(at, len, 0)
     }

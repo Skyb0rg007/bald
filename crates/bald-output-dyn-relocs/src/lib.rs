@@ -397,8 +397,8 @@ impl Capture for Track {
         let _ = bald_elf_incr_loader::record(session, generation, path, member, sites);
     }
 }
-// The ordinary specialization retains exactly the old run representation:
-// its capture field is zero-sized, with no additional per-input allocation.
+// The ordinary specialization's capture field is zero-sized, with no
+// additional per-input allocation.
 struct FileRelocations<C: Capture = Ignore> {
     relative: Vec<Rela>,
     cet: C::Rows,

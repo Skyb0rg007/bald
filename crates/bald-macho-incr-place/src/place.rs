@@ -323,8 +323,7 @@ pub fn prepare(
                 globals.insert(name, def);
                 continue;
             }
-            // Not a recorded global: an import, old or new. Rare enough to
-            // spell out.
+            // Not a recorded global: an import, old or new.
             declared_imports.insert(name, symbol.n_desc & bald_macho_types::N_WEAK_REF != 0);
             let spelled = text(name);
             if let Some(import) = state.import(&spelled) {
@@ -385,7 +384,6 @@ pub fn prepare(
             imports.tlv.insert(name, slot);
         }
     }
-    // Each atom's symbols and key, for liveness and placement alike.
     let (symbols_by_atom, keys): (Vec<Vec<Vec<usize>>>, Vec<Vec<u64>>) = {
         use rayon::prelude::*;
         (objects.par_iter())

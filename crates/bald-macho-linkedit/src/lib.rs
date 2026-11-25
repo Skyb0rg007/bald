@@ -109,7 +109,6 @@ impl LinkeditLayout {
                 int_context_message(conversion_error, format!("Mach-O {name} payload exceeds 4 GiB"))
             })
         };
-        // `offset` past `len` bytes, 8-aligned when `align`.
         // `offset` past `len` bytes of the `name` piece, 8-aligned when
         // `align`.
         let after = |offset: u32, len: u32, align: bool, name: &str| -> Result<u32> {

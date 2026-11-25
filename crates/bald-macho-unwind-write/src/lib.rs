@@ -69,7 +69,6 @@ pub(crate) fn dwarf_mode(arch: Arch) -> u32 {
     }
 }
 
-/// Inputs needed to synthesize the final `__unwind_info` section.
 pub struct UnwindInfoInputs<'a> {
     pub arch: Arch,
     pub unwind_sec: OutputSectionId,
@@ -250,8 +249,7 @@ fn finish(mut entries: Vec<UnwindEntry>, end_off: u32) -> (Vec<UnwindEntry>, u32
 /// personality's GOT slot, by its index.
 pub(crate) fn personalities(inputs: &UnwindInfoInputs<'_>) -> Result<Vec<u32>> {
     let &UnwindInfoInputs { imports, personality_indices: pers_idx, base, .. } = inputs;
-    // Personalities array: GOT-slot image offset per discovered personality,
-    // ordered by their assigned index. The slot is the import GOT's for a
+    // The slot is the import GOT's for a
     // dylib's personality, the local GOT's for one defined here.
     let mut personalities = vec![0u32; pers_idx.len()];
     for (key, &i) in pers_idx {

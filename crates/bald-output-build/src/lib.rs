@@ -463,8 +463,7 @@ pub fn build_jobs<'link>(
     let validated = ValidatedJobInputs;
     // Stage 2: totals per output section, group order, and each file's start
     // slot within each group.
-    // Chunks of files sum their counts in parallel; Chrome's matrix has
-    // two million entries, which two serial walks took 3 ms to cover.
+    // Chunks of files sum their counts in parallel.
     let files_per_chunk = per_file.len().div_ceil(rayon::current_num_threads() * 2).max(256);
     let chunk_totals: Vec<Vec<u32>> = per_file
         .par_chunks(files_per_chunk)

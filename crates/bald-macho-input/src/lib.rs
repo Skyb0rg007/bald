@@ -1,7 +1,3 @@
-//! Parsing of Mach-O 64-bit relocatable object files (arm64 / x86-64).
-//!
-//! We read the whole object into memory and index its segments' sections,
-//! symbol table (nlist_64 + string table) and per-section relocation arrays.
 //! Mach-O objects carry a single anonymous `LC_SEGMENT_64` holding every
 //! section; we flatten that into one section list.
 

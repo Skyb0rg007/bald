@@ -66,7 +66,6 @@ impl<'link> PatchSource<'link> {
         (sections.iter()).map(|section| bald_macho_core::OutSec { parts: Vec::new(), ..section.clone() }).collect()
     }
 
-    /// Each output section's file offset.
     pub fn offsets(sections: &[bald_macho_core::OutSec]) -> Vec<u64> {
         (sections.iter()).map(|section| u64::from(section.offset)).collect()
     }

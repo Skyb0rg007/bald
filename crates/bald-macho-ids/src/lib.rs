@@ -171,7 +171,6 @@ const _: [(); 8] = [(); std::mem::size_of::<InputSymbolId>()];
 /// an address no table marks significant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Naming {
-    /// No symbol names it.
     #[default]
     Unnamed,
     /// Only marked symbols name it.
@@ -181,7 +180,6 @@ pub enum Naming {
 }
 
 impl Naming {
-    /// Note one more symbol naming the atom.
     pub fn note(&mut self, marked: bool) {
         *self = match (*self, marked) {
             (Self::Unnamed | Self::Marked, true) => Self::Marked,
@@ -189,7 +187,6 @@ impl Naming {
         };
     }
 
-    /// Named, and only by marked symbols.
     pub fn only_marked(self) -> bool {
         self == Self::Marked
     }

@@ -60,7 +60,6 @@ pub struct SyntheticSections {
     pub objc_methname_base: u64,
     pub objc_stubs: Option<OutputSectionId>,
     pub objc_stubs_base: u64,
-    /// One selector stub's size, by architecture.
     pub objc_stub_size: usize,
     pub objc_selrefs: Option<OutputSectionId>,
     pub objc_selrefs_base: u64,

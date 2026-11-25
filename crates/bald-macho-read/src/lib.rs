@@ -105,7 +105,6 @@ pub fn validate_string_table(name: &str, table: &[u8], what: &str) -> Result<()>
     Ok(())
 }
 
-/// Detect whether a byte slice begins with a 64-bit Mach-O magic.
 pub fn is_macho(data: &[u8]) -> bool {
     bald_binary_read::read_u32_le(data, 0) == Some(MH_MAGIC_64)
 }

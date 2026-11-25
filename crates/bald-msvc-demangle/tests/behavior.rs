@@ -149,7 +149,7 @@ fn mutations_truncations_and_arbitrary_bytes() {
     deep.extend_from_slice(b"HEA");
     assert!(demangle(&deep).is_none());
     check_arbitrary(&mut state, &deep);
-    // Every byte value occurs in a string escape; this previously caught arithmetic overflow.
+    // Every byte value occurs in a string escape.
     for byte in 0u8..=255 {
         let input = format!("??_C@_01A@?${}{}@", (b'A' + byte / 16) as char, (b'A' + byte % 16) as char);
         check_arbitrary(&mut state, input.as_bytes());

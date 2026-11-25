@@ -87,7 +87,6 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         bald_macho_atoms::split_atoms(objects);
     }
     bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
-    // Both only read the split atoms.
     let objects: &[MachoObject] = objects;
     let (literal_folds, unwind_edges) = rayon::join(
         || {

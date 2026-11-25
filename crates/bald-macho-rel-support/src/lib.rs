@@ -18,7 +18,6 @@ use bald_macho_types::{
     X86_64_RELOC_UNSIGNED, to_name16,
 };
 
-/// One merged output section.
 pub struct OutSect {
     pub segname: String,
     pub sectname: String,

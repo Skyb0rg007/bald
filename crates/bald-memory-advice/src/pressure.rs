@@ -4,9 +4,7 @@
 //! the link starts. Other processes (a parallel build's compilers, or other
 //! links that priced the same free blocks) and the link's own page cache
 //! use those blocks too. Once none is left, every fault in an advised
-//! range compacts memory synchronously: beside a test suite, Chrome
-//! release's 110 ms write phase took 750 ms, with 5.3 CPU-seconds in
-//! `__alloc_pages_direct_compact` for 120 MB of late allocations.
+//! range compacts memory synchronously.
 //!
 //! A large link therefore samples the free blocks again as it allocates, at
 //! most every few milliseconds, and gives the advice up for everything it

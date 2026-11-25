@@ -77,7 +77,6 @@ pub struct ApplyInput {
     pub tls_desc: TlsDesc,
     /// A weak reference nothing defines: calls to it become NOPs.
     pub undef_weak: bool,
-    /// The branch target is Thumb code.
     pub thumb_target: bool,
     /// The target is a PLT entry, whose Thumb stub is 4 bytes before it.
     pub plt_entry: bool,
@@ -154,7 +153,6 @@ fn fits(v: i64, bits: u32) -> bool {
     (-lim..lim).contains(&v)
 }
 
-/// Apply one ARM relocation.
 pub fn apply<const BE: bool>(dst: &mut [u8], mut input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     if bald_elf_arm::static_base_relative(input.rtype) {
         let kind = input.rtype;

@@ -24,9 +24,7 @@ pub struct ApplyInput {
     rtype: u32,
     /// S: for a call through a PLT, the PLT entry (L).
     symbol: i64,
-    /// A.
     addend: i64,
-    /// P.
     place: i64,
     /// TP: the thread pointer a TLS block image would have.
     thread_pointer: i64,
@@ -54,7 +52,6 @@ pub const fn is_call(rtype: u32) -> bool {
     matches!(classify(rtype), Some((Op::Plt | Op::PltOff, _)))
 }
 
-/// Apply one m68k relocation to `dst`.
 pub(crate) fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     let ApplyInput { offset, rtype, symbol: s, addend: a, place: p, thread_pointer: tp, dtp, got, got_slot } = input;
     let Some((op, width)) = classify(rtype) else {

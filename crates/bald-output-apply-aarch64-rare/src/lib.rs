@@ -44,7 +44,6 @@ fn imm16(v: i64) -> u32 {
     ((v & 0xffff) as u32) << 5
 }
 
-/// Apply one of this crate's relocations.
 #[cold]
 #[inline(never)]
 pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> Result<()> {

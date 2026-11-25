@@ -97,7 +97,6 @@ pub fn window_bytes(object: &MachoObject, section: &MachoSection) -> u64 {
     hash
 }
 
-/// Whether the object is one a patch can handle at all.
 pub fn supported(object: &MachoObject) -> bool {
     matches!(object.cputype, CPU_TYPE_ARM64 | CPU_TYPE_X86_64)
 }

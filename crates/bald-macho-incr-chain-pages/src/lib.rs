@@ -142,7 +142,6 @@ pub struct PageChains<'a> {
 #[derive(Clone, Copy)]
 enum NextChain {
     Done,
-    /// The page's only chain.
     Single(u16),
     /// The overflow list entry at this blob offset.
     Overflow(usize),

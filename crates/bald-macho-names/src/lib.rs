@@ -178,7 +178,6 @@ impl ObjectNames {
 }
 
 impl<'n> NameTable<'n> {
-    /// A table with room for `names` distinct names before it grows.
     pub fn with_capacity(names: usize) -> Self {
         Self {
             storage: NameStorage {
@@ -250,7 +249,6 @@ impl<'n> NameTable<'n> {
         (index < self.len()).then(|| NameId::from_usize_unchecked(index))
     }
 
-    /// Total bytes of every distinct name.
     #[inline]
     pub fn name_bytes(&self) -> usize {
         self.storage.bytes

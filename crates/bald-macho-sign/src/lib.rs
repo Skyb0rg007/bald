@@ -162,7 +162,6 @@ pub fn build_with_hashes(
     out.extend_from_slice(&exec_base.to_be_bytes());
     out.extend_from_slice(&exec_limit.to_be_bytes());
     out.extend_from_slice(&exec_flags.to_be_bytes());
-    // Identifier string.
     out.extend_from_slice(ident.as_bytes());
     out.push(0);
     if hashes.len() != n_slots {

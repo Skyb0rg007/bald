@@ -51,7 +51,6 @@ pub struct ImportSlots {
     pub weak: bool,
     /// Whether the image imported it before this patch.
     pub known: bool,
-    /// Its new stub's address, if it gained one.
     pub stub: Option<u64>,
     pub got: Got,
     /// The GOT entry is the name's TLV descriptor cell.

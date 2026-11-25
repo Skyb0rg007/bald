@@ -192,8 +192,6 @@ pub fn apply_section<'link, const BE: bool>(
         Ok((value as i64).wrapping_add(mapped).wrapping_sub(addend))
     };
     let sa = |idx: u32, addend: i64| sym_val(idx, addend).map(|v| v.wrapping_add(addend));
-    // can bind (and interpose) it; everything else resolves straight to the
-    // definition. Mirrors the aarch64 apply and the CALL_PLT scan decision.
     let call_target = |idx: u32, addend: i64| -> Result<i64> {
         if let Some(dynamic) = layout.dynamic.as_ref() {
             let i = idx as usize;
@@ -264,7 +262,6 @@ pub fn apply_section<'link, const BE: bool>(
         };
         Ok(value)
     };
-    // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let tpoff = |sym: u32, addend: i64| -> Result<i64> {
         let value = sa(sym, 0)?;
         let id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym));

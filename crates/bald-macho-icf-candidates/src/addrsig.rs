@@ -28,7 +28,6 @@ fn table(obj: &MachoObject) -> Option<Vec<SymbolId>> {
         .collect()
 }
 
-/// The global names some object marks significant.
 pub(crate) fn significant_names(objects: &[MachoObject], object_names: &ObjectNames) -> FxHashSet<NameId> {
     let mut names = FxHashSet::default();
     for (oi, obj) in objects.iter().enumerate() {

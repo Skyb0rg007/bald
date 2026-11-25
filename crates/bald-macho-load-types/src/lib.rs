@@ -89,7 +89,7 @@ impl<L: Iterator, P: Iterator<Item = L::Item>> Iterator for DefinedNames<L, P> {
                 if *started {
                     names.size_hint()
                 } else {
-                    // The previous optional flat-map had no upper bound until opened.
+                    // Unbounded until opened.
                     (0, None)
                 }
             }

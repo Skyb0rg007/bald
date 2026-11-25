@@ -1,4 +1,4 @@
-//! Paired saved-GSI parsing control; baseline is the pre-audit parser.
+//! Paired saved-GSI parsing control.
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::u32_at;
 use bald_pdb_globals::globals::GlobalsHash;

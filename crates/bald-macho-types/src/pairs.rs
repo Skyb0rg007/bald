@@ -12,7 +12,6 @@ use crate::{ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, Relocat
 /// Where an entry stands in a symbol-difference pair.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pairing {
-    /// An ordinary relocation.
     Single,
     /// A SUBTRACTOR entry, with the minuend after it if there is one.
     Subtrahend(Option<RelocationInfo>),

@@ -30,7 +30,6 @@ pub enum RefinementTarget {
     Name(NameId),
     /// An object-local GOT slot, whose address differs even for aliases.
     Slot(InputSymbolId),
-    /// An absolute target value.
     Constant(u64),
     /// Compact-unwind identity and borrowed LSDA record, by per-object index.
     Metadata(u32),

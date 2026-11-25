@@ -288,14 +288,12 @@ impl OutputImage {
         self.segment("__TEXT").map_or(0, |segment| segment.vmaddr)
     }
 
-    /// The file offset of `address`, through the segment holding it.
     pub fn file_offset(&self, address: u64) -> Option<u64> {
         let segment = (self.segments.iter())
             .find(|segment| address >= segment.vmaddr && address < segment.vmaddr + segment.filesize)?;
         Some(segment.fileoff + (address - segment.vmaddr))
     }
 
-    /// Read `len` bytes at file offset `at`.
     pub fn read_at(file: &File, at: u64, len: usize) -> Option<Vec<u8>> {
         let mut bytes = vec![0; len];
         read_exact_at(file, &mut bytes, at).ok()?;
@@ -306,14 +304,12 @@ impl OutputImage {
 #[cfg(not(unix))]
 pub fn read_ahead(_file: &std::fs::File, _ranges: &[(u64, u64)]) {}
 
-/// Fill `bytes` from file offset `at`.
 #[cfg(unix)]
 pub(crate) fn read_exact_at(file: &File, bytes: &mut [u8], at: u64) -> std::io::Result<()> {
     use std::os::unix::fs::FileExt as _;
     file.read_exact_at(bytes, at)
 }
 
-/// Fill `bytes` from file offset `at`.
 #[cfg(windows)]
 pub fn read_exact_at(file: &File, mut bytes: &mut [u8], mut at: u64) -> std::io::Result<()> {
     use std::os::windows::fs::FileExt as _;

@@ -159,7 +159,6 @@ fn rewrite_undefined_weak(
     Ok(true)
 }
 
-/// Apply one relocation to `dst`, the section's output bytes.
 pub(crate) fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     let ApplyInput {
         offset: off,

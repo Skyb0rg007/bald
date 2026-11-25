@@ -22,7 +22,6 @@ pub enum Boundary {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 enum State {
-    /// No record read yet.
     #[default]
     Start,
     Open(usize),

@@ -1,8 +1,3 @@
-//! aarch64 relocation application (static subset).
-//!
-//! Each relocation patches either raw data (ABS/PREL) or an instruction's
-//! immediate field. The instruction encodings follow the AArch64 ELF ABI:
-//!
 //! Instructions are little-endian in aarch64_be too; only the data
 //! relocations' fields follow the target's byte order (`BE`).
 

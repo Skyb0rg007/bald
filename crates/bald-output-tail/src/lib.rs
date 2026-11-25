@@ -243,7 +243,6 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
     #[cfg(not(target_os = "linux"))]
     let _ = (streaming_write, giant_write);
     let tail_off = usize::try_from(symtab_off).map_err(|e| int_context(e, "symbol-table offset exceeds usize"))?;
-    // Symbol table and string table.
     if !strip {
         // Assemble .symtab/.strtab in place. Fresh mmap pages are zero, so
         // the null symbol and every NUL terminator come for free. The

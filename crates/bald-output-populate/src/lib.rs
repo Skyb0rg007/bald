@@ -4,18 +4,18 @@ use memmap2::MmapMut;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-/// Shared with the preparing workers: when to stop, and how far they may go.
-///
-/// The output size is only an estimate until the link knows its live input,
-/// and preparing past the final size costs twice: its pages count against
-/// memory, and truncating them back is serial. Workers wait at `limit`
-/// until it is raised or they are stopped.
 /// Reservations at least this large may grow past their estimate.
 pub const GROWABLE_MIN: usize = 2 << 30;
 /// Address space mapped for a growable reservation; only the file's length
 /// is ever touched.
 pub const GROWABLE_SPAN: usize = 64 << 30;
 
+/// Shared with the preparing workers: when to stop, and how far they may go.
+///
+/// The output size is only an estimate until the link knows its live input,
+/// and preparing past the final size costs twice: its pages count against
+/// memory, and truncating them back is serial. Workers wait at `limit`
+/// until it is raised or they are stopped.
 pub struct Control {
     stop: AtomicBool,
     deferred_start: AtomicBool,

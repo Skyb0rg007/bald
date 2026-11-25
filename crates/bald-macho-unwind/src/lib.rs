@@ -58,7 +58,6 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
         out.extend_from_slice(&(u64::from(low) | (u64::from(high) << 32)).to_le_bytes());
     };
 
-    // Header.
     w32(&mut out, 1); // version
     w32(&mut out, layout.common_off);
     w32(&mut out, 0); // regular pages need no common encodings
@@ -67,7 +66,6 @@ pub fn encode(entries: &[UnwindEntry], personalities: &[u32], end_off: u32) -> R
     w32(&mut out, layout.index_off);
     w32(&mut out, layout.index_count);
 
-    // Personalities.
     for &p in personalities {
         w32(&mut out, p);
     }

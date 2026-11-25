@@ -26,9 +26,7 @@ pub struct ApplyInput {
     rtype: u32,
     /// S: for a call through a PLT, the PLT entry.
     symbol: i64,
-    /// A.
     addend: i64,
-    /// P.
     place: i64,
     /// TP: the thread pointer a TLS block image would have.
     thread_pointer: i64,

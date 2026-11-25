@@ -46,7 +46,6 @@ fn fixup_section_addr(out_sections: &[OutSec], placements: &MachoPlacements, oi:
     Some(out.addr + pl.offset)
 }
 
-/// `*_RELOC_SUBTRACTOR` for the object's architecture.
 /// An 8-byte data pointer. An authenticated pointer is one too; what differs
 /// is that dyld signs it.
 #[inline]

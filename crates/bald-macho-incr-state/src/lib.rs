@@ -63,7 +63,6 @@ pub struct GlobalState {
 impl GlobalState {
     /// Some object other than the definer refers to it.
     pub const SEEN_OUTSIDE: u8 = 1;
-    /// A weak definition.
     pub const WEAK: u8 = 2;
     /// Its address holds a thunk to its code, which a patch moved: a
     /// 12-byte branch a later patch may point elsewhere.
@@ -447,7 +446,6 @@ impl<'a> ObjectNames<'a> {
     }
 }
 
-/// A global read from a [`StateView`].
 pub struct Global<'a> {
     pub name: &'a str,
     pub addr: u64,
@@ -455,7 +453,6 @@ pub struct Global<'a> {
     pub flags: u8,
 }
 
-/// An import read from a [`StateView`].
 pub struct Import<'a> {
     pub name: &'a str,
     pub ordinal: i64,
@@ -838,7 +835,6 @@ impl<'a> StateView<'a> {
         (u32_at(record, field) as usize, u32_at(record, field + 4) as usize)
     }
 
-    /// The live atoms of object `index`.
     pub fn atoms(&self, index: usize) -> impl Iterator<Item = AtomState> + '_ {
         let (start, count) = self.object_run(index, 8);
         (start..start + count).map(|atom| {

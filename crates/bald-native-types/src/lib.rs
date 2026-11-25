@@ -41,7 +41,6 @@ impl CliFailure {
         Self { color, ..self }
     }
 
-    /// Add `note` after the error.
     pub fn with_note(self, note: &'static str) -> Self {
         Self { note: Some(note), ..self }
     }

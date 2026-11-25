@@ -17,7 +17,6 @@ const KIND_ABSOLUTE: u64 = 0x02;
 const WEAK_DEFINITION: u64 = 0x04;
 
 pub struct Request<'a> {
-    /// The image's trie as it is.
     pub trie: &'a [u8],
     pub mini: &'a Mini,
     pub state: &'a StateView<'a>,
@@ -26,7 +25,6 @@ pub struct Request<'a> {
     /// `-alias` pairs, (real name, alias).
     pub aliases: &'a [(String, String)],
     pub base: u64,
-    /// The image is marked MH_WEAK_DEFINES.
     pub weak_defines: bool,
 }
 

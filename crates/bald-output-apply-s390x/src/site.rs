@@ -39,7 +39,6 @@ pub struct Site<'a, 'link> {
     pub place: i64,
 }
 
-/// Apply one relocation of a copy job.
 #[inline]
 pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     let Site { job, obj, resolution, layout, rela, shared_dyn, offset, sym_idx, symbol, addend, place } = site;

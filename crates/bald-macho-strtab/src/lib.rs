@@ -12,7 +12,6 @@ pub struct InternedNames {
 }
 
 impl InternedNames {
-    /// Room for `count` more names without regrowing.
     pub fn reserve(&mut self, count: usize) {
         self.primary.reserve(count, |&(hash, _)| hash);
     }

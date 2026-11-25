@@ -76,7 +76,6 @@ pub fn defer_until_exit(pending: PendingUnmap) {
     DEFERRED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(pending);
 }
 
-/// Wait for every deferred teardown.
 pub fn join_deferred() {
     let pending = std::mem::take(&mut *DEFERRED.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     drop(pending);

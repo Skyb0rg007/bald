@@ -16,7 +16,7 @@ use bald_reloc::irelative_site;
 
 use crate::{ApplyInput, apply};
 
-/// Apply one i386 relocation. Inlined into the shared loop's i386
+/// Inlined into the shared loop's i386
 /// instantiation, which runs it for every relocation of an i386 link.
 #[inline(always)]
 pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {

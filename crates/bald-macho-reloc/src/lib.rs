@@ -31,7 +31,6 @@ pub struct RelocContext<'a> {
     pub imports: &'a Imports,
     pub demangle: bool,
     pub sections: &'a bald_macho_reloc_target::SectionIndex<'a>,
-    /// The arm64 branch-range thunks, for branches that fall short.
     pub thunks: &'a bald_macho_thunks::BranchThunks,
 }
 

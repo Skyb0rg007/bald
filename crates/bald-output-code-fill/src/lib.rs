@@ -54,7 +54,6 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // which is the expensive half. Files are walked in parallel and find the
     // gaps between their own contributions; only the cursor over each file's
     // per-section extent is serial.
-    // Each file's executable contributions, in its section order.
     let contributions =
         |fi: usize, file: &[bald_layout_placement::Placement], each: &mut dyn FnMut(OutputSectionId, u64, u64)| {
             let listed = layout.placement_candidates.get(fi).copied().flatten();

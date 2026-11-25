@@ -21,7 +21,6 @@ impl HostedInputs {
     pub const fn unique(self) -> bool {
         self.0 & 64 != 0
     }
-    /// Ordinary input sections.
     pub const ORDINARY: Self = Self(1);
     /// Script-merged fragments, whose placements name fragment maps instead
     /// of this output section.
@@ -118,7 +117,6 @@ impl BackendMetadata {
     fn log2_plus_one(alignment: u64) -> u8 {
         alignment.trailing_zeros() as u8 + 1
     }
-    /// Whether a producer recorded anything.
     #[inline]
     pub const fn produced(self) -> bool {
         self.0 != 0 && self.0 & 192 != Self::DEFAULT_DESCRIPTION

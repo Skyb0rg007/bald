@@ -17,7 +17,6 @@ pub struct Changed {
     pub data: &'static [u8],
 }
 
-/// A changed archive's member now.
 pub struct ArchiveMember {
     pub name: String,
     /// A hash of its bytes.
@@ -39,7 +38,6 @@ pub struct Candidate {
     pub data: &'static [u8],
     /// Its object index, once the patch links it.
     pub linked: Option<usize>,
-    /// The external names it defines.
     pub defines: Vec<String>,
     /// Its archive recorded no member the link left out, as under
     /// `-all_load`, or it holds Objective-C data, which `-ObjC` loads:
@@ -285,7 +283,6 @@ pub fn changed_objects(
                 if loading.autolink {
                     return Err("a new archive member has autolink commands".into());
                 }
-                // A new member: a candidate the patch links once needed.
                 let defines: Vec<String> = bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
                     .ok()
                     .flatten()

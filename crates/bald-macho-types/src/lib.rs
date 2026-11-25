@@ -4,8 +4,6 @@
 //! bytes with bytemuck and the writer can emit structs directly. Field layout
 //! and sizes match `<mach-o/loader.h>` and `<mach-o/nlist.h>`; sizes are
 //! asserted in the tests at the bottom of this module.
-//!
-//! This is a reference table of the format's constants.
 
 use bytemuck::{Pod, Zeroable};
 

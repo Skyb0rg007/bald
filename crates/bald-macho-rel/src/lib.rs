@@ -40,7 +40,6 @@ use bald_macho_input::MachoObject;
 use bald_macho_rel_support::{OutputSpec, build_output};
 use bald_macho_rel_symbols::{SymbolInputs, SymbolPlan, build as build_symbols, merge as merge_globals};
 
-/// Build the merged relocatable object.
 /// `-exported_symbol(s_list)` and `-unexported_symbol(s_list)` with `-r`:
 /// a global definition the lists leave out becomes a private extern, which
 /// `-r` then makes static (bar `-keep_private_externs`), as ld64 -r does.
@@ -112,8 +111,6 @@ pub fn build_reusing(
         bald_macho_rel_symbols::commons::allocate(objects, demangle, common_options.1)?;
     }
     bald_macho_atoms::split_atoms(objects);
-    // with no relocation; give them explicit pairs before the sections move,
-    // as a final link does.
     bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
     let merged_globals = merge_globals(objects, demangle, common_options.1)?;
     let debug_aliases = merged_globals.debug_aliases(objects);

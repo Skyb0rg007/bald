@@ -16,7 +16,6 @@ use std::path::Path;
 enum Provider {
     /// Exactly one retained member, by state object index.
     One(usize),
-    /// Several retained members.
     Several,
     /// At least one unused member.
     Unselected,

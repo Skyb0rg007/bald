@@ -66,7 +66,6 @@ pub struct ApplyInput {
     pub lld: bool,
 }
 
-/// Apply one i386 relocation.
 pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Error) -> Result<()> {
     let ApplyInput {
         offset: off,

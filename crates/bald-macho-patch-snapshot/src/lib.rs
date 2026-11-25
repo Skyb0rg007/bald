@@ -62,7 +62,6 @@ pub struct FileRecord {
 }
 
 pub struct MemberRecord {
-    /// The member's name inside the archive.
     pub name: String,
     /// A hash of all its bytes, which spares a patch parsing members of a
     /// changed archive that did not change themselves. Zero is unknown:
@@ -110,7 +109,6 @@ pub struct AtomRecord {
     pub output: u64,
 }
 
-// Version 6 records where the debug map names objects.
 const MAGIC: &[u8; 8] = b"BMOPATCH";
 
 impl Snapshot {

@@ -233,8 +233,7 @@ fn common_symbols(
     use rayon::prelude::*;
     // Each name keeps its largest size and alignment, whatever the order,
     // so objects are scanned in parallel.
-    // Mach-O common alignment has four bits; keep the gathered records as
-    // compact as before adding visibility rather than nesting padded structs.
+    // Mach-O common alignment has four bits; keep the records compact.
     let found: Vec<Vec<(NameId, u64, u8, bool)>> = objects
         .par_iter()
         .enumerate()
@@ -352,8 +351,7 @@ pub fn import_facts(
         let weak = ids(&|word| referenced[word].load(Relaxed) & !strong[word].load(Relaxed)).into_iter().collect();
         (weak, ids(&|word| referenced[word].load(Relaxed)))
     } else {
-        // Ordinary links retain the original weak-only walk and allocate
-        // no reference-history vector.
+        // Ordinary links allocate no reference-history vector.
         let mut weak: FxHashSet<NameId> = references(true).collect();
         if !weak.is_empty() {
             for name in references(false).collect::<Vec<_>>() {

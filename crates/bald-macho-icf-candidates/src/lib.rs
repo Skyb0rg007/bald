@@ -150,8 +150,6 @@ pub(crate) fn build_reusing(
 ) -> Option<Candidates> {
     let bindings = Bindings { names: object_names, flat_namespace };
     let significant = (mode == IcfMode::Safe).then(|| addrsig::significant_names(objects, object_names));
-    // Candidates: code atoms out of objects that allowed splitting, each
-    // object's found in parallel and concatenated in object order.
     let per_object: Vec<Vec<usize>> = (objects.par_iter().enumerate())
         .map(|(oi, obj)| {
             if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {

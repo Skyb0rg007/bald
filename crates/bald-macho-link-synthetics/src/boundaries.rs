@@ -29,7 +29,6 @@ pub struct SegmentBoundary {
     pub(crate) end: bool,
 }
 
-/// Every referenced bound.
 #[derive(Default)]
 pub struct Boundaries {
     pub(crate) sections: Vec<SectionBoundary>,

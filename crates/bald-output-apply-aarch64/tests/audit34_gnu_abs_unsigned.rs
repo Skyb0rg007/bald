@@ -19,7 +19,6 @@ fn input(rtype: u32, value: i64) -> ApplyInput {
 /// `R_AARCH64_ABS16` with `complain_overflow_unsigned`: S + A must lie in
 /// [0, 2^32) / [0, 2^16). A negative value is "relocation truncated to fit".
 /// (LLD 23 accepts the signed-or-unsigned range; ld.lld mode is not affected.)
-///
 #[test]
 fn gnu_mode_refuses_negative_abs32_and_abs16() {
     let err = |message: &str| anyhow::anyhow!("{message}");

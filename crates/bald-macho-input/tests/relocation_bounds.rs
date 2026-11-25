@@ -67,7 +67,6 @@ fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {
     bytes
 }
 
-/// Rewrites the `r_info` word of the object's single relocation record.
 fn edit_relocation_info(bytes: &mut [u8], edit: impl FnOnce(u32) -> u32) {
     let info = bytes.len() - 4;
     let r_info = u32::from_le_bytes(bytes[info..].try_into().unwrap());
