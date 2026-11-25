@@ -12,7 +12,7 @@ pub struct Output<'a, 'c> {
     /// Caller-proved loose CGU additions; thin dependencies cannot create them.
     pub added_units: Option<Vec<String>>,
     pub removed_paths: Vec<String>,
-    pub selected: Option<bald_pe_incr_selection::Selected>,
+    pub selected: Option<bald_pe_incr_selection::Selected<'a>>,
     pub(crate) bytes: &'a [u8],
     pub(crate) chunks: std::cell::OnceCell<Vec<u128>>,
     pub(crate) cache: bald_input_cache_state::CacheRead<'c>,

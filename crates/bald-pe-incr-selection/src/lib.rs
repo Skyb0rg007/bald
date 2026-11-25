@@ -4,9 +4,11 @@ use bald_pe_incr_state::state::State;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub struct Selected {
+pub struct Selected<'a> {
     objects: Vec<(String, [u8; 16])>,
-    archives: Vec<(String, u128)>,
+    /// The archives the frontend read, compared with the patch's reads only
+    /// where those changed: hashing them all took 0.13 s for Debug clang.
+    archives: Vec<(String, &'a [u8])>,
     imports: Vec<Vec<u8>>,
 }
 fn semantic(name: &str) -> bool {
@@ -19,10 +21,7 @@ fn semantic(name: &str) -> bool {
 pub fn linker_made(name: &str) -> bool {
     name == "<resources>"
 }
-fn digest(data: &[u8]) -> u128 {
-    twox_hash::XxHash3_128::oneshot(data)
-}
-impl Selected {
+impl<'a> Selected<'a> {
     pub fn owner_names(&self) -> impl Iterator<Item = &str> {
         self.objects.iter().map(|o| o.0.as_str())
     }
@@ -32,13 +31,15 @@ impl Selected {
     pub fn capture(
         objects: &[CoffObject<'_>],
         paths: &[PathBuf],
-        data: &[&[u8]],
+        data: &[&'a [u8]],
         imports: &[bald_coff_archive::ShortImport],
     ) -> Self {
+        // Every object's digest: hundreds of megabytes in Debug links.
+        use rayon::prelude::*;
         Self {
             imports: bald_pe_guid::codec::fields(imports),
             objects: objects
-                .iter()
+                .par_iter()
                 .filter(|o| semantic(&o.name))
                 .map(|o| (o.name.clone(), bald_pe_write_plan::coff_content_digest(o)))
                 .collect(),
@@ -46,7 +47,7 @@ impl Selected {
                 .iter()
                 .zip(data)
                 .filter(|(_, d)| bald_coff_archive::is_archive(d))
-                .map(|(p, d)| (p.display().to_string(), digest(d)))
+                .map(|(p, d)| (p.display().to_string(), *d))
                 .collect(),
         }
     }
@@ -62,10 +63,7 @@ impl Selected {
         };
         names
             && state.archives.iter().map(|a| a.0.as_str()).eq(self.archives.iter().map(|a| a.0.as_str()))
-            && self
-                .archives
-                .iter()
-                .all(|(name, hash)| changed.get(name).is_none_or(|bytes| digest(bytes.as_ref()) == *hash))
+            && self.archives.iter().all(|(name, read)| changed.get(name).is_none_or(|bytes| bytes.as_ref() == *read))
     }
     /// A matching selected name is insufficient when a loose source changes
     /// between frontend loading and the patch's stable reads.
@@ -183,7 +181,6 @@ mod tests {
         let archive = b"!<arch>\n";
         let captured = Selected::capture(&[object], &["members.lib".into()], &[archive], &[]);
         assert_eq!(captured.objects, vec![("one".into(), bald_pe_write_plan::coff_bytes_digest(&data).unwrap())]);
-        assert_eq!(captured.archives, vec![("members.lib".into(), super::digest(archive))]);
-        assert_ne!(captured.archives[0].1, super::digest(b"!<arch>\nchanged"));
+        assert_eq!(captured.archives, vec![("members.lib".into(), &archive[..])]);
     }
 }
