@@ -56,7 +56,15 @@ fn later_source_edits_cannot_supply_cached_hashes() {
     let (file, image) = predecessor();
     let identity = current(file.as_file()).unwrap();
     let reuse = Reuse::from_file(file.reopen().unwrap(), identity).unwrap();
+    // A file's identity tells an edit by its timestamps, which a kernel
+    // without fine-grained ones (Linux before 6.13) moves once per tick: an
+    // edit within the predecessor's own tick is not told. The edit is made
+    // again until its tick is a later one.
     file.as_file().write_all_at(&[99], PAGE as u64).unwrap();
+    while current(file.as_file()) == Some(identity) {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        file.as_file().write_all_at(&[99], PAGE as u64).unwrap();
+    }
     let mut tail = image[PAGE..16 * PAGE + 31].to_vec();
     tail[0] = 99;
     assert_eq!(reuse.page_hashes(&tail, PAGE), bald_macho_sign::page_hashes(&tail));
