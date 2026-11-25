@@ -32,7 +32,8 @@ def main():
     base.run(["gcc", "-gctf", "-c", source, "-o", obj])
     base.run(["gcc", "-c", source, "-o", plain])
     env = {k: v for k, v in os.environ.items() if not k.startswith("BALD_INTERNAL_CTF_MAX_")}
-    env.update(BALD_CACHE="0", LD_PRELOAD=str(base.denial_shim(work, "gcc")))
+    # GNU links merge CTF; ELF links default to LLD's behaviour, which keeps it as is.
+    env.update(BALD_CACHE="0", BALD_PERSONALITY="gnu", LD_PRELOAD=str(base.denial_shim(work, "gcc")))
     results = []
 
     def case(name, input_file=obj, overrides=None, error=None):

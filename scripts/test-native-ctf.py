@@ -745,7 +745,8 @@ def suite(args, work, oracle):
     assert any(category == "variables" and name == "ctf_only_variable" for category, name, _ in variable_facts["bindings"])
     assert not any(category != "variables" and name == "ctf_only_variable" for category, name, _ in variable_facts["bindings"])
     shim = denial_shim(work, args.cc)
-    native_env = {**os.environ, "BALD_CACHE": "0", "LD_PRELOAD": str(shim)}
+    # GNU links merge CTF; ELF links default to LLD's behaviour, which keeps it as is.
+    native_env = {**os.environ, "BALD_CACHE": "0", "BALD_PERSONALITY": "gnu", "LD_PRELOAD": str(shim)}
     guard_probe = run([sys.executable, "-c", "import ctypes; ctypes.CDLL('libctf.so.0')"], env=native_env, check=False)
     assert guard_probe.returncode == 98, "test libctf loading guard did not intercept dlopen"
     # Denying dlopen alone would miss an ELF DT_NEEDED dependency.
