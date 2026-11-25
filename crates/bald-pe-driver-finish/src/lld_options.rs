@@ -34,36 +34,8 @@ pub fn function_padding(objects: &mut [CoffObject<'_>], pe_args: &PeArgs, machin
 /// Whether the object's CodeView compile record says it was built for hot
 /// patching (`/hotpatch`, clang's `-fms-hotpatch`).
 fn hot_patchable(object: &CoffObject<'_>) -> bool {
-    const DEBUG_S_SYMBOLS: u32 = 0xf1;
-    const S_COMPILE3: u16 = 0x113c;
     const HOT_PATCH: u32 = 1 << 14;
-    let u16_at = |bytes: &[u8], at: usize| bytes.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
-    let u32_at = |bytes: &[u8], at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    for (index, section) in object.sections.iter().enumerate() {
-        if object.section_name_at(index) != b".debug$S" {
-            continue;
-        }
-        let data = object.section_data(section);
-        let mut at = 4;
-        while let (Some(kind), Some(len)) = (u32_at(data, at), u32_at(data, at + 4)) {
-            let start = at + 8;
-            let end = start.saturating_add(len as usize).min(data.len());
-            if kind == DEBUG_S_SYMBOLS {
-                let mut record = start;
-                while let (Some(size), Some(record_kind)) = (u16_at(data, record), u16_at(data, record + 2)) {
-                    if record + 2 + usize::from(size) > end || size < 2 {
-                        break;
-                    }
-                    if record_kind == S_COMPILE3 {
-                        return u32_at(data, record + 4).is_some_and(|flags| flags & HOT_PATCH != 0);
-                    }
-                    record += 2 + usize::from(size);
-                }
-            }
-            at = (end + 3) & !3;
-        }
-    }
-    false
+    object.compile_flags().is_some_and(|flags| flags & HOT_PATCH != 0)
 }
 
 /// The COFF Characteristics bits the options add.

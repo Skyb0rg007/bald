@@ -542,6 +542,9 @@ pub fn place(
     let mut externals = Vec::new();
     let mut shared = vec![false; object.sections.len()];
     let mut implicit = None;
+    // Every external that would move, with the first one's name for the reason.
+    let mut moving: Vec<u128> = Vec::new();
+    let mut first_moving = None;
     for (i, symbol) in object.symbols.iter().enumerate() {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || actual[i] == NO_RVA {
             continue;
@@ -559,21 +562,18 @@ pub fn place(
                         || symbol.value == 0
                             && !pin.rva.is_multiple_of(align_of_characteristics(object.sections[si].characteristics))
                         || state.code.entry.binary_search(&pin.rva).is_ok()
-                        || *implicit.get_or_insert_with(|| vec![None; object.sections.len()])[si]
-                            .get_or_insert_with(|| bald_pe_incr_refs::implicit::addresses(object, si))
+                        || implicit
+                            .get_or_insert_with(|| (0..object.sections.len()).map(|_| None).collect::<Vec<_>>())[si]
+                            .get_or_insert_with(|| bald_pe_incr_refs::implicit::captures(object, si))
+                            .names(symbol.value as usize)
                         || blocked
                             .partition_point(|range| range.0 <= pin.rva)
                             .checked_sub(1)
                             .is_some_and(|at| pin.rva < blocked[at].1)
                     {
-                        return Err(crate::refusal::Refusal::binding(
-                            name_key,
-                            format!(
-                                "{} would move `{}`, which other objects may reference",
-                                object.name,
-                                String::from_utf8_lossy(name)
-                            ),
-                        ));
+                        first_moving.get_or_insert(name);
+                        moving.push(name_key);
+                        continue;
                     }
                     thunks.push((pin.rva, actual[i]));
                 }
@@ -606,6 +606,21 @@ pub fn place(
             }
         }
         externals.push((si, actual[i], i, pinned.get(&name_key).copied()));
+    }
+    if let Some(name) = first_moving {
+        let others = match moving.len() - 1 {
+            0 => String::new(),
+            1 => " and 1 other symbol".to_owned(),
+            n => format!(" and {n} other symbols"),
+        };
+        return Err(crate::refusal::Refusal::bindings(
+            moving,
+            format!(
+                "{} would move `{}`{others}, which other objects may reference",
+                object.name,
+                String::from_utf8_lossy(name)
+            ),
+        ));
     }
     // A COMDAT the object no longer provides stays where it is: another
     // object may share it. Anything else it stops defining links in full.

@@ -3,16 +3,18 @@ use bald_relink_reason::Decline;
 
 pub struct Refusal {
     pub reason: Decline,
-    pub binding: Option<u128>,
+    /// The movable bindings whose users a replay must add, all at once: one
+    /// retry per binding would repeat the whole patch for each of them.
+    pub bindings: Vec<u128>,
 }
 impl Refusal {
-    pub(crate) fn binding(key: u128, detail: String) -> Self {
-        Self { reason: Decline::proof(detail), binding: Some(key) }
+    pub(crate) fn bindings(keys: Vec<u128>, detail: String) -> Self {
+        Self { reason: Decline::proof(detail), bindings: keys }
     }
 }
 impl From<Decline> for Refusal {
     fn from(reason: Decline) -> Self {
-        Self { reason, binding: None }
+        Self { reason, bindings: Vec::new() }
     }
 }
 impl From<String> for Refusal {

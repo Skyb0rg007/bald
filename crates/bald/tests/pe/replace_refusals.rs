@@ -1087,3 +1087,80 @@ fn repeated_libraries_still_patch() {
     body(40);
     assert_patched(&link(&t, &objects), "edit with a repeated library");
 }
+
+/// Unoptimized code is full of bytes that read as a local `call` or a
+/// RIP-relative `lea` (here bytes that read as `call .+0x10`). A
+/// compiled object's moved function keeps a thunk at its old entry, so its
+/// callers elsewhere are not patched with it.
+#[test]
+fn compiled_moved_functions_keep_their_callers_in_place() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let flags = ["-O0", "-g", "-gcodeview", "-fno-function-sections"];
+    // `grow` with `n` more statements, each adding nothing.
+    let body = |n: usize| {
+        t.cc_flags(
+            X64,
+            "m.c",
+            &format!(
+                "static int twice(int x){{return x*2;}}\
+                 int grow(int x){{if(x==12345)__asm__ volatile(\".byte 0xe8,0x10,0,0,0\");\
+                 volatile int k=x;{}return k;}}\
+                 int moved(int x){{return twice(x)+1;}}",
+                "k+=twice(k)-2*k;".repeat(n)
+            ),
+            &flags,
+        )
+    };
+    let edited = body(1);
+    let caller = t.cc_flags(X64, "c.c", "int moved(int);int entry(void){return moved(20)-41;}", &flags);
+    let objects: [&Path; 2] = [&caller, &edited];
+    link(&t, &objects);
+    // `grow` grows, so `moved` after it moves.
+    body(64);
+    let out = link(&t, &objects);
+    assert_patched(&out, "a grown compiled object");
+    assert!(!stderr(&out).contains("pe-replay-users"), "the caller was patched too: {}", stderr(&out));
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-moved"), 0);
+}
+
+/// Without a compiler's record the conservative rule stands: every function
+/// moving behind a thunk needs its callers patched too. One replay adds the
+/// callers of all of them, rather than one retry of the whole patch each.
+#[test]
+fn every_moved_function_brings_its_callers_in_one_replay() {
+    if !tools() || !has("llvm-objcopy") {
+        return;
+    }
+    let t = P::new();
+    let flags = ["-O0", "-fno-function-sections"];
+    let body = |n: usize| {
+        t.cc_flags(
+            X64,
+            "m.c",
+            &format!(
+                "int grow(int x){{if(x==12345)__asm__ volatile(\".byte 0xe8,0x10,0,0,0\");\
+                 volatile int k=x;{}return k;}}\
+                 int one(int x){{return x+1;}}int two(int x){{return x+2;}}",
+                "k+=k-k;".repeat(n)
+            ),
+            &flags,
+        );
+        // Clang 22 records S_COMPILE3 even without -g; drop it, as an
+        // assembler would not write one.
+        run(Command::new("llvm-objcopy").arg("--remove-section=.debug$S").arg(t.path("m.obj")));
+        t.path("m.obj")
+    };
+    let edited = body(1);
+    let a = t.cc_flags(X64, "a.c", "int one(int);int two(int);int fb(void);int entry(void){return one(1)+fb()-6;}", &flags);
+    let b = t.cc_flags(X64, "b.c", "int two(int);int fb(void){return two(2);}", &flags);
+    let objects: [&Path; 3] = [&a, &b, &edited];
+    link(&t, &objects);
+    body(64);
+    let out = link(&t, &objects);
+    assert_patched(&out, "two moved functions");
+    assert_eq!(stderr(&out).matches("pe-replay-users").count(), 1, "{}", stderr(&out));
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-two-moved"), 0);
+}

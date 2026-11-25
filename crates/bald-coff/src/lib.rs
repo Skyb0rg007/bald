@@ -441,6 +441,51 @@ impl<'a> CoffObject<'a> {
         section_bytes(self.data, sh)
     }
 
+    /// The flags of the first CodeView `S_COMPILE3` record in `.debug$S`:
+    /// the source language in the low byte, HotPatch at bit 14. `None` when
+    /// no compiler or assembler recorded one.
+    pub fn compile_flags(&self) -> Option<u32> {
+        const DEBUG_S_SYMBOLS: u32 = 0xf1;
+        const S_COMPILE3: u16 = 0x113c;
+        let u16_at = |bytes: &[u8], at: usize| bytes.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        let u32_at =
+            |bytes: &[u8], at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        for (index, section) in self.sections.iter().enumerate() {
+            if self.section_name_at(index) != b".debug$S" {
+                continue;
+            }
+            let data = self.section_data(section);
+            let mut at = 4;
+            while let (Some(kind), Some(len)) = (u32_at(data, at), u32_at(data, at + 4)) {
+                let start = at + 8;
+                let end = start.saturating_add(len as usize).min(data.len());
+                if kind == DEBUG_S_SYMBOLS {
+                    let mut record = start;
+                    while let (Some(size), Some(record_kind)) = (u16_at(data, record), u16_at(data, record + 2)) {
+                        if record + 2 + usize::from(size) > end || size < 2 {
+                            break;
+                        }
+                        if record_kind == S_COMPILE3 {
+                            return u32_at(data, record + 4);
+                        }
+                        record += 2 + usize::from(size);
+                    }
+                }
+                at = (end + 3) & !3;
+            }
+        }
+        None
+    }
+
+    /// Whether a C, C++ or Rust compiler says it wrote the object: its code
+    /// takes an address with a relocation or a RIP-relative `lea`, and calls
+    /// only to call. An assembler (MASM's language, or no record) may read
+    /// a return address and compute anything from it.
+    pub fn compiled(&self) -> bool {
+        // CV_CFL_C, CV_CFL_CXX, CV_CFL_RUST.
+        self.compile_flags().is_some_and(|flags| matches!(flags & 0xff, 0x00 | 0x01 | 0x15))
+    }
+
     /// COFF linker options in input order, with Windows quoting undone.
     pub fn directives(&self) -> impl ExactSizeIterator<Item = (&[u8], Option<&[u8]>)> + '_ {
         (self.directives[self.directive_start..].iter())

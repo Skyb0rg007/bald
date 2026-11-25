@@ -407,7 +407,16 @@ fn finish(
         let invariants = tables.invariants.get(position).copied();
         let layout = place::place(&mut state, *index, object, invariants).map_err(|refusal| {
             let mut miss = Miss::from(refusal.reason);
-            miss.replay = refusal.binding.and_then(|key| bald_pe_incr_live_users::source::request(&state, key));
+            // Every moving binding's users, or none if any is unprovable.
+            miss.replay = (!refusal.bindings.is_empty())
+                .then(|| {
+                    let mut inputs = Vec::new();
+                    for &key in &refusal.bindings {
+                        inputs.extend(bald_pe_incr_live_users::source::request(&state, key)?);
+                    }
+                    Some(inputs)
+                })
+                .flatten();
             miss
         })?;
         state.note_placed(*index, &layout.detail);
