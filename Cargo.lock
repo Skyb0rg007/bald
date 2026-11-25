@@ -9993,6 +9993,7 @@ dependencies = [
  "bald-ragged-table",
  "bald-relink-reuse",
  "bald-symbol-pattern",
+ "bald-test-support-lld",
  "rustc-hash",
 ]
 

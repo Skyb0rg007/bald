@@ -25,5 +25,8 @@ bald-macho-rel-support = { path = "../bald-macho-rel-support" }
 bald-macho-rel-symbols = { path = "../bald-macho-rel-symbols" }
 bald-ragged-table = { path = "../bald-ragged-table" }
 
+[dev-dependencies]
+bald-test-support-lld = { path = "../bald-test-support-lld" }
+
 [lints]
 workspace = true

@@ -1,12 +1,7 @@
 use bald_macho_input::parse_bytes;
 use bald_macho_rel::build_reusing;
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::{fs, process::Command};
-
-/// ld64.lld: named with the host's suffix, since a name with an extension
-/// of its own (`.lld`) gets no `.exe` on Windows.
-fn ld64() -> Command {
-    Command::new(format!("ld64.lld{}", std::env::consts::EXE_SUFFIX))
-}
 
 /// dsymutil, which the Windows LLVM installer does not ship.
 fn has_dsymutil() -> bool {
@@ -123,7 +118,7 @@ fn check(dwarf: u8, mixed: bool) {
     let bytes = build_reusing(&mut again, (1, 0x000d0000, 0x000d0000), false, false, false, (false, 15), None).unwrap();
     fs::write(&partial, &bytes).unwrap();
     let library = dir.join("debug.dylib");
-    let linked = ld64()
+    let linked = reference_lld(Flavor::Ld64Lld)
         .args([
             "-arch",
             "x86_64",
@@ -215,7 +210,7 @@ fn hidden_inline_static_has_one_storage_and_debug_location_after_repeated_partia
         fs::remove_file(dir.join(name)).unwrap();
     }
     let library = dir.join("counter.dylib");
-    let linked = ld64()
+    let linked = reference_lld(Flavor::Ld64Lld)
         .args([
             "-arch",
             "arm64",
