@@ -5,24 +5,8 @@ pub mod edit;
 pub mod filler;
 pub mod strings;
 
-use bald_wasm_room::Section;
+use bald_wasm_room::{Section, uleb};
 use hashbrown::HashMap;
-
-pub fn uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
-    let (mut value, mut shift) = (0u64, 0);
-    loop {
-        let byte = *bytes.get(*at)?;
-        *at += 1;
-        value |= u64::from(byte & 0x7f).checked_shl(shift)?;
-        if byte & 0x80 == 0 {
-            return Some(value);
-        }
-        shift += 7;
-        if shift > 63 {
-            return None;
-        }
-    }
-}
 
 fn u32_at(bytes: &[u8], at: &mut usize) -> Option<u32> {
     u32::try_from(uleb(bytes, at)?).ok()

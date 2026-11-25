@@ -23,9 +23,9 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-reloc-scan-tls-rescan = { path = "../bald-reloc-scan-tls-rescan" }
 bald-output-apply-aarch64-rare = { path = "../bald-output-apply-aarch64-rare" }
 rustc-hash.workspace = true
-rayon.workspace = true
 
 [lints]
 workspace = true

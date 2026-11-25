@@ -178,7 +178,9 @@ pub fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::{EXTENSIONS, Version, apply_lld_implications, entry};
+    use super::{
+        COMBINATIONS, EXTENSIONS, Version, apply_lld_implications, check_lld_dependencies, entry, implied, listed,
+    };
     use std::collections::BTreeMap;
 
     fn expand(xlen: u32, exts: &[&str]) -> Vec<String> {
@@ -197,46 +199,66 @@ mod tests {
         }
     }
 
+    /// FNV-1a, a hash that stays fixed across Rust releases.
+    fn fnv1a(text: &str) -> u64 {
+        text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+    }
+
     #[test]
-    fn packed_facts_and_expansion_match_the_original_table() {
-        use super::reference;
-        assert_eq!(EXTENSIONS.len(), reference::EXTENSIONS.len());
-        for (packed, &(name, major, minor, implied)) in EXTENSIONS.iter().zip(reference::EXTENSIONS) {
-            assert_eq!(packed.name(), name);
-            assert_eq!((u64::from(packed.version.0), u64::from(packed.version.1)), (major, minor));
-            assert_eq!(packed.implied().collect::<Vec<_>>(), implied);
+    fn table_facts_are_llvm_23s() {
+        let mut text = String::new();
+        for extension in EXTENSIONS {
+            let implied: Vec<_> = extension.implied().collect();
+            text.push_str(&format!("{} {:?} {implied:?}\n", extension.name(), extension.version));
         }
-        let check = |xlen, names: &[&str]| {
-            let mut actual = BTreeMap::from([("xcustom_unknown".to_owned(), (11, 29))]);
+        assert_eq!(EXTENSIONS.len(), 268);
+        assert_eq!(fnv1a(&text), 11_188_522_607_260_113_669);
+        assert_eq!(
+            entry("sha").map(|e| e.implied().collect::<Vec<_>>()),
+            Some(vec!["h", "ssstateen", "shcounterenw", "shvstvala", "shtvala", "shvstvecd", "shvsatpa", "shgatpa"])
+        );
+        assert_eq!(entry("p").map(|e| e.version), Some((0, 21)));
+    }
+
+    /// Expands every extension alone, every pair, and every combination's
+    /// parts (alone and with each base) and fingerprints the expansions and
+    /// dependency verdicts; the value was taken from the original
+    /// `(name, major, minor, implied)` table implementation, which the
+    /// packed table replaced.
+    #[test]
+    fn expansions_and_dependency_verdicts_are_unchanged() {
+        let mut text = String::new();
+        let mut check = |xlen, names: &[&str]| {
+            let mut exts = BTreeMap::from([("xcustom_unknown".to_owned(), (11, 29))]);
             for (index, name) in names.iter().enumerate() {
-                actual.insert((*name).to_owned(), (9 + index as u64, 17));
+                exts.insert((*name).to_owned(), (9 + index as u64, 17));
             }
-            let mut expected = actual.clone();
-            reference::apply_lld_implications(xlen, &mut expected);
-            apply_lld_implications(xlen, &mut actual);
-            assert_eq!(actual, expected, "rv{xlen}: {names:?}");
-            assert_eq!(
-                super::check_lld_dependencies(xlen, &actual),
-                reference::check_lld_dependencies(xlen, &expected)
-            );
+            apply_lld_implications(xlen, &mut exts);
+            let verdict = check_lld_dependencies(xlen, &exts);
+            text.push_str(&format!("rv{xlen} {names:?} {exts:?} {verdict:?}\n"));
         };
         for xlen in [32, 64] {
-            for (index, &(a, _, _, _)) in reference::EXTENSIONS.iter().enumerate() {
-                check(xlen, &[a]);
-                for &(b, _, _, _) in &reference::EXTENSIONS[index..] {
-                    check(xlen, &[a, b]);
+            for (index, a) in EXTENSIONS.iter().enumerate() {
+                check(xlen, &[a.name()]);
+                for b in &EXTENSIONS[index..] {
+                    check(xlen, &[a.name(), b.name()]);
                 }
             }
-            for combined in reference::COMBINATIONS {
-                let row = reference::EXTENSIONS.iter().find(|row| row.0 == combined).unwrap();
-                check(xlen, row.3);
+            for combined in listed(COMBINATIONS) {
+                let parts: Vec<_> = implied(combined).collect();
+                check(xlen, &parts);
                 for base in ["i", "e", "y"] {
-                    let mut names = row.3.to_vec();
+                    let mut names = parts.clone();
                     names.push(base);
                     check(xlen, &names);
                 }
             }
         }
+        assert_eq!(text.lines().count(), 72_732);
+        assert_eq!(fnv1a(&text), 13_883_358_815_759_275_622);
+        assert_eq!(expand(64, &["i", "zba", "zbb", "zbs"]), ["b", "i", "zba", "zbb", "zbs"]);
+        let exts = BTreeMap::from([("i".to_owned(), (2, 1)), ("zcf".to_owned(), (1, 0))]);
+        assert_eq!(check_lld_dependencies(64, &exts), Err("'zcf' is only supported for 'rv32'".to_owned()));
     }
 
     #[test]
@@ -259,6 +281,3 @@ mod tests {
         assert_eq!(map.len(), 4);
     }
 }
-
-#[cfg(test)]
-mod reference;

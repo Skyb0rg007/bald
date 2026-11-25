@@ -1,6 +1,7 @@
 //! Edits a re-placing patch makes to an image's sections, in the room
 //! after them (`bald_wasm_room`).
-use crate::{Image, uleb};
+use crate::Image;
+use bald_wasm_room::uleb;
 
 /// Bytes to write: (file offset, bytes).
 pub type Writes = Vec<(u64, Vec<u8>)>;

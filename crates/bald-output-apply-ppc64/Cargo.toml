@@ -20,6 +20,7 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-input-types = { path = "../bald-input-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }

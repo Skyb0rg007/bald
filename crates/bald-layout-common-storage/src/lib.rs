@@ -16,6 +16,28 @@ use bald_section_class::SectionClass;
 use bytemuck::Zeroable;
 use rustc_hash::FxHashMap;
 
+/// The end of the TLS commons among `common_offsets` (their block offsets),
+/// which sizes the TLS image they extend; 0 with none.
+pub fn tls_bytes(common_offsets: &[(GlobalId, u64)], resolution: &Resolution<'_>) -> u64 {
+    common_offsets
+        .iter()
+        .filter_map(|(id, off)| {
+            let g = &resolution.globals[id.index()];
+            match g.def {
+                Definition::Common { size, .. } if g.tls & bald_resolve_types::TLS_COMMON != 0 => Some(off + size),
+                Definition::Section(_)
+                | Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. }
+                | Definition::DiscardedCommon { .. } => None,
+            }
+        })
+        .max()
+        .unwrap_or(0)
+}
 /// File selectors make ownership relevant, even when later specs are universal.
 fn class_common(script: &Sections) -> bool {
     script

@@ -14,9 +14,8 @@ bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-name = { path = "../bald-input-name" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-patch-write = { path = "../bald-output-patch-write" }
 bald-output-retain = { path = "../bald-output-retain" }
+bald-wasm-incr = { path = "../bald-wasm-incr" }
 bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 bald-wasm-replace = { path = "../bald-wasm-replace" }

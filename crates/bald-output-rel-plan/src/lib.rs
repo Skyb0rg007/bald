@@ -323,24 +323,7 @@ fn plan_for<'link, const LLD: bool>(
         global_map.resize(resolution.globals.len(), 0);
     }
     let tls_bytes = if bin.tls_common_sec.is_some() {
-        bin.common_offsets
-            .iter()
-            .filter_map(|(id, off)| {
-                let g = &resolution.globals[id.index()];
-                match g.def {
-                    Definition::Common { size, .. } if g.tls & bald_resolve_types::TLS_COMMON != 0 => Some(off + size),
-                    Definition::Section(_)
-                    | Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => None,
-                }
-            })
-            .max()
-            .unwrap_or(0)
+        bald_layout_common_storage::tls_bytes(&bin.common_offsets, resolution)
     } else {
         0
     };

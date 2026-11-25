@@ -31,7 +31,7 @@ fn decode(field: &[u8], kind: u8) -> Option<i64> {
         4 => Some(i64::from(u32::from_le_bytes(field.try_into().ok()?))),
         5 => {
             let mut at = 0;
-            let value = bald_wasm_replace_image::uleb(field, &mut at)?;
+            let value = bald_wasm_room::uleb(field, &mut at)?;
             let signed = matches!(kind, 1 | 4 | 11 | 12);
             Some(if signed && value & (1 << 34) != 0 { (value as i64) - (1 << 35) } else { value as i64 })
         }

@@ -344,7 +344,7 @@ pub fn build(
             // synthesizes, and the other per-member stores of an
             // --incremental link keep the old name.
             let entry = loaded.index.get(key.as_bytes())?;
-            if loaded.incremental || key.len() != now.len() || !names_own_file(member.data)? {
+            if loaded.incremental || key.len() != now.len() || !bald_elf_image_headers::names_own_file(member.data)? {
                 return None;
             }
             key_renames.push((entry.path_off, now.as_bytes().into()));
@@ -448,19 +448,6 @@ fn selection_hash(data: &[u8]) -> Option<u64> {
         }
     }
     Some(probe_hash(&summary))
-}
-
-/// Whether an object names its own FILE local, which the output keeps in
-/// place of a name synthesized from its member name.
-fn names_own_file(data: &[u8]) -> Option<bool> {
-    let (header, sections) = bald_elf_image_headers::section_table(data).ok()?;
-    let wide = header.ident[4] == bald_elf_types::ELFCLASS64;
-    let symtab = sections.iter().find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
-    let (width, info) = if wide { (24, 4) } else { (16, 12) };
-    let start = usize::try_from(symtab.sh_offset).ok()?;
-    let locals = usize::try_from(symtab.sh_info).ok()?;
-    let table = data.get(start..start.checked_add(locals.checked_mul(width)?)?)?;
-    Some(table.chunks_exact(width).any(|row| row[info] & 0xf == bald_elf_types::STT_FILE))
 }
 
 /// Selected members are parsed without a loose-file cache key. Give them

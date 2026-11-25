@@ -109,7 +109,12 @@ pub fn patch(
 /// a patch interrupted outright leaves no torn file at `path`; a failed one
 /// rolls back, removing the working file, and the fallback full link writes
 /// a fresh output.
-fn write_staged(path: &std::path::Path, file: std::fs::File, writes: &Writes, size: u64) -> Result<(), String> {
+pub fn write_staged(
+    path: &std::path::Path,
+    file: std::fs::File,
+    writes: &[(u64, Vec<u8>)],
+    size: u64,
+) -> Result<(), String> {
     let transaction = bald_output_io::OutputTransaction::default();
     bald_output_io::stage_for_patch(
         path,

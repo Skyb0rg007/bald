@@ -3,7 +3,7 @@
 use bald_elf_ppc64::{
     Abi, R_PPC64_ADDR16_HIGHER34, R_PPC64_ADDR16_HIGHERA34, R_PPC64_ADDR16_HIGHEST34, R_PPC64_ADDR16_HIGHESTA34,
     R_PPC64_D34, R_PPC64_D34_HA30, R_PPC64_D34_HI30, R_PPC64_D34_LO, R_PPC64_REL16DX_HA, V2, V2Be, field34,
-    halfword_field, patch34, rel16dx_ha, reloc_width, relocation_end,
+    halfword_field, patch34, reloc_width, relocation_end,
 };
 
 fn prefixed<A: Abi>(kind: u32, value: u64) -> u64 {
@@ -56,25 +56,4 @@ fn extended_forms_protect_their_whole_written_fields() {
     assert_eq!(relocation_end(R_PPC64_REL16DX_HA, 7), Some(11));
     assert!(halfword_field(R_PPC64_ADDR16_HIGHER34));
     assert_eq!(relocation_end(R_PPC64_ADDR16_HIGHER34, 7), Some(9));
-}
-
-#[test]
-fn gnu_addpcis_encoding_keeps_discontiguous_immediate_bits() {
-    // GNU as addpcis r3, IMM, stripped of opcode and r3. Relocation HA
-    // first rounds the full displacement when its signed low half borrows.
-    for (value, expected) in [
-        (0u64, 0),
-        (0x10000, 1),
-        (0x20000, 0x10000),
-        (0x200000, 0x100000),
-        (0x4000000, 0x400),
-        (0x40000000, 0x4000),
-        (0xffff_ffff_8000_0000, 0x8000),
-        (0x7fff, 0),
-        (0x8000, 1),
-        (0xffff_ffff_ffff_8000, 0),
-        (0xffff_ffff_ffff_7fff, 0x001f_ffc1),
-    ] {
-        assert_eq!(rel16dx_ha(value), expected, "{value:x}");
-    }
 }

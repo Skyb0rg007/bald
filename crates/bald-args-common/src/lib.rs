@@ -16,6 +16,19 @@ pub enum InputKind<'arg> {
     Framework(String),
 }
 
+impl InputKind<'_> {
+    /// The UTF-8 path of a file input, whether named on the command line or
+    /// by a script; `None` for a library search, a framework or a non-UTF-8
+    /// path.
+    pub fn file_path(&self) -> Option<&str> {
+        match self {
+            Self::File(path) => Some(path.as_ref()),
+            Self::ScriptFile(file) => file.path.to_str(),
+            Self::NativeFile(_) | Self::Lib(_) | Self::Framework(_) => None,
+        }
+    }
+}
+
 /// Raw registration and opened path for a GNU explicit script's file.
 #[derive(Clone)]
 pub struct ScriptFile {

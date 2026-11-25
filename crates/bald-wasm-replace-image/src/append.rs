@@ -1,7 +1,8 @@
 //! Appending to an image in the room after its sections: new function
 //! bodies with their names, and new custom sections at its end.
+use crate::Image;
 use crate::edit::{Writes, leb};
-use crate::{Image, uleb};
+use bald_wasm_room::uleb;
 
 /// A slot's body: `bytes` with `nop`s before its closing `end` to `span`.
 pub fn padded(bytes: &[u8], span: usize) -> Option<Vec<u8>> {

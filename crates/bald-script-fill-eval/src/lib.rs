@@ -29,17 +29,30 @@ impl FillEnv<'_> {
             }
             return Some(if origin { 0 } else { u64::MAX });
         }
-        let name = self.aliases.iter().find(|(alias, _)| alias == name).map_or(name, |(_, target)| target.as_bytes());
-        let (index, region) = self.regions.iter().enumerate().rev().find(|(_, region)| region.name == name)?;
-        let key = (index, origin);
-        if self.active.borrow().contains(&key) || self.active.borrow().len() >= REGION_QUERY_LIMIT {
-            return None;
-        }
-        self.active.borrow_mut().push(key);
-        let value = bald_script_expr::eval(if origin { &region.origin } else { &region.length }, self).ok();
-        self.active.borrow_mut().pop();
-        value
+        region_value(self.regions, self.aliases, &self.active, self, name, origin)
     }
+}
+/// The ORIGIN (`origin`) or LENGTH of the last region named `name`, or
+/// aliased by it, evaluated in `env`. `None` for an unknown region or a query
+/// that recurses through `active`.
+fn region_value(
+    regions: &[MemoryRegion],
+    aliases: &[(bald_script_name::Name, bald_script_name::Name)],
+    active: &RefCell<Vec<(usize, bool)>>,
+    env: &dyn bald_script_env::Env,
+    name: &[u8],
+    origin: bool,
+) -> Option<u64> {
+    let name = aliases.iter().find(|(alias, _)| alias == name).map_or(name, |(_, target)| target.as_bytes());
+    let (index, region) = regions.iter().enumerate().rev().find(|(_, region)| region.name == name)?;
+    let key = (index, origin);
+    if active.borrow().contains(&key) || active.borrow().len() >= REGION_QUERY_LIMIT {
+        return None;
+    }
+    active.borrow_mut().push(key);
+    let value = bald_script_expr::eval(if origin { &region.origin } else { &region.length }, env).ok();
+    active.borrow_mut().pop();
+    value
 }
 impl BaseEnv for FillEnv<'_> {
     fn lld(&self) -> bool {
@@ -375,15 +388,6 @@ impl BaseEnv for TypeEnv<'_> {
 }
 impl TypeEnv<'_> {
     fn region(&self, name: &[u8], origin: bool) -> Option<u64> {
-        let name = self.aliases.iter().find(|(alias, _)| alias == name).map_or(name, |(_, target)| target.as_bytes());
-        let (index, region) = self.regions.iter().enumerate().rev().find(|(_, region)| region.name == name)?;
-        let key = (index, origin);
-        if self.active.borrow().contains(&key) || self.active.borrow().len() >= REGION_QUERY_LIMIT {
-            return None;
-        }
-        self.active.borrow_mut().push(key);
-        let value = bald_script_expr::eval(if origin { &region.origin } else { &region.length }, self).ok();
-        self.active.borrow_mut().pop();
-        value
+        region_value(self.regions, self.aliases, &self.active, self, name, origin)
     }
 }

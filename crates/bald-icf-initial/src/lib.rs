@@ -15,24 +15,10 @@ pub fn partition(
     if n < 16_384 || rayon::current_num_threads() == 1 {
         return bald_icf_partition::partition(n, hash, equal);
     }
-    const SHARDS: usize = 256;
-    let batch = n.div_ceil(rayon::current_num_threads() * 4).max(1024);
-    let batches: Vec<_> = (0..n)
-        .into_par_iter()
-        .step_by(batch)
-        .map(|start| {
-            let mut shards: [Vec<(u64, u32)>; SHARDS] = std::array::from_fn(|_| Vec::new());
-            // Generate this batch's node IDs without a temporary index vector.
-            for node in start..start + (n - start).min(batch) {
-                let value = hash(node);
-                shards[(value >> 56) as usize].push((value, node as u32));
-            }
-            shards
-        })
-        .collect();
+    let batches = bald_icf_partition::hash_shards(n, &hash);
     let mut classes = vec![0; n];
     let writer = SharedMut::new(&mut classes);
-    let count: usize = (0..SHARDS)
+    let count: usize = (0..bald_icf_partition::SHARDS)
         .into_par_iter()
         .map(|shard| {
             let mut firsts = FxHashMap::default();

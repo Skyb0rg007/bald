@@ -1,5 +1,5 @@
 //! Section-order files applied within script input runs, preserving commands.
-use bald_input_types::FileRef;
+use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_script_types::{ScriptItem, ScriptSecPlan};
 use rustc_hash::FxHashMap;
 
@@ -33,29 +33,36 @@ impl<'a> Ranks<'a> {
     }
 }
 
+/// Stably sorts each run of consecutive input items of a plan by `key` of
+/// the input section, leaving every other item, and so each run, in place.
+fn sort_input_runs<K: Ord>(items: &mut [ScriptItem], mut key: impl FnMut(&InputSectionId) -> K) {
+    let mut start = 0;
+    while start < items.len() {
+        if !matches!(items[start], ScriptItem::Input { .. }) {
+            start += 1;
+            continue;
+        }
+        let end = start + items[start..].iter().take_while(|item| matches!(item, ScriptItem::Input { .. })).count();
+        items[start..end].sort_by_key(|item| {
+            let ScriptItem::Input { section, .. } = item else { unreachable!() };
+            key(section)
+        });
+        start = end;
+    }
+}
+
 pub fn apply(files: &[FileRef], lines: &[Vec<u8>], plans: &mut [ScriptSecPlan]) {
     if lines.is_empty() {
         return;
     }
     let ranks = Ranks::new(lines);
     for plan in plans {
-        let mut start = 0;
-        while start < plan.items.len() {
-            if !matches!(plan.items[start], ScriptItem::Input { .. }) {
-                start += 1;
-                continue;
-            }
-            let end =
-                start + plan.items[start..].iter().take_while(|item| matches!(item, ScriptItem::Input { .. })).count();
-            plan.items[start..end].sort_by_key(|item| {
-                let ScriptItem::Input { section, .. } = item else { unreachable!() };
-                let file = files[section.file().index()];
-                ranks
-                    .get(file.section_name(&file.sections[section.section().index()]))
-                    .map_or((false, 0), |rank| (true, rank))
-            });
-            start = end;
-        }
+        sort_input_runs(&mut plan.items, |section| {
+            let file = files[section.file().index()];
+            ranks
+                .get(file.section_name(&file.sections[section.section().index()]))
+                .map_or((false, 0), |rank| (true, rank))
+        });
     }
 }
 
@@ -141,19 +148,8 @@ pub fn fragment_plans(
     let ranks = FragmentRanks::new(script);
     for plan in plans {
         let output = &outputs.secs[plan.out_sec].name;
-        let mut start = 0;
-        while start < plan.items.len() {
-            if !matches!(plan.items[start], ScriptItem::Input { .. }) {
-                start += 1;
-                continue;
-            }
-            let end =
-                start + plan.items[start..].iter().take_while(|item| matches!(item, ScriptItem::Input { .. })).count();
-            plan.items[start..end].sort_by_key(|item| {
-                let ScriptItem::Input { section, .. } = item else { unreachable!() };
-                ranks.get(files[section.file().index()], section.section().index(), output).unwrap_or((usize::MAX, 0))
-            });
-            start = end;
-        }
+        sort_input_runs(&mut plan.items, |section| {
+            ranks.get(files[section.file().index()], section.section().index(), output).unwrap_or((usize::MAX, 0))
+        });
     }
 }

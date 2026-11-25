@@ -353,12 +353,6 @@ pub fn absolute_field(kind: u32) -> bool {
 pub fn absolute34(kind: u32) -> bool {
     matches!(kind, R_PPC64_D34..=R_PPC64_D34_HA30 | R_PPC64_ADDR16_HIGHER34..=R_PPC64_ADDR16_HIGHESTA34)
 }
-/// The split immediate of POWER9 `addpcis`, excluding opcode/register bits.
-#[inline]
-pub const fn rel16dx_ha(value: u64) -> u32 {
-    let h = ha(value) as u32;
-    (h & 0xffc1) | ((h & 0x3e) << 15)
-}
 /// A slice above the low 34 bits, with carry from the signed low part.
 #[inline]
 pub fn field34(kind: u32, value: u64) -> u64 {

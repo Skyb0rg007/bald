@@ -287,17 +287,8 @@ pub fn project(
                     updated = Some(backed);
                 }
                 let header = &updated.as_ref().unwrap_or(headers).sections[number];
-                let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
-                    .next_multiple_of(u64::from(headers.section_alignment.max(1)));
-                let next = headers
-                    .sections
-                    .iter()
-                    .filter(|h| h.rva > header.rva)
-                    .map(|h| u64::from(h.rva - header.rva))
-                    .min()
-                    .unwrap_or(u64::MAX);
-                let capacity =
-                    if initialized { u64::from(header.raw_size).min(mapped).min(next) } else { mapped.min(next) };
+                let capacity = backing::virtual_capacity(headers, header);
+                let capacity = if initialized { u64::from(header.raw_size).min(capacity) } else { capacity };
                 if end > capacity || out.file_off != u64::from(header.raw_offset) {
                     return Err(Decline::new(Kind::Capacity, "ordered TLS exceeds its mapped output capacity"));
                 }

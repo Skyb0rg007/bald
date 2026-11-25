@@ -165,12 +165,5 @@ fn names_own_file(path: &std::path::Path) -> Option<bool> {
     let file = std::fs::File::open(path).ok()?;
     // SAFETY: a read-only view of an input the relink proof already read.
     let data = unsafe { memmap2::Mmap::map(&file) }.ok()?;
-    let (header, sections) = bald_elf_image_headers::section_table(&data).ok()?;
-    let wide = header.ident[4] == bald_elf_types::ELFCLASS64;
-    let symtab = sections.iter().find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
-    let (width, info) = if wide { (24, 4) } else { (16, 12) };
-    let start = usize::try_from(symtab.sh_offset).ok()?;
-    let locals = usize::try_from(symtab.sh_info).ok()?;
-    let table = data.get(start..start.checked_add(locals.checked_mul(width)?)?)?;
-    Some(table.chunks_exact(width).any(|row| row[info] & 0xf == bald_elf_types::STT_FILE))
+    bald_elf_image_headers::names_own_file(&data)
 }

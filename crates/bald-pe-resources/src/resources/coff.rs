@@ -94,6 +94,25 @@ pub(super) fn put16(bytes: &mut [u8], at: usize, value: u16) {
 pub(super) fn put32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
+/// Writes the name directory of the type at `type_dir` and queues the
+/// language leaves under it; `merge` orders the names as GNU's merge does.
+fn name_level<'a>(
+    out: &mut Vec<u8>,
+    strings: &mut Vec<(usize, &'a [u16], usize)>,
+    leaves: &mut Vec<(usize, u32, &'a [u8], u32, usize)>,
+    (typ, type_dir, names): (&Name, usize, &'a Names<'_>),
+    merge: bool,
+    string_order: &EncounterOrder,
+) -> Option<()> {
+    for (ni, (name, languages)) in ordered(names, merge).into_iter().enumerate() {
+        let name_dir = directory(out, languages.len(), 0)?;
+        named_entry(out, strings, type_dir + 16 + ni * 8, name, name_dir, string_order.name_at(typ, name))?;
+        for (li, (&language, (data, codepage, order, _))) in languages.iter().enumerate() {
+            leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage, *order));
+        }
+    }
+    Some(())
+}
 fn align4(size: usize) -> Option<usize> {
     Some(size.checked_add(3)? & !3)
 }
@@ -255,44 +274,16 @@ pub(super) fn object<'a>(
         let type_dir =
             directory(&mut resource, names.len(), names.keys().filter(|k| matches!(k, Name::String(_))).count())?;
         named_entry(&mut resource, &mut strings, root + 16 + ti * 8, typ, type_dir, string_order.type_at(typ))?;
+        // GNU writes each type's names right after it; lld after all types.
         if gnu {
-            for (ni, (name, languages)) in
-                ordered(names, gnu && type_sources.get(typ).is_some_and(|&(_, merged)| merged)).into_iter().enumerate()
-            {
-                let name_dir = directory(&mut resource, languages.len(), 0)?;
-                named_entry(
-                    &mut resource,
-                    &mut strings,
-                    type_dir + 16 + ni * 8,
-                    name,
-                    name_dir,
-                    string_order.name_at(typ, name),
-                )?;
-                for (li, (&language, (data, codepage, order, _))) in languages.iter().enumerate() {
-                    leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage, *order));
-                }
-            }
+            let merge = type_sources.get(typ).is_some_and(|&(_, merged)| merged);
+            name_level(&mut resource, &mut strings, &mut leaves, (typ, type_dir, names), merge, &string_order)?;
         } else {
             type_dirs.push((typ, type_dir, names));
         }
     }
-    for (typ, type_dir, names) in type_dirs {
-        for (ni, (name, languages)) in
-            ordered(names, gnu && type_sources.get(typ).is_some_and(|&(_, merged)| merged)).into_iter().enumerate()
-        {
-            let name_dir = directory(&mut resource, languages.len(), 0)?;
-            named_entry(
-                &mut resource,
-                &mut strings,
-                type_dir + 16 + ni * 8,
-                name,
-                name_dir,
-                string_order.name_at(typ, name),
-            )?;
-            for (li, (&language, (data, codepage, order, _))) in languages.iter().enumerate() {
-                leaves.push((name_dir + 16 + li * 8, language, data.as_ref(), *codepage, *order));
-            }
-        }
+    for type_level in type_dirs {
+        name_level(&mut resource, &mut strings, &mut leaves, type_level, false, &string_order)?;
     }
     if !gnu {
         strings.sort_by_key(|&(_, _, order)| order);

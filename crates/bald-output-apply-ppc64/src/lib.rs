@@ -1,7 +1,8 @@
 //! PowerPC64 relocation application for both byte orders and ELFv1/v2.
+use bald_elf_ppc32::rel16dx_ha;
 use bald_elf_ppc64::{
     R_PPC64_ADDR16_HIGHER34, R_PPC64_ADDR16_HIGHESTA34, R_PPC64_D34, R_PPC64_D34_HA30, R_PPC64_D34_LO,
-    R_PPC64_REL16DX_HA, field34, patch34, rel16dx_ha,
+    R_PPC64_REL16DX_HA, field34, patch34,
 };
 use bald_got_types::{GotEntry, GotTarget};
 use bald_output_apply_util::ppc64::put34;

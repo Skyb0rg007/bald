@@ -100,17 +100,7 @@ impl<'a> TopParser for Parser<'a> {
                     }
                 }
                 "ENTRY" => {
-                    self.expect("(")?;
-                    self.skip_ws();
-                    let numeric = !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit());
-                    let name = self.symbol_name()?;
-                    if numeric {
-                        return Err("syntax error: ENTRY requires a symbol name".into());
-                    }
-                    let lld = self.st.lld;
-                    let _discarded =
-                        bald_script_clause_policy::Repeated::Entry.keep(lld).offer(&mut self.st.entry, name);
-                    self.expect(")")?;
+                    entry_command(self)?;
                 }
                 "INPUT" => {
                     self.file_group(&mut acc.script.inputs, false)?;
@@ -386,17 +376,7 @@ impl<'a> TopParser for Parser<'a> {
                 // statement that may stand inside SECTIONS. LLD reads an
                 // output section named ENTRY there instead.
                 "ENTRY" if !self.st.lld => {
-                    self.expect("(")?;
-                    self.skip_ws();
-                    let numeric = !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit());
-                    let name = self.symbol_name()?;
-                    if numeric {
-                        return Err("syntax error: ENTRY requires a symbol name".into());
-                    }
-                    let lld = self.st.lld;
-                    let _discarded =
-                        bald_script_clause_policy::Repeated::Entry.keep(lld).offer(&mut self.st.entry, name);
-                    self.expect(")")?;
+                    entry_command(self)?;
                 }
                 "/DISCARD/" => {
                     let specs = discard_section(self, out)?;
@@ -597,6 +577,19 @@ impl<'a> TopParser for Parser<'a> {
     }
 }
 /// Discard input patterns while validating optional section layout clauses.
+/// `ENTRY(symbol)`, after its keyword.
+fn entry_command(p: &mut Parser<'_>) -> Result<()> {
+    p.expect("(")?;
+    p.skip_ws();
+    let numeric = !p.st.lld && p.peek().is_some_and(|byte| byte.is_ascii_digit());
+    let name = p.symbol_name()?;
+    if numeric {
+        return Err("syntax error: ENTRY requires a symbol name".into());
+    }
+    let lld = p.st.lld;
+    let _discarded = bald_script_clause_policy::Repeated::Entry.keep(lld).offer(&mut p.st.entry, name);
+    p.expect(")")
+}
 fn discard_section(
     p: &mut Parser<'_>,
     out: &mut Vec<Command>,

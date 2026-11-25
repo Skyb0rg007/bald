@@ -272,6 +272,32 @@ fn prefix_sums(values: &mut [usize]) {
     values.par_chunks_mut(CHUNK).zip(bases).for_each(|(chunk, base)| chunk.iter_mut().for_each(|value| *value += base));
 }
 
+/// Hash groups are compared serially within a shard; Chrome's initial
+/// ICF round spent 20-50 ms in each of 32 shards on 40 workers.
+pub const SHARDS: usize = 256;
+
+/// Hashes nodes `0..n` in parallel batches, each splitting its `(hash,
+/// node)` pairs by the hash's top byte into [`SHARDS`] shards. Batches are in
+/// node order, as are the nodes within each batch's shards.
+pub fn hash_shards(n: usize, hash: &(impl Fn(usize) -> u64 + Sync)) -> Vec<[Vec<(u64, u32)>; SHARDS]> {
+    // Hashing a candidate walks its relocation targets: Chrome's 64k-node
+    // second round hashed on four threads with fixed 16k-node batches.
+    let batch = n.div_ceil(rayon::current_num_threads() * 4).max(1024);
+    (0..n)
+        .into_par_iter()
+        .step_by(batch)
+        .map(|start| {
+            let mut shards: [Vec<(u64, u32)>; SHARDS] = std::array::from_fn(|_| Vec::new());
+            // Generate this batch's node IDs without a temporary index vector.
+            for i in start..start + (n - start).min(batch) {
+                let hash = hash(i);
+                shards[(hash >> 56) as usize].push((hash, i as u32));
+            }
+            shards
+        })
+        .collect()
+}
+
 /// Partition at most u32::MAX nodes by exact equality, using hashes as buckets.
 /// Equal nodes must have equal hashes. Class IDs are the earliest member's
 /// node ID, making output deterministic.
@@ -285,25 +311,7 @@ pub fn partition(
     if n < 16384 || rayon::current_num_threads() == 1 {
         return partition_serial(n, hash, equal);
     }
-    // Hash groups are compared serially within a shard; Chrome's initial
-    // ICF round spent 20-50 ms in each of 32 shards on 40 workers.
-    const SHARDS: usize = 256;
-    // Hashing a candidate walks its relocation targets: Chrome's 64k-node
-    // second round hashed on four threads with fixed 16k-node batches.
-    let batch = n.div_ceil(rayon::current_num_threads() * 4).max(1024);
-    let batches: Vec<_> = (0..n)
-        .into_par_iter()
-        .step_by(batch)
-        .map(|start| {
-            let mut shards: [Vec<(u64, u32)>; SHARDS] = std::array::from_fn(|_| Vec::new());
-            // Generate this batch's node IDs without a temporary index vector.
-            for i in start..start + (n - start).min(batch) {
-                let hash = hash(i);
-                shards[(hash >> 56) as usize].push((hash, i as u32));
-            }
-            shards
-        })
-        .collect();
+    let batches = hash_shards(n, &hash);
     let mut classes = vec![0u32; n];
     let writer = SharedMut::new(&mut classes);
     let count = (0..SHARDS)

@@ -7,7 +7,6 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-rayon.workspace = true
 rustc-hash.workspace = true
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-got-types = { path = "../bald-got-types" }
@@ -21,6 +20,7 @@ bald-input-types = { path = "../bald-input-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-reloc-scan-tls-rescan = { path = "../bald-reloc-scan-tls-rescan" }
 bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-i386-tls = { path = "../bald-i386-tls" }
 

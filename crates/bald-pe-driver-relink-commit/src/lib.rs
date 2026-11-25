@@ -68,17 +68,7 @@ pub fn commit(
     const CACHE: &str = "the relink cache is unreadable";
     let request = c.request;
     let manifest = if c.renamed || !c.extra_inputs.is_empty() {
-        let direct: Vec<_> = request
-            .inputs
-            .iter()
-            .filter_map(|input| match &input.kind {
-                bald_args_common::InputKind::File(path) => Some(path.as_ref()),
-                bald_args_common::InputKind::ScriptFile(file) => file.path.to_str(),
-                bald_args_common::InputKind::NativeFile(_)
-                | bald_args_common::InputKind::Lib(_)
-                | bald_args_common::InputKind::Framework(_) => None,
-            })
-            .collect();
+        let direct: Vec<_> = request.inputs.iter().filter_map(|input| input.kind.file_path()).collect();
         Some(
             bald_input_cache_manifest::prepare(c.cache.read(), &c.repairs, &direct, &c.removed_inputs, &c.extra_inputs)
                 .ok_or("current input manifest cannot be proved")?,

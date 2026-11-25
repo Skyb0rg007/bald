@@ -110,7 +110,8 @@ pub const NOP: u32 = 0x6000_0000;
 /// How far `bl` reaches: a signed 26-bit byte offset.
 pub const BRANCH_RANGE: i64 = 1 << 25;
 
-/// The split immediate of POWER9 `addpcis`, excluding opcode/register bits.
+/// The split immediate of POWER9 `addpcis`, excluding opcode/register bits;
+/// `R_PPC_REL16DX_HA` and `R_PPC64_REL16DX_HA` both write it.
 #[inline]
 pub const fn rel16dx_ha(value: u64) -> u32 {
     let h = ha(value) as u32;

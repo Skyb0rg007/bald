@@ -512,28 +512,8 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // Under a replacing script the block's offset inside that section comes
     // from the replay at the final address, not from binning's provisional
     // pass, so the offsets recorded there are rebased onto it.
-    let tls_bytes = if tls_common_sec.is_some() {
-        common_offsets
-            .iter()
-            .filter_map(|(id, off)| {
-                let g = &resolution.globals[id.index()];
-                match g.def {
-                    Definition::Common { size, .. } if g.tls & bald_resolve_types::TLS_COMMON != 0 => Some(off + size),
-                    Definition::Section(_)
-                    | Definition::Common { .. }
-                    | Definition::LinkerDefined
-                    | Definition::Absolute { .. }
-                    | Definition::WeakUndef
-                    | Definition::DeferredUndef
-                    | Definition::Dynamic { .. }
-                    | Definition::DiscardedCommon { .. } => None,
-                }
-            })
-            .max()
-            .unwrap_or(0)
-    } else {
-        0
-    };
+    let tls_bytes =
+        if tls_common_sec.is_some() { bald_layout_common_storage::tls_bytes(common_offsets, resolution) } else { 0 };
     let common_base = common_sec.map(|section| {
         let shift = match common_sec_base {
             Some((sec, base)) if sec == section => base,

@@ -68,3 +68,17 @@ pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
     };
     Ok((header, (0..count).map(section).collect::<Result<_>>()?))
 }
+
+/// Whether an ELF object names its own FILE local, which an output keeps in
+/// place of a name synthesized from the object's path or member name.
+/// `None` when its symbol table is unreadable.
+pub fn names_own_file(data: &[u8]) -> Option<bool> {
+    let (header, sections) = section_table(data).ok()?;
+    let wide = header.ident[4] == ELFCLASS64;
+    let symtab = sections.iter().find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
+    let (width, info) = if wide { (24, 4) } else { (16, 12) };
+    let start = usize::try_from(symtab.sh_offset).ok()?;
+    let locals = usize::try_from(symtab.sh_info).ok()?;
+    let table = data.get(start..start.checked_add(locals.checked_mul(width)?)?)?;
+    Some(table.chunks_exact(width).any(|row| row[info] & 0xf == bald_elf_types::STT_FILE))
+}

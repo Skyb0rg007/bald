@@ -1,6 +1,6 @@
 use super::append_assignments;
-use anyhow::{Context, Result};
-use bald_script_expr::{Assign, AssignId, Expr};
+use anyhow::Result;
+use bald_script_expr::{Assign, AssignId};
 use bald_script_sections::Sections;
 
 /// Preserve sequential assignments when one name has multiple --defsym values.
@@ -11,7 +11,6 @@ pub fn ordered_defsym_assignments(
     relocatable: bool,
     lld: bool,
 ) -> Result<bool> {
-    use bald_args_state::DefsymKind;
     // A `-T` script's own assignment decides some names first.
     super::order_against_script(sections, state, relocatable, lld)?;
     if state.defsym_order.len() <= 1 {
@@ -20,37 +19,15 @@ pub fn ordered_defsym_assignments(
     }
     let mut seen = rustc_hash::FxHashSet::default();
     seen.reserve(state.defsym_order.len());
-    let repeated = state.defsym_order.iter().any(|&(kind, index)| {
-        let name = match kind {
-            DefsymKind::Absolute => &state.defsyms[index].0,
-            DefsymKind::Alias => &state.defsym_aliases[index].0,
-            DefsymKind::Expression => &state.defsym_exprs[index].0,
-        };
-        !seen.insert(name.as_str())
-    });
+    let repeated =
+        state.defsym_order.iter().any(|&(kind, index)| !seen.insert(super::defsym_name(state, kind, index).as_str()));
     if !repeated {
         state.defsym_order.clear();
         return Ok(false);
     }
     let mut assigns = Vec::with_capacity(state.defsym_order.len());
     for &(kind, index) in &state.defsym_order {
-        let (name, expr) = match kind {
-            DefsymKind::Absolute => {
-                let (name, value) = &state.defsyms[index];
-                (name, Expr::Num(*value))
-            }
-            DefsymKind::Alias => {
-                let (name, target) = &state.defsym_aliases[index];
-                (name, Expr::Sym(target.clone().into()))
-            }
-            DefsymKind::Expression => {
-                let (name, text) = &state.defsym_exprs[index];
-                let expr =
-                    bald_script::parse_expression_for(text, lld).with_context(|| format!("--defsym {name}={text}"))?;
-                let expr = bald_args_defsym_lex::command_line(expr, lld);
-                (name, expr)
-            }
-        };
+        let (name, expr) = super::defsym(state, kind, index, lld)?;
         assigns.push(Assign {
             wrapped_name: None,
             id: AssignId::from_u32(0),

@@ -122,6 +122,37 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
     *i.relro_start = relro;
     Some(())
 }
+/// Reborrows every destination of `input`, so the caller keeps it after a
+/// layout that consumes the copy.
+pub(crate) fn reborrow<'b, 'opts>(input: &'b mut BuiltinLayout<'_, 'opts>) -> BuiltinLayout<'b, 'opts> {
+    BuiltinLayout {
+        outsecs: input.outsecs,
+        order: input.order,
+        segments: input.segments,
+        section_start: input.section_start,
+        control: input.control,
+        arch: input.arch,
+        magic: input.magic,
+        now: input.now,
+        got_plt_header: input.got_plt_header,
+        script_addresses: input.script_addresses,
+        scriptless: input.scriptless,
+        base: input.base,
+        page: input.page,
+        bss_word: input.bss_word,
+        relro_enabled: input.relro_enabled,
+        headerless: input.headerless,
+        separate: input.separate,
+        headers_apart: input.headers_apart,
+        ld_relro: input.ld_relro,
+        gnu_insert: input.gnu_insert,
+        vaddr: input.vaddr,
+        off: input.off,
+        relro_start: input.relro_start,
+        relro_end: input.relro_end,
+        relro_pin: input.relro_pin,
+    }
+}
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
     let key = session.map(|_| proof(&input));
     if let Some((session, key)) = session.zip(key)
@@ -132,36 +163,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
         return Ok(());
     }
     // Reborrow all destinations so the successful plan can be retained.
-    bald_layout_builtin_segments::layout_reusing(
-        BuiltinLayout {
-            outsecs: input.outsecs,
-            order: input.order,
-            segments: input.segments,
-            section_start: input.section_start,
-            control: input.control,
-            arch: input.arch,
-            magic: input.magic,
-            now: input.now,
-            got_plt_header: input.got_plt_header,
-            script_addresses: input.script_addresses,
-            scriptless: input.scriptless,
-            base: input.base,
-            page: input.page,
-            bss_word: input.bss_word,
-            relro_enabled: input.relro_enabled,
-            headerless: input.headerless,
-            separate: input.separate,
-            headers_apart: input.headers_apart,
-            ld_relro: input.ld_relro,
-            gnu_insert: input.gnu_insert,
-            vaddr: input.vaddr,
-            off: input.off,
-            relro_start: input.relro_start,
-            relro_end: input.relro_end,
-            relro_pin: input.relro_pin,
-        },
-        session,
-    )?;
+    bald_layout_builtin_segments::layout_reusing(reborrow(&mut input), session)?;
     if let Some((session, key)) = session.zip(key)
         && let Ok(bytes) = serde_json::to_vec(&snapshot(&input))
     {

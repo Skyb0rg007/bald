@@ -18,6 +18,7 @@ bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-segments = { path = "../bald-layout-segments" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

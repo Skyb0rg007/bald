@@ -50,9 +50,6 @@ fn default_allows_for(object: &str, symbol: &[u8], i386: bool, eager: bool) -> b
     }
 }
 
-#[cfg(test)]
-mod reference;
-
 /// BFD's PE auto-export rules differ from LLD's runtime exclusions.
 fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
     let name = if i386 { symbol.strip_prefix(b"_").unwrap_or(symbol) } else { symbol };
@@ -120,25 +117,53 @@ fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
 }
 #[cfg(test)]
 mod packed_tests {
-    use super::{default_allows, default_allows_for, reference};
+    use super::{
+        EXCLUDED_I386_SYMBOLS, EXCLUDED_LIBRARIES, EXCLUDED_OBJECTS, EXCLUDED_PREFIXES, EXCLUDED_SUFFIXES,
+        EXCLUDED_SYMBOLS, default_allows, default_allows_for, names,
+    };
+
+    /// FNV-1a, a hash that stays fixed across Rust releases.
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    #[test]
+    fn packed_exclusions_are_lld_s() {
+        let groups = [
+            EXCLUDED_LIBRARIES,
+            EXCLUDED_OBJECTS,
+            EXCLUDED_PREFIXES,
+            EXCLUDED_SUFFIXES,
+            EXCLUDED_SYMBOLS,
+            EXCLUDED_I386_SYMBOLS,
+        ];
+        let lists: Vec<Vec<&str>> = groups.into_iter().map(|group| names(group).collect()).collect();
+        assert_eq!(lists.iter().map(Vec::len).collect::<Vec<_>>(), [32, 12, 9, 2, 11, 11]);
+        assert_eq!(fnv1a(format!("{lists:?}").as_bytes()), 6_644_968_466_667_632_403);
+        assert_eq!(lists[3], ["_NULL_THUNK_DATA", "_iname"]);
+    }
+
+    /// Every rule and its boundaries: each excluded name as is, decorated,
+    /// extended and embedded, in every object and archive spelling. The
+    /// fingerprint was taken from the original `&[&str]` table implementation,
+    /// which the packed table replaced.
     #[test]
     fn immutable_exclusion_packing_preserves_every_rule_and_boundary() {
         let mut symbols = vec![b"user".to_vec(), vec![b'x', 0xff]];
-        for name in reference::EXCLUDED_SYMBOLS
-            .iter()
-            .chain(reference::EXCLUDED_I386_SYMBOLS)
-            .chain(reference::EXCLUDED_PREFIXES)
-            .chain(reference::EXCLUDED_SUFFIXES)
+        for name in names(EXCLUDED_SYMBOLS)
+            .chain(names(EXCLUDED_I386_SYMBOLS))
+            .chain(names(EXCLUDED_PREFIXES))
+            .chain(names(EXCLUDED_SUFFIXES))
         {
             for value in [name.to_string(), format!("_{name}"), format!("{name}x"), format!("x{name}")] {
                 symbols.push(value.into_bytes());
             }
         }
         let mut objects = vec!["user.o".to_owned(), "user.a(member.o)".to_owned()];
-        for name in reference::EXCLUDED_OBJECTS {
+        for name in names(EXCLUDED_OBJECTS) {
             objects.extend([name.to_string(), format!("dir/{name}"), format!("dir\\{name}"), name.to_uppercase()]);
         }
-        for name in reference::EXCLUDED_LIBRARIES {
+        for name in names(EXCLUDED_LIBRARIES) {
             for suffix in ["a", "lib", "so"] {
                 objects.extend([
                     format!("{name}.{suffix}(member.o)"),
@@ -148,19 +173,23 @@ mod packed_tests {
                 ]);
             }
         }
-        for object in objects {
+        let mut verdicts = Vec::new();
+        for object in &objects {
             for symbol in &symbols {
                 for i386 in [false, true] {
-                    assert_eq!(default_allows(&object, symbol, i386), reference::default_allows(&object, symbol, i386),);
+                    assert_eq!(default_allows(object, symbol, i386), default_allows_for(object, symbol, i386, false));
                     for eager in [false, true] {
-                        assert_eq!(
-                            default_allows_for(&object, symbol, i386, eager),
-                            reference::default_allows_for(&object, symbol, i386, eager),
-                            "{object} {symbol:?} i386={i386} eager={eager}"
-                        );
+                        verdicts.push(u8::from(default_allows_for(object, symbol, i386, eager)));
                     }
                 }
             }
         }
+        assert_eq!((verdicts.len(), verdicts.iter().filter(|&&allowed| allowed == 1).count()), (232_624, 112_268));
+        assert_eq!(fnv1a(&verdicts), 14_585_396_669_857_847_265);
+        assert!(!default_allows("crt2.o", b"user", false));
+        assert!(!default_allows("dir/libgcc.a(member.o)", b"user", false));
+        assert!(default_allows_for("dir/libgcc.a(member.o)", b"user", false, true));
+        assert!(!default_allows("user.o", b"_DllMain@12", true));
+        assert!(default_allows("user.o", b"_DllMain@12", false));
     }
 }

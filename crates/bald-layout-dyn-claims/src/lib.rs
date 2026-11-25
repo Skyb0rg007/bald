@@ -324,6 +324,25 @@ fn separate_pool(
 
 /// GNU combreloc gives unclaimed loader and PLT relocations one ELF header,
 /// while keeping their payload spans distinct for writers and dynamic tags.
+/// Whether a script plan item already places output section `id`, named
+/// `name`.
+fn claims(item: &ScriptItem, name: &[u8], id: bald_layout_merge_types::OutputSectionId) -> bool {
+    match item {
+        ScriptItem::Synthetic { name: placed } => *placed == name,
+        ScriptItem::DynamicRelocations { section, .. } => *section == id,
+        ScriptItem::ClassSlot { .. }
+        | ScriptItem::Input { .. }
+        | ScriptItem::Align(_)
+        | ScriptItem::SetDot { .. }
+        | ScriptItem::Advance(_)
+        | ScriptItem::Data { .. }
+        | ScriptItem::Symbol { .. }
+        | ScriptItem::Fill { .. }
+        | ScriptItem::Commons { .. }
+        | ScriptItem::RelocationSlot { .. }
+        | ScriptItem::Merged { .. } => false,
+    }
+}
 pub fn combine_orphan_relocations(
     script: &bald_script_sections::Sections,
     outsecs: &mut OutSecs,
@@ -363,23 +382,7 @@ pub fn combine_orphan_relocations(
     // A script host can own the payload while retaining the default name.
     // Such a payload is not an orphan, even if the name-based claim lookup
     // intentionally leaves the default description available as an anchor.
-    if plans.iter().any(|plan| {
-        plan.items.iter().any(|item| match item {
-            ScriptItem::Synthetic { name } => *name == outsecs.secs[plt].name.as_ref(),
-            ScriptItem::DynamicRelocations { section, .. } => *section == plt,
-            ScriptItem::ClassSlot { .. }
-            | ScriptItem::Input { .. }
-            | ScriptItem::Align(_)
-            | ScriptItem::SetDot { .. }
-            | ScriptItem::Advance(_)
-            | ScriptItem::Data { .. }
-            | ScriptItem::Symbol { .. }
-            | ScriptItem::Fill { .. }
-            | ScriptItem::Commons { .. }
-            | ScriptItem::RelocationSlot { .. }
-            | ScriptItem::Merged { .. } => false,
-        })
-    }) {
+    if plans.iter().any(|plan| plan.items.iter().any(|item| claims(item, outsecs.secs[plt].name.as_ref(), plt))) {
         return;
     }
     if script.claim_linker_made(&outsecs.secs[plt].name).is_some()
@@ -402,21 +405,7 @@ pub fn combine_orphan_relocations(
         // exists. Append the remaining backend tables after those claims.
         for id in dynamic.into_iter().chain(Some(plt)) {
             let section = &outsecs.secs[id];
-            if plan.items.iter().any(|item| match item {
-                ScriptItem::Synthetic { name } => *name == section.name.as_ref(),
-                ScriptItem::DynamicRelocations { section, .. } => *section == id,
-                ScriptItem::ClassSlot { .. }
-                | ScriptItem::Input { .. }
-                | ScriptItem::Align(_)
-                | ScriptItem::SetDot { .. }
-                | ScriptItem::Advance(_)
-                | ScriptItem::Data { .. }
-                | ScriptItem::Symbol { .. }
-                | ScriptItem::Fill { .. }
-                | ScriptItem::Commons { .. }
-                | ScriptItem::RelocationSlot { .. }
-                | ScriptItem::Merged { .. } => false,
-            }) {
+            if plan.items.iter().any(|item| claims(item, section.name.as_ref(), id)) {
                 continue;
             }
             plan.items.push(ScriptItem::DynamicRelocations {

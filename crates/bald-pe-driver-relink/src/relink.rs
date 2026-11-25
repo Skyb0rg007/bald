@@ -236,13 +236,7 @@ fn patch(
     let current: rustc_hash::FxHashMap<String, &str> = request
         .inputs
         .iter()
-        .filter_map(|input| match &input.kind {
-            bald_args_common::InputKind::File(path) => Some(path.as_ref()),
-            bald_args_common::InputKind::ScriptFile(file) => file.path.to_str(),
-            bald_args_common::InputKind::NativeFile(_)
-            | bald_args_common::InputKind::Lib(_)
-            | bald_args_common::InputKind::Framework(_) => None,
-        })
+        .filter_map(|input| input.kind.file_path())
         .map(|path| (bald_input_name::stable_input_name(path).into_owned(), path))
         .collect();
     let mut changed = BTreeMap::new();

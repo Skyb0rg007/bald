@@ -22,7 +22,9 @@ pub struct Section {
     pub end: usize,
 }
 
-fn uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
+/// The unsigned LEB128 at `*at`, advancing past it; `None` when truncated
+/// or wider than 64 bits.
+pub fn uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
     let (mut value, mut shift) = (0u64, 0);
     loop {
         let byte = *bytes.get(*at)?;

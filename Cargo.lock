@@ -5691,6 +5691,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-common-storage",
  "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -10954,6 +10955,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-abi",
+ "bald-elf-ppc32",
  "bald-elf-ppc64",
  "bald-elf-ppc64-abi",
  "bald-elf-types",
@@ -15661,10 +15663,10 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-apply-aarch64-rare",
- "bald-rayon",
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+ "bald-reloc-scan-tls-rescan",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -15717,10 +15719,10 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
- "bald-rayon",
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+ "bald-reloc-scan-tls-rescan",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -15895,6 +15897,18 @@ dependencies = [
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
+]
+
+[[package]]
+name = "bald-reloc-scan-tls-rescan"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-got-types",
+ "bald-layout-placement",
+ "bald-rayon",
+ "bald-reloc-scan",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -18957,9 +18971,8 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-name",
- "bald-output-io",
- "bald-output-patch-write",
  "bald-output-retain",
+ "bald-wasm-incr",
  "bald-wasm-incr-snapshot",
  "bald-wasm-options",
  "bald-wasm-replace",

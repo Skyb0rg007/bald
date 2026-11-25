@@ -79,6 +79,12 @@ enum ResolveArm<'link> {
         early: bald_gc_mark::GcEarly<'link>,
     },
 }
+/// How GC marks once resolution is final.
+#[expect(clippy::large_enum_variant, reason = "one short-lived value per link, moved straight into marking")]
+enum GcMarking<'link> {
+    Early(bald_gc_mark::GcEarly<'link>),
+    AfterResolve(GcPre<'link>),
+}
 pub struct ResolutionOutput<'link> {
     pub discarded: Vec<Option<Vec<bool>>>,
     pub resolution: Resolution<'link>,
@@ -390,91 +396,51 @@ pub fn run<'link>(
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
     let mut with_roots = None;
     let mut exports = bald_elf_common_policy::gc_exports::Roots { keep_exported: gc.keep_exported, dynamic_list: None };
-    let mut resolution = match resolve_arm {
-        ResolveArm::GcOverlapped { mut resolution, early } => {
-            with_roots = bald_script_gc_roots::roots(
-                undefined,
-                gc.script,
-                resolve.defsym_aliases,
-                &resolution,
-                resolve.symbols.ld_lld,
-            );
-            let undefined = with_roots.as_deref().unwrap_or(undefined);
-            timer.phase("resolve");
-            exports = bald_elf_common_policy::gc_exports::roots(
-                gc.dynamic_exports,
-                files,
-                dsos,
-                &resolution,
-                gc.keep_exported,
-            )?;
-            let dynamic_globals = bald_gc_start_stop::dynamic_globals(
-                &mut resolution,
-                dsos,
-                gc.needed,
-                (gc.lld, gc.enabled, gc.keep_exported),
-            );
-            let parents = bald_gc_mark::gc_finish(
-                early,
-                bald_elf_common_policy::gc_exports::mark_inputs(
-                    gc,
-                    files,
-                    &resolution,
-                    &mut discarded,
-                    undefined,
-                    dynamic_globals.roots(),
-                    exports,
-                ),
-            );
-            Resolution { dso_name_globals: dynamic_globals.cache, gc_parents: parents, ..*resolution }
-        }
-        ResolveArm::GcAfterResolve(mid, gc_pre) => {
-            let mut resolution = finish(mid)?;
-            with_roots = bald_script_gc_roots::roots(
-                undefined,
-                gc.script,
-                resolve.defsym_aliases,
-                &resolution,
-                resolve.symbols.ld_lld,
-            );
-            let undefined = with_roots.as_deref().unwrap_or(undefined);
-            timer.phase("resolve");
-            exports = bald_elf_common_policy::gc_exports::roots(
-                gc.dynamic_exports,
-                files,
-                dsos,
-                &resolution,
-                gc.keep_exported,
-            )?;
-            let dynamic_globals = bald_gc_start_stop::dynamic_globals(
-                &mut resolution,
-                dsos,
-                gc.needed,
-                (gc.lld, gc.enabled, gc.keep_exported),
-            );
-            resolution.gc_parents = bald_gc_mark::collect_after_resolve(
+    let (mut resolution, marking) = match resolve_arm {
+        ResolveArm::GcOverlapped { resolution, early } => (*resolution, Some(GcMarking::Early(early))),
+        ResolveArm::GcAfterResolve(mid, gc_pre) => (finish(mid)?, Some(GcMarking::AfterResolve(gc_pre))),
+        ResolveArm::WithoutGc(mid) => (finish(mid)?, None),
+    };
+    if let Some(marking) = marking {
+        with_roots = bald_script_gc_roots::roots(
+            undefined,
+            gc.script,
+            resolve.defsym_aliases,
+            &resolution,
+            resolve.symbols.ld_lld,
+        );
+        let undefined = with_roots.as_deref().unwrap_or(undefined);
+        timer.phase("resolve");
+        exports =
+            bald_elf_common_policy::gc_exports::roots(gc.dynamic_exports, files, dsos, &resolution, gc.keep_exported)?;
+        let dynamic_globals = bald_gc_start_stop::dynamic_globals(
+            &mut resolution,
+            dsos,
+            gc.needed,
+            (gc.lld, gc.enabled, gc.keep_exported),
+        );
+        let inputs = bald_elf_common_policy::gc_exports::mark_inputs(
+            gc,
+            files,
+            &resolution,
+            &mut discarded,
+            undefined,
+            dynamic_globals.roots(),
+            exports,
+        );
+        resolution.gc_parents = match marking {
+            GcMarking::Early(early) => bald_gc_mark::gc_finish(early, inputs),
+            GcMarking::AfterResolve(gc_pre) => bald_gc_mark::collect_after_resolve(
                 input_context.storage(),
                 gc_pre,
-                bald_elf_common_policy::gc_exports::mark_inputs(
-                    gc,
-                    files,
-                    &resolution,
-                    &mut discarded,
-                    undefined,
-                    dynamic_globals.roots(),
-                    exports,
-                ),
+                inputs,
                 (resolve.symbols.ld_lld, record),
-            );
-            resolution.dso_name_globals = dynamic_globals.cache;
-            resolution
-        }
-        ResolveArm::WithoutGc(mid) => {
-            let resolution = finish(mid)?;
-            timer.phase("resolve");
-            resolution
-        }
-    };
+            ),
+        };
+        resolution.dso_name_globals = dynamic_globals.cache;
+    } else {
+        timer.phase("resolve");
+    }
     if gc.enabled {
         if !resolve.symbols.ld_lld && !resolve.relocatable {
             bald_resolve_dso_types::after_gc(&mut resolution, files, dsos, &discarded)?;

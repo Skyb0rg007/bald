@@ -1,8 +1,23 @@
 //! Claim file storage without moving an output section's virtual addresses.
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::OutputState;
-use bald_pe_incr_tables::headers::Headers;
+use bald_pe_incr_tables::headers::{Headers, SectionHeader};
 use bald_relink_reason::{Decline, Kind};
+
+/// The bytes `header` can span in the image `headers` describe without
+/// moving another section: its mapped size, up to the next section's RVA.
+pub fn virtual_capacity(headers: &Headers, header: &SectionHeader) -> u64 {
+    let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
+        .next_multiple_of(u64::from(headers.section_alignment.max(1)));
+    let next = headers
+        .sections
+        .iter()
+        .filter(|h| h.rva > header.rva)
+        .map(|h| u64::from(h.rva - header.rva))
+        .min()
+        .unwrap_or(u64::MAX);
+    mapped.min(next)
+}
 
 pub fn ensure(
     out: &mut OutputState,
@@ -21,16 +36,7 @@ pub fn ensure(
     if headers.section_alignment < 0x1000 {
         return Err(Decline::new(Kind::Capacity, "section cannot move file storage in a directly mapped image"));
     }
-    let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
-        .next_multiple_of(u64::from(headers.section_alignment.max(1)));
-    let next = headers
-        .sections
-        .iter()
-        .filter(|h| h.rva > header.rva)
-        .map(|h| u64::from(h.rva - header.rva))
-        .min()
-        .unwrap_or(u64::MAX);
-    let capacity = mapped.min(next);
+    let capacity = virtual_capacity(headers, header);
     if needed > capacity {
         return Err(Decline::new(Kind::Capacity, "section exceeds its virtual output capacity"));
     }

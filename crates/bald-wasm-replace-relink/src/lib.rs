@@ -121,7 +121,8 @@ pub fn relink<'a>(
     let planned =
         bald_wasm_replace::plan::plan(opts, &image, &state, &replaced, &inputs, &inputs::Pulls(&link_inputs))?;
     drop(image);
-    write(&opts.output, file, &planned.writes, planned.size)?;
+    // Staged and stamped as an in-place patch is.
+    bald_wasm_incr::write_staged(&opts.output, file, &planned.writes, planned.size)?;
     let dirty: Vec<_> = (planned.writes.iter()).map(|(at, bytes)| *at as usize..*at as usize + bytes.len()).collect();
     match &changes.churn {
         Some(churn) => bald_elf_replace_churn::commit(cache, changes, churn, &dirty),
@@ -153,17 +154,4 @@ pub fn settle() {
     if let Some((cache, state)) = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
         state.save(&cache);
     }
-}
-
-/// Write the planned patch into the output through a staged transaction,
-/// as an in-place patch does (`bald_wasm_incr`), then stamp it.
-fn write(path: &std::path::Path, file: std::fs::File, writes: &[(u64, Vec<u8>)], size: u64) -> Result<(), String> {
-    let transaction = bald_output_io::OutputTransaction::default();
-    bald_output_io::stage_for_patch(path, &file, &transaction, bald_output_io::OutputMode::Executable)
-        .map_err(|error| format!("the output cannot be staged: {error}"))?;
-    bald_output_patch_write::write_ranges(&file, writes.iter().map(|(at, bytes)| (*at, bytes.as_slice())), Some(size))
-        .map_err(|_| String::from("the output cannot be written"))?;
-    drop(file);
-    transaction.commit().map_err(|failure| format!("the output cannot be published: {}", failure.error))?;
-    bald_input_cache_io::touch_modified(path).map_err(|_| String::from("the output cannot be touched"))
 }

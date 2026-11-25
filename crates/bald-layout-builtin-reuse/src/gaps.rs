@@ -79,34 +79,5 @@ fn group(input: &BuiltinLayout<'_, '_>, first: usize, last: usize) -> Segment {
     Segment { first, last, flags, vaddr: 0, paddr: 0, offset: 0, filesz: 0, memsz: 0, align: 0 }
 }
 fn once(input: &mut BuiltinLayout<'_, '_>, session: Option<&bald_relink_reuse::Session>) -> anyhow::Result<()> {
-    super::layout(
-        BuiltinLayout {
-            outsecs: input.outsecs,
-            order: input.order,
-            segments: input.segments,
-            section_start: input.section_start,
-            control: input.control,
-            arch: input.arch,
-            magic: input.magic,
-            now: input.now,
-            got_plt_header: input.got_plt_header,
-            script_addresses: input.script_addresses,
-            scriptless: input.scriptless,
-            base: input.base,
-            page: input.page,
-            bss_word: input.bss_word,
-            relro_enabled: input.relro_enabled,
-            headerless: input.headerless,
-            separate: input.separate,
-            headers_apart: input.headers_apart,
-            ld_relro: input.ld_relro,
-            gnu_insert: input.gnu_insert,
-            vaddr: input.vaddr,
-            off: input.off,
-            relro_start: input.relro_start,
-            relro_end: input.relro_end,
-            relro_pin: input.relro_pin,
-        },
-        session,
-    )
+    super::layout(super::reborrow(input), session)
 }

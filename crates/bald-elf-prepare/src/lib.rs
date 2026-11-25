@@ -88,26 +88,21 @@ pub fn prepare_link_expanded<'link>(
     };
     let mut raw = raw;
     let mut dependent_libraries = bald_elf_driver_inputs::DependentLibraries::default();
-    dependent_libraries.append(
-        input_context,
-        args,
-        bald_resolve_extract_types::Roots {
-            record_load_order: args.elf.linking.no_cross_refs_from.is_some(),
-            excluded_libraries: &args.elf.dynamic.exclude_libs,
-            expressions: Some(&expression_plan),
-            undefined: &extract_only,
-            definitions: &definitions,
-            forced: &args.elf.dynamic.undefined,
-            wrap: &args.elf.dynamic.wrap,
-            ld_lld: args.elf.linking.ld_lld,
-            keep_commons,
-            skip_backward,
-            skip_backward_from_dsos,
-            lto: Default::default(),
-        },
-        &mut raw,
-        None,
-    )?;
+    let roots = bald_resolve_extract_types::Roots {
+        record_load_order: args.elf.linking.no_cross_refs_from.is_some(),
+        excluded_libraries: &args.elf.dynamic.exclude_libs,
+        expressions: Some(&expression_plan),
+        undefined: &extract_only,
+        definitions: &definitions,
+        forced: &args.elf.dynamic.undefined,
+        wrap: &args.elf.dynamic.wrap,
+        ld_lld: args.elf.linking.ld_lld,
+        keep_commons,
+        skip_backward,
+        skip_backward_from_dsos,
+        lto: Default::default(),
+    };
+    dependent_libraries.append(input_context, args, roots, &mut raw, None)?;
     let mut raw = copy_needed(input_context, args, raw, &expression_plan)?;
     // Load DT_NEEDED before codegen: its references keep IR definitions exported.
     let (mut line, mut has_original_ir) = (Vec::new(), false);
@@ -244,20 +239,7 @@ pub fn prepare_link_expanded<'link>(
                         demangle: diagnostics.demangles(),
                         dynamic_list: bald_elf_common_policy::dynamic_list(args.elf, has_dsos),
                         needed: &needed.libraries,
-                        extraction: bald_resolve_extract_types::Roots {
-                            record_load_order: args.elf.linking.no_cross_refs_from.is_some(),
-                            excluded_libraries: &args.elf.dynamic.exclude_libs,
-                            expressions: Some(&expression_plan),
-                            undefined: &lto_roots,
-                            definitions: &definitions,
-                            forced: &args.elf.dynamic.undefined,
-                            wrap: &args.elf.dynamic.wrap,
-                            lto: bald_resolve_extract_types::LtoObjects::default(),
-                            ld_lld: args.elf.linking.ld_lld,
-                            keep_commons,
-                            skip_backward,
-                            skip_backward_from_dsos,
-                        },
+                        extraction: bald_resolve_extract_types::Roots { undefined: &lto_roots, ..roots },
                     },
                     libraries: bald_link_lto_generated::LibraryOptions {
                         directories: &args.common.lib_dirs,
@@ -271,26 +253,8 @@ pub fn prepare_link_expanded<'link>(
             if let Some(mut original) = replay {
                 // LLVM codegen can discover inputs absent from summaries.
                 // Re-run original IR so they affect final LTO resolution.
-                let added = dependent_libraries.append(
-                    input_context,
-                    args,
-                    bald_resolve_extract_types::Roots {
-                        record_load_order: args.elf.linking.no_cross_refs_from.is_some(),
-                        excluded_libraries: &args.elf.dynamic.exclude_libs,
-                        expressions: Some(&expression_plan),
-                        undefined: &extract_only,
-                        definitions: &definitions,
-                        forced: &args.elf.dynamic.undefined,
-                        wrap: &args.elf.dynamic.wrap,
-                        ld_lld: args.elf.linking.ld_lld,
-                        keep_commons,
-                        skip_backward,
-                        skip_backward_from_dsos,
-                        lto: Default::default(),
-                    },
-                    &mut original,
-                    Some(&result.raw_inputs),
-                )?;
+                let added =
+                    dependent_libraries.append(input_context, args, roots, &mut original, Some(&result.raw_inputs))?;
                 if added != 0 {
                     if input_context.verbose() {
                         eprintln!("bald: replaying LTO after reconstructed dependency metadata added {added} inputs");

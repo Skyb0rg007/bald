@@ -13,6 +13,35 @@ use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::FxHashSet;
 
+/// The name `--defsym` `index` of `kind` defines.
+fn defsym_name(state: &ElfDynamicState, kind: DefsymKind, index: usize) -> &String {
+    match kind {
+        DefsymKind::Absolute => &state.defsyms[index].0,
+        DefsymKind::Alias => &state.defsym_aliases[index].0,
+        DefsymKind::Expression => &state.defsym_exprs[index].0,
+    }
+}
+
+/// `--defsym` `index` of `kind` as the name it defines and its value.
+fn defsym(state: &ElfDynamicState, kind: DefsymKind, index: usize, lld: bool) -> Result<(&String, Expr)> {
+    Ok(match kind {
+        DefsymKind::Absolute => {
+            let (name, value) = &state.defsyms[index];
+            (name, Expr::Num(*value))
+        }
+        DefsymKind::Alias => {
+            let (name, target) = &state.defsym_aliases[index];
+            (name, Expr::Sym(target.clone().into()))
+        }
+        DefsymKind::Expression => {
+            let (name, text) = &state.defsym_exprs[index];
+            let expr =
+                bald_script::parse_expression_for(text, lld).with_context(|| format!("--defsym {name}={text}"))?;
+            (name, bald_args_defsym_lex::command_line(expr, lld))
+        }
+    })
+}
+
 /// Drop the `--defsym`s of names the `-T` script assigns after them, and
 /// move those of names it assigns before them into assignments that follow
 /// the script's own.
@@ -40,29 +69,10 @@ pub(crate) fn order_against_script(
     let mut assigns = Vec::new();
     let mut preceding = Vec::new();
     for &(kind, index) in &order {
-        let (name, expr) = match kind {
-            DefsymKind::Absolute => {
-                let (name, value) = &state.defsyms[index];
-                (name, Expr::Num(*value))
-            }
-            DefsymKind::Alias => {
-                let (name, target) = &state.defsym_aliases[index];
-                (name, Expr::Sym(target.clone().into()))
-            }
-            DefsymKind::Expression => {
-                let (name, text) = &state.defsym_exprs[index];
-                if !assigned.contains(name.as_bytes()) {
-                    continue;
-                }
-                let expr =
-                    bald_script::parse_expression_for(text, lld).with_context(|| format!("--defsym {name}={text}"))?;
-                let expr = bald_args_defsym_lex::command_line(expr, lld);
-                (name, expr)
-            }
-        };
-        if !assigned.contains(name.as_bytes()) {
+        if !assigned.contains(defsym_name(state, kind, index).as_bytes()) {
             continue;
         }
+        let (name, expr) = defsym(state, kind, index, lld)?;
         let slot = kind as usize;
         removed[slot].insert(index);
         let assign = Assign {
