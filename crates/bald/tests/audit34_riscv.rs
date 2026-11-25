@@ -33,16 +33,6 @@ fn driver(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// Assemble rv64gc code without linker-relaxation markers.
-/// Whether the GNU ld at `linker` is of binutils `since` or later.
-fn gnu_ld_since(linker: &Path, since: (u32, u32)) -> bool {
-    let Ok(out) = Command::new(linker).arg("--version").output() else { return false };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let first = text.lines().next().unwrap_or_default();
-    let version = first.split_whitespace().last().unwrap_or_default();
-    let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
-    (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= since
-}
-
 fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
     std::fs::write(&src, source).unwrap();
@@ -408,7 +398,7 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
             continue;
         }
         // RISC-V TLS descriptors came after binutils 2.42, whose ld crashes on them.
-        if name == "gnu-reference" && !gnu_ld_since(&linker, (2, 44)) {
+        if name == "gnu-reference" && !bald_test_support_base::elf_tools::gnu_ld_since(&linker, (2, 44)) {
             eprintln!("skipping GNU reference row: riscv64-linux-gnu-ld predates 2.44's TLS descriptors");
             continue;
         }

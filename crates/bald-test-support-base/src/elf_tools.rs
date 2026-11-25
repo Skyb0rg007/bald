@@ -29,6 +29,16 @@ pub fn available(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
+/// Whether the GNU ld at `linker` is of binutils `since` (major, minor) or
+/// later: a reference row whose expectations came from a newer ld skips.
+pub fn gnu_ld_since(linker: &std::path::Path, since: (u32, u32)) -> bool {
+    let Ok(out) = Command::new(linker).arg("--version").output() else { return false };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let version = text.lines().next().and_then(|line| line.split_whitespace().last()).unwrap_or_default();
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) >= since
+}
+
 /// GNU `readelf`, or LLVM's drop-in when GNU binutils are absent.
 pub fn readelf() -> &'static str {
     static PICK: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
