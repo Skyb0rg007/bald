@@ -18,7 +18,17 @@ fn native_ctf_budget_overrides_and_archive_models() {
 
 fn run_script(name: &str) {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts").join(name);
-    let output = match Command::new("python3").arg(script).arg("--bald").arg(bald_executable()).output() {
+    // The scripts keep a copy of bald in their work directory: remove it
+    // unless the run fails.
+    let work = tempfile::Builder::new().prefix("bald-native-ctf-").tempdir().unwrap();
+    let output = match Command::new("python3")
+        .arg(script)
+        .arg("--bald")
+        .arg(bald_executable())
+        .arg("--work")
+        .arg(work.path())
+        .output()
+    {
         Ok(output) => output,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             eprintln!("skipping native CTF differential: python3 unavailable");
@@ -31,5 +41,7 @@ fn run_script(name: &str) {
         eprintln!("{diagnostics}");
         return;
     }
-    assert!(output.status.success(), "native CTF differential failed:\n{diagnostics}");
+    if !output.status.success() {
+        panic!("native CTF differential failed; artifacts in {}:\n{diagnostics}", work.keep().display());
+    }
 }
