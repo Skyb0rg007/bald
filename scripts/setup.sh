@@ -125,7 +125,10 @@ fi
 #                    let gcc/g++ -m32 link 32-bit C and C++ programs for the
 #                    i386 reference links of the EH and IFUNC suites; the
 #                    g++-multilib metapackage would conflict with every
-#                    cross compiler, these libraries do not
+#                    cross compiler, these libraries do not. They install in
+#                    a transaction of their own (LIB32, below): beside the
+#                    cross compilers, with i386 enabled for wine32, apt's
+#                    resolver gives up on the cross compilers.
 #   flex             GNU ld 2.44's configure needs it (installed first, below)
 #   fuse3            the coarse-time FUSE mount the fast-relink tests use
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 musl-tools valgrind strace
@@ -136,8 +139,10 @@ APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 m
           g++-powerpc64-linux-gnu g++-powerpc-linux-gnu g++-arm-linux-gnueabihf
           g++-s390x-linux-gnu g++-sparc64-linux-gnu g++-sh4-linux-gnu g++-m68k-linux-gnu
           g++-14-loongarch64-linux-gnu qemu-user-static)
+LIB32=()
 if [ "$(dpkg --print-architecture)" = amd64 ]; then
-    APT_PKGS+=(libc6-i386 libc6-dev-i386 lib32stdc++-13-dev)
+    APT_PKGS+=(libc6-i386)
+    LIB32=(libc6-dev-i386 lib32stdc++-13-dev)
 fi
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
@@ -154,7 +159,12 @@ MISSING_APT=()
 for pkg in "${APT_PKGS[@]}"; do
     dpkg -s "$pkg" >/dev/null 2>&1 || MISSING_APT+=("$pkg")
 done
-[ "${#MISSING_APT[@]}" -eq 0 ] && [ -z "$WINE32" ] || $SUDO apt-get update -qq
+MISSING_LIB32=()
+for pkg in "${LIB32[@]}"; do
+    dpkg -s "$pkg" >/dev/null 2>&1 || MISSING_LIB32+=("$pkg")
+done
+[ "${#MISSING_APT[@]}" -eq 0 ] && [ "${#MISSING_LIB32[@]}" -eq 0 ] && [ -z "$WINE32" ] \
+    || $SUDO apt-get update -qq
 
 # The script-layout suites need GNU ld 2.44; Ubuntu 24.04's 2.42 lays
 # sections out differently.
@@ -173,6 +183,7 @@ if [ "${#MISSING_APT[@]}" -gt 0 ] || [ -n "$WINE32" ]; then
 else
     log "apt packages already present: ${APT_PKGS[*]}"
 fi
+[ "${#MISSING_LIB32[@]}" -eq 0 ] || $SUDO apt-get install -y "${MISSING_LIB32[@]}"
 # The tests run the LoongArch GCC and the user-mode emulators under their
 # unversioned and unsuffixed names.
 for tool in gcc g++ gcc-ar gcc-nm gcc-ranlib; do
