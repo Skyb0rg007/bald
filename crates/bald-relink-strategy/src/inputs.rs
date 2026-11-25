@@ -148,9 +148,9 @@ mod tests {
         std::fs::write(path(&history), &data).unwrap();
         assert_eq!(read(&history, checksum(&data), records.len(), &output), Some(records.clone()));
         // Even with a matching checksum, invalid optional-sample indices and
-        // stamps, and the old wire format, must fall back to preparing.
+        // stamps, and a foreign tag, must fall back to preparing.
         for (at, bytes) in
-            [(24, 129u64.to_le_bytes()), (HEADER_LEN + 24, (1u64 << 40).to_le_bytes()), (0, *b"BALDRSI2")]
+            [(24, 129u64.to_le_bytes()), (HEADER_LEN + 24, (1u64 << 40).to_le_bytes()), (0, *b"notstate")]
         {
             let mut bad = data.clone();
             bad[at..at + 8].copy_from_slice(&bytes);

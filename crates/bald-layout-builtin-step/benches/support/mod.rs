@@ -54,9 +54,9 @@ fn snapshot(s: &Step<'_>) -> [u64; 12] {
         u64::from(s.tbss_cursor.is_some()),
     ]
 }
-fn legacy_key(s: &Step<'_>) -> [u8; 16] {
+fn step_key(s: &Step<'_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-address-step-v3");
+    k.bytes(b"elf-address-step");
     k.bytes(format!("{:?}", s.magic).as_bytes());
     for n in [
         s.page,
@@ -132,7 +132,7 @@ pub fn run() {
         tbss_cursor: &mut tbss_cursor,
     };
     let initial = snapshot(&s);
-    let key = legacy_key(&s);
+    let key = step_key(&s);
     let mut call = |reuse| {
         s.section.addr = initial[0];
         s.section.lma = Lma::new(initial[1]);

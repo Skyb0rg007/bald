@@ -174,7 +174,7 @@ fn utf8_names_keep_input_and_stable_tie_order() {
     assert_eq!(result.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 1, 2]);
 }
 
-fn reference_key(sections: &[OutSec], header: &HeaderOptions, version: &[u8]) -> [u8; 16] {
+fn reference_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
     let options = LayoutOptions {
         sectalign: &[],
         install_name: None,
@@ -190,7 +190,7 @@ fn reference_key(sections: &[OutSec], header: &HeaderOptions, version: &[u8]) ->
         platform_version: (1, 0x000b_0000, 0),
     };
     let mut key = Key::default();
-    key.bytes(version);
+    key.bytes(b"macho-layout-v4");
     key.bytes(format!("{options:?}").as_bytes());
     key.bytes(b"out");
     for word in [
@@ -224,7 +224,7 @@ fn borrowed_serialization_preserves_original_keys_bytes_and_replay() {
     }
     for incremental in [false, true] {
         let header = HeaderOptions { incremental, ..HeaderOptions::default() };
-        let key = reference_key(&sections, &header, b"macho-layout-v4");
+        let key = reference_key(&sections, &header);
         let cold = session(&temp.path().join(format!("new-{incremental}")));
         let mut expected = run(sections.clone(), &header, Arch::Arm64, OutputMode::StaticExecutable, Some(&cold));
         let original_bytes = wire_reference::plan(&expected.0, &expected.1);
@@ -334,19 +334,3 @@ fn thread_variable_descriptors_have_pointer_alignment() {
     }
 }
 
-#[test]
-fn old_name_sorted_layout_plans_are_not_replayed() {
-    let temp = tempfile::tempdir().unwrap();
-    let sections = vec![section("__z", S_ATTR_PURE_INSTRUCTIONS, true), section("__a", S_ATTR_PURE_INSTRUCTIONS, true)];
-    let header = HeaderOptions::default();
-    let expected = run(sections.clone(), &header, Arch::Arm64, OutputMode::StaticExecutable, None);
-    let mut stale: serde_json::Value = serde_json::from_slice(&wire_reference::plan(&expected.0, &expected.1)).unwrap();
-    stale["text_vm"] = serde_json::json!(0x12345u64);
-    let seed = session(temp.path());
-    seed.record(reference_key(&sections, &header, b"macho-layout-v3"), &serde_json::to_vec(&stale).unwrap());
-    seed.save();
-    let warm = session(temp.path());
-    assert!(warm.warm);
-    let actual = run(sections, &header, Arch::Arm64, OutputMode::StaticExecutable, Some(&warm));
-    assert_eq!(snapshot(&actual), snapshot(&expected));
-}

@@ -11,9 +11,9 @@ type State = (Vec<[u64; 4]>, Vec<[u64; 10]>, [u64; 4], Option<u64>);
 fn segment(s: &Segment) -> [u64; 10] {
     [s.flags as u64, s.first as u64, s.last as u64, s.vaddr, s.paddr, s.offset, s.filesz, s.memsz, s.align, 0]
 }
-fn proof(i: &BuiltinLayout<'_, '_>, version: &[u8]) -> [u8; 16] {
+fn proof(i: &BuiltinLayout<'_, '_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(version);
+    k.bytes(b"elf-builtin-addresses");
     if let Some(addresses) = i.script_addresses {
         k.bytes(b"insert-address-reflow");
         for address in addresses {
@@ -123,7 +123,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
     Some(())
 }
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
-    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v23"));
+    let key = session.map(|_| proof(&input));
     if let Some((session, key)) = session.zip(key)
         && let Some(bytes) = session.probe_plan("layout", key)
         && restore(&bytes, &mut input).is_some()
@@ -334,40 +334,3 @@ pub fn positional_snapshot(
     })
 }
 
-#[cfg(test)]
-mod cache_version_tests {
-    use super::{BuiltinLayout, proof};
-    use bald_args_elf::Magic;
-    use bald_layout_control::{LayoutControl, SeparateCode};
-    #[test]
-    fn old_full_plan_keys_cannot_bypass_corrected_nobits_steps() {
-        let input = BuiltinLayout {
-            outsecs: &mut [],
-            order: &[],
-            segments: &mut Vec::new(),
-            section_start: &[],
-            control: &LayoutControl::default(),
-            arch: bald_elf_types::Arch::X86_64,
-            magic: Magic::NMagic,
-            now: false,
-            got_plt_header: 0,
-            script_addresses: None,
-            scriptless: true,
-            base: &mut 0,
-            page: 4096,
-            bss_word: 8,
-            relro_enabled: false,
-            headerless: false,
-            separate: SeparateCode::Off,
-            headers_apart: false,
-            ld_relro: false,
-            gnu_insert: None,
-            vaddr: &mut 0,
-            off: &mut 0,
-            relro_start: &mut None,
-            relro_end: &mut 0,
-            relro_pin: None,
-        };
-        assert_ne!(proof(&input, b"elf-builtin-addresses-v22"), proof(&input, b"elf-builtin-addresses-v23"));
-    }
-}

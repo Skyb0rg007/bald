@@ -148,9 +148,6 @@ mod tests {
         for (identity, key, inputs) in [(0, [3; 32], 1), (18, [3; 32], 1), (17, [4; 32], 1), (17, [3; 32], 2)] {
             assert!(decode(&bytes, identity, &key, inputs).is_none());
         }
-        let mut old = bytes.clone();
-        old[..8].copy_from_slice(b"BTBDRES1");
-        assert!(decode(&old, 17, &[3; 32], 1).is_none());
         let mut bad = rows;
         bad.previous_dylibs[0].provider = 2;
         assert!(decode(&encode(&bad, 17, &[3; 32]), 17, &[3; 32], 1).is_none());

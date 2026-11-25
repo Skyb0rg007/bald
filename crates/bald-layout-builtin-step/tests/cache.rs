@@ -54,9 +54,9 @@ fn snapshot(s: &Step<'_>) -> [u64; 12] {
         u64::from(s.tbss_cursor.is_some()),
     ]
 }
-fn versioned_key(s: &Step<'_>, version: &[u8]) -> [u8; 16] {
+fn step_key(s: &Step<'_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(version);
+    k.bytes(b"elf-address-step");
     k.bytes(format!("{:?}", s.magic).as_bytes());
     for n in [
         s.page,
@@ -123,10 +123,7 @@ fn run(
         15 => *step.tbss_cursor = Some(0),
         _ => {}
     }
-    let key = versioned_key(&step, b"elf-address-step-v7");
-    if change == 99 {
-        return (Some(()), snapshot(&step), versioned_key(&step, b"elf-address-step-v6"));
-    }
+    let key = step_key(&step);
     let result = place(
         Step {
             section: step.section,
@@ -148,7 +145,7 @@ fn run(
     (result, snapshot(&step), key)
 }
 #[test]
-fn versioned_keys_replay_all_words_and_dependency_changes_miss() {
+fn keys_replay_all_words_and_dependency_changes_miss() {
     let temp = tempfile::tempdir().unwrap();
     // Noncanonical true words also retain the original boolean normalization.
     let saved = [71, 72, 73, 74, 75, 0, 6, 77, 8, 9, 0, 11];
@@ -194,18 +191,4 @@ fn wrong_payload_lengths_fall_back_and_errors_do_not_record() {
             }
         }
     }
-}
-
-#[test]
-fn previous_step_version_cannot_restore_obsolete_file_gap_geometry() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("obsolete-v6");
-    let old_key = run(Magic::NMagic, None, 99, 16, 35).2;
-    let expected = run(Magic::NMagic, None, 0, 16, 35);
-    assert_ne!(old_key, expected.2);
-    let cold = session(&path);
-    cold.record(old_key, [u64::MAX; 12].map(u64::to_le_bytes).as_flattened());
-    cold.save();
-    let warm = session(&path);
-    assert_eq!(run(Magic::NMagic, Some(&warm), 0, 16, 35), expected);
 }

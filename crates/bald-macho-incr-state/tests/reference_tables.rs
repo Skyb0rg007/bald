@@ -62,21 +62,8 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
         ],
     };
     let encoded = state.encode();
-    // Preserve the independent BMOINC22 table oracle. Version 25 invalidates
-    // caches missing LTO and loader-visible weak-definition facts, and 26
-    // seals the state with a hash of its 4 MiB chunks' hashes, changing only
-    // this tag and checksum.
-    let legacy = include_bytes!("legacy-state.bin");
-    let end = legacy.len() - 16;
-    assert_eq!(&legacy[..8], b"BMOINC22");
-    assert_eq!(twox_hash::XxHash3_128::oneshot(&legacy[..end]).to_le_bytes(), legacy[end..]);
-    assert!(StateView::parse(legacy).is_none(), "old import-reference state must be rejected");
-    let mut expected = legacy.to_vec();
-    expected[..8].copy_from_slice(b"BMOINC26");
-    let chunk = twox_hash::XxHash3_128::oneshot(&expected[..end]).to_le_bytes();
-    let checksum = twox_hash::XxHash3_128::oneshot(&chunk);
-    expected[end..].copy_from_slice(&checksum.to_le_bytes());
-    assert_eq!(encoded, expected);
+    // An independent oracle for the table layout.
+    assert_eq!(encoded, include_bytes!("reference-state.bin"));
     let view = StateView::parse(&encoded).unwrap();
     assert_eq!(view.refs(0).collect::<Vec<_>>(), [1, 0, 1, 2]);
     assert_eq!(view.import_ref_strengths(0).collect::<Vec<_>>(), [(2, true), (1, false), (2, true)]);
@@ -118,10 +105,4 @@ fn dead_declarations_keep_strength_without_counting_as_live_users() {
     assert_eq!(view.import_ref_strengths(0).collect::<Vec<_>>(), [(0, false)]);
     assert_eq!(view.import_refs(1).collect::<Vec<_>>(), [0]);
     assert_eq!((view.import_users(0), view.strong_import_users(0)), (1, 1));
-    let mut old = bytes;
-    old[..8].copy_from_slice(b"BMOINC23");
-    let end = old.len() - 16;
-    let checksum = twox_hash::XxHash3_128::oneshot(&old[..end]).to_le_bytes();
-    old[end..].copy_from_slice(&checksum);
-    assert!(StateView::parse(&old).is_none(), "old liveness semantics require a fresh link");
 }

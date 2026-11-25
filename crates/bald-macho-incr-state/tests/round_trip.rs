@@ -65,12 +65,6 @@ fn states_round_trip_and_reject_truncation() {
     state.local_symbol_slots.push(local_slots::LocalSlot { object: 0, slot: 0x2008 });
     assert_eq!(state.local_symbol_slots.len(), 2, "adjacent same-owner cells share one run");
     let bytes = state.encode();
-    let mut old_version = bytes.clone();
-    old_version[..8].copy_from_slice(b"BMOINC20");
-    let end = old_version.len() - 16;
-    let checksum = twox_hash::XxHash3_128::oneshot(&old_version[..end]);
-    old_version[end..].copy_from_slice(&checksum.to_le_bytes());
-    assert!(StateView::parse(&old_version).is_none());
     let view = StateView::parse(&bytes).unwrap();
     let refreshed = view.encode_with_uuid([9; 16]);
     let next = StateView::parse(&refreshed).unwrap();

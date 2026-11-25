@@ -67,7 +67,7 @@ fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
     let key = session.map(|_| {
         // Two byte fields and seventeen words have a fixed 184-byte encoding.
         let mut k = Key::with_capacity(184);
-        k.bytes(b"elf-address-step-v7");
+        k.bytes(b"elf-address-step");
         k.bytes(match s.magic {
             Magic::Normal => b"Normal",
             Magic::NMagic => b"NMagic",

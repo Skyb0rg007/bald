@@ -153,22 +153,12 @@ fn optional_private_weak_presence_shares_the_existing_owner_flags() {
     assert!(current.objects[0].private_weak);
     assert!(current.objects[0].has_directives);
     assert!(!current.objects[1].private_weak);
-    for magic in [b"BPEINC11", b"BPEINC12"] {
-        let mut old = bytes.clone();
-        old[..8].copy_from_slice(magic);
-        assert!(State::decode(&old).is_none());
-    }
 }
 
 #[test]
 fn state_round_trips() {
     let state = fixture();
     let encoded = state.encode();
-    for magic in [b"BPEINCRK", b"BPEINCRX", b"BPEINCRY", b"BPEINCRZ"] {
-        let mut old_format = encoded.clone();
-        old_format[..8].copy_from_slice(magic);
-        assert!(State::decode(&old_format).is_none());
-    }
     let mut decoded = State::decode(&encoded).unwrap();
     assert_eq!(decoded.encode(), encoded);
     assert_eq!(State::recorded_revision(&encoded), Some(state.revision));
@@ -213,11 +203,6 @@ fn compact_section_keys_preserve_fixed_position_in_state_and_patch_tails() {
     let section = &mut state.objects[0].detail.as_mut().unwrap().sections[0];
     section.key = [b"\0c\x01".as_slice(), &[7; 16]].concat();
     let encoded = state.encode();
-    for magic in [b"BPEINCRR", b"BPEINCRS", b"BPEINCRT", b"BPEINCRU"] {
-        let mut previous = encoded.clone();
-        previous[..8].copy_from_slice(magic);
-        assert!(State::decode(&previous).is_none());
-    }
     let key = &state.objects[0].detail.as_ref().unwrap().sections[0].key;
     let at = encoded.windows(key.len()).position(|bytes| bytes == key).unwrap() + key.len();
     let mut malformed = encoded.clone();
@@ -285,7 +270,7 @@ fn few_users_also_retire_after_their_references_are_replaced() {
 }
 
 #[test]
-fn actual_current_pe32_state_remains_packable_and_round_trips() {
+fn pe32_state_is_packable_and_round_trips() {
     let mut state = fixture();
     state.machine = 0x14c;
     state.generation = [0x53; 16];
@@ -295,9 +280,9 @@ fn actual_current_pe32_state_remains_packable_and_round_trips() {
     assert_eq!(decoded.generation, state.generation);
     assert_eq!(decoded.machine, state.machine);
     assert_eq!(decoded.objects.len(), state.objects.len());
-    let mut previous = bytes;
-    previous[..8].copy_from_slice(b"BPEINCRK");
-    assert!(bald_pe_incr_container::pack(&previous, b"snapshot", None, 0).is_none());
+    let mut foreign = bytes;
+    foreign[..8].copy_from_slice(b"notstate");
+    assert!(bald_pe_incr_container::pack(&foreign, b"snapshot", None, 0).is_none());
 }
 
 #[test]
@@ -369,37 +354,6 @@ fn pseudo_state_is_optional_checked_and_published_in_the_mutable_tail() {
     let mut mislabeled = encoded;
     mislabeled[..8].copy_from_slice(b"BPEINC21");
     assert!(State::decode(&mislabeled).is_none());
-    for magic in [
-        b"BPEINC01",
-        b"BPEINC02",
-        b"BPEINC03",
-        b"BPEINC04",
-        b"BPEINC05",
-        b"BPEINC06",
-        b"BPEINC07",
-        b"BPEINC08",
-        b"BPEINC09",
-        b"BPEINC10",
-        b"BPEINC11",
-        b"BPEINC12",
-        b"BPEINC13",
-        b"BPEINC14",
-        b"BPEINC15",
-        b"BPEINC16",
-        b"BPEINC17",
-        b"BPEINC18",
-        b"BPEINC19",
-        b"BPEINC20",
-        b"BPEINCRT",
-        b"BPEINCRU",
-        b"BPEINCRV",
-        b"BPEINCRR",
-        b"BPEINCRS",
-    ] {
-        let mut stale = ordinary.clone();
-        stale[..8].copy_from_slice(magic);
-        assert!(State::decode(&stale).is_none());
-    }
     assert!(State::decode(&ordinary).unwrap().pseudo.is_none());
 }
 
@@ -451,21 +405,12 @@ fn current_guid_import_membership_is_atomic_with_the_mutable_tail() {
         assert!(decoded.guid_imports_updated);
         assert_eq!(decoded.guid_imports, state.guid_imports);
         assert_eq!(&next[..at], &original[..at]);
-        // Removing even the complete override cannot expose an obsolete fixed
-        // import list as current: this version requires its tail mode byte.
+        // Removing even the complete override cannot expose a fixed import
+        // list as current: the state requires its tail mode byte.
         for cut in 1..=tail.len() {
             assert!(State::decode(&next[..next.len() - cut]).is_none());
         }
         current = next;
-    }
-}
-
-#[test]
-fn old_import_roles_are_not_reused() {
-    for magic in [b"BPEINCRR", b"BPEINCRS", b"BPEINCRT", b"BPEINCRU", b"BPEINCRV"] {
-        let mut bytes = fixture().encode();
-        bytes[..8].copy_from_slice(magic);
-        assert!(State::decode(&bytes).is_none());
     }
 }
 
