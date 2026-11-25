@@ -6,7 +6,7 @@ use bald_relink_reuse::Session;
 use rustc_hash::FxHashMap;
 
 #[test]
-fn compact_and_legacy_fold_maps_reuse_and_bad_records_rebuild() {
+fn compact_fold_maps_reuse_and_bad_records_rebuild() {
     let directory = tempfile::tempdir().unwrap();
     let storage = LinkStorage::new();
     let cache = open_for_output(
@@ -23,16 +23,13 @@ fn compact_and_legacy_fold_maps_reuse_and_bad_records_rebuild() {
     let rows = [[0, 0, 0, 1], [0, 2, 0, 3], [0, 4, 0, 5], [0, 6, 0, 7], [0, 8, 0, 9]];
     let expected: FxHashMap<_, _> = rows.iter().map(|&[a, b, c, d]| ((a, b), (c, d))).collect();
     let binary = indices::encode(&rows).unwrap();
-    let mut legacy = b" \n".to_vec();
-    legacy.extend(serde_json::to_vec(&rows).unwrap());
-    legacy.push(b' ');
     let mut truncated = binary.clone();
     truncated.pop();
     let mut impossible = binary.clone();
     impossible[8..16].fill(0xff);
     let invalid = indices::encode(&[[0usize, 0, 0, 10]; 4]).unwrap();
     let wrong_width = indices::encode(&[[0usize, 0, 0]; 4]).unwrap();
-    let snapshots = [legacy, binary.clone(), truncated, impossible, invalid, wrong_width];
+    let snapshots = [binary.clone(), truncated, impossible, invalid, wrong_width];
     let session = Session::open_proven(read, "fold-codec-test").unwrap();
     for (i, bytes) in snapshots.iter().enumerate() {
         session.record([i as u8; 16], bytes);
@@ -54,11 +51,9 @@ fn compact_and_legacy_fold_maps_reuse_and_bad_records_rebuild() {
             },
         );
         assert_eq!(actual, expected);
-        assert_eq!(rebuilt, i >= 2);
+        assert_eq!(rebuilt, i >= 1);
         let recorded = session.recorded([i as u8; 16]).unwrap();
-        if i != 0 {
-            assert_eq!(indices::decode::<4>(&recorded), Some(rows.to_vec()));
-        }
+        assert_eq!(indices::decode::<4>(&recorded), Some(rows.to_vec()));
     }
     session.save_current();
     drop(session);

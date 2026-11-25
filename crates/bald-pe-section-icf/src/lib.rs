@@ -16,12 +16,10 @@ impl IcfOptions<'_> {
     pub fn policy(&self) -> Vec<u8> {
         let mut policy =
             format!("{:?}|{:?}|{}|{:?}", self.mode, self.exports, self.export_all, self.filter).into_bytes();
-        if !self.command_absolute_values.is_empty() {
-            policy.extend_from_slice(b"\0wide-command-absolutes\0");
-            policy.extend_from_slice(&(self.command_absolute_values.len() as u64).to_le_bytes());
-            for value in self.command_absolute_values {
-                policy.extend_from_slice(&value.to_le_bytes());
-            }
+        policy.extend_from_slice(b"\0wide-command-absolutes\0");
+        policy.extend_from_slice(&(self.command_absolute_values.len() as u64).to_le_bytes());
+        for value in self.command_absolute_values {
+            policy.extend_from_slice(&value.to_le_bytes());
         }
         policy
     }
