@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::cc;
 use crate::support::{gcc_link_and_run, have, have_gcc_lto, run_ok};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -38,18 +39,6 @@ fn scratch(name: &str) -> PathBuf {
         std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
     }
     dir
-}
-
-fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
-    std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
-    run_ok(
-        Command::new("gcc")
-            .arg("-O1")
-            .args(flags)
-            .args(["-c", &format!("{stem}.c"), "-o", &format!("{stem}.o")])
-            .current_dir(dir),
-        "gcc -c",
-    );
 }
 
 /// GNU ld reads `hook` for the expression when it opens the `--defsym`, so

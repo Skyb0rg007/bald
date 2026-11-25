@@ -138,3 +138,54 @@ pub(crate) fn x86_64_tools() -> bool {
     }
     ok
 }
+
+pub(crate) struct BinCase {
+    _tmp: tempfile::TempDir,
+    pub(crate) dir: PathBuf,
+}
+
+impl BinCase {
+    pub(crate) fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for name in ["ld", "ld.lld"] {
+            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    pub(crate) fn write(&self, name: &str, text: &str) {
+        let path = self.dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// Assemble `source` into `object`.
+    pub(crate) fn assemble(&self, object: &str, source: &str) {
+        let src = format!("{object}.s");
+        self.write(&src, source);
+        let out = Command::new("as").args([src.as_str(), "-o", object]).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    pub(crate) fn run(&self, linker: &str, args: &[&str]) -> Output {
+        Command::new(self.dir.join(linker))
+            .arg("--no-fork")
+            .args(args)
+            .current_dir(&self.dir)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap()
+    }
+
+    pub(crate) fn link(&self, linker: &str, args: &[&str]) {
+        let out = self.run(linker, args);
+        assert!(out.status.success(), "{linker} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    pub(crate) fn tool(&self, tool: &str, args: &[&str]) -> String {
+        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+}

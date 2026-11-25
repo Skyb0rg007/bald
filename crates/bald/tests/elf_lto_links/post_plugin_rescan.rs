@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::support::GnuNeededCase as Case;
+use crate::support::GnuCase as Case;
 use crate::support::{have, have_gcc_lto, ok};
 use std::process::Command;
 
@@ -19,7 +19,7 @@ fn gnu_post_plugin_rescan_weak_reference_skips_a_later_member_of_the_same_archiv
     if !have(&["gcc", "ar", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -116,7 +116,7 @@ fn gnu_post_plugin_rescan_honours_a_weak_reference_from_a_whole_archive_member()
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -172,7 +172,7 @@ fn gnu_post_plugin_rescan_extracts_a_fat_lto_member_for_a_weak_reference_to_a_sh
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -201,7 +201,7 @@ fn gnu_group_extracts_an_ir_member_for_a_weak_reference_to_a_shared_definition()
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -250,7 +250,7 @@ fn gnu_post_plugin_rescan_members_follow_archive_order() {
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -298,7 +298,7 @@ fn gnu_fat_lto_member_of_an_earlier_archive_stays_out_for_a_dead_ir_reference() 
     if !have(&["gcc", "gcc-ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -355,7 +355,7 @@ fn gnu_undefined_root_keeps_an_unversioned_library_for_a_later_native_member_def
     if !have(&["gcc", "ar", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -401,7 +401,7 @@ fn gnu_unneeded_as_needed_library_reference_does_not_keep_an_ir_callback() {
     if !have(&["gcc", "ar", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -469,7 +469,7 @@ fn gnu_conditional_library_callbacks_follow_the_original_ir_read_order() {
     if !have(&["gcc", "ar", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         eprintln!("skipping GNU callback chronology: GCC LTO unavailable");
         return;

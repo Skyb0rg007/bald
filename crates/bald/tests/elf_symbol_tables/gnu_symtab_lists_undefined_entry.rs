@@ -3,30 +3,16 @@
 //! it, `.symtab` lists it as `GLOBAL UND`. `-shared` does so only for an
 //! explicit `-e`, and `-r` output never does.
 
-use bald_test_support_base::bald_executable;
-use std::process::Command;
+use crate::support::Dir;
 
 #[test]
 fn gnu_symtab_lists_undefined_entry() {
-    let dir = std::env::temp_dir().join(format!("bald-undef-entry-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("a.s"), ".globl main\nmain: ret\n.section .note.GNU-stack,\"\",@progbits\n").unwrap();
-    let status = Command::new("as").current_dir(&dir).args(["a.s", "-o", "a.o"]).status().unwrap();
-    assert!(status.success());
+    let d = Dir::new("bald-undef-entry");
+    d.assemble("a", ".globl main\nmain: ret\n.section .note.GNU-stack,\"\",@progbits\n");
     let undefined = |args: &[&str]| {
-        let out = Command::new(bald_executable())
-            .current_dir(&dir)
-            .env("BALD_CACHE", "0")
-            .arg("--personality=gnu")
-            .args(args)
-            .args(["a.o", "-o", "out"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        let readelf = Command::new("readelf").current_dir(&dir).args(["-sW", "out"]).output().unwrap();
-        let text = String::from_utf8(readelf.stdout).unwrap();
-        let names: Vec<String> = text
+        d.link("gnu", &[args, &["a.o", "-o", "out"]].concat());
+        let names: Vec<String> = d
+            .readelf(&["-sW", "out"])
             .lines()
             .filter(|line| line.split_whitespace().nth(6) == Some("UND"))
             .filter_map(|line| {

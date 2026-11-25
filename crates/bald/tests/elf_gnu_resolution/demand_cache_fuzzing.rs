@@ -1,15 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::gnu_ld;
 use crate::support::{gcc_link_and_run, have, run_ok};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
-}
 
 /// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
 /// (GNU ld 2.44, when installed), for `gcc -B`.

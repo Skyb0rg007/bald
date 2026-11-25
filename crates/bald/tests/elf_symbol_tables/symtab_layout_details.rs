@@ -9,42 +9,9 @@
 //! - GNU orders non-alloc sections by its script, orphans after `.comment`;
 //! - GNU's x86-64 `.plt` and `.got` record their entry sizes.
 
-use bald_test_support_base::bald_executable;
-use std::path::PathBuf;
-use std::process::Command;
-
-struct Dir(PathBuf);
+use crate::support::Dir;
 
 impl Dir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("bald-symtab-details-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-    fn assemble(&self, name: &str, source: &str) {
-        std::fs::write(self.0.join(format!("{name}.s")), source).unwrap();
-        let status = Command::new("as")
-            .current_dir(&self.0)
-            .args([&format!("{name}.s"), "-o", &format!("{name}.o")])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
-    fn link(&self, personality: &str, args: &[&str]) {
-        let out = Command::new(bald_executable())
-            .current_dir(&self.0)
-            .env("BALD_CACHE", "0")
-            .arg(format!("--personality={personality}"))
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-    fn readelf(&self, args: &[&str]) -> String {
-        let out = Command::new("readelf").current_dir(&self.0).args(args).output().unwrap();
-        String::from_utf8(out.stdout).unwrap()
-    }
     /// `.symtab`'s (value, name) pairs of non-section symbols.
     fn symbols(&self, image: &str) -> Vec<(u64, String)> {
         let text = self.readelf(&["-sW", image]);
@@ -77,17 +44,11 @@ impl Dir {
     }
 }
 
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 const STACK: &str = ".section .note.GNU-stack,\"\",@progbits\n";
 
 #[test]
 fn lld_drops_merge_temporaries_at_o0() {
-    let d = Dir::new("ltemp");
+    let d = Dir::new("bald-symtab-details-ltemp");
     d.assemble(
         "m",
         &format!(".globl _start\n_start: lea .Lstr(%rip), %rdi\nret\n.section .rodata.str1.1,\"aMS\",@progbits,1\n.Lstr: .asciz \"hi\"\n{STACK}"),
@@ -101,7 +62,7 @@ fn lld_drops_merge_temporaries_at_o0() {
 
 #[test]
 fn eh_frame_labels_and_removed_section_locals_follow_each_reference() {
-    let d = Dir::new("eh");
+    let d = Dir::new("bald-symtab-details-eh");
     d.assemble(
         "a",
         &format!(
@@ -125,7 +86,7 @@ fn eh_frame_labels_and_removed_section_locals_follow_each_reference() {
 
 #[test]
 fn gnu_orders_non_alloc_sections_by_its_script() {
-    let d = Dir::new("nonalloc");
+    let d = Dir::new("bald-symtab-details-nonalloc");
     d.assemble(
         "a",
         &format!(
@@ -142,7 +103,7 @@ fn gnu_orders_non_alloc_sections_by_its_script() {
 
 #[test]
 fn gnu_x86_64_plt_and_got_record_entry_sizes() {
-    let d = Dir::new("entsize");
+    let d = Dir::new("bald-symtab-details-entsize");
     d.assemble("lib", &format!(".globl f, v\nf: ret\n.data\nv: .quad 0\n{STACK}"));
     d.assemble("m", &format!(".globl _start\n_start: call f@PLT\nmovq v@GOTPCREL(%rip), %rax\nret\n{STACK}"));
     d.link("gnu", &["-shared", "lib.o", "-o", "libf.so"]);

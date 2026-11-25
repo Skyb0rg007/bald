@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::support::bald_bin;
+use crate::support::{bald_bin, w_in_relro_pages};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
@@ -348,32 +348,7 @@ fn a34_insertrun_07_gnu_arm_static_insert_after_got_stays_writable() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let readelf = |flag: &str| {
-        let out = Command::new("readelf").arg(flag).arg(&image).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
-    let segments = readelf("-lW");
-    let relro: Vec<_> = segments
-        .lines()
-        .find(|l| l.trim_start().starts_with("GNU_RELRO"))
-        .expect("PT_GNU_RELRO")
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    let (start, end) = (hex(&relro[2]), hex(&relro[2]) + hex(&relro[5]));
-    let sections = readelf("-SW");
-    let w = sections
-        .lines()
-        .find_map(|l| {
-            let f: Vec<_> = l.split_whitespace().collect();
-            let at = f.iter().position(|x| *x == ".w")?;
-            Some(hex(f[at + 2]))
-        })
-        .expect(".w");
-    let (lo, hi) = (start & !0xfff, end & !0xfff);
-    assert!(
-        !(lo..hi).contains(&w),
-        ".w at {w:#x} is inside the protected RELRO pages [{lo:#x}, {hi:#x}) (PT_GNU_RELRO {start:#x}..{end:#x})"
-    );
+    if let Some(violation) = w_in_relro_pages(&image, 0x1000) {
+        panic!("{violation}");
+    }
 }

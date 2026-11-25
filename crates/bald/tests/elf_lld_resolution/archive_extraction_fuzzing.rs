@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::Case;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn have_lto() -> bool {
@@ -13,54 +13,9 @@ fn have_lto() -> bool {
         })
 }
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), bin.join("ld.lld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    /// `clang -c -O1 <flags> name.c -o name.o`.
-    fn cc(&self, name: &str, source: &str, flags: &[&str]) {
-        let c = self.dir.join(format!("{name}.c"));
-        std::fs::write(&c, source).unwrap();
-        let out = Command::new("clang")
-            .args(["-c", "-O1"])
-            .args(flags)
-            .arg(&c)
-            .arg("-o")
-            .arg(self.dir.join(format!("{name}.o")))
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn ar(&self, name: &str, members: &[&str]) {
-        let out = Command::new("llvm-ar").arg("rcs").arg(name).args(members).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "llvm-ar {name}");
-    }
-
-    fn link(&self, bald: bool, exe: &str, args: &[&str]) {
-        let linker = if bald { self.dir.join("bin/ld.lld") } else { reference_lld_path(Flavor::LdLld) };
-        let out = Command::new("clang")
-            .env("BALD_CACHE", "0")
-            .arg("-fuse-ld=lld")
-            .arg(format!("--ld-path={}", linker.display()))
-            .arg("-o")
-            .arg(exe)
-            .args(args)
-            .arg("-Wl,-rpath,$ORIGIN")
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
+    fn link_ok(&self, bald: bool, exe: &str, args: &[&str]) {
+        let out = self.link(bald, exe, &[args, &["-Wl,-rpath,$ORIGIN"]].concat());
         assert!(
             out.status.success(),
             "{} link of {args:?} failed: {}",
@@ -69,14 +24,9 @@ impl Case {
         );
     }
 
-    fn run(&self, exe: &str) -> String {
-        let out = Command::new(self.dir.join(exe)).current_dir(&self.dir).output().unwrap();
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
-    }
-
-    fn both(&self, args: &[&str]) -> (String, String) {
-        self.link(false, "prog_ref", args);
-        self.link(true, "prog_bald", args);
+    fn both_ok(&self, args: &[&str]) -> (String, String) {
+        self.link_ok(false, "prog_ref", args);
+        self.link_ok(true, "prog_bald", args);
         (self.run("prog_ref"), self.run("prog_bald"))
     }
 
@@ -119,9 +69,9 @@ fn lld_lto_link_ranks_native_members_at_extraction() {
     );
     t.cc("ir", UNRELATED_IR, &["-flto"]);
     t.ar("lib.a", &["ma.o", "mb.o"]);
-    let (reference, bald) = t.both(&["main.o", "lib.a"]);
+    let (reference, bald) = t.both_ok(&["main.o", "lib.a"]);
     assert_eq!(bald, reference, "without LTO bald already matches LLD");
-    let (reference, bald) = t.both(&["main.o", "ir.o", "lib.a"]);
+    let (reference, bald) = t.both_ok(&["main.o", "ir.o", "lib.a"]);
     assert_eq!(reference, "ctor main\nctor mb\nctor ma\n", "LLD 23 loads mb.o when main.o's x extracts it");
     assert_eq!(bald, reference, "an LTO input must not reorder the native archive members' constructors");
 
@@ -132,7 +82,7 @@ fn lld_lto_link_ranks_native_members_at_extraction() {
         &[],
     );
     t.ar("w.a", &["w.o"]);
-    let (reference, bald) = t.both(&["w.a", "wm.o", "ir.o"]);
+    let (reference, bald) = t.both_ok(&["w.a", "wm.o", "ir.o"]);
     assert_eq!(reference, "1 210\n", "LLD 23 keeps wm.o's weak f0, loaded before the member");
     assert_eq!(bald, reference, "the member extracted by wm.o must not win the weak tie over it");
 }
@@ -159,9 +109,9 @@ fn lld_ir_definition_does_not_extract_a_common_member() {
     );
     t.cc("main", "#include <stdio.h>\nextern int v2;\nint main(void) { printf(\"%d\\n\", v2); return 0; }\n", &[]);
     t.ar("lib.a", &["tent.o"]);
-    let (reference, bald) = t.both(&["main.o", "native.o", "lib.a"]);
+    let (reference, bald) = t.both_ok(&["main.o", "native.o", "lib.a"]);
     assert_eq!(bald, reference, "with a native definition bald already matches LLD");
-    let (reference, bald) = t.both(&["main.o", "ir.o", "lib.a"]);
+    let (reference, bald) = t.both_ok(&["main.o", "ir.o", "lib.a"]);
     assert_eq!(reference, "90\n", "LLD 23 does not extract tent.o for a defined v2");
     assert_eq!(bald, reference, "an IR definition must stop the COMMON member's extraction");
 }
@@ -188,15 +138,15 @@ fn lld_preempted_ir_definition_still_blocks_extraction() {
     t.cc("strong", "int f0(void) { return 100; }\n", &[]);
     t.cc("main", "#include <stdio.h>\nint f0(void);\nint main(void) { printf(\"%d\\n\", f0()); return 0; }\n", &[]);
     t.ar("lib.a", &["dflt.o"]);
-    let (reference, bald) = t.both(&["main.o", "native.o", "lib.a", "strong.o"]);
+    let (reference, bald) = t.both_ok(&["main.o", "native.o", "lib.a", "strong.o"]);
     assert_eq!(bald, reference, "with a native weak definition bald already matches LLD");
-    let (reference, bald) = t.both(&["main.o", "ir.o", "lib.a", "strong.o"]);
+    let (reference, bald) = t.both_ok(&["main.o", "ir.o", "lib.a", "strong.o"]);
     assert_eq!(reference, "100\n", "LLD 23 leaves dflt.o out: f0 was defined when lib.a was read");
     assert_eq!(bald, reference, "an IR definition preempted later must not extract dflt.o");
     t.cc("hid", "__attribute__((weak)) int f0(void) { return 20; }\n__attribute__((visibility(\"hidden\"))) int f1(void) { return 30; }\n", &["-flto=thin", "-fPIC"]);
     let lib = ["-shared", "-Wl,--defsym=f1=f0", "hid.o"];
-    t.link(false, "libhid_ref.so", &lib);
-    t.link(true, "libhid_bald.so", &lib);
+    t.link_ok(false, "libhid_ref.so", &lib);
+    t.link_ok(true, "libhid_bald.so", &lib);
     let exports_f1 = |so: &str| {
         let out = Command::new("llvm-readelf").args(["--dyn-syms", "-W"]).arg(t.dir.join(so)).output().unwrap();
         String::from_utf8_lossy(&out.stdout).lines().any(|l| l.ends_with(" f1"))
@@ -232,7 +182,7 @@ fn lld_ir_strong_reference_keeps_as_needed_library_for_native_weak_use() {
         &["-fPIC"],
     );
     let args = ["main.o", "ir.o", "-Wl,--as-needed", "./libx.so"];
-    let (reference, bald) = t.both(&args);
+    let (reference, bald) = t.both_ok(&args);
     assert_eq!(reference, "1\n", "LLD 23 keeps libx.so and binds fx");
     assert!(t.needed("prog_ref").iter().any(|n| n == "libx.so"));
     assert_eq!(
@@ -267,9 +217,9 @@ fn lld_shared_library_reference_does_not_strengthen_weak_ir_reference() {
     let main = "#include <stdio.h>\n__attribute__((weak)) int hook(void);\nint main(void) { printf(\"%d\\n\", &hook ? hook() : -1); return 0; }\n";
     t.cc("native", main, &["-fPIC"]);
     t.cc("main", main, &["-flto=thin"]);
-    let (reference, bald) = t.both(&["native.o", "-Wl,--as-needed", "./libplug.so", "-Wl,--no-as-needed", "lib.a"]);
+    let (reference, bald) = t.both_ok(&["native.o", "-Wl,--as-needed", "./libplug.so", "-Wl,--no-as-needed", "lib.a"]);
     assert_eq!(bald, reference, "with a native weak reference bald already matches LLD");
-    let (reference, bald) = t.both(&["main.o", "-Wl,--as-needed", "./libplug.so", "-Wl,--no-as-needed", "lib.a"]);
+    let (reference, bald) = t.both_ok(&["main.o", "-Wl,--as-needed", "./libplug.so", "-Wl,--no-as-needed", "lib.a"]);
     assert_eq!(reference, "-1\n", "LLD 23 does not extract dflt.o for a weak reference");
     assert_eq!(bald, reference, "the shared library's reference must not make the IR reference strong");
 }
@@ -294,8 +244,8 @@ fn lld_exclude_libs_does_not_hide_the_wrap_import() {
         &[],
     );
     let lib = ["-shared", "-Wl,--wrap=f3", "-Wl,--exclude-libs=ALL", "api.o", "libimpl.a"];
-    t.link(false, "libw_ref.so", &lib);
-    t.link(true, "libw_bald.so", &lib);
+    t.link_ok(false, "libw_ref.so", &lib);
+    t.link_ok(true, "libw_bald.so", &lib);
     let wrap_import = |so: &str| {
         let out = Command::new("llvm-readelf").args(["--dyn-syms", "-W"]).arg(t.dir.join(so)).output().unwrap();
         String::from_utf8_lossy(&out.stdout)
@@ -306,7 +256,7 @@ fn lld_exclude_libs_does_not_hide_the_wrap_import() {
     assert_eq!(wrap_import("libw_ref.so").as_deref(), Some("DEFAULT"), "LLD 23 imports __wrap_f3");
     assert_eq!(wrap_import("libw_bald.so"), wrap_import("libw_ref.so"), "__wrap_f3 must not be a hidden import");
     // The program defining the wrapper links against bald's library and runs.
-    t.link(false, "prog", &["main.o", "./libw_bald.so", "-Wl,--export-dynamic"]);
+    t.link_ok(false, "prog", &["main.o", "./libw_bald.so", "-Wl,--export-dynamic"]);
     assert_eq!(t.run("prog"), "1000\n");
 }
 
@@ -340,9 +290,9 @@ fn lld_wrap_does_not_turn_undefined_roots_into_shared_imports() {
         &[],
     );
     t.cc("plain", "#include <stdio.h>\nint main(void) { puts(\"wrapped\"); return 0; }\n", &[]);
-    let (reference, bald) = t.both(&["plain.o", "-Wl,-ufoo", "-Wl,--as-needed", "./libl2.so"]);
+    let (reference, bald) = t.both_ok(&["plain.o", "-Wl,-ufoo", "-Wl,--as-needed", "./libl2.so"]);
     assert_eq!(bald, reference, "without --wrap bald already matches LLD");
-    let (reference, bald) = t.both(&["main.o", "-Wl,-ufoo", "-Wl,--wrap=malloc", "-Wl,--as-needed", "./libl2.so"]);
+    let (reference, bald) = t.both_ok(&["main.o", "-Wl,-ufoo", "-Wl,--wrap=malloc", "-Wl,--as-needed", "./libl2.so"]);
     assert_eq!(reference, "wrapped\n", "LLD 23 drops the --as-needed library that only -u names");
     assert_eq!(t.needed("prog_bald"), t.needed("prog_ref"), "a -u root defined only by a DSO is no use of it");
     assert_eq!(bald, reference);
@@ -351,7 +301,7 @@ fn lld_wrap_does_not_turn_undefined_roots_into_shared_imports() {
     // even when an ordinary native reference is redirected to its wrapper.
     t.cc("wrapped_foo", "#include <stdio.h>\nint foo(void); int __wrap_foo(void){return 1000;} int main(void){printf(\"%d\\n\",foo());}", &[]);
     let (reference, actual) =
-        t.both(&["wrapped_foo.o", "-Wl,-ufoo", "-Wl,--wrap=foo", "-Wl,--as-needed", "./libl2.so"]);
+        t.both_ok(&["wrapped_foo.o", "-Wl,-ufoo", "-Wl,--wrap=foo", "-Wl,--as-needed", "./libl2.so"]);
     assert_eq!(reference, "1000\n");
     assert_eq!(actual, reference);
     assert_eq!(t.needed("prog_bald"), t.needed("prog_ref"));
@@ -360,7 +310,7 @@ fn lld_wrap_does_not_turn_undefined_roots_into_shared_imports() {
     // The corresponding ordinary option keeps that native use weak.
     t.cc("real_weak", "#include <stdio.h>\n__attribute__((weak)) int __real_foo(void); int __wrap_foo(void){return 1000;} int main(void){printf(\"%d\\n\",&__real_foo?__real_foo():-1);}", &[]);
     for (root, expected) in [("-Wl,-u__real_foo", "libl2 ctor\n1\n"), ("-Wl,-ufoo", "-1\n")] {
-        let (reference, actual) = t.both(&["real_weak.o", root, "-Wl,--wrap=foo", "-Wl,--as-needed", "./libl2.so"]);
+        let (reference, actual) = t.both_ok(&["real_weak.o", root, "-Wl,--wrap=foo", "-Wl,--as-needed", "./libl2.so"]);
         assert_eq!(reference, expected);
         assert_eq!(actual, reference);
         assert_eq!(t.needed("prog_bald"), t.needed("prog_ref"));
@@ -382,7 +332,7 @@ fn lld_original_ir_history_preserves_selected_and_codegen_helper_members() {
         &[],
     );
     t.ar("lib.a", &["member.o"]);
-    let (reference, actual) = t.both(&["main.o", "ir.o", "lib.a"]);
+    let (reference, actual) = t.both_ok(&["main.o", "ir.o", "lib.a"]);
     assert_eq!(reference, "helper\n90 7\n");
     assert_eq!(actual, reference);
 
@@ -395,8 +345,8 @@ fn lld_original_ir_history_preserves_selected_and_codegen_helper_members() {
     t.cc("main", "int f(void);unsigned __int128 divide(unsigned __int128,unsigned __int128);void _start(void){volatile unsigned long a=37,b=2;unsigned long code=f()+(unsigned long)divide(a,b);__asm__ volatile(\"syscall\"::\"a\"(60L),\"D\"(code):\"rcx\",\"r11\",\"memory\");__builtin_unreachable();}", &[]);
     t.ar("lib.a", &["member.o"]);
     let inputs = ["-nostdlib", "-static", "-Wl,-e,_start", "main.o", "ir.o", "lib.a"];
-    t.link(false, "helper_ref", &inputs);
-    t.link(true, "helper_bald", &inputs);
+    t.link_ok(false, "helper_ref", &inputs);
+    t.link_ok(true, "helper_bald", &inputs);
     assert_eq!(Command::new(t.dir.join("helper_ref")).status().unwrap().code(), Some(107));
     assert_eq!(Command::new(t.dir.join("helper_bald")).status().unwrap().code(), Some(107));
 
@@ -486,7 +436,7 @@ fn lld_original_ir_history_preserves_selected_and_codegen_helper_members() {
         &[],
     );
     t.ar("lib.a", &["member.o"]);
-    let (reference, actual) = t.both(&["main.o", "ir.o", "lib.a"]);
+    let (reference, actual) = t.both_ok(&["main.o", "ir.o", "lib.a"]);
     assert_eq!(reference, "3 3\n");
     assert_eq!(actual, reference);
 }

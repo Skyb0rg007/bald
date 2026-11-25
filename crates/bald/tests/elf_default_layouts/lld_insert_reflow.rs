@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::gcc_lld;
 use crate::support::{assemble, bald_bin, exit_code, tools};
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
@@ -59,27 +60,6 @@ fn a34_lldinsert_01_etext_ends_last_readonly_load_after_insert() {
         (Some(3), Some(1)),
         "ins_fn < etext and QUAD(etext) == etext (LLD 23: -static exits 3, -pie exits 1)"
     );
-}
-
-/// [`link`] through gcc: compiles `source` at `-O1` and links it with
-/// bald as `ld.lld` (`-fuse-ld=lld -B<bald symlinks>`) and `args`.
-fn gcc_lld(dir: &Path, source: &str, args: &[&str], out: &str) -> PathBuf {
-    let src = dir.join(format!("{out}.c"));
-    std::fs::write(&src, source).unwrap();
-    let exe = dir.join(out);
-    let result = Command::new("gcc")
-        .current_dir(dir)
-        .env("BALD_CACHE", "0")
-        .args(["-O1", "-w", "-fuse-ld=lld"])
-        .arg(format!("-B{}", bald_bin(dir, &["ld.lld"]).display()))
-        .arg(&src)
-        .args(args)
-        .arg("-o")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "gcc -fuse-ld=lld {args:?}: {}", String::from_utf8_lossy(&result.stderr));
-    exe
 }
 
 fn pt_tls(image: &Path) -> (u64, u64) {

@@ -1,96 +1,46 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::works;
-use bald_test_support_base::bald_executable;
+use crate::support::{GNU_LD, LtoCase, Style, works};
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+const STYLE: Style = Style { search_here: false, run_ok: false, exit_line: true, needed: false, dlopen: None };
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
+/// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
+/// `None` (test skipped) when gcc cannot build `-flto` objects.
+fn new_case() -> Option<LtoCase> {
+    case_with_gnu(Path::new(GNU_LD))
 }
 
-impl Case {
-    /// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
-    /// `None` (test skipped) when gcc cannot build `-flto` objects.
-    fn new() -> Option<Self> {
-        Self::with_gnu(Path::new(GNU_LD))
+fn case_with_gnu(reference: &Path) -> Option<LtoCase> {
+    let case = LtoCase::unchecked(STYLE, reference);
+    std::fs::write(case.dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
+    let lto = Command::new("gcc")
+        .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
+        .current_dir(&case.dir)
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !works("gcc", &["--version"]) || !lto {
+        eprintln!("skipping: gcc -flto unavailable");
+        return None;
     }
+    Some(case)
+}
 
-    fn with_gnu(reference: &Path) -> Option<Self> {
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let dir = tmp.path().to_path_buf();
-        std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
-        let lto = Command::new("gcc")
-            .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
-            .current_dir(&dir)
-            .output()
-            .is_ok_and(|out| out.status.success());
-        if !works("gcc", &["--version"]) || !lto {
-            eprintln!("skipping: gcc -flto unavailable");
-            return None;
-        }
-        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
-            let bin = dir.join(name);
-            std::fs::create_dir(&bin).unwrap();
-            for alias in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
-            }
-        }
-        Some(Self { _tmp: tmp, dir })
+/// Links with bald; when GNU ld 2.44 is installed, first checks that it
+/// still gives `expected`.
+fn check(case: &LtoCase, out: &str, args: &[&str], expected: &str) -> String {
+    if Path::new(GNU_LD).is_file() {
+        let reference = case.link_and_run("gnu", "gcc", &format!("{out}.gnu"), args);
+        assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({out})");
     }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn run(&self, program: &str, args: &[&str]) {
-        let out = Command::new(program).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// `gcc -B<linker>/ -O1 <args> -o <out>`, then the program's output, or
-    /// `link failed: <diagnostics>`.
-    fn link_and_run(&self, linker: &str, out: &str, args: &[&str]) -> String {
-        let link = Command::new("gcc")
-            .arg(format!("-B{}/{linker}/", self.dir.display()))
-            .arg("-O1")
-            .args(args)
-            .arg("-o")
-            .arg(out)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap();
-        if !link.status.success() {
-            return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
-        }
-        let run =
-            Command::new(self.dir.join(out)).current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).output().unwrap();
-        let mut text = String::from_utf8_lossy(&run.stdout).into_owned();
-        if !run.status.success() {
-            text.push_str(&format!("exit: {}\n", run.status));
-        }
-        text
-    }
-
-    /// Links with bald; when GNU ld 2.44 is installed, first checks that it
-    /// still gives `expected`.
-    fn check(&self, out: &str, args: &[&str], expected: &str) -> String {
-        if Path::new(GNU_LD).is_file() {
-            let reference = self.link_and_run("gnu", &format!("{out}.gnu"), args);
-            assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({out})");
-        }
-        self.link_and_run("bald", &format!("{out}.bald"), args)
-    }
+    case.link_and_run("bald", "gcc", &format!("{out}.bald"), args)
 }
 
 #[test]
 fn gnu_lto_ir_common_after_a_weak_shared_definition_reads_the_library_value() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = new_case() else { return };
     case.write(
         "main.c",
         "#include <stdio.h>\nextern long s[];\nlong m2(void);\n\
@@ -101,13 +51,13 @@ fn gnu_lto_ir_common_after_a_weak_shared_definition_reads_the_library_value() {
     case.run("gcc", &["-O1", "-fPIC", "-shared", "-Wl,-soname,libw.so", "lib.c", "-o", "libw.so"]);
     case.run("gcc", &["-O1", "-fPIE", "-flto", "-c", "main.c", "-o", "main.o"]);
     case.run("gcc", &["-O1", "-fPIE", "-flto", "-c", "com.c", "-o", "com.o"]);
-    let bald = case.check("out", &["-flto", "-pie", "main.o", "libw.so", "com.o"], "s=12 m2=12\n");
+    let bald = check(&case, "out", &["-flto", "-pie", "main.o", "libw.so", "com.o"], "s=12 m2=12\n");
     assert_eq!(bald, "s=12 m2=12\n", "the IR tentative definition must yield to the library's weak definition");
 }
 
 #[test]
 fn gnu_lto_ir_common_after_an_as_needed_definition_a_weak_reference_names_keeps_the_library() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = new_case() else { return };
     case.write(
         "main.c",
         "#include <stdio.h>\nextern long s[] __attribute__((weak));\nlong m2(void);\n\
@@ -119,13 +69,13 @@ fn gnu_lto_ir_common_after_an_as_needed_definition_a_weak_reference_names_keeps_
     case.run("gcc", &["-O1", "-fPIE", "-flto", "-c", "main.c", "-o", "main.o"]);
     case.run("gcc", &["-O1", "-fPIE", "-flto", "-c", "com.c", "-o", "com.o"]);
     let args = ["-flto", "-pie", "main.o", "-Wl,--as-needed", "libd.so", "com.o"];
-    let bald = case.check("out", &args, "s=11 m2=11\n");
+    let bald = check(&case, "out", &args, "s=11 m2=11\n");
     assert_eq!(bald, "s=11 m2=11\n", "the IR tentative definition must yield to the as-needed library's definition");
 }
 
 #[test]
 fn incremental_relink_drops_an_archive_member_whose_common_main_no_longer_reads() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = new_case() else { return };
     let cache = case.dir.join("cache");
     let link = |out: &str, cache: &Path, incremental: bool| {
         let mut command = Command::new("gcc");
@@ -176,7 +126,7 @@ fn gnu_ir_common_copy_and_pic_follow_original_weak_provider_order() {
         eprintln!("skipping: GNU reference unavailable for COMMON chronology");
         return;
     };
-    let Some(case) = Case::with_gnu(&reference) else {
+    let Some(case) = case_with_gnu(&reference) else {
         return;
     };
     case.write("main.c", "#include <stdio.h>\nextern long s[]; long m2(void);\nlong read_value(void) { return s[0]; }\nint main(void) { printf(\"s=%ld m2=%ld\\n\", s[0], m2()); return 0; }\n");
@@ -270,7 +220,7 @@ fn gnu_ir_weak_common_reload_matches_native_and_input_order_controls() {
         eprintln!("skipping: GNU reference unavailable for COMMON reload");
         return;
     };
-    let Some(case) = Case::with_gnu(&reference) else {
+    let Some(case) = case_with_gnu(&reference) else {
         return;
     };
     case.write("provider.c", "long s[1] = {11};\n");

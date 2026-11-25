@@ -4,35 +4,17 @@
 //! taking `foo`, even when the version script assigns `foo` to `V2`. The
 //! same pair split across two objects is a duplicate.
 
-use bald_test_support_base::bald_executable;
-use std::process::Command;
+use crate::support::Dir;
 
 #[test]
 fn lld_same_file_default_version_and_plain_definition_link() {
-    let dir = std::env::temp_dir().join(format!("bald-lld-symver-same-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-    write("b.s", ".text\n.globl foo, f2\nfoo: ret\nf2: nop\nret\n.symver f2, foo@@V2\n");
-    write("c1.s", ".text\n.globl foo\nfoo: ret\n");
-    write("c2.s", ".text\n.globl f2\nf2: nop\nret\n.symver f2, foo@@V2\n");
-    write("v.map", "V2 { global: foo; };\n");
-    for name in ["b", "c1", "c2"] {
-        let status = Command::new("as")
-            .current_dir(&dir)
-            .args([&format!("{name}.s"), "-o", &format!("{name}.o")])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
+    let d = Dir::new("bald-lld-symver-same");
+    d.assemble("b", ".text\n.globl foo, f2\nfoo: ret\nf2: nop\nret\n.symver f2, foo@@V2\n");
+    d.assemble("c1", ".text\n.globl foo\nfoo: ret\n");
+    d.assemble("c2", ".text\n.globl f2\nf2: nop\nret\n.symver f2, foo@@V2\n");
+    d.write("v.map", "V2 { global: foo; };\n");
     let link = |inputs: &[&str]| {
-        Command::new(bald_executable())
-            .current_dir(&dir)
-            .env("BALD_CACHE", "0")
-            .args(["--personality=lld", "-shared", "--version-script=v.map", "-o", "out.so"])
-            .args(inputs)
-            .output()
-            .unwrap()
+        d.bald(&[&["--personality=lld", "-shared", "--version-script=v.map", "-o", "out.so"][..], inputs].concat())
     };
     let out = link(&["b.o"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

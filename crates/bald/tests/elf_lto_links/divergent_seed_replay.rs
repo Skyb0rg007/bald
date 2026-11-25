@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::support::GnuNeededCase as Case;
+use crate::support::GnuCase as Case;
 use crate::support::{have, have_gcc_lto};
 
 /// With a command-line root beside an IR reference, GNU ld does not make the
@@ -15,7 +15,7 @@ fn gnu_undefined_root_beside_ir_reference_drops_an_unversioned_library_for_a_lat
     if !have(&["gcc", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -66,7 +66,7 @@ fn gnu_undefined_root_beside_ir_reference_leaves_a_later_ir_reference_to_the_arc
     if !have(&["gcc", "ar", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -118,7 +118,7 @@ fn gnu_post_plugin_rescan_extracts_a_member_for_a_weak_reference_to_a_shared_def
     if !have(&["gcc", "ar", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = Case::optimized();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -187,45 +187,4 @@ fn gnu_post_plugin_rescan_extracts_a_member_for_a_weak_reference_to_a_shared_def
             assert_eq!(case.run(&bald), case.run(&reference), "{tag} grouped weak reference");
         }
     }
-}
-
-/// With IR `o0.o` calling `m_a01` and `m_a20`, `libL2.a` = `a20.o`, `a21.o`
-/// (fat LTO, constructor `ctor a21`) and `libL0.a` = `a01.o` (constructor `ctor
-/// a01`, calls `m_a21`), `gcc -flto o0.o libL2.a libL0.a`: GNU ld 2.44 prints
-/// `ctor a21`, `ctor a01`. With a native `a21.o` both print `ctor a21` first.
-#[test]
-fn gnu_post_plugin_rescan_fat_lto_member_joins_its_archives_earlier_members() {
-    if !have(&["gcc", "ar"]) {
-        return;
-    }
-    let case = Case::new();
-    if !have_gcc_lto(&case.dir) {
-        return;
-    }
-    case.compile(
-        &["-flto"],
-        "o0.c",
-        "void m_a01(void);\nvoid m_a20(void);\nint main(void) { m_a01(); m_a20(); return 0; }\n",
-    );
-    case.compile(&[], "a20.c", "void m_a20(void) {}\n");
-    case.compile(
-        &["-flto", "-ffat-lto-objects"],
-        "a21.c",
-        "#include <stdio.h>\nvoid m_a21(void) {}\n__attribute__((constructor)) static void c(void) { puts(\"ctor a21\"); }\n",
-    );
-    case.compile(
-        &[],
-        "a01.c",
-        "#include <stdio.h>\nvoid m_a21(void);\nvoid m_a01(void) { m_a21(); }\n\
-         __attribute__((constructor)) static void c(void) { puts(\"ctor a01\"); }\n",
-    );
-    case.ar("libL2.a", &["a20.o", "a21.o"]);
-    case.ar("libL0.a", &["a01.o"]);
-    let args = ["-flto", "o0.o", "libL2.a", "libL0.a"];
-    if case.reference() {
-        case.link("ref", "ref.out", &args);
-        assert_eq!(case.run("ref.out"), "ctor a21\nctor a01\n", "GNU ld 2.44 places a21.o with libL2.a");
-    }
-    case.link("bald", "bald.out", &args);
-    assert_eq!(case.run("bald.out"), "ctor a21\nctor a01\n", "the rescanned fat a21.o joins libL2.a's members");
 }

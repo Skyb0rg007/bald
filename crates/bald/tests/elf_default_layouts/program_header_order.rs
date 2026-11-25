@@ -6,6 +6,7 @@
 //! both images have; the second which PT_PHDR and PT_NOTE headers exist.
 #![cfg(target_os = "linux")]
 
+use crate::support::tool_dir;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -29,17 +30,6 @@ fn order(image: &Path) -> Vec<String> {
 fn common(a: &[String], b: &[String]) -> (Vec<String>, Vec<String>) {
     let keep = |x: &[String], y: &[String]| -> Vec<String> { x.iter().filter(|t| y.contains(t)).cloned().collect() };
     (keep(a, b), keep(b, a))
-}
-
-/// A directory with `ld`, `ld.bfd` and `ld.lld` all naming `program`, for
-/// gcc's `-B`.
-fn tool_dir(t: &TestDir, name: &str, program: &Path) -> String {
-    let dir = t.path(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    for tool in ["ld", "ld.bfd", "ld.lld"] {
-        std::os::unix::fs::symlink(program, dir.join(tool)).unwrap();
-    }
-    format!("-B{}/", dir.display())
 }
 
 fn gcc(gcc: &str, tools: &str, fuse: &str, args: &[&str], out: &Path) {

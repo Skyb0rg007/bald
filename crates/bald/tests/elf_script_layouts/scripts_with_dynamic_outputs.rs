@@ -1,57 +1,7 @@
 #![cfg(target_os = "linux")]
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use crate::support::BinCase;
 
-use bald_test_support_base::bald_executable;
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    /// Assemble `source` into `object`.
-    fn assemble(&self, object: &str, source: &str) {
-        let src = format!("{object}.s");
-        self.write(&src, source);
-        let out = Command::new("as").args([src.as_str(), "-o", object]).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn run(&self, linker: &str, args: &[&str]) -> Output {
-        Command::new(self.dir.join(linker))
-            .arg("--no-fork")
-            .args(args)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap()
-    }
-
-    fn link(&self, linker: &str, args: &[&str]) {
-        let out = self.run(linker, args);
-        assert!(out.status.success(), "{linker} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn tool(&self, tool: &str, args: &[&str]) -> String {
-        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    }
-
+impl BinCase {
     /// The relocation type names of every dynamic relocation in `file`, in
     /// table order.
     fn reloc_types(&self, file: &str) -> Vec<String> {
@@ -92,7 +42,7 @@ impl Case {
     }
 }
 
-fn library(case: &Case) {
+fn library(case: &BinCase) {
     case.assemble(
         "lib.o",
         ".globl puts\n.type puts,@function\n.text\nputs: ret\n.globl ext\n.type ext,@object\n.size ext,8\n.data\next: .quad 0\n",
@@ -106,7 +56,7 @@ fn library(case: &Case) {
 /// later at load time, "unexpected PLT reloc type").
 #[test]
 fn gnu_discarded_rela_plt_with_ifunc_does_not_panic() {
-    let case = Case::new();
+    let case = BinCase::new();
     library(&case);
     case.assemble(
         "r.o",
@@ -128,7 +78,7 @@ fn gnu_discarded_rela_plt_with_ifunc_does_not_panic() {
 /// too and the output is unversioned (and runs).
 #[test]
 fn lld_discarded_verneed_drops_versym() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble("v.o", ".globl puts\n.type puts,@function\n.text\nputs: ret\n");
     case.write("v.map", "V1 { global: puts; local: *; };\n");
     case.link("ld.lld", &["-shared", "v.o", "--version-script", "v.map", "-o", "libv.so"]);
@@ -148,7 +98,7 @@ fn lld_discarded_verneed_drops_versym() {
 /// RELATIVE record survives.
 #[test]
 fn gnu_discarding_rela_dyn_name_keeps_orphan_relocation_pieces() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble(
         "ra.o",
         ".text\n.globl main\nmain: ret\n.section .init_array,\"aw\"\n.quad main\n.section .data.x,\"aw\"\n.quad main\n.section .foo,\"aw\"\n.quad main\n",
@@ -168,7 +118,7 @@ fn gnu_discarding_rela_dyn_name_keeps_orphan_relocation_pieces() {
 /// `.gnu.version_r`) when a script discarded it.
 #[test]
 fn gnu_discarding_hash_or_version_tables_fails() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble("v.o", ".globl f\n.type f,@function\n.text\nf: ret\n");
     case.write("v.map", "V1 { global: f; local: *; };\n");
     for section in [".gnu.hash", ".hash", ".gnu.version", ".gnu.version_d"] {
@@ -214,7 +164,7 @@ fn gnu_discarding_hash_or_version_tables_fails() {
 /// mismatch for .dynsym".
 #[test]
 fn lld_linker_made_section_type_mismatch_is_an_error() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble("tm.o", ".text\n.globl f\nf: ret\n.section .rodata,\"a\"\n.byte 1\n");
     for section in [".dynsym", ".gnu.hash", ".dynamic"] {
         case.write("t.ld", &format!("SECTIONS {{ . = SIZEOF_HEADERS; .rodata : {{ *(.rodata) *({section}) }} }}\n"));
@@ -235,7 +185,7 @@ fn lld_linker_made_section_type_mismatch_is_an_error() {
 /// orphan and `.text` are in PT_NOTE.
 #[test]
 fn gnu_orphan_note_keeps_phdr_inheritance_for_following_sections() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble(
         "n.o",
         ".section .note.foo,\"a\",@note\n.balign 4\n.long 4,4,1\n.asciz \"FOO\"\n.long 0\n.section .note.bar,\"a\",@note\n.balign 4\n.long 4,4,2\n.asciz \"BAR\"\n.long 0\n.text\n.globl _start\n_start: ret\n",
@@ -257,7 +207,7 @@ fn gnu_orphan_note_keeps_phdr_inheritance_for_following_sections() {
 /// `.rela.dyn` patterns pick the inputs in.
 #[test]
 fn gnu_script_selected_dynamic_relocations_are_sorted_together() {
-    let case = Case::new();
+    let case = BinCase::new();
     library(&case);
     case.assemble(
         "g.o",
@@ -276,7 +226,7 @@ fn gnu_script_selected_dynamic_relocations_are_sorted_together() {
 }
 
 /// `(name, address, size)` of each section header of `file`.
-fn sections(case: &Case, file: &str) -> Vec<(String, u64, u64)> {
+fn sections(case: &BinCase, file: &str) -> Vec<(String, u64, u64)> {
     case.tool("readelf", &["-SW", file])
         .lines()
         .filter_map(|line| {
@@ -291,12 +241,12 @@ fn sections(case: &Case, file: &str) -> Vec<(String, u64, u64)> {
         .collect()
 }
 
-fn section(case: &Case, file: &str, name: &str) -> (u64, u64) {
+fn section(case: &BinCase, file: &str, name: &str) -> (u64, u64) {
     sections(case, file).into_iter().find(|(n, ..)| n == name).map(|(_, a, s)| (a, s)).expect(name)
 }
 
 /// `(p_vaddr, p_memsz)` of the first program header of type `kind`.
-fn segment(case: &Case, file: &str, kind: &str) -> Option<(u64, u64)> {
+fn segment(case: &BinCase, file: &str, kind: &str) -> Option<(u64, u64)> {
     case.tool("readelf", &["-lW", file]).lines().find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
         if fields.first() != Some(&kind) {
@@ -313,7 +263,7 @@ fn segment(case: &Case, file: &str, kind: &str) -> Option<(u64, u64)> {
 /// section's `:data :relro`, so PT_GNU_RELRO ends on the page boundary.
 #[test]
 fn lld_phdrs_relro_extends_over_relro_padding() {
-    let case = Case::new();
+    let case = BinCase::new();
     library(&case);
     case.assemble(
         "h.o",
@@ -335,7 +285,7 @@ fn lld_phdrs_relro_extends_over_relro_padding() {
 /// segment".
 #[test]
 fn lld_empty_declared_pt_tls_with_tls_symbols_fails() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble(
         "tl.o",
         ".text\n.globl _start\n_start: mov %fs:tv@tpoff,%eax\n ret\n.section .tdata,\"awT\",@progbits\n.globl tv\ntv: .long 7\n",
@@ -361,7 +311,7 @@ fn lld_empty_declared_pt_tls_with_tls_symbols_fails() {
 /// 0x2ec0..0x3000 covering `.foo`.
 #[test]
 fn gnu_insert_before_got_plt_precedes_builtin_relro_end() {
-    let case = Case::new();
+    let case = BinCase::new();
     library(&case);
     case.assemble("j.o", ".text\n.globl main\nmain: call puts@PLT\n ret\n.section .foo,\"aw\"\n.long 3\n");
     case.write("j.ld", "SECTIONS { .foo : { *(.foo) } } INSERT BEFORE .got.plt;\n");
@@ -380,7 +330,7 @@ fn gnu_insert_before_got_plt_precedes_builtin_relro_end() {
 /// past symbol assignments, ahead of a `.` assignment) is BFD's alone.
 #[test]
 fn lld_insert_goes_next_to_the_named_section() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble(
         "ib.o",
         ".text\n.globl _start\n_start: ret\n.section .a,\"a\"\n.byte 1\n.section .b,\"a\"\n.byte 2\n.section .c,\"a\"\n.byte 3\n",
@@ -407,7 +357,7 @@ fn lld_insert_goes_next_to_the_named_section() {
 /// the same input). Both reject the executable link, as bald does.
 #[test]
 fn start_symbol_of_a_renamed_output_is_not_defined_in_shared() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble(
         "ss.o",
         ".text\n.globl f\nf: mov __start_foo@GOTPCREL(%rip),%rax\n ret\n.section foo,\"aw\"\n.quad 1\n",
@@ -429,7 +379,7 @@ fn start_symbol_of_a_renamed_output_is_not_defined_in_shared() {
 /// output section, and only SHT_NOTE outputs get a PT_NOTE.
 #[test]
 fn lld_build_id_merged_with_progbits_makes_progbits() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble("tm.o", ".text\n.globl f\nf: ret\n.section .rodata,\"a\"\n.byte 1\n");
     case.write(
         "t.ld",
@@ -447,7 +397,7 @@ fn lld_build_id_merged_with_progbits_makes_progbits() {
 /// R_X86_64_RELATIVE instead (`RelrSection` only takes them while alive).
 #[test]
 fn lld_discarded_relr_falls_back_to_rela() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble("rl.o", ".text\n.globl _start\n_start: ret\n.data\n.quad _start\n.quad _start\n");
     case.write(
         "rl.ld",
@@ -463,7 +413,7 @@ fn lld_discarded_relr_falls_back_to_rela() {
 /// relocations as R_X86_64_RELATIVE in `.rela.dyn` (no DT_RELR).
 #[test]
 fn gnu_discarded_relr_falls_back_to_rela() {
-    let case = Case::new();
+    let case = BinCase::new();
     case.assemble(
         "fl.o",
         ".text\n.globl __libc_start_main\n.type __libc_start_main,@function\n__libc_start_main: ret\n",

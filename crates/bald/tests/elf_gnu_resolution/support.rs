@@ -1,6 +1,8 @@
 //! Helpers shared by this binary's modules.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -114,4 +116,253 @@ pub(crate) fn tools(names: &[&str]) -> bool {
 
 pub(crate) fn works(program: &str, args: &[&str]) -> bool {
     Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
+}
+
+pub(crate) const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
+
+#[derive(Clone, Copy)]
+pub(crate) struct Style {
+    pub(crate) search_here: bool,
+    pub(crate) run_ok: bool,
+    pub(crate) exit_line: bool,
+    pub(crate) needed: bool,
+    pub(crate) dlopen: Option<&'static str>,
+}
+
+/// A scratch directory with `bald/ld` and `gnu/ld` driver directories.
+pub(crate) struct LtoCase {
+    _tmp: tempfile::TempDir,
+    pub(crate) dir: PathBuf,
+    style: Style,
+}
+
+impl LtoCase {
+    /// `None` (test skipped) when gcc or ar is missing.
+    pub(crate) fn new(style: Style) -> Option<Self> {
+        Self::with_gnu(style, Path::new(GNU_LD))
+    }
+
+    pub(crate) fn with_gnu(style: Style, reference: &Path) -> Option<Self> {
+        if !works("gcc", &["--version"]) || !works("ar", &["--version"]) {
+            eprintln!("skipping: gcc or ar unavailable");
+            return None;
+        }
+        Some(Self::unchecked(style, reference))
+    }
+
+    pub(crate) fn unchecked(style: Style, reference: &Path) -> Self {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let dir = tmp.path().to_path_buf();
+        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
+            let bin = dir.join(name);
+            std::fs::create_dir(&bin).unwrap();
+            for alias in ["ld", "ld.bfd"] {
+                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
+            }
+        }
+        Self { _tmp: tmp, dir, style }
+    }
+
+    /// Whether `driver -flto` objects can be built and linked here (for
+    /// clang: the LLVM gold plugin is installed).
+    pub(crate) fn lto(&self, driver: &str) -> bool {
+        self.write("probe.c", "int probe(void) { return 0; }\n");
+        let built = Command::new(driver)
+            .args(["-flto", "-c", "probe.c", "-o", "probe_ir.o"])
+            .current_dir(&self.dir)
+            .output()
+            .is_ok_and(|out| out.status.success());
+        let plugin = driver != "clang"
+            || Command::new("clang")
+                .arg("-print-file-name=LLVMgold.so")
+                .output()
+                .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file());
+        built && plugin
+    }
+
+    pub(crate) fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
+    }
+
+    pub(crate) fn run(&self, program: &str, args: &[&str]) {
+        let out = Command::new(program).args(args).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// `<driver> -B<linker>/ <args> -o <out>` (see `Style`), then runs the
+    /// program: its output, or `link failed: <diagnostics>`.
+    pub(crate) fn link_and_run(&self, linker: &str, driver: &str, out: &str, args: &[&str]) -> String {
+        let mut command = Command::new(driver);
+        if driver == "clang" {
+            command.arg("-fuse-ld=bfd");
+        }
+        command.arg(format!("-B{}/{linker}/", self.dir.display()));
+        if self.style.search_here {
+            command.arg("-L.").args(args).arg(format!("-Wl,-rpath,{}", self.dir.display()));
+        } else {
+            command.arg("-O1").args(args);
+        }
+        let link = command.arg("-o").arg(out).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap();
+        if !link.status.success() {
+            return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
+        }
+        let mut run = match self.style.dlopen {
+            Some(source) if args.contains(&"-shared") => {
+                if !self.dir.join("drv").exists() {
+                    self.write("drv.c", source);
+                    self.run("gcc", &["-O1", "drv.c", "-o", "drv", "-ldl"]);
+                }
+                let mut run = Command::new(self.dir.join("drv"));
+                run.arg(self.dir.join(out));
+                run
+            }
+            _ => Command::new(self.dir.join(out)),
+        };
+        run.current_dir(&self.dir);
+        if !self.style.search_here {
+            run.env("LD_LIBRARY_PATH", &self.dir);
+        }
+        let run = run.output().unwrap();
+        if self.style.run_ok {
+            assert!(run.status.success(), "{linker} {out} runtime failed: {run:?}");
+        }
+        let mut text = String::from_utf8_lossy(&run.stdout).into_owned();
+        if self.style.exit_line && !run.status.success() {
+            text.push_str(&format!("exit: {}\n", run.status));
+        }
+        if self.style.needed {
+            text.push_str(&format!("needed: {}\n", needed(&self.dir.join(out)).join(" ")));
+        }
+        text
+    }
+
+    /// COMMON probes are optional for claim-file-v2 and retained by legacy hooks.
+    pub(crate) fn check_probe(&self, out: &str, args: &[&str], known: &[&str]) -> String {
+        let expected = self.link_and_run("gnu", "gcc", &format!("{out}.gnu"), args);
+        assert!(known.contains(&expected.as_str()), "GNU probe behavior changed ({out}): {expected:?}");
+        let bald = self.link_and_run("bald", "gcc", &format!("{out}.bald"), args);
+        if bald == expected { String::new() } else { format!("{out}: GNU gave {expected:?}, bald gave {bald:?}") }
+    }
+
+    /// Links with bald; when GNU ld 2.44 is installed, first checks that it
+    /// still gives `expected`. Returns a failure line, or an empty string.
+    pub(crate) fn check(&self, driver: &str, out: &str, args: &[&str], expected: &str, why: &str) -> String {
+        if Path::new(GNU_LD).is_file() {
+            let reference = self.link_and_run("gnu", driver, &format!("{out}.gnu"), args);
+            assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({out})");
+        }
+        let bald = self.link_and_run("bald", driver, &format!("{out}.bald"), args);
+        if bald != expected {
+            return format!("{out}: {why}: expected {expected:?}, bald gave {bald:?}");
+        }
+        String::new()
+    }
+}
+
+pub(crate) struct ProvideCase {
+    _tmp: tempfile::TempDir,
+    pub(crate) dir: PathBuf,
+}
+
+impl ProvideCase {
+    pub(crate) fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for sub in ["bald", "ref"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        for name in ["ld", "ld.bfd", "ld.lld"] {
+            std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join(name)).unwrap();
+        }
+        if gnu_ld().is_file() {
+            for name in ["ld", "ld.bfd"] {
+                std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join(name)).unwrap();
+            }
+        }
+        std::os::unix::fs::symlink(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld")).unwrap();
+        Self { _tmp: tmp, dir }
+    }
+
+    pub(crate) fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
+    }
+
+    pub(crate) fn compile(&self, compiler: &str, flags: &[&str], file: &str, out: &str, text: &str) {
+        self.write(file, text);
+        ok(
+            Command::new(compiler).arg("-O1").args(flags).args(["-c", file, "-o", out]).current_dir(&self.dir),
+            compiler,
+        );
+    }
+
+    pub(crate) fn ar(&self, archive: &str, members: &[&str]) {
+        ok(Command::new("ar").arg("rcs").arg(archive).args(members).current_dir(&self.dir), "ar");
+    }
+
+    /// Link with `driver` through `<linker>/ld` (GNU personality) or
+    /// `<linker>/ld.lld` (`lld`), then run the program.
+    pub(crate) fn link_and_run(&self, driver: &str, linker: &str, lld: bool, args: &[&str]) -> Result<String, String> {
+        let exe = format!("{linker}{}.out", if lld { "-lld" } else { "" });
+        let mut command = Command::new(driver);
+        if lld {
+            command.arg("-fuse-ld=lld").arg(format!("--ld-path={}", self.dir.join(linker).join("ld.lld").display()));
+        } else {
+            command.arg(format!("-B{}/", self.dir.join(linker).display()));
+        }
+        let out = command.args(["-o", &exe]).args(args).env("BALD_CACHE", "0").current_dir(&self.dir).output().unwrap();
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+        }
+        let run = Command::new(self.dir.join(&exe))
+            .env("LD_LIBRARY_PATH", &self.dir)
+            .current_dir(&self.dir)
+            .output()
+            .unwrap();
+        if !run.status.success() {
+            return Err(format!("{exe} exited with {}", run.status));
+        }
+        Ok(String::from_utf8_lossy(&run.stdout).into_owned())
+    }
+
+    pub(crate) fn reference_gnu(&self) -> bool {
+        gnu_ld().is_file()
+    }
+
+    pub(crate) fn provide_default(&self, main_flags: &[&str]) {
+        self.compile(
+            "gcc",
+            main_flags,
+            "main.c",
+            "main.o",
+            "#include <stdio.h>\nextern const char *f0(void);\nint main(void) { puts(f0()); return 0; }\n",
+        );
+        self.compile("gcc", &[], "m.c", "m.o", "const char *m_a13(void) { return \"m_a13\"; }\n");
+        self.compile(
+            "gcc",
+            &[],
+            "a00.c",
+            "a00.o",
+            "#include <stdio.h>\nconst char *f0(void) { return \"a00\"; }\n\
+             __attribute__((constructor)) static void c(void) { puts(\"ctor a00\"); }\n",
+        );
+        self.ar("libz.a", &["a00.o"]);
+        self.write("alias.ld", "PROVIDE(f0 = m_a13);\n");
+    }
+}
+
+pub(crate) fn archive(dir: &Path, archive: &str, members: &[&str]) {
+    let members: Vec<String> = members.iter().map(|member| format!("{member}.o")).collect();
+    ok(Command::new("ar").arg("rcs").arg(archive).args(&members).current_dir(dir), "ar");
+}
+
+pub(crate) fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
+    std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
+    run_ok(
+        Command::new("gcc")
+            .arg("-O1")
+            .args(flags)
+            .args(["-c", &format!("{stem}.c"), "-o", &format!("{stem}.o")])
+            .current_dir(dir),
+        "gcc -c",
+    );
 }

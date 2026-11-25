@@ -1,30 +1,10 @@
 #![cfg(target_os = "linux")]
 use crate::support::bald_bin;
+use crate::support::gcc_lld;
 use crate::support::tools;
 use bald_test_support_base::elf_core::TestDir;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-/// Compiles `source` with gcc at `-O1` and links it with bald as `ld.lld`
-/// (`-fuse-ld=lld -B<bald symlink>`) and `args`.
-fn gcc_lld(dir: &Path, source: &str, args: &[&str], out: &str) -> PathBuf {
-    let src = dir.join(format!("{out}.c"));
-    std::fs::write(&src, source).unwrap();
-    let exe = dir.join(out);
-    let result = Command::new("gcc")
-        .current_dir(dir)
-        .env("BALD_CACHE", "0")
-        .args(["-O1", "-w", "-fuse-ld=lld"])
-        .arg(format!("-B{}", bald_bin(dir, &["ld.lld"]).display()))
-        .arg(&src)
-        .args(args)
-        .arg("-o")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(result.status.success(), "gcc -fuse-ld=lld {args:?}: {}", String::from_utf8_lossy(&result.stderr));
-    exe
-}
 
 fn stdout_of(exe: &Path) -> String {
     let out = Command::new(exe).output().unwrap();

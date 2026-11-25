@@ -7,6 +7,7 @@
 //! catch a C++ exception.
 #![cfg(target_os = "linux")]
 
+use crate::support::tool_dir;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -14,17 +15,6 @@ use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
-
-/// A directory with `ld`, `ld.bfd` and `ld.lld` all naming `program`, for
-/// g++'s `-B`.
-fn tool_dir(t: &TestDir, name: &str, program: &Path) -> String {
-    let dir = t.path(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    for tool in ["ld", "ld.bfd", "ld.lld"] {
-        std::os::unix::fs::symlink(program, dir.join(tool)).unwrap();
-    }
-    format!("-B{}/", dir.display())
-}
 
 fn link(tools: &str, fuse: &str, args: &[&str], out: &Path) {
     let output = Command::new("g++")

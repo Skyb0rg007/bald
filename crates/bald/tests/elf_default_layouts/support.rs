@@ -91,3 +91,91 @@ pub(crate) fn tools(names: &[&str]) -> bool {
     }
     true
 }
+
+pub(crate) fn w_in_relro_pages(image: &Path, page: u64) -> Option<String> {
+    let readelf = |flag: &str| {
+        let out = Command::new("readelf").arg(flag).arg(image).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+    let segments = readelf("-lW");
+    let relro: Vec<_> = segments
+        .lines()
+        .find(|l| l.trim_start().starts_with("GNU_RELRO"))
+        .expect("PT_GNU_RELRO")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let (start, end) = (hex(&relro[2]), hex(&relro[2]) + hex(&relro[5]));
+    let sections = readelf("-SW");
+    let w = sections
+        .lines()
+        .find_map(|l| {
+            let f: Vec<_> = l.split_whitespace().collect();
+            let at = f.iter().position(|x| *x == ".w")?;
+            Some(hex(f[at + 2]))
+        })
+        .expect(".w");
+    let (lo, hi) = (start & !(page - 1), end & !(page - 1));
+    (lo..hi).contains(&w).then(|| {
+        format!(
+            ".w at {w:#x} is inside the protected RELRO pages [{lo:#x}, {hi:#x}) (PT_GNU_RELRO {start:#x}..{end:#x})"
+        )
+    })
+}
+
+pub(crate) fn x86_64_tools() -> bool {
+    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| available(t));
+    if !ok {
+        eprintln!("skipping: needs an x86-64 host with gcc and readelf");
+    }
+    ok
+}
+
+/// Assembles `source` for `triple` with LLVM MC.
+pub(crate) fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, source).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", triple])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+/// Compiles `source` with gcc at `-O1` and links it with bald as `ld.lld`
+/// (`-fuse-ld=lld -B<bald symlink>`) and `args`.
+pub(crate) fn gcc_lld(dir: &Path, source: &str, args: &[&str], out: &str) -> PathBuf {
+    let src = dir.join(format!("{out}.c"));
+    std::fs::write(&src, source).unwrap();
+    let exe = dir.join(out);
+    let result = Command::new("gcc")
+        .current_dir(dir)
+        .env("BALD_CACHE", "0")
+        .args(["-O1", "-w", "-fuse-ld=lld"])
+        .arg(format!("-B{}", bald_bin(dir, &["ld.lld"]).display()))
+        .arg(&src)
+        .args(args)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "gcc -fuse-ld=lld {args:?}: {}", String::from_utf8_lossy(&result.stderr));
+    exe
+}
+
+/// A directory with `ld`, `ld.bfd` and `ld.lld` all naming `program`, for
+/// gcc's `-B`.
+pub(crate) fn tool_dir(t: &TestDir, name: &str, program: &Path) -> String {
+    let dir = t.path(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for tool in ["ld", "ld.bfd", "ld.lld"] {
+        std::os::unix::fs::symlink(program, dir.join(tool)).unwrap();
+    }
+    format!("-B{}/", dir.display())
+}

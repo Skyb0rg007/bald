@@ -1,18 +1,10 @@
 #![cfg(target_os = "linux")]
 use crate::support::hex;
+use crate::support::x86_64_tools;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn x86_64_tools() -> bool {
-    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| available(t));
-    if !ok {
-        eprintln!("skipping: needs an x86-64 host with gcc and readelf");
-    }
-    ok
-}
 
 fn bald_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bin");

@@ -1,67 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{gnu_ld, have, have_gcc_lto, ok};
-use bald_test_support_base::bald_executable;
-use std::path::PathBuf;
+use crate::support::{GnuCase, have, have_gcc_lto, ok};
 use std::process::Command;
-
-/// A scratch directory with `bald/ld` and, when installed, `ref/ld` (GNU ld
-/// 2.44), for `gcc -B<dir>/`.
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for sub in ["bald", "ref"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-        }
-        std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join("ld")).unwrap();
-        if gnu_ld().is_file() {
-            std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join("ld")).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    /// Write `file` and compile it with `gcc <flags> -c`.
-    fn compile(&self, flags: &[&str], file: &str, text: &str) {
-        std::fs::write(self.dir.join(file), text).unwrap();
-        ok(Command::new("gcc").args(flags).args(["-c", file]).current_dir(&self.dir), "gcc");
-    }
-
-    fn ar(&self, archive: &str, members: &[&str]) {
-        ok(Command::new("ar").arg("rcs").arg(archive).args(members).current_dir(&self.dir), "ar");
-    }
-
-    /// Link `args` with `gcc -B<linker>/ -o <out>`.
-    fn link(&self, linker: &str, out: &str, args: &[&str]) {
-        ok(
-            Command::new("gcc")
-                .arg(format!("-B{}/", self.dir.join(linker).display()))
-                .args(["-o", out])
-                .args(args)
-                .env("BALD_CACHE", "0")
-                .current_dir(&self.dir),
-            &format!("{linker} link of {out}"),
-        );
-    }
-
-    /// Run `program`.
-    fn run(&self, program: &str) -> String {
-        let out = Command::new(self.dir.join(program))
-            .env("LD_LIBRARY_PATH", &self.dir)
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
-    }
-
-    fn reference(&self) -> bool {
-        gnu_ld().is_file()
-    }
-}
 
 /// GNU ld extracts an archive member only for a symbol that is still undefined.
 /// In `gcc -flto -Wl,-u,f1 main.o libir.a libnat.a over.o`, `-u f1` extracts
@@ -76,7 +15,7 @@ fn gnu_undefined_root_satisfied_by_a_preempted_ir_member_extracts_no_later_membe
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = GnuCase::new();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -115,7 +54,7 @@ fn gnu_shared_post_plugin_rescan_extracts_a_member_for_a_shared_library_referenc
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = GnuCase::new();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -173,7 +112,7 @@ fn gnu_weak_reference_left_after_lto_stays_a_weak_dynamic_import() {
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = GnuCase::new();
     if !have_gcc_lto(&case.dir) {
         return;
     }
@@ -222,7 +161,7 @@ fn gnu_native_weak_reference_after_ir_demand_leaves_an_as_needed_library_unneede
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = GnuCase::new();
     if !have_gcc_lto(&case.dir) {
         return;
     }

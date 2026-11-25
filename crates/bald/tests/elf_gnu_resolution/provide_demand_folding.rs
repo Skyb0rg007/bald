@@ -1,106 +1,12 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{gnu_ld, have, ok};
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::PathBuf;
+use crate::support::{ProvideCase, have, ok};
 use std::process::Command;
 
 /// A scratch directory with `bald/` (bald as `ld`, `ld.bfd` and `ld.lld`)
 /// and `ref/` (GNU ld 2.44 as `ld`/`ld.bfd` when installed, LLD 23 as
 /// `ld.lld`).
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for sub in ["bald", "ref"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-        }
-        for name in ["ld", "ld.bfd", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join(name)).unwrap();
-        }
-        if gnu_ld().is_file() {
-            for name in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join(name)).unwrap();
-            }
-        }
-        std::os::unix::fs::symlink(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn compile(&self, compiler: &str, flags: &[&str], file: &str, out: &str, text: &str) {
-        self.write(file, text);
-        ok(
-            Command::new(compiler).arg("-O1").args(flags).args(["-c", file, "-o", out]).current_dir(&self.dir),
-            compiler,
-        );
-    }
-
-    fn ar(&self, archive: &str, members: &[&str]) {
-        ok(Command::new("ar").arg("rcs").arg(archive).args(members).current_dir(&self.dir), "ar");
-    }
-
-    /// Link with `driver` through `<linker>/ld` (GNU personality) or
-    /// `<linker>/ld.lld` (`lld`), then run the program.
-    fn link_and_run(&self, driver: &str, linker: &str, lld: bool, args: &[&str]) -> Result<String, String> {
-        let exe = format!("{linker}{}.out", if lld { "-lld" } else { "" });
-        let mut command = Command::new(driver);
-        if lld {
-            command.arg("-fuse-ld=lld").arg(format!("--ld-path={}", self.dir.join(linker).join("ld.lld").display()));
-        } else {
-            command.arg(format!("-B{}/", self.dir.join(linker).display()));
-        }
-        let out = command.args(["-o", &exe]).args(args).env("BALD_CACHE", "0").current_dir(&self.dir).output().unwrap();
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).into_owned());
-        }
-        let run = Command::new(self.dir.join(&exe))
-            .env("LD_LIBRARY_PATH", &self.dir)
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        if !run.status.success() {
-            return Err(format!("{exe} exited with {}", run.status));
-        }
-        Ok(String::from_utf8_lossy(&run.stdout).into_owned())
-    }
-
-    fn reference_gnu(&self) -> bool {
-        gnu_ld().is_file()
-    }
-
-    fn provide_default(&self, main_flags: &[&str]) {
-        self.compile(
-            "gcc",
-            main_flags,
-            "main.c",
-            "main.o",
-            "#include <stdio.h>\nextern const char *f0(void);\nint main(void) { puts(f0()); return 0; }\n",
-        );
-        self.compile("gcc", &[], "m.c", "m.o", "const char *m_a13(void) { return \"m_a13\"; }\n");
-        self.compile(
-            "gcc",
-            &[],
-            "a00.c",
-            "a00.o",
-            "#include <stdio.h>\nconst char *f0(void) { return \"a00\"; }\n\
-             __attribute__((constructor)) static void c(void) { puts(\"ctor a00\"); }\n",
-        );
-        self.ar("libz.a", &["a00.o"]);
-        self.write("alias.ld", "PROVIDE(f0 = m_a13);\n");
-    }
-}
-
-fn have_gcc_lto(case: &Case) -> bool {
+fn have_gcc_lto(case: &ProvideCase) -> bool {
     case.write("probe.c", "int probe(void) { return 0; }\n");
     let ok = Command::new("gcc")
         .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
@@ -123,7 +29,7 @@ fn gnu_lto_reference_before_a_provide_keeps_the_provide_value() {
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = ProvideCase::new();
     if !have_gcc_lto(&case) {
         return;
     }
@@ -147,7 +53,7 @@ fn gnu_insert_script_provide_before_an_archive_definition_keeps_its_value() {
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = ProvideCase::new();
     case.provide_default(&[]);
     case.write(
         "ins.ld",
@@ -175,7 +81,7 @@ fn lld_shared_library_weak_reference_activates_a_provide() {
     if !have(&["clang", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = ProvideCase::new();
     case.compile(
         "clang",
         &[],
@@ -231,7 +137,7 @@ fn gnu_provide_defined_before_an_as_needed_library_leaves_it_unneeded() {
     if !have(&["gcc", "readelf"]) {
         return;
     }
-    let case = Case::new();
+    let case = ProvideCase::new();
     case.compile(
         "gcc",
         &[],
@@ -273,7 +179,7 @@ fn gnu_provide_read_after_a_dropped_library_uses_the_retained_library_definition
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
+    let case = ProvideCase::new();
     case.compile(
         "gcc",
         &[],

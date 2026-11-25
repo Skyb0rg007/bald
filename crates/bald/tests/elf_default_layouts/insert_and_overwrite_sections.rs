@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{assemble, bald_bin, exit_code};
+use crate::support::llvm_mc;
+use crate::support::{assemble, bald_bin, exit_code, w_in_relro_pages};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
@@ -152,22 +153,6 @@ fn a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links() {
     assert_eq!(exit_code(&full), Some(46), "full SECTIONS plus overwrite and INSERT: LLD 23 exits 46");
 }
 
-/// Assembles `source` for `triple` with LLVM MC.
-fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = dir.join(format!("{name}.o"));
-    let out = Command::new("llvm-mc")
-        .args(["-filetype=obj", "-triple", triple])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-    obj
-}
-
 /// GNU ld 2.44's lazy-binding sparc64 scripts (`elf64_sparc`,
 /// non-PIE, PIE, static and shared) end the RELRO region
 /// (`. = DATA_SEGMENT_RELRO_END (0, .);`) *before* `.got`, and its `-z now`
@@ -207,34 +192,8 @@ fn a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable() {
     for mode in cases {
         let args: Vec<&str> = [o].into_iter().chain(mode.iter().copied()).collect();
         let image = link(&dir, "ld", &args).unwrap();
-        let readelf = |flag: &str| {
-            let out = Command::new("readelf").arg(flag).arg(&image).output().unwrap();
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        };
-        let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
-        let segments = readelf("-lW");
-        let relro: Vec<_> = segments
-            .lines()
-            .find(|l| l.trim_start().starts_with("GNU_RELRO"))
-            .expect("PT_GNU_RELRO")
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        let (start, end) = (hex(&relro[2]), hex(&relro[2]) + hex(&relro[5]));
-        let sections = readelf("-SW");
-        let w = sections
-            .lines()
-            .find_map(|l| {
-                let f: Vec<_> = l.split_whitespace().collect();
-                let at = f.iter().position(|x| *x == ".w")?;
-                Some(hex(f[at + 2]))
-            })
-            .expect(".w");
-        let (lo, hi) = (start & !0x1fff, end & !0x1fff);
-        if (lo..hi).contains(&w) {
-            bad.push(format!(
-                "{mode:?}: .w at {w:#x} is inside the protected RELRO pages [{lo:#x}, {hi:#x}) (PT_GNU_RELRO {start:#x}..{end:#x})"
-            ));
+        if let Some(violation) = w_in_relro_pages(&image, 0x2000) {
+            bad.push(format!("{mode:?}: {violation}"));
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");

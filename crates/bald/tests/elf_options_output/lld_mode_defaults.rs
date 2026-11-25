@@ -5,25 +5,11 @@
 //! `--warn-symbol-ordering`.
 #![cfg(target_os = "linux")]
 
+use crate::support::link;
 use crate::support::x86_64;
-use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, readelf_stdout};
-use std::path::Path;
 use std::process::{Command, Output};
-
-fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
-    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
-    Command::new(program)
-        .env("BALD_CACHE", "off")
-        .args(["--no-fork", "-o"])
-        .arg(t.path("image"))
-        .args(flags)
-        .args(inputs)
-        .output()
-        .unwrap()
-}
 
 fn success(out: &Output) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();

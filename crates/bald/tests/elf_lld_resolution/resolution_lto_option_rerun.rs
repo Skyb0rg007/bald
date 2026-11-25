@@ -1,9 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::Case;
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
 fn have_lto() -> bool {
     available("clang")
@@ -16,79 +15,7 @@ fn have_lto() -> bool {
             }))
 }
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), bin.join("ld.lld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    /// `clang -c -O1 <flags> name.c -o name.o`.
-    fn cc(&self, name: &str, source: &str, flags: &[&str]) {
-        let c = self.dir.join(format!("{name}.c"));
-        std::fs::write(&c, source).unwrap();
-        let out = Command::new("clang")
-            .args(["-c", "-O1"])
-            .args(flags)
-            .arg(&c)
-            .arg("-o")
-            .arg(self.dir.join(format!("{name}.o")))
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn ar(&self, name: &str, members: &[&str]) {
-        let out = Command::new("llvm-ar").arg("rcs").arg(name).args(members).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "llvm-ar {name}");
-    }
-
-    fn linker(&self, bald: bool) -> PathBuf {
-        if bald { self.dir.join("bin/ld.lld") } else { reference_lld_path(Flavor::LdLld) }
-    }
-
-    fn link(&self, bald: bool, out: &str, args: &[&str]) -> Output {
-        Command::new("clang")
-            .env("BALD_CACHE", "0")
-            .arg("-fuse-ld=lld")
-            .arg(format!("--ld-path={}", self.linker(bald).display()))
-            .arg("-o")
-            .arg(out)
-            .args(args)
-            .current_dir(&self.dir)
-            .output()
-            .unwrap()
-    }
-
-    fn run(&self, exe: &str) -> String {
-        let out = Command::new(self.dir.join(exe)).current_dir(&self.dir).output().unwrap();
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
-    }
-
-    fn both(&self, args: &[&str]) -> (String, String) {
-        let reference = self.link(false, "prog_ref", args);
-        assert!(reference.status.success(), "LLD link of {args:?}: {}", String::from_utf8_lossy(&reference.stderr));
-        let bald = self.link(true, "prog_bald", args);
-        let bald = if bald.status.success() {
-            self.run("prog_bald")
-        } else {
-            format!("bald refused the link: {}", String::from_utf8_lossy(&bald.stderr))
-        };
-        (self.run("prog_ref"), bald)
-    }
-
     /// `llvm-nm` lines (`addr type name`) of the global `.symtab` symbols
     /// called `name`.
     fn globals_named(&self, image: &str, name: &str) -> Vec<String> {

@@ -210,44 +210,50 @@ fn gnu_positional_provide_reads_its_archive_default_despite_a_later_definition()
 /// beside the members it loaded from that archive earlier, so its sections,
 /// `.init_array` entries included, precede those of a later archive's members.
 /// With IR `o0.o` calling `m_a01` and `m_a20`, `libL2.a` = `a20.o`, `a21.o`
-/// (constructor `ctor a21`) and `libL0.a` = `a01.o` (constructor `ctor a01`,
-/// calls `m_a21`), `gcc -flto o0.o libL2.a libL0.a`: GNU ld 2.44 prints `ctor
-/// a21`, `ctor a01`.
+/// (constructor `ctor a21`; native, or fat LTO) and `libL0.a` = `a01.o`
+/// (constructor `ctor a01`, calls `m_a21`), `gcc -flto o0.o libL2.a libL0.a`:
+/// GNU ld 2.44 prints `ctor a21`, `ctor a01`.
 #[test]
 fn gnu_post_plugin_rescan_member_joins_its_archives_earlier_members() {
     if !have(&["gcc", "ar"]) {
         return;
     }
-    let case = Case::new();
-    if !have_gcc_lto(&case.dir) {
-        return;
+    let rows: [(bool, &[&str], &str); 2] = [
+        (false, &[], "the rescanned a21.o joins libL2.a's members"),
+        (true, &["-flto", "-ffat-lto-objects"], "the rescanned fat a21.o joins libL2.a's members"),
+    ];
+    for (fat, a21_flags, why) in rows {
+        let case = if fat { Case::optimized() } else { Case::new() };
+        if !have_gcc_lto(&case.dir) {
+            return;
+        }
+        case.compile(
+            &["-flto"],
+            "o0.c",
+            "void m_a01(void);\nvoid m_a20(void);\nint main(void) { m_a01(); m_a20(); return 0; }\n",
+        );
+        case.compile(&[], "a20.c", "void m_a20(void) {}\n");
+        case.compile(
+            a21_flags,
+            "a21.c",
+            "#include <stdio.h>\nvoid m_a21(void) {}\n__attribute__((constructor)) static void c(void) { puts(\"ctor a21\"); }\n",
+        );
+        case.compile(
+            &[],
+            "a01.c",
+            "#include <stdio.h>\nvoid m_a21(void);\nvoid m_a01(void) { m_a21(); }\n\
+             __attribute__((constructor)) static void c(void) { puts(\"ctor a01\"); }\n",
+        );
+        case.ar("libL2.a", &["a20.o", "a21.o"]);
+        case.ar("libL0.a", &["a01.o"]);
+        let args = ["-flto", "o0.o", "libL2.a", "libL0.a"];
+        if case.reference() {
+            case.link("ref", "ref.out", &args);
+            assert_eq!(case.run("ref.out"), "ctor a21\nctor a01\n", "GNU ld 2.44 places a21.o with libL2.a");
+        }
+        case.link("bald", "bald.out", &args);
+        assert_eq!(case.run("bald.out"), "ctor a21\nctor a01\n", "{why}");
     }
-    case.compile(
-        &["-flto"],
-        "o0.c",
-        "void m_a01(void);\nvoid m_a20(void);\nint main(void) { m_a01(); m_a20(); return 0; }\n",
-    );
-    case.compile(&[], "a20.c", "void m_a20(void) {}\n");
-    case.compile(
-        &[],
-        "a21.c",
-        "#include <stdio.h>\nvoid m_a21(void) {}\n__attribute__((constructor)) static void c(void) { puts(\"ctor a21\"); }\n",
-    );
-    case.compile(
-        &[],
-        "a01.c",
-        "#include <stdio.h>\nvoid m_a21(void);\nvoid m_a01(void) { m_a21(); }\n\
-         __attribute__((constructor)) static void c(void) { puts(\"ctor a01\"); }\n",
-    );
-    case.ar("libL2.a", &["a20.o", "a21.o"]);
-    case.ar("libL0.a", &["a01.o"]);
-    let args = ["-flto", "o0.o", "libL2.a", "libL0.a"];
-    if case.reference() {
-        case.link("ref", "ref.out", &args);
-        assert_eq!(case.run("ref.out"), "ctor a21\nctor a01\n", "GNU ld 2.44 places a21.o with libL2.a");
-    }
-    case.link("bald", "bald.out", &args);
-    assert_eq!(case.run("bald.out"), "ctor a21\nctor a01\n", "the rescanned a21.o joins libL2.a's members");
 }
 
 /// GNU ld keeps an `--as-needed` library for a non-weak reference of another

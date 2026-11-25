@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::Case;
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn have_lto() -> bool {
@@ -13,76 +12,6 @@ fn have_lto() -> bool {
                 output.status.success()
                     && Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("LLVMgold.so").exists()
             }))
-}
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), bin.join("ld.lld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    /// `clang -c -O1 -fPIC <flags> name.c -o name.o`.
-    fn cc(&self, name: &str, source: &str, flags: &[&str]) {
-        let c = self.dir.join(format!("{name}.c"));
-        std::fs::write(&c, source).unwrap();
-        let out = Command::new("clang")
-            .args(["-c", "-O1", "-fPIC"])
-            .args(flags)
-            .arg(&c)
-            .arg("-o")
-            .arg(self.dir.join(format!("{name}.o")))
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn ar(&self, name: &str, members: &[&str]) {
-        let out = Command::new("llvm-ar").arg("rcs").arg(name).args(members).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "llvm-ar {name}");
-    }
-
-    fn linker(&self, bald: bool) -> PathBuf {
-        if bald { self.dir.join("bin/ld.lld") } else { reference_lld_path(Flavor::LdLld) }
-    }
-
-    fn link(&self, bald: bool, out: &str, args: &[&str]) -> std::process::Output {
-        Command::new("clang")
-            .env("BALD_CACHE", "0")
-            .arg("-fuse-ld=lld")
-            .arg(format!("--ld-path={}", self.linker(bald).display()))
-            .arg("-o")
-            .arg(out)
-            .args(args)
-            .current_dir(&self.dir)
-            .output()
-            .unwrap()
-    }
-
-    fn run(&self, exe: &str) -> String {
-        let out = Command::new(self.dir.join(exe)).current_dir(&self.dir).output().unwrap();
-        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
-    }
-
-    fn both(&self, args: &[&str]) -> (String, String) {
-        let reference = self.link(false, "prog_ref", args);
-        assert!(reference.status.success(), "LLD link of {args:?}: {}", String::from_utf8_lossy(&reference.stderr));
-        let bald = self.link(true, "prog_bald", args);
-        let bald = if bald.status.success() {
-            self.run("prog_bald")
-        } else {
-            format!("bald refused the link: {}", String::from_utf8_lossy(&bald.stderr))
-        };
-        (self.run("prog_ref"), bald)
-    }
 }
 
 /// An unrelated bitcode object: its presence alone makes the link LTO.
@@ -98,7 +27,7 @@ fn lld_lto_link_extracts_only_the_first_archive_provider() {
         eprintln!("skipping: needs clang, llvm-ar and LLVMgold");
         return;
     }
-    let t = Case::new();
+    let t = Case::pic();
     t.cc("f1", "int f(void) { return 1; }\n", &[]);
     t.cc("f2", "int f(void) { return 2; }\n", &[]);
     t.cc("main", "#include <stdio.h>\nint f(void);\nint main(void) { printf(\"f=%d\\n\", f()); return 0; }\n", &[]);
@@ -128,7 +57,7 @@ fn lld_lto_link_does_not_extract_for_a_weakly_defined_name_after_a_backward_refe
         eprintln!("skipping: needs clang, llvm-ar and LLVMgold");
         return;
     }
-    let t = Case::new();
+    let t = Case::pic();
     t.cc("ir", UNRELATED_IR, &["-flto"]);
     t.cc(
         "m",
@@ -180,7 +109,7 @@ fn lld_backward_extracted_bitcode_member_does_not_win_the_weak_tie() {
         eprintln!("skipping: needs clang, llvm-ar and LLVMgold");
         return;
     }
-    let t = Case::new();
+    let t = Case::pic();
     let member = "__attribute__((weak)) int t0 = 2;\n__attribute__((weak)) const char *f3(void) { return \"a:f3\"; }\n";
     t.cc("an", member, &[]);
     t.cc("a", member, &["-flto"]);
@@ -208,7 +137,7 @@ fn lld_default_versioned_definition_after_a_reference_links() {
         eprintln!("skipping: needs clang");
         return;
     }
-    let t = Case::new();
+    let t = Case::pic();
     t.cc("u", "int foo(void);\nint api(void) { return foo(); }\n", &[]);
     t.cc("d", "int foo_v2(void) { return 2; }\n__asm__(\".symver foo_v2, foo@@V2\");\n", &[]);
     std::fs::write(t.dir.join("v.map"), "V1 { global: foo; api; };\nV2 { global: foo; } V1;\n").unwrap();

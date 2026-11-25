@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::archive;
 use crate::support::have;
 use crate::support::ok;
 use bald_test_support_base::bald_executable;
@@ -33,11 +34,6 @@ fn shared(dir: &Path, name: &str, source: &str) {
             .current_dir(dir),
         "gcc -shared",
     );
-}
-
-fn archive(dir: &Path, archive: &str, members: &[&str]) {
-    let members: Vec<String> = members.iter().map(|member| format!("{member}.o")).collect();
-    ok(Command::new("ar").arg("rcs").arg(archive).args(&members).current_dir(dir), "ar");
 }
 
 /// Link `args` with gcc driving bald's GNU personality and run the program.
