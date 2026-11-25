@@ -26,3 +26,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-elf-images = { path = "../bald-test-support-elf-images" }

@@ -42,6 +42,7 @@ workspace = true
 [dev-dependencies]
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-input-name = { path = "../bald-input-name" }
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }
 
 [[bench]]
 name = "metadata"

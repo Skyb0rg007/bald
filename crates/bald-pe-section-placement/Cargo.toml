@@ -24,3 +24,6 @@ workspace = true
 [[bench]]
 name = "merge"
 harness = false
+
+[dev-dependencies]
+bald-test-support-pe-sections = { path = "../bald-test-support-pe-sections" }

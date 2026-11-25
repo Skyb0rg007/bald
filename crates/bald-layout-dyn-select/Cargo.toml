@@ -32,3 +32,5 @@ bald-lto-abi = { path = "../bald-lto-abi" }
 bald-lto-resolution = { path = "../bald-lto-resolution" }
 bald-lto-comdat = { path = "../bald-lto-comdat" }
 bald-resolve-dso-commons = { path = "../bald-resolve-dso-commons" }
+bald-test-support-elf-images = { path = "../bald-test-support-elf-images" }
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }

@@ -6,7 +6,8 @@ use bald_layout_dyn_info::{DynInfoOptions, DynInfoRequest, build_dyn_info};
 use bald_layout_dyn_select::{DynamicSelection, ImportFlags, RefFlags};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynamicMetadata, GlobalSet};
-use bald_resolve_types::{Definition, DynamicSource, Global, RejectedSymbols, Resolution};
+use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
+use bald_test_support_resolution::empty_resolution;
 use bald_version_script::ExportNodes;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{hint::black_box, time::Instant};
@@ -116,39 +117,7 @@ fn run() {
         );
         globals.push(global);
     }
-    let resolution = Resolution {
-        lld_symbol_ranks: Vec::new(),
-        name_hash_keys: keys.keys(),
-        globals,
-        file_globals: Vec::new(),
-        shards: Vec::new(),
-        start_stop_defined: Vec::new(),
-        start_stop_renamed: Vec::new(),
-        linker_aliases: Vec::new(),
-        defsym_aliases: Vec::new(),
-        has_common: false,
-        undefined: Vec::new(),
-        undefined_tail: 0,
-        positional_history: Vec::new(),
-        strong_dynamic_references: Vec::new(),
-        absolute_assigned: Vec::new(),
-        fixed_assigned: Vec::new(),
-        moving_absolute_assigned: Vec::new(),
-        script_symbols: Vec::new(),
-        dso_name_globals: Vec::new(),
-        rejected_symbols: RejectedSymbols::default(),
-        active_script_provides: Default::default(),
-        inherited_version_nodes: None,
-        original_script_defs: FxHashMap::default(),
-        discarded_dynamic_sizes: Default::default(),
-        excluded_visibility: None,
-        undefined_assigned: Vec::new(),
-        script_sections: None,
-        cross_ref_sections: None,
-        gc_parents: None,
-        lazy_definitions: Vec::new(),
-        lazy_default_versions: Vec::new(),
-    };
+    let resolution = empty_resolution(keys.keys(), globals);
     let order: Vec<_> =
         (0..if shape == "export-only" { 0 } else { count }).map(GlobalId::from_usize_unchecked).collect();
     let flags = ImportFlags::Sparse(flags);

@@ -1,41 +1,13 @@
 use bald_input_storage::{ArenaAlloc, LinkStorage};
 use bald_resolve_types::{NSHARDS, Resolution, Shard, StrongReference, intern_extra};
+use bald_test_support_resolution::empty_resolution;
 #[test]
 fn original_ir_definitions_only_answer_unversioned_shared_uses() {
     let storage = LinkStorage::new();
     let hashes = storage.name_hash();
     let mut r = Resolution {
-        lld_symbol_ranks: Default::default(),
-        lazy_definitions: Default::default(),
-        lazy_default_versions: Default::default(),
-        name_hash_keys: hashes.keys(),
-        globals: Default::default(),
-        file_globals: Default::default(),
         shards: (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect(),
-        start_stop_defined: Default::default(),
-        start_stop_renamed: Default::default(),
-        linker_aliases: Default::default(),
-        defsym_aliases: Default::default(),
-        has_common: Default::default(),
-        undefined: Default::default(),
-        undefined_tail: Default::default(),
-        positional_history: Default::default(),
-        strong_dynamic_references: Default::default(),
-        absolute_assigned: Default::default(),
-        fixed_assigned: Default::default(),
-        moving_absolute_assigned: Default::default(),
-        script_symbols: Default::default(),
-        dso_name_globals: Default::default(),
-        rejected_symbols: Default::default(),
-        active_script_provides: Default::default(),
-        inherited_version_nodes: Default::default(),
-        original_script_defs: Default::default(),
-        discarded_dynamic_sizes: Default::default(),
-        excluded_visibility: Default::default(),
-        gc_parents: Default::default(),
-        undefined_assigned: Default::default(),
-        script_sections: Default::default(),
-        cross_ref_sections: Default::default(),
+        ..empty_resolution(hashes.keys(), Vec::new())
     };
     let bytes = consumer();
     let dso = bald_dynamic::SharedObject::parse(&storage, "libl.so".into(), "libl.so", &bytes, false).unwrap();

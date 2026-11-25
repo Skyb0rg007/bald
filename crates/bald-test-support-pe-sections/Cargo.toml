@@ -1,0 +1,17 @@
+[package]
+name = "bald-test-support-pe-sections"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+rustc-hash.workspace = true
+bald-pe-section-plan = { path = "../bald-pe-section-plan" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

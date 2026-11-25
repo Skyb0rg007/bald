@@ -18,3 +18,6 @@ bald-input-types = { path = "../bald-input-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-elf-images = { path = "../bald-test-support-elf-images" }

@@ -1432,6 +1432,8 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-symbol-pattern",
+ "bald-test-support-elf-images",
+ "bald-test-support-resolution",
  "rustc-hash",
 ]
 
@@ -1832,6 +1834,8 @@ dependencies = [
  "bald-script-parse",
  "bald-script-sections",
  "bald-script-symbol-types",
+ "bald-test-support-output-section",
+ "bald-test-support-resolution",
  "rustc-hash",
 ]
 
@@ -1975,6 +1979,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-name",
  "bald-script-targets",
+ "bald-test-support-resolution",
  "bytemuck",
  "rustc-hash",
 ]
@@ -4845,6 +4850,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+ "bald-test-support-elf-images",
 ]
 
 [[package]]
@@ -4926,6 +4932,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-section-class",
+ "bald-test-support-elf-images",
  "bytemuck",
 ]
 
@@ -5635,7 +5642,8 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-script-sections",
- "rustc-hash",
+ "bald-test-support-output-section",
+ "bald-test-support-resolution",
 ]
 
 [[package]]
@@ -6335,6 +6343,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-test-support-resolution",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -6357,6 +6366,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-resolve-types",
+ "bald-test-support-resolution",
  "rustc-hash",
 ]
 
@@ -6452,6 +6462,7 @@ dependencies = [
  "bald-reloc-recovery-records",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-test-support-resolution",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -6635,6 +6646,8 @@ dependencies = [
  "bald-resolve-dso-commons",
  "bald-resolve-types",
  "bald-script-early",
+ "bald-test-support-elf-images",
+ "bald-test-support-resolution",
  "rustc-hash",
 ]
 
@@ -7596,6 +7609,7 @@ dependencies = [
  "bald-script-empty-policy",
  "bald-script-expr",
  "bald-script-sections",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -7865,6 +7879,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-script-name",
  "bald-script-sections",
+ "bald-test-support-elf-images",
  "bald-version-script",
  "rustc-hash",
  "tempfile",
@@ -7933,6 +7948,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-extract-worklist",
  "bald-script-name",
+ "bald-test-support-elf-images",
  "bald-wrap-rename",
  "rustc-hash",
  "tempfile",
@@ -8448,6 +8464,7 @@ dependencies = [
  "bald-resolve-extract-types",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-test-support-elf-images",
  "rustc-hash",
 ]
 
@@ -12614,11 +12631,11 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-types",
- "bald-pe-import",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-types",
  "bald-rayon",
+ "bald-test-support-pe-prepared",
  "rustc-hash",
 ]
 
@@ -13247,7 +13264,6 @@ dependencies = [
  "bald-pe-directory-merge",
  "bald-pe-gnu-reach",
  "bald-pe-image-layout",
- "bald-pe-import",
  "bald-pe-incr-model",
  "bald-pe-incr-ordered-state",
  "bald-pe-incr-pseudo-state",
@@ -13260,6 +13276,7 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "bald-rayon",
+ "bald-test-support-pe-prepared",
  "bstr",
  "rustc-hash",
 ]
@@ -14670,6 +14687,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-rayon",
+ "bald-test-support-pe-sections",
  "rustc-hash",
 ]
 
@@ -15943,6 +15961,7 @@ dependencies = [
  "bald-resolve-script-opening",
  "bald-resolve-types",
  "bald-script-name",
+ "bald-test-support-elf-images",
  "bald-wrap-rename",
  "rustc-hash",
 ]
@@ -17247,6 +17266,8 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-symbol-insertion-names",
+ "bald-test-support-elf-images",
+ "bald-test-support-resolution",
  "rustc-hash",
 ]
 
@@ -17376,6 +17397,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-elf-images"
+version = "1.0.0"
+
+[[package]]
 name = "bald-test-support-elf-rewrite"
 version = "1.0.0"
 dependencies = [
@@ -17410,6 +17435,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-output-section"
+version = "1.0.0"
+dependencies = [
+ "bald-address-domains",
+ "bald-layout-merge-types",
+ "bald-output-section-bits",
+]
+
+[[package]]
 name = "bald-test-support-pe"
 version = "1.0.0"
 dependencies = [
@@ -17419,6 +17453,26 @@ dependencies = [
  "bald-test-support-base",
  "bald-test-support-lld",
  "tempfile",
+]
+
+[[package]]
+name = "bald-test-support-pe-prepared"
+version = "1.0.0"
+dependencies = [
+ "bald-pe-import",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+]
+
+[[package]]
+name = "bald-test-support-pe-sections"
+version = "1.0.0"
+dependencies = [
+ "bald-pe-section-plan",
+ "bald-pe-write-plan",
+ "bald-pe-write-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -17434,6 +17488,14 @@ dependencies = [
 [[package]]
 name = "bald-test-support-relink-program"
 version = "1.0.0"
+
+[[package]]
+name = "bald-test-support-resolution"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-resolve-types",
+]
 
 [[package]]
 name = "bald-test-support-wasm-const-expr"

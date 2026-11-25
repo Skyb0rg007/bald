@@ -21,7 +21,7 @@ bald-pe-write-types = { path = "../bald-pe-write-types" }
 workspace = true
 
 [dev-dependencies]
-bald-pe-import = { path = "../bald-pe-import" }
+bald-test-support-pe-prepared = { path = "../bald-test-support-pe-prepared" }
 
 [[bench]]
 name = "merge"

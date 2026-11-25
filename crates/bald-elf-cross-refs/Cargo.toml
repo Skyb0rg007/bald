@@ -33,3 +33,5 @@ workspace = true
 bald-script-parse = { path = "../bald-script-parse" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-name = { path = "../bald-input-name" }
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }

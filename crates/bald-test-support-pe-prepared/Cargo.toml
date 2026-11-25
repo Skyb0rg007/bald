@@ -1,0 +1,17 @@
+[package]
+name = "bald-test-support-pe-prepared"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+bald-pe-import = { path = "../bald-pe-import" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-write-types = { path = "../bald-pe-write-types" }
+
+[lints]
+workspace = true

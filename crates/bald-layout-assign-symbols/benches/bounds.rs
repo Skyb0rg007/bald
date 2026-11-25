@@ -8,9 +8,9 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::SectionNames;
 use bald_layout_types::{IpltSlotId, TlsInfo};
 use bald_resolve_types::{Definition, Global, TLS_COMMON};
+use bald_test_support_output_section::section;
+use bald_test_support_resolution::empty_resolution;
 use std::{hint::black_box, time::Instant};
-
-mod fixtures;
 
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
@@ -85,7 +85,7 @@ fn main() {
                     .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
                     .collect()
             };
-            sections.push(fixtures::section(
+            sections.push(section(
                 &name,
                 f[1].parse().unwrap(),
                 f[2].parse().unwrap(),
@@ -104,7 +104,7 @@ fn main() {
         };
         for line in text.lines().filter(|s| !s.starts_with('#')) {
             let f: Vec<_> = line.split_whitespace().collect();
-            sections.push(fixtures::section(
+            sections.push(section(
                 f[0].as_bytes(),
                 f[1].parse().unwrap(),
                 f[2].parse().unwrap(),
@@ -142,7 +142,7 @@ fn main() {
             } else {
                 format!(".s{i}")
             };
-            sections.push(fixtures::section(name.as_bytes(), flags, typ, size, 16, 0x400000 + i as u64 * 128));
+            sections.push(section(name.as_bytes(), flags, typ, size, 16, 0x400000 + i as u64 * 128));
         }
     }
     let mut order: Vec<_> =
@@ -216,7 +216,7 @@ fn main() {
     };
     let offsets: Vec<_> =
         (0..if mode == "common" { 8 } else { 0 }).map(|i| (GlobalId::from_usize_unchecked(i), i as u64 * 8)).collect();
-    let make_resolution = || fixtures::resolution(keys.keys(), make_globals());
+    let make_resolution = || empty_resolution(keys.keys(), make_globals());
     let arch = match mode {
         "riscv" => Arch::Riscv64,
         "ppc32" => Arch::Ppc32,

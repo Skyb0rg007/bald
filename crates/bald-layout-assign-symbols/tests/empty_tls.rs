@@ -5,7 +5,7 @@ use bald_input_name::NameHashContext;
 use bald_layout_assign_symbols::prep::{GlobalPrep, GlobalPrepRequest, prepare_globals};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::TlsInfo;
-use bald_resolve_types::{RejectedSymbols, Resolution};
+use bald_test_support_resolution::empty_resolution;
 
 fn empty_tls(addr: u64, kind: u32) -> OutputSection {
     OutputSection {
@@ -31,39 +31,7 @@ fn empty_tls(addr: u64, kind: u32) -> OutputSection {
 fn prepare(outputs: &[OutputSection], order: &[OutputSectionId], lld: bool, tls: Option<TlsInfo>) -> GlobalPrep {
     let keys = NameHashContext::default();
     keys.install(&[0; bald_input_name::NH_KEY_WORDS]);
-    let mut resolution = Resolution {
-        lld_symbol_ranks: Vec::new(),
-        name_hash_keys: keys.keys(),
-        globals: Vec::new(),
-        file_globals: Vec::new(),
-        shards: Vec::new(),
-        start_stop_defined: Vec::new(),
-        start_stop_renamed: Vec::new(),
-        linker_aliases: Vec::new(),
-        defsym_aliases: Vec::new(),
-        has_common: false,
-        undefined: Vec::new(),
-        undefined_tail: 0,
-        positional_history: Vec::new(),
-        strong_dynamic_references: Vec::new(),
-        absolute_assigned: Vec::new(),
-        fixed_assigned: Vec::new(),
-        moving_absolute_assigned: Vec::new(),
-        script_symbols: Vec::new(),
-        dso_name_globals: Vec::new(),
-        rejected_symbols: RejectedSymbols::default(),
-        active_script_provides: Default::default(),
-        inherited_version_nodes: None,
-        original_script_defs: Default::default(),
-        discarded_dynamic_sizes: Default::default(),
-        excluded_visibility: None,
-        undefined_assigned: Vec::new(),
-        script_sections: None,
-        cross_ref_sections: None,
-        gc_parents: None,
-        lazy_definitions: Vec::new(),
-        lazy_default_versions: Vec::new(),
-    };
+    let mut resolution = empty_resolution(keys.keys(), Vec::new());
     prepare_globals(GlobalPrepRequest {
         crossrefs: false,
         script: None,

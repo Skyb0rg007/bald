@@ -5,41 +5,14 @@ use bald_input_types::GlobalId;
 use bald_resolve_types::{NSHARDS, Resolution, Shard, intern_alias, intern_extra};
 use bald_symbol_insertion::insertion_ranks;
 use bald_symbol_insertion_names::Insertion;
+use bald_test_support_elf_images::object_bytes;
+use bald_test_support_resolution::empty_resolution;
 use rayon::ThreadPoolBuilder;
 
 fn resolution<'a>(keys: &'a NameHashKeys, storage: &'a LinkStorage) -> Resolution<'a> {
     Resolution {
-        lld_symbol_ranks: Vec::new(),
-        lazy_definitions: Vec::new(),
-        lazy_default_versions: Vec::new(),
-        name_hash_keys: keys,
-        globals: Vec::new(),
-        file_globals: Vec::new(),
         shards: (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(storage))).collect(),
-        start_stop_defined: Vec::new(),
-        start_stop_renamed: Vec::new(),
-        linker_aliases: Vec::new(),
-        defsym_aliases: Vec::new(),
-        has_common: false,
-        undefined: Vec::new(),
-        undefined_tail: 0,
-        positional_history: Vec::new(),
-        strong_dynamic_references: Vec::new(),
-        absolute_assigned: Vec::new(),
-        fixed_assigned: Vec::new(),
-        moving_absolute_assigned: Vec::new(),
-        script_symbols: Vec::new(),
-        dso_name_globals: Vec::new(),
-        rejected_symbols: Default::default(),
-        active_script_provides: Default::default(),
-        inherited_version_nodes: None,
-        original_script_defs: Default::default(),
-        discarded_dynamic_sizes: Default::default(),
-        excluded_visibility: None,
-        undefined_assigned: Vec::new(),
-        script_sections: None,
-        cross_ref_sections: None,
-        gc_parents: None,
+        ..empty_resolution(keys, Vec::new())
     }
 }
 
@@ -191,56 +164,6 @@ fn nested_extraction_inserts_every_parent_name_before_the_child() {
 
 // Three globals exercise a parent definition after the reference that loads
 // its child; both the serial and epoch replay must insert it before the child.
-fn ranked_object(symbols: &[(&[u8], bool)]) -> Vec<u8> {
-    let sections = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
-    let mut strings = vec![0];
-    let offsets: Vec<_> = symbols
-        .iter()
-        .map(|(name, _)| {
-            let offset = strings.len() as u32;
-            strings.extend_from_slice(name);
-            strings.push(0);
-            offset
-        })
-        .collect();
-    let sym_size = (symbols.len() + 1) * 24;
-    let str_at = 392 + sym_size;
-    let names_at = str_at + strings.len();
-    let mut bytes = vec![0; names_at + sections.len()];
-    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 5), (62, 4)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
-    }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    for (index, name, kind, offset, size, align) in [
-        (1, 1u32, 1u32, 384u64, 4u64, 4u64),
-        (2, 7, 2, 392, sym_size as u64, 8),
-        (3, 15, 3, str_at as u64, strings.len() as u64, 1),
-        (4, 23, 3, names_at as u64, sections.len() as u64, 1),
-    ] {
-        let at = 64 + index * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
-    }
-    bytes[136..144].copy_from_slice(&6u64.to_le_bytes());
-    bytes[232..236].copy_from_slice(&3u32.to_le_bytes());
-    bytes[236..240].copy_from_slice(&1u32.to_le_bytes());
-    bytes[248..256].copy_from_slice(&24u64.to_le_bytes());
-    for (i, ((_, undefined), offset)) in symbols.iter().zip(offsets).enumerate() {
-        let at = 392 + (i + 1) * 24;
-        bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 4] = 0x10;
-        bytes[at + 6..at + 8].copy_from_slice(&u16::from(!undefined).to_le_bytes());
-    }
-    bytes[str_at..names_at].copy_from_slice(&strings);
-    bytes[names_at..].copy_from_slice(sections);
-    bytes
-}
-
 #[test]
 fn nested_member_follows_all_parent_names_with_serial_and_parallel_replay() {
     for workers in [1, 4] {
@@ -253,8 +176,8 @@ fn nested_member_follows_all_parent_names_with_serial_and_parallel_replay() {
                 .map(|name| intern_extra(&mut resolution.shards, &mut resolution.globals, keys, name))
                 .collect();
             resolution.file_globals.push(&mut ids);
-            let parent_bytes = ranked_object(&[(b"foo", false), (b"external", true), (b"parent_tail", false)]);
-            let child_bytes = ranked_object(&[(b"external", false), (b"child_tail", false)]);
+            let parent_bytes = object_bytes(&[(b"foo", false), (b"external", true), (b"parent_tail", false)]);
+            let child_bytes = object_bytes(&[(b"external", false), (b"child_tail", false)]);
             let parent = parse_object(&storage, "parent.o", &parent_bytes).unwrap();
             let child = parse_object(&storage, "child.o", &child_bytes).unwrap();
             let names = [
@@ -372,7 +295,7 @@ fn direct_object_keys_match_bulk_with_wrapping_versions_and_partial_metadata() {
                 let mut globals = vec![ids[0]; 4];
                 resolution.file_globals.push(&mut globals);
                 let mut bytes =
-                    ranked_object(&[(first, false), (b"__real_foo", true), (b"__wrap_foo", false), (b"other", false)]);
+                    object_bytes(&[(first, false), (b"__real_foo", true), (b"__wrap_foo", false), (b"other", false)]);
                 bytes[392 + 3 * 24 + 4] = 0x20; // Weak definition.
                 bytes[392 + 4 * 24 + 6..392 + 4 * 24 + 8].copy_from_slice(&0xfff2u16.to_le_bytes());
                 bytes[392 + 4 * 24 + 8..392 + 4 * 24 + 16].copy_from_slice(&8u64.to_le_bytes()); // COMMON alignment.
@@ -426,8 +349,8 @@ fn a_late_member_and_empty_objects_keep_the_original_insertion_order() {
     intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"bar");
     let mut globals = vec![foo];
     resolution.file_globals.push(&mut globals);
-    let bytes = ranked_object(&[(b"foo", false)]);
-    let empty_bytes = ranked_object(&[]);
+    let bytes = object_bytes(&[(b"foo", false)]);
+    let empty_bytes = object_bytes(&[]);
     let file = parse_object(&storage, "one.o", &bytes).unwrap();
     let empty = parse_object(&storage, "empty.o", &empty_bytes).unwrap();
     let member = bald_input_types::MemberUnit {

@@ -1,25 +1,14 @@
+mod support;
+
 use bald_lto_abi::{
     LDPK_DEF, LDPK_WEAKDEF, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP, PluginSym,
 };
 use bald_lto_comdat::Place;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
+use support::options;
 
 fn symbol(name: &str, kind: u8) -> PluginSym {
     PluginSym { name: name.as_bytes().to_vec(), kind, visibility: 0, size: 0, has_comdat: false }
-}
-
-fn options() -> ResolutionOptions<'static> {
-    ResolutionOptions {
-        exports_all: false,
-        preserve_all: false,
-        allow_multiple_definitions: false,
-        duplicate_warnings: None,
-        lld: false,
-        comdats: None,
-        demangle: false,
-        version_script: None,
-        dynamic_list: None,
-    }
 }
 
 #[test]

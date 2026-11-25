@@ -27,6 +27,7 @@ workspace = true
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }
 
 [[bench]]
 name = "slots"

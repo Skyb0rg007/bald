@@ -39,9 +39,10 @@ bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
 workspace = true
 
 [dev-dependencies]
-rustc-hash.workspace = true
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-input-name = { path = "../bald-input-name" }
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 
 [[bench]]
 name = "bounds"
