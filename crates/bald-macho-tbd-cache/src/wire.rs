@@ -2,7 +2,7 @@
 use bald_cache_codec::{Cursor, write_blob, write_u64, write_usize};
 use bald_macho_dylib::{Inlined, MachoDylib};
 
-const MAGIC: &[u8; 8] = b"BTBDS003";
+const MAGIC: &[u8; 8] = b"BTBDWIRE";
 
 pub(crate) fn encode(row: &MachoDylib, identity: u64, key: &[u8; 32]) -> Vec<u8> {
     let mut payload = Vec::new();

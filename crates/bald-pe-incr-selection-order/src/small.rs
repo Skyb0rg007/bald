@@ -9,7 +9,7 @@ use bald_pe_incr_source_state::Pending;
 use bald_pe_incr_state::state::State;
 use bald_relink_reuse::{Key, Session};
 use bald_relink_state_map::initial;
-const MAGIC_SMALL: &[u8; 8] = b"PEORDI01";
+const MAGIC_SMALL: &[u8; 8] = b"PEORDINL";
 const OWNERS: usize = 16;
 fn check(bytes: &[u8]) -> [u8; 16] {
     let mut key = Key::default();

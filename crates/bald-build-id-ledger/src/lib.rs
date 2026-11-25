@@ -13,7 +13,7 @@ use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDBID1";
+const MAGIC: &[u8; 8] = b"BALDBIDL";
 /// The bytes of a piece [`same`] speaks of.
 pub const PIECE: u64 = DIGEST_CHUNK as u64;
 const PARTIAL: usize = std::mem::size_of::<DigestPartial>();

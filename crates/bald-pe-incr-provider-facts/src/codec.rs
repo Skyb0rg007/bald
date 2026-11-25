@@ -17,7 +17,7 @@ pub struct Owner {
 impl Owner {
     pub fn encode(&self) -> Vec<u8> {
         let mut b = Vec::with_capacity(40 + 23 * self.bindings.len() + 24 * self.alignments.len());
-        b.extend_from_slice(b"PEABSOW3");
+        b.extend_from_slice(b"PEABSOWN");
         write_u64(&mut b, self.guard);
         write_u64(&mut b, self.fixed);
         write_usize(&mut b, self.bindings.len());
@@ -36,7 +36,7 @@ impl Owner {
     }
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut c = Cursor::new(bytes);
-        if c.take(8)? != b"PEABSOW3" {
+        if c.take(8)? != b"PEABSOWN" {
             return None;
         }
         let row = Self {
@@ -94,7 +94,7 @@ pub fn encode_definers(rows: &[Definer]) -> Vec<u8> {
 }
 pub fn encode_selection(alignment: u64, rows: &[Definer], aligners: &[Aligner]) -> Vec<u8> {
     let mut b = Vec::with_capacity(32 + 17 * rows.len() + 20 * aligners.len());
-    b.extend_from_slice(b"PEABSDF4");
+    b.extend_from_slice(b"PEABSDEF");
     write_u64(&mut b, alignment);
     write_usize(&mut b, rows.len());
     for row in rows {
@@ -116,7 +116,7 @@ pub fn decode_definers(bytes: &[u8]) -> Option<Vec<Definer>> {
 }
 pub fn decode_selection(bytes: &[u8]) -> Option<Selection> {
     let mut c = Cursor::new(bytes);
-    if c.take(8)? != b"PEABSDF4" {
+    if c.take(8)? != b"PEABSDEF" {
         return None;
     }
     let alignment = c.word()?;

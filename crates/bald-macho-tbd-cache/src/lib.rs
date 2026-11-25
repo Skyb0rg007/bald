@@ -18,7 +18,7 @@ fn raw(path: &Path, data: &[u8], arch: Option<&str>, metadata: bool) -> bald_err
 }
 
 fn key(data: &[u8], arch: Option<&str>, metadata: bool) -> [u8; 32] {
-    let mut bytes = Vec::from(*b"BTBDKEY1");
+    let mut bytes = Vec::from(*b"BTBDKEYS");
     bytes.extend_from_slice(&bald_sha256::sha256(data));
     write_u64(&mut bytes, u64::from(metadata));
     write_u64(&mut bytes, u64::from(arch.is_some()));

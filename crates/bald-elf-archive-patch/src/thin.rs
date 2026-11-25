@@ -139,7 +139,7 @@ pub(super) fn blob(data: &[u8]) -> Option<Vec<u8>> {
             at = h.body_start();
         }
     }
-    let mut bytes = b"BELFTH\0\x01".to_vec();
+    let mut bytes = b"BELFTHIN".to_vec();
     bytes.extend_from_slice(&bald_input_fingerprint::probe_hash(&names).to_le_bytes());
     Some(bytes)
 }

@@ -57,7 +57,7 @@ fn malformed_metadata_wrong_engine_and_duplicate_keys_decline() {
     duplicate.extend_from_slice(&index[16..]);
     let mut bytes = good[..5].to_vec();
     bytes.extend_from_slice(&duplicate);
-    bytes.extend_from_slice(b"BRUSE004");
+    bytes.extend_from_slice(b"BRUSEDAT");
     bytes.extend_from_slice(&(duplicate.len() as u64).to_le_bytes());
     bytes.extend_from_slice(&hash(&duplicate));
     std::fs::write(&path, bytes).unwrap();
@@ -100,7 +100,7 @@ fn readers_recover_the_last_complete_publication_after_an_interrupted_append() {
     // Include false footer markers, cross the reverse-scan block boundary,
     // and stop partway through the final footer.
     file.write_all(&vec![0xaa; 70 << 10]).unwrap();
-    file.write_all(b"BRUSE004\0\0\0").unwrap();
+    file.write_all(b"BRUSEDAT\0\0\0").unwrap();
     drop(file);
     assert_eq!(&*Store::open(&path, [7; 16]).unwrap().load(&[1; 16]).unwrap(), b"old");
     old.publish(&path, [7; 16], BTreeMap::from([([2; 16], b"new".as_slice())]), true).unwrap();
@@ -122,7 +122,7 @@ fn sealed_but_invalid_lengths_offsets_and_budgets_are_rejected_without_panics() 
         index[field..field + 8].copy_from_slice(&value.to_le_bytes());
         let mut bytes = good[..5].to_vec();
         bytes.extend_from_slice(&index);
-        bytes.extend_from_slice(b"BRUSE004");
+        bytes.extend_from_slice(b"BRUSEDAT");
         bytes.extend_from_slice(&(index.len() as u64).to_le_bytes());
         bytes.extend_from_slice(&hash(&index));
         std::fs::write(&path, bytes).unwrap();

@@ -46,7 +46,7 @@ pub fn rejects_ordinary_resize(loaded: &Loaded<'_>, path: &str, data: &[u8]) -> 
     if loaded.incremental
         || data.len() <= bald_input_patch_bytes::MAP_ABOVE_BYTES
         || !loaded.index.get(path.as_bytes()).is_some_and(|entry| {
-            entry.patch.len() <= 4096 && entry.patch.starts_with(b"BELFAR\0\x02") && entry.patch_intact()
+            entry.patch.len() <= 4096 && entry.patch.starts_with(b"BELFARCH") && entry.patch_intact()
         })
     {
         return false;

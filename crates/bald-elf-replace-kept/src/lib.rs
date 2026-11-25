@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDKPT\x02";
+const MAGIC: &[u8; 8] = b"BALDKEPT";
 
 /// One full link's chains.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

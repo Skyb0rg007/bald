@@ -110,7 +110,7 @@ impl Owner {
         })
     }
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = b"PWEAKO05".to_vec();
+        let mut bytes = b"PWEAKOWN".to_vec();
         bytes.extend_from_slice(&self.digest);
         bytes.extend_from_slice(&self.fixed);
         bytes.extend_from_slice(&self.rank.to_le_bytes());
@@ -128,7 +128,7 @@ impl Owner {
         bytes
     }
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut c = Cursor::new(bytes.strip_prefix(b"PWEAKO05")?);
+        let mut c = Cursor::new(bytes.strip_prefix(b"PWEAKOWN")?);
         let digest = c.array::<16>()?;
         let fixed = c.array::<16>()?;
         let rank = c.word()?;

@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDROO3";
+const MAGIC: &[u8; 8] = b"BALDROOM";
 /// The record with the checksum it ends in: a patch writes where the
 /// record says, so one damaged on disk is read as none.
 const LEN: usize = 77;

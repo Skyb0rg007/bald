@@ -18,7 +18,7 @@ pub struct Blueprint {
 pub fn path(compact: &Path) -> PathBuf {
     bald_input_cache_io::side_file(compact, ".layout")
 }
-const MAGIC: &[u8; 8] = b"BCLAY\0\x02\0";
+const MAGIC: &[u8; 8] = b"BCLAYOUT";
 const MAX: usize = 16 << 20;
 
 /// Generation and strict namespace identity bind this auxiliary record to the

@@ -109,7 +109,7 @@ pub struct AtomRecord {
 }
 
 // Version 6 records where the debug map names objects.
-const MAGIC: &[u8; 8] = b"BMOPATC6";
+const MAGIC: &[u8; 8] = b"BMOPATCH";
 
 impl Snapshot {
     pub fn encode(&self) -> Vec<u8> {

@@ -15,7 +15,7 @@ use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
 mod small;
 type Id = [u8; 16];
-const MAGIC: &[u8] = b"PEORDR08";
+const MAGIC: &[u8] = b"PEORDERS";
 fn indices(state: &State<'_>) -> Option<Vec<u32>> {
     state.objects.iter().enumerate().filter(|(_, o)| semantic(&o.name)).map(|(i, _)| u32::try_from(i).ok()).collect()
 }

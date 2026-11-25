@@ -75,7 +75,7 @@ pub struct Member {
 pub fn encode(members: &[Member]) -> Vec<u8> {
     let size = 16 + members.iter().map(|member| 25 + member.name.len() + 21 * member.heads.len()).sum::<usize>();
     let mut out = Vec::with_capacity(size);
-    out.extend_from_slice(b"BENDMR09");
+    out.extend_from_slice(b"BENDMRTB");
     write_usize(&mut out, members.len());
     for member in members {
         write_blob(&mut out, member.name.as_bytes());
@@ -145,7 +145,7 @@ fn rows<const N: usize, const WIDE: bool, const VALUES: bool>(out: &mut Vec<u8>,
     }
 }
 pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
-    let mut c = Cursor::new(bytes.strip_prefix(b"BENDMR09")?);
+    let mut c = Cursor::new(bytes.strip_prefix(b"BENDMRTB")?);
     let members = c.list(25, |c| {
         let name = c.string()?;
         let count = c.num()?;

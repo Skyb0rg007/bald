@@ -1,6 +1,6 @@
 use bald_cache_codec::{write_blob, write_usize};
 use bald_pe_incr_ordered_state::{Groups, Owner, Row, encode_row, group};
-const MAGIC: &[u8; 8] = b"BPEORDR6";
+const MAGIC: &[u8; 8] = b"BPEORDRD";
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
 }

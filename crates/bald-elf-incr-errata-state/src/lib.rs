@@ -21,7 +21,7 @@ pub struct Section {
 }
 pub fn encode_section(section: &Section) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(61 + section.rewrites.len() * 24 + section.reserved.len() * 8);
-    bytes.extend_from_slice(b"BA53SC05");
+    bytes.extend_from_slice(b"BA53SCAN");
     bytes.extend_from_slice(&section.input.to_le_bytes());
     bytes.push(u8::from(section.pool));
     for value in [section.offset, section.address, section.len, section.capacity] {
@@ -41,7 +41,7 @@ pub fn encode_section(section: &Section) -> Vec<u8> {
     bytes
 }
 pub fn decode_section(bytes: &[u8]) -> Option<Section> {
-    let mut c = Cursor::new(bytes.strip_prefix(b"BA53SC05")?);
+    let mut c = Cursor::new(bytes.strip_prefix(b"BA53SCAN")?);
     let mut section = Section {
         input: u32::from_le_bytes(c.array()?),
         pool: match c.array::<1>()?[0] {
@@ -98,7 +98,7 @@ pub fn stub_key(offset: u64) -> u128 {
 /// This sentinel proves the errata component's complete initial capture even
 /// when another code transformation also contributes to the shared root.
 pub const COVERAGE_KEY: u128 = 2u128 << 64;
-pub const COVERAGE: &[u8; 8] = b"BA53MAP3";
+pub const COVERAGE: &[u8; 8] = b"BA53MAPS";
 pub fn stub_value(owner: u64, site: u64) -> Vec<u8> {
     [owner.to_le_bytes(), site.to_le_bytes()].concat()
 }

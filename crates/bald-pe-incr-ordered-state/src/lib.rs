@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 pub const TLS: usize = 0;
 pub const CALLBACKS: usize = 1;
-const MAGIC: &[u8; 8] = b"BPEORDR6";
+const MAGIC: &[u8; 8] = b"BPEORDRD";
 
 pub fn group(name: &[u8]) -> Option<usize> {
     if name == b".tls" || name.starts_with(b".tls$") {

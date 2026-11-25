@@ -1,5 +1,5 @@
 //! Versioned index header: opaque records and duplicate order have distinct proofs.
-const MAGIC: (u64, u64) = (0x3144524f45504142, 0x54534f485245444f);
+const MAGIC: (u64, u64) = (u64::from_le_bytes(*b"BAPEORDS"), 0x54534f485245444f);
 const THIN: u64 = 1 << 63;
 pub fn prepend_order(members: &mut Vec<(u64, u64)>, order: u128, thin: bool) {
     let tag = (MAGIC.0, MAGIC.1 | if thin { THIN } else { 0 });

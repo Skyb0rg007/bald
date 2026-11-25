@@ -21,7 +21,7 @@ struct Roots {
 impl Roots {
     fn open(session: &Session, root: Id) -> Option<Self> {
         let tree = Tree::new(session, root)?;
-        if tree.get(5)??.as_ref() != b"PWEAKF06" {
+        if tree.get(5)??.as_ref() != b"PWEAKFCT" {
             return None;
         }
         let get = |key| tree.get(key)??.as_ref().try_into().ok();

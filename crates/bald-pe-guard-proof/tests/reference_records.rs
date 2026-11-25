@@ -2,8 +2,8 @@ use bald_cache_codec::Cursor;
 use bald_pe_guard_proof::Proof;
 use std::collections::BTreeMap;
 #[test]
-fn full_proof_bytes_match_legacy_general_single_owner_and_root_paths() {
-    let mut legacy = Cursor::new(include_bytes!("legacy-records.bin"));
+fn full_proof_bytes_match_reference_general_single_owner_and_root_paths() {
+    let mut reference = Cursor::new(include_bytes!("reference-records.bin"));
     for (count, sparse) in [(16, false), (1, false), (1, true), (0, false)] {
         let mut owners: [Vec<(u32, u32)>; 5] = std::array::from_fn(|_| Vec::new());
         let mut counts: [Vec<(u32, u32)>; 5] = std::array::from_fn(|_| Vec::new());
@@ -33,7 +33,7 @@ fn full_proof_bytes_match_legacy_general_single_owner_and_root_paths() {
         }
         let proof =
             Proof::record(std::array::from_fn(|i| owners[i].as_slice()), std::array::from_fn(|i| counts[i].as_slice()));
-        assert_eq!(proof.bytes(), legacy.blob().unwrap());
+        assert_eq!(proof.bytes(), reference.blob().unwrap());
     }
-    assert!(legacy.is_done());
+    assert!(reference.is_done());
 }

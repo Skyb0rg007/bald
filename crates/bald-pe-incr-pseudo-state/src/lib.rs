@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 pub mod aliases;
 pub mod candidates;
 pub mod providers;
-const MAGIC: &[u8; 8] = b"BPEPSEU4";
+const MAGIC: &[u8; 8] = b"BPEPSEUD";
 const HEADER: usize = 96;
 const DIRECTORY: usize = 40;
 const ROW: usize = 64;

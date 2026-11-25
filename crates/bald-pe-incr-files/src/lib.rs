@@ -215,7 +215,7 @@ pub fn churn_hash(cache: bald_input_cache_state::CacheRead<'_>) -> Option<[u8; 8
     let mut file = bald_input_cache_io::open_regular(&state_path(cache)?, false).ok()?;
     let mut header = [0; 72];
     file.read_exact(&mut header).ok()?;
-    if &header[..8] != b"BPEBNDL1" {
+    if &header[..8] != b"BPEBUNDL" {
         return None;
     }
     header[64..72].try_into().ok()

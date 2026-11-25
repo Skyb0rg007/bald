@@ -10,7 +10,7 @@ pub mod mapping;
 mod pool;
 pub mod store;
 
-const MAGIC: &[u8; 8] = b"BISNAP\0\x02";
+const MAGIC: &[u8; 8] = b"BISNAPSH";
 const MAX_BYTES: usize = 8 << 20;
 const MAX_ITEM: usize = 32 << 10;
 const MAX_RECORDS: usize = 8192;

@@ -133,7 +133,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC26";
+const MAGIC: &[u8; 8] = b"BMOINCST";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);

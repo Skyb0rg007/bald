@@ -5,7 +5,7 @@ use bald_cache_codec::{Cursor, write_blob, write_usize};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BPEWARN1";
+const MAGIC: &[u8; 8] = b"BPEWARNS";
 
 /// Where a cache's warnings are kept.
 pub(crate) fn path(cache: &Path) -> PathBuf {

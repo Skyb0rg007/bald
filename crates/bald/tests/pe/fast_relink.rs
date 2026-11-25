@@ -349,7 +349,7 @@ fn corrupted_patch_and_replaced_pdb_force_safe_full_link() {
     fs::write(&path, &bytes).unwrap();
     set_mtime(&path, mtime);
     assert!(!null(&link(&t, &o, &[])));
-    for broken in [vec![], b"BPEPAT01".to_vec(), vec![0xff; 300]] {
+    for broken in [vec![], b"notstate".to_vec(), vec![0xff; 300]] {
         fs::write(t.path("app.exe.bald-cache.pe-patch"), broken).unwrap();
         t.cc("entry.c", "int entry(void){return 43;}");
         assert!(!patched(&link(&t, &o, &[])));

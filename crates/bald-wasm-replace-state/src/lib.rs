@@ -64,7 +64,7 @@ pub struct State {
     pub objects: Vec<Object>,
 }
 
-const MAGIC: &[u8; 8] = b"BWAREPL4";
+const MAGIC: &[u8; 8] = b"BWAREPLC";
 
 fn word(out: &mut Vec<u8>, value: u64) {
     out.extend(value.to_le_bytes());

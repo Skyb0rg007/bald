@@ -145,7 +145,7 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
             (4, count),
             (6, users.to_vec()),
             (7, user_owners.to_vec()),
-            (5, b"PWEAKF06".to_vec()),
+            (5, b"PWEAKFCT".to_vec()),
             (8, initial(session, placements)?.to_vec()),
         ],
     )?;

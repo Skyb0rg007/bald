@@ -21,7 +21,7 @@ pub struct Candidate {
 }
 impl Candidate {
     pub fn encode(self) -> Vec<u8> {
-        let mut bytes = b"PWEAK001".to_vec();
+        let mut bytes = b"PWEAKFRN".to_vec();
         bytes.extend_from_slice(&self.owner.to_le_bytes());
         bytes.extend_from_slice(&self.symbol.to_le_bytes());
         bytes.extend_from_slice(&self.target.to_le_bytes());
@@ -38,7 +38,7 @@ impl Candidate {
         bytes
     }
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != 58 || bytes.get(..8)? != b"PWEAK001" {
+        if bytes.len() != 58 || bytes.get(..8)? != b"PWEAKFRN" {
             return None;
         }
         let word = |at| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));

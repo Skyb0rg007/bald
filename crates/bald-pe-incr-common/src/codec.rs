@@ -5,7 +5,7 @@ pub fn encode(arena: Arena) -> Option<Vec<u8>> {
     if arena.capacity == 0 || !arena.alignment.is_power_of_two() || arena.offset.checked_add(arena.capacity).is_none() {
         return None;
     }
-    let mut bytes = b"PECOMAR1".to_vec();
+    let mut bytes = b"PECOMMON".to_vec();
     bytes.extend_from_slice(&arena.output.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
     for word in [arena.offset, arena.capacity, arena.alignment] {
@@ -15,7 +15,7 @@ pub fn encode(arena: Arena) -> Option<Vec<u8>> {
 }
 pub fn decode(bytes: &[u8]) -> Option<Arena> {
     let mut c = Cursor::new(bytes);
-    if c.take(8)? != b"PECOMAR1" {
+    if c.take(8)? != b"PECOMMON" {
         return None;
     }
     let output = u32::from_le_bytes(c.array()?);

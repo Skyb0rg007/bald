@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const MAGIC: &[u8; 8] = b"BALDZER2";
+const MAGIC: &[u8; 8] = b"BALDZERO";
 const ENTRY: usize = 24;
 
 /// One zero-filled section: the object (by the first of its local symbols'

@@ -33,7 +33,7 @@ pub fn run() {
         *counts.entry(offset).or_default() += 1;
     }
     let header = |len: usize| {
-        let mut bytes = b"BUSE\x01\0\0\0".to_vec();
+        let mut bytes = b"BUSEREFS".to_vec();
         bytes.extend_from_slice(&[7; 16]);
         bytes.extend_from_slice(&(len as u64).to_le_bytes());
         bytes

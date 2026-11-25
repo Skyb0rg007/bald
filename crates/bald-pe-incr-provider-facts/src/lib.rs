@@ -6,9 +6,9 @@ pub mod codec;
 use bald_cache_codec::Cursor;
 use bald_relink_reuse::Key;
 
-const LEAF: &[u8; 8] = b"PEPRLEF1";
-const BRANCH: &[u8; 8] = b"PEPRBRN1";
-const HEAD: &[u8; 8] = b"PEPRIDX1";
+const LEAF: &[u8; 8] = b"PEPRLEAF";
+const BRANCH: &[u8; 8] = b"PEPRBRCH";
+const HEAD: &[u8; 8] = b"PEPRINDX";
 const PAGE: usize = 128;
 pub type Record = ([u8; 16], Vec<u8>);
 

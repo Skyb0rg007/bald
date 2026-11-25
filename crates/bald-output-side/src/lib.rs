@@ -24,7 +24,7 @@ impl SideOutputs {
         })
     }
     pub fn proof(&self) -> Vec<u8> {
-        let mut bytes = b"BPEOUT\0\x01".to_vec();
+        let mut bytes = b"BPEOUTSD".to_vec();
         for record in &self.records {
             bytes.extend_from_slice(record);
         }
@@ -43,7 +43,7 @@ impl SideOutputs {
     /// Parse the complete old record so malformed or reordered paths decline.
     pub fn matches_except(&self, old: &[u8], allowed: &[&Path]) -> bool {
         let parse = || -> Option<bool> {
-            let mut bytes = old.strip_prefix(b"BPEOUT\0\x01")?;
+            let mut bytes = old.strip_prefix(b"BPEOUTSD")?;
             for (path, current) in self.paths.iter().zip(&self.records) {
                 let before = bytes;
                 let len = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;

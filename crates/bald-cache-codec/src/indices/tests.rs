@@ -4,7 +4,7 @@ use alloc::{vec, vec::Vec};
 #[test]
 fn tuples_have_a_stable_header_and_checked_varints() {
     let rows = [[0, 127, 128, 16384]];
-    let mut expected = b"BIDX001\x04".to_vec();
+    let mut expected = b"BIDXTUP\x04".to_vec();
     expected.extend_from_slice(&1u64.to_le_bytes());
     expected.extend_from_slice(&[0, 127, 128, 1, 128, 128, 1]);
     assert_eq!(encode(&rows).unwrap(), expected);

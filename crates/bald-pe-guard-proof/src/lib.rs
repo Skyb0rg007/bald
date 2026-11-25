@@ -4,7 +4,7 @@ use bald_binary_read::read_u32_le;
 use bald_cache_codec::{Cursor, write_blob};
 use std::sync::Arc;
 
-const MAGIC: &[u8; 8] = b"BPGUARD1";
+const MAGIC: &[u8; 8] = b"BPGUARDP";
 const OWNER: usize = 32;
 const BLOCK: usize = 128;
 

@@ -14,7 +14,7 @@ use bald_pe_incremental_proof::{DebugSlot, Slot, shape, write_slot};
 use bald_pe_write_plan::coff_content_digest;
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
-const MAGIC: &[u8; 8] = b"BPEPTCH6";
+const MAGIC: &[u8; 8] = b"BPEPATCH";
 /// The committed PE update's identity; initially the full generation.
 pub fn recorded_generation(bytes: &[u8]) -> Option<[u8; 16]> {
     (bytes.get(..8)? == MAGIC).then_some(())?;

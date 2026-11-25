@@ -73,7 +73,7 @@ pub fn scopes(objects: &[CoffObject<'_>], names: &Names<'_>) -> Option<Vec<Optio
 fn count_guard(count: usize) -> [u8; 16] {
     let mut guard = [0u8; 16];
     guard[..8].copy_from_slice(&(count as u64).to_le_bytes());
-    guard[8..].copy_from_slice(b"PECOUNT1");
+    guard[8..].copy_from_slice(b"PECOUNTS");
     guard
 }
 

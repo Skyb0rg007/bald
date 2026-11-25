@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDFLD\x03";
+const MAGIC: &[u8; 8] = b"BALDFOLD";
 /// The bytes of one name's record.
 const RECORD: usize = 48;
 

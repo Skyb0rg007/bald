@@ -15,7 +15,7 @@ impl Others<'_, '_, '_> {
         // thousands of files in `all`, which ordinary body edits call too.
         let noted = self.noted();
         for (key, entry) in self.loaded.index.iter() {
-            if !entry.patch.starts_with(b"BELFTH\0\x01") {
+            if !entry.patch.starts_with(b"BELFTHIN") {
                 continue;
             }
             let path = std::str::from_utf8(key).map_err(|_| "a thin archive path is unreadable")?;

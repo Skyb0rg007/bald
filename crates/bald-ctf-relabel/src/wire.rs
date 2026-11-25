@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use bald_ctf_types::Limits;
 
-pub const MAGIC: &[u8; 8] = b"BCTFREL2";
+pub const MAGIC: &[u8; 8] = b"BCTFRELB";
 pub const MAX_PLAN: usize = 64 << 20;
 
 pub fn word(data: &[u8], at: usize) -> Option<u32> {

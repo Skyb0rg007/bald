@@ -3,7 +3,7 @@
 use crate::Node;
 use bald_cache_codec::{Cursor, write_usize};
 
-const MAGIC: &[u8; 8] = b"BALDGRF2";
+const MAGIC: &[u8; 8] = b"BALDGRPH";
 const RECORD: usize = 26; // ID, two byte flags, edge count
 
 pub(super) fn encode(nodes: &[Node]) -> Option<Vec<u8>> {

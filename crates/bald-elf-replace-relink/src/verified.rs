@@ -25,7 +25,7 @@ fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-verified")
 }
 fn scope(generation: [u8; 16], output: CacheOutputIdentity) -> Vec<u8> {
-    let mut bytes = b"BALDEV\0\x01".to_vec();
+    let mut bytes = b"BALDEVRF".to_vec();
     bytes.extend_from_slice(&generation);
     bytes.extend_from_slice(CacheHeader::output_identity_patch(output).bytes());
     bytes

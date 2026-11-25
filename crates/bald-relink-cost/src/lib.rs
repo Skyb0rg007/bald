@@ -1,7 +1,7 @@
 //! Advisory execution and cache-preparation costs. Never authorizes reuse.
 const UNIT: u64 = 1 << 20;
 const WORDS: usize = 32;
-const MAGIC: u64 = 0x334c4f50444c4142;
+const MAGIC: u64 = u64::from_le_bytes(*b"BALDPOLS");
 pub mod evidence;
 use evidence::Evidence;
 pub const ENCODED_LEN: usize = WORDS * 8;

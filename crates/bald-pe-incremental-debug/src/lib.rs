@@ -493,7 +493,7 @@ pub fn record(
     Some(encode(&c))
 }
 fn encode(c: &Context) -> Vec<u8> {
-    let mut out = b"PDBGCTX2".to_vec();
+    let mut out = b"PDBGCTXT".to_vec();
     out.extend_from_slice(&c.proof);
     put(&mut out, c.image_base as usize);
     blob(&mut out, &c.state);
@@ -571,7 +571,7 @@ fn encode(c: &Context) -> Vec<u8> {
 }
 fn decode(bytes: &[u8]) -> Option<Context> {
     let mut c = Cursor::new(bytes);
-    if &c.array::<8>()? != b"PDBGCTX2" {
+    if &c.array::<8>()? != b"PDBGCTXT" {
         return None;
     }
     let proof = c.array::<16>()?;

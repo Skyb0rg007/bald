@@ -6,8 +6,8 @@ use bald_input_types::FileRef;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const MAGIC: &[u8; 8] = b"BCTFSRC3";
-const LABEL_MAGIC: &[u8; 8] = b"BCTFLAB1";
+const MAGIC: &[u8; 8] = b"BCTFSRCE";
+const LABEL_MAGIC: &[u8; 8] = b"BCTFLABL";
 const MAX_MANIFEST: u64 = 64 << 20;
 
 fn store(context: &InputContext<'_>, suffix: &str, magic: &[u8; 8], payload: &[u8]) -> Result<()> {

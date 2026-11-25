@@ -66,7 +66,7 @@ pub fn load(cache: CacheRead<'_>) -> Option<Vec<u8>> {
         return None;
     }
     let bytes = bald_input_cache_io::read_regular(&path).ok()?;
-    if bytes.get(..8)? != b"BRLMAP\0\x02" {
+    if bytes.get(..8)? != b"BRLMAPAR" {
         return None;
     }
     let stored = u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?);
@@ -111,7 +111,7 @@ pub fn save_payload(cache: &Path, output: &Path, payload: &[u8], manifest: u64) 
         if payload.len() > (64 << 20) - 56 {
             return None;
         }
-        let mut bytes = b"BRLMAP\0\x02".to_vec();
+        let mut bytes = b"BRLMAPAR".to_vec();
         let mut sealed = bald_input_cache_io::output_digest::take(output, None, None)?.bytes().to_vec();
         sealed.extend_from_slice(&manifest.to_le_bytes());
         sealed.extend_from_slice(payload);

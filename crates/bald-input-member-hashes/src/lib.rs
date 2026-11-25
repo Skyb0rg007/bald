@@ -16,7 +16,7 @@ use bald_input_fingerprint::probe_hash;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDMH\0\x01";
+const MAGIC: &[u8; 8] = b"BALDMHSH";
 /// More than any link's members need; a larger file is not read.
 const LIMIT: u64 = 256 << 20;
 

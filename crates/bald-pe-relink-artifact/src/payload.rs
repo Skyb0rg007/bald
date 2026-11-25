@@ -71,7 +71,7 @@ pub fn capture(paths: &[PathBuf], base: &Path) -> Option<Vec<(PathBuf, Artifact)
     Some(captured)
 }
 pub fn encode(artifacts: &[(PathBuf, Artifact)], args_hash: u64) -> Option<Vec<u8>> {
-    let mut bytes = b"BPEMAP05".to_vec();
+    let mut bytes = b"BPEMAPPY".to_vec();
     bytes.extend_from_slice(&args_hash.to_le_bytes());
     bytes.extend_from_slice(&u32::try_from(artifacts.len()).ok()?.to_le_bytes());
     for (path, artifact) in artifacts {
@@ -99,7 +99,7 @@ pub fn decode(
     fn number(bytes: &mut &[u8]) -> Option<u32> {
         Some(u32::from_le_bytes(take(bytes, 4)?.try_into().ok()?))
     }
-    bytes = bytes.strip_prefix(b"BPEMAP05")?;
+    bytes = bytes.strip_prefix(b"BPEMAPPY")?;
     if take(&mut bytes, 8)? != args_hash.to_le_bytes() {
         return None;
     }

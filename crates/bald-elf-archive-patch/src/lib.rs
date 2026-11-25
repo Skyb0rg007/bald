@@ -160,7 +160,7 @@ pub fn archive_blob(path: &str, data: &[u8], recorded: impl Fn(&str) -> bool) ->
         };
         order.extend_from_slice(&hash.to_le_bytes());
     }
-    let mut blob = b"BELFAR\0\x02".to_vec();
+    let mut blob = b"BELFARCH".to_vec();
     blob.extend_from_slice(&probe_hash(&order).to_le_bytes());
     Some(blob)
 }

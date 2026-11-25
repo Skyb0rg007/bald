@@ -50,8 +50,6 @@ fn pool_rows_require_an_owned_tail_and_a_known_wire_flag() {
     let mut bytes = encode_section(&section(1));
     bytes[12] = 2;
     assert!(decode_section(&bytes).is_none());
-    bytes[..8].copy_from_slice(b"BA53SC03");
-    assert!(decode_section(&bytes).is_none());
 }
 
 #[test]

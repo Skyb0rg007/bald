@@ -16,7 +16,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-const MAGIC: &[u8; 4] = b"BUSE";
+const MAGIC: &[u8; 8] = b"BUSEREFS";
 const HEADER: usize = 32;
 /// A count this large stays: it is never decremented, nor retired.
 const SATURATED: u16 = u16::MAX;
@@ -52,7 +52,6 @@ fn header(guid: &[u8; 16], len: usize) -> Vec<u8> {
 fn header_with_capacity(guid: &[u8; 16], len: usize, capacity: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(capacity);
     out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&1u32.to_le_bytes());
     out.extend_from_slice(guid);
     out.extend_from_slice(&(len as u64).to_le_bytes());
     out
@@ -99,7 +98,7 @@ pub fn encode(guid: [u8; 16], types: &[u16], references: &[Vec<u32>]) -> [Vec<u8
 /// A table's entries, if `bytes` holds one for the PDB whose GUID is `guid`.
 fn entries<'a, const N: usize>(bytes: &'a [u8], guid: &[u8]) -> Option<&'a [[u8; N]]> {
     let len = u64::from_le_bytes(bytes.get(24..32)?.try_into().ok()?);
-    if bytes.get(..4)? != MAGIC || bytes[4..8] != 1u32.to_le_bytes() || bytes[8..24] != *guid {
+    if bytes.get(..8)? != MAGIC || bytes[8..24] != *guid {
         return None;
     }
     let (entries, rest) = bytes.get(HEADER..)?.as_chunks::<N>();

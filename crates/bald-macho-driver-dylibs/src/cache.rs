@@ -36,7 +36,7 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
         .collect();
     let intact =
         || original.iter().zip(&stamps).all(|((p, _, _, _), stamp)| stamp.is_none_or(|s| s.matches(context, p)));
-    let mut key = Vec::from(*b"BTBDRES4");
+    let mut key = Vec::from(*b"BTBDRKEY");
     for value in [
         request.target_cputype as u32,
         request.target_subtype.unwrap_or(0) as u32,

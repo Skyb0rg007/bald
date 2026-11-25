@@ -67,7 +67,7 @@ fn benchmark_codec() {
 #[test]
 fn binary_records_have_an_exact_wire_contract_and_bounded_counts() {
     let node = Node { id: [0x12; 16], edges: vec![[0xab; 16]], root: true, live: false };
-    let mut expected = b"BALDGRF2".to_vec();
+    let mut expected = b"BALDGRPH".to_vec();
     expected.extend_from_slice(&1u64.to_le_bytes());
     expected.extend_from_slice(&[0x12; 16]);
     expected.extend_from_slice(&[1, 0]);

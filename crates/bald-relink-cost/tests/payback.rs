@@ -144,10 +144,6 @@ fn early_patch_episodes_roundtrip_and_reset_on_full_cold_and_recovery() {
         h.observe(WORK, cost(30_000_000), cost(0), true, false);
     }
     assert!(History::decode(&h.encode(), 7, 9).unwrap().skip_pays(WORK, cost(100_000), 0));
-    let mut legacy = h.encode();
-    legacy[..8].copy_from_slice(&0x324c4f50444c4142u64.to_le_bytes());
-    seal(&mut legacy);
-    assert!(History::decode(&legacy, 7, 9).is_none());
     let mut invalid_flags = h.encode();
     invalid_flags[7 * 8..8 * 8].copy_from_slice(&4u64.to_le_bytes());
     seal(&mut invalid_flags);

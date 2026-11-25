@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 pub type Identity = (u32, u64, u64);
-const MAGIC: &[u8; 8] = b"BALDHCL2";
+const MAGIC: &[u8; 8] = b"BALDHCLS";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Proof {
     aliases: Vec<(Identity, u32)>,

@@ -14,7 +14,7 @@ fn digest(s: &DebugSections<'_>, kind: u8, at: usize, len: usize) -> Option<[u8;
     Some(twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes())
 }
 fn decode(bytes: &[u8], s: &DebugSections<'_>) -> Option<Vec<(u64, u64)>> {
-    if bytes.get(..4)? != b"GCU1" {
+    if bytes.get(..4)? != b"GCUR" {
         return None;
     }
     let count = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?) as usize;
@@ -140,7 +140,7 @@ fn encode(s: &DebugSections<'_>, mut spans: Vec<(u8, usize, usize, bool)>, range
     let count = u32::try_from(spans.len()).ok()?;
     let range_count = u32::try_from(ranges.len()).ok()?;
     let mut bytes = Vec::with_capacity(12 + spans.len() * DEP + ranges.len() * 16);
-    bytes.extend_from_slice(b"GCU1");
+    bytes.extend_from_slice(b"GCUR");
     bytes.extend_from_slice(&count.to_le_bytes());
     bytes.extend_from_slice(&range_count.to_le_bytes());
     for (kind, at, len, present) in spans {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 const RECORD_LEN: usize = 32;
 const HEADER_LEN: usize = 40;
 const MAX_LEN: usize = HEADER_LEN + RECORD_LEN * 65536;
-const MAGIC: &[u8; 8] = b"BALDRSI3";
+const MAGIC: &[u8; 8] = b"BALDRSIN";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Record {
     path: u64,

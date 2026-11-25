@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDRCH\x01";
+const MAGIC: &[u8; 8] = b"BALDRECH";
 /// A chain noted as held; one more, as not.
 const HELD: u8 = 1;
 /// A section the collection did not keep, or kept for a reason it did not

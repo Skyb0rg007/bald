@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use bald_relink_reuse::{Key, Session};
 use std::sync::Arc;
-const MAGIC: &[u8; 8] = b"BCETLD01";
+const MAGIC: &[u8; 8] = b"BCETLDRS";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Site {
     pub section: u32,

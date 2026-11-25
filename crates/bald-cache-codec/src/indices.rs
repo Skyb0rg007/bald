@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use bald_binary_read::leb128::read_uleb128;
 use bald_binary_write::write_uleb128;
 
-const MAGIC: &[u8; 7] = b"BIDX001";
+const MAGIC: &[u8; 7] = b"BIDXTUP";
 
 pub fn encode<const N: usize>(rows: &[[usize; N]]) -> Option<Vec<u8>> {
     if !(1..=255).contains(&N) {

@@ -28,7 +28,7 @@ fn corrupt_unneeded_owner(path: &Path) {
     let mut bytes = std::fs::read(path).unwrap();
     let word = |b: &[u8]| usize::try_from(u64::from_le_bytes(b.try_into().unwrap())).unwrap();
     let footer = bytes.len() - 32;
-    assert_eq!(&bytes[footer..footer + 8], b"BRUSE004");
+    assert_eq!(&bytes[footer..footer + 8], b"BRUSEDAT");
     let index_len = word(&bytes[footer + 8..footer + 16]);
     let start = footer - index_len;
     let owners: Vec<_> = bytes[start + 16..footer]

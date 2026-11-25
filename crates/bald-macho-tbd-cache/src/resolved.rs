@@ -63,7 +63,7 @@ fn encode(rows: &Rows, identity: u64, key: &[u8; 32]) -> Vec<u8> {
             write_blob(&mut payload, symbol);
         }
     }
-    let mut bytes = Vec::from(*b"BTBDRES2");
+    let mut bytes = Vec::from(*b"BTBDRSLV");
     bytes.extend_from_slice(&bald_sha256::sha256(&payload));
     bytes.extend_from_slice(&payload);
     bytes
@@ -71,7 +71,7 @@ fn encode(rows: &Rows, identity: u64, key: &[u8; 32]) -> Vec<u8> {
 
 fn decode(bytes: &[u8], identity: u64, key: &[u8; 32], inputs: usize) -> Option<Rows> {
     let mut header = Cursor::new(bytes);
-    if header.take(8)? != b"BTBDRES2" {
+    if header.take(8)? != b"BTBDRSLV" {
         return None;
     }
     let hash = header.take(32)?;

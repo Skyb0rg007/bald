@@ -4,7 +4,7 @@ use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, empty};
 use std::collections::BTreeMap;
 pub const COVERAGE_KEY: u128 = 3u128 << 64;
-pub const COVERAGE: &[u8] = b"BCETREF3";
+pub const COVERAGE: &[u8] = b"BCETREFS";
 pub const OVERRIDES_KEY: u128 = 5u128 << 64;
 pub fn key(offset: u64) -> u128 {
     (4u128 << 64) | u128::from(offset)

@@ -42,7 +42,7 @@ fn read_at(file: &mut File, offset: usize, size: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 fn index_at(file: &mut File, footer: &[u8], end: usize) -> Option<(Vec<u8>, usize)> {
-    if footer.get(..8)? != b"BRUSE004" {
+    if footer.get(..8)? != b"BRUSEDAT" {
         return None;
     }
     let len = usize::try_from(u64::from_le_bytes(footer.get(8..16)?.try_into().ok()?)).ok()?;
@@ -68,7 +68,7 @@ fn latest_index(file: &mut File, len: usize) -> Option<(Vec<u8>, usize)> {
         let start = end.saturating_sub((64 << 10) + FOOTER - 1);
         let bytes = read_at(file, start, end - start)?;
         for at in (0..=bytes.len().checked_sub(FOOTER)?).rev() {
-            if &bytes[at..at + 8] == b"BRUSE004"
+            if &bytes[at..at + 8] == b"BRUSEDAT"
                 && let Some(index) = index_at(file, &bytes[at..at + FOOTER], start + at + FOOTER)
             {
                 return Some(index);
@@ -251,7 +251,7 @@ impl Store {
             }
             let digest = hash(&index);
             out.write_all(&index)?;
-            out.write_all(b"BRUSE004")?;
+            out.write_all(b"BRUSEDAT")?;
             out.write_all(&(index.len() as u64).to_le_bytes())?;
             out.write_all(&digest)?;
             out.flush()?;

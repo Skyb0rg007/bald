@@ -3,7 +3,7 @@
 //! data has no header or allocation; root-only rows retain their explicit obligation.
 use bald_binary_read::{read_u32_le, read_u64_le};
 
-const MAGIC: &[u8; 8] = b"BPEREF01";
+const MAGIC: &[u8; 8] = b"BPEREFDP";
 const ROW: usize = 20;
 
 pub struct Users {
