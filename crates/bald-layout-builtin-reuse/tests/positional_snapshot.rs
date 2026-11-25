@@ -1,5 +1,3 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
 use bald_elf_types::Arch;
@@ -8,24 +6,7 @@ use bald_layout_control::LayoutControl;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 fn section(name: &[u8], flags: u64) -> OutputSection {
-    OutputSection {
-        mbind_node: 0,
-        name: name.into(),
-        flags,
-        sh_type: 1,
-        script_command: None,
-        align: 1,
-        size: 16,
-        entsize: 0,
-        addr: 0,
-        lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
-    }
+    bald_test_support_output_section::section(name, flags, 1, 16, 1, 0)
 }
 fn options<'a>(control: &'a LayoutControl, starts: &'a [(String, u64)], relro: bool) -> SnapshotOptions<'a> {
     SnapshotOptions {

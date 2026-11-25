@@ -1,4 +1,3 @@
-use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_symbol_range::{default_statement_metadata, empty_tls_base, readonly_dot};
@@ -16,22 +15,17 @@ fn section(seed: usize, index: usize, len: usize) -> OutputSection {
     ][(seed >> (index % 5)) & 7];
     let addr = 0x400000 + ((seed * 19 + index * 7) % 32) as u64 * 64;
     let mut output = OutputSection {
-        mbind_node: 0,
-        name: b".generated".as_slice().into(),
-        flags,
-        sh_type: SHT_PROGBITS,
-        size: [0, 1, 64][(seed + index) % 3],
-        align: 1,
-        addr,
-        lma: Lma::at_vma(addr),
-        offset: FileOffset::new(0),
+        script_command: if seed & 1 == 0 { None } else { std::num::NonZeroU32::new(((len - index) % 4 + 1) as u32) },
         rank: [0, 12, 13, 14, 26, 27, 28, u16::MAX][(seed + index * 3) % 8],
         inputs: Default::default(),
-        script_command: if seed & 1 == 0 { None } else { std::num::NonZeroU32::new(((len - index) % 4 + 1) as u32) },
-        entsize: 0,
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(
+            b".generated".as_slice(),
+            flags,
+            SHT_PROGBITS,
+            [0, 1, 64][(seed + index) % 3],
+            1,
+            addr,
+        )
     };
     match (seed + index) % 3 {
         0 => output.inputs.add_ordinary(),

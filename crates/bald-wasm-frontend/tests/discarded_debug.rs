@@ -1,5 +1,8 @@
 //! Debug references to discarded COMDAT locals are tombstoned, not GC roots.
+mod support;
+
 use bald_wasm_binary::binary::{Reader, name, section, uint};
+use support::custom;
 
 fn object(wide: bool, custom_name: &str) -> Vec<u8> {
     let mut bytes = b"\0asm\x01\0\0\0".to_vec();
@@ -37,19 +40,6 @@ fn object(wide: bool, custom_name: &str) -> Vec<u8> {
         section(&mut bytes, 0, &features);
     }
     bytes
-}
-
-fn custom<'a>(bytes: &'a [u8], label: &str) -> &'a [u8] {
-    let mut reader = Reader::new(bytes);
-    reader.take(8).unwrap();
-    while !reader.done() {
-        let kind = reader.byte().unwrap();
-        let mut body = Reader::new(reader.blob().unwrap());
-        if kind == 0 && body.name_ref().unwrap() == label {
-            return &body.bytes[body.pos..];
-        }
-    }
-    panic!("missing {label}");
 }
 
 fn run_offset(bytes: &[u8]) -> u64 {

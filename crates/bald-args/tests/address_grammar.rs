@@ -1,16 +1,12 @@
+mod support {
+    pub mod accepted;
+}
+
 use std::ffi::OsStr;
+use support::accepted::accepted;
 
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_diagnostics::Diagnostics;
-
-fn accepted(program: &str, options: &[&str]) -> bool {
-    parse_with_diagnostics_and_program(
-        &Diagnostics::default(),
-        options.iter().copied().chain(["input.o"]),
-        Some(OsStr::new(program)),
-    )
-    .is_ok()
-}
 
 #[test]
 fn section_addresses_follow_the_selected_frontend_on_every_route() {

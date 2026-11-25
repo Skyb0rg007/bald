@@ -1,10 +1,9 @@
-use bald_address_domains::{FileOffset, Lma};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::OrphanHandling;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_orphan_diagnostics::{Options, report};
-use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
+use bald_output_section_bits::{BackendMetadata, HostedInputs};
 use bald_script_sections::Sections;
 
 fn options(arch: Arch, pic: bool) -> Options {
@@ -65,22 +64,9 @@ fn x86_unconditional_inputs_and_arm_ifunc_inputs_remain_reported() {
 #[test]
 fn demand_created_got_inputs_still_trigger_the_error_policy() {
     let mut section = OutputSection {
-        name: b".got".as_slice().into(),
-        flags: SHF_ALLOC | SHF_WRITE,
-        sh_type: SHT_PROGBITS,
-        script_command: None,
-        align: 8,
-        size: 8,
-        entsize: 0,
-        addr: 0,
-        lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
-        mbind_node: 0,
         inputs: HostedInputs::NONE,
-        script_name_primary: true,
         backend_metadata: BackendMetadata::generated(8, false),
-        script_input_policy: ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".got".as_slice(), SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 8, 8, 0)
     };
     for arch in [Arch::Ppc32, Arch::S390x, Arch::Ppc64, Arch::Ppc64V1, Arch::Ppc64Be, Arch::Arm, Arch::ArmBe] {
         let diagnostics = Diagnostics::default();

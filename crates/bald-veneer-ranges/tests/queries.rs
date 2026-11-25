@@ -1,27 +1,11 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_veneer_ranges::AllocatedRanges;
 
 fn section(addr: u64, size: u64, flags: u64) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: Box::default(),
-        flags,
-        addr,
-        size,
-        sh_type: 1,
-        align: 1,
-        entsize: 0,
-        lma: Lma::at_vma(addr),
-        offset: FileOffset::new(0),
-        rank: 0,
         inputs: bald_output_section_bits::HostedInputs::NONE,
-        script_command: None,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b"", flags, 1, size, 1, addr)
     }
 }
 

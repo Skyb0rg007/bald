@@ -1,10 +1,9 @@
+mod support;
+
 use bald_pdb_msf::msf::Reader;
 use bald_pdb_msf_write::write::{allocate_blocks, build_msf_with_block_size};
 use std::collections::{BTreeMap, BTreeSet};
-
-fn word(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
-}
+use support::word;
 
 // Decode the physical directory and both FPMs independently of Reader.
 fn ownership(file: &[u8], block: usize) -> Vec<Vec<u8>> {

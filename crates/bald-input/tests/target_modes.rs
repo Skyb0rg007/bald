@@ -1,25 +1,10 @@
-use bald_args_common::{Input, InputKind};
+mod support;
+
+use bald_args_common::InputKind;
 use bald_input::expand_inputs_with_stats;
 use bald_input_load::InputContext;
 use bald_input_storage::LinkStorage;
-use std::borrow::Cow;
-use std::path::Path;
-
-fn input(path: &Path) -> Input<'static> {
-    Input {
-        kind: InputKind::File(Cow::Owned(path.to_str().unwrap().to_owned())),
-        direct: true,
-        script_applied: false,
-        weak: false,
-        as_needed: false,
-        copy_needed: false,
-        whole_archive: false,
-        lazy: false,
-        binary: false,
-        link_static: false,
-        group: 0,
-    }
-}
+use support::input;
 
 #[test]
 fn target_binary_forgets_speculative_search_dirs_before_later_library_search() {

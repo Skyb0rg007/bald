@@ -24,3 +24,6 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }

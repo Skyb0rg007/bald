@@ -1,18 +1,10 @@
-use bald_llvm_wasm_metadata::wasm_metadata::Metadata;
+mod support;
+
 use bald_wasm_archive_lto::stubs::strong_references;
 use bald_wasm_lto::lto::Lto;
 use bald_wasm_object::object::{Import, Object, Symbol};
 use bald_wasm_options::Options;
-use std::borrow::Cow;
-
-fn input(flags: u32) -> Metadata<'static> {
-    Metadata {
-        adapter_symbols_ordered: true,
-        triple: b"wasm32-unknown-unknown".to_vec(),
-        linker_options: Vec::new(),
-        symbols: vec![(Cow::Borrowed(b"hook"), flags)],
-    }
-}
+use support::input;
 
 fn object(kind: u8) -> Object<'static> {
     let mut object = Object { name: "native.o".into(), ..Object::default() };

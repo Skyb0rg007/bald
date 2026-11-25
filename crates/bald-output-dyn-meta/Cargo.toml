@@ -28,3 +28,6 @@ workspace = true
 [[bench]]
 name = "gnu_table"
 harness = false
+
+[dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }

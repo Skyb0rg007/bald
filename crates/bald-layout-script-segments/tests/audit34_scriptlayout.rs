@@ -1,4 +1,3 @@
-use bald_address_domains::{FileOffset, Lma};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{LldSegments, Paging, Segment, SegmentRules};
 use bald_layout_script_segments::{SegmentPolicy, layout};
@@ -8,24 +7,14 @@ const SHF_ALLOC: u64 = 2;
 const SHF_EXECINSTR: u64 = 4;
 
 fn output(name: &[u8], addr: u64, size: u64, flags: u64, nobits: bool) -> OutputSection {
-    OutputSection {
-        mbind_node: 0,
-        name: name.to_vec().into_boxed_slice(),
+    bald_test_support_output_section::section(
+        name,
         flags,
-        sh_type: if nobits { 8 } else { 1 },
-        script_command: None,
-        align: if size == 8 { 8 } else { 1 },
+        if nobits { 8 } else { 1 },
         size,
-        entsize: 0,
+        if size == 8 { 8 } else { 1 },
         addr,
-        lma: Lma::new(addr),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
-    }
+    )
 }
 
 fn lld_layout(outputs: &mut [OutputSection], paging: Paging) -> Vec<Segment> {

@@ -78,11 +78,15 @@ dependencies = [
  "bald-performance-policy",
  "bald-relink-cost",
  "bald-test-support-base",
+ "bald-test-support-cross-tools",
+ "bald-test-support-drivers",
  "bald-test-support-dynamic",
  "bald-test-support-elf",
  "bald-test-support-elf-rewrite",
+ "bald-test-support-host-tools",
  "bald-test-support-incremental",
  "bald-test-support-lld",
+ "bald-test-support-lld-work",
  "bald-test-support-lto",
  "bald-test-support-macho",
  "bald-test-support-pe",
@@ -2289,6 +2293,7 @@ dependencies = [
  "bald-input-storage",
  "bald-relink-reuse",
  "bald-relink-state-map",
+ "bald-test-support-reuse-session",
  "tempfile",
 ]
 
@@ -6174,6 +6179,7 @@ dependencies = [
  "bald-output-section-bits",
  "bald-relink-reuse",
  "bald-script-sections",
+ "bald-test-support-output-section",
  "serde_json",
 ]
 
@@ -6196,6 +6202,7 @@ dependencies = [
  "bald-script-decls",
  "bald-script-inserts",
  "bald-script-sections",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -6213,6 +6220,8 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-output-section-bits",
  "bald-relink-reuse",
+ "bald-test-support-output-section",
+ "bald-test-support-reuse-session",
  "tempfile",
 ]
 
@@ -6967,6 +6976,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-output-section-bits",
  "bald-script-sections",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -7137,6 +7147,7 @@ dependencies = [
  "bald-script-parse",
  "bald-script-sections",
  "bald-script-symbol-types",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -7163,6 +7174,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-output-section-bits",
  "bald-script-sections",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -7307,6 +7319,7 @@ dependencies = [
  "bald-script-relro-types",
  "bald-script-sections",
  "bald-script-symbol-types",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -7371,6 +7384,7 @@ dependencies = [
  "bald-output-section-bits",
  "bald-script-parse",
  "bald-script-sections",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -7493,6 +7507,7 @@ dependencies = [
  "bald-script-parse",
  "bald-script-sections",
  "bald-script-symbol-types",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -7525,6 +7540,7 @@ dependencies = [
  "bald-script-sections",
  "bald-script-symbol-types",
  "bald-script-type-choices",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -7586,6 +7602,7 @@ dependencies = [
  "bald-script-sections",
  "bald-script-symbol-types",
  "bald-script-type-choices",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -7644,6 +7661,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-relink-reuse",
+ "bald-test-support-reuse-session",
  "tempfile",
 ]
 
@@ -7689,6 +7707,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-resolve-types",
  "bald-script-env",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -7733,6 +7752,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -7761,6 +7781,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-output-section-bits",
+ "bald-test-support-output-section",
  "rustc-hash",
 ]
 
@@ -9617,6 +9638,7 @@ dependencies = [
  "bald-macho-section-renames",
  "bald-macho-types",
  "bald-relink-reuse",
+ "bald-test-support-reuse-session",
  "serde",
  "serde_json",
  "tempfile",
@@ -10848,6 +10870,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-section-bits",
  "bald-resolve-types",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -11354,6 +11377,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-field",
  "bald-output-section-bits",
+ "bald-test-support-output-section",
  "bytemuck",
 ]
 
@@ -11464,6 +11488,7 @@ dependencies = [
  "bald-output-plt",
  "bald-output-plt-ppc64",
  "bald-resolve-types",
+ "bald-test-support-output-section",
  "bald-tlsdesc-types",
  "bald-x86-retpoline",
  "bytemuck",
@@ -11783,6 +11808,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-section-bits",
  "bald-riscv-encoding",
+ "bald-test-support-output-section",
  "bytemuck",
 ]
 
@@ -12157,6 +12183,7 @@ dependencies = [
  "bald-output-plt-ppc64",
  "bald-output-section-bits",
  "bald-reloc-scan-ppc32",
+ "bald-test-support-output-section",
  "bald-veneer-pads",
  "bald-x86-retpoline",
  "bytemuck",
@@ -14150,6 +14177,7 @@ dependencies = [
  "bald-relink-frontier",
  "bald-relink-reuse",
  "bald-relink-state-map",
+ "bald-test-support-reuse-session",
  "tempfile",
 ]
 
@@ -14209,6 +14237,7 @@ dependencies = [
  "bald-relink-frontier",
  "bald-relink-reuse",
  "bald-relink-state-map",
+ "bald-test-support-reuse-session",
  "tempfile",
 ]
 
@@ -15107,6 +15136,7 @@ dependencies = [
  "bald-output-plt-ppc64",
  "bald-output-section-bits",
  "bald-plt-unwind-types",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -15297,6 +15327,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-relink-reuse",
+ "bald-test-support-reuse-session",
  "tempfile",
 ]
 
@@ -15402,6 +15433,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-relink-reuse",
+ "bald-test-support-reuse-session",
  "tempfile",
 ]
 
@@ -17404,6 +17436,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-cross-tools"
+version = "1.0.0"
+dependencies = [
+ "bald-test-support-base",
+]
+
+[[package]]
+name = "bald-test-support-drivers"
+version = "1.0.0"
+dependencies = [
+ "bald-test-support-base",
+]
+
+[[package]]
 name = "bald-test-support-dynamic"
 version = "1.0.0"
 dependencies = [
@@ -17445,6 +17491,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-test-support-host-tools"
+version = "1.0.0"
+
+[[package]]
 name = "bald-test-support-incremental"
 version = "1.0.0"
 dependencies = [
@@ -17455,6 +17505,15 @@ dependencies = [
 [[package]]
 name = "bald-test-support-lld"
 version = "1.0.0"
+
+[[package]]
+name = "bald-test-support-lld-work"
+version = "1.0.0"
+dependencies = [
+ "bald-test-support-base",
+ "bald-test-support-lld",
+ "tempfile",
+]
 
 [[package]]
 name = "bald-test-support-lto"
@@ -17530,6 +17589,16 @@ version = "1.0.0"
 dependencies = [
  "bald-input-name",
  "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-test-support-reuse-session"
+version = "1.0.0"
+dependencies = [
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -17721,6 +17790,7 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
  "bald-output-section-bits",
+ "bald-test-support-output-section",
  "bald-veneer-pads",
 ]
 
@@ -17746,6 +17816,7 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
  "bald-output-section-bits",
+ "bald-test-support-output-section",
 ]
 
 [[package]]
@@ -18644,6 +18715,7 @@ dependencies = [
  "bald-input-storage",
  "bald-rayon",
  "bald-relink-reuse",
+ "bald-test-support-reuse-session",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",

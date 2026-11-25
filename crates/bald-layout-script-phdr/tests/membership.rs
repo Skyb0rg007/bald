@@ -20,22 +20,9 @@ fn script(declarations: &str, tags: &str, lld: bool) -> Sections {
 }
 fn output(offset: u64) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: b".text".to_vec().into_boxed_slice(),
-        flags: 6,
-        sh_type: 1,
         script_command: std::num::NonZeroU32::new(1),
-        align: 4,
-        size: 12,
-        entsize: 0,
-        addr: 0x400000,
-        lma: Lma::new(0x400000),
         offset: FileOffset::new(offset),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".text", 6, 1, 12, 4, 0x400000)
     }
 }
 fn load(offset: u64) -> Segment {

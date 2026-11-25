@@ -1,25 +1,19 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 fn section(name: &[u8], addr: u64, offset: u64, size: u64, tls: bool, kind: u32) -> OutputSection {
     OutputSection {
-        name: name.into(),
-        flags: SHF_ALLOC | SHF_WRITE | if tls { SHF_TLS } else { 0 },
-        sh_type: kind,
-        size,
-        addr,
         offset: FileOffset::new(offset),
-        lma: Lma::at_vma(addr),
-        align: 4,
-        rank: 0,
-        mbind_node: 0,
-        script_command: None,
-        entsize: 0,
         inputs: Default::default(),
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(
+            name,
+            SHF_ALLOC | SHF_WRITE | if tls { SHF_TLS } else { 0 },
+            kind,
+            size,
+            4,
+            addr,
+        )
     }
 }
 

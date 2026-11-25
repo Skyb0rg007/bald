@@ -1,7 +1,4 @@
 use bald_coff::CoffObject;
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
 use bald_pe_incr_state::state::name_key;
 use bald_pe_incr_weak_users::{record, referenced, update, users};
 use bald_relink_reuse::Session;
@@ -10,10 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 fn session(dir: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let state =
-        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
-    Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "weak-users-test").unwrap()
+    bald_test_support_reuse_session::session(&dir.join("cache"), &dir.join("out"), "weak-users-test")
 }
 fn object(section: &[u8], metadata: u32, reloc: Option<u32>) -> Vec<u8> {
     let mut out = vec![0; 64];

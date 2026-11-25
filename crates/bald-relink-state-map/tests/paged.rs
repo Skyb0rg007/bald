@@ -1,17 +1,14 @@
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
+mod support;
+
 use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial, initial_local};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
+use support::id;
 
 fn session(dir: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let cache =
-        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "paged-map-test").unwrap()
+    bald_test_support_reuse_session::session(&dir.join("cache"), &dir.join("out"), "paged-map-test")
 }
 fn value(key: u128) -> Vec<u8> {
     format!("value-{key:08}-entry").into_bytes()
@@ -222,13 +219,6 @@ fn existing_binary_page_directories_keep_point_range_and_seek_proofs() {
     tree.set(9, None).unwrap();
     assert_eq!(tree.first_at_or_after(4).unwrap().unwrap().0, u128::MAX);
     assert_eq!(tree.range(3, 10).unwrap().len(), 1);
-}
-
-fn id(bytes: &[u8]) -> [u8; 16] {
-    let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"bald-sparse-state");
-    key.bytes(bytes);
-    key.finish()
 }
 
 #[test]

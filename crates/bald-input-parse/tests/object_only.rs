@@ -1,18 +1,11 @@
+mod support;
+
 use bald_elf_types::{SHF_EXCLUDE, SHT_GNU_OBJECT_ONLY};
 use bald_input_parse::{object_only, parse_object};
 use bald_input_scan::scan_member_retained;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{GsymMeta, LazySym};
-
-fn put16(bytes: &mut [u8], at: usize, value: u16) {
-    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
-}
-fn put32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
-}
-fn put64(bytes: &mut [u8], at: usize, value: u64) {
-    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-}
+use support::{put16, put32, put64};
 
 fn object(symbol: &str, ir: bool, payload: Option<&[u8]>) -> Vec<u8> {
     let mut names = b"\0.shstrtab\0.strtab\0.symtab\0.text\0".to_vec();

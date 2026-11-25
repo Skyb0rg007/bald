@@ -1,10 +1,9 @@
+mod support;
+
 use bald_pdb_msf::msf::Reader;
 use bald_pdb_msf_write::write::build_msf_with_block_size;
 use std::collections::BTreeMap;
-
-fn word(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
-}
+use support::word;
 
 #[test]
 fn growth_preserves_absent_empty_and_unchanged_streams_when_adding_gaps() {

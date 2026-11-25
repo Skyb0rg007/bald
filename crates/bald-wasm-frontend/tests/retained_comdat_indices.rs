@@ -1,21 +1,14 @@
 #![cfg(target_os = "linux")]
 //! Real COMDATs, imports, constructors, and unvisited function aliases.
+mod support;
+
 use bald_wasm_binary::binary::Reader;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
 fn custom<'a>(bytes: &'a [u8], label: &str) -> Reader<'a> {
-    let mut reader = Reader::new(bytes);
-    reader.take(8).unwrap();
-    while !reader.done() {
-        let kind = reader.byte().unwrap();
-        let mut body = Reader::new(reader.blob().unwrap());
-        if kind == 0 && body.name_ref().unwrap() == label {
-            return Reader::new(&body.bytes[body.pos..]);
-        }
-    }
-    panic!("missing {label}");
+    Reader::new(support::custom(bytes, label))
 }
 fn function_names(bytes: &[u8]) -> BTreeMap<u32, String> {
     let mut reader = custom(bytes, "name");

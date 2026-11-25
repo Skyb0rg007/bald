@@ -1,21 +1,11 @@
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
-use bald_relink_reuse::{Key, Session};
+mod support;
+
+use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, empty};
 use std::{path::Path, sync::Arc};
+use support::id;
 fn session(path: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let cache =
-        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
-            .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "wire-test").unwrap()
-}
-fn id(bytes: &[u8]) -> [u8; 16] {
-    let mut key = Key::default();
-    key.bytes(b"bald-sparse-state");
-    key.bytes(bytes);
-    key.finish()
+    bald_test_support_reuse_session::session(path, &path.with_extension("out"), "wire-test")
 }
 fn leaf(key: u128, value: Option<&[u8]>) -> Vec<u8> {
     let mut bytes = vec![3, u8::from(value.is_some())];

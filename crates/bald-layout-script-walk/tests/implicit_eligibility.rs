@@ -1,5 +1,3 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
 use bald_script_parse::parse_linking_for;
@@ -29,22 +27,8 @@ fn fixed_vma_keeps_frontend_memory_eligibility_and_explicit_region_controls() {
                     };
                     let sections = parsed.sections.unwrap();
                     let mut outputs = [OutputSection {
-                        mbind_node: 0,
-                        name: b".text".to_vec().into_boxed_slice(),
-                        flags: 6,
-                        sh_type: 1,
                         script_command: NonZeroU32::new(1),
-                        align: 1,
-                        size: 12,
-                        entsize: 0,
-                        addr: 0,
-                        lma: Lma::new(0),
-                        offset: FileOffset::new(0),
-                        rank: 0,
-                        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-                        script_name_primary: true,
-                        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-                        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+                        ..bald_test_support_output_section::section(b".text", 6, 1, 12, 1, 0)
                     }];
                     let result = bald_layout_script_walk::one_pass(
                         &mut outputs,

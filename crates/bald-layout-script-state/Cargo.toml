@@ -35,6 +35,7 @@ bald-script-expr = { path = "../bald-script-expr" }
 bald-script-env = { path = "../bald-script-env" }
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-script-operators = { path = "../bald-script-operators" }
 
 [lints]

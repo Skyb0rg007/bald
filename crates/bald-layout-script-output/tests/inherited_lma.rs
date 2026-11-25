@@ -1,28 +1,13 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::Lma;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_output::pass::load_address;
-use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
 use bald_script_symbol_types::snapshots::Overlay;
 
 #[test]
 fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
     let mut section = OutputSection {
-        mbind_node: 0,
-        name: b".data2".as_slice().into(),
-        flags: 3,
-        sh_type: 1,
-        script_command: None,
-        align: 8,
-        size: 8,
-        entsize: 0,
-        addr: 0x8008,
         lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: BackendMetadata::NONE,
-        script_input_policy: ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".data2".as_slice(), 3, 1, 8, 8, 0x8008)
     };
     // A preceding AT> region resets LLD's offset for every permission class.
     for flags in [2, 3, 6, 7] {
@@ -107,22 +92,8 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
 fn backwards_warning_is_deduplicated_and_requires_inherited_non_overlay_placement() {
     use bald_layout_script_output::pass::warn_inherited_backwards;
     let section = OutputSection {
-        mbind_node: 0,
-        name: b".data".as_slice().into(),
-        flags: 3,
-        sh_type: 1,
-        script_command: None,
-        align: 1,
-        size: 1,
-        entsize: 0,
-        addr: 0x20005,
         lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: BackendMetadata::NONE,
-        script_input_policy: ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".data".as_slice(), 3, 1, 1, 1, 0x20005)
     };
     let script = bald_script_sections::Sections::default();
     for _ in 0..3 {

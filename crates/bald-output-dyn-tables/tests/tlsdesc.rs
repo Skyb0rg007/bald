@@ -1,4 +1,4 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynsymMap, PltSections};
@@ -6,22 +6,9 @@ use bald_output_dyn_tables::plt::{PltLayout, tlsdesc_address, write};
 
 fn section(name: &[u8], offset: u64, addr: u64, size: u64) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: name.into(),
-        flags: SHF_ALLOC | SHF_EXECINSTR,
-        sh_type: SHT_PROGBITS,
-        script_command: None,
-        align: 16,
-        size,
-        entsize: 0,
-        addr,
-        lma: Lma::new(addr),
         offset: FileOffset::new(offset),
-        rank: 0,
         inputs: Default::default(),
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(name, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS, size, 16, addr)
     }
 }
 

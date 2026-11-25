@@ -1,15 +1,8 @@
-use bald_args::parse_with_diagnostics_and_program;
-use bald_args_diagnostics::Diagnostics;
-use std::ffi::OsStr;
-
-fn accepted(program: &str, options: &[&str]) -> bool {
-    parse_with_diagnostics_and_program(
-        &Diagnostics::default(),
-        options.iter().copied().chain(["input.o"]),
-        Some(OsStr::new(program)),
-    )
-    .is_ok()
+mod support {
+    pub mod accepted;
 }
+
+use support::accepted::accepted;
 
 #[test]
 fn response_quoting_accepts_all_lld_forms_but_not_gnu() {

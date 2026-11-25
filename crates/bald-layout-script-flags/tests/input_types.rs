@@ -1,5 +1,3 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_flags::{apply, validate_type};
@@ -16,22 +14,8 @@ fn output(inputs: u8, sh_type: u32) -> OutputSection {
         hosted.add_merged();
     }
     OutputSection {
-        mbind_node: 0,
-        name: b".probe".as_slice().into(),
-        flags: SHF_ALLOC,
-        sh_type,
-        script_command: None,
-        align: 1,
-        size: 1,
-        entsize: 0,
-        addr: 0,
-        lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
         inputs: hosted,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".probe".as_slice(), SHF_ALLOC, sh_type, 1, 1, 0)
     }
 }
 

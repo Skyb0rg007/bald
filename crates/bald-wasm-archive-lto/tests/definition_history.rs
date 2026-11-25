@@ -1,19 +1,12 @@
-use bald_llvm_wasm_metadata::wasm_metadata::{COMDAT, Metadata};
+mod support;
+
+use bald_llvm_wasm_metadata::wasm_metadata::COMDAT;
 use bald_wasm_archive_lto::{imports::defined_before_constraints, stubs::comdat_order};
 use bald_wasm_lto::lto::Lto;
 use bald_wasm_object::object::{Import, Object, Symbol};
 use bald_wasm_options::Options;
 use hashbrown::HashMap;
-use std::borrow::Cow;
-
-fn input(flags: u32) -> Metadata<'static> {
-    Metadata {
-        adapter_symbols_ordered: true,
-        triple: b"wasm32-unknown-unknown".to_vec(),
-        linker_options: Vec::new(),
-        symbols: vec![(Cow::Borrowed(b"hook"), flags)],
-    }
-}
+use support::input;
 
 #[test]
 fn a_later_comdat_does_not_override_an_earlier_non_comdat_weak_definition() {

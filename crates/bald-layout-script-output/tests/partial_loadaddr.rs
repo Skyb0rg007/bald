@@ -1,4 +1,3 @@
-use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_empty::EmptySections;
@@ -17,22 +16,8 @@ fn partial_data_loadaddr_observes_zeroed_lld_sections_but_gnu_and_final_use_lma(
         ..Default::default()
     };
     let output = OutputSection {
-        mbind_node: 0,
-        name: b".data".to_vec().into_boxed_slice(),
-        flags: 3,
-        sh_type: 1,
-        script_command: None,
-        align: 1,
-        size: 8,
-        entsize: 0,
-        addr: 0x500000,
         lma: Lma::new(0x800000),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".data", 3, 1, 8, 1, 0x500000)
     };
     let outputs = [output];
     let sites = [ScriptDataSite::new(command, OutputSectionId::from_u32(0), 0, 8)];

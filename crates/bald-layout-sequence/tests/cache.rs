@@ -1,16 +1,9 @@
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
 use bald_layout_sequence::place;
 use bald_relink_reuse::{Key, Session};
 use std::{path::Path, sync::Arc};
 
 fn session(path: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let cache =
-        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
-            .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "address-test").unwrap()
+    bald_test_support_reuse_session::session(path, &path.with_extension("out"), "address-test")
 }
 fn reference_key(domain: &[u8], start: u64, shape: &[(u64, u64)]) -> [u8; 16] {
     let mut key = Key::default();

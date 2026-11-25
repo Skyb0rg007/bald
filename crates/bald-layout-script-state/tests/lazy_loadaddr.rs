@@ -1,8 +1,7 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::Lma;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_empty::EmptySections;
 use bald_layout_script_state::LayoutEnv;
-use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
 use bald_script_env::{Env, SectionRef};
 use bald_script_expr::Expr;
 use bald_script_sections::{Command, Sections};
@@ -10,22 +9,8 @@ use std::cell::Cell;
 
 fn output(name: &str, address: u64) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: name.as_bytes().into(),
-        flags: 3,
-        sh_type: 1,
-        script_command: None,
-        align: 1,
-        size: 1,
-        entsize: 0,
-        addr: address,
         lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: BackendMetadata::NONE,
-        script_input_policy: ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(name.as_bytes(), 3, 1, 1, 1, address)
     }
 }
 

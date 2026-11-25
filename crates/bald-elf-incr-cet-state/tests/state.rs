@@ -1,15 +1,9 @@
 use bald_elf_incr_cet_state::{OVERRIDES_KEY, Overrides, Record, Target, empty_overrides, key};
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
 use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::{path::Path, sync::Arc};
 fn session(dir: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let state =
-        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
-    Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "cet-state-test").unwrap()
+    bald_test_support_reuse_session::session(&dir.join("cache"), &dir.join("out"), "cet-state-test")
 }
 #[test]
 fn owner_overrides_survive_reopening_and_reverts_preserve_cold_snapshots() {

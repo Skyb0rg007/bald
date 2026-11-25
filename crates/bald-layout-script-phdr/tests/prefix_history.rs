@@ -1,7 +1,6 @@
-use bald_address_domains::{FileOffset, Lma};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_phdr_members::phdr_members_with_anchors;
-use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
+use bald_output_section_bits::HostedInputs;
 use bald_script_sections::Sections;
 
 fn parse(declarations: &str, body: &str) -> Sections {
@@ -17,22 +16,8 @@ fn parse(declarations: &str, body: &str) -> Sections {
 }
 fn output(name: &[u8], command: Option<u32>, size: u64) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: name.into(),
-        flags: if name == b".text" { 6 } else { 3 },
-        sh_type: 1,
         script_command: command.and_then(std::num::NonZeroU32::new),
-        align: 1,
-        size,
-        entsize: 0,
-        addr: 0x10000,
-        lma: Lma::new(0x10000),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: BackendMetadata::NONE,
-        script_input_policy: ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(name, if name == b".text" { 6 } else { 3 }, 1, size, 1, 0x10000)
     }
 }
 fn members(script: &Sections, outputs: &[OutputSection]) -> Vec<Vec<usize>> {

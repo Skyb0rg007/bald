@@ -28,6 +28,7 @@ bald-script-env = { path = "../bald-script-env" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-script-env-methods = { path = "../bald-script-env-methods", features = ["probe"] }
 bald-script-operators = { path = "../bald-script-operators" }
 bald-script-decls = { path = "../bald-script-decls" }

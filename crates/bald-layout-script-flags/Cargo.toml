@@ -20,3 +20,6 @@ bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }

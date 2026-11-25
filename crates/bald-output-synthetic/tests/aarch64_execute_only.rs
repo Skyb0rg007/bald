@@ -1,4 +1,4 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_elf_arm::branch::ThunkStyle;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -8,22 +8,16 @@ use bald_output_synthetic::{NoteLayout, VeneerLayout, write, write_auxiliary_rem
 
 fn section(address: u64, offset: u64, size: u64, pure: bool) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: b".text".as_slice().into(),
-        flags: SHF_ALLOC | SHF_EXECINSTR | if pure { 0x2000_0000 } else { 0 },
-        sh_type: SHT_PROGBITS,
-        align: 4,
-        size,
-        entsize: 0,
-        addr: address,
-        lma: Lma::at_vma(address),
         offset: FileOffset::new(offset),
-        rank: 0,
         inputs: bald_output_section_bits::HostedInputs::NONE,
-        script_command: None,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(
+            b".text".as_slice(),
+            SHF_ALLOC | SHF_EXECINSTR | if pure { 0x2000_0000 } else { 0 },
+            SHT_PROGBITS,
+            size,
+            4,
+            address,
+        )
     }
 }
 fn view<'a>(sections: &'a [OutputSection], veneers: &'a [Veneer], arch: Arch, pic: bool) -> VeneerLayout<'a> {

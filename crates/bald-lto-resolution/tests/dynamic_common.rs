@@ -1,3 +1,5 @@
+mod support;
+
 use bald_input_types::LazySym;
 use bald_lto_abi::{
     LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPR_PREEMPTED_REG, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY,
@@ -7,17 +9,7 @@ use bald_lto_comdat::Place;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
 
 fn options(lld: bool) -> ResolutionOptions<'static> {
-    ResolutionOptions {
-        exports_all: false,
-        preserve_all: false,
-        allow_multiple_definitions: false,
-        duplicate_warnings: None,
-        lld,
-        comdats: None,
-        demangle: false,
-        version_script: None,
-        dynamic_list: None,
-    }
+    ResolutionOptions { lld, ..support::options() }
 }
 fn claim(kind: u8, visibility: u8) -> [ClaimedFile<'static>; 1] {
     [ClaimedFile {

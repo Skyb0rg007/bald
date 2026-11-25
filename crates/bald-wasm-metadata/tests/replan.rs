@@ -1,6 +1,3 @@
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
 use bald_relink_reuse::{Key, Session};
 use bald_wasm_metadata::metadata::append;
 use bald_wasm_object::object::Object;
@@ -8,11 +5,7 @@ use bald_wasm_options::Options;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 fn session(path: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let cache =
-        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
-            .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "metadata-test").unwrap()
+    bald_test_support_reuse_session::session(path, &path.with_extension("out"), "metadata-test")
 }
 fn objects() -> Vec<Object<'static>> {
     [

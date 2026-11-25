@@ -1,8 +1,7 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement::check_pages;
-use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
 
 fn segment(vaddr: u64, offset: u64, header: bool, size: u64) -> Segment {
     Segment {
@@ -19,22 +18,8 @@ fn segment(vaddr: u64, offset: u64, header: bool, size: u64) -> Segment {
 }
 fn output() -> OutputSection {
     OutputSection {
-        name: b".text".to_vec().into_boxed_slice(),
-        flags: 6,
-        sh_type: 1,
-        script_command: None,
-        align: 4,
-        size: 16,
-        entsize: 0,
-        addr: 0x40000000,
-        lma: Lma::new(0x40000000),
         offset: FileOffset::new(4096),
-        rank: 0,
-        mbind_node: 0,
-        inputs: HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: BackendMetadata::NONE,
-        script_input_policy: ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".text", 6, 1, 16, 4, 0x40000000)
     }
 }
 

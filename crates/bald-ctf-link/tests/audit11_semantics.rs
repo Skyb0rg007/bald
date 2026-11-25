@@ -1,11 +1,8 @@
-use bald_ctf_link::{Input, merge};
-use bald_ctf_types::{
-    Binding, CHILD_BIT, Container, Dictionary, Entry, Enumerator, Kind, Limits, Member, Type, TypeId,
-};
+mod support;
 
-fn ty(name: &[u8], kind: Kind) -> Type {
-    Type { name: name.to_vec(), root: true, kind }
-}
+use bald_ctf_link::{Input, merge};
+use bald_ctf_types::{Binding, CHILD_BIT, Container, Dictionary, Entry, Enumerator, Kind, Limits, Member, TypeId};
+use support::ty;
 
 fn unit(name: &[u8], dictionary: Dictionary) -> Input {
     Input {

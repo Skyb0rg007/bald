@@ -1,5 +1,4 @@
 use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_elf_types::{Arch, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::ScriptWrite;
@@ -7,22 +6,16 @@ use bald_output_synthetic::{VeneerLayout, write_auxiliary, write_auxiliary_remap
 
 fn section(nobits: bool) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: b".out".as_slice().into(),
-        flags: 0,
-        sh_type: if nobits { SHT_NOBITS } else { SHT_PROGBITS },
-        align: 1,
-        size: 0,
-        entsize: 0,
-        addr: 0,
-        lma: Lma::new(0),
         offset: FileOffset::new(5),
-        rank: 0,
         inputs: bald_output_section_bits::HostedInputs::NONE,
-        script_command: None,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(
+            b".out".as_slice(),
+            0,
+            if nobits { SHT_NOBITS } else { SHT_PROGBITS },
+            0,
+            1,
+            0,
+        )
     }
 }
 fn oracle(out: &mut [u8], sections: &[OutputSection], writes: &[ScriptWrite]) {

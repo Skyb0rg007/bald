@@ -29,3 +29,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }

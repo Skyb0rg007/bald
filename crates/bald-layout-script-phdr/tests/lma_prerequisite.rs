@@ -1,5 +1,3 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_phdr::LldLoadLmas;
 use bald_script_sections::{Command, Sections};
@@ -15,22 +13,8 @@ fn script(phdrs: &str, body: &str) -> Sections {
 fn output(script: &Sections, command: usize) -> OutputSection {
     let Command::Output(description) = &script.commands()[command] else { panic!() };
     OutputSection {
-        mbind_node: 0,
-        name: description.name.as_bytes().into(),
-        flags: 6,
-        sh_type: 1,
         script_command: NonZeroU32::new(command as u32 + 1),
-        align: 1,
-        size: 1,
-        entsize: 0,
-        addr: 0,
-        lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(description.name.as_bytes(), 6, 1, 1, 1, 0)
     }
 }
 

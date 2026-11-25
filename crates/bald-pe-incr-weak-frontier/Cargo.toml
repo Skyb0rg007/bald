@@ -10,6 +10,7 @@ bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-relink-state-map = { path = "../bald-relink-state-map" }
 
 [dev-dependencies]
+bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-weak = { path = "../bald-pe-weak" }

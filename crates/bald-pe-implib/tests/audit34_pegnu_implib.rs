@@ -1,22 +1,12 @@
 //! GNU ld-style `--out-implib` archives against GNU ld 2.42's.
+mod support;
 
 use bald_coff_types::IMAGE_FILE_MACHINE_I386;
 use bald_pe_implib::{GnuExtras, gnu_import_library};
 use bald_pe_write_types::ExportSymbol;
 
 fn symbol(name: &str, symbol: &str) -> ExportSymbol {
-    ExportSymbol {
-        symbol: Some(symbol.to_owned().into()),
-        name: name.to_owned().into(),
-        ordinal: 1,
-        explicit_ordinal: false,
-        is_data: false,
-        noname: false,
-        private: false,
-        is_constant: false,
-        forwarder: None,
-        renames: None,
-    }
+    support::export(name, Some(symbol), 1)
 }
 
 fn contains_symbol(archive: &[u8], name: &str) -> bool {

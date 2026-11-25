@@ -1,3 +1,5 @@
+mod support;
+
 use bald_coff_archive::{Archive, Member};
 use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
 use bald_pe_implib::{GnuExtras, gnu_import_library};
@@ -5,18 +7,7 @@ use bald_pe_write_types::ExportSymbol;
 use std::collections::BTreeMap;
 
 fn symbol(name: &str, ordinal: u16) -> ExportSymbol {
-    ExportSymbol {
-        name: name.into(),
-        symbol: None,
-        ordinal,
-        explicit_ordinal: true,
-        is_data: false,
-        noname: false,
-        private: false,
-        is_constant: false,
-        forwarder: None,
-        renames: None,
-    }
+    ExportSymbol { explicit_ordinal: true, ..support::export(name, None, ordinal) }
 }
 
 #[test]

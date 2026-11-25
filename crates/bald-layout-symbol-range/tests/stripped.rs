@@ -1,26 +1,13 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_INIT_ARRAY};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_symbol_range::lld_end_section;
 
 fn section(name: &[u8]) -> OutputSection {
     OutputSection {
-        name: name.into(),
-        flags: SHF_ALLOC | SHF_WRITE,
-        sh_type: SHT_INIT_ARRAY,
-        size: 8,
-        align: 8,
-        addr: 0x1000,
-        lma: Lma::new(0x1000),
         offset: FileOffset::new(0x1000),
-        rank: 0,
-        script_command: None,
-        entsize: 0,
-        mbind_node: 0,
         inputs: Default::default(),
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(name, SHF_ALLOC | SHF_WRITE, SHT_INIT_ARRAY, 8, 8, 0x1000)
     }
 }
 

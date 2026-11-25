@@ -1,3 +1,5 @@
+mod support;
+
 use bald_input_name::NameHashContext;
 use bald_input_types::LazySym;
 use bald_lto_abi::{
@@ -8,17 +10,7 @@ use bald_lto_comdat::{IrInput, Place, Selection};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
 
 fn options(lld: bool) -> ResolutionOptions<'static> {
-    ResolutionOptions {
-        exports_all: false,
-        preserve_all: true,
-        allow_multiple_definitions: false,
-        duplicate_warnings: None,
-        lld,
-        comdats: None,
-        demangle: false,
-        version_script: None,
-        dynamic_list: None,
-    }
+    ResolutionOptions { lld, preserve_all: true, ..support::options() }
 }
 fn claims() -> [ClaimedFile<'static>; 1] {
     [ClaimedFile {

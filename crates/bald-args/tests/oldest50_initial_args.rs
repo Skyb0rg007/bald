@@ -1,16 +1,13 @@
+mod support {
+    pub mod accepted;
+}
+
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_diagnostics::Diagnostics;
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
+use support::accepted::accepted;
 
-fn accepted(program: &str, options: &[&str]) -> bool {
-    parse_with_diagnostics_and_program(
-        &Diagnostics::default(),
-        options.iter().copied().chain(["input.o"]),
-        Some(OsStr::new(program)),
-    )
-    .is_ok()
-}
 #[test]
 fn gnu_equals_short_words_resolve_long_prefixes_before_short_fallback() {
     for flag in ["-o=out", "-e=f", "-u=g", "-h=x", "-f=x"] {

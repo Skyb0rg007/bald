@@ -28,5 +28,6 @@ bald-script-sections = { path = "../bald-script-sections" }
 workspace = true
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-script-parse = { path = "../bald-script-parse" }
 bald-output-section-bits = { path = "../bald-output-section-bits" }

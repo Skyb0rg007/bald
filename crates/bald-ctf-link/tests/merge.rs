@@ -1,11 +1,10 @@
+mod support;
+
 use bald_ctf_link::{Input, merge};
 use bald_ctf_types::{
     Binding, CHILD_BIT, Container, Dictionary, Entry, Enumerator, Kind, Label, Limits, Member, Type, TypeId,
 };
-
-fn ty(name: &[u8], kind: Kind) -> Type {
-    Type { name: name.to_vec(), root: true, kind }
-}
+use support::ty;
 
 fn int(size: u64) -> Type {
     ty(b"int", Kind::Integer { size, encoding: 0x0100_0020 })

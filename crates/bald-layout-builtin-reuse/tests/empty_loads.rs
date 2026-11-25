@@ -1,4 +1,3 @@
-use bald_address_domains::{FileOffset, Lma};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::Magic;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
@@ -10,22 +9,8 @@ use bald_layout_segments::{build_load_segments, mapped_load_count, omit_empty_lo
 
 fn section(name: &[u8], flags: u64, kind: u32, size: u64) -> OutputSection {
     OutputSection {
-        name: name.into(),
-        flags: SHF_ALLOC | flags,
-        sh_type: kind,
-        size,
-        align: 16,
-        addr: 0,
-        lma: Lma::new(0),
-        offset: FileOffset::new(0),
-        rank: 0,
-        script_command: None,
-        entsize: 0,
-        mbind_node: 0,
         inputs: Default::default(),
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(name, SHF_ALLOC | flags, kind, size, 16, 0)
     }
 }
 fn place(

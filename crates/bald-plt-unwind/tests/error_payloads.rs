@@ -1,48 +1,14 @@
-use bald_address_domains::{FileOffset, Lma};
+mod support;
+
 use bald_eh_frame_policy::Input;
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
-use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_elf_types::Arch;
+use bald_layout_merge_types::OutputSection;
 use bald_layout_script_types::EhFrames;
-use bald_layout_types::PltSections;
-use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
 use bald_plt_unwind_types::Hints;
+use support::plt;
 
 fn section(name: &[u8], size: u64) -> OutputSection {
-    OutputSection {
-        name: name.into(),
-        flags: SHF_ALLOC | SHF_EXECINSTR,
-        sh_type: SHT_PROGBITS,
-        script_command: None,
-        align: 8,
-        size,
-        entsize: 0,
-        addr: 0x1000,
-        lma: Lma::new(0x1000),
-        offset: FileOffset::new(0),
-        rank: 0,
-        mbind_node: 0,
-        inputs: HostedInputs::NONE,
-        script_name_primary: true,
-        backend_metadata: BackendMetadata::NONE,
-        script_input_policy: ScriptInputPolicy::NONE,
-    }
-}
-
-fn plt() -> PltSections {
-    PltSections {
-        lazy: None,
-        code: OutputSectionId::from_u32(0),
-        got: OutputSectionId::from_u32(0),
-        relocations: OutputSectionId::from_u32(0),
-        header_size: 16,
-        entry_size: 16,
-        ibt: false,
-        header_ibt: false,
-        pac: false,
-        retpoline: false,
-        thumb: false,
-        tlsdesc: false,
-    }
+    OutputSection { align: 8, ..support::section(name, 0x1000, size) }
 }
 
 #[test]

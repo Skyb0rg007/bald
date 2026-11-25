@@ -1,25 +1,18 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 fn output(name: &[u8], addr: u64, size: u64, writable: bool) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: name.into(),
-        flags: SHF_ALLOC | if writable { SHF_WRITE } else { 0 },
-        sh_type: SHT_PROGBITS,
-        script_command: None,
-        align: 8,
-        size,
-        entsize: 0,
-        addr,
-        lma: Lma::new(addr),
         offset: FileOffset::new(addr),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(
+            name,
+            SHF_ALLOC | if writable { SHF_WRITE } else { 0 },
+            SHT_PROGBITS,
+            size,
+            8,
+            addr,
+        )
     }
 }
 

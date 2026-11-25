@@ -1,4 +1,3 @@
-use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
@@ -28,22 +27,8 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
                     .position(|command| matches!(command, Command::Output(section) if section.name == name))
                     .unwrap();
                 OutputSection {
-                    mbind_node: 0,
-                    name: name.to_vec().into_boxed_slice(),
-                    flags: 2,
-                    sh_type: 1,
                     script_command: NonZeroU32::new(command as u32 + 1),
-                    align: 1,
-                    size,
-                    entsize: 0,
-                    addr: 0,
-                    lma: Lma::new(0),
-                    offset: FileOffset::new(0),
-                    rank: 0,
-                    inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-                    script_name_primary: true,
-                    backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-                    script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+                    ..bald_test_support_output_section::section(name, 2, 1, size, 1, 0)
                 }
             })
             .collect();

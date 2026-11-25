@@ -23,6 +23,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 workspace = true
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 
 [[bench]]

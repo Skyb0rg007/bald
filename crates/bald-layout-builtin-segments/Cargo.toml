@@ -25,3 +25,6 @@ bald-script-decls = { path = "../bald-script-decls" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }

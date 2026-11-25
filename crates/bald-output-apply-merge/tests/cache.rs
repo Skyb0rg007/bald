@@ -1,5 +1,3 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_elf_abi::Sym;
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
@@ -48,22 +46,9 @@ fn exercise<const PREPARED: bool>(base: u64, shift: u32) {
     ];
     let placements = [&mut placements[..]];
     let sections = [OutputSection {
-        mbind_node: 0,
-        name: b".debug_str".to_vec().into_boxed_slice(),
-        flags: 0,
-        sh_type: 1,
-        script_command: None,
-        align: 1,
-        size: 128,
         entsize: 1,
-        addr: base,
-        lma: Lma::new(base),
-        offset: FileOffset::new(0),
-        rank: 0,
         inputs: bald_output_section_bits::HostedInputs::MERGED,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".debug_str", 0, 1, 128, 1, base)
     }];
     let layout = MergeLayout {
         tombstone: None,

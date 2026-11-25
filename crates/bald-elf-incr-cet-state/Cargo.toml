@@ -7,6 +7,7 @@ edition.workspace = true
 bald-relink-state-map = { path = "../bald-relink-state-map" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 [dev-dependencies]
+bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
 bald-env = { path = "../bald-env" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-storage = { path = "../bald-input-storage" }

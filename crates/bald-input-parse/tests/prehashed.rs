@@ -1,17 +1,10 @@
+mod support;
+
 use bald_input_parse::{parse_object, parse_object_prehashed};
 use bald_input_scan::scan_elf_member;
 use bald_input_storage::LinkStorage;
 use bald_test_support_elf_images::lto_opts_object;
-
-fn put16(bytes: &mut [u8], at: usize, value: u16) {
-    bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
-}
-fn put32(bytes: &mut [u8], at: usize, value: u32) {
-    bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
-}
-fn put64(bytes: &mut [u8], at: usize, value: u64) {
-    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-}
+use support::{put16, put32, put64};
 
 #[test]
 fn scanned_native_globals_are_reused() {

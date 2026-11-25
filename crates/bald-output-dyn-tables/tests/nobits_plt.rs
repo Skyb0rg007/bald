@@ -1,4 +1,4 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_elf_arch_dynamic::{plt_entry_size, plt0_size};
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHT_NOBITS, SHT_PROGBITS};
 use bald_input_types::{DynamicSymbolId, GlobalId};
@@ -8,22 +8,9 @@ use bald_output_dyn_tables::plt::{PltLayout, write};
 
 fn section(name: &[u8], at: u64, address: u64, size: u64) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: name.into(),
-        flags: SHF_ALLOC | SHF_EXECINSTR,
-        sh_type: SHT_PROGBITS,
-        script_command: None,
-        align: 16,
-        size,
-        entsize: 0,
-        addr: address,
-        lma: Lma::new(address),
         offset: FileOffset::new(at),
-        rank: 0,
         inputs: Default::default(),
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(name, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS, size, 16, address)
     }
 }
 

@@ -1,28 +1,23 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::FileOffset;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_output_section_bits::{BackendMetadata, HostedInputs, ScriptInputPolicy};
+use bald_output_section_bits::{BackendMetadata, HostedInputs};
 use bald_veneer_moves::Moves;
 use bald_veneer_pads::Pads;
 
 fn section(addr: u64, size: u64, sh_type: u32) -> OutputSection {
     OutputSection {
-        name: b".x".as_slice().into(),
-        flags: SHF_ALLOC | SHF_EXECINSTR,
-        sh_type,
-        script_command: None,
-        align: 16,
-        size,
-        entsize: 0,
-        addr,
-        lma: Lma::new(addr),
         offset: FileOffset::new(addr),
-        rank: 0,
-        mbind_node: 0,
         inputs: HostedInputs::NONE,
-        script_name_primary: true,
         backend_metadata: BackendMetadata::generated(16, false),
-        script_input_policy: ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(
+            b".x".as_slice(),
+            SHF_ALLOC | SHF_EXECINSTR,
+            sh_type,
+            size,
+            16,
+            addr,
+        )
     }
 }
 

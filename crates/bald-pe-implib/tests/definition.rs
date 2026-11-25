@@ -1,19 +1,10 @@
+mod support;
+
 use bald_pe_implib::{definition_file, lld_link_definition_file};
 use bald_pe_write_types::{ExportRenames, ExportSymbol};
 
 fn symbol(name: &str, ordinal: u16) -> ExportSymbol {
-    ExportSymbol {
-        name: name.to_owned().into(),
-        symbol: None,
-        ordinal,
-        explicit_ordinal: false,
-        is_data: false,
-        noname: false,
-        private: false,
-        is_constant: false,
-        forwarder: None,
-        renames: None,
-    }
+    support::export(name, None, ordinal)
 }
 
 fn text(bytes: Vec<u8>) -> String {

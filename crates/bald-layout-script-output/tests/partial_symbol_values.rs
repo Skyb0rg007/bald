@@ -1,4 +1,3 @@
-use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_output::write_relocatable_bytes;
@@ -43,22 +42,8 @@ fn partial_data_projects_typed_symbols_after_raw_memory_fields_are_evaluated() {
     );
     sc.lld = true;
     let outputs = [OutputSection {
-        mbind_node: 0,
-        name: b".query".to_vec().into_boxed_slice(),
-        flags: 3,
-        sh_type: 1,
-        script_command: None,
-        align: 1,
-        size: 56,
-        entsize: 0,
-        addr: 0x401000,
         lma: Lma::new(0x700000),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b".query", 3, 1, 56, 1, 0x401000)
     }];
     let values = FxHashMap::from_iter([
         (b"end".to_vec(), 0x300123),

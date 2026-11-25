@@ -1,6 +1,3 @@
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
 use bald_macho_core::{Arch, HeaderOptions, OutSec, OutputMode};
 use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout_reusing};
 use bald_macho_section_renames::Routing;
@@ -8,11 +5,7 @@ use bald_macho_types::{S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_REGULAR, S_THREA
 use bald_relink_reuse::{Key, Session};
 use std::{path::Path, sync::Arc};
 fn session(path: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let cache =
-        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
-            .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "macho-order-test").unwrap()
+    bald_test_support_reuse_session::session(path, &path.with_extension("out"), "macho-order-test")
 }
 fn section(name: &str, flags: u32, text: bool) -> OutSec {
     OutSec {

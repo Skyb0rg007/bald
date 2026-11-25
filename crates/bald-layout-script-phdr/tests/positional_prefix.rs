@@ -6,22 +6,17 @@ use bald_layout_script_phdr::apply_at_padding;
 
 fn output(name: &[u8], address: u64, lma: u64, offset: u64, command: Option<u32>) -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: name.to_vec().into_boxed_slice(),
-        flags: if name == b".text" { 6 } else { 3 },
-        sh_type: 1,
         script_command: command.and_then(std::num::NonZeroU32::new),
-        align: 1,
-        size: if name == b".text" { 43 } else { 1 },
-        entsize: 0,
-        addr: address,
         lma: Lma::new(lma),
         offset: FileOffset::new(offset),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(
+            name,
+            if name == b".text" { 6 } else { 3 },
+            1,
+            if name == b".text" { 43 } else { 1 },
+            1,
+            address,
+        )
     }
 }
 

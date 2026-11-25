@@ -1,5 +1,3 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_state::{PassInputs, ScriptLayoutInputs};
 use bald_script_env::SectionRef;
@@ -23,22 +21,9 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
         let script = bald_script_parse::parse_linking_for(&text, None, false, true).unwrap().sections.unwrap();
         let command = script.commands().iter().position(|c| matches!(c, Command::Output(_))).unwrap();
         let mut outputs = vec![OutputSection {
-            mbind_node: 0,
-            name: b".text".to_vec().into_boxed_slice(),
-            flags: 6,
-            sh_type: 1,
             script_command: NonZeroU32::new(command as u32 + 1),
-            align: 1,
-            size: 4,
-            entsize: 0,
-            addr: 0,
-            lma: Lma::new(0),
-            offset: FileOffset::new(0),
-            rank: 0,
             inputs: bald_output_section_bits::HostedInputs::MERGED,
-            script_name_primary: true,
-            backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-            script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+            ..bald_test_support_output_section::section(b".text", 6, 1, 4, 1, 0)
         }];
         let provided = script.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
         let (pass, _) = bald_layout_script_walk::one_pass(

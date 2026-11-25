@@ -14,6 +14,7 @@ bald-relink-reuse = { path = "../bald-relink-reuse" }
 workspace = true
 
 [dev-dependencies]
+bald-test-support-reuse-session = { path = "../bald-test-support-reuse-session" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-env = { path = "../bald-env" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

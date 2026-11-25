@@ -35,4 +35,5 @@ bald-tlsdesc-types = { path = "../bald-tlsdesc-types" }
 workspace = true
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }

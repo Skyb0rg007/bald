@@ -1,23 +1,13 @@
 //! The COFF objects in lld-link `/implib` import libraries, against LLVM's
 //! import-library writer as LLD 23 uses it.
+mod support;
 
 use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
 use bald_pe_implib::lld_link_import_library;
 use bald_pe_write_types::ExportSymbol;
 
 fn symbol(name: &str) -> ExportSymbol {
-    ExportSymbol {
-        symbol: Some(name.to_owned().into()),
-        name: name.to_owned().into(),
-        ordinal: 1,
-        explicit_ordinal: false,
-        is_data: false,
-        noname: false,
-        private: false,
-        is_constant: false,
-        forwarder: None,
-        renames: None,
-    }
+    support::export(name, Some(name), 1)
 }
 
 /// The archive's COFF object members (not linker members, the long-name

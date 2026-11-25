@@ -1,27 +1,10 @@
-use bald_address_domains::{FileOffset, Lma};
+use bald_address_domains::Lma;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{LldSegments, Paging, SegmentRules};
 use bald_layout_script_segments::{SegmentPolicy, layout};
 
 fn output(name: &[u8], addr: u64, flags: u64) -> OutputSection {
-    OutputSection {
-        mbind_node: 0,
-        name: name.to_vec().into_boxed_slice(),
-        flags,
-        sh_type: 1,
-        script_command: None,
-        align: 1,
-        size: 4,
-        entsize: 0,
-        addr,
-        lma: Lma::new(addr),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
-    }
+    bald_test_support_output_section::section(name, flags, 1, 4, 1, addr)
 }
 
 #[test]

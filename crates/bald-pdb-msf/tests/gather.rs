@@ -1,9 +1,8 @@
+mod support;
+
 use bald_pdb_msf::msf::Reader;
 use bald_pdb_msf_write::write::build_msf_with_block_size;
-
-fn word(bytes: &[u8], at: usize) -> usize {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
-}
+use support::word;
 
 fn page_fields(bytes: &[u8], block: usize, size: usize) -> Vec<usize> {
     let map = word(bytes, 52) * block;

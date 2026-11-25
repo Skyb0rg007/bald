@@ -2,39 +2,20 @@ use bald_address_domains::FileOffset;
 use bald_address_domains::Lma;
 use bald_args_elf::Magic;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
 use bald_layout_builtin_step::{Step, place};
 use bald_layout_merge_types::OutputSection;
 use bald_relink_reuse::{Key, Session};
 use std::{path::Path, sync::Arc};
 
 fn session(path: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let cache =
-        open_for_output(&storage, &CacheMode::Path(path.to_owned()), &path.with_extension("out"), 1, 1, 0, true)
-            .unwrap();
-    Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "elf-step-bench").unwrap()
+    bald_test_support_reuse_session::session(path, &path.with_extension("out"), "elf-step-bench")
 }
 fn section() -> OutputSection {
     OutputSection {
-        mbind_node: 0,
-        name: Box::default(),
-        flags: SHF_ALLOC,
-        sh_type: SHT_PROGBITS,
-        script_command: None,
-        align: 16,
-        size: 35,
-        entsize: 0,
-        addr: 91,
         lma: Lma::new(92),
         offset: FileOffset::new(93),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
         script_name_primary: false,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(b"", SHF_ALLOC, SHT_PROGBITS, 35, 16, 91)
     }
 }
 fn snapshot(s: &Step<'_>) -> [u64; 12] {

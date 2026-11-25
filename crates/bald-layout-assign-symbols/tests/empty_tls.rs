@@ -1,4 +1,3 @@
-use bald_address_domains::{FileOffset, Lma};
 use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS, SHF_WRITE, SHN_ABS, SHT_NOBITS, SHT_PROGBITS, STT_TLS};
 use bald_input_name::NameHashContext;
@@ -8,24 +7,14 @@ use bald_layout_types::TlsInfo;
 use bald_test_support_resolution::empty_resolution;
 
 fn empty_tls(addr: u64, kind: u32) -> OutputSection {
-    OutputSection {
-        mbind_node: 0,
-        name: b".empty.tls".as_slice().into(),
-        flags: SHF_ALLOC | SHF_WRITE | SHF_TLS,
-        sh_type: kind,
-        size: 0,
-        align: 1,
+    bald_test_support_output_section::section(
+        b".empty.tls".as_slice(),
+        SHF_ALLOC | SHF_WRITE | SHF_TLS,
+        kind,
+        0,
+        1,
         addr,
-        lma: Lma::at_vma(addr),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_command: None,
-        entsize: 0,
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
-    }
+    )
 }
 
 fn prepare(outputs: &[OutputSection], order: &[OutputSectionId], lld: bool, tls: Option<TlsInfo>) -> GlobalPrep {

@@ -6,22 +6,9 @@ use bald_layout_segments::build_load_segments;
 
 fn output(name: &[u8], flags: u64) -> OutputSection {
     OutputSection {
-        name: name.into(),
-        flags,
-        sh_type: 1,
-        size: 4,
-        align: 1,
-        entsize: 0,
-        addr: 0,
         lma: Default::default(),
-        offset: Default::default(),
-        rank: 0,
         inputs: Default::default(),
-        script_name_primary: true,
-        script_command: None,
-        mbind_node: 0,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(name, flags, 1, 4, 1, 0)
     }
 }
 fn grouping(readonly: &[u8], policy: (Magic, Arch, bool), starts: &[(String, u64)]) -> Vec<(u32, usize, usize)> {

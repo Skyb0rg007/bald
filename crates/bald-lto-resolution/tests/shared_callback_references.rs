@@ -1,3 +1,5 @@
+mod support;
+
 use bald_lto_abi::{LDPK_DEF, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, PluginSym};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
 #[test]
@@ -33,17 +35,8 @@ fn explicit_shared_references_preserve_only_exportable_ir() {
                             let script = local.then(|| {
                                 bald_version_script::VersionScript::parse("{global:main;local:cb;};").unwrap()
                             });
-                            let options = ResolutionOptions {
-                                exports_all: false,
-                                preserve_all: false,
-                                allow_multiple_definitions: false,
-                                duplicate_warnings: None,
-                                lld,
-                                comdats: None,
-                                demangle: false,
-                                version_script: script.as_ref(),
-                                dynamic_list: None,
-                            };
+                            let options =
+                                ResolutionOptions { lld, version_script: script.as_ref(), ..support::options() };
                             let answer = build_resolutions(&claimed, &native, options).unwrap();
                             let expected = if root == 2
                                 || (root == 1

@@ -40,6 +40,7 @@ bald-layout-script-order = { path = "../bald-layout-script-order" }
 bald-script-rejected = { path = "../bald-script-rejected" }
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-script-parse = { path = "../bald-script-parse" }
 
 [lints]

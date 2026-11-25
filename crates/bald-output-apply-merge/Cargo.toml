@@ -23,6 +23,7 @@ bald-output-apply-types = { path = "../bald-output-apply-types" }
 workspace = true
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-storage = { path = "../bald-input-storage" }

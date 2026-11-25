@@ -1,8 +1,5 @@
 use bald_coff::CoffObject;
 use bald_coff_types::SymbolId;
-use bald_env::CacheMode;
-use bald_input_cache_state::{CacheHandles, open_for_output};
-use bald_input_storage::LinkStorage;
 use bald_pe_incr_weak_frontier::source::{Candidate, Source};
 use bald_pe_incr_weak_frontier::{Group, Policy, initial_choice_with_policy, order, record, record_with_policy};
 use bald_pe_weak::{Alias, Selection};
@@ -11,10 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 fn session(dir: &Path) -> Arc<Session> {
-    let storage = LinkStorage::new();
-    let state =
-        open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
-    Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "weak-frontier-test").unwrap()
+    bald_test_support_reuse_session::session(&dir.join("cache"), &dir.join("out"), "weak-frontier-test")
 }
 fn candidate(owner: u32, value: u32, public: bool) -> Candidate {
     Candidate { owner, symbol: 1, target: 0, fallback: u128::from(owner), public, source: Source::Absolute(value) }

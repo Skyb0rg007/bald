@@ -4,22 +4,10 @@ use bald_layout_unloaded::{protected, protected_room};
 
 fn section(name: &[u8], size: u64) -> OutputSection {
     OutputSection {
-        name: name.into(),
-        flags: SHF_ALLOC | SHF_WRITE,
-        size,
-        sh_type: SHT_PROGBITS,
-        align: 8,
-        mbind_node: 0,
-        script_command: None,
-        entsize: 0,
-        addr: 0,
         lma: Default::default(),
-        offset: Default::default(),
         rank: 34,
         inputs: Default::default(),
-        script_name_primary: true,
-        backend_metadata: Default::default(),
-        script_input_policy: Default::default(),
+        ..bald_test_support_output_section::section(name, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, size, 8, 0)
     }
 }
 

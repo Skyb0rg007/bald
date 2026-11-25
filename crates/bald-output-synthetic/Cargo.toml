@@ -44,6 +44,7 @@ bald-x86-retpoline = { path = "../bald-x86-retpoline" }
 workspace = true
 
 [dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 
 [[bench]]
 name = "script_fill"

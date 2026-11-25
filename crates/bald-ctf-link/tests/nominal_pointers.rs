@@ -1,9 +1,9 @@
-use bald_ctf_link::{Input, merge};
-use bald_ctf_types::{Binding, CHILD_BIT, Container, Dictionary, Entry, Kind, Limits, Member, Type, TypeId};
+mod support;
 
-fn ty(name: &[u8], kind: Kind) -> Type {
-    Type { name: name.to_vec(), root: true, kind }
-}
+use bald_ctf_link::{Input, merge};
+use bald_ctf_types::{Binding, CHILD_BIT, Container, Dictionary, Entry, Kind, Limits, Member, TypeId};
+use support::ty;
+
 fn field(name: &[u8], target: u32) -> Member {
     Member { name: name.to_vec(), ty: TypeId(target), offset: 0 }
 }

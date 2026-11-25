@@ -1,4 +1,3 @@
-use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{Arch, PT_LOAD, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{LldSegments, Paging, SegmentRules};
@@ -46,22 +45,8 @@ fn check(lld: bool, prefix: &str, kind: u32, gap: u64, tail_gap: u64) {
     .into_iter()
     .enumerate()
     .map(|(i, (name, addr, size, sh_type, flags))| OutputSection {
-        mbind_node: 0,
-        name: name.to_vec().into_boxed_slice(),
-        flags,
-        sh_type,
         script_command: std::num::NonZeroU32::new(i as u32 + 1),
-        align: 1,
-        size,
-        entsize: 0,
-        addr,
-        lma: Lma::new(addr),
-        offset: FileOffset::new(0),
-        rank: 0,
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+        ..bald_test_support_output_section::section(name, flags, sh_type, size, 1, addr)
     })
     .collect();
     let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
@@ -138,22 +123,8 @@ fn removed_empty_loads_do_not_align_file_placement() {
             .into_iter()
             .enumerate()
             .map(|(i, (name, addr, size))| OutputSection {
-                mbind_node: 0,
-                name: name.to_vec().into_boxed_slice(),
-                flags: 6,
-                sh_type: SHT_PROGBITS,
                 script_command: std::num::NonZeroU32::new(i as u32 + 1),
-                align: 1,
-                size,
-                entsize: 0,
-                addr,
-                lma: Lma::new(addr),
-                offset: FileOffset::new(0),
-                rank: 0,
-                inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-                script_name_primary: true,
-                backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-                script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
+                ..bald_test_support_output_section::section(name, 6, SHT_PROGBITS, size, 1, addr)
             })
             .collect();
         let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];

@@ -16,3 +16,6 @@ bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
