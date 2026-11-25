@@ -23,78 +23,64 @@ fn assert_sizes(dir: &std::path::Path, expected: &[(&str, u64)]) {
     }
 }
 
-#[test]
-fn defsym_aliases_keep_zero_sizes_while_their_definitions_change() {
+fn size_edits(
+    triple: &str,
+    extra: &[&str],
+    source: impl Fn(usize, u64) -> String,
+    expected: impl Fn(u64) -> Vec<(&'static str, u64)>,
+) {
     for shared in [false, true] {
         let temp = fixture();
         let dir = temp.path();
-        let mut args = vec![
-            "--no-fork",
-            "--threads=1",
-            "--stats",
-            "--incremental",
-            "--defsym=alias=foo",
-            "--defsym=other=foo",
-            "-e",
-            "foo",
-            "entry.o",
-        ];
+        let mut args = vec!["--no-fork", "--threads=1", "--stats", "--incremental"];
+        args.extend(extra);
+        args.extend(["-e", "foo", "entry.o"]);
         if shared {
             args.extend(["-shared", "-Bsymbolic"]);
         }
         for (step, size) in [32, 36, 40, 32].into_iter().enumerate() {
-            compile(
-                dir,
-                "x86_64-linux-gnu",
-                "entry",
-                &format!(
-                    ".text\n.globl foo\n.type foo,@function\nfoo: mov ${step},%eax; ret\n\
-                 .space 64-(.-foo)\n.size foo,{size}\n"
-                ),
-                false,
-            );
+            compile(dir, triple, "entry", &source(step, size), false);
             let log = link(dir, &args, false);
             if step != 0 {
                 assert!(log.contains("patch-link:"), "{log}");
             }
             fresh_equal(dir, &args);
-            assert_sizes(dir, &[("foo", size), ("alias", 0), ("other", 0)]);
+            assert_sizes(dir, &expected(size));
             assert!(link(dir, &args, false).contains("null-link:"));
         }
     }
 }
 
 #[test]
+fn defsym_aliases_keep_zero_sizes_while_their_definitions_change() {
+    size_edits(
+        "x86_64-linux-gnu",
+        &["--defsym=alias=foo", "--defsym=other=foo"],
+        |step, size| {
+            format!(
+                ".text\n.globl foo\n.type foo,@function\nfoo: mov ${step},%eax; ret\n\
+                 .space 64-(.-foo)\n.size foo,{size}\n"
+            )
+        },
+        |size| vec![("foo", size), ("alias", 0), ("other", 0)],
+    );
+}
+
+#[test]
 fn relaxed_symbol_size_repairs_use_output_coordinates() {
-    for shared in [false, true] {
-        let temp = fixture();
-        let dir = temp.path();
-        let mut args = vec!["--no-fork", "--threads=1", "--stats", "--incremental", "-e", "foo", "entry.o"];
-        if shared {
-            args.extend(["-shared", "-Bsymbolic"]);
-        }
-        for (step, size) in [32, 36, 40, 32].into_iter().enumerate() {
-            // The call contracts from eight bytes to four. Keep symbol values
-            // and relocation windows fixed while changing code and st_size.
-            compile(
-                dir,
-                "riscv64-linux-gnu",
-                "entry",
-                &format!(
-                    ".option nopic\n.text\n.globl foo\n.type foo,@function\n\
+    // The call contracts from eight bytes to four. Keep symbol values
+    // and relocation windows fixed while changing code and st_size.
+    size_edits(
+        "riscv64-linux-gnu",
+        &[],
+        |step, size| {
+            format!(
+                ".option nopic\n.text\n.globl foo\n.type foo,@function\n\
                  foo: call foo\n.space 32-(.-foo)\n.globl bar\nbar: .byte {step}\n\
                  .space 64-(.-foo)\n.size foo,{size}\n.size bar,{}\n",
-                    size - 28
-                ),
-                false,
-            );
-            let log = link(dir, &args, false);
-            if step != 0 {
-                assert!(log.contains("patch-link:"), "{log}");
-            }
-            fresh_equal(dir, &args);
-            assert_sizes(dir, &[("foo", size - 4), ("bar", size - 28)]);
-            assert!(link(dir, &args, false).contains("null-link:"));
-        }
-    }
+                size - 28
+            )
+        },
+        |size| vec![("foo", size - 4), ("bar", size - 28)],
+    );
 }

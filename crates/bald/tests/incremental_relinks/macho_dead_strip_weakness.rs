@@ -1,32 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::libp_weak;
+use crate::support::{libp_weak, macho_sdk};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-/// A stand-in SDK with libSystem and `libp.dylib` exporting `_p1` and `_p2`.
-fn sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    for (file, install, symbols) in
-        [("libSystem.tbd", "libSystem.B.dylib", "_puts, dyld_stub_binder"), ("libp.tbd", "libp.dylib", "_p1, _p2")]
-    {
-        std::fs::write(
-            lib.join(file),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '/usr/lib/{install}'\n\
-                 exports:\n  - targets: {targets}\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
-    }
-    root
-}
 
 /// Link `main.c`, `u0.c` (`first`, then `second`) and `u1.c` with
 /// `-dead_strip` against `-lp`: once with a relink cache across the edit,
@@ -38,7 +17,7 @@ fn edit(first: &str, second: &str, u1: &str, flags: &[&str]) -> Option<(bool, bo
         return None;
     }
     let t = Md::new();
-    let root = sdk(&t);
+    let root = macho_sdk(&t, "_puts, dyld_stub_binder", "_p1, _p2", "");
     let target = ["clang", "-target", "arm64-apple-macos11"];
     let main = t.compile(&target, "main.c", "int live0(void);\nint main(void) { return live0(); }\n", &["-O1"]);
     let u1 = t.compile(&target, "u1.c", u1, &["-O1"]);

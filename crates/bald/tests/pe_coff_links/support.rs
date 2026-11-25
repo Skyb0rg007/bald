@@ -55,6 +55,22 @@ pub(crate) fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
+/// Write `source` as `name` and compile it with clang for `target`.
+pub(crate) fn cc_for(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let path = t.path(name);
+    std::fs::write(&path, source).unwrap();
+    let object = path.with_extension("obj");
+    let driver = if name.ends_with(".cpp") { "clang++" } else { "clang" };
+    run(Command::new(driver)
+        .arg(format!("--target={target}"))
+        .args(["-O1", "-c"])
+        .args(flags)
+        .arg(&path)
+        .arg("-o")
+        .arg(&object));
+    object
+}
+
 pub(crate) fn clang_tools(extra: &[&str]) -> bool {
     for tool in ["clang", "llvm-readobj"].iter().chain(extra) {
         if !has(tool) {
@@ -66,6 +82,54 @@ pub(crate) fn clang_tools(extra: &[&str]) -> bool {
 }
 
 /// Whether `image`'s code contains `needle` (an `llvm-objdump -d` line part).
+/// Read the actual `.CRT$XCU` pointer words; the map identifies their
+/// functions and archive members without requiring a Windows runner.
+pub(crate) fn constructor_order(image: &Path) -> String {
+    let bytes = std::fs::read(image).unwrap();
+    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
+    let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let u64_at = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let coff = u32_at(0x3c) as usize + 4;
+    let optional = coff + 20;
+    assert_eq!(u16_at(optional), 0x20b, "the fixture is PE32+");
+    let image_base = u64_at(optional + 24);
+    let sections = optional + u16_at(coff + 16) as usize;
+    let file_offset = |address: u64| {
+        let rva = address.checked_sub(image_base).unwrap();
+        for index in 0..u16_at(coff + 2) as usize {
+            let section = sections + index * 40;
+            let base = u32_at(section + 12) as u64;
+            let length = u32_at(section + 16) as u64;
+            if rva >= base && rva - base < length {
+                return (u32_at(section + 20) as u64 + rva - base) as usize;
+            }
+        }
+        panic!("constructor pointer address outside initialized PE sections");
+    };
+    let map = std::fs::read_to_string(image.with_extension("map")).unwrap();
+    let rows: Vec<_> = map
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let symbol = *fields.get(1)?;
+            if symbol != "ctor" && symbol != "ctor_ptr" {
+                return None;
+            }
+            let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            let member = fields.get(3)?.rsplit([':', '/', '\\']).next()?;
+            Some((symbol, address, member.chars().next()?))
+        })
+        .collect();
+    let mut slots: Vec<_> = rows.iter().filter(|row| row.0 == "ctor_ptr").map(|row| row.1).collect();
+    slots.sort_unstable();
+    slots
+        .into_iter()
+        .map(|slot| {
+            let target = u64_at(file_offset(slot));
+            rows.iter().find(|row| row.0 == "ctor" && row.1 == target).expect("pointer names a constructor").2
+        })
+        .collect()
+}
 pub(crate) fn disassembly_has(image: &Path, needle: &str) -> bool {
     run(Command::new("llvm-objdump").arg("-d").arg(image)).contains(needle)
 }
@@ -119,7 +183,11 @@ pub(crate) fn have(extra: &[&str]) -> bool {
 
 /// The GNU-personality tools (MinGW gcc/ar/dlltool, GNU ld 2.44), or a skip.
 pub(crate) fn have_mingw() -> bool {
-    for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"] {
+    have_mingw_tools(&["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"])
+}
+
+pub(crate) fn have_mingw_tools(tools: &[&str]) -> bool {
+    for tool in tools {
         if !has(tool) {
             eprintln!("skipping: {tool} missing");
             return false;

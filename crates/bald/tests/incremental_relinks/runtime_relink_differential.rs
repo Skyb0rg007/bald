@@ -257,6 +257,54 @@ fn a34_incrrun_04_repatching_an_object_traps_a_function_an_earlier_patch_moved_o
     assert!(wrong.is_empty(), "the relinked program differs from the cold link:\n{}", wrong.join("\n"));
 }
 
+fn library_name_edit(
+    name: &str,
+    [library, main, before, after]: [&str; 4],
+    first: Option<&str>,
+    expected: &str,
+    fallbacks: &[&str],
+    what: &str,
+) {
+    let mut wrong = Vec::new();
+    for (flag, cflag) in [("-pie", "-fPIE"), ("-no-pie", "-fno-pie")] {
+        let dir = scratch(&format!("{name}{flag}"));
+        let lib_src = dir.join("l.c");
+        std::fs::write(&lib_src, library).unwrap();
+        let built = Command::new("gcc")
+            .args(["-shared", "-fPIC", "-O1", "-o"])
+            .arg(dir.join("libl.so"))
+            .arg(&lib_src)
+            .status()
+            .unwrap();
+        assert!(built.success(), "building libl.so");
+        let search = format!("-L{}", dir.display());
+        let rpath = format!("-Wl,-rpath,{}", dir.display());
+        let flags = [flag, search.as_str(), rpath.as_str()];
+        let cflags = ["-O1", cflag];
+        let main = compile(&dir, "main", main, &cflags);
+        let b = compile(&dir, "b", before, &cflags);
+        let lib = Path::new("-ll");
+        let objects = [main.as_path(), b.as_path(), lib];
+        let exe = dir.join("out");
+        link(&dir, &flags, &objects, &exe, true);
+        if let Some(first) = first {
+            assert_eq!(run(&exe).1, first, "{flag}: first link");
+        }
+        compile(&dir, "b", after, &cflags);
+        let log = link(&dir, &flags, &objects, &exe, true);
+        let fresh = dir.join("cold");
+        link(&dir, &flags, &objects, &fresh, false);
+        let (relinked, cold) = (run(&exe), run(&fresh));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(cold, ("exit 0".to_string(), expected.to_string()), "{flag}: cold link");
+        assert!(fallbacks.iter().any(|fallback| log.contains(fallback)), "expected {what} fallback:\n{log}");
+        if relinked != cold {
+            wrong.push(format!("{flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
+        }
+    }
+    assert!(wrong.is_empty(), "the relinked program differs from the cold link:\n{}", wrong.join("\n"));
+}
+
 const INTERPOSE_LIB: &str = "int foo(void) { return 1; }\nint callfoo(void) { return foo() * 10; }\n";
 const INTERPOSE_MAIN: &str = r#"#include <stdio.h>
 int callfoo(void); int other(void);
@@ -270,44 +318,14 @@ const INTERPOSE_AFTER: &str = "int foo(void) { return 2; }\nint other(void) { re
 /// (preemptible) references.
 #[test]
 fn a34_incrrun_05_new_definition_of_a_library_defined_name_does_not_interpose() {
-    let mut wrong = Vec::new();
-    for (flag, cflag) in [("-pie", "-fPIE"), ("-no-pie", "-fno-pie")] {
-        let dir = scratch(&format!("interpose{flag}"));
-        let lib_src = dir.join("l.c");
-        std::fs::write(&lib_src, INTERPOSE_LIB).unwrap();
-        let built = Command::new("gcc")
-            .args(["-shared", "-fPIC", "-O1", "-o"])
-            .arg(dir.join("libl.so"))
-            .arg(&lib_src)
-            .status()
-            .unwrap();
-        assert!(built.success(), "building libl.so");
-        let search = format!("-L{}", dir.display());
-        let rpath = format!("-Wl,-rpath,{}", dir.display());
-        let flags = [flag, search.as_str(), rpath.as_str()];
-        let cflags = ["-O1", cflag];
-        let main = compile(&dir, "main", INTERPOSE_MAIN, &cflags);
-        let b = compile(&dir, "b", INTERPOSE_BEFORE, &cflags);
-        let lib = Path::new("-ll");
-        let objects = [main.as_path(), b.as_path(), lib];
-        let exe = dir.join("out");
-        link(&dir, &flags, &objects, &exe, true);
-        compile(&dir, "b", INTERPOSE_AFTER, &cflags);
-        let log = link(&dir, &flags, &objects, &exe, true);
-        let fresh = dir.join("cold");
-        link(&dir, &flags, &objects, &fresh, false);
-        let (relinked, cold) = (run(&exe), run(&fresh));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(cold, ("exit 0".to_string(), "callfoo=20 other=3\n".to_string()), "{flag}: cold link");
-        assert!(
-            log.contains("the image would export foo over a shared-library definition"),
-            "expected export fallback:\n{log}"
-        );
-        if relinked != cold {
-            wrong.push(format!("{flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
-        }
-    }
-    assert!(wrong.is_empty(), "the relinked program differs from the cold link:\n{}", wrong.join("\n"));
+    library_name_edit(
+        "interpose",
+        [INTERPOSE_LIB, INTERPOSE_MAIN, INTERPOSE_BEFORE, INTERPOSE_AFTER],
+        None,
+        "callfoo=20 other=3\n",
+        &["the image would export foo over a shared-library definition"],
+        "export",
+    );
 }
 
 const UNHIDE_LIB: &str = "int shared_fn(void) { return 1; }\nint callsf(void) { return shared_fn() * 10; }\n";
@@ -326,46 +344,14 @@ const UNHIDE_AFTER: &str = "int other(void) { return 3; }\n";
 /// the executable exports it and it interposes on the library's calls.
 #[test]
 fn a34_incrrun_06_dropping_a_hidden_reference_does_not_export_a_library_defined_name() {
-    let mut wrong = Vec::new();
-    for (flag, cflag) in [("-pie", "-fPIE"), ("-no-pie", "-fno-pie")] {
-        let dir = scratch(&format!("unhide{flag}"));
-        let lib_src = dir.join("l.c");
-        std::fs::write(&lib_src, UNHIDE_LIB).unwrap();
-        let built = Command::new("gcc")
-            .args(["-shared", "-fPIC", "-O1", "-o"])
-            .arg(dir.join("libl.so"))
-            .arg(&lib_src)
-            .status()
-            .unwrap();
-        assert!(built.success(), "building libl.so");
-        let search = format!("-L{}", dir.display());
-        let rpath = format!("-Wl,-rpath,{}", dir.display());
-        let flags = [flag, search.as_str(), rpath.as_str()];
-        let cflags = ["-O1", cflag];
-        let main = compile(&dir, "main", UNHIDE_MAIN, &cflags);
-        let b = compile(&dir, "b", UNHIDE_BEFORE, &cflags);
-        let lib = Path::new("-ll");
-        let objects = [main.as_path(), b.as_path(), lib];
-        let exe = dir.join("out");
-        link(&dir, &flags, &objects, &exe, true);
-        assert_eq!(run(&exe).1, "callsf=10 other=3\n", "{flag}: first link");
-        compile(&dir, "b", UNHIDE_AFTER, &cflags);
-        let log = link(&dir, &flags, &objects, &exe, true);
-        let fresh = dir.join("cold");
-        link(&dir, &flags, &objects, &fresh, false);
-        let (relinked, cold) = (run(&exe), run(&fresh));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(cold, ("exit 0".to_string(), "callsf=20 other=3\n".to_string()), "{flag}: cold link");
-        assert!(
-            log.contains("a dropped undefined visibility needs a full link")
-                || log.contains("loses the view that hid it"),
-            "expected visibility fallback:\n{log}"
-        );
-        if relinked != cold {
-            wrong.push(format!("{flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
-        }
-    }
-    assert!(wrong.is_empty(), "the relinked program differs from the cold link:\n{}", wrong.join("\n"));
+    library_name_edit(
+        "unhide",
+        [UNHIDE_LIB, UNHIDE_MAIN, UNHIDE_BEFORE, UNHIDE_AFTER],
+        Some("callsf=10 other=3\n"),
+        "callsf=20 other=3\n",
+        &["a dropped undefined visibility needs a full link", "loses the view that hid it"],
+        "visibility",
+    );
 }
 
 /// New names without unchanged readers remain safe, including a new weak

@@ -938,6 +938,17 @@ fn incremental_pdb_patches_replace_overlong_publics() {
     }
 }
 
+fn fpo_dump(t: &P, command: &mut Command, name: &str, objects: &[std::path::PathBuf]) -> String {
+    let pdb = t.path(&format!("{name}.pdb"));
+    run(command
+        .args(["/entry:entry", "/subsystem:console", "/debug", "/nodefaultlib"])
+        .args(["/machine:x86", "/safeseh:no"])
+        .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
+        .arg(format!("/pdb:{}", pdb.display()))
+        .args(objects));
+    pdbutil(&["dump", "-fpo"], &pdb)
+}
+
 /// x86 objects describe frame-pointer-omitted frames in DEBUG_S_FRAMEDATA:
 /// the PDB carries them, by RVA, in the New FPO stream debuggers unwind
 /// with, as lld-link writes it.
@@ -956,19 +967,9 @@ fn i386_pdbs_carry_new_fpo_frame_data() {
          int entry(void) { int v[3] = {1, 2, 3}; return mix(v, 3); }\n",
         &["-O2", "-g", "-gcodeview"],
     );
-    let fpo = |command: &mut Command, name: &str| {
-        let pdb = t.path(&format!("{name}.pdb"));
-        run(command
-            .args(["/entry:entry", "/subsystem:console", "/debug", "/nodefaultlib"])
-            .args(["/machine:x86", "/safeseh:no"])
-            .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
-            .arg(format!("/pdb:{}", pdb.display()))
-            .arg(&object));
-        pdbutil(&["dump", "-fpo"], &pdb)
-    };
-    let bald = fpo(&mut bald_as_lld_link(t.dir.path()), "bald");
+    let bald = fpo_dump(&t, &mut bald_as_lld_link(t.dir.path()), "bald", std::slice::from_ref(&object));
     assert!(bald.contains("$T0 .raSearch = $eip $T0 ^ = $esp $T0 4 + ="), "{bald}");
-    assert_eq!(bald, fpo(&mut reference_lld(Flavor::LldLink), "lld"));
+    assert_eq!(bald, fpo_dump(&t, &mut reference_lld(Flavor::LldLink), "lld", &[object]));
 }
 
 /// MSVC's x86 objects carry FPO_DATA records in `.debug$F`: the PDB's old
@@ -989,20 +990,10 @@ fn i386_pdbs_carry_old_fpo_records() {
     let objects =
         [("a.s", "_entry", ".long 2, 1\n.short 2, 0x0101"), ("b.s", "_helper", ".long 2, 4\n.short 8, 0x4103")]
             .map(|(name, symbol, fields)| t.cc_flags("i686-pc-windows-msvc", name, &fpo(name, symbol, fields), &[]));
-    let dump = |command: &mut Command, name: &str| {
-        let pdb = t.path(&format!("{name}.pdb"));
-        run(command
-            .args(["/entry:entry", "/subsystem:console", "/debug", "/nodefaultlib"])
-            .args(["/machine:x86", "/safeseh:no"])
-            .arg(format!("/out:{}", t.path(&format!("{name}.exe")).display()))
-            .arg(format!("/pdb:{}", pdb.display()))
-            .args(&objects));
-        pdbutil(&["dump", "-fpo"], &pdb)
-    };
-    let bald = dump(&mut bald_as_lld_link(t.dir.path()), "bald");
+    let bald = fpo_dump(&t, &mut bald_as_lld_link(t.dir.path()), "bald", &objects);
     assert!(bald.contains("00001000 |    2 |      1 |      2 |"), "{bald}");
     assert!(bald.contains("|   false |      Trap"), "{bald}");
-    assert_eq!(bald, dump(&mut reference_lld(Flavor::LldLink), "lld"));
+    assert_eq!(bald, fpo_dump(&t, &mut reference_lld(Flavor::LldLink), "lld", &objects));
 }
 
 /// A procedure's S_SEPCODE scope keeps its place in the module stream, and

@@ -1,26 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::bald_as;
-use crate::support::lld_link;
+use crate::support::{cc_for, lld_link};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, pe_command, run, stderr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// Compile C `source` (written to `name`) with clang for `target`.
-fn cc(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    run(Command::new("clang")
-        .arg(format!("--target={target}"))
-        .args(["-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
-}
 
 /// Exit code of a PE image under Wine (`None` without Wine).
 fn exit_code(image: &Path) -> Option<Option<i32>> {
@@ -50,7 +35,7 @@ fn lld_link_lto_selectany_data_yields_to_a_native_definition() {
         eprintln!("skipping: llvm-dlltool missing");
         return;
     };
-    let main = cc(
+    let main = cc_for(
         &t,
         MSVC,
         "main.c",
@@ -59,10 +44,10 @@ fn lld_link_lto_selectany_data_yields_to_a_native_definition() {
         &[],
     );
     let sections = ["-ffunction-sections", "-fdata-sections"];
-    let native = cc(&t, MSVC, "native.c", "int s[1] = {101};\n", &sections);
+    let native = cc_for(&t, MSVC, "native.c", "int s[1] = {101};\n", &sections);
     let bald = bald_as(&t, "lld-link");
     for lto in ["-flto=thin", "-flto"] {
-        let bitcode = cc(
+        let bitcode = cc_for(
             &t,
             MSVC,
             &format!("selectany{}.c", lto.len()),
@@ -114,7 +99,7 @@ fn lld_lto_weak_data_definition_replaces_a_native_common() {
         eprintln!("skipping: llvm-dlltool missing");
         return;
     };
-    let main = cc(
+    let main = cc_for(
         &t,
         MSVC,
         "main.c",
@@ -122,11 +107,12 @@ fn lld_lto_weak_data_definition_replaces_a_native_common() {
          void mainCRTStartup(void) { ExitProcess(s[0]); }\n",
         &[],
     );
-    let common = cc(&t, MSVC, "common.c", "int s[1];\nint *common_s(void) { return s; }\n", &["-fcommon"]);
+    let common = cc_for(&t, MSVC, "common.c", "int s[1];\nint *common_s(void) { return s; }\n", &["-fcommon"]);
     let bald = bald_as(&t, "lld-link");
     let mut wrong = Vec::new();
     for lto in ["-flto", "-flto=thin"] {
-        let weak = cc(&t, MSVC, &format!("weak{}.c", lto.len()), "__attribute__((weak)) int s[1] = {102};\n", &[lto]);
+        let weak =
+            cc_for(&t, MSVC, &format!("weak{}.c", lto.len()), "__attribute__((weak)) int s[1] = {102};\n", &[lto]);
         for (order, inputs) in [("common first", [&common, &weak]), ("weak first", [&weak, &common])] {
             let mut codes = Vec::new();
             for (linker, who) in [(&lld, "LLD"), (&bald, "bald")] {
@@ -151,7 +137,7 @@ fn lld_lto_weak_data_definition_replaces_a_native_common() {
 /// `lib.dll` (built by the reference lld-link, no entry point) exporting
 /// `int t(void)` returning 7, and its import library `lib.lib`.
 fn dll_exporting_t(t: &P, lld: &Path) -> PathBuf {
-    let object = cc(t, MSVC, "lib.c", "__declspec(dllexport) int t(void) { return 7; }\n", &[]);
+    let object = cc_for(t, MSVC, "lib.c", "__declspec(dllexport) int t(void) { return 7; }\n", &[]);
     let output = Command::new(lld)
         .args(["/nologo", "/dll", "/noentry", "/nodefaultlib"])
         .arg(format!("/out:{}", t.path("lib.dll").display()))
@@ -183,7 +169,7 @@ fn lld_weak_reference_binds_to_an_import_thunk_another_object_loads() {
         return;
     };
     let lib = dll_exporting_t(&t, &lld);
-    let main = cc(
+    let main = cc_for(
         &t,
         MSVC,
         "main.c",
@@ -192,7 +178,7 @@ fn lld_weak_reference_binds_to_an_import_thunk_another_object_loads() {
          void mainCRTStartup(void) { ExitProcess(t ? t() : 1); }\n",
         &[],
     );
-    let user = cc(&t, MSVC, "use.c", "__declspec(dllimport) int t(void);\nint use_t(void) { return t(); }\n", &[]);
+    let user = cc_for(&t, MSVC, "use.c", "__declspec(dllimport) int t(void);\nint use_t(void) { return t(); }\n", &[]);
     let bald = bald_as(&t, "lld-link");
     let mut codes = Vec::new();
     for (linker, who) in [(&lld, "LLD"), (&bald, "bald")] {
@@ -230,7 +216,7 @@ fn lld_archive_weak_definition_does_not_replace_an_import_thunk() {
         return;
     };
     let lib = dll_exporting_t(&t, &lld);
-    let main = cc(
+    let main = cc_for(
         &t,
         MSVC,
         "main.c",
@@ -239,10 +225,10 @@ fn lld_archive_weak_definition_does_not_replace_an_import_thunk() {
          void mainCRTStartup(void) { ExitProcess(t() * 10 + use_t()); }\n",
         &[],
     );
-    let weak = cc(&t, MSVC, "fallback.c", "__attribute__((weak)) int t(void) { return 1; }\n", &[]);
+    let weak = cc_for(&t, MSVC, "fallback.c", "__attribute__((weak)) int t(void) { return 1; }\n", &[]);
     let fallback = t.path("fallback.lib");
     run(Command::new("llvm-ar").arg("rcs").arg(&fallback).arg(&weak));
-    let user = cc(&t, MSVC, "use.c", "int t(void);\nint use_t(void) { return t(); }\n", &[]);
+    let user = cc_for(&t, MSVC, "use.c", "int t(void);\nint use_t(void) { return t(); }\n", &[]);
     let bald = bald_as(&t, "lld-link");
     let mut codes = Vec::new();
     for (linker, who) in [(&lld, "LLD"), (&bald, "bald")] {
@@ -275,13 +261,13 @@ fn lld_mingw_weak_definition_keeps_a_selectany_archive_member_lazy() {
     }
     let t = P::new();
     let target = "x86_64-w64-mingw32";
-    let main = cc(&t, target, "main.c", "int t(void);\nint main(void) { return t(); }\n", &[]);
-    let weak = cc(&t, target, "weak.c", "__attribute__((weak)) int s[1] = {103};\n", &[]);
+    let main = cc_for(&t, target, "main.c", "int t(void);\nint main(void) { return t(); }\n", &[]);
+    let weak = cc_for(&t, target, "weak.c", "__attribute__((weak)) int s[1] = {103};\n", &[]);
     let bald = bald_as(&t, "ld.lld");
     let mut wrong = Vec::new();
     for lto in ["-flto", "-flto=thin"] {
-        let selectany = cc(&t, target, "sel.c", "__declspec(selectany) int s[1] = {101};\n", &[lto]);
-        let user = cc(&t, target, "use.c", "extern int s[];\nint t(void) { return s[0]; }\n", &[lto]);
+        let selectany = cc_for(&t, target, "sel.c", "__declspec(selectany) int s[1] = {101};\n", &[lto]);
+        let user = cc_for(&t, target, "use.c", "extern int s[];\nint t(void) { return s[0]; }\n", &[lto]);
         let (libsel, libuse) = (t.path("libsel.a"), t.path("libuse.a"));
         let _ = std::fs::remove_file(&libsel);
         let _ = std::fs::remove_file(&libuse);

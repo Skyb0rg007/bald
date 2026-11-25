@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
+use crate::support::{cc_for, have};
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, readobj, run};
 use std::path::{Path, PathBuf};
@@ -21,22 +21,6 @@ fn link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
         assert!(output.status.success(), "{who}: {}", String::from_utf8_lossy(&output.stderr));
         out
     })
-}
-
-/// Write `source` as `name` and compile it with clang for `target`.
-fn cc(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    let driver = if name.ends_with(".cpp") { "clang++" } else { "clang" };
-    run(Command::new(driver)
-        .arg(format!("--target={target}"))
-        .args(["-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
 }
 
 /// An x64 import library for `dll` with `exports`, from llvm-dlltool.
@@ -77,7 +61,7 @@ fn import_descriptors_follow_lld_link_member_load_order() {
     let target = "x86_64-pc-windows-msvc";
     let bcrypt = implib(&t, "bcryptprimitives.dll", &["ProcessPrng"]);
     let kernel32 = implib(&t, "kernel32.dll", &["ExitProcess"]);
-    let a = cc(
+    let a = cc_for(
         &t,
         target,
         "a.c",
@@ -87,7 +71,7 @@ fn import_descriptors_follow_lld_link_member_load_order() {
     );
     let archive = t.path("A.lib");
     run(Command::new("llvm-lib").arg(format!("/out:{}", archive.display())).arg(&a).arg(&bcrypt));
-    let m = cc(
+    let m = cc_for(
         &t,
         target,
         "m.c",
@@ -121,7 +105,7 @@ fn debug_symtab_names_the_slot_of_a_thunk_only_import() {
     }
     let t = P::new();
     let kernel32 = implib(&t, "kernel32.dll", &["ExitProcess", "GetStdHandle"]);
-    let object = cc(
+    let object = cc_for(
         &t,
         "x86_64-pc-windows-msvc",
         "c.c",
@@ -153,7 +137,7 @@ fn debug_symtab_keeps_dollar_and_dot_named_symbols() {
     }
     let t = P::new();
     let target = "x86_64-pc-windows-msvc";
-    let eh = cc(
+    let eh = cc_for(
         &t,
         target,
         "e.cpp",
@@ -240,7 +224,7 @@ fn guard_cf_ignores_icf_folded_sections_of_uninstrumented_objects() {
     }
     let t = P::new();
     let target = "x86_64-pc-windows-msvc";
-    let library = cc(
+    let library = cc_for(
         &t,
         target,
         "lib.c",
@@ -248,7 +232,7 @@ fn guard_cf_ignores_icf_folded_sections_of_uninstrumented_objects() {
          __declspec(noinline) int wrap2(int x) { return helper(x) + 1; }\n",
         &["-ffunction-sections"],
     );
-    let main = cc(
+    let main = cc_for(
         &t,
         target,
         "main.c",

@@ -192,12 +192,7 @@ fn gnu_def_imports_do_not_define_a_name_an_object_defines() {
     }
 }
 
-/// GNU ld collects every `.def` file of the link into one definition table and,
-/// for a name imported twice, makes the import of the last IMPORTS entry:
-/// `a.def b.def` imports `e.dll!t`, `b.def a.def` imports `d.dll!t` (the same
-/// holds for two lines in one file).
-#[test]
-fn gnu_def_imports_repeated_name_imports_the_last_entry() {
+fn def_import_orders(defs: &[(&str, &str)], orders: [([&str; 2], &str); 2], what: &str) {
     if !mingw() {
         return;
     }
@@ -205,28 +200,38 @@ fn gnu_def_imports_repeated_name_imports_the_last_entry() {
     gcc(&t, "d", "__declspec(dllexport) int t(void) { return 1; }\n");
     gcc(&t, "e", "__declspec(dllexport) int t(void) { return 3; }\n");
     gcc(&t, "m", "int t(void);\nint start(void) { return t(); }\n");
-    std::fs::write(t.path("a.def"), "IMPORTS\n    t=d.t\n").unwrap();
-    std::fs::write(t.path("b.def"), "IMPORTS\n    t=e.t\n").unwrap();
+    for (name, text) in defs {
+        std::fs::write(t.path(name), text).unwrap();
+    }
     let bald = bald_as(&t, "x86_64-w64-mingw32-ld");
     let dll_linker = reference().map(Path::to_path_buf).unwrap_or_else(|| bald.clone());
     link(&t, &dll_linker, &["-shared", "-e", "0", "d.o", "-o", "d.dll"]);
     link(&t, &dll_linker, &["-shared", "-e", "0", "e.o", "-o", "e.dll"]);
     let check = |linker: &Path, out: &str| {
-        for (defs, dll) in [(["a.def", "b.def"], "e.dll"), (["b.def", "a.def"], "d.dll")] {
+        for (inputs, dll) in orders {
             let mut args = vec!["-e", "start", "-o", out, "m.o"];
-            args.extend(defs);
+            args.extend(inputs);
             link(&t, linker, &args);
-            assert_eq!(
-                imported(&t.path(out)),
-                [(dll.to_owned(), "t".to_owned())],
-                "{out} {defs:?}: GNU ld imports t as the last IMPORTS entry names it"
-            );
+            assert_eq!(imported(&t.path(out)), [(dll.to_owned(), "t".to_owned())], "{out} {inputs:?}: {what}");
         }
     };
     if let Some(reference) = reference() {
         check(reference, "ref.exe");
     }
     check(&bald, "bald.exe");
+}
+
+/// GNU ld collects every `.def` file of the link into one definition table and,
+/// for a name imported twice, makes the import of the last IMPORTS entry:
+/// `a.def b.def` imports `e.dll!t`, `b.def a.def` imports `d.dll!t` (the same
+/// holds for two lines in one file).
+#[test]
+fn gnu_def_imports_repeated_name_imports_the_last_entry() {
+    def_import_orders(
+        &[("a.def", "IMPORTS\n    t=d.t\n"), ("b.def", "IMPORTS\n    t=e.t\n")],
+        [(["a.def", "b.def"], "e.dll"), (["b.def", "a.def"], "d.dll")],
+        "GNU ld imports t as the last IMPORTS entry names it",
+    );
 }
 
 /// Repeating an identical binding does not move it after a distinct provider
@@ -268,41 +273,13 @@ fn gnu_def_imports_keep_the_first_position_of_an_identical_binding() {
 /// import library, by contrast, wins in both orders in both linkers).
 #[test]
 fn gnu_def_imports_after_a_direct_dll_import_the_name() {
-    if !mingw() {
-        return;
-    }
-    let t = P::new();
-    gcc(&t, "d", "__declspec(dllexport) int t(void) { return 1; }\n");
-    gcc(&t, "e", "__declspec(dllexport) int t(void) { return 3; }\n");
-    gcc(&t, "m", "int t(void);\nint start(void) { return t(); }\n");
-    std::fs::write(t.path("imports.def"), "IMPORTS\n    t=e.t\n").unwrap();
-    let bald = bald_as(&t, "x86_64-w64-mingw32-ld");
-    let dll_linker = reference().map(Path::to_path_buf).unwrap_or_else(|| bald.clone());
-    link(&t, &dll_linker, &["-shared", "-e", "0", "d.o", "-o", "d.dll"]);
-    link(&t, &dll_linker, &["-shared", "-e", "0", "e.o", "-o", "e.dll"]);
-    let check = |linker: &Path, out: &str| {
-        for (inputs, dll) in [(["d.dll", "imports.def"], "e.dll"), (["imports.def", "d.dll"], "d.dll")] {
-            let mut args = vec!["-e", "start", "-o", out, "m.o"];
-            args.extend(inputs);
-            link(&t, linker, &args);
-            assert_eq!(
-                imported(&t.path(out)),
-                [(dll.to_owned(), "t".to_owned())],
-                "{out} {inputs:?}: GNU ld imports t from the later import definition"
-            );
-        }
-    };
-    if let Some(reference) = reference() {
-        check(reference, "ref.exe");
-    }
-    check(&bald, "bald.exe");
+    def_import_orders(
+        &[("imports.def", "IMPORTS\n    t=e.t\n")],
+        [(["d.dll", "imports.def"], "e.dll"), (["imports.def", "d.dll"], "d.dll")],
+        "GNU ld imports t from the later import definition",
+    );
 }
 
-/// GNU ld's auto-export walks each input file that `--exclude-libs` does not
-/// exclude and exports the global names that file defines: the plain object
-/// `o.o` defines `t`, so `t` is exported (at the archive member's prevailing
-/// copy, which was loaded first), and only `s` is excluded. With the object
-/// first (its copy prevails) both linkers export `t`.
 #[test]
 fn gnu_exclude_libs_keeps_exporting_a_comdat_a_plain_object_also_defines() {
     if !mingw() || !has("x86_64-w64-mingw32-g++") {

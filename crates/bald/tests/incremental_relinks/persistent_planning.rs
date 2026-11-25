@@ -1,9 +1,6 @@
+use crate::support::success;
 use std::path::Path;
-use std::process::{Command, Output};
-fn checked(output: Output) -> String {
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stderr).unwrap()
-}
+use std::process::Command;
 // Cached links apply relocations directly: they retain no relocated
 // section contents, whose proof cost more than the arithmetic on every
 // target (`bald_elf_reuse`).
@@ -17,7 +14,7 @@ fn relocated_hits(log: &str) -> usize {
 fn compile(dir: &Path, triple: &str, file: &str, source: &str) {
     let input = dir.join(format!("{file}.c"));
     std::fs::write(&input, source).unwrap();
-    checked(
+    success(
         Command::new("clang")
             .args(["-target", triple, "-O1", "-fPIC", "-fno-stack-protector", "-c"])
             .arg(input)
@@ -43,7 +40,7 @@ fn link(dir: &Path, shared: bool, scratch: bool) -> String {
         "out"
     }));
     command.env("BALD_CACHE", if scratch { "0".into() } else { dir.join("cache").into_os_string() });
-    checked(command.output().unwrap())
+    success(command.output().unwrap())
 }
 #[test]
 fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls() {
@@ -153,7 +150,7 @@ fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
         let dir = temp.path();
         std::fs::create_dir(dir.join("scratch")).unwrap();
         compile(dir, "x86_64-linux-gnu", "fixed", "volatile int data=7; int fixed(void){return data;}");
-        checked(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "fixed.o"]).output().unwrap());
+        success(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "fixed.o"]).output().unwrap());
         let link = |scratch| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
             command.current_dir(dir).args([
@@ -183,7 +180,7 @@ fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
             command.env("BALD_CACHE", if scratch { "0".into() } else { dir.join("cache").into_os_string() });
             let output = command.output().unwrap();
             let report = output.stdout.clone();
-            (checked(output), report)
+            (success(output), report)
         };
         for (index, (edit, member)) in [(2, 9), (3, 9), (3, 11), (2, 9)].into_iter().enumerate() {
             compile(
@@ -198,7 +195,7 @@ fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
             if lto {
                 compiler.arg("-flto");
             }
-            checked(compiler.output().unwrap());
+            success(compiler.output().unwrap());
             let (log, report) = link(false);
             if index > 0 && !partial {
                 assert!(log.contains("incremental layout: reused 1 groups"), "{log}");
@@ -249,7 +246,7 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
                 std::fs::read(dir.join("out")).unwrap() == std::fs::read(dir.join("scratch/out")).unwrap(),
                 "{triple}: {log}"
             );
-            checked(
+            success(
                 Command::new("llvm-objcopy")
                     .current_dir(dir)
                     .args(["--dump-section", ".data=pointer", "out"])
@@ -324,7 +321,7 @@ fn macho_range_thunk_side_writes_survive_structural_relinks() {
     let assemble = |name: &str, source: &str| {
         let input = dir.join(format!("{name}.s"));
         std::fs::write(&input, source).unwrap();
-        checked(
+        success(
             Command::new("clang")
                 .args(["-target", "arm64-apple-macos11", "-c"])
                 .arg(input)
@@ -363,7 +360,7 @@ fn macho_range_thunk_side_writes_survive_structural_relinks() {
             .arg("-o")
             .arg(dir.join(if scratch { "scratch" } else { "out" }));
         command.env("BALD_CACHE", if scratch { "0".into() } else { dir.join("cache").into_os_string() });
-        checked(command.output().unwrap())
+        success(command.output().unwrap())
     };
     assemble("edit", &source(1));
     link(false);
@@ -390,7 +387,7 @@ fn archive_gc_icf_and_script_plans_survive_body_edits_and_reject_graph_edits() {
         "__attribute__((section(\".text.one\"))) int one(void){return 7;} __attribute__((section(\".text.two\"))) int two(void){return 7;}",
     );
     compile(dir, "x86_64-linux-gnu", "member", "int member(void){return 9;}");
-    checked(Command::new("ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
+    success(Command::new("ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
     std::fs::write(dir.join("script"), "SECTIONS { . = 0x400000; .text : { KEEP(*(.text.one)) KEEP(*(.text.two)) *(.text*) } . = ALIGN(0x1000); anchor = ADDR(.text) + SIZEOF(.text); .data : { *(.data*) } .bss : { *(.bss*) } /DISCARD/ : { *(.eh_frame*) } }").unwrap();
     let run = |scratch| {
         cached_link(
@@ -440,7 +437,7 @@ fn wasm_archive_gc_and_metadata_reuse_while_compressed_code_changes() {
     let dir = temp.path();
     compile(dir, "wasm32", "fixed", "int fixed(void){return 7;}");
     compile(dir, "wasm32", "member", "int member(void){return 9;}");
-    checked(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
+    success(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let link = |scratch| {
         cached_link(
@@ -505,7 +502,7 @@ fn wasm_reports_and_replaced_outputs_retain_independent_transforms() {
             command.env("BALD_CACHE", if scratch { "0".into() } else { dir.join("cache").into_os_string() });
             let output = command.output().unwrap();
             let report = String::from_utf8(output.stdout.clone()).unwrap();
-            let log = checked(output);
+            let log = success(output);
             assert!(report.contains("fixed_value"), "{report}\n{log}");
             assert!(report.contains("edit"), "{report}\n{log}");
             (log, report)
@@ -535,7 +532,7 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
         let dir = temp.path();
         let cc = |file: &str, source: &str| {
             std::fs::write(dir.join(format!("{file}.c")), source).unwrap();
-            checked(
+            success(
                 Command::new("clang")
                     .current_dir(dir)
                     .args(["-target", triple, "-O1", "-ffunction-sections", "-fno-stack-protector", "-c"])
@@ -548,7 +545,7 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
         };
         cc("fixed", "int fixed(void){return 7;} int twin(void){return 7;}");
         cc("member", "int member(void){return 9;}");
-        checked(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
+        success(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
         std::fs::create_dir(dir.join("scratch")).unwrap();
         let link = |scratch| {
             let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
@@ -587,7 +584,7 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
             }
             command.args(["fixed.o", "edit.o", "lib.a"]);
             command.env("BALD_CACHE", if scratch { "0".into() } else { dir.join("cache").into_os_string() });
-            checked(command.output().unwrap())
+            success(command.output().unwrap())
         };
         for (index, value) in [2, 3, 4, 2].into_iter().enumerate() {
             cc(
@@ -635,14 +632,14 @@ fn wasm_bitcode_archive_relinks_match_scratch() {
             &format!("int fixed(void); int member(void); int edit(void){{return fixed()+member()+{edit};}}"),
         );
         std::fs::write(dir.join("member.c"), format!("int member(void){{return {member};}}")).unwrap();
-        checked(
+        success(
             Command::new("clang")
                 .current_dir(dir)
                 .args(["--target=wasm32", "-flto", "-O1", "-c", "member.c", "-o", "member.o"])
                 .output()
                 .unwrap(),
         );
-        checked(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
+        success(Command::new("llvm-ar").current_dir(dir).args(["crs", "lib.a", "member.o"]).output().unwrap());
         let log = link(false);
         link(true);
         assert_eq!(
@@ -689,7 +686,7 @@ fn just_symbols_gc_relinks_body_edits_and_observes_external_value_changes() {
             &format!("extern char anchor; long edit(void){{return (long)&anchor+{body};}}"),
         );
         std::fs::write(dir.join("defs.s"), format!(".globl anchor\n.set anchor,{value}\n")).unwrap();
-        checked(
+        success(
             Command::new("clang")
                 .current_dir(dir)
                 .args(["--target=x86_64-linux-gnu", "-c", "defs.s", "-o", "defs.o"])
@@ -708,7 +705,7 @@ fn graph_edits_keep_independent_gc_nodes_and_icf_components() {
     let dir = temp.path();
     let asm = |name: &str, source: &str| {
         std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
-        checked(
+        success(
             Command::new("clang")
                 .current_dir(dir)
                 .args(["--target=x86_64-linux-gnu", "-c", &format!("{name}.s"), "-o", &format!("{name}.o")])
@@ -827,7 +824,7 @@ fn elf_v1_descriptor_changes_and_unrelated_bodies_match_fresh_links() {
     };
     for target in [".one", ".two", ".one"] {
         std::fs::write(dir.join("fixed.s"),format!(".section .opd,\"aw\",@progbits\n.p2align 3\n.globl target\n.type target,@function\ntarget: .quad {target},.TOC.@tocbase,0\n.section .text.one,\"ax\",@progbits\n.one: li 3,7; blr\n.section .text.two,\"ax\",@progbits\n.two: li 3,11; blr\n")).unwrap();
-        checked(
+        success(
             Command::new("clang")
                 .current_dir(dir)
                 .args(["--target=powerpc64-linux-gnu", "-c", "fixed.s", "-o", "fixed.o"])
@@ -887,7 +884,7 @@ fn nonallocated_comdat_twins_match_scratch_across_unrelated_symbol_edits() {
             if reference { ".section .debug_refs,\"\",@progbits\n.quad .Lpayload\n" } else { "" }
         );
         std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
-        checked(
+        success(
             Command::new("clang")
                 .current_dir(dir)
                 .args(["--target=aarch64-linux-gnu", "-c", &format!("{name}.s"), "-o", &format!("{name}.o")])
@@ -953,7 +950,7 @@ fn macho_live_support_rebuilds_current_why_live_parents() {
     };
     for value in [7, 9, 7] {
         std::fs::write(dir.join("main.s"),format!(".text\n.globl _main\n_main: mov w0,#{value}; ret\n.section __DATA,__ls,regular,live_support\n.globl _support\n_support: .quad _main\n.subsections_via_symbols\n")).unwrap();
-        checked(
+        success(
             Command::new("clang")
                 .current_dir(dir)
                 .args(["--target=arm64-apple-macos11", "-c", "main.s", "-o", "main.o"])
@@ -973,7 +970,7 @@ fn macho_live_support_rebuilds_current_why_live_parents() {
 }
 
 fn cached_link(dir: &Path, arguments: &[&str], output: &str, fresh: bool) -> String {
-    checked(
+    success(
         Command::new(env!("CARGO_BIN_EXE_bald"))
             .current_dir(dir)
             .args(arguments)

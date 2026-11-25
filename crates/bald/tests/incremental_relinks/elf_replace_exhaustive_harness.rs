@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::{checked, stdout_of};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -6,26 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-/// Runs `program` in `dir` with `args` and relink cache `cache`; returns
-/// stderr.
-fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
-    let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
-    assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// Runs `program` (with `LD_LIBRARY_PATH` = `libraries` when given);
-/// returns its stdout.
-fn stdout_of(program: &Path, libraries: Option<&Path>) -> String {
-    let mut command = Command::new(program);
-    if let Some(libraries) = libraries {
-        command.env("LD_LIBRARY_PATH", libraries);
-    }
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{}: {}", program.display(), String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 /// A personality: GNU (`gcc -B<dir>` with an `ld` symlink) or ld.lld
 /// (`clang --ld-path=<symlink named ld.lld>`).
@@ -131,7 +112,7 @@ impl Scratch {
 
     /// stdout of `prog`, `fresh` and `reference`.
     fn outputs(&self) -> [String; 3] {
-        ["prog", "fresh", "reference"].map(|image| stdout_of(&self.dir().join(image), None))
+        ["prog", "fresh", "reference"].map(|image| stdout_of(&self.dir().join(image)))
     }
 }
 
@@ -157,7 +138,7 @@ fn patch_drops_an_archive_member_whose_name_a_changed_object_now_defines_weakly(
     s.archive("libp.a", &["p.o"], false);
     let args = ["-pie", "main.o", "c.o", "libp.a"];
     s.first(&args);
-    assert_eq!(stdout_of(&s.dir().join("prog"), None), "c linked\nf=102\np linked\n");
+    assert_eq!(stdout_of(&s.dir().join("prog")), "c linked\nf=102\np linked\n");
     s.write("c.c", &format!("{c_rep}__attribute__((weak)) int f(void) {{ return 101; }}\n"));
     s.compile(&["-fPIE"], &["c.c"]);
     let stats = s.relink(&args);
@@ -190,7 +171,7 @@ fn patch_extracts_an_archive_member_for_a_new_reference_a_later_weak_definition_
     s.archive("libp.a", &["p.o"], false);
     let args = ["-pie", "main.o", "c.o", "libp.a", "q.o"];
     s.first(&args);
-    assert_eq!(stdout_of(&s.dir().join("prog"), None), "c f=0\n");
+    assert_eq!(stdout_of(&s.dir().join("prog")), "c f=0\n");
     s.write("c.c", "#include <stdio.h>\nint f(void);\nvoid c_rep(int x) { printf(\"c f=%d\\n\", x + f()); }\n");
     s.compile(&["-fPIE"], &["c.c"]);
     let stats = s.relink(&args);
@@ -262,7 +243,7 @@ fn lld_patch_loads_a_thin_archive_member_for_a_new_reference_a_later_shared_libr
     let rpath = format!("-Wl,-rpath,{}", dir.display());
     let args = ["-pie", "main.o", "c.o", "libp.a", "libq.so", rpath.as_str()];
     s.first(&args);
-    assert_eq!(stdout_of(&dir.join("prog"), None), "c f=0\n");
+    assert_eq!(stdout_of(&dir.join("prog")), "c f=0\n");
     s.write("c.c", "#include <stdio.h>\nint f(void);\nvoid c_rep(int x) { printf(\"c f=%d\\n\", x + f()); }\n");
     s.compile(&["-fPIE"], &["c.c"]);
     let stats = s.relink(&args);
@@ -289,7 +270,7 @@ fn patch_drops_an_archive_member_whose_only_reference_turns_weak() {
     s.archive("libp.a", &["p.o"], false);
     let args = ["-pie", "main.o", "c.o", "libp.a"];
     s.first(&args);
-    assert_eq!(stdout_of(&s.dir().join("prog"), None), "f=102\n");
+    assert_eq!(stdout_of(&s.dir().join("prog")), "f=102\n");
     s.write(
         "main.c",
         "int f(void) __attribute__((weak)); void c_rep(int);\nint main(void) { c_rep(f ? f() : -1); return 0; }\n",

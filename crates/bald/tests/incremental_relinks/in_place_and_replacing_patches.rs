@@ -1,15 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::wine_exit;
+use crate::support::{command_stderr, wine_exit};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::process::Command;
-
-fn checked(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
 
 /// The re-placing patch's output must match a full link in behaviour. Here an
 /// edit turns `u1_base = 5` into `u1_base = compute(5)`: `u1.o` gains its first
@@ -41,7 +35,7 @@ fn pe_new_initializer_runs_in_its_objects_place_after_a_patch() {
     .unwrap();
     let compile = |source: &str, object: &str| {
         let cxx = source.ends_with(".cpp");
-        checked(Command::new(if cxx { "clang++" } else { "clang" }).current_dir(dir).args([
+        command_stderr(Command::new(if cxx { "clang++" } else { "clang" }).current_dir(dir).args([
             "--target=x86_64-pc-windows-msvc",
             "-O1",
             "-c",
@@ -77,7 +71,9 @@ fn pe_new_initializer_runs_in_its_objects_place_after_a_patch() {
         "main.o",
     ];
     let link = |out: &str, cache: &str| {
-        checked(Command::new(&lld_link).current_dir(dir).args(args).arg(format!("/out:{out}")).env("BALD_CACHE", cache))
+        command_stderr(
+            Command::new(&lld_link).current_dir(dir).args(args).arg(format!("/out:{out}")).env("BALD_CACHE", cache),
+        )
     };
     std::fs::copy(dir.join("v1.o"), dir.join("u1.o")).unwrap();
     link("out.exe", "cache");
@@ -90,7 +86,7 @@ fn pe_new_initializer_runs_in_its_objects_place_after_a_patch() {
     assert_eq!(wine_exit(dir, "scratch/out.exe"), Some(15), "fresh link");
     let reference = reference_lld_path(Flavor::LldLink);
     if reference.exists() {
-        checked(Command::new(reference).current_dir(dir).args(&args[..4]).args([
+        command_stderr(Command::new(reference).current_dir(dir).args(&args[..4]).args([
             "crt.o",
             "u1.o",
             "main.o",

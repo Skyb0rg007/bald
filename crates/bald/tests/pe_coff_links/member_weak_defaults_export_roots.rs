@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{cc, disassembly_has, gnu_ld, gnu_link_both, have, mingw_cc};
+use crate::support::{cc, constructor_order, disassembly_has, gnu_ld, gnu_link_both, have, mingw_cc};
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr};
 use std::ffi::OsStr;
@@ -160,6 +160,41 @@ fn command_line_export_binds_to_the_definition_the_inputs_loaded() {
     }
 }
 
+fn member_load_order(stem: &str, directive: impl Fn(&str) -> String, result: &str, order: &str, exit: i32, what: &str) {
+    if !have(&["llvm-lib", "llvm-dlltool"]) {
+        return;
+    }
+    let t = P::new();
+    let kernel32 = t.import_lib("kernel32", KERNEL32).unwrap();
+    let rt = cc(&t, "rt.c", RUNTIME, &[]);
+    let library = constructor_library(&t);
+    let mut main = String::from("void say(const char*);\n");
+    for letter in ["c", "a", "f", "b", "e", "d"] {
+        main += &directive(letter);
+    }
+    main += &format!("int pmain(void) {{ say(\"main\"); return {result}; }}\n");
+    let m = cc(&t, "m.c", &main, &[]);
+    let args: [&Path; 7] = [
+        &m,
+        &rt,
+        &library,
+        &kernel32,
+        Path::new("/entry:mainCRTStartup"),
+        Path::new("/subsystem:console"),
+        Path::new("/nodefaultlib"),
+    ];
+    let [(reference, ref_out), (bald, bald_out)] = link_both(&t, stem, &args);
+    assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
+    assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
+    assert_eq!(constructor_order(&reference), order, "reference constructor pointers");
+    assert_eq!(constructor_order(&bald), order, "bald constructor pointers");
+    if let (Some(expected), Some(actual)) = (execute(&reference), execute(&bald)) {
+        let output = order.chars().map(|letter| format!("ctor {letter}\n")).collect::<String>() + "main\n";
+        assert_eq!(expected, (exit, output));
+        assert_eq!(actual, expected, "{what}");
+    }
+}
+
 /// lld-link resolves remaining undefined symbols through their alternate names by
 /// walking its `alternateNames` map, which is ordered by source name, so the
 /// alternate targets' members load (and their constructors run) in that order:
@@ -167,74 +202,28 @@ fn command_line_export_binds_to_the_definition_the_inputs_loaded() {
 /// `ctor f`. Static initializers run in a different order than with lld-link.
 #[test]
 fn alternate_name_targets_load_archive_members_in_source_name_order() {
-    if !have(&["llvm-lib", "llvm-dlltool"]) {
-        return;
-    }
-    let t = P::new();
-    let kernel32 = t.import_lib("kernel32", KERNEL32).unwrap();
-    let rt = cc(&t, "rt.c", RUNTIME, &[]);
-    let library = constructor_library(&t);
-    let mut main = String::from("void say(const char*);\n");
-    for letter in ["c", "a", "f", "b", "e", "d"] {
-        main += &format!("int {letter}(void);\n#pragma comment(linker, \"/alternatename:{letter}=impl_{letter}\")\n");
-    }
-    main += "int pmain(void) { say(\"main\"); return a() + b() + c() + d() + e() + f(); }\n";
-    let m = cc(&t, "m.c", &main, &[]);
-    let args: [&Path; 7] = [
-        &m,
-        &rt,
-        &library,
-        &kernel32,
-        Path::new("/entry:mainCRTStartup"),
-        Path::new("/subsystem:console"),
-        Path::new("/nodefaultlib"),
-    ];
-    let [(reference, ref_out), (bald, bald_out)] = link_both(&t, "alternate", &args);
-    assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
-    assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
-    assert_eq!(constructor_order(&reference), "abcdef", "reference constructor pointers");
-    assert_eq!(constructor_order(&bald), "abcdef", "bald constructor pointers");
-    if let (Some(expected), Some(actual)) = (execute(&reference), execute(&bald)) {
-        assert_eq!(expected, (6, "ctor a\nctor b\nctor c\nctor d\nctor e\nctor f\nmain\n".to_owned()));
-        assert_eq!(actual, expected, "constructor order of the alternate targets' members");
-    }
+    member_load_order(
+        "alternate",
+        |letter| format!("int {letter}(void);\n#pragma comment(linker, \"/alternatename:{letter}=impl_{letter}\")\n"),
+        "a() + b() + c() + d() + e() + f()",
+        "abcdef",
+        6,
+        "constructor order of the alternate targets' members",
+    );
 }
 
 /// Mixing `/include:` and `/export:` directives shows the same: lld-link loads
 /// the includes in symbol order first, then the exports in directive order.
 #[test]
 fn directive_exports_load_archive_members_in_directive_order() {
-    if !have(&["llvm-lib", "llvm-dlltool"]) {
-        return;
-    }
-    let t = P::new();
-    let kernel32 = t.import_lib("kernel32", KERNEL32).unwrap();
-    let rt = cc(&t, "rt.c", RUNTIME, &[]);
-    let library = constructor_library(&t);
-    let mut main = String::from("void say(const char*);\n");
-    for letter in ["c", "a", "f", "b", "e", "d"] {
-        main += &format!("#pragma comment(linker, \"/export:impl_{letter}\")\n");
-    }
-    main += "int pmain(void) { say(\"main\"); return 0; }\n";
-    let m = cc(&t, "m.c", &main, &[]);
-    let args: [&Path; 7] = [
-        &m,
-        &rt,
-        &library,
-        &kernel32,
-        Path::new("/entry:mainCRTStartup"),
-        Path::new("/subsystem:console"),
-        Path::new("/nodefaultlib"),
-    ];
-    let [(reference, ref_out), (bald, bald_out)] = link_both(&t, "directive", &args);
-    assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
-    assert!(bald_out.status.success(), "bald: {}", stderr(&bald_out));
-    assert_eq!(constructor_order(&reference), "cafbed", "reference constructor pointers");
-    assert_eq!(constructor_order(&bald), "cafbed", "bald constructor pointers");
-    if let (Some(expected), Some(actual)) = (execute(&reference), execute(&bald)) {
-        assert_eq!(expected, (0, "ctor c\nctor a\nctor f\nctor b\nctor e\nctor d\nmain\n".to_owned()));
-        assert_eq!(actual, expected, "constructor order of the exported members");
-    }
+    member_load_order(
+        "directive",
+        |letter| format!("#pragma comment(linker, \"/export:impl_{letter}\")\n"),
+        "0",
+        "cafbed",
+        0,
+        "constructor order of the exported members",
+    );
 }
 
 #[test]
@@ -281,54 +270,4 @@ fn gnu_auto_import_of_dll_data_loads_the_import_library_member() {
         assert_eq!(expected.0, 42);
         assert_eq!(actual.0, expected.0, "the auto-imported value");
     }
-}
-
-/// Read the actual `.CRT$XCU` pointer words; the map identifies their
-/// functions and archive members without requiring a Windows runner.
-fn constructor_order(image: &Path) -> String {
-    let bytes = std::fs::read(image).unwrap();
-    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
-    let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
-    let u64_at = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-    let coff = u32_at(0x3c) as usize + 4;
-    let optional = coff + 20;
-    assert_eq!(u16_at(optional), 0x20b, "the fixture is PE32+");
-    let image_base = u64_at(optional + 24);
-    let sections = optional + u16_at(coff + 16) as usize;
-    let file_offset = |address: u64| {
-        let rva = address.checked_sub(image_base).unwrap();
-        for index in 0..u16_at(coff + 2) as usize {
-            let section = sections + index * 40;
-            let base = u32_at(section + 12) as u64;
-            let length = u32_at(section + 16) as u64;
-            if rva >= base && rva - base < length {
-                return (u32_at(section + 20) as u64 + rva - base) as usize;
-            }
-        }
-        panic!("constructor pointer address outside initialized PE sections");
-    };
-    let map = std::fs::read_to_string(image.with_extension("map")).unwrap();
-    let rows: Vec<_> = map
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            let symbol = *fields.get(1)?;
-            if symbol != "ctor" && symbol != "ctor_ptr" {
-                return None;
-            }
-            let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
-            let member = fields.get(3)?.rsplit([':', '/', '\\']).next()?;
-            Some((symbol, address, member.chars().next()?))
-        })
-        .collect();
-    let mut slots: Vec<_> = rows.iter().filter(|row| row.0 == "ctor_ptr").map(|row| row.1).collect();
-    slots.sort_unstable();
-    assert_eq!(slots.len(), 6, "six actual constructor pointer slots");
-    slots
-        .into_iter()
-        .map(|slot| {
-            let target = u64_at(file_offset(slot));
-            rows.iter().find(|row| row.0 == "ctor" && row.1 == target).expect("pointer names a constructor").2
-        })
-        .collect()
 }

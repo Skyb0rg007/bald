@@ -1,15 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::wine_exit;
+use crate::support::{command_stderr, wine_exit};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::process::Command;
-
-fn checked(command: &mut Command) -> String {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
 
 #[test]
 fn pe_patch_removing_a_linker_set_entry_leaves_no_null_slot() {
@@ -43,7 +37,7 @@ fn pe_patch_removing_a_linker_set_entry_leaves_no_null_slot() {
     )
     .unwrap();
     let compile = |source: &str, object: &str| {
-        checked(Command::new("clang").current_dir(dir).args([
+        command_stderr(Command::new("clang").current_dir(dir).args([
             "--target=x86_64-pc-windows-msvc",
             "-O1",
             "-c",
@@ -76,7 +70,9 @@ fn pe_patch_removing_a_linker_set_entry_leaves_no_null_slot() {
         "main.o",
     ];
     let link = |out: &str, cache: &str| {
-        checked(Command::new(&lld_link).current_dir(dir).args(args).arg(format!("/out:{out}")).env("BALD_CACHE", cache))
+        command_stderr(
+            Command::new(&lld_link).current_dir(dir).args(args).arg(format!("/out:{out}")).env("BALD_CACHE", cache),
+        )
     };
     std::fs::copy(dir.join("v1.o"), dir.join("u1.o")).unwrap();
     link("out.exe", "cache");
@@ -89,7 +85,7 @@ fn pe_patch_removing_a_linker_set_entry_leaves_no_null_slot() {
     assert_eq!(wine_exit(dir, "scratch/out.exe"), Some(11), "fresh link");
     let reference = reference_lld_path(Flavor::LldLink);
     if reference.exists() {
-        checked(Command::new(reference).current_dir(dir).args(&args[..4]).args([
+        command_stderr(Command::new(reference).current_dir(dir).args(&args[..4]).args([
             "crt.o",
             "tab.o",
             "u1.o",

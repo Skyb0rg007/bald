@@ -1,24 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::stdout_of;
-use bald_test_support_base::bald_executable;
+use crate::support::{checked, scratch, stdout_of};
 use bald_test_support_base::elf_tools::available;
-use std::path::Path;
-use std::process::Command;
-
-/// Runs `program` in `dir` with `args` and relink cache `cache`; returns
-/// stderr.
-fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
-    let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
-    assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn scratch() -> tempfile::TempDir {
-    let temp = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld.lld")).unwrap();
-    temp
-}
 
 /// GNU ld and LLD load archive members in the order the link comes to need
 /// them, and that order is the order of their `.init_array` entries, so of
@@ -37,7 +19,7 @@ fn patch_follows_the_archive_member_load_order_an_edit_changes() {
             eprintln!("skipping {personality}: {driver} not available");
             continue;
         }
-        let temp = scratch();
+        let temp = scratch(&["ld", "ld.lld"]);
         let dir = temp.path();
         let flags: Vec<String> = (flags.iter())
             .map(|flag| match *flag {
@@ -99,7 +81,7 @@ fn lld_icf_patch_repoints_a_table_at_a_changed_function_others_were_folded_into(
         eprintln!("skipping: gcc or clang not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld", "ld.lld"]);
     let dir = temp.path();
     let cache = dir.join("cache");
     let cache = cache.to_str().unwrap();

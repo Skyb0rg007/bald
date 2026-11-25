@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::exit_code;
+use crate::support::{cc_for, exit_code};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section_bytes, run, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section_bytes, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,22 +19,6 @@ const void *type_info_vftable[1] __asm__("??_7type_info@@6B@") = {0};
 int pmain(void);
 void mainCRTStartup(void){char*volatile a=(char*)(xc_a+1);char*volatile z=(char*)xc_z;for(;a<z;a+=sizeof(fp)){fp f=*(fp*)a;if(f)f();}ExitProcess(pmain());}
 "#;
-
-/// Compile `source` (C, or C++ when `name` ends in `.cpp`) for
-/// `x86_64-pc-windows-msvc` into `<stem>.obj` with `flags`.
-fn msvc_cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    let compiler = if name.ends_with(".cpp") { "clang++" } else { "clang" };
-    run(Command::new(compiler)
-        .args(["--target=x86_64-pc-windows-msvc", "-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
-}
 
 fn link_both(t: &P, tag: &str, inputs: &[&Path]) -> [(std::process::Output, PathBuf); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
@@ -64,11 +48,12 @@ fn lld_native_inline_variable_initializer_survives_opt_ref_next_to_its_bitcode_c
         return;
     }
     let t = P::new();
-    let runtime = msvc_cc(&t, "rt.c", RUNTIME, &[]);
+    let runtime = cc_for(&t, "x86_64-pc-windows-msvc", "rt.c", RUNTIME, &[]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let header = "int next_value();\ninline int shared_value = next_value();\n";
-    let native = msvc_cc(
+    let native = cc_for(
         &t,
+        "x86_64-pc-windows-msvc",
         "a.cpp",
         &format!(
             "{header}static int calls;\nint next_value() {{ return 40 + ++calls; }}\nint other();\n\
@@ -77,8 +62,9 @@ fn lld_native_inline_variable_initializer_survives_opt_ref_next_to_its_bitcode_c
         &["-std=c++17"],
     );
     for mode in ["-flto", "-flto=thin"] {
-        let bitcode = msvc_cc(
+        let bitcode = cc_for(
             &t,
+            "x86_64-pc-windows-msvc",
             "b.cpp",
             &format!("{header}int other() {{ return shared_value - 40; }}\n"),
             &["-std=c++17", mode],
@@ -120,7 +106,7 @@ fn lld_bitcode_rtti_vftable_alias_and_native_copy_share_one_comdat() {
         return;
     }
     let t = P::new();
-    let runtime = msvc_cc(&t, "rt.c", RUNTIME, &[]);
+    let runtime = cc_for(&t, "x86_64-pc-windows-msvc", "rt.c", RUNTIME, &[]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let header = "struct Shape { virtual int sides() { return 4; } virtual int scale() { return 10; } };\n";
     let user = format!(
@@ -129,8 +115,8 @@ fn lld_bitcode_rtti_vftable_alias_and_native_copy_share_one_comdat() {
     let maker = format!("{header}Shape *make_shape() {{ static Shape s; return &s; }}\n");
     for mode in ["-flto", "-flto=thin"] {
         let label = mode.trim_start_matches('-');
-        let native = msvc_cc(&t, "c.cpp", &user, &[]);
-        let bitcode = msvc_cc(&t, &format!("d-{label}.cpp"), &maker, &[mode]);
+        let native = cc_for(&t, "x86_64-pc-windows-msvc", "c.cpp", &user, &[]);
+        let bitcode = cc_for(&t, "x86_64-pc-windows-msvc", &format!("d-{label}.cpp"), &maker, &[mode]);
         for (order, first, second) in [("native-first", &native, &bitcode), ("bitcode-first", &bitcode, &native)] {
             let inputs = [runtime.as_path(), first.as_path(), second.as_path(), kernel32.as_path()];
             let [(reference, expected), (bald, actual)] = link_both(&t, &format!("{label}-{order}"), &inputs);
@@ -160,15 +146,16 @@ fn lld_strong_bitcode_definition_read_first_beats_two_native_weak_definitions() 
         return;
     }
     let t = P::new();
-    let runtime = msvc_cc(&t, "rt.c", RUNTIME, &[]);
+    let runtime = cc_for(&t, "x86_64-pc-windows-msvc", "rt.c", RUNTIME, &[]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let weak = "__attribute__((weak)) int hook(void) { return 7; }\n";
-    let first = msvc_cc(&t, "w1.c", &format!("{weak}int tool1(void) {{ return 1; }}\n"), &[]);
-    let second = msvc_cc(&t, "w2.c", &format!("{weak}int tool2(void) {{ return 2; }}\n"), &[]);
+    let first = cc_for(&t, "x86_64-pc-windows-msvc", "w1.c", &format!("{weak}int tool1(void) {{ return 1; }}\n"), &[]);
+    let second = cc_for(&t, "x86_64-pc-windows-msvc", "w2.c", &format!("{weak}int tool2(void) {{ return 2; }}\n"), &[]);
     for mode in ["-flto", "-flto=thin"] {
         let label = mode.trim_start_matches('-');
-        let strong = msvc_cc(
+        let strong = cc_for(
             &t,
+            "x86_64-pc-windows-msvc",
             &format!("s-{label}.c"),
             "int hook(void) { return 42; }\nint pmain(void) { return hook(); }\n",
             &[mode],
@@ -199,13 +186,15 @@ fn lld_unrelated_bitcode_does_not_make_a_weak_external_load_a_lazy_member() {
         return;
     }
     let t = P::new();
-    let runtime = msvc_cc(&t, "rt.c", RUNTIME, &[]);
+    let runtime = cc_for(&t, "x86_64-pc-windows-msvc", "rt.c", RUNTIME, &[]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
-    let strong = msvc_cc(&t, "strong.c", "int hook(void) { return 42; }\n", &[]);
-    let helper = msvc_cc(&t, "helper.c", "int hook(void);\nint helper(void) { return hook(); }\n", &[]);
+    let strong = cc_for(&t, "x86_64-pc-windows-msvc", "strong.c", "int hook(void) { return 42; }\n", &[]);
+    let helper =
+        cc_for(&t, "x86_64-pc-windows-msvc", "helper.c", "int hook(void);\nint helper(void) { return hook(); }\n", &[]);
     let library = t.llvm_lib("l.lib", &[&strong, &helper]);
-    let main = msvc_cc(
+    let main = cc_for(
         &t,
+        "x86_64-pc-windows-msvc",
         "main.c",
         "int helper(void);\n__attribute__((weak)) int hook(void) { return 7; }\n\
          int pmain(void) { return helper(); }\n",
@@ -213,7 +202,13 @@ fn lld_unrelated_bitcode_does_not_make_a_weak_external_load_a_lazy_member() {
     );
     for mode in ["-flto", "-flto=thin"] {
         let label = mode.trim_start_matches('-');
-        let bitcode = msvc_cc(&t, &format!("bc-{label}.c"), "int bc_value(void) { return 1; }\n", &[mode]);
+        let bitcode = cc_for(
+            &t,
+            "x86_64-pc-windows-msvc",
+            &format!("bc-{label}.c"),
+            "int bc_value(void) { return 1; }\n",
+            &[mode],
+        );
         let inputs = [library.as_path(), runtime.as_path(), main.as_path(), bitcode.as_path(), kernel32.as_path()];
         let [(reference, expected), (bald, actual)] = link_both(&t, label, &inputs);
         assert!(reference.status.success(), "reference: {}", String::from_utf8_lossy(&reference.stderr));

@@ -1,16 +1,9 @@
 #![cfg(target_os = "linux")]
+use crate::support::checked;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
-
-/// Runs `program` in `dir` with `args` and relink cache `cache`; returns
-/// stderr.
-fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
-    let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
-    assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
 
 fn dynamic_symbols(image: &Path) -> String {
     let output = Command::new("readelf").args(["-W", "--dyn-syms"]).arg(image).output().unwrap();

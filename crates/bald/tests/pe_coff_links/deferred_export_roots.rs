@@ -1,27 +1,13 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::gnu_ld;
 use crate::support::gnu_link_both;
 use crate::support::mingw_cc;
+use crate::support::{cc, constructor_order, gnu_ld, have_mingw_tools};
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr, tools};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have_mingw() -> bool {
-    for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar"] {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    if !gnu_ld().exists() {
-        eprintln!("skipping: {} missing", gnu_ld().display());
-        return false;
-    }
-    true
-}
 
 /// Archive `members` into `name` with the MinGW `ar`.
 fn mingw_ar(t: &P, name: &str, members: &[&PathBuf]) {
@@ -30,7 +16,7 @@ fn mingw_ar(t: &P, name: &str, members: &[&PathBuf]) {
 
 #[test]
 fn gnu_whole_archive_member_in_a_group_is_linked_once() {
-    if !have_mingw() {
+    if !have_mingw_tools(&["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar"]) {
         return;
     }
     let t = P::new();
@@ -121,20 +107,11 @@ int pmain(void);
 void mainCRTStartup(void){char*volatile a=(char*)(xc_a+1);char*volatile z=(char*)xc_z;for(;a<z;a+=sizeof(fp)){fp f=*(fp*)a;if(f)f();}ExitProcess(pmain());}
 "#;
 
-/// Compile MSVC-target C `source` as `name` into `name.obj`.
-fn msvc_cc(t: &P, name: &str, source: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    run(Command::new("clang").args(["--target=x86_64-pc-windows-msvc", "-O1", "-c"]).arg(&path).arg("-o").arg(&object));
-    object
-}
-
 /// `rt.obj`, `kernel32.lib` and `impl.lib`: one member per letter (archived
 /// `f d b e a c`), each defining `impl_<letter>` and a `.CRT$XCU`
 /// constructor printing `ctor <letter>`.
 fn constructor_inputs(t: &P) -> Vec<PathBuf> {
-    let runtime = msvc_cc(t, "rt.c", RUNTIME);
+    let runtime = cc(t, "rt.c", RUNTIME, &[]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess", "GetStdHandle", "WriteFile"]).unwrap();
     let members: Vec<PathBuf> = ["f", "d", "b", "e", "a", "c"]
         .iter()
@@ -145,7 +122,7 @@ fn constructor_inputs(t: &P) -> Vec<PathBuf> {
                  static void ctor(void) {{ say(\"ctor {letter}\"); }}\n\
                  __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*ctor_ptr)(void) = ctor;\n"
             );
-            msvc_cc(t, &format!("{letter}.c"), &source)
+            cc(t, &format!("{letter}.c"), &source, &[])
         })
         .collect();
     let members: Vec<&Path> = members.iter().map(PathBuf::as_path).collect();
@@ -194,11 +171,12 @@ fn directive_exports_load_before_command_line_exports() {
     }
     let t = P::new();
     let mut inputs = constructor_inputs(&t);
-    inputs.push(msvc_cc(
+    inputs.push(cc(
         &t,
         "m.c",
         "#pragma comment(linker, \"/export:impl_c\")\n#pragma comment(linker, \"/export:impl_a\")\n\
          int pmain(void) { return 0; }\n",
+        &[],
     ));
     let mut args: Vec<&OsStr> = inputs.iter().map(|path| path.as_os_str()).collect();
     args.push("/export:impl_d".as_ref());
@@ -220,11 +198,12 @@ fn exports_load_before_alternate_name_targets() {
     }
     let t = P::new();
     let mut inputs = constructor_inputs(&t);
-    inputs.push(msvc_cc(
+    inputs.push(cc(
         &t,
         "m.c",
         "int impl_x(void);\n#pragma comment(linker, \"/alternatename:impl_x=impl_f\")\n\
          #pragma comment(linker, \"/export:impl_c\")\nint pmain(void) { return impl_x(); }\n",
+        &[],
     ));
     let args: Vec<&OsStr> = inputs.iter().map(|path| path.as_os_str()).collect();
     let Some([expected, actual]) = lld_link_run(&t, "alternate", &args, "cf") else {
@@ -243,7 +222,7 @@ fn exports_load_before_alternate_name_targets() {
 /// `-shared` output.
 #[test]
 fn gnu_def_file_exports_reference_from_the_def_file_position() {
-    if !have_mingw() {
+    if !have_mingw_tools(&["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar"]) {
         return;
     }
     let t = P::new();
@@ -268,53 +247,4 @@ fn gnu_def_file_exports_reference_from_the_def_file_position() {
     let [(_, ref_out), (_, bald_out)] = gnu_link_both(&t, "def", &args);
     assert!(ref_out.status.success(), "reference: {}", stderr(&ref_out));
     assert!(bald_out.status.success(), "bald rejects what GNU ld links: {}", stderr(&bald_out));
-}
-
-/// Read the actual `.CRT$XCU` pointer words; the map identifies their
-/// functions and archive members without requiring a Windows runner.
-fn constructor_order(image: &Path) -> String {
-    let bytes = std::fs::read(image).unwrap();
-    let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap());
-    let u32_at = |at| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
-    let u64_at = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-    let coff = u32_at(0x3c) as usize + 4;
-    let optional = coff + 20;
-    assert_eq!(u16_at(optional), 0x20b, "the fixture is PE32+");
-    let image_base = u64_at(optional + 24);
-    let sections = optional + u16_at(coff + 16) as usize;
-    let file_offset = |address: u64| {
-        let rva = address.checked_sub(image_base).unwrap();
-        for index in 0..u16_at(coff + 2) as usize {
-            let section = sections + index * 40;
-            let base = u32_at(section + 12) as u64;
-            let length = u32_at(section + 16) as u64;
-            if rva >= base && rva - base < length {
-                return (u32_at(section + 20) as u64 + rva - base) as usize;
-            }
-        }
-        panic!("constructor pointer address outside initialized PE sections");
-    };
-    let map = std::fs::read_to_string(image.with_extension("map")).unwrap();
-    let rows: Vec<_> = map
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            let symbol = *fields.get(1)?;
-            if symbol != "ctor" && symbol != "ctor_ptr" {
-                return None;
-            }
-            let address = u64::from_str_radix(fields.get(2)?, 16).ok()?;
-            let member = fields.get(3)?.rsplit([':', '/', '\\']).next()?;
-            Some((symbol, address, member.chars().next()?))
-        })
-        .collect();
-    let mut slots: Vec<_> = rows.iter().filter(|row| row.0 == "ctor_ptr").map(|row| row.1).collect();
-    slots.sort_unstable();
-    slots
-        .into_iter()
-        .map(|slot| {
-            let target = u64_at(file_offset(slot));
-            rows.iter().find(|row| row.0 == "ctor" && row.1 == target).expect("pointer names a constructor").2
-        })
-        .collect()
 }

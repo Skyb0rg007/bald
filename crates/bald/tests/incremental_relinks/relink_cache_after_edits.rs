@@ -147,10 +147,7 @@ fn ctf_dump(image: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).lines().skip(2).collect::<Vec<_>>().join("\n")
 }
 
-/// GNU-mode links merge the inputs' `-gctf` dictionaries into the output's
-/// `.ctf`, so a re-placing patch must rewrite it.
-#[test]
-fn replaced_object_types_reach_the_merged_ctf() {
+fn ctf_edit(wl: &str, first: &str, second: &str) -> Option<(tempfile::TempDir, String)> {
     let probe = tempfile::tempdir().unwrap();
     let ctf = Command::new("gcc")
         .args(["-gctf", "-c", "-x", "c", "/dev/null", "-o"])
@@ -159,25 +156,36 @@ fn replaced_object_types_reach_the_merged_ctf() {
         .is_ok_and(|output| output.status.success());
     if !ctf || !available("objdump") {
         eprintln!("skipping: gcc -gctf or objdump not available");
-        return;
+        return None;
     }
     let temp = gnu_dir();
     let dir = temp.path();
     write(dir, "main.c", "#include <stdio.h>\nint k(void);\nint main(void) { printf(\"%d\\n\", k()); return 0; }\n");
-    write(dir, "a.c", "int k(void) { return 5; }\n");
+    write(dir, "a.c", first);
     gcc(dir, "0", &["-O1", "-gctf", "-c", "main.c", "a.c"]);
-    let link = ["-Wl,--stats,--no-fork,--incremental", "main.o", "a.o", "-o"];
+    let link = [wl, "main.o", "a.o", "-o"];
     let cache = dir.join("app.cache");
     let cache = cache.to_str().unwrap();
     gcc(dir, cache, &[&link[..], &["app"]].concat());
-    write(
-        dir,
-        "a.c",
-        "struct extra { long a; char b[3]; };\nstruct extra gx;\nint k(void) { return 6 + (int)gx.a; }\n",
-    );
+    write(dir, "a.c", second);
     gcc(dir, "0", &["-O1", "-gctf", "-c", "a.c"]);
     let stats = gcc(dir, cache, &[&link[..], &["app"]].concat());
     gcc(dir, "0", &[&link[..], &["fresh"]].concat());
+    Some((temp, stats))
+}
+
+/// GNU-mode links merge the inputs' `-gctf` dictionaries into the output's
+/// `.ctf`, so a re-placing patch must rewrite it.
+#[test]
+fn replaced_object_types_reach_the_merged_ctf() {
+    let Some((temp, stats)) = ctf_edit(
+        "-Wl,--stats,--no-fork,--incremental",
+        "int k(void) { return 5; }\n",
+        "struct extra { long a; char b[3]; };\nstruct extra gx;\nint k(void) { return 6 + (int)gx.a; }\n",
+    ) else {
+        return;
+    };
+    let dir = temp.path();
     let fresh = ctf_dump(&dir.join("fresh"));
     assert!(fresh.contains("gx -> ") && fresh.contains("struct extra"), "fresh link CTF: {fresh}");
     let relinked = ctf_dump(&dir.join("app"));
@@ -191,37 +199,14 @@ fn replaced_object_types_reach_the_merged_ctf() {
 /// size, so the relink takes the in-place patch, which must still rewrite `.ctf`.
 #[test]
 fn in_place_patch_rewrites_the_merged_ctf() {
-    let probe = tempfile::tempdir().unwrap();
-    let ctf = Command::new("gcc")
-        .args(["-gctf", "-c", "-x", "c", "/dev/null", "-o"])
-        .arg(probe.path().join("p.o"))
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !ctf || !available("objdump") {
-        eprintln!("skipping: gcc -gctf or objdump not available");
-        return;
-    }
-    let temp = gnu_dir();
-    let dir = temp.path();
-    write(dir, "main.c", "#include <stdio.h>\nint k(void);\nint main(void) { printf(\"%d\\n\", k()); return 0; }\n");
-    write(
-        dir,
-        "a.c",
+    let Some((temp, stats)) = ctf_edit(
+        "-Wl,--stats,--no-fork",
         "struct extra { long a; char b[3]; };\nstruct extra gx;\nint k(void) { return 6 + (int)gx.a; }\n",
-    );
-    gcc(dir, "0", &["-O1", "-gctf", "-c", "main.c", "a.c"]);
-    let link = ["-Wl,--stats,--no-fork", "main.o", "a.o", "-o"];
-    let cache = dir.join("app.cache");
-    let cache = cache.to_str().unwrap();
-    gcc(dir, cache, &[&link[..], &["app"]].concat());
-    write(
-        dir,
-        "a.c",
         "struct extra { long q; char b[3]; };\nstruct extra gx;\nint k(void) { return 7 + (int)gx.q; }\n",
-    );
-    gcc(dir, "0", &["-O1", "-gctf", "-c", "a.c"]);
-    let stats = gcc(dir, cache, &[&link[..], &["app"]].concat());
-    gcc(dir, "0", &[&link[..], &["fresh"]].concat());
+    ) else {
+        return;
+    };
+    let dir = temp.path();
     let fresh = ctf_dump(&dir.join("fresh"));
     assert!(fresh.contains("] q: "), "fresh link CTF: {fresh}");
     let relinked = ctf_dump(&dir.join("app"));

@@ -1,49 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::readelf;
-use bald_test_support_base::bald_executable;
+use crate::support::{checked, edit_and_relink, readelf, scratch};
 use bald_test_support_base::elf_tools::available;
-use std::path::Path;
 use std::process::Command;
-
-fn scratch() -> tempfile::TempDir {
-    let temp = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
-    temp
-}
-
-/// Runs `program` in `dir` with `args` and relink cache `cache`; returns
-/// stderr.
-fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
-    let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
-    assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// Links `objects` with `gcc -B<dir>` and `link` under a cache with
-/// `--incremental`, writes `edit` and recompiles it with `compile`,
-/// relinks under the cache (`out`) and links fresh (`fresh`). Returns the
-/// relink's stats.
-fn edit_and_relink(dir: &Path, compile: &[&str], edit: (&str, &str), objects: &[&str], link: &[&str]) -> String {
-    let cache = dir.join("cache");
-    let cache = cache.to_str().unwrap();
-    let bin = format!("-B{}", dir.display());
-    let link_to = |out: &str, cache: &str, extra: &[&str]| {
-        let mut args: Vec<&str> = vec![&bin];
-        args.extend_from_slice(objects);
-        args.extend_from_slice(&["-o", out]);
-        args.extend_from_slice(link);
-        args.extend_from_slice(extra);
-        checked(dir, "gcc", cache, &args)
-    };
-    link_to("out", cache, &["-Wl,--incremental,--no-fork"]);
-    std::fs::write(dir.join(edit.0), edit.1).unwrap();
-    let mut args = compile.to_vec();
-    args.extend_from_slice(&["-c", edit.0]);
-    checked(dir, "gcc", "0", &args);
-    let stats = link_to("out", cache, &["-Wl,--incremental,--no-fork,--stats"]);
-    link_to("fresh", "0", &[]);
-    stats
-}
 
 /// The same holds for a weak `.symver` reference and for ld.lld links (a
 /// plain-named reference that goes links in full: `new_fn loses its last import
@@ -54,7 +12,7 @@ fn gnu_patch_drops_a_version_only_a_symver_reference_required() {
         eprintln!("skipping: gcc or readelf not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld"]);
     let dir = temp.path();
     std::fs::write(dir.join("lib.c"), "int old_fn(int x) { return x * 10; }\nint new_fn(int x) { return x + 7; }\n")
         .unwrap();
@@ -78,8 +36,15 @@ fn gnu_patch_drops_a_version_only_a_symver_reference_required() {
     checked(dir, "gcc", "0", &["-O1", "-fPIE", "-c", "main.c", "f.c"]);
     let edited =
         "int f(int x) { volatile int s = 1; for (int i = 0; i < x; i++) s = s * 3 + i ^ (s >> 2); return s; }\n";
-    let stats =
-        edit_and_relink(dir, &["-O1", "-fPIE"], ("f.c", edited), &["main.o", "f.o"], &["-L.", "-lv", "-Wl,-rpath,old"]);
+    let bin = format!("-B{}", dir.display());
+    let stats = edit_and_relink(
+        dir,
+        "gcc",
+        &["gcc", "-O1", "-fPIE"],
+        ("f.c", edited),
+        &[&bin, "main.o", "f.o"],
+        &["-L.", "-lv", "-Wl,-rpath,old"],
+    );
     let requires_v2 = |image: &str| readelf(&dir.join(image), "-V").contains("Name: V2");
     assert!(!requires_v2("fresh"), "fresh: {}", readelf(&dir.join("fresh"), "-V"));
     let run = |image: &str| Command::new(dir.join(image)).current_dir(dir).output().unwrap();
@@ -105,7 +70,7 @@ fn patch_merges_cet_properties_again_when_the_restricting_object_changes() {
         eprintln!("skipping: gcc or readelf not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld"]);
     let dir = temp.path();
     std::fs::write(
         dir.join("main.c"),
@@ -121,11 +86,13 @@ fn patch_merges_cet_properties_again_when_the_restricting_object_changes() {
     checked(dir, "gcc", "0", &["-O1", "-fcf-protection=branch", "-c", "f.c"]);
     // Only these two inputs participate in the AND property. Distribution CRT
     // objects need not carry CET notes, even when GCC accepts the flags.
+    let bin = format!("-B{}", dir.display());
     let stats = edit_and_relink(
         dir,
-        &["-O1", "-fcf-protection=full"],
+        "gcc",
+        &["gcc", "-O1", "-fcf-protection=full"],
         ("f.c", source),
-        &["main.o", "f.o"],
+        &[&bin, "main.o", "f.o"],
         &["-nostdlib", "-Wl,-e,_start"],
     );
     let features = |image: &str| {

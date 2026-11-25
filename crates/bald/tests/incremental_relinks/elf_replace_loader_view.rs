@@ -1,25 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::readelf;
-use bald_test_support_base::bald_executable;
+use crate::support::{checked, edit_and_relink, readelf, scratch};
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
-
-fn scratch() -> tempfile::TempDir {
-    let temp = tempfile::tempdir().unwrap();
-    for name in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_executable(), temp.path().join(name)).unwrap();
-    }
-    temp
-}
-
-/// Runs `program` in `dir` with `args` and relink cache `cache`; returns
-/// stderr.
-fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
-    let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
-    assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
 
 /// Runs `program` with `LD_LIBRARY_PATH=libraries`: (success, stdout,
 /// stderr).
@@ -30,37 +13,6 @@ fn run_with(program: &Path, libraries: &Path) -> (bool, String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
-}
-
-/// Links `objects` with `driver` and `link` under a cache with
-/// `--incremental`, writes `edit` and recompiles it with `compile`,
-/// relinks under the cache (`out`) and links fresh (`fresh`). Returns the
-/// relink's stats.
-fn edit_and_relink(
-    dir: &Path,
-    driver: &str,
-    compile: &[&str],
-    edit: (&str, &str),
-    objects: &[&str],
-    link: &[&str],
-) -> String {
-    let cache = dir.join("cache");
-    let cache = cache.to_str().unwrap();
-    let link_to = |out: &str, cache: &str, extra: &[&str]| {
-        let mut args: Vec<&str> = objects.to_vec();
-        args.extend_from_slice(&["-o", out]);
-        args.extend_from_slice(link);
-        args.extend_from_slice(extra);
-        checked(dir, driver, cache, &args)
-    };
-    link_to("out", cache, &["-Wl,--incremental,--no-fork"]);
-    std::fs::write(dir.join(edit.0), edit.1).unwrap();
-    let mut args = compile.to_vec();
-    args.extend_from_slice(&["-c", edit.0]);
-    checked(dir, compile[0], "0", &args[1..]);
-    let stats = link_to("out", cache, &["-Wl,--incremental,--no-fork,--stats"]);
-    link_to("fresh", "0", &[]);
-    stats
 }
 
 /// A function body with room to move: a re-placing patch moves a grown
@@ -78,7 +30,7 @@ fn lld_patch_keeps_a_weakly_needed_version_weak() {
         eprintln!("skipping: clang, gcc or readelf not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld", "ld.lld"]);
     let dir = temp.path();
     let library = "int needed_fn(int x) { return x * 10; }\nint optional_fn(int x) { return x + 7; }\n";
     std::fs::write(dir.join("lib.c"), library).unwrap();
@@ -131,7 +83,7 @@ fn gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol() {
         eprintln!("skipping: g++ not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld", "ld.lld"]);
     let dir = temp.path();
     std::fs::write(
         dir.join("main.cpp"),
@@ -169,7 +121,7 @@ fn patch_drops_a_copy_relocation_whose_last_direct_read_goes() {
         eprintln!("skipping: gcc or readelf not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld", "ld.lld"]);
     let dir = temp.path();
     let library = |n: usize| {
         let values = (1..=n).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");

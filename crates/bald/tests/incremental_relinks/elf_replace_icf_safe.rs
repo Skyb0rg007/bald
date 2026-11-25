@@ -1,24 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::stdout_of;
-use bald_test_support_base::bald_executable;
+use crate::support::{checked, scratch, stdout_of};
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
-use std::process::Command;
-
-/// Runs `program` in `dir` with `args` and relink cache `cache`; returns
-/// stderr.
-fn checked(dir: &Path, program: &str, cache: &str, args: &[&str]) -> String {
-    let output = Command::new(program).current_dir(dir).env("BALD_CACHE", cache).args(args).output().unwrap();
-    assert!(output.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn scratch() -> tempfile::TempDir {
-    let temp = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld.lld")).unwrap();
-    temp
-}
 
 fn link(dir: &Path, linker: Option<&Path>, cache: &str, objects: &[&str], extra: &[&str], out: &str) -> String {
     let ld_path = format!("--ld-path={}", linker.map_or_else(|| dir.join("ld.lld"), Path::to_path_buf).display());
@@ -38,7 +22,7 @@ fn lld_icf_safe_patch_unfolds_functions_an_edit_makes_address_significant() {
         eprintln!("skipping: clang not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld.lld"]);
     let dir = temp.path();
     let cache = dir.join("cache");
     let cache = cache.to_str().unwrap();
@@ -87,7 +71,7 @@ fn lld_patch_unbinds_a_weak_reference_when_a_lazy_object_is_no_longer_loaded() {
         eprintln!("skipping: gcc or clang not available");
         return;
     }
-    let temp = scratch();
+    let temp = scratch(&["ld.lld"]);
     let dir = temp.path();
     let cache = dir.join("cache");
     let cache = cache.to_str().unwrap();

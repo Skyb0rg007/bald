@@ -244,16 +244,22 @@ fn a_newer_winsysroot_toolset_invalidates_null() {
 
 #[test]
 fn code_edit_patches_image_and_pdb_identically_to_full_link() {
+    fixed_size_edit(P::cc, &[], true);
+}
+
+fn fixed_size_edit(cc: fn(&P, &str, &str) -> PathBuf, args: &[&str], runs: bool) {
     if !tools() {
         return;
     }
     let t = P::new();
-    let o = t.cc("entry.c", "int entry(void){return 42;}");
-    link(&t, &o, &[]);
-    t.cc("entry.c", "int entry(void){return 43;}");
-    assert_patched(&link(&t, &o, &[]), "");
-    equal_to_scratch(&t, &o, &[]);
-    assert_exit(&t, 43);
+    let o = cc(&t, "entry.c", "int entry(void){return 42;}");
+    link(&t, &o, args);
+    cc(&t, "entry.c", "int entry(void){return 43;}");
+    assert_patched(&link(&t, &o, args), "");
+    equal_to_scratch(&t, &o, args);
+    if runs {
+        assert_exit(&t, 43);
+    }
 }
 
 /// A FIFO among the files an incremental link keeps beside its cache holds
@@ -377,15 +383,7 @@ fn null_and_patch_keep_dependency_reports() {
 
 #[test]
 fn arm64_fixed_size_edit_matches_fresh_pdb_and_image() {
-    if !tools() {
-        return;
-    }
-    let t = P::new();
-    let o = t.cc_arm64("entry.c", "int entry(void){return 42;}");
-    link(&t, &o, &["/machine:arm64"]);
-    t.cc_arm64("entry.c", "int entry(void){return 43;}");
-    assert_patched(&link(&t, &o, &["/machine:arm64"]), "");
-    equal_to_scratch(&t, &o, &["/machine:arm64"]);
+    fixed_size_edit(P::cc_arm64, &["/machine:arm64"], false);
 }
 
 #[test]
