@@ -86,7 +86,7 @@ fn a_damaged_unrequested_page_does_not_invalidate_independent_keys() {
 }
 
 #[test]
-fn an_individually_large_value_and_small_legacy_bases_remain_supported() {
+fn an_individually_large_value_and_small_bases_are_supported() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
     let small = initial(&s, vec![(1, vec![2]), (3, vec![4])]).unwrap();
@@ -232,7 +232,7 @@ fn id(bytes: &[u8]) -> [u8; 16] {
 }
 
 #[test]
-fn overlapping_legacy_values_keep_independent_sparse_edits() {
+fn overlapping_values_keep_independent_sparse_edits() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
     let root = initial(&s, vec![(1, vec![3; 8]), (2, vec![4; 8])]).unwrap();

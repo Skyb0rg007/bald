@@ -14,16 +14,16 @@ fn session(dir: &Path) -> Arc<Session> {
 }
 
 #[test]
-fn local_pages_preserve_legacy_readers_and_sparse_updates() {
+fn local_and_full_pages_read_alike_and_take_sparse_updates() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
     let rows = || (0u128..512).map(|n| (2 * n, vec![7; 32])).collect();
-    let legacy = initial(&s, rows()).unwrap();
+    let full = initial(&s, rows()).unwrap();
     let local = initial_local(&s, rows()).unwrap();
     let small = initial_local(&s, vec![(1, vec![9])]).unwrap();
     s.save();
     let s = session(dir.path());
-    assert_eq!(s.retained(legacy).unwrap()[0], 1);
+    assert_eq!(s.retained(full).unwrap()[0], 1);
     assert_eq!(s.retained(small).unwrap()[0], 1);
     let index = s.retained(local).unwrap();
     assert_eq!(index[0], 6);
@@ -36,7 +36,7 @@ fn local_pages_preserve_legacy_readers_and_sparse_updates() {
         assert_eq!(bytes[0], 1);
         assert!(bytes.len() <= 4096);
     }
-    for root in [legacy, local] {
+    for root in [full, local] {
         let mut tree = Tree::new(&s, root).unwrap();
         assert_eq!(tree.get(512).unwrap().unwrap().as_ref(), &[7; 32]);
         assert!(tree.get(513).unwrap().is_none());

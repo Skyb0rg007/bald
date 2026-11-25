@@ -101,7 +101,7 @@ pub(crate) fn replace(bytes: &[u8], key: u128, value: &[u8]) -> Option<Vec<u8>> 
     if current.len() != value.len() {
         return None;
     }
-    // Legacy readers accept noncanonical rows. Copying a value in-place must
+    // The reader accepts noncanonical rows. Copying a value in-place must
     // never modify another row that happens to alias the same payload range.
     let mut end = 0usize;
     for row in base.rows {
