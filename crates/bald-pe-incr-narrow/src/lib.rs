@@ -7,7 +7,7 @@ use bald_pe_incr_state::state::State;
 use bald_pe_incremental::incremental;
 use std::collections::BTreeMap;
 
-/// Prepare a narrow edit only when the legacy proof freezes all bindings,
+/// Prepare a narrow edit only when the in-slot proof freezes all bindings,
 /// relocation fields, type records and contribution lengths. It cannot move
 /// sections, change the type/global maps, or introduce interior references.
 pub fn patch<D: AsRef<[u8]>>(

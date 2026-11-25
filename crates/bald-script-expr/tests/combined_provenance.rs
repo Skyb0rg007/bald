@@ -3,12 +3,12 @@ use bald_script_expr::Expr;
 use bald_script_expr::eval::{SymbolSection, eval_in_section};
 use std::cell::Cell;
 
-struct Legacy {
+struct SeparateQueries {
     relative: bool,
     sections: Cell<usize>,
     origins: Cell<usize>,
 }
-impl BaseEnv for Legacy {
+impl BaseEnv for SeparateQueries {
     fn dot(&self) -> u64 {
         0
     }
@@ -37,7 +37,7 @@ impl BaseEnv for Legacy {
     }
 }
 struct Combined {
-    legacy: Legacy,
+    separate: SeparateQueries,
     lld: bool,
     reads: Cell<usize>,
 }
@@ -64,10 +64,10 @@ impl BaseEnv for Combined {
         4096
     }
     fn symbol_section(&self, name: &[u8]) -> Option<SectionRef> {
-        self.legacy.symbol_section(name)
+        self.separate.symbol_section(name)
     }
     fn symbol_from_dot(&self, name: &[u8]) -> bool {
-        self.legacy.symbol_from_dot(name)
+        self.separate.symbol_from_dot(name)
     }
     fn symbol_provenance(&self, _: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
         self.reads.set(self.reads.get() + 1);
@@ -75,9 +75,9 @@ impl BaseEnv for Combined {
     }
 }
 #[test]
-fn default_adapter_preserves_legacy_answers_and_skips_origin_for_absolute_values() {
+fn default_adapter_preserves_separate_answers_and_skips_origin_for_absolute_values() {
     for relative in [false, true] {
-        let env = Legacy { relative, sections: Cell::new(0), origins: Cell::new(0) };
+        let env = SeparateQueries { relative, sections: Cell::new(0), origins: Cell::new(0) };
         assert_eq!(
             env.symbol_provenance(b"alias"),
             (
@@ -90,10 +90,10 @@ fn default_adapter_preserves_legacy_answers_and_skips_origin_for_absolute_values
     }
 }
 #[test]
-fn lld_reads_combined_provenance_once_while_gnu_keeps_its_legacy_query() {
+fn lld_reads_combined_provenance_once_while_gnu_keeps_separate_queries() {
     for lld in [false, true] {
         let env = Combined {
-            legacy: Legacy { relative: true, sections: Cell::new(0), origins: Cell::new(0) },
+            separate: SeparateQueries { relative: true, sections: Cell::new(0), origins: Cell::new(0) },
             lld,
             reads: Cell::new(0),
         };
@@ -110,7 +110,7 @@ fn lld_reads_combined_provenance_once_while_gnu_keeps_its_legacy_query() {
             )
         );
         assert_eq!(env.reads.get(), usize::from(lld));
-        assert_eq!(env.legacy.sections.get(), usize::from(!lld));
-        assert_eq!(env.legacy.origins.get(), 0);
+        assert_eq!(env.separate.sections.get(), usize::from(!lld));
+        assert_eq!(env.separate.origins.get(), 0);
     }
 }

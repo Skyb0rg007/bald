@@ -71,7 +71,7 @@ pub struct OutputFormatEvent {
 pub struct Script {
     /// `ENTRY(symbol)`.
     pub entry: Option<bald_script_name::Name>,
-    /// Legacy text view used during initial argument processing, including
+    /// Text view used during initial argument processing, including
     /// Bald raw-image extensions. `output_formats` retains typed names and
     /// actual encounter positions for first-declaration ELF semantics.
     /// A three-name form is encoded here as "default,big,little".

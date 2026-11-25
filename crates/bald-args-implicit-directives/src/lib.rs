@@ -151,7 +151,7 @@ pub enum Replay {
 }
 
 /// Check borrowed effects before cloning complete common/ELF/layout arguments.
-/// Legacy target names have already served input validation; only typed replay
+/// The textual target names have already served input validation; only typed replay
 /// changes the selected output constraint here, exactly as `apply` does.
 pub fn replay(common: &CommonArgs<'_>, elf: &ElfArgs, scripts: &[ImplicitScript]) -> Result<Replay> {
     if scripts.iter().any(ImplicitScript::has_other_directives)

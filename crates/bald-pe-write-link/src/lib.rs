@@ -560,7 +560,7 @@ fn link_output<'a>(
     let pseudo_state = if recorded.is_some() { pseudo_relocs.snapshot(&prepared, pseudo_owned)? } else { None };
     // A section-backed private weak source gained native admission above.
     // If its election/placement forest cannot publish, retain the previous
-    // full-link behavior rather than introducing an unproved legacy snapshot.
+    // full-link behavior rather than introducing an unproved in-slot snapshot.
     let recorded = recorded.filter(|(_, state, _)| {
         state.is_some()
             || prepared.local_weak.iter().all(|alias| {

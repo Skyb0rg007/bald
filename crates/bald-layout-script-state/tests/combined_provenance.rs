@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use std::cell::Cell;
 
 #[test]
-fn combined_and_legacy_queries_preserve_body_current_previous_and_self_assignment_order() {
+fn combined_and_separate_queries_preserve_body_current_previous_and_self_assignment_order() {
     let dot = |id| SymbolSection::BodyDot(SectionRef::Output(id));
     let relative = |id| SymbolSection::Section(SectionRef::Output(id));
     let values = FxHashMap::from_iter([(b"current".to_vec(), 7), (b"absolute".to_vec(), 8), (b"bound".to_vec(), 9)]);

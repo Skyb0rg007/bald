@@ -1,14 +1,14 @@
-//! Retain legacy contribution proofs only where they can add capabilities.
+//! Retain in-slot contribution proofs only where they can add capabilities.
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_write_plan::PeOptions;
 use bald_pe_write_prepare::Prepared;
 use rustc_hash::FxHashSet;
 
-/// Plain PE32 objects need only the re-placing state. The legacy proof fixes
+/// Plain PE32 objects need only the re-placing state. The in-slot proof fixes
 /// their names, bindings, section kinds and relocation graph, and permits byte
 /// edits or growth within their slots: the re-placing engine covers these.
-/// Keep the legacy path for maps, header-owned data, weak aliases,
+/// Keep the in-slot path for maps, header-owned data, weak aliases,
 /// selection-sensitive COMDATs and every other special section. A later edit
 /// introducing such metadata cannot pass the old plain object's shape proof.
 pub fn inputs(
@@ -58,9 +58,9 @@ fn needs_legacy(object: &CoffObject<'_>, roles: &[Option<bald_pe_comdat::Comdat<
         {
             return true;
         }
-        // Legacy replay permits a non-call REL32 addend to change without
+        // In-slot replay permits a non-call REL32 addend to change without
         // relocating its external target. Re-placing may need an interior
-        // address proof which that old object did not record.
+        // address proof which the recorded object does not carry.
         let data = object.section_data(&object.sections[index]);
         if object.relocs(index).any(|relocation| {
             relocation.rtype == IMAGE_REL_I386_REL32
@@ -76,7 +76,7 @@ fn needs_legacy(object: &CoffObject<'_>, roles: &[Option<bald_pe_comdat::Comdat<
         let name = object.section_name_at(index);
         // C13 and ordinary type records use the same PDB rebuilding engine
         // in both paths. Precompiled/server and other debug sections retain
-        // their legacy proofs.
+        // their in-slot proofs.
         if matches!(name, b".llvm_addrsig" | b".debug$S" | b".debug$T" | b".debug$H") {
             continue;
         }
