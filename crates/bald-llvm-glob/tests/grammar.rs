@@ -18,3 +18,8 @@ fn malformed_globs_fail_before_matching() {
         assert!(normalize(text.as_bytes()).is_err(), "{text}");
     }
 }
+#[test]
+fn empty_negated_class_becomes_single_wildcard() {
+    assert_eq!(normalize(b"f[!]o").unwrap(), Some(b"f?o".to_vec()));
+    assert_eq!(normalize(b"[^]").unwrap(), Some(b"?".to_vec()));
+}

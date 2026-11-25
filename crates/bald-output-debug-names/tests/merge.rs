@@ -1,6 +1,10 @@
-mod reference;
 use bald_binary_read::endian::Endian;
 use bald_output_debug_names::merge;
+
+/// The DWARF 5 name hash: DJB over ASCII-lowercased bytes.
+fn djb(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(5381u32, |hash, byte| hash.wrapping_mul(33).wrapping_add(u32::from(byte.to_ascii_lowercase())))
+}
 
 fn unit(endian: Endian, cu: u32) -> Vec<u8> {
     let abbreviation = [1, 0x34, 3, 0x13, 4, 0x19, 0, 0, 0];
@@ -51,7 +55,7 @@ fn rejects_truncation_bad_counts_and_unsupported_units() {
 }
 
 #[test]
-fn name_scanning_and_hashing_preserve_complete_merged_bytes() {
+fn name_scanning_and_hashing_cover_every_length() {
     for endian in [Endian::Little, Endian::Big] {
         let mut strings = vec![0];
         let mut names = Vec::new();
@@ -73,13 +77,24 @@ fn name_scanning_and_hashing_preserve_complete_merged_bytes() {
             input[48..52].copy_from_slice(&endian.bytes32(offset));
             names.extend(input);
         }
-        let expected = reference::merge(&names, &strings, endian).unwrap();
-        assert_eq!(merge(&names, &strings, endian).unwrap(), expected);
+        let merged = merge(&names, &strings, endian).unwrap();
+        let word = |at: usize| endian.read32(&merged, at).unwrap();
+        assert_eq!([word(8), word(20), word(24)], [512, 512, 512]);
+        let hashes = 36 + 4 * 512 + 4 * 512;
+        let offsets = hashes + 4 * 512;
+        for row in 0..512 {
+            let string = word(offsets + 4 * row) as usize;
+            let name = &strings[string..string + strings[string..].iter().position(|&b| b == 0).unwrap()];
+            // Non-ASCII names keep the producer's hash.
+            let expected = if name.is_ascii() { djb(name) } else { 0x7c9b_0c46 };
+            assert_eq!(word(hashes + 4 * row), expected);
+        }
+        assert_eq!(merge(&merged, &strings, endian).unwrap(), merged);
     }
 }
 
 #[test]
-fn borrowed_word_tables_match_reference_at_unaligned_offsets_and_truncations() {
+fn borrowed_word_tables_read_unaligned_offsets_and_truncations() {
     for endian in [Endian::Little, Endian::Big] {
         for augmentation in [0, 1, 3] {
             for strings in [b"\0name\0".as_slice(), b"\0\xc3\x84\0"] {
@@ -88,7 +103,7 @@ fn borrowed_word_tables_match_reference_at_unaligned_offsets_and_truncations() {
                 bytes[32..36].copy_from_slice(&endian.bytes32(augmentation as u32));
                 let length = bytes.len() as u32 - 4;
                 bytes[..4].copy_from_slice(&endian.bytes32(length));
-                let expected = reference::merge(&bytes, strings, endian).unwrap();
+                let expected = merge(&bytes, strings, endian).unwrap();
                 let mut unaligned = vec![0x55];
                 unaligned.extend_from_slice(&bytes);
                 assert_eq!(merge(&unaligned[1..], strings, endian).unwrap(), expected);
@@ -97,15 +112,13 @@ fn borrowed_word_tables_match_reference_at_unaligned_offsets_and_truncations() {
                 for end in 4..bytes.len() {
                     let mut truncated = bytes[..end].to_vec();
                     truncated[..4].copy_from_slice(&endian.bytes32(end as u32 - 4));
-                    let actual = merge(&truncated, strings, endian);
-                    let expected = reference::merge(&truncated, strings, endian);
-                    assert_eq!(actual.is_ok(), expected.is_ok(), "{endian:?}: {end}");
-                    match (actual, expected) {
-                        (Ok(actual), Ok(expected)) => assert_eq!(actual, expected),
-                        (Err(actual), Err(expected)) => {
-                            assert_eq!(actual.to_string(), expected.to_string());
+                    // Only the trailing alignment padding may be cut off.
+                    match merge(&truncated, strings, endian) {
+                        Ok(actual) => {
+                            assert_eq!(actual, expected, "{endian:?}: {end}");
+                            assert!(bytes[end..].iter().all(|&b| b == 0), "{endian:?}: {end}");
                         }
-                        _ => unreachable!(),
+                        Err(_) => assert!(end < bytes.len()),
                     }
                 }
                 let bucket = 40 + augmentation;

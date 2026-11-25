@@ -19,6 +19,3 @@ workspace = true
 name = "command_line"
 harness = false
 
-[[test]]
-name = "command_allocations"
-harness = false

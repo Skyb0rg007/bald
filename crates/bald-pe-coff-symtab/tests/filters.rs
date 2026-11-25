@@ -1,5 +1,3 @@
-mod reference;
-
 use bald_coff::CoffObject;
 use bald_pe_coff_symtab::{Inputs, append};
 use bald_pe_names::names::NameMap;
@@ -63,7 +61,22 @@ fn records(bytes: &[u8]) -> Vec<(Vec<u8>, u32, i16, u16, u8)> {
         .collect()
 }
 
-fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoIterator<Item = u16>) {
+/// An image whose PE header is at 0x80, with no optional header, so its
+/// section headers start at 0x98.
+fn base() -> Vec<u8> {
+    let mut image = vec![0xab; 0x204];
+    image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+    image[0x94..0x96].copy_from_slice(&0u16.to_le_bytes());
+    image
+}
+
+/// The image and warnings `append` writes for each flag set over a fixture.
+fn build(
+    count: usize,
+    seed: usize,
+    retain_every: usize,
+    flags: impl IntoIterator<Item = u16>,
+) -> Vec<(Vec<u8>, Vec<String>)> {
     let names: Vec<_> = (0..count)
         .map(|i| {
             let index = i.wrapping_mul(4051).wrapping_add(seed) % count;
@@ -150,6 +163,7 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
     ];
     let local_rvas =
         [0, 1].map(|_| (0..count).map(|i| if i % 7 == 0 { u64::MAX } else { 0x1000 + i as u64 }).collect());
+    let mut outputs = Vec::new();
     for flags in flags {
         let inputs = Inputs {
             objects: &objects,
@@ -174,59 +188,120 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
             discard_locals: flags & 32 != 0,
             retain: (flags & 64 != 0).then_some(retain.as_slice()),
         };
-        let mut actual = vec![0xab; 0x204];
-        actual[60..64].copy_from_slice(&0x80u32.to_le_bytes());
-        actual[0x94..0x96].copy_from_slice(&0u16.to_le_bytes());
-        let mut expected = actual.clone();
-        let mut actual_warnings = vec!["earlier warning".to_owned()];
-        let mut expected_warnings = actual_warnings.clone();
-        append(&mut actual, &inputs, &mut actual_warnings);
-        reference::append(&mut expected, &inputs, &mut expected_warnings);
-        if actual != expected && count <= 17 {
-            eprintln!("actual records {:?}\nexpected records {:?}", records(&actual), records(&expected));
+        let mut actual = base();
+        let mut warnings = vec!["earlier warning".to_owned()];
+        append(&mut actual, &inputs, &mut warnings);
+        outputs.push((actual, warnings));
+    }
+    outputs
+}
+
+/// Sharding definitions and symbol records over threads changes nothing.
+fn same_on_one_and_four_threads(count: usize, seed: usize, retain_every: usize, flags: &[u16]) {
+    let [one, four] = [1, 4].map(|workers| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
+        pool.install(|| build(count, seed, retain_every, flags.iter().copied()))
+    });
+    for ((one, four), flags) in one.iter().zip(&four).zip(flags) {
+        assert!(one == four, "count={count} seed={seed} retain_every={retain_every} flags={flags}");
+    }
+}
+
+#[test]
+fn all_symbol_and_section_filters_are_thread_independent() {
+    let flags: Vec<u16> = (0..256).collect();
+    for count in [0, 1, 2, 17, 64] {
+        for seed in 0..4 {
+            same_on_one_and_four_threads(count, seed, 2, &flags);
         }
-        assert!(
-            actual == expected,
-            "count={count} seed={seed} flags={flags}; first differing byte {:?}; lengths {} / {}",
-            actual.iter().zip(&expected).position(|(a, b)| a != b),
-            actual.len(),
-            expected.len()
-        );
-        assert_eq!(actual_warnings, expected_warnings);
     }
 }
 
 #[test]
-fn all_symbol_and_section_filters_match_reference_bytes() {
-    for workers in [1, 4] {
-        rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
-            for count in [0, 1, 2, 17, 64] {
-                for seed in 0..4 {
-                    compare(count, seed, 2, 0..256);
-                }
-            }
-        });
-    }
+fn sharded_definitions_are_thread_independent() {
+    same_on_one_and_four_threads(17000, 7, 2, &[1, 3, 65, 67, 129, 131]);
 }
 
 #[test]
-fn sharded_definitions_match_reference_bytes() {
-    for workers in [1, 4] {
-        rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
-            compare(17000, 7, 2, [1, 3, 65, 67, 129, 131]);
-        });
+fn sparse_empty_and_complete_retention_are_thread_independent() {
+    for count in [17, 257, 17000] {
+        for retain_every in [0, 1, 3, 4, 5, 97] {
+            same_on_one_and_four_threads(count, 11, retain_every, &[65, 67, 193, 195]);
+        }
     }
 }
 
-#[test]
-fn sparse_empty_and_complete_retention_preserve_duplicate_survivors() {
-    for workers in [1, 4] {
-        rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
-            for count in [17, 257, 17000] {
-                for retain_every in [0, 1, 3, 4, 5, 97] {
-                    compare(count, 11, retain_every, [65, 67, 193, 195]);
-                }
-            }
-        });
+type Row = (String, u32, i16, u16, u8);
+
+fn rows(bytes: &[u8]) -> Vec<Row> {
+    if bytes.len() == 0x204 {
+        return Vec::new();
     }
+    let text = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
+    records(bytes)
+        .into_iter()
+        .map(|(name, value, section, kind, class)| (text(&name), value, section, kind, class))
+        .collect()
+}
+
+const LONG_NAME_WARNING: &str = "is longer than 8 characters and will use a non-standard string table";
+
+/// The order puts `.debug_info`'s header first.
+fn header_name(bytes: &[u8], k: usize) -> &[u8] {
+    &bytes[0x98 + k * 40..0xa0 + k * 40]
+}
+
+#[test]
+fn long_section_names_go_to_the_string_table_unless_disabled() {
+    let images = build(6, 0, 2, [0, 4, 8, 12, 16]);
+    let unchanged = [0xab; 8];
+    let strings = |bytes: &[u8], len: usize| bytes[bytes.len() - len..].to_vec();
+    let (all, warnings) = &images[0];
+    assert_eq!((header_name(all, 0), header_name(all, 1)), (&b"/4\0\0\0\0\0\0"[..], &b"/16\0\0\0\0\0"[..]));
+    assert_eq!(strings(all, 35), [&35u32.to_le_bytes()[..], b".debug_info\0.long.text.section\0"].concat());
+    assert_eq!(all.len(), 0x204 + 35);
+    assert_eq!(warnings, &["earlier warning"]);
+    // lld-link: only the discardable section's name.
+    let (discardable, _) = &images[1];
+    assert_eq!((header_name(discardable, 0), header_name(discardable, 1)), (&b"/4\0\0\0\0\0\0"[..], &unchanged[..]));
+    assert_eq!(strings(discardable, 16), [&16u32.to_le_bytes()[..], b".debug_info\0"].concat());
+    for (image, names) in [(&images[2], 2), (&images[3], 1)] {
+        assert_eq!(image.1.len(), 1 + names);
+        assert!(image.1[1..].iter().all(|warning| warning.ends_with(LONG_NAME_WARNING)));
+    }
+    assert!(images[3].1[1].starts_with("section name .debug_info "));
+    // GNU --disable-long-section-names without symbols writes nothing.
+    assert_eq!(images[4], (base(), vec!["earlier warning".to_owned()]));
+}
+
+#[test]
+fn symbols_follow_discard_retain_and_short_name_filters() {
+    let images = build(6, 0, 2, [1, 33, 65, 17]);
+    let symbols = rows(&images[0].0);
+    let row = |name: &str, value, section, kind, class| (name.to_owned(), value, section, kind, class);
+    let first = String::from_utf8_lossy(b"S00000\xff").into_owned();
+    assert_eq!(
+        symbols,
+        [
+            row("__imp_S00000", 1, 2, 32, 3),
+            row("S00004xxxx", 4, 2, 32, 2),
+            row("S00005", 5, 2, 32, 3),
+            row("__imp_S00000", 1, 2, 32, 3),
+            row("S00005", 5, 2, 32, 3),
+            row(&first, 0, 2, 0, 2),
+            row("S00003xxx", 3, 1, 0, 2),
+            row("S00005", 35, -1, 0, 2),
+            row("__imp_S00000", 1, 2, 0, 2),
+            row("__imp_S00003xxx", 3, 2, 0, 2),
+        ]
+    );
+    // GNU -x drops the static (class 3) symbols.
+    let externals: Vec<_> = symbols.iter().filter(|row| row.4 != 3).cloned().collect();
+    assert_eq!(rows(&images[1].0), externals);
+    // --retain-symbols-file keeps the listed names: every other input name.
+    let retained = [first.as_str(), "S00002xx", "S00004xxxx"];
+    let kept: Vec<_> = symbols.iter().filter(|row| retained.contains(&row.0.as_str())).cloned().collect();
+    assert_eq!(rows(&images[2].0), kept);
+    // Short section names change the headers, not the symbols.
+    assert_eq!(rows(&images[3].0), symbols);
 }

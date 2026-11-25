@@ -305,3 +305,19 @@ fn old_target_uses_absolute_rebases_and_legacy_pointer_format() {
     let segment = starts + u32::from_le_bytes(blob[starts + 4..starts + 8].try_into().unwrap()) as usize;
     assert_eq!(u16::from_le_bytes(blob[segment + 6..segment + 8].try_into().unwrap()), 2);
 }
+
+/// Page bounds near the top of the address space must not overflow, and
+/// unsorted fixups are sorted in place before chaining.
+#[test]
+fn high_segment_addresses_chain_without_overflow() {
+    let base = u64::MAX - 511;
+    let mut image = vec![0u8; 512];
+    let segments = [SegmentSpan { offset: base, size: 511, file_offset: 0 }];
+    let mut fixups = [rebase(base + 16, 0x30), rebase(base + 8, 0x20), rebase(base, 0x10)];
+    let blob = build(&mut image, &segments, &mut fixups, &[], 0x1000, false).unwrap();
+    assert_eq!(fixups.map(|fixup| fixup.offset), [base, base + 8, base + 16]);
+    assert!([0, 8, 16].iter().all(|&at| u64_at(&image, at) != 0));
+    let (_, starts, ..) = hdr(&blob);
+    let segment_info = starts as usize + u32_at(&blob, starts as usize + 4) as usize;
+    assert_eq!(u16_at(&blob, segment_info + 20), 1, "page_count");
+}

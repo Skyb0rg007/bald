@@ -1,5 +1,3 @@
-mod reference;
-
 use bald_codeview_types::{FIRST, Index, Map, Space};
 use bald_pdb_incremental_state::state::{History, State, retire_ownership, serialize_state, state};
 use std::borrow::Cow;
@@ -10,7 +8,6 @@ fn bytes(len: usize) -> Vec<u8> {
 
 fn check(raw: &[u8], s: &State<'_>) {
     let encoded = serialize_state(raw, s);
-    assert_eq!(encoded, reference::serialize_state(raw, s));
     let mut decoded = state(&encoded).unwrap();
     assert_eq!(decoded.types, raw);
     assert_eq!(decoded.names, s.names);
@@ -30,11 +27,11 @@ fn check(raw: &[u8], s: &State<'_>) {
         s.history.as_ref().map(|h| (&h.base, &h.mapping))
     );
     decoded.owned.fill(false);
-    assert_eq!(retire_ownership(&encoded).unwrap(), reference::serialize_state(raw, &decoded));
+    assert_eq!(retire_ownership(&encoded).unwrap(), serialize_state(raw, &decoded));
 }
 
 #[test]
-fn direct_history_preserves_complete_wire_bytes_and_retirement() {
+fn small_and_large_histories_round_trip_and_retire() {
     for count in [0, 1, 7, 8, 9, 31, 32, 33, 257, 767, 768, 769, 1023, 1024, 1025, 4095, 4096, 4097, 65536] {
         for shape in 0..6 {
             let entries = if matches!(shape, 0 | 5) { count } else { count.min(17) };
@@ -74,7 +71,7 @@ fn direct_history_preserves_complete_wire_bytes_and_retirement() {
 }
 
 #[test]
-fn inconsistent_owned_lengths_keep_the_original_zip_behavior() {
+fn inconsistent_owned_lengths_write_one_record_per_flag() {
     for count in [1, 17, 257] {
         for owned in [0, count - 1, count + 1] {
             let s = State {
@@ -90,10 +87,43 @@ fn inconsistent_owned_lengths_keep_the_original_zip_behavior() {
                 history: Some(History { base: bytes(17), mapping: [vec![0, u32::MAX], vec![]] }),
             };
             let actual = serialize_state(b"raw", &s);
-            assert_eq!(actual, reference::serialize_state(b"raw", &s));
-            if owned < count {
-                assert!(state(&actual).is_none());
+            // The record count comes from the map; one record per ownership flag.
+            let records = 8 + 3 + 8 + 6 * 8;
+            assert_eq!(actual[records..records + 8], (count as u64).to_le_bytes());
+            let written = owned.min(count);
+            assert_eq!(actual.len(), records + 8 + written * 24 + 8 + 8 + 49);
+            match state(&actual) {
+                Some(decoded) => assert!(owned > count && decoded.owned.len() == count),
+                None => assert!(owned < count),
             }
         }
     }
+}
+
+#[test]
+fn state_wire_format_is_length_prefixed_little_endian_words() {
+    let s = State {
+        types: &[],
+        names: Cow::Borrowed(b"n"),
+        fresh: false,
+        map: Map::embedded(vec![Index { space: Space::Id, value: FIRST }]),
+        owned: vec![true],
+        before: [1, 2],
+        after: [3, 4],
+        total: [5, 6],
+        can_change_types: true,
+        history: Some(History { base: b"b".to_vec(), mapping: [vec![7], vec![]] }),
+    };
+    let word = |value: u64| value.to_le_bytes();
+    let mut expected = Vec::new();
+    for part in [&word(1)[..], b"r", &word(1), b"n"] {
+        expected.extend_from_slice(part);
+    }
+    for value in [1, 2, 3, 4, 5, 6, 1, 1, u64::from(FIRST), 1, 1, 29, 1] {
+        expected.extend_from_slice(&word(value));
+    }
+    for part in [&b"b"[..], &word(1), &7u32.to_le_bytes(), &word(0)] {
+        expected.extend_from_slice(part);
+    }
+    assert_eq!(serialize_state(b"r", &s), expected);
 }

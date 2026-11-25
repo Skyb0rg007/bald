@@ -10241,7 +10241,6 @@ dependencies = [
  "bald-parallel-write",
  "bald-rayon",
  "hashbrown 0.15.5",
- "rustc-hash",
 ]
 
 [[package]]

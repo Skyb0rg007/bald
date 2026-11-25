@@ -1,4 +1,3 @@
-mod wire_reference;
 use bald_env::CacheMode;
 use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_storage::LinkStorage;
@@ -174,6 +173,23 @@ fn utf8_names_keep_input_and_stable_tie_order() {
     assert_eq!(result.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 1, 2]);
 }
 
+/// The cache's section record, written out field by field.
+fn section_wire(s: &OutSec) -> String {
+    let text = |value: &str| serde_json::to_string(value).unwrap();
+    format!(
+        r#"{{"segment":{},"name":{},"flags":{},"align":{},"size":{},"addr":{},"offset":{},"zerofill":{},"reserved1":{},"reserved2":{}}}"#,
+        text(&s.segname),
+        text(&s.sectname),
+        s.flags,
+        s.align_pow2,
+        s.size,
+        s.addr,
+        s.offset,
+        s.zerofill,
+        s.reserved1,
+        s.reserved2
+    )
+}
 fn reference_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
     let options = LayoutOptions {
         sectalign: &[],
@@ -204,12 +220,12 @@ fn reference_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
         key.word(word);
     }
     for section in sections {
-        key.bytes(&wire_reference::section(section));
+        key.bytes(section_wire(section).as_bytes());
     }
     key.finish()
 }
 #[test]
-fn borrowed_serialization_preserves_original_keys_bytes_and_replay() {
+fn cache_keys_records_and_replay_use_the_section_wire_format() {
     let temp = tempfile::tempdir().unwrap();
     let mut sections = vec![
         section("__aé", S_ATTR_PURE_INSTRUCTIONS, true),
@@ -227,10 +243,15 @@ fn borrowed_serialization_preserves_original_keys_bytes_and_replay() {
         let key = reference_key(&sections, &header);
         let cold = session(&temp.path().join(format!("new-{incremental}")));
         let mut expected = run(sections.clone(), &header, Arch::Arm64, OutputMode::StaticExecutable, Some(&cold));
-        let original_bytes = wire_reference::plan(&expected.0, &expected.1);
-        assert_eq!(cold.recorded(key).unwrap().as_ref(), original_bytes);
-        // A distinctive parent result proves actual replay through the old key.
-        let mut stored: serde_json::Value = serde_json::from_slice(&original_bytes).unwrap();
+        let recorded = cold.recorded(key).unwrap();
+        let mut stored: serde_json::Value = serde_json::from_slice(&recorded).unwrap();
+        assert_eq!(stored["sections"].as_array().unwrap().len(), sections.len());
+        assert_eq!(stored["sections"][1]["name"], "__quote\"");
+        assert_eq!(stored["sections"][4]["reserved2"], 17);
+        assert_eq!(stored["text_vm"], expected.0.text_vmsize);
+        assert_eq!(stored["linkedit"], expected.0.linkedit_fileoff);
+        assert_eq!(stored["commands"], expected.0.sizeofcmds);
+        // A distinctive parent result proves actual replay through the key.
         stored["text_vm"] = serde_json::json!(0x12345u64);
         let bytes = serde_json::to_vec(&stored).unwrap();
         let path = temp.path().join(format!("legacy-{incremental}"));
