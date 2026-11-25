@@ -6,6 +6,7 @@ mod auto_import;
 mod comdat_selection_safety;
 mod common_archives;
 mod common_import;
+mod common_providers;
 mod default_merges;
 mod guard_stride;
 mod import_guid;

@@ -1,119 +1,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::lto_harness::{Case, Style};
+use crate::support::assert_clean;
 
-use crate::support::{assert_clean, needed, works};
-use bald_test_support_base::bald_executable;
-
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    /// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
-    /// `None` (test skipped) when gcc or ar is missing.
-    fn new() -> Option<Self> {
-        Self::with_gnu(Path::new(GNU_LD))
-    }
-
-    fn with_gnu(reference: &Path) -> Option<Self> {
-        if !works("gcc", &["--version"]) || !works("ar", &["--version"]) {
-            eprintln!("skipping: gcc or ar unavailable");
-            return None;
-        }
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
-            let bin = dir.join(name);
-            std::fs::create_dir(&bin).unwrap();
-            for alias in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
-            }
-        }
-        Some(Self { _tmp: tmp, dir })
-    }
-
-    /// Whether `driver -flto` objects can be built and linked here (for
-    /// clang: the LLVM gold plugin is installed).
-    fn lto(&self, driver: &str) -> bool {
-        self.write("probe.c", "int probe(void) { return 0; }\n");
-        let built = Command::new(driver)
-            .args(["-flto", "-c", "probe.c", "-o", "probe_ir.o"])
-            .current_dir(&self.dir)
-            .output()
-            .is_ok_and(|out| out.status.success());
-        let plugin = driver != "clang"
-            || Command::new("clang")
-                .arg("-print-file-name=LLVMgold.so")
-                .output()
-                .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file());
-        built && plugin
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn run(&self, program: &str, args: &[&str]) {
-        let out = Command::new(program).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// `<driver> -B<linker>/ -L. <args>`, then runs the program: its output
-    /// followed by `needed: <DT_NEEDED other than libc>`, or `link failed:
-    /// <diagnostics>`.
-    fn link_and_run(&self, linker: &str, driver: &str, out: &str, args: &[&str]) -> String {
-        let mut command = Command::new(driver);
-        if driver == "clang" {
-            command.arg("-fuse-ld=bfd");
-        }
-        let link = command
-            .arg(format!("-B{}/{linker}/", self.dir.display()))
-            .arg("-L.")
-            .args(args)
-            .arg(format!("-Wl,-rpath,{}", self.dir.display()))
-            .arg("-o")
-            .arg(out)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap();
-        if !link.status.success() {
-            return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
-        }
-        let run = Command::new(self.dir.join(out)).current_dir(&self.dir).output().unwrap();
-        assert!(run.status.success(), "{linker} {out} runtime failed: {run:?}");
-        let mut text = String::from_utf8_lossy(&run.stdout).into_owned();
-        text.push_str(&format!("needed: {}\n", needed(&self.dir.join(out)).join(" ")));
-        text
-    }
-
-    /// COMMON probes are optional for claim-file-v2 and retained by legacy hooks.
-    fn check_probe(&self, out: &str, args: &[&str], known: &[&str]) -> String {
-        let expected = self.link_and_run("gnu", "gcc", &format!("{out}.gnu"), args);
-        assert!(known.contains(&expected.as_str()), "GNU probe behavior changed ({out}): {expected:?}");
-        let bald = self.link_and_run("bald", "gcc", &format!("{out}.bald"), args);
-        if bald == expected { String::new() } else { format!("{out}: GNU gave {expected:?}, bald gave {bald:?}") }
-    }
-
-    /// Links with bald; when GNU ld 2.44 is installed, first checks that it
-    /// still gives `expected`. Returns a failure line, or an empty string.
-    fn check(&self, driver: &str, out: &str, args: &[&str], expected: &str, why: &str) -> String {
-        if Path::new(GNU_LD).is_file() {
-            let reference = self.link_and_run("gnu", driver, &format!("{out}.gnu"), args);
-            assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({out})");
-        }
-        let bald = self.link_and_run("bald", driver, &format!("{out}.bald"), args);
-        if bald != expected {
-            return format!("{out}: {why}: expected {expected:?}, bald gave {bald:?}");
-        }
-        String::new()
-    }
-}
+const STYLE: Style = Style { search_dir: true, must_run: true, needed: true, shared_driver: None };
 
 /// GNU ld 2.44: a shared library's (strong) definition displaces an IR
 /// COMMON exactly as it displaces a native one, whichever comes first: (A)
@@ -128,7 +18,7 @@ impl Case {
 /// stays needed: `101 101 0`.
 #[test]
 fn gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     if !case.lto("clang") {
         eprintln!("skipping: clang LLVMgold LTO unavailable");
         return;
@@ -196,7 +86,7 @@ fn gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition() {
 /// `202`.
 #[test]
 fn gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     if !case.lto("gcc") {
         eprintln!("skipping: gcc LTO unavailable");
         return;
@@ -236,7 +126,7 @@ fn gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_l
 /// does GNU ld bind to `libS1.so`.
 #[test]
 fn gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write("d1.c", "#include <stdio.h>\nvoid h0(void) { puts(\"h0 S1\"); }\n");
     case.write("d4.c", "#include <stdio.h>\nvoid h0(void) { puts(\"h0 S4\"); }\n");
     case.write("s.map", "V1 { global: *; };\n");
@@ -280,7 +170,7 @@ fn gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versione
 /// `302 302 302 302`.
 #[test]
 fn gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nextern long var1[];\nlong gw(void);\nlong gs(void) __attribute__((weak));\n\
@@ -324,7 +214,7 @@ fn gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_membe
         eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
         return;
     };
-    let Some(case) = Case::with_gnu(&reference) else { return };
+    let Some(case) = Case::with_gnu(STYLE, &reference) else { return };
     if !case.lto("gcc") {
         eprintln!("skipping: gcc LTO unavailable");
         return;

@@ -1,118 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-use crate::support::{assert_clean, works};
-use bald_test_support_base::bald_executable;
+use crate::lto_harness::{Case, Style};
+use crate::support::assert_clean;
 use bald_test_support_base::elf_tools::compiler_archiver;
 
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    /// A scratch directory; `None` (test skipped) when `gcc -flto` (and, for
-    /// `clang`, clang with the LLVM gold plugin) cannot be used here.
-    fn new(clang: bool) -> Option<Self> {
-        Self::with_gnu(clang, Path::new(GNU_LD))
-    }
-
-    fn with_gnu(clang: bool, reference: &Path) -> Option<Self> {
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let dir = tmp.path().to_path_buf();
-        std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
-        let mut ok = works("ar", &["--version"])
-            && Command::new("gcc")
-                .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
-                .current_dir(&dir)
-                .output()
-                .is_ok_and(|out| out.status.success());
-        if clang {
-            ok &= Command::new("clang")
-                .args(["-flto", "-c", "probe.c", "-o", "probe_ir.o"])
-                .current_dir(&dir)
-                .output()
-                .is_ok_and(|out| out.status.success())
-                && Command::new("clang")
-                    .arg("-print-file-name=LLVMgold.so")
-                    .output()
-                    .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file());
-        }
-        if !ok {
-            eprintln!("skipping: gcc -flto, clang LLVMgold or ar unavailable");
-            return None;
-        }
-        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
-            let bin = dir.join(name);
-            std::fs::create_dir(&bin).unwrap();
-            for alias in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
-            }
-        }
-        Some(Self { _tmp: tmp, dir })
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn run(&self, program: &str, args: &[&str]) {
-        let out = Command::new(program).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// `<driver> -B<linker>/ -L. <args>`, then runs the program: its output,
-    /// or `link failed: <diagnostics>`.
-    fn link_and_run(&self, linker: &str, driver: &str, out: &str, args: &[&str]) -> String {
-        let mut command = Command::new(driver);
-        if driver == "clang" {
-            command.arg("-fuse-ld=bfd");
-        }
-        let link = command
-            .arg(format!("-B{}/{linker}/", self.dir.display()))
-            .arg("-L.")
-            .args(args)
-            .arg(format!("-Wl,-rpath,{}", self.dir.display()))
-            .arg("-o")
-            .arg(out)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap();
-        if !link.status.success() {
-            return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
-        }
-        let run = Command::new(self.dir.join(out)).current_dir(&self.dir).output().unwrap();
-        assert!(run.status.success(), "{linker} {out} runtime failed: {run:?}");
-        String::from_utf8_lossy(&run.stdout).into_owned()
-    }
-
-    /// COMMON probes are optional for claim-file-v2 and retained by legacy hooks.
-    fn check_probe(&self, out: &str, args: &[&str], known: &[&str]) -> String {
-        let expected = self.link_and_run("gnu", "gcc", &format!("{out}.gnu"), args);
-        assert!(known.contains(&expected.as_str()), "GNU probe behavior changed ({out}): {expected:?}");
-        let bald = self.link_and_run("bald", "gcc", &format!("{out}.bald"), args);
-        if bald == expected { String::new() } else { format!("{out}: GNU gave {expected:?}, bald gave {bald:?}") }
-    }
-
-    /// Links with bald; when GNU ld 2.44 is installed, first checks that it
-    /// still gives `expected`.
-    fn check(&self, driver: &str, out: &str, args: &[&str], expected: &str, why: &str) -> String {
-        if Path::new(GNU_LD).is_file() {
-            let reference = self.link_and_run("gnu", driver, &format!("{out}.gnu"), args);
-            assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({out})");
-        }
-        let bald = self.link_and_run("bald", driver, &format!("{out}.bald"), args);
-        if bald != expected {
-            return format!("{out}: {why}: expected {expected:?}, bald gave {bald:?}");
-        }
-        String::new()
-    }
-}
+const STYLE: Style = Style { search_dir: true, must_run: true, needed: false, shared_driver: None };
 
 /// A legacy GCC COMMON probe is claimed in command-line order without
 /// choosing the LTO insertion point. Claim-file-v2 drops that optional input.
@@ -123,7 +15,7 @@ fn gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order() {
         eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
         return;
     };
-    let Some(case) = Case::with_gnu(false, &reference) else { return };
+    let Some(case) = Case::with_gnu_lto(STYLE, false, &reference) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nlong va[2];\nlong g2(void) __attribute__((weak));\n\
@@ -175,7 +67,7 @@ fn gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order() {
 /// `g2` stays null).
 #[test]
 fn gnu_clang_lto_common_probe_member_contributes_its_constructor() {
-    let Some(case) = Case::new(true) else { return };
+    let Some(case) = Case::new_lto(STYLE, true) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nlong va[2];\nlong g2(void) __attribute__((weak));\n\
@@ -224,7 +116,7 @@ fn gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol() {
         eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
         return;
     };
-    let Some(case) = Case::with_gnu(false, &reference) else { return };
+    let Some(case) = Case::with_gnu_lto(STYLE, false, &reference) else { return };
     case.write("d.c", "int var1[1] = {102};\nint dfn(void) { return var1[0]; }\n");
     case.write("c.c", "int var1[1];\n");
     case.write("h.c", "__attribute__((visibility(\"hidden\"))) int var1[1];\nint gh(void) { return var1[0]; }\n");
@@ -257,7 +149,7 @@ fn gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol() {
 /// members (and then itself reports `missing_elsewhere`).
 #[test]
 fn gnu_gcc_lto_shared_definition_ends_the_common_archive_probe() {
-    let Some(case) = Case::new(false) else { return };
+    let Some(case) = Case::new_lto(STYLE, false) else { return };
     case.write("d.c", "int var1[1] = {102};\nint dfn(void) { return var1[0]; }\n");
     case.write("c.c", "int var1[1];\n");
     case.write(
@@ -311,7 +203,7 @@ fn gnu_gcc_lto_shared_definition_ends_the_common_archive_probe() {
 /// `var1=200`, the same as with `--no-as-needed`.
 #[test]
 fn gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_definition() {
-    let Some(case) = Case::new(false) else { return };
+    let Some(case) = Case::new_lto(STYLE, false) else { return };
     case.write("c.c", "int var1;\n");
     case.write("lib.c", "int var1 = 102;\n");
     case.write("w.c", "__attribute__((weak)) int var1 = 200;\n");
@@ -342,7 +234,7 @@ fn gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_d
 /// supplying the copy-relocated variable: GNU ld prints `0 161`.
 #[test]
 fn gnu_gcc_lto_group_rescan_common_follows_an_earlier_weak_shared_definition() {
-    let Some(case) = Case::new(false) else { return };
+    let Some(case) = Case::new_lto(STYLE, false) else { return };
     case.write("d.c", "__attribute__((weak)) long vb[1] = {161};\nlong dget(void) { return vb[0]; }\n");
     case.write("c.c", "long va[1];\nlong vb[1];\nlong g0(void) { return va[0] + vb[0]; }\n");
     case.write(

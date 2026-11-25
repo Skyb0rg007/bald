@@ -55,6 +55,77 @@ fn route(log: &str) -> &'static str {
     }
 }
 
+/// Link `inputs` into `image` through the C driver with `flags` and bald
+/// `--incremental`: the image named `cached` keeps a cache, others link
+/// cold. Returns stderr.
+fn driver_relink(t: &TestDir, flags: &[&str], cached: &str, image: &str, inputs: &[std::path::PathBuf]) -> String {
+    let mut command = driver(t, "cc");
+    command.args(flags).args(["-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+    let cache = if image == cached { t.path("cache") } else { "0".into() };
+    let out = command.arg(t.path(image)).args(inputs).env("BALD_CACHE", cache).output().unwrap();
+    assert_success(&out);
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// A build's codegen units, by name and source, compiled and renamed as
+/// rustc names them for `session`; the units of another session are gone.
+fn rcgu_build(t: &mut TestDir, session: &str, units: &[(&str, &str)]) -> Vec<std::path::PathBuf> {
+    let mut inputs = Vec::new();
+    for (unit, source) in units {
+        let object = t.obj(&format!("{unit}.c"), source, FLAGS);
+        let named = t.path(&format!("prog-0123456789abcdef.{unit}.{session}.rcgu.o"));
+        std::fs::rename(object, &named).unwrap();
+        inputs.push(named);
+    }
+    for stale in std::fs::read_dir(t.path("")).unwrap() {
+        let stale = stale.unwrap().path();
+        if stale.to_string_lossy().ends_with(".rcgu.o") && !inputs.contains(&stale) {
+            std::fs::remove_file(stale).unwrap();
+        }
+    }
+    inputs
+}
+
+/// Compile the C++ file `name` without exceptions or RTTI.
+fn compile_cxx(t: &TestDir, name: &str, source: &str) -> std::path::PathBuf {
+    let src = t.path(name);
+    std::fs::write(&src, source).unwrap();
+    let object = src.with_extension("o");
+    let mut command = Command::new("c++");
+    command.args(FLAGS).args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
+    output_ok(command.arg(&object).arg(&src), "compile C++");
+    object
+}
+
+/// Link `inputs` with [`LINK`] and `extra` flags, as bald's `personality`
+/// does, to `fresh` from no cache or to `out` from one. Returns the image's
+/// output and the link's stderr.
+fn personality_link(
+    t: &TestDir,
+    personality: &str,
+    extra: &[&str],
+    inputs: &[std::path::PathBuf],
+    cold: bool,
+) -> (String, String) {
+    let image = t.path(if cold { "fresh" } else { "out" });
+    let mut command = driver(t, "cc");
+    command.args(LINK).args(extra).arg("-o").arg(&image).args(inputs);
+    command.env("BALD_PERSONALITY", personality).env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
+    let out = command.output().unwrap();
+    assert_success(&out);
+    (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+/// [`MAIN`]'s object where rustc leaves it: in a temporary directory of
+/// its own, as `symbols.o`.
+fn rustc_main(t: &mut TestDir) -> std::path::PathBuf {
+    let main = t.obj("main.c", MAIN, FLAGS);
+    std::fs::create_dir(t.path("rustcABC123")).unwrap();
+    let rustc_main = t.path("rustcABC123/symbols.o");
+    std::fs::rename(main, &rustc_main).unwrap();
+    rustc_main
+}
+
 #[test]
 fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
     if !elf_x86_64_host() {
@@ -918,34 +989,16 @@ fn a_binary_crates_codegen_units_come_and_go() {
         return;
     }
     let mut t = TestDir::new();
-    // The units a build has, by name and source, renamed for `session`.
-    let build = |t: &mut TestDir, session: &str, units: &[(&str, &str)]| {
-        let mut inputs = Vec::new();
-        for (unit, source) in units {
-            let object = t.obj(&format!("{unit}.c"), source, FLAGS);
-            let named = t.path(&format!("prog-0123456789abcdef.{unit}.{session}.rcgu.o"));
-            std::fs::rename(object, &named).unwrap();
-            inputs.push(named);
-        }
-        for stale in std::fs::read_dir(t.path("")).unwrap() {
-            let stale = stale.unwrap().path();
-            let name = stale.to_string_lossy().into_owned();
-            if name.ends_with(".rcgu.o") && !inputs.contains(&stale) {
-                std::fs::remove_file(stale).unwrap();
-            }
-        }
-        inputs
-    };
     let main = "#include <stdio.h>\nint f(int);\nint g(int);\n\
                 int main(int c, char **v) { printf(\"%d %d\\n\", f(c), g(c)); return 0; }\n";
-    let inputs = build(
+    let inputs = rcgu_build(
         &mut t,
         "aaaaaaa",
         &[("main", main), ("unita", "int f(int x) { return x * 5; }\n"), ("unitb", "int g(int x) { return x + 7; }\n")],
     );
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     // `g` calls a function in a unit that is new.
-    let inputs = build(
+    let inputs = rcgu_build(
         &mut t,
         "bbbbbbb",
         &[
@@ -958,7 +1011,7 @@ fn a_binary_crates_codegen_units_come_and_go() {
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     // `f` moves into another unit, and its own unit goes.
-    let inputs = build(
+    let inputs = rcgu_build(
         &mut t,
         "ccccccc",
         &[
@@ -970,7 +1023,7 @@ fn a_binary_crates_codegen_units_come_and_go() {
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
     // The cache follows: a later rebuild renames every unit again.
-    let inputs = build(
+    let inputs = rcgu_build(
         &mut t,
         "ddddddd",
         &[
@@ -984,7 +1037,7 @@ fn a_binary_crates_codegen_units_come_and_go() {
     // One unit comes as another goes. The list is as long as it was, but
     // pairing it with the old one by position would take the unit that came
     // for an edit of its neighbour, and the neighbour for the unit that went.
-    let inputs = build(
+    let inputs = rcgu_build(
         &mut t,
         "eeeeeee",
         &[
@@ -1007,32 +1060,19 @@ fn a_renamed_units_function_loses_its_last_use() {
         return;
     }
     let mut t = TestDir::new();
-    let build = |t: &mut TestDir, session: &str, units: &[(&str, &str)]| {
-        let mut inputs = Vec::new();
-        for (unit, source) in units {
-            let object = t.obj(&format!("{unit}.c"), source, FLAGS);
-            let named = t.path(&format!("prog-0123456789abcdef.{unit}.{session}.rcgu.o"));
-            std::fs::rename(object, &named).unwrap();
-            inputs.push(named);
-        }
-        for stale in std::fs::read_dir(t.path("")).unwrap() {
-            let stale = stale.unwrap().path();
-            if stale.to_string_lossy().ends_with(".rcgu.o") && !inputs.contains(&stale) {
-                std::fs::remove_file(stale).unwrap();
-            }
-        }
-        inputs
-    };
     let main = "#include <stdio.h>\nint f(int);\nint main(int c, char **v) { printf(\"%d\\n\", f(c)); return 0; }\n";
     let helper = "int helper(int x) { return x * 3; }\nint other(int x) { return x - 1; }\n";
-    let inputs = build(
+    let inputs = rcgu_build(
         &mut t,
         "aaaaaaa",
         &[("main", main), ("unita", helper), ("unitb", "int helper(int);\nint f(int x) { return helper(x) + 1; }\n")],
     );
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    let inputs =
-        build(&mut t, "bbbbbbb", &[("main", main), ("unita", helper), ("unitb", "int f(int x) { return x + 2; }\n")]);
+    let inputs = rcgu_build(
+        &mut t,
+        "bbbbbbb",
+        &[("main", main), ("unita", helper), ("unitb", "int f(int x) { return x + 2; }\n")],
+    );
     let (_, log) = link(&t, &inputs, false);
     assert!(!log.contains("is not told"), "{log}");
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
@@ -1141,26 +1181,18 @@ fn a_new_copy_of_a_comdat_function_is_re_placed() {
     }
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
-    let cxx = |t: &TestDir, name: &str, source: &str| {
-        let src = t.path(name);
-        std::fs::write(&src, source).unwrap();
-        let object = src.with_extension("o");
-        let mut command = Command::new("c++");
-        command.args(FLAGS).args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
-        output_ok(command.arg(&object).arg(&src), "compile C++");
-        object
-    };
     let twice = "inline int twice(int x) { return 2 * x + 1; }\n";
-    let helper = cxx(&t, "helper.cc", &format!("{twice}extern \"C\" int helped(int x) {{ return twice(x); }}\n"));
+    let helper =
+        compile_cxx(&t, "helper.cc", &format!("{twice}extern \"C\" int helped(int x) {{ return twice(x); }}\n"));
     let lib = |value: &str| {
         format!(
             "{twice}extern \"C\" int helped(int);\nextern \"C\" int value(int x) {{ {value} }}\n\
              extern \"C\" const char *greet(void) {{ return \"hi\"; }}\n"
         )
     };
-    let inputs = [main, cxx(&t, "lib.cc", &lib("return helped(x);")), helper];
+    let inputs = [main, compile_cxx(&t, "lib.cc", &lib("return helped(x);")), helper];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    cxx(&t, "lib.cc", &lib("static int calls = 1; calls += x; return helped(x) + twice(calls);"));
+    compile_cxx(&t, "lib.cc", &lib("static int calls = 1; calls += x; return helped(x) + twice(calls);"));
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -1201,19 +1233,10 @@ fn a_dropped_comdat_copy_is_no_lost_archive_demand() {
     }
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
-    let cxx = |t: &TestDir, name: &str, source: &str| {
-        let src = t.path(name);
-        std::fs::write(&src, source).unwrap();
-        let object = src.with_extension("o");
-        let mut command = Command::new("c++");
-        command.args(FLAGS).args(["-fno-exceptions", "-fno-rtti", "-c", "-o"]);
-        output_ok(command.arg(&object).arg(&src), "compile C++");
-        object
-    };
     let twice = "inline int twice(int x) { return 2 * x + 1; }\n";
     let copy = |name: &str| format!("{twice}extern \"C\" int {name}(int x) {{ return twice(x); }}\n");
-    let first = cxx(&t, "first.cc", &copy("first"));
-    let member = cxx(&t, "h.cc", &copy("helped"));
+    let first = compile_cxx(&t, "first.cc", &copy("first"));
+    let member = compile_cxx(&t, "h.cc", &copy("helped"));
     let archive = t.path("libh.a");
     output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack the archive");
     let lib = |value: &str| {
@@ -1223,10 +1246,10 @@ fn a_dropped_comdat_copy_is_no_lost_archive_demand() {
              extern \"C\" const char *greet(void) {{ return \"hi\"; }}\n"
         )
     };
-    let lib_object = cxx(&t, "lib.cc", &lib("return first(x) + helped(x) + twice(x);"));
+    let lib_object = compile_cxx(&t, "lib.cc", &lib("return first(x) + helped(x) + twice(x);"));
     let inputs = [main, first, lib_object, archive];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    cxx(&t, "lib.cc", &lib("static int calls = 1; calls += x; return first(x) + helped(calls);"));
+    compile_cxx(&t, "lib.cc", &lib("static int calls = 1; calls += x; return first(x) + helped(calls);"));
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
@@ -1325,10 +1348,7 @@ fn refused_restored_output_is_written_over_and_rearms() {
     }
     for unlink in [false, true] {
         let mut t = TestDir::new();
-        let main = t.obj("main.c", MAIN, FLAGS);
-        std::fs::create_dir(t.path("rustcABC123")).unwrap();
-        let rustc_main = t.path("rustcABC123/symbols.o");
-        std::fs::rename(main, &rustc_main).unwrap();
+        let rustc_main = rustc_main(&mut t);
         let member = t.obj("m.c", "int helped(int x) { return x * 7; }", FLAGS);
         let archive = t.path("libhelp.a");
         output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack helper");
@@ -1372,10 +1392,7 @@ fn a_full_link_writes_over_the_kept_copy_of_a_deleted_output() {
         return;
     }
     let mut t = TestDir::new();
-    let main = t.obj("main.c", MAIN, FLAGS);
-    std::fs::create_dir(t.path("rustcABC123")).unwrap();
-    let rustc_main = t.path("rustcABC123/symbols.o");
-    std::fs::rename(main, &rustc_main).unwrap();
+    let rustc_main = rustc_main(&mut t);
     t.obj("lib.c", "int value(int x) { return x + 2; } const char *greet(void) { return \"hi\"; }", FLAGS);
     let inputs = [rustc_main, t.path("lib.o")];
     let (image, log) = link(&t, &inputs, false);
@@ -1664,15 +1681,7 @@ fn each_dialects_choice_between_two_archives_survives_an_edit() {
             format!("int both(int);\nint gone(int);\nint user(int x) {{ return both(x){called}; }}\n")
         };
         let inputs = [main, early, t.obj("user.c", &user(true), FLAGS), late];
-        let link = |t: &TestDir, cold: bool| {
-            let image = t.path(if cold { "fresh" } else { "out" });
-            let mut command = driver(t, "cc");
-            command.args(LINK).arg("-o").arg(&image).args(&inputs);
-            command.env("BALD_PERSONALITY", dialect).env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
-            let out = command.output().unwrap();
-            assert_success(&out);
-            (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
-        };
+        let link = |t: &TestDir, cold: bool| personality_link(t, dialect, &[], &inputs, cold);
         assert_eq!(route(&link(&t, false).1), "full");
         t.obj("user.c", &user(false), FLAGS);
         let (patched, log) = link(&t, false);
@@ -1716,15 +1725,7 @@ fn the_copy_of_a_member_two_archives_hold_follows_who_asks_for_it() {
             format!("int both(int);\nint user(int x) {{ return x + {add}{asked}; }}\n")
         };
         let inputs = [main, t.obj("user.c", &user(false, 0), FLAGS), first, second];
-        let link = |t: &TestDir, cold: bool| {
-            let image = t.path(if cold { "fresh" } else { "out" });
-            let mut command = driver(t, "cc");
-            command.args(LINK).arg("-o").arg(&image).args(&inputs);
-            command.env("BALD_PERSONALITY", dialect).env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
-            let out = command.output().unwrap();
-            assert_success(&out);
-            (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
-        };
+        let link = |t: &TestDir, cold: bool| personality_link(t, dialect, &[], &inputs, cold);
         assert_eq!(route(&link(&t, false).1), "full");
         for (asks, add) in [(true, 10), (true, 20), (false, 30), (false, 40), (true, 50)] {
             t.obj("user.c", &user(asks, add), FLAGS);
@@ -1770,18 +1771,7 @@ fn a_shuffled_table_keeps_its_order_when_another_object_changes() {
     let mut inputs = vec![main, t.path("first.o")];
     inputs.extend((1..=5).map(|n| t.obj(&format!("m{n}.c"), &member(n), FLAGS)));
     let link = |t: &TestDir, cold: bool| {
-        let image = t.path(if cold { "fresh" } else { "out" });
-        let mut command = driver(t, "cc");
-        command
-            .args(LINK)
-            .args(["-Wl,--shuffle-sections=*=3", "-Wl,-z,nostart-stop-gc"])
-            .arg("-o")
-            .arg(&image)
-            .args(&inputs);
-        command.env("BALD_PERSONALITY", "lld").env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
-        let out = command.output().unwrap();
-        assert_success(&out);
-        (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
+        personality_link(t, "lld", &["-Wl,--shuffle-sections=*=3", "-Wl,-z,nostart-stop-gc"], &inputs, cold)
     };
     let (with, log) = link(&t, false);
     assert_eq!(route(&log), "full");
@@ -1953,10 +1943,7 @@ fn repack_null_proof_archive(t: &TestDir, marker: u8) {
 
 fn first_null_proof_fixture() -> (TestDir, Vec<std::path::PathBuf>) {
     let mut t = TestDir::new();
-    let main = t.obj("main.c", MAIN, FLAGS);
-    std::fs::create_dir(t.path("rustcABC123")).unwrap();
-    let rustc_main = t.path("rustcABC123/symbols.o");
-    std::fs::rename(main, &rustc_main).unwrap();
+    let rustc_main = rustc_main(&mut t);
     t.obj("value.c", "int value(int x) { return x * 5; }\n", FLAGS);
     t.obj("greet.c", "const char *greet(void) { return \"hello\"; }\n", FLAGS);
     repack_null_proof_archive(&t, 1);
@@ -2847,15 +2834,7 @@ fn a_newly_used_name_binds_to_the_definition_a_link_chooses() {
     };
     t.obj("lib.c", &lib("x + 1"), FLAGS);
     let inputs = [main, t.path("lib.o"), weak, strong];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cached = image == "out";
-        let cache = if cached { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink = |t: &TestDir, image: &str| driver_relink(t, &["-pie", "-rdynamic"], "out", image, &inputs);
     assert_eq!(route(&relink(&t, "out")), "full");
     assert_eq!(stdout(&t.path("out"), &[]), "hi 2\n");
     t.obj("lib.c", &lib("pick(x)"), FLAGS);
@@ -2964,14 +2943,7 @@ fn a_changed_objects_weak_hidden_copy_yields_to_the_strong_one() {
     };
     t.obj("lib.c", &lib(0), FLAGS);
     let inputs = [main, t.path("lib.o"), t.path("weak.o"), strong];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cache = if image == "out" { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink = |t: &TestDir, image: &str| driver_relink(t, &["-pie", "-rdynamic"], "out", image, &inputs);
     assert_eq!(route(&relink(&t, "out")), "full");
     assert_eq!(stdout(&t.path("out"), &[]), "hi 42\n");
     t.obj("weak.c", &weak(100), FLAGS);
@@ -3085,14 +3057,7 @@ fn a_dropped_hidden_definition_no_longer_hides_the_name() {
         t.obj("lib.c", &lib(true, 0), FLAGS);
         let mut inputs = vec![main, t.path("lib.o"), strong];
         inputs.extend(still_hidden.then_some(other));
-        let relink = |t: &TestDir, image: &str| {
-            let mut command = driver(t, "cc");
-            command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-            let cache = if image == "out" { t.path("cache") } else { "0".into() };
-            let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-            assert_success(&out);
-            String::from_utf8_lossy(&out.stderr).into_owned()
-        };
+        let relink = |t: &TestDir, image: &str| driver_relink(t, &["-pie", "-rdynamic"], "out", image, &inputs);
         assert_eq!(route(&relink(&t, "out")), "full");
         t.obj("lib.c", &lib(false, 100), FLAGS);
         let log = relink(&t, "out");
@@ -3245,14 +3210,7 @@ fn a_dropped_hidden_reference_is_judged_by_the_other_views() {
         };
         t.obj("lib.c", &lib(true, 0), FLAGS);
         let inputs = [main, t.path("lib.o"), helper];
-        let relink = |t: &TestDir, image: &str| {
-            let mut command = driver(t, "cc");
-            command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-            let cache = if image == "out" { t.path("cache") } else { "0".into() };
-            let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-            assert_success(&out);
-            String::from_utf8_lossy(&out.stderr).into_owned()
-        };
+        let relink = |t: &TestDir, image: &str| driver_relink(t, &["-pie", "-rdynamic"], "out", image, &inputs);
         assert_eq!(route(&relink(&t, "out")), "full");
         t.obj("lib.c", &lib(false, 100), FLAGS);
         let log = relink(&t, "out");
@@ -3553,10 +3511,7 @@ fn the_copy_of_a_large_output_is_kept_in_the_file_the_last_one_was() {
         return;
     }
     let mut t = TestDir::new();
-    let main = t.obj("main.c", MAIN, FLAGS);
-    std::fs::create_dir(t.path("rustcABC123")).unwrap();
-    let rustc_main = t.path("rustcABC123/symbols.o");
-    std::fs::rename(main, &rustc_main).unwrap();
+    let rustc_main = rustc_main(&mut t);
     let lib =
         |add: i32| format!("int value(int x) {{ return x + {add}; }} const char *greet(void) {{ return \"hi\"; }}");
     t.obj("lib.c", &lib(2), FLAGS);
@@ -3721,14 +3676,8 @@ fn a_shared_library_is_re_placed_with_its_exports_interposable() {
     };
     t.obj("lib.c", &lib(0, "", 1), &pic);
     let inputs = [t.path("lib.o")];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-shared", "-Wl,-soname,libuse.so", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink =
+        |t: &TestDir, image: &str| driver_relink(t, &["-shared", "-Wl,-soname,libuse.so"], "libuse.so", image, &inputs);
     assert_eq!(route(&relink(&t, "libuse.so")), "full");
     // Child exit can precede the kernel's final mapped-file release. Keep
     // all compiler, loader, and readelf readers off the inode being patched.
@@ -3816,14 +3765,7 @@ fn a_folding_link_is_re_placed_around_what_it_folded() {
     };
     t.obj("a.c", &a(1, ""), FLAGS);
     let inputs = [main, t.path("a.o"), b];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-pie", "-Wl,--icf=all", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cache = if image == "out" { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink = |t: &TestDir, image: &str| driver_relink(t, &["-pie", "-Wl,--icf=all"], "out", image, &inputs);
     assert_eq!(route(&relink(&t, "out")), "full");
     assert_eq!(stdout(&t.path("out"), &[]), "8 20 22 38 136\n");
     for (add, more, says) in [
@@ -3902,14 +3844,7 @@ fn a_folded_function_that_reads_a_constant_stays_folded() {
     };
     t.obj("a.c", &a(1), &flags);
     let inputs = [main, b, t.path("a.o")];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-pie", "-Wl,--icf=all", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cache = if image == "out" { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink = |t: &TestDir, image: &str| driver_relink(t, &["-pie", "-Wl,--icf=all"], "out", image, &inputs);
     assert_eq!(route(&relink(&t, "out")), "full");
     assert_eq!(stdout(&t.path("out"), &[]), "one folded text 1 3\n");
     for add in [5, 9] {
@@ -4958,14 +4893,7 @@ fn the_address_of_a_protected_export_takes_a_full_link() {
         let mut t = TestDir::new();
         t.obj("lib.c", &lib(taken, "kept(x) * 2"), &pic);
         let inputs = [t.path("lib.o")];
-        let relink = |t: &TestDir, image: &str| {
-            let mut command = driver(t, "cc");
-            command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-            let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
-            let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-            assert_success(&out);
-            String::from_utf8_lossy(&out.stderr).into_owned()
-        };
+        let relink = |t: &TestDir, image: &str| driver_relink(t, &["-shared"], "libuse.so", image, &inputs);
         assert_eq!(route(&relink(&t, "libuse.so")), "full");
         t.obj("lib.c", &lib(taken, "kept(x) * 5 + (x > 3 ? kept(x + 2) * kept(x) : 3)"), &pic);
         let log = relink(&t, "libuse.so");
@@ -4993,14 +4921,7 @@ fn an_object_that_defines_a_name_refers_to_it_too() {
     t.obj("quiet.c", &quiet("x + 1"), &pic);
     t.obj("reads.c", &format!("{table}int reads(int i) {{ return table[i]; }}\n"), &pic);
     let inputs = [t.path("quiet.o"), t.path("reads.o")];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink = |t: &TestDir, image: &str| driver_relink(t, &["-shared"], "libuse.so", image, &inputs);
     assert_eq!(route(&relink(&t, "libuse.so")), "full");
     for body in ["x * 5 + (x > 3 ? x * x : 7)", "x - 9"] {
         t.obj("quiet.c", &quiet(body), &pic);
@@ -5078,14 +4999,7 @@ fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() 
     t.obj("second.c", &second(20), &pic);
     t.obj("third.c", &third(5), &optimized);
     let inputs = [t.path("value.o"), t.path("first.o"), t.path("second.o"), t.path("third.o")];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink = |t: &TestDir, image: &str| driver_relink(t, &["-shared"], "libuse.so", image, &inputs);
     assert_eq!(route(&relink(&t, "libuse.so")), "full");
     let mut program = driver(&t, "cc");
     program.arg("-o").arg(t.path("program")).arg(&main).arg("-ldl");
@@ -5254,14 +5168,7 @@ fn the_address_of_a_protected_export_an_edit_adds_takes_a_full_link() {
     t.obj("def.c", &def(false), &pic);
     t.obj("user.c", &user(false), &pic);
     let inputs = [t.path("def.o"), t.path("user.o")];
-    let relink = |t: &TestDir, image: &str| {
-        let mut command = driver(t, "cc");
-        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
-        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
-        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
-        assert_success(&out);
-        String::from_utf8_lossy(&out.stderr).into_owned()
-    };
+    let relink = |t: &TestDir, image: &str| driver_relink(t, &["-shared"], "libuse.so", image, &inputs);
     assert_eq!(route(&relink(&t, "libuse.so")), "full");
     t.obj("def.c", &def(true), &pic);
     t.obj("user.c", &user(true), &pic);

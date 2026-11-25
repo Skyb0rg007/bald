@@ -22,6 +22,7 @@ mod harness_rerun;
 mod late_roots_and_lld_nobits;
 mod library_demand_state_options;
 mod llvmgold_and_cross_rerun;
+mod lto_harness;
 mod lto_plugin_seed_replay;
 mod native_archive_chronology;
 mod native_fast_paths;

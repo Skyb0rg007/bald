@@ -25,6 +25,7 @@ mod gdb_units;
 mod in_place_and_replacing_patches;
 mod input_snapshots;
 mod macho_dead_strip_weakness;
+mod macho_edits;
 mod macho_library_use_patches;
 mod macho_structural_patches;
 mod mapped_inputs;

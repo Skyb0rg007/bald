@@ -1,107 +1,12 @@
 #![cfg(target_os = "linux")]
 
+use crate::macho_edits::Sdk;
 use crate::support::{header_flags, libp_weak};
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_macho::macho::{Md, assert_success, have_tools, llvm_tool};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use bald_test_support_macho::macho::{assert_success, llvm_tool};
+use std::path::Path;
 
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
-
-/// A stand-in SDK: libSystem, and `libp.dylib` exporting `_p1` and the weak
-/// definition `_pw`.
-fn sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    for (file, install, symbols, weak) in [
-        ("libSystem.tbd", "libSystem.B.dylib", "_puts, _printf, __tlv_bootstrap, dyld_stub_binder", ""),
-        ("libp.tbd", "libp.dylib", "_p1", "\n    weak-symbols: [ _pw ]"),
-    ] {
-        std::fs::write(
-            lib.join(file),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/{install}'\n\
-                 exports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]{weak}\n...\n"
-            ),
-        )
-        .unwrap();
-    }
-    root
-}
-
-struct Edit {
-    cached: PathBuf,
-    fresh: PathBuf,
-    reference: Option<PathBuf>,
-    stats: String,
-}
-
-/// Compile `fixed` and `first` for `arch`, link them `--incremental` with a
-/// private cache, then recompile `second` in place of `first` and relink with
-/// the same cache.
-fn edit(
-    arch: &str,
-    version: &str,
-    (fixed, fixed_flags): (&str, &[&str]),
-    first: &str,
-    second: &str,
-    flags: &[&str],
-) -> Option<(Md, Edit)> {
-    if !have_tools() {
-        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
-        return None;
-    }
-    let t = Md::new();
-    let root = sdk(&t);
-    let triple = format!("{arch}-apple-macos11");
-    let target = ["clang", "-target", triple.as_str()];
-    let fixed = t.compile(&target, "fixed.c", fixed, &[&["-O1"], fixed_flags].concat());
-    let link = |linker: &Path, out: &Path, cache: Option<&Path>, edited: &Path| {
-        let mut command = Command::new(linker);
-        match cache {
-            Some(cache) => command.args(["--incremental", "--no-fork", "--stats"]).env("BALD_CACHE", cache),
-            None => command.env("BALD_CACHE", "0"),
-        };
-        let output = command
-            .args(["-arch", arch, "-platform_version", "macos", version, version, "-syslibroot"])
-            .arg(&root)
-            .args(["-lSystem", "-lp"])
-            .args(flags)
-            .arg("-o")
-            .arg(out)
-            .arg(edited)
-            .arg(&fixed)
-            .output()
-            .unwrap();
-        assert_success(&output, "link");
-        String::from_utf8_lossy(&output.stderr).into_owned()
-    };
-    let bald = bald_executable();
-    let cache = t.path("cache");
-    std::fs::create_dir_all(t.path("cached")).unwrap();
-    let cached = t.path("cached/out");
-    let edited = t.compile(&target, "edited.c", first, &["-O1"]);
-    link(&bald, &cached, Some(&cache), &edited);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
-    let edited = t.compile(&target, "edited.c", second, &["-O1"]);
-    let stats = link(&bald, &cached, Some(&cache), &edited);
-    let fresh = t.path("fresh");
-    link(&bald, &fresh, None, &edited);
-    let reference = reference_lld_path(Flavor::Ld64Lld);
-    let reference = reference.is_file().then(|| {
-        let out = t.path("reference");
-        link(&reference, &out, None, &edited);
-        out
-    });
-    let stats = stats
-        .lines()
-        .filter(|line| line.contains("patch-place") || line.contains("declined"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some((t, Edit { cached, fresh, reference, stats }))
-}
+const SDK: Sdk =
+    Sdk { system_symbols: "_puts, _printf, __tlv_bootstrap, dyld_stub_binder", stats: &["patch-place", "declined"] };
 
 const MH_BINDS_TO_WEAK: u32 = 0x1_0000;
 
@@ -112,7 +17,7 @@ const MH_BINDS_TO_WEAK: u32 = 0x1_0000;
 fn macho_chained_patch_keeps_binds_to_weak_for_a_dylib_weak_definition() {
     const CALLER: &str = "int pw(void);\nint m(void) { return pw(); }\n";
     for arch in ["arm64", "x86_64"] {
-        let Some((_t, out)) = edit(
+        let Some((_t, out)) = SDK.edit(
             arch,
             "13.0",
             (CALLER, &[]),
@@ -155,7 +60,7 @@ fn macho_patch_keeps_library_strength_only_lto_dropped_code_declares() {
     ];
     for (label, bitcode, first, second, weak) in &cases {
         for arch in ["arm64", "x86_64"] {
-            let Some((_t, out)) = edit(arch, "13.0", (bitcode, &["-flto"]), first, second, &[]) else {
+            let Some((_t, out)) = SDK.edit(arch, "13.0", (bitcode, &["-flto"]), first, second, &[]) else {
                 return;
             };
             assert_eq!(libp_weak(&out.fresh), *weak, "{label}, {arch}: bald's full link");
@@ -190,7 +95,7 @@ fn macho_patch_declines_a_strong_definition_overriding_a_bitcode_weak_copy() {
                          int wf(void) { puts(\"strong wf\"); return 1; }\n\
                          int g(void) { return 2; }\n";
     for arch in ["arm64", "x86_64"] {
-        let Some((_t, out)) = edit(arch, "13.0", (BITCODE, &["-flto"]), BEFORE, AFTER, &[]) else {
+        let Some((_t, out)) = SDK.edit(arch, "13.0", (BITCODE, &["-flto"]), BEFORE, AFTER, &[]) else {
             return;
         };
         let weak_body = "literal pool for: \"weak wf\"";

@@ -1,18 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-use crate::support::{assert_clean, needed, works};
-use bald_test_support_base::bald_executable;
+use crate::lto_harness::{Case, GNU_LD, Style};
+use crate::support::assert_clean;
 use bald_test_support_base::elf_tools::compiler_archiver;
-
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
 
 const DRIVER: &str = "#include <dlfcn.h>\n#include <stdio.h>\n\
     int main(int argc, char **argv) {\n\
@@ -23,52 +15,14 @@ const DRIVER: &str = "#include <dlfcn.h>\n#include <stdio.h>\n\
       return 0;\n\
     }\n";
 
-impl Case {
-    /// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
-    /// `None` (test skipped) when gcc or ar is missing.
-    fn new() -> Option<Self> {
-        if !works("gcc", &["--version"]) || !works("ar", &["--version"]) {
-            eprintln!("skipping: gcc or ar unavailable");
-            return None;
-        }
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(GNU_LD))] {
-            let bin = dir.join(name);
-            std::fs::create_dir(&bin).unwrap();
-            for alias in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
-            }
-        }
-        Some(Self { _tmp: tmp, dir })
-    }
+const STYLE: Style = Style { search_dir: false, must_run: false, needed: true, shared_driver: Some(DRIVER) };
 
-    /// Whether `driver -flto` objects can be built and linked here (for
-    /// clang: the LLVM gold plugin is installed).
-    fn lto(&self, driver: &str) -> bool {
-        self.write("probe.c", "int probe(void) { return 0; }\n");
-        let built = Command::new(driver)
-            .args(["-flto", "-c", "probe.c", "-o", "probe_ir.o"])
-            .current_dir(&self.dir)
-            .output()
-            .is_ok_and(|out| out.status.success());
-        let plugin = driver != "clang"
-            || Command::new("clang")
-                .arg("-print-file-name=LLVMgold.so")
-                .output()
-                .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file());
-        built && plugin
-    }
+trait Objects {
+    fn object(&self, driver: &str, name: &str, ir: bool, pic: &str) -> String;
+    fn shared(&self, name: &str) -> String;
+}
 
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn run(&self, program: &str, args: &[&str]) {
-        let out = Command::new(program).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
+impl Objects for Case {
     /// Compiles `<name>.c` with `driver` (`-flto` when `ir`) into
     /// `<name>_<driver>.o` and returns that name.
     fn object(&self, driver: &str, name: &str, ir: bool, pic: &str) -> String {
@@ -88,64 +42,6 @@ impl Case {
         let lib = format!("lib{name}.so");
         self.run("gcc", &["-O1", "-fPIC", "-shared", &format!("-Wl,-soname,{lib}"), &format!("{name}.c"), "-o", &lib]);
         lib
-    }
-
-    /// `<driver> -B<linker>/ -O1 <args> -o <out>`; on success the program's
-    /// output (with `-shared` in `args`: the output of a `dlopen` driver
-    /// calling the library's `entry`) followed by `needed: <DT_NEEDED other
-    /// than libc>`, or `link failed: <diagnostics>`.
-    fn link_and_run(&self, linker: &str, driver: &str, out: &str, args: &[&str]) -> String {
-        let mut command = Command::new(driver);
-        if driver == "clang" {
-            command.arg("-fuse-ld=bfd");
-        }
-        let link = command
-            .arg(format!("-B{}/{linker}/", self.dir.display()))
-            .arg("-O1")
-            .args(args)
-            .arg("-o")
-            .arg(out)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap();
-        if !link.status.success() {
-            return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
-        }
-        let run = if args.contains(&"-shared") {
-            if !self.dir.join("drv").exists() {
-                self.write("drv.c", DRIVER);
-                self.run("gcc", &["-O1", "drv.c", "-o", "drv", "-ldl"]);
-            }
-            Command::new(self.dir.join("drv"))
-                .arg(self.dir.join(out))
-                .current_dir(&self.dir)
-                .env("LD_LIBRARY_PATH", &self.dir)
-                .output()
-                .unwrap()
-        } else {
-            Command::new(self.dir.join(out)).current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).output().unwrap()
-        };
-        let mut text = String::from_utf8_lossy(&run.stdout).into_owned();
-        if !run.status.success() {
-            text.push_str(&format!("exit: {}\n", run.status));
-        }
-        text.push_str(&format!("needed: {}\n", needed(&self.dir.join(out)).join(" ")));
-        text
-    }
-
-    /// Links with bald; when GNU ld 2.44 is installed, first checks that it
-    /// still gives `expected`. Returns a failure line, or an empty string.
-    fn check(&self, driver: &str, out: &str, args: &[&str], expected: &str, why: &str) -> String {
-        if Path::new(GNU_LD).is_file() {
-            let reference = self.link_and_run("gnu", driver, &format!("{out}.gnu"), args);
-            assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({out})");
-        }
-        let bald = self.link_and_run("bald", driver, &format!("{out}.bald"), args);
-        if bald != expected {
-            return format!("{out}: {why}: expected {expected:?}, bald gave {bald:?}");
-        }
-        String::new()
     }
 }
 
@@ -167,7 +63,7 @@ fn library_source(tag: &str, definition: &str) -> String {
 /// 12, `libw.so` needed.
 #[test]
 fn gnu_lto_ir_common_before_an_ir_weak_definition_yields_to_an_earlier_weak_library_definition() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nextern long s[];\nlong get(void);\nlong getwk(void);\n\
@@ -204,7 +100,7 @@ fn gnu_lto_ir_common_before_an_ir_weak_definition_yields_to_an_earlier_weak_libr
 /// loaded but binds to the program's copy: every reader sees 0.
 #[test]
 fn gnu_lto_ir_common_beats_a_later_native_weak_definition_beside_a_weak_library() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nextern long s[];\nlong get(void);\nlong getwk(void);\n\
@@ -241,7 +137,7 @@ fn gnu_lto_ir_common_beats_a_later_native_weak_definition_beside_a_weak_library(
 /// `d_ir.o`: `ctor d s=11`, `s=11`.
 #[test]
 fn gnu_lto_common_beside_an_ir_weak_member_displaced_by_a_library_extracts_no_later_definition() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write("d.c", &library_source("d", "long s[1] = {11};"));
     case.write("c.c", "__attribute__((common)) long s[1];\nlong get(void) { return s[0]; }\n");
     case.write("iw.c", "__attribute__((weak)) long s[1] = {32};\nlong getwk(void) { return s[0]; }\n");
@@ -283,7 +179,7 @@ fn gnu_lto_common_beside_an_ir_weak_member_displaced_by_a_library_extracts_no_la
 /// s=12`, `ctor w s=12`, `s=12`.
 #[test]
 fn gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write("m.c", MAIN_READS_S);
     case.write("w.c", &library_source("w", "__attribute__((weak)) long s[1] = {12};"));
     case.write("d.c", &library_source("d", "long s[1] = {11};"));
@@ -315,7 +211,7 @@ fn gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common(
 /// `libd.so` needed.
 #[test]
 fn gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_declares() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write(
         "e.c",
         "#include <stdio.h>\nextern long s[] __attribute__((weak));\nlong s_fb[1] = {7777};\n\
@@ -354,7 +250,7 @@ fn gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_de
 /// everywhere.
 #[test]
 fn gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nextern long s[];\nlong s_fb[1] = {7777};\n\
@@ -397,7 +293,7 @@ fn gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading(
 /// the option after the library GNU ld needs it too.)
 #[test]
 fn gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nextern long s[];\nlong s_fb[1] = {7777};\n\
@@ -428,7 +324,7 @@ fn gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library() {
 /// true and `s_q` is `s`: the library loads and prints `s=0 q=0`.
 #[test]
 fn gnu_lto_script_conditional_reads_a_name_an_ir_common_defines() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     case.write(
         "e.c",
         "#include <stdio.h>\nextern long s[];\nextern long s_q[];\nlong s_fb[1] = {7777};\n\
@@ -461,7 +357,7 @@ fn gnu_lto_script_conditional_reads_a_name_an_ir_common_defines() {
 /// (it does not redirect IR-internal calls: `t=7`).
 #[test]
 fn gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper() {
-    let Some(case) = Case::new() else { return };
+    let Some(case) = Case::new(STYLE) else { return };
     if !case.lto("clang") {
         eprintln!("skipping: no clang -flto / LLVMgold");
         return;
