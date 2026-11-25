@@ -333,4 +333,3 @@ fn thread_variable_descriptors_have_pointer_alignment() {
         }
     }
 }
-

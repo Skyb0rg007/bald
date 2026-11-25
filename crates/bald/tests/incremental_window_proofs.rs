@@ -76,10 +76,8 @@ fn cached_windows_keep_real_execution_and_full_link_bytes_through_protected_edit
         }
         // The enclosing patch digest covers the optional proof bytes too.
         let mut cache = fs::read(dir.join("cache")).unwrap();
-        let magic = cache
-            .windows(8)
-            .position(|bytes| bytes == b"BWINPRF\0")
-            .expect("uniform-window proof was recorded");
+        let magic =
+            cache.windows(8).position(|bytes| bytes == b"BWINPRF\0").expect("uniform-window proof was recorded");
         cache[magic - 24] ^= 1;
         fs::write(dir.join("cache"), cache).unwrap();
         stage(9, false, 0);
