@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_pe::pe::{P, has, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -54,10 +55,7 @@ fn gnu_link(t: &P, arch: &str, args: &[&str]) {
 }
 
 fn ld_lld(t: &P, args: &[&str]) {
-    let link = t.path("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(t.dir.path(), "ld.lld");
     let output = Command::new(&link)
         .env("BALD_CACHE", "0")
         .current_dir(t.dir.path())

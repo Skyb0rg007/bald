@@ -1,5 +1,7 @@
 //! Helpers shared by this binary's modules.
 
+use bald_pe_incr_provider_facts::codec::Owner;
+use bald_pe_incr_state::state::name_key;
 use bald_test_support_pe::pe::read_at_rva;
 use bald_test_support_pe::pe::run;
 use std::path::Path;
@@ -90,4 +92,29 @@ pub(crate) fn pdb_publics(
         assert!(result.insert(name, (u64::from(base) + u64::from(word32(record, 8)), word32(record, 4))).is_none());
     }
     result
+}
+
+pub(crate) fn corrupt_unneeded_owner(path: &Path, name: &[u8]) {
+    let mut bytes = std::fs::read(path).unwrap();
+    let word = |b: &[u8]| usize::try_from(u64::from_le_bytes(b.try_into().unwrap())).unwrap();
+    let footer = bytes.len() - 32;
+    assert_eq!(&bytes[footer..footer + 8], b"BRUSEDAT");
+    let index_len = word(&bytes[footer + 8..footer + 16]);
+    let start = footer - index_len;
+    let owners: Vec<_> = bytes[start + 16..footer]
+        .as_chunks::<48>()
+        .0
+        .iter()
+        .filter_map(|entry| {
+            let offset = word(&entry[16..24]);
+            let size = word(&entry[24..32]);
+            let row = Owner::decode(&bytes[offset..offset + size])?;
+            row.bindings.iter().any(|b| b.key == name_key(name) && b.kind == 3 && b.value == 32).then_some(offset)
+        })
+        .collect();
+    assert_eq!(owners.len(), 1);
+    // Corrupt only this payload. The sealed index and the independently
+    // authenticated per-name definer facts remain intact.
+    bytes[owners[0] + 8] ^= 1;
+    std::fs::write(path, bytes).unwrap();
 }

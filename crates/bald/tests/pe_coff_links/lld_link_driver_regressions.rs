@@ -1,3 +1,4 @@
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, header_field, pe_section, readobj, run, run_err, tools};
 use std::process::Command;
@@ -77,8 +78,7 @@ fn lld_mingw_appcontainer_sets_the_image_characteristic() {
         let mut command = if reference {
             reference_lld(Flavor::LdLld)
         } else {
-            let link = t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
-            bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &link).unwrap();
+            let link = bald_as(t.dir.path(), &format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
             let mut command = Command::new(link);
             command.arg("--no-fork");
             command
@@ -94,8 +94,7 @@ fn lld_mingw_frontend_keeps_lld_directive_and_weak_semantics() {
         return;
     }
     let t = P::new();
-    let alias = t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
-    bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), &alias).unwrap();
+    let alias = bald_as(t.dir.path(), &format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
     let command = |reference: bool, image: &std::path::Path| {
         let mut command = if reference {
             reference_lld(Flavor::LdLld)

@@ -1,7 +1,9 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::cc;
+use crate::support::gnu_ld;
 use crate::support::mingw_cc;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, tools};
 use std::path::{Path, PathBuf};
@@ -22,20 +24,6 @@ int pmain(void);
 void mainCRTStartup(void){char*volatile a=(char*)(xc_a+1);char*volatile z=(char*)xc_z;for(;a<z;a+=sizeof(fp)){fp f=*(fp*)a;if(f)f();}ExitProcess(pmain());}
 "#;
 
-/// Compile MSVC-target C `source` as `name` into `<stem>.obj` with `flags`.
-fn msvc_cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    run(Command::new("clang")
-        .args(["--target=x86_64-pc-windows-msvc", "-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
-}
-
 /// A member defining `impl_<letter>` with a `.CRT$XCU` constructor that
 /// prints `ctor <letter>`.
 fn constructor_member(t: &P, letter: &str, flags: &[&str]) -> PathBuf {
@@ -45,7 +33,7 @@ fn constructor_member(t: &P, letter: &str, flags: &[&str]) -> PathBuf {
          static void ctor(void) {{ say(\"ctor {letter}\"); }}\n\
          __declspec(allocate(\".CRT$XCU\")) __attribute__((used)) static void (*ctor_ptr)(void) = ctor;\n"
     );
-    msvc_cc(t, &format!("{letter}.c"), &source, flags)
+    cc(t, &format!("{letter}.c"), &source, flags)
 }
 
 /// lld-link compiles all bitcode after symbol resolution and appends the LTO
@@ -61,17 +49,13 @@ fn lto_output_follows_native_archive_members() {
         return;
     }
     let t = P::new();
-    let runtime = msvc_cc(&t, "rt.c", RUNTIME, &[]);
+    let runtime = cc(&t, "rt.c", RUNTIME, &[]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess", "GetStdHandle", "WriteFile"]).unwrap();
     let native = constructor_member(&t, "d", &[]);
     let bitcode = constructor_member(&t, "e", &["-flto"]);
     let library = t.llvm_lib("lib.lib", &[&native, &bitcode]);
-    let main = msvc_cc(
-        &t,
-        "m.c",
-        "int impl_d(void);\nint impl_e(void);\nint pmain(void) { return impl_d() + impl_e(); }\n",
-        &[],
-    );
+    let main =
+        cc(&t, "m.c", "int impl_d(void);\nint impl_e(void);\nint pmain(void) { return impl_d() + impl_e(); }\n", &[]);
     let mut bald = bald_as_lld_link(t.dir.path());
     bald.env("BALD_CACHE", "0");
     let images = [(reference_lld(Flavor::LldLink), "ref"), (bald, "bald")].map(|(mut command, who)| {
@@ -105,13 +89,6 @@ fn lto_output_follows_native_archive_members() {
     assert_eq!(actual, expected, "constructor order of the native member and the LTO output");
 }
 
-/// GNU ld 2.44 for MinGW x86-64 (`BALD_REFERENCE_GNU_LD` names the ELF ld).
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
-}
-
 /// `s.o -lp y.o --start-group -lp --end-group`: `libp.a(bp.o)` defines `f_b`,
 /// which only `y.o` references. GNU ld scans each command-line occurrence of an
 /// archive on its own: the first `-lp` comes before any reference and loads
@@ -134,8 +111,7 @@ fn gnu_archive_repeated_in_a_later_group_is_scanned_there() {
     let user = mingw_cc(&t, "y.c", "int f_b(void);\nint yb(void) { return f_b(); }\n");
     let provider = mingw_cc(&t, "bp.c", "int f_b(void) { return 3; }\n");
     run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).arg("rcs").arg("libp.a").arg(&provider));
-    let link = t.path("x86_64-w64-mingw32-ld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "x86_64-w64-mingw32-ld");
     let [reference, actual] = [gnu_ld().as_path(), link.as_path()].map(|linker: &Path| {
         Command::new(linker)
             .env("BALD_CACHE", "0")
@@ -166,12 +142,12 @@ fn bitcode_references_load_lazy_members_in_symbol_table_order() {
         return;
     }
     let t = P::new();
-    let runtime = msvc_cc(&t, "rt.c", RUNTIME, &[]);
+    let runtime = cc(&t, "rt.c", RUNTIME, &[]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess", "GetStdHandle", "WriteFile"]).unwrap();
     let members: Vec<PathBuf> = ["g", "c", "b", "a"].iter().map(|letter| constructor_member(&t, letter, &[])).collect();
     let members: Vec<&Path> = members.iter().map(PathBuf::as_path).collect();
     let library = t.llvm_lib("abc.lib", &members);
-    let main = msvc_cc(
+    let main = cc(
         &t,
         "q.c",
         "int impl_g(void);\nint impl_c(void);\nint impl_b(void);\nint impl_a(void);\n\

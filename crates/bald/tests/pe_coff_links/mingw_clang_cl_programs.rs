@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::bald_command;
 use crate::support::imported_dlls;
-use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, header_field, readobj, run};
 use std::path::Path;
@@ -48,16 +48,6 @@ fn section_rva(image: &Path, name: &str) -> String {
     panic!("{} has no {name} section", image.display());
 }
 
-fn bald_as(t: &P, name: &str) -> Command {
-    let link = t.path(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    let mut command = Command::new(link);
-    command.env("BALD_CACHE", "0");
-    command
-}
-
 /// A PE32 optional header has a BaseOfData field. GNU ld (bfd's coffcode.h
 /// takes `data_start` from the output section named `.data`) writes the RVA of
 /// `.data`, and LLD 23 (lld-link and ld.lld's MinGW mode) never sets it,
@@ -72,14 +62,14 @@ fn pe32_base_of_data_follows_the_personality() {
     let object = t.assemble("data", "i686-w64-mingw32", I386_OBJECT);
 
     let gnu = t.path("gnu.exe");
-    run(bald_as(&t, "i686-w64-mingw32-ld").arg(&object).arg("-o").arg(&gnu));
+    run(bald_command(&t, "i686-w64-mingw32-ld").arg(&object).arg("-o").arg(&gnu));
     assert_eq!(header_field(&gnu, "BaseOfData"), section_rva(&gnu, ".data"), "GNU ld's BaseOfData is the RVA of .data");
 
     let reference = reference_lld_path(Flavor::LdLld);
     let lld = t.path("lld.exe");
     run(Command::new(&reference).args(["-m", "i386pe"]).arg(&object).arg("-o").arg(&lld));
     let bald_lld = t.path("bald-lld.exe");
-    run(bald_as(&t, "ld.lld").args(["-m", "i386pe"]).arg(&object).arg("-o").arg(&bald_lld));
+    run(bald_command(&t, "ld.lld").args(["-m", "i386pe"]).arg(&object).arg("-o").arg(&bald_lld));
     assert_eq!(header_field(&bald_lld, "BaseOfData"), header_field(&lld, "BaseOfData"), "ld.lld (LLD 23 writes 0)");
 
     let lld_link = reference_lld_path(Flavor::LldLink);
@@ -87,7 +77,7 @@ fn pe32_base_of_data_follows_the_personality() {
     let msvc = t.path("msvc.exe");
     run(Command::new(&lld_link).args(link_args).arg(format!("/out:{}", msvc.display())).arg(&object));
     let bald_msvc = t.path("bald-msvc.exe");
-    run(bald_as(&t, "lld-link").args(link_args).arg(format!("/out:{}", bald_msvc.display())).arg(&object));
+    run(bald_command(&t, "lld-link").args(link_args).arg(format!("/out:{}", bald_msvc.display())).arg(&object));
     assert_eq!(header_field(&bald_msvc, "BaseOfData"), header_field(&msvc, "BaseOfData"), "lld-link (LLD 23 writes 0)");
 }
 
@@ -107,8 +97,8 @@ fn mingw_help_lists_auto_import_for_libtool() {
     };
     let reference = help(Command::new(reference_lld_path(Flavor::LdLld)).args(["-m", "i386pep"]));
     assert!(reference.contains("auto-import"), "LLD 23's MinGW help lists auto-import");
-    let gnu = help(&mut bald_as(&t, "x86_64-w64-mingw32-ld"));
-    let lld = help(bald_as(&t, "ld.lld").args(["-m", "i386pep"]));
+    let gnu = help(&mut bald_command(&t, "x86_64-w64-mingw32-ld"));
+    let lld = help(bald_command(&t, "ld.lld").args(["-m", "i386pep"]));
     assert!(gnu.contains("auto-import"), "x86_64-w64-mingw32-ld --help lacks auto-import");
     assert!(lld.contains("auto-import"), "ld.lld -m i386pep --help lacks auto-import");
 }
@@ -129,7 +119,7 @@ fn gnu_import_library_is_identified_by_dlltool() {
         "\t.text\n\t.def f1; .scl 2; .type 32; .endef\n\t.globl f1\nf1:\n\tretq\n\t.data\n\t.globl dvar\ndvar:\n\t.long 4\n",
     );
     let implib = t.path("libd1x.dll.a");
-    run(bald_as(&t, "x86_64-w64-mingw32-ld")
+    run(bald_command(&t, "x86_64-w64-mingw32-ld")
         .args(["--shared", "-e0", "-o"])
         .arg(t.path("d1x.dll"))
         .arg("--out-implib")
@@ -155,7 +145,7 @@ fn gnu_import_library_is_identified_by_dlltool() {
         let mut linker = if reference {
             Command::new(reference_lld_path(Flavor::LdLld))
         } else {
-            bald_as(&t, "x86_64-w64-mingw32-ld")
+            bald_command(&t, "x86_64-w64-mingw32-ld")
         };
         run(linker.args(["-m", "i386pep", "-e", "entry", "-o"]).arg(&image).arg(&consumer).arg(&implib));
         let imports = readobj(&["--coff-imports"], &image);
@@ -214,7 +204,7 @@ fn mingw_import_descriptors_follow_archive_name_order() {
         };
         let reference = link(&mut Command::new(reference_lld_path(Flavor::LdLld)), "lld.exe");
         assert_eq!(reference, ["alpha.dll", "zeta.dll"], "LLD 23 sorts by archive name");
-        assert_eq!(link(&mut bald_as(&t, "x86_64-w64-mingw32-ld"), "gnu.exe"), reference, "GNU personality");
-        assert_eq!(link(&mut bald_as(&t, "ld.lld"), "bald-lld.exe"), reference, "ld.lld personality");
+        assert_eq!(link(&mut bald_command(&t, "x86_64-w64-mingw32-ld"), "gnu.exe"), reference, "GNU personality");
+        assert_eq!(link(&mut bald_command(&t, "ld.lld"), "bald-lld.exe"), reference, "ld.lld personality");
     }
 }

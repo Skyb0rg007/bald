@@ -1,12 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{bald_as, gcc, imported, link};
+use crate::support::{bald_as, gcc, imported, link, reference};
 use bald_test_support_pe::pe::{P, has, output_with_timeout, pe_command, run};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
-
-const REFERENCE: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
 fn mingw() -> bool {
     if !has("x86_64-w64-mingw32-gcc") || !has("x86_64-w64-mingw32-ar") || !has("llvm-readobj") {
@@ -14,11 +12,6 @@ fn mingw() -> bool {
         return false;
     }
     true
-}
-
-fn reference() -> Option<&'static Path> {
-    let path = Path::new(REFERENCE);
-    path.is_file().then_some(path)
 }
 
 fn archive(t: &P, name: &str, member: &str) {

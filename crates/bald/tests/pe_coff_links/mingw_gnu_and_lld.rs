@@ -1,47 +1,13 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::GNU_LD;
-use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, has, readobj};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_LD), PathBuf::from)
-}
-
-fn tools(extra: &[&str]) -> bool {
-    for tool in ["clang", "llvm-readobj"].iter().chain(extra) {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-fn bald_as(t: &P, name: &str) -> Command {
-    let link = t.path(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    let mut command = Command::new(link);
-    command.env("BALD_CACHE", "0");
-    command
-}
-
-fn text(output: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
-}
-
-/// The DLL names of `image`'s import directory, in order.
-fn imported_dlls(image: &Path) -> Vec<String> {
-    readobj(&["--coff-imports"], image)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("Name: "))
-        .map(str::to_string)
-        .collect()
-}
+use crate::support::bald_command;
+use crate::support::clang_tools;
+use crate::support::gnu_ld;
+use crate::support::imported_dlls;
+use crate::support::text;
+use bald_test_support_pe::pe::P;
+use std::path::Path;
+use std::process::Command;
 
 /// GNU ld links a program that imports from one DLL named directly on the
 /// command line (pe-dll.c's implied import library) and from another through an
@@ -50,7 +16,7 @@ fn imported_dlls(image: &Path) -> Vec<String> {
 /// imports from both DLLs.
 #[test]
 fn gnu_script_idata_holds_a_directly_linked_dll_beside_import_libraries() {
-    if !tools(&[]) {
+    if !clang_tools(&[]) {
         return;
     }
     let t = P::new();
@@ -72,7 +38,7 @@ fn gnu_script_idata_holds_a_directly_linked_dll_beside_import_libraries() {
     )
     .unwrap();
     for (dll, object, implib) in [("lib.dll", &lib, None), ("lib2.dll", &lib2, Some("lib2.a"))] {
-        let mut command = bald_as(&t, "x86_64-w64-mingw32-ld");
+        let mut command = bald_command(&t, "x86_64-w64-mingw32-ld");
         command.args(["-m", "i386pep", "--dll", "-e", "0", "--export-all-symbols", "-o"]).arg(t.path(dll)).arg(object);
         if let Some(implib) = implib {
             command.arg("--out-implib").arg(t.path(implib));
@@ -99,7 +65,7 @@ fn gnu_script_idata_holds_a_directly_linked_dll_beside_import_libraries() {
         assert_eq!(imported_dlls(&reference), ["lib2.dll", "lib.dll"]);
     }
     let image = t.path("bald.exe");
-    let output = link(&mut bald_as(&t, "x86_64-w64-mingw32-ld"), &image);
+    let output = link(&mut bald_command(&t, "x86_64-w64-mingw32-ld"), &image);
     assert!(output.status.success(), "bald: {}", text(&output));
     let mut dlls = imported_dlls(&image);
     dlls.sort();
@@ -115,7 +81,7 @@ fn gnu_script_idata_holds_a_directly_linked_dll_beside_import_libraries() {
 /// the order their DllMain and constructors run in.
 #[test]
 fn gnu_direct_dll_import_descriptors_follow_the_dll_names() {
-    if !tools(&[]) {
+    if !clang_tools(&[]) {
         return;
     }
     let t = P::new();
@@ -126,7 +92,7 @@ fn gnu_direct_dll_import_descriptors_follow_the_dll_names() {
         t.cc_target(target, "app.c", "int get(void);\nint get2(void);\nint start(void) { return get() + get2(); }\n");
     for (dir, dll, object) in [("z", "alpha.dll", &alpha), ("a", "zeta.dll", &zeta)] {
         std::fs::create_dir_all(t.path(dir)).unwrap();
-        let output = bald_as(&t, "x86_64-w64-mingw32-ld")
+        let output = bald_command(&t, "x86_64-w64-mingw32-ld")
             .args(["-m", "i386pep", "--dll", "-e", "0", "--export-all-symbols", "-o"])
             .arg(t.path(dir).join(dll))
             .arg(object)
@@ -149,5 +115,5 @@ fn gnu_direct_dll_import_descriptors_follow_the_dll_names() {
     if gnu_ld().exists() {
         assert_eq!(link(&mut Command::new(gnu_ld()), &t.path("ref.exe")), ["alpha.dll", "zeta.dll"], "GNU ld");
     }
-    assert_eq!(link(&mut bald_as(&t, "x86_64-w64-mingw32-ld"), &t.path("bald.exe")), ["alpha.dll", "zeta.dll"]);
+    assert_eq!(link(&mut bald_command(&t, "x86_64-w64-mingw32-ld"), &t.path("bald.exe")), ["alpha.dll", "zeta.dll"]);
 }

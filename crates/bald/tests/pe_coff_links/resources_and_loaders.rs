@@ -1,30 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::GNU_LD;
-use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, has, readobj, run};
+use crate::support::bald_command;
+use crate::support::mc_tools;
+use bald_test_support_pe::pe::{P, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn tools(extra: &[&str]) -> bool {
-    for tool in ["llvm-mc", "llvm-readobj"].iter().chain(extra) {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-fn bald_as(t: &P, name: &str) -> Command {
-    let link = t.path(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    let mut command = Command::new(link);
-    command.env("BALD_CACHE", "0");
-    command
-}
 
 /// (name, virtual address, discardable) of each section header, in header
 /// order.
@@ -63,7 +44,7 @@ fn mapped_after_rsrc(image: &Path) -> Vec<String> {
 /// those sections RIP-relatively cannot follow.
 #[test]
 fn gnu_resource_section_is_the_last_mapped_section() {
-    if !tools(&["x86_64-w64-mingw32-windres"]) {
+    if !mc_tools(&["x86_64-w64-mingw32-windres"]) {
         return;
     }
     let t = P::new();
@@ -78,7 +59,7 @@ fn gnu_resource_section_is_the_last_mapped_section() {
     std::fs::write(&rc, "1 RCDATA { \"abc\" }\n").unwrap();
     let resource = t.path("app.o");
     run(Command::new("x86_64-w64-mingw32-windres").arg(&rc).arg("-o").arg(&resource));
-    let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_as(&t, "x86_64-w64-mingw32-ld"))];
+    let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_command(&t, "x86_64-w64-mingw32-ld"))];
     if Path::new(GNU_LD).exists() {
         linkers.insert(0, ("gnu", Command::new(GNU_LD)));
     }
@@ -100,7 +81,7 @@ fn gnu_resource_section_is_the_last_mapped_section() {
 /// output under Wine). It errors only when no input knows the name.
 #[test]
 fn lld_mingw_pseudo_relocations_accept_a_lazy_relocator() {
-    if !tools(&[]) {
+    if !mc_tools(&[]) {
         return;
     }
     let t = P::new();
@@ -118,14 +99,14 @@ fn lld_mingw_pseudo_relocations_accept_a_lazy_relocator() {
     );
     let archive = t.llvm_ar("libmingw32.a", &[&relocator]);
     let implib = t.path("libfoo.dll.a");
-    run(bald_as(&t, "ld.lld")
+    run(bald_command(&t, "ld.lld")
         .args(["-m", "i386pep", "--shared", "-e", "DllMainCRTStartup", "-o"])
         .arg(t.path("foo.dll"))
         .arg("--out-implib")
         .arg(&implib)
         .arg(&dll));
     let image = t.path("x.exe");
-    let output = bald_as(&t, "ld.lld")
+    let output = bald_command(&t, "ld.lld")
         .args(["-m", "i386pep", "-e", "start", "-o"])
         .arg(&image)
         .arg(&user)

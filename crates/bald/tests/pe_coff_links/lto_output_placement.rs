@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::gnu_ld;
 use crate::support::mingw_cc;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::constructors::constructor_order;
 use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, tools};
@@ -146,8 +147,7 @@ fn mingw_lld_optional_include_follows_input_references() {
     let members: Vec<&Path> = members.iter().map(PathBuf::as_path).collect();
     let library = t.llvm_lib("lib.lib", &members);
     let user = msvc_cc(&t, "p.c", "int impl_c(void);\nint pmain(void) { return impl_c(); }\n", &[]);
-    let link = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "ld.lld");
     let mut bald = Command::new(&link);
     bald.env("BALD_CACHE", "0");
     let images = [(reference_lld(Flavor::LdLld), "ref"), (bald, "bald")].map(|(mut command, who)| {
@@ -176,13 +176,6 @@ fn mingw_lld_optional_include_follows_input_references() {
     assert_eq!(actual, expected, "the -u member loads after the inputs' references");
 }
 
-/// GNU ld 2.44 for MinGW x86-64 (`BALD_REFERENCE_GNU_LD` names the ELF ld).
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
-}
-
 /// `liba.a(a.o)` defines `a1` and needs `b1` from `libb.a(b.o)`, which needs
 /// `a2` from `liba.a(a2.o)`: GNU ld rescans the group and links.
 #[test]
@@ -204,8 +197,7 @@ fn gnu_group_survives_command_line_symbol_objects() {
     let b = mingw_cc(&t, "b.c", "int a2(void);\nint b1(void) { return a2(); }\n");
     run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).arg("rcs").arg("liba.a").arg(&a).arg(&a2));
     run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).arg("rcs").arg("libb.a").arg(&b));
-    let link = t.path("x86_64-w64-mingw32-ld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "x86_64-w64-mingw32-ld");
     for extra in [["-u", "a1"], ["--defsym", "FOO=0"]] {
         let [reference, actual] = [gnu_ld().as_path(), link.as_path()].map(|linker: &Path| {
             Command::new(linker)

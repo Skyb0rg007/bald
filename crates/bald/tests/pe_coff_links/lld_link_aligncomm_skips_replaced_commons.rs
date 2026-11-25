@@ -3,19 +3,9 @@
 //! it does not move the data after it.
 #![cfg(target_os = "linux")]
 
+use crate::support::assemble;
 use bald_test_support_pe::pe::{P, tools};
 use std::process::Command;
-
-fn assemble(t: &P, name: &str, source: &str) {
-    std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
-    let output = Command::new("llvm-mc")
-        .current_dir(t.dir.path())
-        .args(["-filetype=obj", "-triple", "x86_64-pc-windows-msvc", &format!("{name}.s")])
-        .args(["-o", &format!("{name}.obj")])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 #[test]
 fn lld_link_aligncomm_skips_a_replaced_common() {

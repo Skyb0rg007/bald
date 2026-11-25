@@ -1,10 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{GNU_LD, exit_code, have, link_both};
+use crate::support::{exit_code, gnu_ld, have, link_both, mingw_cc};
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, has, readobj, run};
+use bald_test_support_pe::pe::{P, has, readobj, run, stderr};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const TARGET: &str = "x86_64-pc-windows-msvc";
 
@@ -30,10 +31,6 @@ fn exports(image: &Path) -> Vec<String> {
         .lines()
         .filter_map(|line| line.trim().strip_prefix("Name: ").map(str::to_owned))
         .collect()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// Inspect the entry's reachable target rather than rejecting unrelated,
@@ -391,10 +388,6 @@ fn bitcode_comdat_definition_prevails_over_a_later_bitcode_weak_one() {
     }
 }
 
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map(PathBuf::from).unwrap_or_else(|| GNU_LD.into())
-}
-
 /// The GNU-personality tools, or `None` (with a skip message).
 fn mingw(extra: &[&str]) -> bool {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "llvm-readobj"].iter().chain(extra) {
@@ -410,20 +403,8 @@ fn mingw(extra: &[&str]) -> bool {
     true
 }
 
-/// Compile `source` as `name` with MinGW gcc.
-fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("x86_64-w64-mingw32-gcc").args(["-O1", "-c"]).arg(&path).arg("-o").arg(&object));
-    object
-}
-
 fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
-    let link = t.path("x86_64-w64-mingw32-ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(t.dir.path(), "x86_64-w64-mingw32-ld");
     [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output =

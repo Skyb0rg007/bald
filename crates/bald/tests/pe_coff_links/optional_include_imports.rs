@@ -1,26 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::bald_as;
+use crate::support::lld_link;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_pe::pe::{P, has, readobj};
+use bald_test_support_pe::pe::{P, has, readobj, stderr};
 use std::path::Path;
-use std::process::{Command, Output};
-
-/// Link with `linker` (lld-link) as a console program entered at `mainCRTStartup`.
-fn lld_link(linker: &Path, out: &Path, args: &[&str], inputs: &[&Path]) -> Output {
-    Command::new(linker)
-        .args(["/nologo", "/nodefaultlib", "/subsystem:console", "/entry:mainCRTStartup"])
-        .arg(format!("/out:{}", out.display()))
-        .args(args)
-        .args(inputs)
-        .env("BALD_CACHE", "0")
-        .output()
-        .unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
+use std::process::Command;
 
 /// The `DLL!symbol` rows of an image's import table.
 fn imports(image: &Path) -> Vec<String> {

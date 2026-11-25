@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_dir, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, output_with_timeout, pe_command, run, stderr, tools};
 use std::process::Command;
@@ -38,8 +38,7 @@ fn xlink_response_file_is_expanded_like_an_lld_link_argument() {
             .current_dir(t.dir.path()));
     }
     std::fs::write(t.path("extra.rsp"), "extra.o\n").unwrap();
-    let link = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "ld.lld");
     let [reference, bald] = [reference_lld_path(Flavor::LdLld), link].map(|program| {
         Command::new(program)
             .env("BALD_CACHE", "0")
@@ -64,8 +63,7 @@ fn xlink_response_option_changes_invalidate_incremental_cache() {
     run(Command::new("clang")
         .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "main.c", "-o", "main.o"])
         .current_dir(t.dir.path()));
-    let link = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "ld.lld");
     let cache = t.path("warm.cache");
     let header_subsystem = |name| {
         let bytes = std::fs::read(t.path(name)).unwrap();
@@ -115,8 +113,7 @@ fn mingw_generated_runtime_lists_allow_native_body_patches_and_response_changes(
         return;
     }
     let t = P::new();
-    let link = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "ld.lld");
     let mut previous = None;
     for (value, subsystem, patch) in
         [(11, "console", false), (11, "console", false), (42, "console", true), (42, "windows", false)]
@@ -181,7 +178,7 @@ fn mingw_input_constructor_insert_and_delete_keep_runtime_behavior() {
     }
     let directory = t.path("bald-bin");
     std::fs::create_dir(&directory).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), directory.join("ld.lld")).unwrap();
+    bald_as(&directory, "ld.lld");
     // A driver configured `--with-ld=<path>` (Ubuntu's) runs that ld whatever
     // `-B` and `-fuse-ld` say; collect2 -v prints the linker it runs.
     let probe = Command::new("x86_64-w64-mingw32-gcc")

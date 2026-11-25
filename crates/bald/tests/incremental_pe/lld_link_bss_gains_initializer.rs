@@ -3,12 +3,9 @@
 //! `.data`'s zero-filled tail, past its file bytes, so the loader zeroed
 //! the new contents (and the bytes were written into the next section's
 //! file range). Such a patch now falls back to a full link.
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
-
-fn available(program: &str) -> bool {
-    Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn compile(dir: &Path, name: &str, source: &str) {
     std::fs::write(dir.join(format!("{name}.c")), source).unwrap();

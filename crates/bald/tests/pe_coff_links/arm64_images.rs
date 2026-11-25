@@ -1,21 +1,12 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn tools() -> bool {
-    ["llvm-mc", "llvm-lib", "llvm-readobj", "llvm-objdump"].into_iter().all(have)
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-pearm64-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    ["llvm-mc", "llvm-lib", "llvm-readobj", "llvm-objdump"].into_iter().all(available)
 }
 
 fn assemble(dir: &Path, name: &str, source: &str) -> String {
@@ -50,10 +41,7 @@ fn import_lib(dir: &Path, dll: &str, names: &[&str]) -> String {
 }
 
 fn lld_link(dir: &Path, args: &[&str]) -> Output {
-    let link = dir.join("lld-link");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(dir, "lld-link");
     Command::new(link)
         .current_dir(dir)
         .env("BALD_CACHE", "0")
@@ -121,7 +109,8 @@ fn a34_pearm64_03_unreferenced_import_thunks_are_kept_without_gc() {
     if !tools() {
         return;
     }
-    let dir = scratch("03");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let main = assemble(&dir, "main", MAIN_VIA_IMP_SLOT);
     let lib = import_lib(&dir, "d.dll", &["imp"]);
     for (option, out) in [("/opt:noref", "/out:noref.exe"), ("/debug", "/out:debug.exe")] {
@@ -155,7 +144,8 @@ fn a34_pearm64_04_arm64_delay_load_code_is_lld_tail_merge() {
     if !tools() {
         return;
     }
-    let dir = scratch("04");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let main = assemble(&dir, "main", ".text\n.globl main\n.p2align 2\nmain: b imp\n");
     let helper = assemble(&dir, "helper", DELAY_HELPER);
     let lib = import_lib(&dir, "d.dll", &["imp"]);
@@ -182,7 +172,8 @@ fn a34_pearm64_05_delay_load_tables_are_grouped_by_kind() {
     if !tools() {
         return;
     }
-    let dir = scratch("05");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let main = assemble(&dir, "main", ".text\n.globl main\n.p2align 2\nmain: bl imp\nbl other\nb eimp\n");
     let helper = assemble(&dir, "helper", DELAY_HELPER);
     let d = import_lib(&dir, "d.dll", &["imp", "other"]);
@@ -244,7 +235,8 @@ fn a34_pearm64_06_cfg_aligns_entry_exports_and_thunks() {
     if !tools() {
         return;
     }
-    let dir = scratch("06");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let object = assemble(
         &dir,
         "g",
@@ -294,7 +286,8 @@ fn a34_pearm64_07_import_directory_is_four_byte_aligned() {
     if !tools() {
         return;
     }
-    let dir = scratch("07");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let main = assemble(&dir, "main", ".text\n.globl main\n.p2align 2\nmain: bl imp\nb eimp\n");
     let d = import_lib(&dir, "d.dll", &["imp"]);
     let e = import_lib(&dir, "e.dll", &["eimp"]);
@@ -322,7 +315,8 @@ fn a34_pearm64_08_range_thunk_pass_uses_lld_margin() {
     if !tools() {
         return;
     }
-    let dir = scratch("08");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let object = assemble(
         &dir,
         "m",
@@ -360,10 +354,7 @@ far: ret
 }
 
 fn ld_lld(dir: &Path, args: &[&str]) -> Output {
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(dir, "ld.lld");
     Command::new(link).current_dir(dir).env("BALD_CACHE", "0").args(["-m", "arm64pe"]).args(args).output().unwrap()
 }
 
@@ -372,7 +363,8 @@ fn a34_pearm64_09_narrow_pseudo_relocation_warning_is_lld_text() {
     if !tools() {
         return;
     }
-    let dir = scratch("09");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let object = assemble(
         &dir,
         "ai",
@@ -418,7 +410,8 @@ fn a34_pearm64_12_image_string_table_merges_tails() {
     if !tools() {
         return;
     }
-    let dir = scratch("12");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let object = assemble(
         &dir,
         "tm",
@@ -442,15 +435,15 @@ fn a34_pearm64_13_ambiguous_mains_warn() {
     if !tools() {
         return;
     }
-    let dir = scratch("13");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let object = assemble(
         &dir,
         "ent",
         ".text\n.p2align 2\n.globl main\nmain: ret\n.globl wmain\nwmain: ret\n.globl WinMain\nWinMain: ret\n\
          .globl mainCRTStartup\nmainCRTStartup: ret\n",
     );
-    let link = dir.join("lld-link");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(&dir, "lld-link");
     let out = Command::new(link)
         .current_dir(&dir)
         .env("BALD_CACHE", "0")

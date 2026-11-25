@@ -1,4 +1,4 @@
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, read_u32, run, tools};
 use std::{fs, path::Path, process::Command};
@@ -38,10 +38,7 @@ fn summary(image: &Path) -> (u32, Option<Vec<u8>>) {
 }
 
 fn bald_lld(t: &P) -> Command {
-    let executable = t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
-    if !executable.exists() {
-        make_file_link(bald_test_support_base::bald_executable(), &executable).unwrap();
-    }
+    let executable = bald_as(t.dir.path(), &format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
     let mut command = Command::new(executable);
     command.args(["--no-fork", "--threads=1"]);
     command

@@ -1,26 +1,14 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use crate::support::clang_tools;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_pe::pe::{P, has, readobj};
+use bald_test_support_pe::pe::{P, readobj};
 use std::path::Path;
 use std::process::Command;
 
-fn tools(extra: &[&str]) -> bool {
-    for tool in ["clang", "llvm-readobj"].iter().chain(extra) {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
 fn bald_ld_lld(t: &P) -> Command {
-    let link = t.path("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(t.dir.path(), "ld.lld");
     let mut command = Command::new(link);
     command.env("BALD_CACHE", "0").current_dir(t.dir.path());
     command
@@ -69,7 +57,7 @@ fn section_names(image: &Path) -> Vec<String> {
 /// Same on i686 (`-m i386pe`) and with any pattern, even a literal name.
 #[test]
 fn undefined_glob_extracts_archive_members_in_mingw_mode() {
-    if !tools(&["llvm-ar"]) {
+    if !clang_tools(&["llvm-ar"]) {
         return;
     }
     let t = P::new();
@@ -101,7 +89,7 @@ fn undefined_glob_extracts_archive_members_in_mingw_mode() {
 /// `--Xlink` option overrides them wherever it appears on the command line.
 #[test]
 fn xlink_options_come_after_translated_mingw_options() {
-    if !tools(&[]) {
+    if !clang_tools(&[]) {
         return;
     }
     let t = P::new();

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, readobj, run};
 use std::path::{Path, PathBuf};
@@ -34,15 +34,7 @@ fn umbrella(t: &P, dlls: [&str; 2], reverse: bool) -> PathBuf {
 }
 
 fn command(t: &P, flavor: Flavor, reference: bool, image: &Path) -> Command {
-    let program = if reference {
-        reference_lld_path(flavor)
-    } else {
-        let path = t.path(flavor.name());
-        if !path.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &path).unwrap();
-        }
-        path
-    };
+    let program = if reference { reference_lld_path(flavor) } else { bald_as(t.dir.path(), flavor.name()) };
     let mut command = Command::new(program);
     command.env("BALD_CACHE", "0");
     if flavor == Flavor::LldLink {

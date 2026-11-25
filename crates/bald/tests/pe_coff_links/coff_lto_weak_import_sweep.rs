@@ -1,9 +1,13 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::cc;
+use crate::support::exit_code;
 use crate::support::gnu_ld;
-use bald_test_support_base::bald_executable;
+use crate::support::have_mingw;
+use crate::support::mingw_cc;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, has, run, stderr, tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -14,44 +18,6 @@ fn have_msvc() -> bool {
         return false;
     }
     true
-}
-
-/// The GNU-personality tools (MinGW gcc/ar/dlltool, GNU ld 2.44), or a skip.
-fn have_mingw() -> bool {
-    for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"] {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    if !gnu_ld().exists() {
-        eprintln!("skipping: {} missing", gnu_ld().display());
-        return false;
-    }
-    true
-}
-
-/// Compile `source` (written as `name`) with clang for x86-64 MSVC.
-fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    run(Command::new("clang")
-        .args(["--target=x86_64-pc-windows-msvc", "-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
-}
-
-/// Compile `source` (written as `name`) with MinGW gcc into `<stem>.o`.
-fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("x86_64-w64-mingw32-gcc").args(["-O1", "-c"]).arg(&path).arg("-o").arg(&object));
-    object
 }
 
 /// `kernel32.lib` (llvm-dlltool) with `ExitProcess`, for the lld-link links.
@@ -73,11 +39,6 @@ fn mingw_kernel32(t: &P, dir: &Path) {
         .arg(dir.join("libk32.a")));
 }
 
-/// Exit status of `image` under Wine, if Wine runs.
-fn exit_code(image: &Path) -> Option<i32> {
-    pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
-}
-
 fn lld_link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
     [(reference_lld(Flavor::LldLink), "ref"), (bald_as_lld_link(t.dir.path()), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
@@ -94,10 +55,7 @@ fn lld_link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
 }
 
 fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [PathBuf; 2] {
-    let link = t.path("x86_64-w64-mingw32-ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(t.dir.path(), "x86_64-w64-mingw32-ld");
     [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output =
@@ -321,8 +279,7 @@ fn xlink_passes_inputs_and_unhandled_lld_link_options_through() {
             .arg(name.replace(".c", ".o"))
             .current_dir(t.dir.path()));
     }
-    let link = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "ld.lld");
     for (extra, objects) in [("--Xlink=extra.o", &["m.o"][..]), ("--Xlink=-mllvm:-time-passes", &["m.o", "extra.o"])] {
         let [reference, bald] = [reference_lld_path(Flavor::LdLld), link.clone()].map(|program| {
             Command::new(program)

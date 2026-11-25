@@ -5,6 +5,7 @@
 //! with nothing more, whichever side of the warning it is given on.
 #![cfg(target_os = "linux")]
 
+use crate::support::assemble;
 use bald_test_support_pe::pe::{P, tools};
 use std::process::{Command, Output};
 
@@ -103,17 +104,6 @@ _load_config_used:
 .quad 0,0,__guard_eh_cont_table,__guard_eh_cont_count
 .fill 320-(.-_load_config_used),1,0
 "#;
-
-fn assemble(t: &P, name: &str, source: &str) {
-    std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
-    let output = Command::new("llvm-mc")
-        .current_dir(t.dir.path())
-        .args(["-filetype=obj", "-triple", "x86_64-pc-windows-msvc", &format!("{name}.s")])
-        .args(["-o", &format!("{name}.obj")])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 fn lld_link(t: &P, args: &[&str]) -> Output {
     Command::new(bald_test_support_base::bald_executable())

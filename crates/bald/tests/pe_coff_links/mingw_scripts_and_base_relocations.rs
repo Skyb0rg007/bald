@@ -1,41 +1,15 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::GNU_LD;
-use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, has, pe_command, readobj, run};
+use crate::support::bald_command;
+use crate::support::gnu_ld;
+use crate::support::mc_tools;
+use crate::support::text;
+use bald_test_support_pe::pe::{P, pe_command, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_LD), PathBuf::from)
-}
-
-fn tools(extra: &[&str]) -> bool {
-    for tool in ["llvm-mc", "llvm-readobj"].iter().chain(extra) {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-fn bald_as(t: &P, name: &str) -> Command {
-    let link = t.path(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    let mut command = Command::new(link);
-    command.env("BALD_CACHE", "0");
-    command
-}
-
 fn output(command: &mut Command) -> Output {
     command.output().unwrap()
-}
-
-fn text(output: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
 }
 
 /// The page RVAs plus offsets of every base relocation in `image`.
@@ -69,7 +43,7 @@ fn section(image: &Path, name: &str) -> Option<(u64, u64)> {
 /// there. A 32-bit import address table entry is exactly a DIR32 field.
 #[test]
 fn gnu_i386_disabled_pseudo_relocations_bind_dir32_fields_through_the_loader() {
-    if !tools(&[]) {
+    if !mc_tools(&[]) {
         return;
     }
     let t = P::new();
@@ -87,7 +61,7 @@ fn gnu_i386_disabled_pseudo_relocations_bind_dir32_fields_through_the_loader() {
     );
     let library = t.path("lib.dll");
     let implib = t.path("lib.dll.a");
-    run(bald_as(&t, "i686-w64-mingw32-ld")
+    run(bald_command(&t, "i686-w64-mingw32-ld")
         .args(["-shared", "-e", "_DllMainCRTStartup@12", "-o"])
         .arg(&library)
         .arg(&dll)
@@ -95,7 +69,7 @@ fn gnu_i386_disabled_pseudo_relocations_bind_dir32_fields_through_the_loader() {
         .arg(&implib));
     let image = t.path("user.exe");
     let link = output(
-        bald_as(&t, "i686-w64-mingw32-ld")
+        bald_command(&t, "i686-w64-mingw32-ld")
             .args(["--disable-runtime-pseudo-reloc", "-e", "_start", "-o"])
             .arg(&image)
             .arg(&user)
@@ -113,7 +87,7 @@ fn gnu_i386_disabled_pseudo_relocations_bind_dir32_fields_through_the_loader() {
 /// valid CodeView (RSDS) entry inside it.
 #[test]
 fn gnu_pe_script_buildid_section_receives_the_debug_directory() {
-    if !tools(&[]) {
+    if !mc_tools(&[]) {
         return;
     }
     let t = P::new();
@@ -132,7 +106,7 @@ fn gnu_pe_script_buildid_section_receives_the_debug_directory() {
          .data BLOCK(__section_alignment__) : { *(.data) }\n  .reloc BLOCK(__section_alignment__) : { *(.reloc) }\n}\n",
     )
     .unwrap();
-    let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_as(&t, "x86_64-w64-mingw32-ld"))];
+    let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_command(&t, "x86_64-w64-mingw32-ld"))];
     if gnu_ld().exists() {
         linkers.insert(0, ("gnu", Command::new(gnu_ld())));
     }
@@ -162,7 +136,7 @@ fn gnu_pe_script_buildid_section_receives_the_debug_directory() {
 /// 0x2000, 0x2008, 0x2010, 0x2018).
 #[test]
 fn gnu_pe_script_dot_symbols_outside_sections_stay_relocatable() {
-    if !tools(&[]) {
+    if !mc_tools(&[]) {
         return;
     }
     let t = P::new();
@@ -179,7 +153,7 @@ fn gnu_pe_script_dot_symbols_outside_sections_stay_relocatable() {
          . = ALIGN(0x1000);\n  sym_between = .;\n  .data : { *(.data) }\n  sym_after = .;\n  .reloc : { *(.reloc) }\n}\n",
     )
     .unwrap();
-    let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_as(&t, "x86_64-w64-mingw32-ld"))];
+    let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_command(&t, "x86_64-w64-mingw32-ld"))];
     if gnu_ld().exists() {
         linkers.insert(0, ("gnu", Command::new(gnu_ld())));
     }

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::imported_dlls;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_pe::pe::{P, has, run};
 use std::path::PathBuf;
 use std::process::Command;
@@ -32,8 +32,7 @@ fn gnu_short_import_descriptors_follow_archive_name_order() {
     let alpha = short_import_library(&t, "alpha", "alpha_v", "libzzz.dll.a");
     let object =
         t.assemble("start", "x86_64-w64-mingw32", ".text\n.globl start\nstart:\ncallq zeta_v\ncallq alpha_v\nretq\n");
-    let link = std::os::unix::fs::symlink(bald_executable(), t.path("x86_64-w64-mingw32-ld"));
-    link.unwrap();
+    bald_as(t.dir.path(), "x86_64-w64-mingw32-ld");
     for (out, libraries) in [("one.exe", [&alpha, &zeta]), ("two.exe", [&zeta, &alpha])] {
         let image = t.path(out);
         run(Command::new(t.path("x86_64-w64-mingw32-ld"))
@@ -73,8 +72,7 @@ fn gnu_mixed_import_descriptors_follow_archive_name_order() {
     let t = P::new();
     let zeta = short_import_library(&t, "zeta", "zeta_v", "libaaa.dll.a");
     let alpha = short_import_library(&t, "alpha", "alpha_v", "libzzz.dll.a");
-    std::os::unix::fs::symlink(bald_executable(), t.path("x86_64-w64-mingw32-ld")).unwrap();
-    let linker = t.path("x86_64-w64-mingw32-ld");
+    let linker = bald_as(t.dir.path(), "x86_64-w64-mingw32-ld");
     let beta_object = t.assemble(
         "beta",
         "x86_64-w64-mingw32",

@@ -1,6 +1,8 @@
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::fuse_ld_lld;
 use bald_test_support_pe::pe::gcc_bald_command;
+use bald_test_support_pe::pe::has;
 use bald_test_support_pe::pe::{P, header_field, hex, mingw_tool, pe_command, readobj, run, tools};
 use std::{
     path::{Path, PathBuf},
@@ -66,11 +68,10 @@ int entry(void){ int r = helper(5); return fp(r) + global; }
 /// C++ SEH unwinding, native TLS, and two same-base DLLs that must be rebased.
 #[test]
 fn end_to_end_mingw_crt_program_runs() {
-    let have = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have("x86_64-w64-mingw32-gcc")
-        || !have("x86_64-w64-mingw32-g++")
+    if !available("x86_64-w64-mingw32-gcc")
+        || !available("x86_64-w64-mingw32-g++")
         || !tools()
-        || (cfg!(not(windows)) && !have("wine"))
+        || (cfg!(not(windows)) && !available("wine"))
     {
         eprintln!("skipping: mingw-w64, a PE runner, clang COFF, and/or LLVM tools not installed");
         return;
@@ -344,10 +345,9 @@ int mainCRTStartup(void) {
 
 #[test]
 fn mingw_gcc_dll_links_like_gnu_ld() {
-    let have = |c: &str| Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have("x86_64-w64-mingw32-gcc")
-        || !have(&mingw_tool("x86_64", "objdump"))
-        || (cfg!(not(windows)) && !have("wine"))
+    if !available("x86_64-w64-mingw32-gcc")
+        || !available(&mingw_tool("x86_64", "objdump"))
+        || (cfg!(not(windows)) && !available("wine"))
     {
         eprintln!("skipping: mingw-w64 and/or a PE runner not installed");
         return;
@@ -420,8 +420,8 @@ fn gcc_link_with_bald(gcc: &str, dir: &Path, args: &[&str]) {
 #[test]
 fn mingw_i386_cxx_program_runs() {
     let gcc = "i686-w64-mingw32-g++";
-    let have = Command::new(gcc).arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have || (cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err()) {
+    let have = available(gcc);
+    if !have || (cfg!(not(windows)) && !has("wine")) {
         eprintln!("skipping: i686 mingw-w64 and/or a PE runner not installed");
         return;
     }
@@ -454,8 +454,10 @@ fn mingw_i386_cxx_program_runs() {
 #[test]
 fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
     let gcc = "i686-w64-mingw32-gcc";
-    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have(gcc) || !have(&mingw_tool("i686", "objdump")) || !have("llvm-nm") || (cfg!(not(windows)) && !have("wine"))
+    if !available(gcc)
+        || !available(&mingw_tool("i686", "objdump"))
+        || !available("llvm-nm")
+        || (cfg!(not(windows)) && !available("wine"))
     {
         eprintln!("skipping: i686 mingw-w64, llvm-nm and/or a PE runner not installed");
         return;
@@ -569,8 +571,7 @@ fn dwarf_and_symbols(objdump: &str, image: &Path) -> (Vec<String>, u64) {
 
 #[test]
 fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
-    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
-    if cfg!(not(windows)) && !have("wine") {
+    if cfg!(not(windows)) && !available("wine") {
         eprintln!("skipping: no PE runner");
         return;
     }
@@ -580,7 +581,7 @@ fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
     for arch in ["x86_64", "i686"] {
         let gxx = format!("{arch}-w64-mingw32-g++");
         let objdump = mingw_tool(arch, "objdump");
-        if !have(&gxx) || !have(&objdump) {
+        if !available(&gxx) || !available(&objdump) {
             eprintln!("skipping {arch}: mingw-w64 not installed");
             continue;
         }
@@ -632,8 +633,7 @@ fn mingw_images_keep_dwarf_and_a_symbol_table_as_gnu_ld_does() {
 #[test]
 fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() {
     let gcc = "x86_64-w64-mingw32-gcc";
-    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
-    if !have(gcc) || (cfg!(not(windows)) && !have("wine")) {
+    if !available(gcc) || (cfg!(not(windows)) && !available("wine")) {
         eprintln!("skipping: x86_64 mingw-w64 and/or a PE runner not installed");
         return;
     }
@@ -688,7 +688,6 @@ fn mingw_images_define_gnu_ld_script_symbols_and_list_the_winning_definitions() 
 
 #[test]
 fn mingw_header_defaults_are_gnu_lds() {
-    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
     // Version, stack and Characteristics fields; the linker's own version
     // and the (name-hashed) DLL bases differ by design, and sizes follow
     // the layout.
@@ -718,7 +717,7 @@ fn mingw_header_defaults_are_gnu_lds() {
     };
     for arch in ["x86_64", "i686"] {
         let gcc = format!("{arch}-w64-mingw32-gcc");
-        if !have(&gcc) {
+        if !available(&gcc) {
             eprintln!("skipping {arch}: mingw-w64 not installed");
             continue;
         }
@@ -788,7 +787,7 @@ fn mingw_header_defaults_are_gnu_lds() {
         // Without the CRT's DWARF the image has no debug section, which
         // GNU ld flags as debug-stripped without `-S`.
         let ld = format!("{arch}-w64-mingw32-ld");
-        if have(&ld) {
+        if available(&ld) {
             let emulation = if arch == "x86_64" { "i386pep" } else { "i386pe" };
             let args = ["-m", emulation, "-dll", "d.o", "-o"];
             run(Command::new(env!("CARGO_BIN_EXE_bald")).current_dir(t.dir.path()).args(args).arg("bald.dll"));
@@ -805,7 +804,7 @@ fn mingw_header_defaults_are_gnu_lds() {
 #[test]
 fn mingw_base_file_lists_the_base_relocations() {
     let gcc = "x86_64-w64-mingw32-gcc";
-    if Command::new(gcc).arg("--version").output().is_err() || !tools() {
+    if !has(gcc) || !tools() {
         eprintln!("skipping: mingw-w64 or LLVM tools not installed");
         return;
     }
@@ -843,13 +842,13 @@ fn mingw_base_file_lists_the_base_relocations() {
 /// the opening bracket, and every program saw argc 0 and a null argv.
 #[test]
 fn mingw_programs_see_their_arguments() {
-    if cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err() {
+    if cfg!(not(windows)) && !has("wine") {
         eprintln!("skipping: no PE runner");
         return;
     }
     for arch in ["x86_64", "i686"] {
         let gcc = format!("{arch}-w64-mingw32-gcc");
-        if Command::new(&gcc).arg("--version").output().is_err() {
+        if !has(&gcc) {
             eprintln!("skipping {arch}: mingw-w64 not installed");
             continue;
         }
@@ -882,7 +881,7 @@ fn mingw_programs_see_their_arguments() {
 /// truncated one left GNU ld's import tables empty.
 #[test]
 fn gnu_ld_links_against_bald_import_libraries() {
-    if cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err() {
+    if cfg!(not(windows)) && !has("wine") {
         eprintln!("skipping: no PE runner");
         return;
     }
@@ -890,7 +889,7 @@ fn gnu_ld_links_against_bald_import_libraries() {
         [("x86_64", "mid"), ("i686", "mid"), ("x86_64", "averylonglibraryname1"), ("i686", "averylonglibraryname1")]
     {
         let gcc = format!("{arch}-w64-mingw32-gcc");
-        if Command::new(&gcc).arg("--version").output().is_err() {
+        if !has(&gcc) {
             eprintln!("skipping {arch}: mingw-w64 not installed");
             continue;
         }
@@ -941,9 +940,7 @@ fn gnu_ld_links_against_bald_import_libraries() {
 #[test]
 fn mingw_i386_references_take_the_stdcall_fixup() {
     let gcc = "i686-w64-mingw32-gcc";
-    if Command::new(gcc).arg("--version").output().is_err()
-        || (cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err())
-    {
+    if !has(gcc) || (cfg!(not(windows)) && !has("wine")) {
         eprintln!("skipping: i686 mingw-w64 and/or a PE runner not installed");
         return;
     }
@@ -985,7 +982,7 @@ fn mingw_i386_references_take_the_stdcall_fixup() {
 #[test]
 fn mingw_def_exports_find_fastcall_definitions() {
     let gcc = "i686-w64-mingw32-gcc";
-    if Command::new(gcc).arg("--version").output().is_err() {
+    if !has(gcc) {
         eprintln!("skipping: i686 mingw-w64 not installed");
         return;
     }
@@ -1011,12 +1008,11 @@ fn mingw_def_exports_find_fastcall_definitions() {
 /// from `-m i386pe` or its archives alone, and names its entry so.
 #[test]
 fn mingw_library_search_skips_other_machines() {
-    if cfg!(not(windows)) && Command::new("wine").arg("--version").output().is_err() {
+    if cfg!(not(windows)) && !has("wine") {
         eprintln!("skipping: no PE runner");
         return;
     }
-    let have = |gcc: &str| Command::new(gcc).arg("--version").output().is_ok();
-    if !have("x86_64-w64-mingw32-gcc") || !have("i686-w64-mingw32-gcc") {
+    if !has("x86_64-w64-mingw32-gcc") || !has("i686-w64-mingw32-gcc") {
         eprintln!("skipping: mingw-w64 not installed");
         return;
     }
@@ -1073,8 +1069,7 @@ fn mingw_library_search_skips_other_machines() {
 fn mingw_dwarf_of_discarded_comdats_is_dropped() {
     let gxx = "x86_64-w64-mingw32-g++";
     let objdump = mingw_tool("x86_64", "objdump");
-    let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok();
-    if !have(gxx) || !have(&objdump) {
+    if !has(gxx) || !has(&objdump) {
         eprintln!("skipping: x86_64 mingw-w64 not installed");
         return;
     }

@@ -1,30 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::GNU_LD;
-use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, has, readobj, run};
+use crate::support::bald_command;
+use crate::support::mc_tools;
+use bald_test_support_pe::pe::{P, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn tools(extra: &[&str]) -> bool {
-    for tool in ["llvm-mc", "llvm-readobj"].iter().chain(extra) {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-fn bald_as(t: &P, name: &str) -> Command {
-    let link = t.path(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    let mut command = Command::new(link);
-    command.env("BALD_CACHE", "0");
-    command
-}
 
 /// DLL names and symbols of an image's imports.
 fn imports(image: &Path) -> Vec<String> {
@@ -44,7 +25,7 @@ fn imports(image: &Path) -> Vec<String> {
 /// still imports the DLL.
 #[test]
 fn gnu_import_library_survives_strip_unneeded() {
-    if !tools(&["x86_64-w64-mingw32-strip"]) {
+    if !mc_tools(&["x86_64-w64-mingw32-strip"]) {
         return;
     }
     let t = P::new();
@@ -54,7 +35,7 @@ fn gnu_import_library_survives_strip_unneeded() {
         "\t.text\n\t.def f1; .scl 2; .type 32; .endef\n\t.globl f1\nf1:\n\tretq\n",
     );
     let consumer = t.assemble("consumer", "x86_64-w64-mingw32", ".text\n.globl entry\nentry:\ncallq f1\nretq\n");
-    let mut makers: Vec<(&str, Command)> = vec![("bald", bald_as(&t, "x86_64-w64-mingw32-ld"))];
+    let mut makers: Vec<(&str, Command)> = vec![("bald", bald_command(&t, "x86_64-w64-mingw32-ld"))];
     if Path::new(GNU_LD).exists() {
         makers.insert(0, ("gnu", Command::new(GNU_LD)));
     }
@@ -68,7 +49,11 @@ fn gnu_import_library_survives_strip_unneeded() {
             .arg(&library));
         run(Command::new("x86_64-w64-mingw32-strip").arg("--strip-unneeded").arg(&implib));
         let image: PathBuf = t.path(&format!("{maker}-client.exe"));
-        run(bald_as(&t, "x86_64-w64-mingw32-ld").args(["-e", "entry", "-o"]).arg(&image).arg(&consumer).arg(&implib));
+        run(bald_command(&t, "x86_64-w64-mingw32-ld")
+            .args(["-e", "entry", "-o"])
+            .arg(&image)
+            .arg(&consumer)
+            .arg(&implib));
         assert_eq!(
             imports(&image),
             [format!("Name: {maker}.dll"), "Symbol: f1 (0)".to_string()],
@@ -79,7 +64,7 @@ fn gnu_import_library_survives_strip_unneeded() {
 
 #[test]
 fn gnu_gc_keeps_functions_of_kept_comdat_unwind_entries() {
-    if !tools(&[]) {
+    if !mc_tools(&[]) {
         return;
     }
     let t = P::new();
@@ -101,7 +86,7 @@ fn gnu_gc_keeps_functions_of_kept_comdat_unwind_entries() {
             })
             .collect()
     };
-    let mut linkers = vec![("bald", bald_as(&t, "x86_64-w64-mingw32-ld"))];
+    let mut linkers = vec![("bald", bald_command(&t, "x86_64-w64-mingw32-ld"))];
     if Path::new(GNU_LD).exists() {
         linkers.insert(0, ("gnu", Command::new(GNU_LD)));
     }

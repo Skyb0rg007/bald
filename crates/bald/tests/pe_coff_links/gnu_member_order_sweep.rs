@@ -1,32 +1,13 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::exit_code;
 use crate::support::gnu_ld;
-use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, has, pe_command, run, stderr};
+use crate::support::have_mingw;
+use crate::support::mingw_cc;
+use bald_test_support_base::bald_as;
+use bald_test_support_pe::pe::{P, run, stderr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have_mingw() -> bool {
-    for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"] {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    if !gnu_ld().exists() {
-        eprintln!("skipping: {} missing", gnu_ld().display());
-        return false;
-    }
-    true
-}
-
-fn mingw_cc(t: &P, name: &str, source: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("x86_64-w64-mingw32-gcc").args(["-O1", "-c"]).arg(&path).arg("-o").arg(&object));
-    object
-}
 
 fn ar(t: &P, archive: &str, members: &[&str]) {
     let path = t.path(archive);
@@ -40,21 +21,13 @@ fn mingw_kernel32(t: &P) {
 }
 
 fn gnu_link_both(t: &P, stem: &str, args: &[&str]) -> [(Output, PathBuf); 2] {
-    let link = t.path("x86_64-w64-mingw32-ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(t.dir.path(), "x86_64-w64-mingw32-ld");
     [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
         let out = t.path(&format!("{stem}.{who}.exe"));
         let output =
             command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).arg("-o").arg(&out).output().unwrap();
         (output, out)
     })
-}
-
-/// Exit status of `image` under Wine, if Wine runs.
-fn exit_code(image: &Path) -> Option<i32> {
-    pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
 }
 
 /// The `data_*` symbols of `image` in address order: the input order of

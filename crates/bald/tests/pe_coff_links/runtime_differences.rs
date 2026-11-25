@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::process::Command;
-
-fn has(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn checked(command: &mut Command) {
     let output = command.output().unwrap();
@@ -35,7 +32,7 @@ fn section_headers(image: &[u8]) -> Vec<(String, u32, u32, u32)> {
 /// `PeFmtCreateSection` has the same rule).
 #[test]
 fn gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping() {
-    if !has("x86_64-w64-mingw32-as") || !has("x86_64-w64-mingw32-dlltool") || !has("wine") {
+    if !available("x86_64-w64-mingw32-as") || !available("x86_64-w64-mingw32-dlltool") || !available("wine") {
         eprintln!("skipping: MinGW binutils or wine not available");
         return;
     }
@@ -52,8 +49,7 @@ fn gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping() {
     std::fs::write(dir.join("k.def"), "LIBRARY kernel32.dll\nEXPORTS\nExitProcess\n").unwrap();
     checked(Command::new("x86_64-w64-mingw32-as").current_dir(dir).args(["a.s", "-o", "a.o"]));
     checked(Command::new("x86_64-w64-mingw32-dlltool").current_dir(dir).args(["-d", "k.def", "-l", "libk.a"]));
-    let ld = dir.join("ld");
-    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    let ld = bald_as(dir, "ld");
     checked(Command::new(&ld).current_dir(dir).args([
         "-m",
         "i386pep",

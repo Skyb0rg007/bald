@@ -1,10 +1,11 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::bald_as;
+use crate::support::lld_link;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_pe::pe::{P, has, pe_command, run};
+use bald_test_support_pe::pe::{P, has, pe_command, run, stderr};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 /// Compile C `source` (written to `name`) with clang for `target`.
 fn cc(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -19,22 +20,6 @@ fn cc(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf 
         .arg("-o")
         .arg(&object));
     object
-}
-
-/// Link with `linker` (lld-link) as a console program entered at `mainCRTStartup`.
-fn lld_link(linker: &Path, out: &Path, args: &[&str], inputs: &[&Path]) -> Output {
-    Command::new(linker)
-        .args(["/nologo", "/nodefaultlib", "/subsystem:console", "/entry:mainCRTStartup"])
-        .arg(format!("/out:{}", out.display()))
-        .args(args)
-        .args(inputs)
-        .env("BALD_CACHE", "0")
-        .output()
-        .unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// Exit code of a PE image under Wine (`None` without Wine).

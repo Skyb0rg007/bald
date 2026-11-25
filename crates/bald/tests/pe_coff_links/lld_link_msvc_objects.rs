@@ -1,30 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{disassembly_has, exit_code, have, link_both};
-use bald_test_support_pe::pe::{P, run};
+use crate::support::{cc, disassembly_has, exit_code, have, link_both};
+use bald_test_support_pe::pe::{P, run, stderr};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-const TARGET: &str = "x86_64-pc-windows-msvc";
-
-/// Write `source` as `name` and compile it with clang for x86-64 MSVC.
-fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    run(Command::new("clang")
-        .arg(format!("--target={TARGET}"))
-        .args(["-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
+use std::process::Command;
 
 /// lld-link lets a COFF weak external replace a lazy archive symbol without
 /// loading its member (`addUndefined(name, file, /*overrideLazy=*/true)`), so a

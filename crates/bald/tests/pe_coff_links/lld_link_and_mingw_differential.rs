@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::x64;
+use bald_test_support_base::bald_as;
 use bald_test_support_pe::pe::{P, bald, bald_as_lld_link, readobj, tools};
 use std::path::{Path, PathBuf};
 
@@ -160,8 +161,7 @@ fn lld_personalities_stamp_source_date_epoch() {
     assert_eq!(time_date_stamp(&image), 0x6553_f100, "lld-link: SOURCE_DATE_EPOCH");
 
     let mingw = t.assemble("m", "x86_64-w64-windows-gnu", ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n");
-    let link = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
+    let link = bald_as(t.dir.path(), "ld.lld");
     let image = t.path("m.exe");
     let output = std::process::Command::new(&link)
         .env("BALD_CACHE", "0")

@@ -1279,8 +1279,7 @@ fn pe_images_are_created_executable() {
 #[test]
 fn lld_link_response_files_keep_backslashes() {
     let t = P::new();
-    let driver = t.path("lld-link");
-    std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
+    let driver = bald_test_support_base::bald_as(t.dir.path(), "lld-link");
     let out = t.path("out.exe");
     let named = t.path("named.rsp");
     std::fs::write(&named, r"C:\nonexist\p.obj /entry:main /subsystem:console").unwrap();

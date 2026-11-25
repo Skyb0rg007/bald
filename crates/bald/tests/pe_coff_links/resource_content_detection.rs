@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_incremental::{compile_asm, fixture};
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -25,13 +26,7 @@ fn link(dir: &Path, driver: Driver, reference: bool, inputs: &[&str], whole: boo
     } else {
         match driver {
             Driver::Gnu => Command::new(bald_executable()),
-            Driver::MinGw => {
-                let path = dir.join("ld.lld");
-                if !path.exists() {
-                    std::os::unix::fs::symlink(bald_executable(), &path).unwrap();
-                }
-                Command::new(path)
-            }
+            Driver::MinGw => Command::new(bald_as(dir, "ld.lld")),
             Driver::Msvc => bald_as_lld_link(dir),
         }
     };

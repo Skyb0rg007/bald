@@ -1,29 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{disassembly_has, gnu_ld, have, mingw_cc};
-use bald_test_support_base::bald_executable;
+use crate::support::{cc, disassembly_has, gnu_ld, gnu_link_both, have, mingw_cc};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-const TARGET: &str = "x86_64-pc-windows-msvc";
-
-/// Write `source` as `name` and compile it with clang for x86-64 MSVC.
-fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("obj");
-    run(Command::new("clang")
-        .arg(format!("--target={TARGET}"))
-        .args(["-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
-}
 
 fn link_both(t: &P, stem: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
     let mut bald = bald_as_lld_link(t.dir.path());
@@ -42,10 +24,6 @@ fn execute(image: &Path) -> Option<(i32, String)> {
         let output = command.env("WINEDEBUG", "-all").output().unwrap();
         (output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stdout).replace('\r', ""))
     })
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 const KERNEL32: &[&str] = &["ExitProcess", "GetStdHandle", "WriteFile"];
@@ -257,19 +235,6 @@ fn directive_exports_load_archive_members_in_directive_order() {
         assert_eq!(expected, (0, "ctor c\nctor a\nctor f\nctor b\nctor e\nctor d\nmain\n".to_owned()));
         assert_eq!(actual, expected, "constructor order of the exported members");
     }
-}
-
-fn gnu_link_both(t: &P, stem: &str, args: &[&OsStr]) -> [(PathBuf, Output); 2] {
-    let link = t.path("x86_64-w64-mingw32-ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
-        let out = t.path(&format!("{stem}.{who}.exe"));
-        let output =
-            command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).arg("-o").arg(&out).output().unwrap();
-        (out, output)
-    })
 }
 
 #[test]

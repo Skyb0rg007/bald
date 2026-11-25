@@ -53,7 +53,7 @@ fn rust_gnullvm_standard_library_program_links_and_runs() {
         return;
     }
 
-    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
+    if !available("clang") {
         eprintln!("skipping: clang is unavailable");
         return;
     }
@@ -70,6 +70,7 @@ fn rust_gnullvm_standard_library_program_links_and_runs() {
         r#"
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use bald_test_support_base::elf_tools::available;
 
 thread_local! { static TLS: Cell<u32> = const { Cell::new(7) }; }
 

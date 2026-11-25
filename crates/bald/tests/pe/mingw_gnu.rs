@@ -1,4 +1,5 @@
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::gcc_bald_command as gcc_bald;
 use bald_test_support_pe::pe::{P, assert_ok, bald_as_lld_link, has, mingw_tool, pe_command, run, stderr};
@@ -6,9 +7,7 @@ use std::process::Command;
 
 /// Whether `tool` runs, and a PE runner is at hand.
 fn have(tool: &str) -> bool {
-    let runs =
-        |program: &str| Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success());
-    if !runs(tool) || (cfg!(not(windows)) && !runs("wine")) {
+    if !available(tool) || (cfg!(not(windows)) && !available("wine")) {
         eprintln!("skipping: {tool} and/or a PE runner not installed");
         return false;
     }

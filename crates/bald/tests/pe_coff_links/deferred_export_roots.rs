@@ -1,19 +1,13 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::gnu_ld;
+use crate::support::gnu_link_both;
 use crate::support::mingw_cc;
-use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr, tools};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-/// GNU ld 2.44 for MinGW x86-64; its PE-specific override stays separate from the ELF reference.
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"))
-}
+use std::process::Command;
 
 fn have_mingw() -> bool {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar"] {
@@ -32,23 +26,6 @@ fn have_mingw() -> bool {
 /// Archive `members` into `name` with the MinGW `ar`.
 fn mingw_ar(t: &P, name: &str, members: &[&PathBuf]) {
     run(Command::new("x86_64-w64-mingw32-ar").current_dir(t.dir.path()).arg("rcs").arg(name).args(members));
-}
-
-fn gnu_link_both(t: &P, stem: &str, args: &[&OsStr]) -> [(PathBuf, Output); 2] {
-    let link = t.path("x86_64-w64-mingw32-ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    [(Command::new(gnu_ld()), "ref"), (Command::new(&link), "bald")].map(|(mut command, who)| {
-        let out = t.path(&format!("{stem}.{who}.exe"));
-        let output =
-            command.env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).arg("-o").arg(&out).output().unwrap();
-        (out, output)
-    })
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 #[test]

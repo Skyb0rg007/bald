@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, header_field, run};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const TRIPLE: &str = "x86_64-w64-windows-gnu";
@@ -135,12 +136,6 @@ fn gnu_pe_size_of_initialized_data_excludes_debug_sections() {
         header_field(&image, "SizeOfInitializedData")
     };
     assert_eq!(size(&debug, "debug.exe"), size(&plain, "plain.exe"));
-}
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    link
 }
 
 /// ld.lld's MinGW driver turns on a build ID by default and, in MinGW mode, LLD
