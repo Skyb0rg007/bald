@@ -1,6 +1,3 @@
-//! The little-endian ELF64 records a re-placing patch reads and writes, in
-//! both the relocatable objects it lays out and the image it patches.
-
 use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTAB, SHT_SYMTAB_SHNDX};
 
 /// An ELF64 little-endian file's header fields a patch uses.

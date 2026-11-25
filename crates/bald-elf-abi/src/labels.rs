@@ -1,4 +1,3 @@
-//! Assembler-temporary label vocabulary shared by final and partial links.
 #[inline]
 pub fn assembler_local(name: &[u8], lld: bool) -> bool {
     if lld {

@@ -1,4 +1,3 @@
-//! Cold authenticated GOT consumers. Ordinary GOT tables have no entries here.
 use anyhow::Result;
 use bald_aarch64_pauth::{
     R_AARCH64_AUTH_ABS64, R_AARCH64_AUTH_GLOB_DAT, R_AARCH64_AUTH_IRELATIVE, R_AARCH64_AUTH_RELATIVE, Schema,

@@ -1,4 +1,3 @@
-//! Apply explicit scripts now, and the default script after all options.
 use anyhow::Result;
 use bald_args_script::{LinkerScriptState, ScriptInputMode, apply_linker_script};
 use bald_args_state::{CommonState, ElfDynamicState, ElfLinkState, InputState, ParseState, ScriptState};

@@ -1,5 +1,3 @@
-//! Repeated and conflicting options: which one wins, and where GNU ld and
-//! ld.lld (or lld-link) read them differently.
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
 use std::path::PathBuf;

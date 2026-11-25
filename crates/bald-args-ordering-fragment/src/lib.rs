@@ -1,4 +1,3 @@
-//! Insert GNU ordering fragments as complete script bodies, not pattern ranks.
 use anyhow::{Result, ensure};
 use bald_script_sections::{Command, InputSpec, InputSpecId, SecCommand};
 use bald_script_sort_kind::{FileSort, SortKind};

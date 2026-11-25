@@ -10,10 +10,6 @@
 //! ruinous (the combined cluster's density stays within a factor of the
 //! parts'). The clusters are then emitted densest first, so the hottest
 //! chains lead the section.
-//!
-//! The linker supplies the graph — from `.llvm.call-graph-profile` sections
-//! or a `--call-graph-ordering-file` — and gets back an order over the same
-//! node indices. Nothing here knows what a section is.
 
 pub mod cdsort;
 

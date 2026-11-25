@@ -1,5 +1,3 @@
-//! The immediate fields relocations patch, read and written.
-//!
 //! A 32-bit Thumb-2 instruction is two little-endian halfwords, the first in
 //! the low half of the word these functions take. Every writer keeps the
 //! bits outside its field, so opcode, condition and registers survive.

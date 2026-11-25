@@ -1,7 +1,3 @@
-//! Reconcile CLI and positional definitions after input expansion, while retaining
-//! the values seen by earlier aliases. The ordinary numeric CLI path stays intact
-//! when expansion discovers no positional assignment or layout.
-
 use anyhow::{Context, Result};
 use bald_args_elf::ElfArgs;
 use bald_args_state::ElfDynamicState;

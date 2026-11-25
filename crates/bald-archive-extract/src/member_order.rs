@@ -1,4 +1,3 @@
-//! Archive-map walks ordered by the caller's input/group scan events.
 use crate::{DEFINED, Frontier, IdState, REFERENCED, SymbolIds, mark};
 use anyhow::Result;
 use rustc_hash::FxHashSet;

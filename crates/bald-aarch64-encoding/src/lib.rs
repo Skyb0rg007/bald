@@ -1,6 +1,3 @@
-//! Instruction fields shared by ELF, Mach-O and COFF, and the ELF branch
-//! protection (BTI/PAC/GCS) markings. Callers own relocation arithmetic,
-//! range checks, opcode selection and implicit-addend semantics.
 #![no_std]
 #![forbid(unsafe_code)]
 

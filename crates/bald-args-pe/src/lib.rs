@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-/// Options consumed only by the PE/COFF backend.
 pub struct PeArgs {
     pub force_exe_suffix: bool,
     pub auto_import: bool,
@@ -101,7 +100,6 @@ pub struct PeArgs {
     pub profile: bool,
     /// `--subsystem <name>`: Windows PE subsystem (console/windows/...).
     pub subsystem: Option<String>,
-    /// PE32+ optional-header controls.
     pub stack_reserve: u64,
     pub stack_commit: u64,
     pub heap_reserve: u64,
@@ -133,7 +131,6 @@ pub struct PeArgs {
     pub map: Option<PathBuf>,
     /// `/MAPINFO:EXPORTS`: `/MAP` lists the exports.
     pub map_exports: bool,
-    /// MinGW DLL side outputs and automatic export selection.
     pub out_implib: Option<PathBuf>,
     pub support_old_code: bool,
     pub compat_implib: bool,

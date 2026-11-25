@@ -1,4 +1,3 @@
-//! AArch64 MTE global descriptors. Ordinary objects skip metadata walks.
 #![forbid(unsafe_code)]
 pub mod relocations;
 use anyhow::{Result, ensure};

@@ -1,4 +1,3 @@
-//! GNU selective exports root storage only if the executable is dynamic.
 use anyhow::Result;
 use bald_input_types::FileRef;
 use bald_layout_dyn_select::{ImportFlags, SelectionOptions, UnresolvedPolicy};

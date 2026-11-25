@@ -1,12 +1,6 @@
-//! LoongArch ELF definitions: relocation numbers, header flags, and the
-//! instruction fields the relocation, relaxation and PLT writers patch.
-//!
-//! Every LoongArch instruction is four bytes, little-endian, with its
-//! immediates in a handful of fixed positions, so a relocation is "compute a
-//! value, then drop some of its bits into one of five field shapes". The
-//! shapes are named here after the psABI's operand encodings (`k12`, `j20`
-//! ...), and the arithmetic that splits a PC-relative address across a
-//! `pcalau12i` and its low part lives beside them.
+//! LoongArch ELF definitions. Every instruction is four bytes, little-endian,
+//! with immediates in a few fixed field shapes named after the psABI's
+//! operand encodings (`k12`, `j20`, ...).
 //! <https://github.com/loongson/la-abi-specs/blob/release/laelf.adoc>
 #![no_std]
 #![forbid(unsafe_code)]

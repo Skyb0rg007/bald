@@ -1,4 +1,3 @@
-//! Apply optimized order within script constraints or ordinary output sections.
 use anyhow::Result;
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER, SHF_MERGE, SHT_PROGBITS};
 use bald_input_types::{FileRef, InputSectionId};

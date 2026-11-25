@@ -1,4 +1,3 @@
-//! Conservative PC-capture patterns that cannot follow a public entry thunk.
 #![forbid(unsafe_code)]
 
 /// Recognize RIP-relative LEA and local CALL address captures. A callee can
@@ -37,14 +36,12 @@ pub fn x86(bytes: &[u8], rip_relative: bool, mut relocated: impl FnMut(usize) ->
 /// a relocation: the offsets its RIP-relative LEAs compute, which then
 /// follow the code and not an entry left behind for it. `None` when a CALL
 /// to the next instruction captures the PC itself, for arithmetic no scan
-/// can follow. A CALL into the body elsewhere (a recursion, a function the
-/// assembler bound) runs what moved with it, and names nothing.
+/// can follow. A CALL into the body elsewhere names nothing.
 ///
 /// The bytes are not decoded, and a CALL's five are also the end of a
-/// store of zero at `-0x18(%rbp)`: unoptimized code is full of them, and
-/// took every function of most objects for one that captures its PC. A
-/// compiler's x86-64 code never does (`compiled`); only what a person
-/// assembled is held to the pattern.
+/// store of zero at `-0x18(%rbp)`, common in unoptimized code; a compiler's
+/// code never captures its PC (`compiled`), so only assembly is held to the
+/// pattern.
 pub fn x86_64_references(bytes: &[u8], compiled: bool, mut relocated: impl FnMut(usize) -> bool) -> Option<Vec<usize>> {
     let mut targets = Vec::new();
     for (at, &opcode) in bytes.iter().enumerate() {

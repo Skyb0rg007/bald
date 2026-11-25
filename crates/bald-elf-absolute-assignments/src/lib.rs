@@ -1,10 +1,7 @@
-//! Which symbols a script assigns outside SECTIONS keep their value when
-//! the image moves.
-//!
-//! GNU PIC relocations follow the evaluator's section provenance. LLD also
-//! preserves movable aliases through arithmetic. Independently track expressions
-//! whose numeric values stay fixed when addresses move, for relaxation planning.
-//! `--defsym name=expr` is such an assignment.
+//! Which symbols a script assigns outside SECTIONS (or `--defsym name=expr`)
+//! keep their value when the image moves, for relaxation planning. GNU PIC
+//! relocations follow the evaluator's section provenance; LLD also preserves
+//! movable aliases through arithmetic.
 
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};

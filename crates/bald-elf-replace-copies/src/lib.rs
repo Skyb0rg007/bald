@@ -1,5 +1,3 @@
-//! How a re-placing patch compares a changed object's copies of a name
-//! with the definitions the image already has.
 #![forbid(clippy::pub_use)]
 
 use bald_elf_replace_elf::{Elf, Symbol, span};

@@ -1,5 +1,3 @@
-//! Microsoft COFF archive and short-import reader.
-
 use anyhow::{Context, Result, bail};
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 use bald_binary_read::FixedRecord;

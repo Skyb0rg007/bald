@@ -1,6 +1,3 @@
-//! Driver helpers that describe a link rather than perform it: the side
-//! reports written after it and the check for options only a PE link takes.
-
 use anyhow::{Context as _, Result as AnyResult};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
@@ -28,9 +25,6 @@ pub fn pe_only_options_error(args: &Args<'_>) -> bald_error::Error {
     )
 }
 
-/// The reports that describe the link rather than change it: the phase trace
-/// and the reproduction tar. Both are written after the link, wherever it
-/// ended.
 /// Whether the link reports what reading its inputs finds, which a null
 /// link or patch does not read: such a link never stores a null key.
 /// `--dependency-file` is served from the cached input list instead.

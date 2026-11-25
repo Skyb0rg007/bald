@@ -1,4 +1,3 @@
-//! Publish complete files through a temporary file in the destination directory.
 #![forbid(unsafe_code)]
 
 use std::fs::File;

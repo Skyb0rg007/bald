@@ -1,7 +1,6 @@
 //! Output coordinates that must not mix: a section's run-time address, its
-//! load address and its file position are all `u64`, and D7's repairs were
-//! each a value of one used as another. Each is a distinct transparent type
-//! here. A coordinate plus a length is the same coordinate; two coordinates
+//! load address and its file position are all `u64`, so each is a distinct
+//! transparent type here. A coordinate plus a length is the same coordinate; two coordinates
 //! of one domain differ by a length; anything across domains needs `get`.
 //! Arithmetic matches `u64`'s (checked in debug builds, wrapping in release)
 //! unless a method names another policy.

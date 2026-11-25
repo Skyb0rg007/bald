@@ -1,4 +1,3 @@
-//! Recoverable ELF errors under --noinhibit-exec.
 use bald_args_diagnostics::Diagnostics;
 #[cold]
 #[inline(never)]

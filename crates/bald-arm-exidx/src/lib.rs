@@ -1,30 +1,21 @@
-//! 32-bit ARM's `.ARM.exidx`: the table the EHABI unwinder binary-searches
-//! for the function containing a PC.
+//! 32-bit ARM's `.ARM.exidx`, which the EHABI unwinder binary-searches.
 //!
-//! Each entry is two words: a PREL31 offset to the first function it covers
-//! (up to the next entry's), and either `EXIDX_CANTUNWIND`, an inline
-//! unwind description (bit 31 set) or a PREL31 offset to the function's
-//! `.ARM.extab` record. The search needs the entries sorted by address and
-//! believes an entry covers everything up to the next one, so, as GNU ld
-//! does, the link adds a CANTUNWIND entry for every piece of code no input
-//! describes (hand-written assembly, mostly, and the linker's own thunks)
-//! and one after the end of the text; without them a PC in such code would
-//! be unwound with its neighbour's instructions.
+//! Each entry is a PREL31 offset to the first function it covers (up to the
+//! next entry's), then `EXIDX_CANTUNWIND`, an inline unwind description
+//! (bit 31 set) or a PREL31 offset to an `.ARM.extab` record. The search
+//! needs entries sorted and believes each covers everything up to the next,
+//! so, as GNU ld does, the link adds a CANTUNWIND entry for code no input
+//! describes (hand-written assembly, linker thunks) and one after the end of
+//! the text. GNU ld also drops a CANTUNWIND after a CANTUNWIND and, under
+//! `--merge-exidx-entries`, an inline description equal to the previous one.
 //!
-//! GNU ld also drops an entry that says nothing the one before did not: a
-//! CANTUNWIND after a CANTUNWIND, and under `--merge-exidx-entries` (its
-//! default) an inline description equal to the previous one.
-//!
-//! The table is the output section the `SHT_ARM_EXIDX` inputs went to,
-//! whatever a script called it (STM32CubeIDE's `.ARM`). Layout reserves the
-//! room ([`reserve`], [`reserve_thunks`]) before addresses are known, and
-//! the inputs' entries are copied into the table where layout placed them,
-//! so the table keeps at least their room. Once they are relocated,
-//! [`finish`] rewrites it sorted, complete and merged. Spare slots retain
-//! redundant coverage at real code addresses, preserving sorted
-//! address ordering without changing unwind behavior. Should a script split
-//! the inputs over several output sections, each is sorted in place, and
-//! the first takes the added entries.
+//! The table is whatever output section the `SHT_ARM_EXIDX` inputs went to
+//! (STM32CubeIDE's script calls it `.ARM`). Layout reserves room
+//! ([`reserve`], [`reserve_thunks`]) before addresses are known; [`finish`]
+//! rewrites the relocated table sorted, complete and merged. Spare slots
+//! repeat coverage at real code addresses. A script that splits the inputs
+//! over several output sections gets each sorted in place, the first taking
+//! the added entries.
 
 #[cfg(test)]
 mod tests;

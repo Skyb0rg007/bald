@@ -1,9 +1,8 @@
-//! Fallible compact-ID capacity bounds established before layout construction.
 use anyhow::{Context, Result};
 
-/// Prove the aggregate compact-ID bounds once, before GC, ICF, merge processing, and layout start constructing IDs in their hot loops.
+/// Prove the aggregate compact-ID bounds once, before GC, ICF, merge processing, and layout construct IDs in their hot loops.
 ///
-/// Every ordinary output section originates in an input or script command. Synthetic sections are a fixed family; keep a deliberately generous reserve so additions do not require touching this proof. `--emit-relocs` can add at most one relocation section per pre-existing output section.
+/// Every ordinary output section originates in an input or script command; synthetic sections are a fixed family with a generous reserve. `--emit-relocs` can add at most one relocation section per pre-existing output section.
 pub fn validate(
     files: &[bald_input_types::FileRef<'_>],
     script: Option<&bald_script_sections::Sections>,

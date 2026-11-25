@@ -1,5 +1,3 @@
-//! Checked primitives for the GNU CTF wire format, independently implemented
-//! from the published CTF specification. No host layout or alignment is assumed.
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, bail, ensure};

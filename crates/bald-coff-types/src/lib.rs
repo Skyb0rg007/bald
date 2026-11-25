@@ -8,14 +8,12 @@ bald_id::define_u32_id! {
     pub struct SymbolId;
 }
 
-// --- Machine types ---------------------------------------------------------
 pub const IMAGE_FILE_MACHINE_UNKNOWN: u16 = 0;
 pub const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 pub const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
 /// 32-bit x86: PE32 images.
 pub const IMAGE_FILE_MACHINE_I386: u16 = 0x14C;
 
-// --- i386 relocation types --------------------------------------------------
 pub const IMAGE_REL_I386_ABSOLUTE: u16 = 0x0000;
 pub const IMAGE_REL_I386_DIR32: u16 = 0x0006;
 pub const IMAGE_REL_I386_DIR32NB: u16 = 0x0007;
@@ -28,7 +26,6 @@ pub fn is_codeview_type_section(name: &[u8]) -> bool {
     matches!(name, b".debug$T" | b".debug$P")
 }
 
-// --- Section characteristics (flags) --------------------------------------
 pub const IMAGE_SCN_TYPE_NO_PAD: u32 = 0x0000_0008;
 pub const IMAGE_SCN_CNT_CODE: u32 = 0x0000_0020;
 pub const IMAGE_SCN_CNT_INITIALIZED_DATA: u32 = 0x0000_0040;
@@ -71,7 +68,6 @@ pub fn is_function_type(sym_type: u16) -> bool {
     sym_type & 0xff == 0x20
 }
 
-// --- Symbol storage classes -----------------------------------------------
 pub const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 pub const IMAGE_SYM_CLASS_STATIC: u8 = 3;
 pub const IMAGE_SYM_CLASS_LABEL: u8 = 6;
@@ -80,11 +76,11 @@ pub const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
 /// A weak anti-dependency yields to every other weak search kind.
 pub const IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY: u32 = 4;
 
-// --- Special section numbers (normalized to i32 for bigobj) ---------------
+// Normalized to i32 for bigobj.
 pub const IMAGE_SYM_UNDEFINED: i32 = 0;
 pub const IMAGE_SYM_ABSOLUTE: i32 = -1;
 
-// --- COMDAT selection (in the aux section-definition record) ---------------
+// In the aux section-definition record.
 pub const IMAGE_COMDAT_SELECT_NODUPLICATES: u8 = 1;
 pub const IMAGE_COMDAT_SELECT_ANY: u8 = 2;
 pub const IMAGE_COMDAT_SELECT_SAME_SIZE: u8 = 3;
@@ -92,7 +88,6 @@ pub const IMAGE_COMDAT_SELECT_EXACT_MATCH: u8 = 4;
 pub const IMAGE_COMDAT_SELECT_ASSOCIATIVE: u8 = 5;
 pub const IMAGE_COMDAT_SELECT_LARGEST: u8 = 6;
 
-// --- x86-64 relocation types ----------------------------------------------
 pub const IMAGE_REL_AMD64_ABSOLUTE: u16 = 0x0000;
 pub const IMAGE_REL_AMD64_ADDR64: u16 = 0x0001; // 64-bit VA
 pub const IMAGE_REL_AMD64_ADDR32: u16 = 0x0002; // 32-bit VA
@@ -106,7 +101,6 @@ pub const IMAGE_REL_AMD64_REL32_5: u16 = 0x0009;
 pub const IMAGE_REL_AMD64_SECTION: u16 = 0x000A;
 pub const IMAGE_REL_AMD64_SECREL: u16 = 0x000B;
 
-// --- ARM64 relocation types ------------------------------------------------
 pub const IMAGE_REL_ARM64_ABSOLUTE: u16 = 0x0000;
 pub const IMAGE_REL_ARM64_ADDR32: u16 = 0x0001; // 32-bit VA
 pub const IMAGE_REL_ARM64_ADDR32NB: u16 = 0x0002; // 32-bit RVA

@@ -1,4 +1,3 @@
-//! Resource-bounded validation of owned, endian-independent CTF data.
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;

@@ -1,5 +1,3 @@
-//! `--warn-common`: the merges of tentative definitions GNU ld reports.
-
 use rayon::prelude::*;
 
 use bald_input_types::{FileRef, GlobalId};

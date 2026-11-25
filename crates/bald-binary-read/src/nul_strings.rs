@@ -1,4 +1,3 @@
-//! Validated byte ranges used by mergeable-string scanners.
 #[derive(Clone, Copy)]
 pub struct NulStrings<'a>(&'a [u8]);
 

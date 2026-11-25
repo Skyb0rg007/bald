@@ -1,4 +1,3 @@
-//! Kept DSO demands strengthen only live regular weak references in GNU links.
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{ElfArgs, UndefAction};
 use bald_dynamic::{DsoRefKind, SharedObject};

@@ -1,7 +1,5 @@
-//! Native GNU CTFv3 encoding, derived independently from the format specification.
-//! Dictionaries use internal strings and indexed symtypetabs, so their meaning
-//! does not depend on final ELF symbol order. Archive control words are LE even
-//! when a constituent dictionary is BE.
+//! GNU CTFv3 encoding. Archive control words are LE even when a constituent
+//! dictionary is BE.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;

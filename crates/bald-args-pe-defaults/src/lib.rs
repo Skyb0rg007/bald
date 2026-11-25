@@ -1,4 +1,3 @@
-//! lld-link's defaults that follow from the rest of the command line.
 pub mod gnu;
 
 use bald_args_common::{IcfArg, InputKind};

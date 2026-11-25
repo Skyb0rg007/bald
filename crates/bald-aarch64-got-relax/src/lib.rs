@@ -62,7 +62,6 @@ fn in_relaxable_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> b
 /// ADRP/LDR GOT form. Inspect original bytes so both halves make the same
 /// decision even after the first instruction has been rewritten.
 /// Returns whether this is the first half and the pair's register.
-/// Specialize the GOT instruction proof without branching on it per pair.
 #[inline]
 pub fn adr_pair<const GOT: bool>(relas: &Relocations<'_>, index: usize, section: &[u8]) -> Option<(bool, u32)> {
     use bald_elf_types::{R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC};

@@ -1,4 +1,3 @@
-//! Authenticated AArch64 owner-pool geometry and repair reservations.
 #![forbid(unsafe_code)]
 use bald_cache_codec::{Cursor, write_usize};
 #[derive(Clone, Debug, PartialEq, Eq)]

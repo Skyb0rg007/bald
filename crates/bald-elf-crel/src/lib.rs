@@ -1,5 +1,3 @@
-//! Decoding of `SHT_CREL`, LLVM's compact relocation tables.
-
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_error::implementation::integer_context as int_context;

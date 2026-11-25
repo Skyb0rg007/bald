@@ -1,4 +1,3 @@
-//! Exact relabeling of sealed, unchanged CTF type graphs.
 #![forbid(unsafe_code)]
 
 mod patch;

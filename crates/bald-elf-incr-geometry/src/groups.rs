@@ -1,4 +1,3 @@
-//! Full-link source ownership shared by code transformation proof records.
 use bald_input_cache_state::CacheRecorder;
 use bald_input_types::CacheRecordId;
 use rustc_hash::FxHashMap;

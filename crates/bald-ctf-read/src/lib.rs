@@ -1,4 +1,3 @@
-//! Pure Rust GNU CTF dictionary and archive decoder.
 #![forbid(unsafe_code)]
 
 use anyhow::{Context, Result, ensure};

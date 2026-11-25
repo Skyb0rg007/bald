@@ -1,4 +1,3 @@
-//! Driver-specific option spellings and arities from LLVM's option tables.
 #![forbid(clippy::pub_use)]
 use std::ffi::OsStr;
 // Parent slot + 1, child base, exact mask, joined mask, Separate '=' mask.

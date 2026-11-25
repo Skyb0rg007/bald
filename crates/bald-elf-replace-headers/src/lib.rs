@@ -1,6 +1,3 @@
-//! The section header table after a re-placing patch, the non-loaded tables
-//! it points to, and the ELF header fields that name them.
-
 use bald_elf_replace_elf::{SECTION_SIZE, Section, Writes};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_state::State;

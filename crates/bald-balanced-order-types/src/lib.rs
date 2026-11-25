@@ -1,4 +1,3 @@
-//! Policies and temporal traces for balanced section ordering.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Compression {
     #[default]

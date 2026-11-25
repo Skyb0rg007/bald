@@ -1,4 +1,3 @@
-//! Read-only mappings opened by routing and consumed by a cold invocation.
 use crate::CachePaths;
 use anyhow::{Context as _, Result};
 use bald_input_snapshots::Read;

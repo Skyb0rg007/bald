@@ -149,7 +149,6 @@ pub enum Bsymbolic {
     /// interposable as under -Bsymbolic-functions.
     NonWeakFunctions,
 }
-/// Loader symbol-hash tables requested by `--hash-style`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum HashStyle {
     Sysv,
@@ -157,8 +156,6 @@ pub enum HashStyle {
     #[default]
     Both,
 }
-/// Mutually exclusive ELF image shape selected by the command line.
-///
 /// `-static` is deliberately not part of this enum: it controls dependency
 /// selection, while every one of these output kinds can be linked without
 /// dynamic dependencies.
@@ -171,9 +168,7 @@ pub enum OutputKind {
     Relocatable,
 }
 impl OutputKind {
-    /// Resolve the parser's compatibility flags while rejecting the one
-    /// combination that has no coherent output semantics. `-shared` retains
-    /// its historical precedence over `-pie` when both are supplied.
+    /// `None` for an incoherent combination; `-shared` wins over `-pie`.
     pub const fn resolve(shared: bool, pie: bool, relocatable: bool) -> Option<Self> {
         if relocatable && (shared || pie) {
             None
@@ -221,7 +216,6 @@ impl ElfArgs {
             && !self.output_kind.is_relocatable()
     }
 }
-/// Parsed ELF configuration, retained in concern-specific groups.
 #[derive(Clone)]
 pub struct ElfArgs {
     pub output_kind: OutputKind,
@@ -309,8 +303,6 @@ pub struct LayoutArgs {
     pub mark_plt: bool,
     /// Dynamic symbol hash tables to emit (`--hash-style=sysv|gnu|both`).
     pub hash_style: HashStyle,
-    /// Compress output `.debug_*` sections into the ELF `SHF_COMPRESSED`
-    /// format. --compress-debug-sections=zlib|zstd.
     pub compress_debug: DebugCompress,
     /// --section-start=NAME=ADDR, and the -Ttext/-Tdata/-Tbss spellings: an
     /// explicit virtual address for one output section. GNU ld gives such a
@@ -408,9 +400,7 @@ pub struct LinkingArgs {
     /// GNU `--sysroot`: expands `-L=...`, `-L$SYSROOT/...`, and linker-script
     /// SEARCH_DIR entries using those spellings.
     pub sysroot: Option<PathBuf>,
-    /// Export every defined global symbol into the dynamic symbol table of an
-    /// executable (-E / --export-dynamic), so a dlopen'd module or a DSO can
-    /// bind back to the main program. Always true for a shared library.
+    /// -E / --export-dynamic. Always true for a shared library.
     pub export_dynamic: bool,
     /// -z defs / --no-undefined: forbid undefined symbols in -shared links.
     pub no_undefined: bool,
@@ -456,7 +446,6 @@ pub struct LinkingArgs {
     pub plugin_opts: Vec<String>,
     pub fat_lto_objects: bool,
 }
-/// Dynamic symbol and loader metadata controls.
 #[derive(Clone)]
 pub struct DynamicArgs {
     /// Link-time-only search paths for indirect shared-library dependencies.
@@ -581,13 +570,9 @@ pub struct ScriptArgs {
     /// Whether an explicit or positional script already declared STARTUP.
     pub startup_declared: bool,
     pub cli_script_order: Option<Box<bald_input_script::CliScriptOrder>>,
-    /// `-T`/`--script`: the SECTIONS command of a linker script — which
-    /// output section each input section joins, in what order, at what
-    /// address (see `bald_script`), or, with INSERT, a block added to the
-    /// linker's own layout. The rest of the script is applied while parsing
-    /// the arguments: INPUT/GROUP entries join the input list, ENTRY()
-    /// supplies the entry symbol when `-e` did not, SEARCH_DIR() the
-    /// library path.
+    /// `-T`/`--script`'s SECTIONS (or INSERT block). The rest of the script is
+    /// applied while parsing: INPUT/GROUP join the inputs, ENTRY() supplies
+    /// the entry when `-e` did not, SEARCH_DIR() the library path.
     pub script_sections: Option<std::sync::Arc<bald_script_sections::Sections>>,
     /// FORMAT constraints and the final recognized GNU ARCH declaration.
     pub script_targets: Vec<String>,
@@ -670,7 +655,6 @@ pub struct OptimizationArgs {
     /// Reject overlapping allocated sections (default, as in GNU ld).
     pub check_sections: bool,
 }
-/// An input path rewrite: the new path, or `None` to keep it.
 pub type InputRemap = Box<dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync>;
 impl OptimizationArgs {
     pub fn input_remap(&self) -> Option<InputRemap> {
@@ -888,8 +872,7 @@ pub struct CetOptions {
 }
 
 /// How the link settles the symbols no input defines: unresolved weak
-/// references and the `__start_`/`__stop_` section markers. Small and
-/// `Copy`, so resolution can carry it without borrowing the arguments.
+/// references and the `__start_`/`__stop_` section markers.
 #[derive(Clone, Copy, Default)]
 pub struct SymbolPolicy {
     /// `-z dynamic-undefined-weak` / `-z nodynamic-undefined-weak`: whether

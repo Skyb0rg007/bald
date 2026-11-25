@@ -1,4 +1,3 @@
-//! Debug references across legacy linkonce / single-member COMDAT elections.
 use bald_input_types::{FileRef, InputSectionId};
 use rustc_hash::FxHashMap;
 

@@ -1,4 +1,3 @@
-//! Processor execute-only flags are intersection properties of contributors.
 use bald_elf_types::{EM_AARCH64, EM_ARM};
 use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSection;

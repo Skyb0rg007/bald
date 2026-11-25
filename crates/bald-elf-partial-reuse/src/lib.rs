@@ -1,4 +1,3 @@
-//! Rewritten ELF partial relocation records, keyed by current symbol mapping.
 use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
 use bald_relink_reuse::{Key, Session};

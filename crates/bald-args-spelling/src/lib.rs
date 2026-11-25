@@ -1,4 +1,3 @@
-//! How a long option is spelled: GNU ld and lld take one dash or two.
 pub mod program;
 
 pub mod numbers;
@@ -599,7 +598,6 @@ pub fn names_lld_link_or_ld64(program: &std::ffi::OsStr) -> bool {
 }
 
 /// GNU-only exact long names remain valid when another port also knows them.
-/// The ordinary driver's trie handles shared spellings before this cold check.
 pub fn known_gnu_long_option(arg: &str) -> bool {
     exact_gnu_long_option(arg.trim_start_matches('-').split('=').next().unwrap_or(""))
 }

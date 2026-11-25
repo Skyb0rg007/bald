@@ -1,4 +1,3 @@
-//! Ordered CTF sources and optional sealed relabel proofs for incremental links.
 use anyhow::{Context, Result, ensure};
 use bald_elf_replace_elf::Elf;
 use bald_input_load::InputContext;

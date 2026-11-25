@@ -1,4 +1,3 @@
-//! Validate selected SPARC reservations before either partial or final output.
 use anyhow::{Result, bail};
 use bald_args_elf::LinkArgs;
 use bald_input_types::FileRef;

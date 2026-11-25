@@ -1,4 +1,3 @@
-//! Format-neutral binary encoding. Callers own record layout and validation.
 #![no_std]
 #![forbid(unsafe_code)]
 

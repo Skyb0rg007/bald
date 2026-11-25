@@ -6,14 +6,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<bool> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        // Defaults or process-tuning hints that cannot change the image. Advisory too: these trade memory for speed, size a hash table,
-        // warn about odd RISC-V uleb128 pairs, or keep doing what bald already does. None of them changes the output, and refusing one fails a build for nothing.
+        // Defaults or process-tuning hints that cannot change the image; refusing one fails a build for nothing.
         "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
         | "--strip-discarded" | "--no-strip-discarded"
         | "--no-warn-search-mismatch" | "--check-uleb128" | "--no-check-uleb128"
-        // Compatibility spellings from other linkers' command lines that describe what bald does anyway, or ask for nothing it can act on: a.out archive selection, SunOS assertions, the small-data
-        // threshold on architectures with no small data, the driver's own
-        // -fuse-ld/-flto leaking through, debug flags ld also ignores.
+        // Other linkers' spellings bald need not act on: a.out archive selection, SunOS assertions, small-data
+        // thresholds, the driver's -fuse-ld/-flto leaking through, debug flags ld also ignores.
         | "-g" | "-Qy" | "-qmagic"
         | "--map-whole-files" | "--no-map-whole-files"
         | "--no-ctf-variables" | "--ctf-variables"

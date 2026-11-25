@@ -36,7 +36,6 @@ pub enum Branch {
     Bcc(u32),
 }
 
-/// The Thumb halfword at `at`, big-endian under `big`.
 pub fn halfword(bytes: &[u8], at: usize, big: bool) -> u32 {
     let pair = [bytes[at], bytes[at + 1]];
     u32::from(if big { u16::from_be_bytes(pair) } else { u16::from_le_bytes(pair) })
@@ -47,13 +46,11 @@ pub fn thumb32(bytes: &[u8], at: usize, big: bool) -> u32 {
     halfword(bytes, at, big) << 16 | halfword(bytes, at + 2, big)
 }
 
-/// The ARM instruction at `at`, big-endian under `big`.
 pub fn word(bytes: &[u8], at: usize, big: bool) -> u32 {
     let word = bytes[at..at + 4].try_into().unwrap();
     if big { u32::from_be_bytes(word) } else { u32::from_le_bytes(word) }
 }
 
-/// Store the ARM instruction `insn` at `at`, big-endian under `big`.
 pub fn put_word(out: &mut [u8], at: usize, insn: u32, big: bool) {
     out[at..at + 4].copy_from_slice(&if big { insn.to_be_bytes() } else { insn.to_le_bytes() });
 }
@@ -165,7 +162,6 @@ pub fn encode(kind: Branch, at: u64, target: u64) -> Option<(u16, u16)> {
     Some((first as u16, second as u16))
 }
 
-/// Store a 32-bit Thumb instruction, big-endian under `big`.
 pub fn put(out: &mut [u8], at: usize, (first, second): (u16, u16), big: bool) {
     let order = |half: u16| {
         if big { half.to_be_bytes() } else { half.to_le_bytes() }

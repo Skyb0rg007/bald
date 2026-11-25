@@ -1,4 +1,3 @@
-//! Linear-time C3 clustering for disjoint monotone, equal-sized call paths.
 #![forbid(unsafe_code)]
 use bald_call_graph_sort::{Edge, MAX_CLUSTER_SIZE, NodeId};
 

@@ -1,6 +1,3 @@
-//! The lld-link front end's place in the unified parser: which arguments it
-//! takes, how it tells an lld-link invocation from a GNU one, and the
-//! settings only the whole command line decides.
 use crate::lld::{self, Pending};
 use crate::pe;
 use anyhow::Result;

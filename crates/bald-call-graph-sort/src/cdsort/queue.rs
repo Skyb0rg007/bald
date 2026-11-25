@@ -1,4 +1,3 @@
-//! Exact minimum-key queue with at most one live key per chain edge.
 use super::Key;
 
 pub(super) struct Queue {

@@ -1,4 +1,3 @@
-//! Exact legacy metadata names must not swallow loaded prefix lookalikes.
 use bald_coff::CoffObject;
 
 #[test]

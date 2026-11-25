@@ -1,4 +1,3 @@
-//! Remap resolved script paths once, at the parser's file-open boundary.
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 pub type Remap<'a> = Option<&'a (dyn Fn(&Path, usize) -> Option<PathBuf> + Send + Sync)>;

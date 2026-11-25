@@ -1,6 +1,3 @@
-//! The imports a re-placing patch adds: names its objects newly use that a
-//! shared library of the link defines.
-
 use bald_elf_replace_elf::{Symbol, string, u16_at, u32_at};
 use bald_elf_replace_image::Image;
 use bald_elf_types::{DT_NEEDED, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC};

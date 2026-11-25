@@ -99,19 +99,15 @@ fn parse_just_symbols(path: &str, data: &[u8], lld: bool) -> Result<Vec<JustSymb
 }
 
 /// Report symbols a shared library on the link line needs and nobody
-/// defines: `--no-allow-shlib-undefined`, which is the default when the
-/// output is an executable.
+/// defines (`--no-allow-shlib-undefined`, an executable's default).
 ///
-/// The DT_NEEDED chain matters: glibc references the dynamic loader's private
-/// symbols, and one library commonly leans on another it names itself. GNU ld
-/// loaded that chain before the link: `kept` holds the libraries it keeps, on
-/// the line or loaded for DT_NEEDED, which are checked, and what none of them
-/// defines is reported, found or not. Run as ld.lld (`lld`), `kept` holds the
-/// libraries on the line whose every DT_NEEDED entry names one on the line
-/// too, which is all LLD checks: it loads nothing for DT_NEEDED, and an
-/// unseen dependency may define anything. Any library on the line answers
-/// their references. Under `warn` (`--warn-unresolved-symbols`) what is
-/// missing is reported as warnings.
+/// GNU ld loaded the DT_NEEDED chain before the link (glibc references the
+/// loader's private symbols): `kept` holds the libraries it keeps, on the
+/// line or loaded for DT_NEEDED, and what none of them defines is reported.
+/// As ld.lld (`lld`), `kept` holds the libraries on the line whose every
+/// DT_NEEDED entry is on the line too, which is all LLD checks, and any
+/// library on the line answers their references. Under `warn` the missing
+/// ones are warnings.
 pub fn check_shlib_undefined<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     dynamic_linker: &str,
@@ -133,15 +129,10 @@ pub fn check_shlib_undefined<'link>(
     // LLD takes a definition from any library on the line, checked or not.
     let providers: Vec<_> = if lld { dsos.iter().collect() } else { kept.iter().copied().chain(interpreter).collect() };
 
-    // What is still unaccounted for after the cheap answers: a name another
-    // library on the line defines, or one this link defines itself. Almost
-    // every link ends here with nothing left, and then no dependency is
-    // opened at all.
-    // GNU may leave explicit forced references to the loader; LLD still
-    // requires a definition for every strong library reference.
-    // A collected synthetic marker loses its definition, rather than becoming
-    // an optional ordinary weak declaration. A kept DSO's strong demand still
-    // needs a definition after GC, as LLD's late shared-symbol check requires.
+    // Almost every link ends here with nothing left, and then no dependency
+    // is opened at all. GNU may leave explicit forced references to the
+    // loader; LLD requires a definition for every strong library reference,
+    // even after GC collected a synthetic marker's definition.
     let collected_markers: rustc_hash::FxHashSet<_> = if lld && gc_sections {
         resolution
             .start_stop_defined

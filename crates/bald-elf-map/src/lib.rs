@@ -1,4 +1,3 @@
-//! Personality-specific ELF link maps, built only when requested.
 mod gnu;
 mod lld;
 use bald_input_types as input;

@@ -1,4 +1,3 @@
-//! MinGW ld.lld has its own option table, separate from GNU PE and ELF.
 use anyhow::{Result, bail};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_pe_options::slash;

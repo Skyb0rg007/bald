@@ -1,5 +1,3 @@
-//! Bounded byte search using the GNU runtime's existing SIMD dispatch.
-
 /// Find the first matching byte without scanning beyond the supplied slice.
 /// On GNU x86-64 Linux, libc already selected its CPU/OS-supported implementation
 /// before main. Reuse it rather than initializing a second feature detector.

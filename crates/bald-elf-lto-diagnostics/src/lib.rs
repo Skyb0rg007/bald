@@ -1,4 +1,3 @@
-//! Diagnose surviving IR and wrapper demands without changing generated bindings.
 #![forbid(unsafe_code)]
 use anyhow::Result;
 use bald_args_elf::{UndefAction, Unresolved};

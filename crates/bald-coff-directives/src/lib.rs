@@ -1,5 +1,3 @@
-//! Tokenizing a COFF `.drectve` section into its linker options.
-
 use std::borrow::Cow;
 
 /// An option's name and its `:`-separated value, if any. Both borrow the
@@ -16,7 +14,6 @@ pub struct SourceDirective<'a> {
 }
 
 impl<'a> SourceDirective<'a> {
-    /// The parsed option name and optional value.
     #[inline]
     pub const fn value(&self) -> &Directive<'a> {
         &self.value

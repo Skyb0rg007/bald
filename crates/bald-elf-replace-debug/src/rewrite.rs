@@ -1,8 +1,3 @@
-//! The debug sections after a re-placing patch: each section a changed
-//! object adds to moves once to the end of the file, with room to grow, and
-//! takes the object's relocated contribution at its end; the object's old
-//! units and range sets are emptied.
-
 use crate::{EMPTY_ABBREVIATIONS, Resolved, empty_frames, empty_names, empty_ranges, empty_units, relocate, supported};
 use bald_elf_replace_elf::{Writes, span};
 use bald_elf_replace_image::Image;

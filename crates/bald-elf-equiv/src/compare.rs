@@ -1,4 +1,3 @@
-//! Differences between two canonical models.
 use crate::model::{Bag, Model};
 use std::collections::BTreeMap;
 

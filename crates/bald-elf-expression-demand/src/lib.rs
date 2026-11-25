@@ -1,4 +1,3 @@
-//! Build archive demands from expressions without activating unused PROVIDEs.
 mod guards;
 use bald_args_elf::LinkArgs;
 use bald_resolve_extract_types::expressions::{Plan, Provide, Read};

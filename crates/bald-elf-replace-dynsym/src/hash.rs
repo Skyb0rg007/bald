@@ -1,5 +1,3 @@
-//! `.gnu.hash` with the bucket and filter sizes the full link chose.
-
 use bald_elf_replace_elf::{u32_at, u64_at};
 
 pub fn of(name: &[u8]) -> u32 {

@@ -1,4 +1,3 @@
-//! Typed native path arguments, interpreted only after process handoff.
 use bald_args_state::ParseState;
 use bald_native_argv::PathOption;
 

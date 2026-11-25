@@ -156,7 +156,6 @@ pub fn start_layout_prepopulate(
 
 /// Bound unpriced output faults on compact disk-backed links. Existing
 /// settle_at calls release the budget after COMDAT selection or section GC.
-/// Worker counts, reservation safety and growth requests are unchanged.
 fn compact_output_hold(len: usize, output: &std::path::Path, early_liveness: bool) -> Option<usize> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {

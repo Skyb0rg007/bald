@@ -1,5 +1,3 @@
-//! LTO and archive preparation after input expansion.
-
 pub mod capacity;
 mod early;
 mod positions;
@@ -577,7 +575,7 @@ fn resume_output_preparation<'link>(
     Ok(prepared)
 }
 
-/// Add the CMSE veneer object once archive members are selected, so the entry functions extracted members define get veneers too. The object was never an input unit: the parse pipelines, indexed by unit, drop to their ordinary paths, and it sorts after every input.
+/// Add the CMSE veneer object once archive members are selected, so the entry functions extracted members define get veneers too. It sorts after every input.
 fn secure_gateway_veneers<'link>(
     input_context: &InputContext<'link>,
     args: &LinkArgs<'_, '_>,
@@ -596,7 +594,7 @@ fn secure_gateway_veneers<'link>(
     Ok(prepared)
 }
 
-/// Refuse LLVM bitcode compiled for another target before the plugin compiles it, as ld.lld does: LLVM aborts the link on some foreign targets, and code generated for another one only fails once parsed. The link's target is its first object's, else its first shared library's, else the first bitcode's.
+/// Refuse LLVM bitcode compiled for another target before the plugin compiles it, as ld.lld does. The link's target is its first object's, else its first shared library's, else the first bitcode's.
 fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]>) -> Result<()> {
     use input_types::RawInput;
     let mut target = raw.iter().find_map(|unit| match unit {

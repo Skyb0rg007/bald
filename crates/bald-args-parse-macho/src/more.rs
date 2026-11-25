@@ -1,7 +1,3 @@
-//! The rest of ld64's and ld64.lld's options: load commands, layout, search
-//! and auto-linking, and the ones Bald refuses because it does not do what
-//! they ask.
-
 use anyhow::{Result, bail};
 
 use crate::State;
@@ -216,8 +212,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 
 /// In an ld64 command line, an unknown option that one of the GNU parser's
 /// joined-value prefixes would claim (`-bogus` as `-b ogus`, `-mfoo` as an
-/// `-m` emulation, `-execute` as `-e xecute`, `-unknown` as `-u nknown`) is
-/// unknown, not misread. The
+/// `-m` emulation, `-execute` as `-e xecute`) is unknown, not misread. The
 /// prefixes ld64 itself joins (`-l`, `-L`, `-F`, `-y`) are left alone, and
 /// so are the options the later parsers know by name.
 pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> {

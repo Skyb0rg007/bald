@@ -1,5 +1,3 @@
-//! Where the first re-placing patch puts its segments and moved tables.
-
 use bald_elf_replace_image::Image;
 use bald_elf_replace_room::Room;
 use bald_elf_replace_state::{Area, Region, State};

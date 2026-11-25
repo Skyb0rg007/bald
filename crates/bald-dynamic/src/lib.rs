@@ -1,4 +1,3 @@
-//! DSO dynamic symbols and dependencies; contents remain in the shared object.
 mod security;
 mod warnings;
 use anyhow::{Context, Result};
@@ -358,8 +357,6 @@ impl<'link> SharedObject<'link> {
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
         let mut soname: Option<Vec<u8>> = None;
-        // Locate the version sections first so dynsym parsing can attach the
-        // version name to each definition.
         let verdef_names = parse_verdef(&name, data, sections)?;
         let provides_relr_ver = verdef_names.values().any(|v| *v == b"GLIBC_ABI_DT_RELR");
         let mut is_pie = false;
@@ -814,8 +811,7 @@ fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     Some(bald_input_name::c_str(rest, 0))
 }
 /// Validate a nonempty ELF string table's bounding NUL bytes. ELF also permits
-/// an empty table, where only the no-name index zero is valid. A borrowed NUL
-/// preserves that rule under the callers' existing bounds checks and name reads.
+/// an empty table, where only the no-name index zero is valid.
 #[inline]
 pub fn validate_elf_string_table<'a>(name: &str, table: &'a [u8], what: &str) -> Result<&'a [u8]> {
     if table.first() == Some(&0) && table.last() == Some(&0) {

@@ -43,7 +43,6 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             value.parse::<u64>().map_err(|_| anyhow::anyhow!("invalid split-stack adjustment: {value}"))?;
             return Ok(true);
         }
-        // scripts that follow it.
         "--enable-linker-version" | "--disable-linker-version" => {
             state.script.linker_version = arg == "--enable-linker-version";
             return Ok(true);

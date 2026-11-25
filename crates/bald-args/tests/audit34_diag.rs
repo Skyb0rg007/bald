@@ -13,9 +13,8 @@ fn parse_as(program: &str, options: &[&'static str]) -> bald_args_elf::Diagnosti
     args.elf.diagnostics
 }
 
-/// LLD 23 accepts `--warn-execstack` and `--warn-shared-textrel`
-/// and ignores them; bald as ld.lld turned on GNU ld's executable-stack and
-/// DT_TEXTREL warnings for them.
+/// LLD 23 accepts `--warn-execstack` and `--warn-shared-textrel` and
+/// ignores them.
 #[test]
 fn lld_ignores_gnu_warn_execstack_and_warn_shared_textrel() {
     let plain = parse_as("ld.lld", &[]);

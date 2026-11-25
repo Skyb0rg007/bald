@@ -1,4 +1,3 @@
-//! LLD collects remapping rules before opening driver option files.
 use anyhow::Result;
 use bald_args_elf::OptimizationArgs;
 use std::path::Path;

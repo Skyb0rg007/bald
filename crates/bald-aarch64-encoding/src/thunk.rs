@@ -1,5 +1,3 @@
-//! Instruction-only AArch64 far branches for execute-only output.
-
 /// Absolute builds need four wide moves and a branch. Relative builds
 /// add the instruction's PC, preserving the load bias in PIEs and DSOs.
 pub const fn xo_size(pic: bool) -> u64 {

@@ -1,4 +1,3 @@
-//! Cache session configuration and invocation-local fast completion.
 use bald_cache_metadata_types::ArgumentIdentity;
 use bald_input_cache_format::Loaded;
 use bald_input_name::NameHashKeys;

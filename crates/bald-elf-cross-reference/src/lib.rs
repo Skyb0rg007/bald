@@ -1,4 +1,3 @@
-//! Cold cross-reference report construction, including retained DSO providers.
 #![forbid(clippy::pub_use)]
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::FileRef;

@@ -1,5 +1,3 @@
-//! System-allocator policy for standalone linker processes.
-
 /// Reuse large heap buffers until process exit. Embedded links leave their
 /// host's allocator settings alone.
 #[inline]

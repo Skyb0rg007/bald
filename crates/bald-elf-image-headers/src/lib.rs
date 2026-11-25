@@ -1,4 +1,3 @@
-//! Checked section tables of native ELF images in either class and byte order.
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result};
 use bald_elf_abi::Shdr;

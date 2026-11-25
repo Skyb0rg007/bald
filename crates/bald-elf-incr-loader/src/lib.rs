@@ -1,4 +1,3 @@
-//! Exact cold ownership of allocated CET scalar loader sites.
 #![forbid(unsafe_code)]
 use bald_relink_reuse::{Key, Session};
 use std::sync::Arc;

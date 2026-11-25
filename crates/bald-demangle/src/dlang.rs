@@ -1,4 +1,3 @@
-//! LLVM's D identifier, backreference and scalar-type grammar.
 pub(super) fn demangle(input: &[u8]) -> Option<String> {
     if input == b"_Dmain" {
         return Some("D main".into());

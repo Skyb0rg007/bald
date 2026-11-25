@@ -1,5 +1,3 @@
-//! The objects a thread-local template laid out afresh takes: every one
-//! of the link that has thread-local data, and every one that reads some.
 use crate::moves::adopt;
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;

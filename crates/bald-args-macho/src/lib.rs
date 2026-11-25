@@ -31,7 +31,6 @@ impl UndefinedTreatment {
     }
 }
 
-/// Options consumed only by the Mach-O backend.
 pub struct MachoArgs {
     /// `-F`: framework search paths, before the SDK defaults.
     pub framework_dirs: Vec<PathBuf>,
@@ -365,9 +364,6 @@ pub fn read_filelist(spec: &str) -> std::io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// Append parsed paths directly to the argument input list. Ordinary UTF-8
-/// lists validate once and keep owned strings; no intermediate path vector or
-/// per-path UTF-8 validation is needed.
 pub fn for_filelist(spec: &str, mut push: impl FnMut(FilelistPath)) -> std::io::Result<()> {
     // ld64 tries the literal path first, then treats the last comma as the
     // optional directory separator. A file list's own path may contain commas.
@@ -382,7 +378,6 @@ pub fn for_filelist(spec: &str, mut push: impl FnMut(FilelistPath)) -> std::io::
     let mut bytes = Vec::new();
     let mut file = file;
     file.read_to_end(&mut bytes)?;
-    // Keep the vectorized UTF-8 and line scanner for ordinary build lists.
     if let Ok(text) = std::str::from_utf8(&bytes) {
         for line in text.lines() {
             let line = line.trim_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
@@ -475,7 +470,6 @@ pub enum Commons {
 }
 
 impl MachoArgs {
-    /// Borrow the snapshot in the common case, copying only to append empty sections.
     pub fn created_sections(&self) -> std::borrow::Cow<'_, [(String, String, Vec<u8>)]> {
         if self.empty_sections.is_empty() {
             std::borrow::Cow::Borrowed(&self.sectcreate)

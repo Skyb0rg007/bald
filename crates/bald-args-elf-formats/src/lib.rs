@@ -1,6 +1,3 @@
-//! Small ELF option value types: the memory-tagging request and the raw
-//! output formats, kept apart from `bald-args-elf`, whose size is capped.
-
 /// `--android-memtag-mode`: how the kernel should report a tag mismatch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MemtagMode {

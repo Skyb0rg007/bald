@@ -1,4 +1,3 @@
-//! MSVC/LLD-link spellings. Recognize known switches without stealing Unix paths.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_pe_values::{boolean, number, version_pair};

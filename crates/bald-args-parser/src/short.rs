@@ -1,4 +1,3 @@
-//! GNU getopt fallback after exact and abbreviated long-option lookup.
 use anyhow::{Result, bail};
 
 pub(super) fn expand(arg: &str) -> Result<Option<Vec<&'static str>>> {

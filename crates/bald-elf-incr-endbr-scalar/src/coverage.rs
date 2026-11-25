@@ -1,4 +1,3 @@
-//! Last-writer byte ownership for the original relocation order.
 use bald_elf_types::{
     R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };

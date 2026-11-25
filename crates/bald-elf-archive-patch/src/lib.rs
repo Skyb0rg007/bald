@@ -27,10 +27,8 @@ struct Member<'a> {
 
 /// The members of a regular archive, each under a name no other has. A
 /// library of objects from several directories holds members of one name
-/// (`a/util.o` and `b/util.o` are both `util.o`): the second of a name is
-/// `util.o#2` here, the third `util.o#3`, in the archive's order, and what
-/// the cache keeps of each member is kept under that. (Such an archive was
-/// unreadable to every patch: no edit of a program with one was patched.)
+/// (`a/util.o` and `b/util.o`): the second of a name is `util.o#2` here, the
+/// third `util.o#3`, in archive order, and the cache keeps each under that.
 /// None for an archive that names a member as another's told-apart name is.
 fn members(data: &[u8]) -> Option<Vec<Member<'_>>> {
     data.strip_prefix(bald_ar::ARCHIVE_MAGIC)?;
@@ -80,12 +78,9 @@ fn kept(text: String) -> &'static str {
 }
 
 /// Give each record of a member whose name an earlier member of its
-/// archive has the path its told-apart name makes (`members`): the records
-/// of two such members had one path, of which the cache keeps one record,
-/// and no archive of the link could then be proved. One the link took
-/// alone is told apart too: its name alone is the first such member's,
-/// which a patch then read in its place (a function of the member kept a
-/// thread-local's old offset).
+/// archive has the path its told-apart name makes (`members`): otherwise
+/// the cache keeps one record for both. One the link took alone is told
+/// apart too, or a patch would read the first such member in its place.
 pub fn tell_apart<'a>(notes: &[Note<'a>], records: &mut [Record<'a>]) {
     let archives: Vec<&Note<'a>> = notes.iter().filter(|note| note.data.starts_with(bald_ar::ARCHIVE_MAGIC)).collect();
     let mut listed: rustc_hash::FxHashMap<usize, Option<Vec<Member<'a>>>> = rustc_hash::FxHashMap::default();

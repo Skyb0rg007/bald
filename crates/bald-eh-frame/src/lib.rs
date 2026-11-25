@@ -1,4 +1,3 @@
-//! Parse, deduplicate and lay out input unwind records.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 #[cfg(test)]
@@ -81,11 +80,9 @@ struct Found {
     /// A kept FDE describes an empty section (see `aliased_fdes`).
     empty_target: bool,
 }
-/// Parse and lay out all input .eh_frame sections.
-///
-/// Record parsing is per-section and runs in parallel; CIE dedup, fragment
-/// order and output offsets are then folded in serially over the sections in
-/// input order, so the result is identical to a sequential walk.
+/// Records parse per section in parallel; CIE dedup, fragment order and
+/// output offsets fold serially in input order, so the result matches a
+/// sequential walk.
 pub fn collect<'link>(
     diagnostics: &Diagnostics,
     files: &[FileRef<'link>],

@@ -1,4 +1,3 @@
-//! GNU's preferred strong object alias, indexed only for actual weak references.
 use bald_dso_definitions::DsoSym;
 use bald_dynamic::SharedObject;
 use bald_elf_types::STT_OBJECT;

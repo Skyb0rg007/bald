@@ -1,6 +1,3 @@
-//! Format-neutral lazy archive reachability.
-//!
-
 pub mod member_order;
 
 use anyhow::{Context, Result};
@@ -9,13 +6,10 @@ use std::hash::Hash;
 
 use bald_archive_providers::{SymbolState, Symbols};
 
-/// Pull every archive member reachable from `roots`.
-///
-/// `definer` maps a symbol to the first member that can provide it. `load`
-/// performs the format-specific work when that member is selected: parsing it,
-/// optionally reporting why it was loaded, and returning its symbol state.
-/// Definitions from eager command-line objects are supplied up front so an
-/// archive never overrides an already-satisfied reference.
+/// `definer` maps a symbol to the first member that can provide it; `load`
+/// parses a selected member and returns its symbol state. Definitions from
+/// eager command-line objects are supplied up front so an archive never
+/// overrides an already-satisfied reference.
 pub fn extract<K, M, I, F>(
     defined: FxHashSet<K>,
     roots: I,
@@ -187,7 +181,6 @@ impl IdState {
     }
 }
 
-/// Return the computed definition/reference state as well as selected members.
 fn extract_ids_with_state<M, D, I, F, S>(
     symbol_count: usize,
     defined: D,
@@ -245,12 +238,9 @@ impl Frontier<'_> {
     }
 }
 
-/// Continue a completed extraction with additional roots and eager definitions.
-/// The definer table must be unchanged, and all earlier definitions must remain
-/// live. In particular, adding archives or replacing an entry point requires a
-/// fresh extraction. Previously unresolved names need not be revisited because
-/// the same table still cannot provide them. Check `IdState::can_extend` first:
-/// malformed archive claims require the caller's original restart behavior.
+/// Continue a completed extraction with more roots and eager definitions.
+/// The definer table must be unchanged and all earlier definitions live;
+/// check `IdState::can_extend` first.
 ///
 /// Each root carries whether it was already pending when a definition after
 /// it on the command line arrived: lld-link and GNU ld then still pull its

@@ -1,4 +1,3 @@
-//! Zero-copy COFF (Windows object) definitions and reader.
 mod gnu;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
@@ -28,7 +27,6 @@ pub struct CoffObject<'a> {
     /// A directive-only view retained for a selected LLVM IR input.
     pub lto_summary: bool,
     pub symbols: Vec<Symbol>,
-    // Retain auxiliary records as zero-copy input views.
     symbol_records: &'a [u8],
     symbol_size: usize,
     defined_external_count: usize,
@@ -365,7 +363,6 @@ impl<'a> CoffObject<'a> {
     pub fn weak_search(&self, index: SymbolId) -> Option<u32> {
         self.weak_external(index).map(|(_, search)| search)
     }
-    /// Borrow the first auxiliary record following a decoded primary symbol.
     pub fn first_aux_record(&self, index: usize) -> Option<&[u8]> {
         let symbol = self.symbols.get(index)?;
         if symbol.aux_count == 0 {
@@ -572,11 +569,8 @@ pub fn alternate_names<'a>(objects: impl IntoIterator<Item = &'a CoffObject<'a>>
     Ok(mappings)
 }
 
-/// Enforce `/FAILIFMISMATCH:key=value` directives from the live objects.
-/// Compilers use these to prevent ABI-incompatible configurations (notably
-/// different C/C++ runtimes) from being combined into one image. Directives
-/// in archive members that were never extracted are intentionally absent from
-/// `objects` and therefore do not affect the link.
+/// Enforce `/FAILIFMISMATCH:key=value` directives from the live objects;
+/// unextracted archive members' directives do not count.
 pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
     let mut required: HashMap<Vec<u8>, (Vec<u8>, String)> = HashMap::new();
     for object in objects {

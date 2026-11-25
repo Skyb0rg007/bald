@@ -1,5 +1,3 @@
-//! Shared ar container primitives. Dialect adapters retain symbol-index policy,
-//! thin-member loading, text conversion and tolerance of incomplete padding.
 #![no_std]
 #![forbid(unsafe_code)]
 

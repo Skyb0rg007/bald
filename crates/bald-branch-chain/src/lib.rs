@@ -1,4 +1,3 @@
-//! Collapse relocated unconditional branch chains without moving instructions.
 mod retained;
 
 use anyhow::Result;

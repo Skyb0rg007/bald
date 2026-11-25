@@ -1,4 +1,3 @@
-//! GNU partial-link CFI pruning shares the existing record-deletion pipeline.
 use anyhow::Result;
 use bald_eh_frame_read::{Entry, Format, Record, records_in};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile};

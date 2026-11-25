@@ -1,4 +1,3 @@
-//! COMMON has a logical output owner even when -r leaves it tentative.
 use crate::OwnerInputs;
 use bald_input_types::FileRef;
 use bald_resolve_types::{CrossRefOwners, CrossRefTarget, Definition, Resolution, SCRIPT_ABSOLUTE};

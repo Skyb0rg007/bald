@@ -1,6 +1,5 @@
-//! Distinct-key estimate for reserving large hash tables (merge fragments,
-//! symbol names).
-//! Inspired by Mold's HyperLogLog sizing; estimates never determine identity.
+//! Distinct-key estimate for reserving large hash tables, after mold's
+//! HyperLogLog sizing; estimates never determine identity.
 #[derive(Clone)]
 pub struct Cardinality {
     registers: [u8; 512],

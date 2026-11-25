@@ -1,4 +1,3 @@
-//! Full links record only actual transformed words and active stub ownership.
 use bald_aarch64_errata_types::Patch;
 use bald_elf_incr_errata_state::{Rewrite, Section, encode_section, stub_key, stub_value};
 use bald_elf_types::SHF_EXECINSTR;

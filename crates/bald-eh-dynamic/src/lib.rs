@@ -1,4 +1,3 @@
-//! Finalize dynamic CFI record reservations after live CIE/FDE packing.
 #![forbid(clippy::pub_use)]
 use bald_input_types::{FileId, FileRef, InputSectionId};
 use bald_layout_dyn::DynShape;

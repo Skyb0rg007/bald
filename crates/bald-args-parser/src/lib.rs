@@ -1,4 +1,3 @@
-//! Personality-aware option dispatch, independent of finalized argument types.
 #![forbid(clippy::pub_use)]
 mod pe_lld;
 mod short;

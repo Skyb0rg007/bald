@@ -1,4 +1,3 @@
-//! Native CTF metadata linking. Ordinary links allocate no CTF state.
 mod limits;
 pub mod relink;
 use anyhow::{Context, Result, ensure};

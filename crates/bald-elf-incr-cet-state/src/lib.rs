@@ -1,4 +1,3 @@
-//! Authoritative target state and sparse overrides of immutable owner snapshots.
 #![forbid(unsafe_code)]
 use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, empty};

@@ -1,4 +1,3 @@
-//! GNU DT_NEEDED traversal and indirect DSO reference validation.
 pub mod paths;
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
@@ -14,7 +13,6 @@ enum By {
     Line(usize),
     Loaded(usize),
 }
-/// once however many entries and passes try it.
 enum Probe<'link> {
     Unusable,
     /// Usable, but passed over in the first pass (see `compatible`).
@@ -144,9 +142,9 @@ fn search<'link>(
         #[cfg(unix)]
         line_files: None,
     };
-    // Look up each needed entry once; --as-needed selection is known only later, so with one on the line each library needing an entry has it looked
-    // for each directory affecting the search, including the library's directory
-    // ($ORIGIN) and DT_RUNPATH. `closure` then walks only what GNU ld does.
+    // Look up each needed entry once per directory affecting the search
+    // (including $ORIGIN and DT_RUNPATH), since --as-needed selection is known
+    // only later; `closure` then walks only what GNU ld does.
     let speculative = dsos.iter().any(|dso| dso.as_needed);
     let mut out = NeededLibraries { speculative, ..NeededLibraries::default() };
     let mut line_found: Vec<Vec<Found>> = dsos.iter().map(|dso| Vec::with_capacity(dso.needed.len())).collect();

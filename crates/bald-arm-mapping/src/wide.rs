@@ -1,4 +1,3 @@
-//! Cold symbol metadata for AArch64 veneers and PowerPC64 call stubs.
 use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, STT_FUNC};
 use bald_input_storage::LinkStorage;

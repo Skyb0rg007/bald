@@ -87,7 +87,6 @@ impl StorageOwner {
         Self::with_policy(true)
     }
 
-    /// Attach opt-in arena accounting to this link owner.
     pub fn with_arena_counter(mut self, counter: Arc<bald_arena_counter::ArenaCounter>) -> Self {
         self.arena_counter = Some(counter);
         self
@@ -281,15 +280,10 @@ impl AlignArena {
     /// Largest block growth step: 2 MiB << 4 = 32 MiB.
     const MAX_BLOCK_SHIFT: u32 = 4;
     /// Smallest block given transparent huge pages. A huge-page fault zeroes
-    /// all 2 MiB at once, on whichever worker touches it first, and every
-    /// worker's partly used page is zeroed in full. On links that fit in a
-    /// few blocks per worker that cost 1-2 ms of a 5-20 ms link at 16
-    /// threads. Only arenas that have already grown past 14 MiB, or single
-    /// allocations this large, use enough of each page to repay it.
-    /// Workers of a pool this wide fault small-page blocks; one narrower, or
-    /// the main thread, keeps huge pages for every 2 MiB block, since a
-    /// single worker uses each page it faults and small pages cost it 1,800
-    /// extra faults on a 20 ms link.
+    /// all 2 MiB at once, so only arenas past 14 MiB, or single allocations
+    /// this large, use enough of each page to repay it. Workers of a pool this
+    /// wide fault small-page blocks; a narrower pool or the main thread keeps
+    /// huge pages, since a single worker uses each page it faults.
     #[cfg(unix)]
     fn huge_advice_min() -> usize {
         // Off a pool there is no index, so this never starts the global pool.
@@ -556,8 +550,7 @@ impl AlignArena {
         }
     }
 
-    /// Windows equivalent of the anonymous mmap path above. `VirtualAlloc`
-    /// returns committed, demand-zero memory without eagerly touching it.
+    /// `VirtualAlloc` returns committed, demand-zero memory without eagerly touching it.
     #[cfg(windows)]
     fn map_block<'link>(storage: &'link StorageOwner, bytes: usize) -> ArenaBlock<'link> {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
@@ -659,7 +652,7 @@ pub fn map_anonymous(bytes: usize) -> Option<*mut u8> {
 }
 
 pub struct Mapping {
-    /// AtomicPtr preserves the mapping pointer's provenance while making its
+    /// AtomicPtr preserves the mapping pointer's provenance.
     address: AtomicPtr<u8>,
     next: AtomicPtr<Mapping>,
     size: usize,

@@ -1,5 +1,3 @@
-//! `shrink_last` and `grow_last` on the latest allocation.
-
 use bald_arena_core::{AlignArena, StorageOwner};
 
 #[test]

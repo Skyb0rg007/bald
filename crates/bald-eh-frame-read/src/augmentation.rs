@@ -1,4 +1,3 @@
-//! Checked CIE augmentation decoding.
 use anyhow::Result;
 use bald_binary_read::leb128::Leb128Error;
 use bald_error::implementation::{integer_context as integer, literal, message, missing};

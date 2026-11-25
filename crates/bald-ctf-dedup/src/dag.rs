@@ -1,4 +1,3 @@
-//! Exact bottom-up equivalence for acyclic graphs; cycles retain refinement.
 use hashbrown::HashMap;
 
 use bald_ctf_types::{Graph, Partition};

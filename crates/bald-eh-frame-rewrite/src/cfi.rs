@@ -1,4 +1,3 @@
-//! Pointer coordinates in the standard and GNU/MIPS call-frame instructions.
 use anyhow::Result;
 fn leb(bytes: &[u8], at: &mut usize) -> Result<usize> {
     let mut result = 0usize;

@@ -1,4 +1,3 @@
-//! CTF source identities can name private dictionaries and merged CUs.
 use anyhow::{Context as _, Result, ensure};
 use bald_input_load::InputContext;
 

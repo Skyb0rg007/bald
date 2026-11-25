@@ -1,6 +1,3 @@
-//! Relocation names for diagnostics: dense and sparse numbers, holes, and
-//! numbers past the table.
-
 #[test]
 fn relocation_names_cover_dense_sparse_and_unknown_numbers() {
     for (number, name) in [

@@ -1,4 +1,3 @@
-//! Cold GNU PIC conversion of absolute FDE encodings, preserving input coordinates.
 use anyhow::Result;
 pub mod cfi;
 

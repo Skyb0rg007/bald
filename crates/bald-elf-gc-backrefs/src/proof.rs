@@ -1,4 +1,3 @@
-//! A deliberately one-sided proof: every unknown source remains live.
 use bald_gc_edges::{GcEdgeTarget, GcFileEdges};
 use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;

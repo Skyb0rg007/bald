@@ -1,4 +1,3 @@
-//! Dependency definitions available to GNU's backward archive fallback.
 #![forbid(clippy::pub_use)]
 use bald_input_types::RawInput;
 use bald_layout_dyn_common::needed::NeededLibraries;

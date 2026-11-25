@@ -1,5 +1,3 @@
-//! Instruction and data fields in an ABI's byte order.
-
 use crate::Abi;
 
 // Fields in the ABI's byte order. A 16-bit field's relocation names the

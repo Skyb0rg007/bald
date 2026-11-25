@@ -1,4 +1,3 @@
-//! Name-independent identities of the contribution placements native proofs keep.
 pub mod groups;
 use bald_input_cache_fingerprint::decode_patch_blob;
 use bald_input_cache_patch::PatchFile;

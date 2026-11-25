@@ -1,4 +1,3 @@
-//! Share group election globally; materialize twins only for queried files.
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use hashbrown::HashTable;
 use rustc_hash::FxHashMap;

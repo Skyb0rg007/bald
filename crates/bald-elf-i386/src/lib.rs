@@ -1,6 +1,3 @@
-//! i386 relocation names for diagnostics and REL addend widths, kept out
-//! of `bald-elf-types`, whose size the targets share.
-
 use bald_elf_types::{
     R_386_8, R_386_16, R_386_32, R_386_32PLT, R_386_COPY, R_386_GLOB_DAT, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF,
     R_386_GOTPC, R_386_IRELATIVE, R_386_JMP_SLOT, R_386_NONE, R_386_PC8, R_386_PC16, R_386_PC32, R_386_PLT32,

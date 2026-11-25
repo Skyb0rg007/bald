@@ -1,4 +1,3 @@
-//! Archive reachability, pipelined analysis, reporting, and materialization.
 mod retained;
 
 use anyhow::Result;

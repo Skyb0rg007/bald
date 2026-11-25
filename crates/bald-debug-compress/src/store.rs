@@ -1,4 +1,3 @@
-//! Compact literal references into the content-proven input shard.
 //! References are admitted only after exact comparison with the encoder output.
 use memchr::memmem::find;
 

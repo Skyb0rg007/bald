@@ -1,4 +1,3 @@
-//! Current source section-size guards.
 /// Generic patching has already frozen section identity and symbol values.
 pub fn full_head(data: &[u8], section: u32, value: u64) -> Option<bool> {
     if data.get(..5)? != b"\x7fELF\x02" {

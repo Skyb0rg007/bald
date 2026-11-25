@@ -1,5 +1,3 @@
-//! Relocation names for diagnostics on every ELF target.
-
 use bald_elf_types::Arch;
 
 /// `rtype`'s name on `arch`. Targets reuse the same numbers for unrelated

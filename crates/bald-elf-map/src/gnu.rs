@@ -1,4 +1,3 @@
-//! GNU ld's map rows, consumed by firmware memory and image-size tools.
 use crate::{MapLayout, contribution, extra_symbols, symbol_name, symtab_value, thunks};
 use bald_elf_types::{EM_ARM, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileRef, InputSectionId};

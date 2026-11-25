@@ -1,4 +1,3 @@
-//! Build-ID option values and last-option diagnostic policy.
 #![forbid(clippy::pub_use)]
 use anyhow::Result;
 use bald_args_elf::BuildId;

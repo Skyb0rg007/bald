@@ -1,5 +1,3 @@
-//! What the cached link's inputs, or a patch's placed objects, named.
-
 /// A cached name or a reference introduced by an earlier patch may bind.
 pub fn may_reference(
     shelf: &bald_elf_replace_inputs::Shelf<'_, '_, '_>,

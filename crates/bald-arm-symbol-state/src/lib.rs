@@ -1,4 +1,3 @@
-//! ARM interworking policy shared by branch planning and relocation writing.
 use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::FileRef;
 use bald_resolve_types::Resolution;

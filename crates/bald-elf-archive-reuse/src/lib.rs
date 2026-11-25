@@ -1,4 +1,3 @@
-//! Retain archive closure and its ordered extraction report by symbol facts.
 use bald_input_cache_state::{CacheRead, args_identity};
 use bald_input_storage::LinkStorage;
 use bald_input_types::LazySym;

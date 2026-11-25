@@ -1,4 +1,3 @@
-//! Exact compression feature sets with bounded uniform-span suppression.
 const BLOCK: usize = 256;
 
 pub(super) fn collect(bytes: &[u8]) -> Vec<u32> {

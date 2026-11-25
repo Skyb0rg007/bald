@@ -1,5 +1,3 @@
-//! Deferred alias dependencies discovered in implicit linker scripts.
-
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_sections::Sections;
 

@@ -1,5 +1,3 @@
-//! First-match lookup that reuses a safe prefix of a record iterator.
-
 /// `fresh` must return equivalent iterators and `key` must be deterministic.
 /// Increasing queries can reuse the cursor while every consumed key was at
 /// most the preceding query. Repeated queries reuse their last result; other

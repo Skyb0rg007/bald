@@ -1,4 +1,3 @@
-//! A partial link keeps ELF relocations and cannot publish a raw image.
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_elf_types::Arch;

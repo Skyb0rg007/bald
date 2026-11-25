@@ -256,8 +256,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     }
     Ok(true)
 }
-/// --subsystem <name>[:major[.minor]] selects the Windows PE subsystem and
-/// can set its optional-header version in one form.
 /// `default`: `-dT`, which ld reads only after the whole command line.
 fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<()> {
     bald_args_script_command::apply(

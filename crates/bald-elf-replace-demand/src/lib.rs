@@ -1,4 +1,3 @@
-//! Reject lost archive demands before decoding old placements or fingerprints.
 pub mod archive;
 pub mod order;
 use bald_elf_replace::Changed;

@@ -1,4 +1,3 @@
-//! Merge newly discovered head references without shifting the old list per site.
 use crate::Reference;
 fn key(row: &Reference) -> (u32, u32) {
     (row.section, row.ordinal)

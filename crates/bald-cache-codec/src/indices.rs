@@ -1,5 +1,3 @@
-//! Bounded compact tuples of host indices. The header records tuple width;
-//! semantic index bounds and cache authentication remain with the caller.
 use crate::{Cursor, write_usize};
 use alloc::vec::Vec;
 use bald_binary_read::leb128::read_uleb128;

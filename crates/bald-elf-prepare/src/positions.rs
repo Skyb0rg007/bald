@@ -1,4 +1,3 @@
-//! Keep positional assignments attached to the inputs an LTO pass retains.
 use bald_input_types::RawInput;
 use rustc_hash::FxHashMap;
 type Identity = (u8, usize, u32, usize);

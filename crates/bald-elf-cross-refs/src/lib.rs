@@ -1,4 +1,3 @@
-//! Final typed target ownership for opt-in output-section cross references.
 mod common;
 mod early;
 use anyhow::{Result, bail};

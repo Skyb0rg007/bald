@@ -1,4 +1,3 @@
-//! Lower parsed ELF state into backend arguments.
 use bald_args_elf::{
     Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, Magic, OptimizationArgs, OutputKind,
     ScriptArgs,

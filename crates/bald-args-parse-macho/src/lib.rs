@@ -152,13 +152,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         // last namespace option wins without changing the error policy.
         "-twolevel_namespace" => state.macho.flat_namespace = false,
         "-flat_namespace" => state.macho.flat_namespace = true,
-        // What to do with a symbol no input defines and no dylib exports.
-        //   error          the default: fail the link
-        //   dynamic_lookup bind it at RUNTIME by flat lookup — how every
-        //                  Python C extension is linked, since the symbols
-        //                  it calls live in the interpreter that loads it
-        //   suppress/warning  ld64 accepts these only with -flat_namespace,
-        //                  and both mean "do not fail"; same treatment
+        // `-undefined`: `error` (the default), `dynamic_lookup` (bind at runtime
+        // by flat lookup, as Python C extensions are linked), or
+        // `suppress`/`warning`, both "do not fail", which ld64 accepts only with
+        // -flat_namespace.
         "-undefined" | "--undefined-treatment" => match next(arg)? {
             "error" => state.macho.undefined = UndefinedTreatment::Error,
             "dynamic_lookup" => state.macho.undefined = UndefinedTreatment::DynamicLookup,

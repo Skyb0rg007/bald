@@ -1,4 +1,3 @@
-//! Data a patch moves, and the unchanged objects that read it.
 use crate::MOST_OBJECTS;
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;

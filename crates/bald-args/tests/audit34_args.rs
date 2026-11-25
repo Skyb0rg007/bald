@@ -88,10 +88,8 @@ fn a34_args_05_long_only_abbreviations_of_aliases_are_ambiguous() {
     }
 }
 
-/// only GNU ld's riscv emulation adds `--no-relax-gp`; on
-/// x86_64 and aarch64 `--no-rel`/`--no-rela` uniquely abbreviate
-/// `--no-relax` (`ld -m elf_x86_64 --no-rela a.o` and
-/// `aarch64-linux-gnu-ld --no-rela a.o` link, GNU ld 2.42).
+/// Only GNU ld's riscv emulation adds `--no-relax-gp`; on x86_64 and aarch64
+/// `--no-rel`/`--no-rela` uniquely abbreviate `--no-relax` (GNU ld 2.42).
 #[test]
 fn a34_args_06_riscv_only_option_does_not_make_x86_abbreviation_ambiguous() {
     for spelling in ["--no-rela", "--no-rel"] {

@@ -1,4 +1,3 @@
-//! Compatibility spellings whose behavior needs no linker state.
 /// Options that would change the output in a way Bald does not implement,
 /// each with the reason.
 pub fn unsupported(name: &str) -> Option<(&'static str, &'static str)> {

@@ -1,4 +1,3 @@
-//! Owned, endian-independent CTF data. Wire readers validate before constructing graphs.
 #![forbid(unsafe_code)]
 
 pub const CHILD_BIT: u32 = 0x8000_0000;

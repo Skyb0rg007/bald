@@ -1,4 +1,3 @@
-//! Build-time ASCII pools for immutable, relocation-free demangler tables.
 use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct Names {

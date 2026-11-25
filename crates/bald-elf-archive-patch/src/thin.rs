@@ -1,4 +1,3 @@
-//! A thin member keeps the identity of its separately read source file.
 use bald_input_cache_state::CacheRecorder;
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;

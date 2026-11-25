@@ -1,5 +1,3 @@
-//! lld-link option values, as the command line and `.drectve` sections both
-//! spell them: numbers, version pairs, sizes, subsystems and `/DEBUG` kinds.
 pub mod mingw;
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;

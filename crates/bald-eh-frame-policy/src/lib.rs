@@ -1,4 +1,3 @@
-//! Personality rules for FDE targets and unwind search tables.
 pub mod errors;
 mod partial;
 use anyhow::Result;

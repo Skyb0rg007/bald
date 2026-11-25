@@ -1,4 +1,3 @@
-//! Archive demand changes that invalidate the previous extraction proof.
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::{Shelf, Tables};
@@ -231,8 +230,7 @@ pub fn transitions<'s>(
     // the link left out defines the name too, in an archive the link
     // comes to before the one it took (or first, as LLD takes it), a
     // reference from an object ahead of both has a full link take that
-    // member. (The image kept the copy it had: a program of two archives
-    // with other copies of the same members ran the wrong one.)
+    // member.
     let strong: FxHashSet<&[u8]> = globals.keys().map(Vec::as_slice).filter(|name| !weak.contains(name)).collect();
     // LLD takes every name from the first archive that has it, whoever
     // asks and when: the image's is that one already. (A Rust program's

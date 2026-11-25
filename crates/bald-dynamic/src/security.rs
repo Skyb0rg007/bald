@@ -1,4 +1,3 @@
-//! Shared libraries retain their own PAuth contracts; validate their loader notes.
 use anyhow::{Context, Result, ensure};
 use bald_elf_abi::{Ehdr, Phdr};
 use bald_error::implementation::integer_context as int_context;

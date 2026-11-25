@@ -1,5 +1,3 @@
-//! Frontend-specific package-note validation without allocating a JSON tree.
-
 use anyhow::{Result, bail};
 
 /// Fail unless `text` is one JSON value with at most 256 recursive descents.
@@ -62,9 +60,6 @@ fn json_whitespace(b: &[u8], at: &mut usize) {
 
 /// One JSON value at `at`, advancing past it. `None` on anything malformed.
 fn json_value(b: &[u8], at: &mut usize, depth: u32) -> Option<()> {
-    // Keep recursion explicitly bounded while accepting ordinary nested package
-    // documents, including the reference-accepted 65/100-level fixtures. No
-    // container allocation is needed, and shallower inputs take the same path.
     if depth > 256 {
         return None;
     }

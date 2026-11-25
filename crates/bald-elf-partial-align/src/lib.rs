@@ -1,4 +1,3 @@
-//! Preserve inter-input alignment when a later link relaxes a partial object.
 use anyhow::{Context, Result};
 use bald_elf_types::{Arch, SHF_EXECINSTR};
 use bald_input_types::{FileRef, InputSectionId};

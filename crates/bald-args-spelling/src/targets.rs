@@ -1,4 +1,3 @@
-//! Target applicability shared by argument collection and target validation.
 #[derive(Clone, Copy, Debug)]
 pub enum Family {
     Arm,

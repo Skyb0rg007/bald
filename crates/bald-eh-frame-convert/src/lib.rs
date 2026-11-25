@@ -1,4 +1,3 @@
-//! Cold schema conversion after the ordinary collector proves it is needed.
 use anyhow::Result;
 use bald_eh_frame_rewrite::{Cie, Plan, cie, fde};
 use bald_error::implementation::missing;

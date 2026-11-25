@@ -1,4 +1,3 @@
-//! Authenticated landing-pad owner records and selected scalar bindings.
 #![forbid(unsafe_code)]
 pub mod references;
 use bald_cache_codec::{Cursor, write_blob, write_usize};

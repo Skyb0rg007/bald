@@ -1,4 +1,3 @@
-//! Function records for linker-created ARM and Thumb branch entries.
 use bald_elf_abi::Sym;
 use bald_elf_arm::branch::{ThunkStyle, ThunkTarget, thunk_len};
 use bald_elf_types::{SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};

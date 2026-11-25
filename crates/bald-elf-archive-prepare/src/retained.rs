@@ -1,4 +1,3 @@
-//! Preserve loaded native input chronology across replacement of IR files.
 use bald_input_types::FileRef;
 use bald_lto_extraction_history::reads::ReadOrder;
 

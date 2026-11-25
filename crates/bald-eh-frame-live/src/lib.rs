@@ -1,4 +1,3 @@
-//! Cold record liveness for unwind references after function collection.
 use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_input_types::ObjectFile;
 use bald_reloc_records::Relocations;

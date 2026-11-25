@@ -1,6 +1,3 @@
-//! GNU ld's PE emulations (`i386pep`, `i386pe`): which command lines select
-//! one, how its long options are spelled with one dash, and its image header
-//! switches.
 use bald_args_pe::PeArgs;
 
 /// The configured PE target retained in a MinGW driver's program name.

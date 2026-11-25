@@ -1,4 +1,3 @@
-//! Cold activation of GNU positional PROVIDEs by earlier selected inputs.
 pub mod defined;
 pub mod positional;
 use bald_args_elf::LinkArgs;

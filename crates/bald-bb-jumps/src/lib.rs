@@ -1,4 +1,3 @@
-//! Delete x86-64 tail jumps to the following input section.
 use anyhow::Result;
 use bald_elf_types::{R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHF_WRITE};
 use bald_input_types::{FileRef, InputSectionId, SectionFold};

@@ -1,4 +1,3 @@
-//! Target defaults and informational output for GNU-style ELF drivers.
 use bald_elf_types::Arch;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

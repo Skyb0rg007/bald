@@ -1,6 +1,3 @@
-//! An archive member's cached key across rebuilds: rustc renames every
-//! codegen unit of a rebuilt rlib, so a member is its unit.
-
 use bald_input_cache_format::Loaded;
 use rustc_hash::FxHashMap;
 

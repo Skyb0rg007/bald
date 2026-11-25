@@ -1,4 +1,3 @@
-//! Source-keyed pre-transformation landing-pad facts for localized ELF edits.
 use bald_elf_incr_endbr_codec as codec;
 pub mod references;
 use bald_elf_incr_geometry as geometry;

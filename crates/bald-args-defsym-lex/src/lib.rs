@@ -1,4 +1,3 @@
-//! Exceptional --defsym assignment-name lexing.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_error::implementation::{literal, message};

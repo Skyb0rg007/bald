@@ -106,8 +106,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                  `.plt` holds no code the loader patches"
         ),
 
-        // ---- options that describe what bald already does
-        //
         // `--fortran-common`: an archive member defining a common symbol
         // is extracted to upgrade it, GNU ld's rule; lld's default is not to.
         "--fortran-common" => state.elf_link.fortran_common = Some(true),
@@ -147,7 +145,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 bail!("invalid response-file quoting: {arg}");
             }
         }
-        // ---- refused by name, with the reason
         "--fat-lto-objects" | "--no-fat-lto-objects" => {
             state.elf_link.fat_lto_objects = arg == "--fat-lto-objects";
         }

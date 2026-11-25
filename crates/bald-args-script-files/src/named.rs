@@ -1,4 +1,3 @@
-//! Exact-name registrations for GNU explicit section file selectors.
 use anyhow::Result;
 use bald_args_common::{Input, InputKind, NamedFilePosition, ScriptFile};
 use bald_args_values::fnv1a;

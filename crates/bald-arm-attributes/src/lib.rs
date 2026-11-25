@@ -1,13 +1,7 @@
-//! Merge 32-bit ARM build attributes (`.ARM.attributes`, the "aeabi"
-//! vendor's file-scope tags) into the one section an output carries.
-//!
-//! The section is a nested, length-delimited format, so inputs cannot be
-//! concatenated. The merge follows GNU ld's rules for the tags that matter
-//! to a reader — the architecture is the highest any input needs, 8-byte
-//! alignment is preserved only if every input preserves it — and refuses
-//! the one conflict that makes a broken program: objects that pass
-//! floating-point arguments in VFP registers linked with ones that pass
-//! them in core registers.
+//! Merge 32-bit ARM build attributes (`.ARM.attributes`, "aeabi" file-scope
+//! tags) by GNU ld's rules: the architecture is the highest any input needs,
+//! 8-byte alignment is preserved only if every input preserves it, and VFP
+//! register float arguments refuse to link with core-register ones.
 
 use std::collections::BTreeMap;
 

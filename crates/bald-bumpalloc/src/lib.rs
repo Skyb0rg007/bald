@@ -1,35 +1,17 @@
 //! Magazine global allocator: per-thread size-class free lists over a
 //! bump-carved region.
 //!
-//! Per-thread free lists reuse hot blocks while bump allocation supplies new
-//! blocks without per-allocation arena locking.
-//!
-//! - Allocation classes: 16-byte steps up to 2 KiB, then powers of two
-//!   up to 2 MiB on Windows, 32 MiB on Linux with huge pages enabled,
-//!   and 128 KiB otherwise. Small classes use
-//!   per-thread intrusive LIFO free lists. On Windows, classes from
-//!   32 KiB upward share mutex-protected lists so worker-built buffers
+//! - Classes: 16-byte steps up to 2 KiB, then powers of two up to 2 MiB on
+//!   Windows, 32 MiB on Linux with huge pages, 128 KiB otherwise. On
+//!   Windows, classes from 32 KiB share mutex-protected lists so buffers
 //!   freed by a collector can be reused by other workers.
-//! - On an empty list, blocks are carved from a thread-local 2 MiB chunk
-//!   (bump pointer), assigned by a shared `fetch_add`. Larger opted-in Linux
-//!   buffers claim their own run of consecutive chunks. Unix uses one
-//!   `MAP_NORESERVE` region. Windows with lock-memory privilege reserves
-//!   each magazine separately using large pages; a bitmap distinguishes owned
-//!   magazines from unrelated mappings in its address window. Without that
-//!   privilege, Windows retains its single demand-committed reservation.
-//!   Every in-region block's extent
-//!   is exactly its class bucket size, which is what makes
-//!   `dealloc(layout)` → class → push sound.
-//! - `realloc` is free within a class, extends in place when the block
-//!   is the thread's most recent carve (the `Vec` growth pattern), and
-//!   otherwise allocates-copies-frees like any allocator.
-//! - Allocations at or above 2 MiB use independent VirtualAlloc reservations
-//!   on Windows; Linux with huge pages enabled uses the system allocator from
-//!   32 MiB, and other configurations from 128 KiB. Over-page alignments use
-//!   the system allocator on every platform.
-//!
-//! `dealloc`/`realloc` route by owned address ranges and allocation layout. If the region reservation
-//! fails, allocations use the same outside-region paths.
+//! - Empty lists carve from a thread-local 2 MiB chunk. Windows with
+//!   lock-memory privilege reserves each magazine separately with large
+//!   pages; a bitmap tells owned magazines from unrelated mappings.
+//!   Every in-region block's extent is exactly its class bucket size, which
+//!   is what makes `dealloc(layout)` → class → push sound.
+//! - Over-page alignments and sizes past the classes use the system
+//!   allocator (independent VirtualAlloc reservations on Windows).
 
 use bald_alloc_pages::{CHUNK, PAGE, SYS_BIG, outside_alloc, outside_dealloc, outside_realloc};
 use std::alloc::{GlobalAlloc, Layout};
@@ -480,13 +462,11 @@ unsafe impl GlobalAlloc for Bump {
         }
         let class = class_of(size);
         if align <= 16 {
-            // Fast path: pop the most recently freed block of this class.
             let head = pop_recycled(class);
             if head != 0 {
                 return head as *mut u8;
             }
         }
-        // Over-aligned or empty list: carve fresh.
         let p = carve_block(bucket_size(class), align);
         if p == 0 {
             return unsafe { outside_alloc(layout, false) };

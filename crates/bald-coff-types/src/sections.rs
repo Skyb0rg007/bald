@@ -1,4 +1,3 @@
-//! Header-only lookup of embedded IR, without decoding native symbols.
 use bald_binary_read::{read_u16_le as u16_at, read_u32_le as u32_at};
 
 /// Bare or embedded IR consumed by LTO, excluding a fat object's native body.

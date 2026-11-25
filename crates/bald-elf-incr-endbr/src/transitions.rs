@@ -1,4 +1,3 @@
-//! Consume exact numeric-route proofs and repair the affected reference frontier.
 use crate::key;
 use bald_elf_incr_cet_state::{Overrides, Record, Target};
 use bald_elf_incr_endbr_codec::{Member, decode};

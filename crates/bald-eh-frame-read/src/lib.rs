@@ -1,5 +1,3 @@
-//! Checked, zero-copy framing for `.eh_frame` records.
-
 use bald_binary_read::{read_u32_le, read_u64_le};
 use std::fmt;
 

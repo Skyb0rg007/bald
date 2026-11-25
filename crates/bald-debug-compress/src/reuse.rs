@@ -1,4 +1,3 @@
-//! Content-proven compression shards, independent of ELF addresses and headers.
 use bald_input_cache_state::CacheRead;
 use bald_relink_reuse::{Key, Session};
 use rayon::prelude::*;

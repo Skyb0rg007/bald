@@ -1,5 +1,3 @@
-//! Dynamic tables share the read-only reserve, taking its tail only when moved.
-
 use bald_elf_replace_state::{Area, State};
 
 use crate::NAMES;

@@ -1,4 +1,3 @@
-//! Per-link GNU definition visibility before an explicit script's argv position.
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
 pub(super) fn record(

@@ -1,4 +1,3 @@
-//! GNU DEFINED observations from selected definitions before script boundaries.
 use bald_args_elf::LinkArgs;
 use bald_elf_driver_state::PreparedLink;
 #[inline]

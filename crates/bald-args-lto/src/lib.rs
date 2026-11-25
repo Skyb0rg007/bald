@@ -1,4 +1,3 @@
-//! The LLVM LTO options every output format's command line takes.
 use anyhow::{Result, ensure};
 use bald_args_state::ParseState;
 

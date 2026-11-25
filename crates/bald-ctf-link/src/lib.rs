@@ -1,4 +1,3 @@
-//! Native graph linker for GNU CTF dictionaries and archives.
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, ensure};
 use bald_ctf_dedup::bindings::{BindingShape, binding_class, binding_conflicts};

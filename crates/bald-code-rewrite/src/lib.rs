@@ -1,4 +1,3 @@
-//! Conditional landing-pad edits retain their pre-transformation bytes.
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,10 +1,3 @@
-//! Allocation-free checked reads from untrusted binary input.
-//!
-//! Format parsers attach their own diagnostics; this crate owns the common
-//! overflow, bounds, unaligned-Pod, and endian-decoding contracts. Scalar reads
-//! are inline so using them at hot input boundaries has the same shape as the
-//! hand-written checks they replace.
-
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -28,7 +21,6 @@ pub fn array_end(bytes: &[u8], offset: usize, count: usize, element_size: usize)
     range_end(bytes, offset, size)
 }
 
-/// Borrow a checked byte range.
 #[inline]
 pub fn slice(bytes: &[u8], offset: usize, size: usize) -> Option<&[u8]> {
     let end = range_end(bytes, offset, size)?;

@@ -1,4 +1,3 @@
-//! COPY relocations bind DSO data at a definition in the executable.
 use super::{Image, Import};
 use bald_elf_replace_elf::{Rela, Symbol};
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_RELA, STB_LOCAL, STT_OBJECT};

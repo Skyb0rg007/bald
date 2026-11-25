@@ -1,4 +1,3 @@
-//! Semantic section-drift facts compose across regular archive members.
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_CREL, SHT_DYNSYM, SHT_PROGBITS, SHT_REL, SHT_RELA,
     SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,

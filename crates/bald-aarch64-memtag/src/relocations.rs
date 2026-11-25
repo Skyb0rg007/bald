@@ -1,4 +1,3 @@
-//! Resolved MTE membership shared by relocation sizing, packing and emission.
 use anyhow::Result;
 use bald_input_types::{FileRef, GlobalId, InputSymbolId};
 use bald_layout_placement::Placement;

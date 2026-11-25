@@ -1,4 +1,3 @@
-//! Host path spelling rules for a cache file and its dot-suffixed side files.
 #[inline]
 pub(super) fn contains(name: &[u8], base: &[u8]) -> bool {
     #[cfg(not(windows))]

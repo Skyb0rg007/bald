@@ -1,4 +1,3 @@
-//! Cold unwind relocation diagnostics shared by the exact writer.
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::Arch;

@@ -1,4 +1,3 @@
-//! Bounded refusal-only scan for ordinary archive size changes.
 use super::Member;
 use bald_input_cache_format::Loaded;
 

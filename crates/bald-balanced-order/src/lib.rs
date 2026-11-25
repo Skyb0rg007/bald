@@ -1,4 +1,3 @@
-//! Build compression and startup utility graphs for input-section ordering.
 mod features;
 pub mod placement;
 

@@ -1,4 +1,3 @@
-//! Locate CIE absolute personality encodings before introducing GOT indirection.
 #![forbid(unsafe_code)]
 
 fn leb(bytes: &[u8], cursor: &mut usize) -> Option<()> {

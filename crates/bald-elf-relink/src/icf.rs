@@ -1,4 +1,3 @@
-//! Writable-data payload edits preserve every ELF folding candidate.
 use bald_fast_relink_plan::FastPatchPlan;
 
 pub fn unchanged(plan: &FastPatchPlan) -> bool {

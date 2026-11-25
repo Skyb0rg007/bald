@@ -281,11 +281,10 @@ fn add_gdb_index_in_place(
 }
 
 /// Fault in the start of `.gdb_index`'s pages while it is built: copying the
-/// index afterwards populates the page cache serially at the kernel's
-/// per-file rate. The index is not sized until the build ends, so prepare a
-/// tenth of the input
-/// pubnames: indexes measured 13-27% of them, and pages past the final size
-/// would have to be truncated again.
+/// index afterwards populates the page cache serially. The index is not sized
+/// until the build ends, so prepare a tenth of the input pubnames: indexes
+/// measured 13-27% of them, and pages past the final size would have to be
+/// truncated again.
 fn prepare_index_pages(
     file: &std::fs::File,
     image: &[u8],

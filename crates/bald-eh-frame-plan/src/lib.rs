@@ -1,4 +1,3 @@
-//! Header sizing and conservative, per-output-section PC coordinates.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_eh_frame_policy::Policy;

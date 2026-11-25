@@ -1,4 +1,3 @@
-//! Cold authenticated-RELR planning state. Ordinary links do not allocate it.
 use bald_layout_merge_types::OutputSectionId;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

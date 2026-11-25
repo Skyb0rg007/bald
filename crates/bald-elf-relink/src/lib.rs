@@ -1,4 +1,3 @@
-//! ELF-specific guards around the shared fast-relink proof and map replay.
 use anyhow::{Context as _, Result};
 use bald_args_common::IcfArg;
 use bald_args_elf::{DebugCompress, LinkArgs};

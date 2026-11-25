@@ -1,4 +1,3 @@
-//! Command-line argument parsing.
 mod remap;
 use anyhow::{Result, bail};
 use bald_args_build_elf::{ElfBuildStates, build_elf_args};

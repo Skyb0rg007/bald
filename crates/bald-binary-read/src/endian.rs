@@ -1,5 +1,3 @@
-//! Byte order for fields in target object files.
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Endian {
     #[default]

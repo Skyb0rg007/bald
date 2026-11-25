@@ -1,4 +1,3 @@
-//! GNU's optional ELF-header symbol follows actual load coverage.
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_layout::{LayoutInputs, compute as compute_layout};

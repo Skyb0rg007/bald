@@ -1,4 +1,3 @@
-//! Frontend symbol identities: GNU's bfd_demangle and LLVM's demangle dispatch.
 mod dlang;
 mod rust_wrap;
 

@@ -1,4 +1,3 @@
-//! Output facts published once by write tasks and captured together at teardown.
 use bald_cache_metadata_types::{BuildIdRecord, CacheInvariantError, OutputMetadataKind};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1,4 +1,3 @@
-//! Cold recovery for explicit LLD scripts that read an earlier input's MEMORY.
 use bald_args_common::{Input, InputKind};
 use bald_script_types::memory::Memory;
 use std::path::{Path, PathBuf};

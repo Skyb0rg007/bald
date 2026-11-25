@@ -1,4 +1,3 @@
-//! Prove synthetic tail ownership before any resize can overwrite a pool.
 use bald_elf_incr_errata_state::{COVERAGE, COVERAGE_KEY, decode_section, decode_stub, stub_key};
 use bald_fast_relink_plan::FastPatchPlan;
 use bald_input_cache_state::CacheRead;

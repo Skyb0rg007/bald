@@ -1,6 +1,3 @@
-//! The little-endian ELF32 reading and writing CMSE needs: an import
-//! library's symbol table, and small relocatable objects.
-
 use anyhow::{Result, bail};
 use bald_elf_abi::Sym;
 

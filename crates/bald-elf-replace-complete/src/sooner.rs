@@ -1,10 +1,7 @@
-//! Edits a patch refuses, told before the work that found so.
-//!
-//! Some refusals came late: a patch of RocksDB that added an object's
-//! first static constructor, or took its last, was refused once everything
-//! was planned, and one that changed the thread-local template once every
-//! object with such data had been laid out again. What decides both is known when the changed objects
-//! are: what each has, and what the image had of it.
+//! Edits a patch refuses, told before the work that would find so: adding
+//! an object's first static constructor or removing its last, or changing
+//! the thread-local template, is known from the changed objects and what
+//! the image had of them.
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::Shelf;

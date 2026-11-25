@@ -1,4 +1,3 @@
-//! Late and positional policies belonging to GNU-style PE command lines.
 use anyhow::Result;
 use bald_args_state::ParseState;
 use bald_error::implementation::{literal, message};

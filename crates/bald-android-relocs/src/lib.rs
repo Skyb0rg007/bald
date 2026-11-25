@@ -1,4 +1,3 @@
-//! APS2 encoding for Android's packed dynamic relocation tables.
 use anyhow::{Context, Result, ensure};
 use bald_binary_write::write_sleb128 as sleb;
 

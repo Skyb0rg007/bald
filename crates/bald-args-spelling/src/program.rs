@@ -1,4 +1,3 @@
-//! Shared executable-name conventions, without allocating or normalizing paths.
 use std::ffi::OsStr;
 use std::path::Path;
 

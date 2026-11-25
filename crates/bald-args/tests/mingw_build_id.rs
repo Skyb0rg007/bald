@@ -1,4 +1,3 @@
-//! MinGW's build-ID policy is separate from ELF and GNU PE styles.
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;

@@ -1,4 +1,3 @@
-//! Final explicit command positions and original selected IR references.
 use bald_args_elf::LinkArgs;
 use bald_input_script::{PositionalProvide, ProvidePhase};
 use bald_script_expr::AssignId;

@@ -1,4 +1,3 @@
-//! Rebuild a completed image's compiler-provided name index.
 use anyhow::Result;
 use bald_args_elf::{DebugCompress, ElfArgs};
 use bald_elf_section_table::format::Format;

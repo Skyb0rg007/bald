@@ -1,4 +1,3 @@
-//! Trailing file payload must never extend a declared COFF string table.
 use bald_coff::CoffObject;
 use bald_coff_types::SymbolId;
 

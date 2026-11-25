@@ -1,4 +1,3 @@
-//! Retain namespace refusals through categorized link errors and cleanup.
 use std::path::Path;
 
 #[derive(Debug)]

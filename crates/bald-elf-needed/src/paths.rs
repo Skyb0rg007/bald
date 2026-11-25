@@ -1,4 +1,3 @@
-//! GNU DT_NEEDED search paths, with `$ORIGIN`, `$LIB`, and sysroot expansion.
 use bald_elf_types::Arch;
 use bald_input_cache_notes::directory::Listing;
 use bald_input_file_name::restore;

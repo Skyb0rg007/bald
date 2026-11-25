@@ -1,4 +1,3 @@
-//! Earlier unconditional script assignments remain defined during extraction replay.
 use bald_script_expr::Expr;
 /// Only GNU extraction predicates enter here; input-dependent tests stay dynamic.
 #[expect(clippy::wildcard_enum_match_arm)]

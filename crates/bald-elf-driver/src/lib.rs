@@ -1,5 +1,3 @@
-//! ELF linker-driver orchestration.
-
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{BuildId, LinkArgs};
@@ -421,12 +419,9 @@ struct TwoStageExecution<'a> {
     plan: TwoStagePlan,
     fast_relink_check: FastRelinkCheck,
 }
-/// Two-stage ELF execution for the automatic router.
-///
 /// The bootstrap pool is dropped before post-expand work begins when the
-/// route changes width. A route whose bootstrap and post widths match retains
-/// that pool instead of rebuilding an identical executor. The active post
-/// pool is leaked after the write, keeping teardown off the critical path.
+/// route changes width; matching widths keep it. The active post pool is
+/// leaked after the write, keeping teardown off the critical path.
 fn link_full_two_stage<'arg: 'link, 'link>(
     input_context: &InputContext<'link>,
     diagnostics: &Diagnostics,

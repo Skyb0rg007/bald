@@ -1,18 +1,12 @@
-//! Executable padding by target, with GNU defaults and LLD's target patterns.
-
 use bald_elf_loongarch as la;
 use bald_elf_types::Arch;
 
-/// Fill executable padding with the target's GNU default.
+/// Fill executable padding with the target's GNU default: multi-byte no-ops
+/// on x86 (so objtool stays synchronized), zeros on ARM, AArch64 and RISC-V.
 ///
-/// x86 uses multi-byte no-ops so objtool remains synchronized with the
-/// instructions that follow. ARM, AArch64 and RISC-V use zero bytes.
-///
-/// `at` is `dst`'s file offset (or any position with its alignment): the
-/// no-ops start on an instruction boundary. A gap after Thumb code ending on
-/// a halfword got an ARM no-op straddling that boundary, whose first half
-/// stayed in front of the code written over the rest; bytes before the
-/// first boundary, and after the last whole no-op, are zeroed.
+/// `at` is `dst`'s file offset (or any position with its alignment): no-ops
+/// start on an instruction boundary, and bytes before the first boundary and
+/// after the last whole no-op are zeroed.
 pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
     code_fill_for(arch, false, dst, at);
 }

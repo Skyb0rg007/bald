@@ -1,4 +1,3 @@
-//! GNU's symbol-only ELF import library.
 use anyhow::{Context, Result};
 use bald_elf_section_table::{parse, write_shdr};
 use std::path::Path;

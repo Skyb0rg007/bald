@@ -1,4 +1,3 @@
-//! Named function prototypes vote by source type occurrence, independently of bindings.
 use bald_ctf_types::{Binding, Dictionary, Partition};
 use std::collections::{BTreeMap, HashMap};
 

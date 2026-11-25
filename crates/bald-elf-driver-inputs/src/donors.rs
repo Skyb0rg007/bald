@@ -1,4 +1,3 @@
-//! Donor symbols enter ordinary extraction and resolution at their input positions.
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_elf_abi::{Ehdr, Shdr, Sym};

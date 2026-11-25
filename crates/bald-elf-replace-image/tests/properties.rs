@@ -1,4 +1,3 @@
-//! What an image keeps of its objects' properties, and what a changed one may bring.
 use bald_elf_replace_elf::{SECTION_SIZE, Section};
 use bald_elf_replace_image::{Image, notes};
 use bald_elf_replace_notes::{merges_into, properties};

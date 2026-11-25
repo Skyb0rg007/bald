@@ -33,7 +33,6 @@ pub struct Image<'a> {
     pub ibt: bool,
     pub dynamic: Option<Dynamic>,
     pub tls: Option<Tls>,
-    /// Decoded once per immutable output image, only when a query needs it.
     symbols: OnceLock<Option<Vec<Symbol>>>,
     /// The symbols `globals` answers from, named once: a patch asks half a
     /// dozen times.

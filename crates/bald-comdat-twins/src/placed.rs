@@ -1,4 +1,3 @@
-//! Lazy lookup of a discarded input section's surviving output placement.
 use bald_elf_types::SHF_GROUP;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use bald_layout_placement::{DROPPED, Placement};

@@ -1,5 +1,3 @@
-//! One observation per fresh-copy block. No adaptive looks or resampling engine.
-
 pub fn median(values: &[f64]) -> f64 {
     assert!(!values.is_empty() && values.iter().all(|x| x.is_finite()));
     let mut values = values.to_vec();
@@ -87,7 +85,7 @@ mod tests {
 
     #[test]
     fn conservative_binomial_tails() {
-        // Golden ranks from the former Python gate at its 40-tail family alpha.
+        // Golden ranks at the 40-tail family alpha.
         for (n, expected) in [(8, 9), (16, 15), (32, 25), (64, 45), (128, 82)] {
             assert_eq!(rank(n, 0.00125), expected);
         }

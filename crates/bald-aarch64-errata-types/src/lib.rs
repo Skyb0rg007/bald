@@ -1,5 +1,3 @@
-//! The Cortex-A53 erratum options and patch records that layout carries,
-//! apart from the sequence scans and stub encodings in `bald_aarch64_errata`.
 #![no_std]
 #![forbid(unsafe_code)]
 

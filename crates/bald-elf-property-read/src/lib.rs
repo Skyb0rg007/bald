@@ -1,4 +1,3 @@
-//! Checked borrowing of GNU property note payloads, including 0- and 8-byte values.
 #![forbid(clippy::pub_use)]
 
 /// The note framing a section's alignment selects, as GNU ld's

@@ -1,5 +1,3 @@
-//! Target-dependent symbol and linker-assignment policies.
-
 /// GNU implements these weak-import switches only on x86 and PowerPC.
 #[inline]
 pub(crate) fn dynamic_undefined_weak_supported(arch: bald_elf_types::Arch) -> bool {

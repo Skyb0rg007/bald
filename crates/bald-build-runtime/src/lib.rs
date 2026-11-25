@@ -1,4 +1,3 @@
-//! Build-time runtime probes shared by the standalone native executables.
 #![forbid(unsafe_code)]
 use std::env;
 use std::path::PathBuf;

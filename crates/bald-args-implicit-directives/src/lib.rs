@@ -1,4 +1,3 @@
-//! Non-layout directives of scripts read as input files.
 use anyhow::{Context, Result, bail};
 use bald_args_common::CommonArgs;
 use bald_args_elf::ElfArgs;

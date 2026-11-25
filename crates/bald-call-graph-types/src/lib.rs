@@ -1,5 +1,3 @@
-//! Shared call-graph records that do not depend on argument parsing or layout.
-
 /// An exact symbol identity; no Unicode validation, whitespace or glob normalization.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SymbolName(Vec<u8>);

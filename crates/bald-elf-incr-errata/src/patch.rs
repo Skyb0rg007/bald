@@ -1,4 +1,3 @@
-//! Plan changed contribution repairs from a bounded preview of native writes.
 use bald_elf_incr_errata_state::{Rewrite, Section, decode_section, decode_stub, encode_section, stub_key, stub_value};
 use bald_fast_relink_plan::FastPatchPlan;
 use bald_input_cache_patch::{FieldWrite, PatchMode};

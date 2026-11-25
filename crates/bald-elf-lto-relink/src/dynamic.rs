@@ -1,5 +1,3 @@
-//! The `DT_NEEDED` names and `DT_RUNPATH` (else `DT_RPATH`) of a plugin.
-
 pub struct Dynamic<'a> {
     pub needed: Vec<&'a [u8]>,
     pub runpath: Vec<&'a [u8]>,

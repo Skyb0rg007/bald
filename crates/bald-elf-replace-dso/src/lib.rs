@@ -1,4 +1,3 @@
-//! Queried dynamic definitions and references for replacement admission.
 use bald_elf_replace_elf::{Elf, string, u16_at, u32_at};
 use bald_elf_types::{ET_DYN, SHN_UNDEF, SHT_DYNSYM, STB_LOCAL};
 use rustc_hash::{FxHashMap, FxHashSet};

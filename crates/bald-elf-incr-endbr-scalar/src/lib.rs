@@ -1,4 +1,3 @@
-//! A scalar relocation consumes selected addresses, never input visibility.
 pub mod coverage;
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,3 @@
-//! 64-bit PowerPC: relocation numbers, the psABI's header, symbol and
-//! dynamic-tag constants, and the instruction fields relocation, PLT and
-//! relaxation writers patch, for ELFv2 in either byte order and big-endian
-//! ELFv1 (`powerpc64`, function descriptors in `.opd`). `Abi` names the one a monomorphized writer serves.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -258,7 +254,6 @@ pub const R_PPC64_REL16_LO: u32 = 250;
 pub const R_PPC64_REL16_HI: u32 = 251;
 pub const R_PPC64_REL16_HA: u32 = 252;
 
-// Instructions the linker writes or recognizes.
 pub const NOP: u32 = 0x6000_0000;
 /// `cror 15, 15, 15` and `cror 31, 31, 31`, which GCC once emitted in place
 /// of a call's `nop`.
@@ -288,8 +283,7 @@ pub const PLD_R3_PCREL: (u32, u32) = (0x0410_0000, 0xe460_0000);
 /// Whether the short r2-saving thunk at `at`, `std r2, 24(r1); b x`,
 /// reaches `target` with its `b`. The long form, which reaches through r2
 /// as a TOC caller's long branch does, takes two thunk slots (as mold's
-/// 24-byte thunks do). The layout that sizes a thunk and the writer that
-/// fills it both ask this.
+/// 24-byte thunks do).
 #[inline]
 pub fn save_r2_branch_reaches(at: u64, target: u64) -> bool {
     let v = target.wrapping_sub(at + 4) as i64;

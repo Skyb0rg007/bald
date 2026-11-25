@@ -1,4 +1,3 @@
-//! Metadata for PPC32 imports and PPC range-extension / IFUNC call stubs.
 use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, STT_FUNC};
 use bald_got_types::GotTarget;

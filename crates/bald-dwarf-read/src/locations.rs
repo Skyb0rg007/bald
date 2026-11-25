@@ -1,5 +1,3 @@
-//! Preserve reachable DWARF 2--4 location rows without changing dead-only lists.
-
 /// Repair a GNU zero tombstone only when another row in the same input list
 /// survives. Effective relocations (excluding NONE) distinguish a zero-valued
 /// entry from a real terminator.

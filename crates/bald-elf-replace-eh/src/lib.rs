@@ -1,7 +1,3 @@
-//! `.eh_frame` for a re-placing patch: the image's records moved where they
-//! can grow, a changed object's live records added, the changed objects'
-//! old records emptied, and the `.eh_frame_hdr` search table rebuilt.
-
 use bald_elf_replace_elf::{Rela, u32_at, u64_at};
 use rustc_hash::FxHashMap;
 

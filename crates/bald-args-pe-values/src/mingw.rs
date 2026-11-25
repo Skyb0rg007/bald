@@ -1,4 +1,3 @@
-//! Numeric policies of GNU ld and LLD's MinGW driver.
 use anyhow::{Result, bail};
 use bald_args_spelling::numbers::strtoul;
 

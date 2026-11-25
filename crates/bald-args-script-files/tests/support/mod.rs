@@ -1,5 +1,4 @@
-//! Frozen a375c7d183 literal-registration implementation for differential testing.
-//! Exact-name registrations for GNU explicit section file selectors.
+//! Frozen literal-registration implementation for differential testing.
 use anyhow::Result;
 use bald_args_common::{Input, InputKind, NamedFilePosition, ScriptFile};
 use bald_args_values::fnv1a;

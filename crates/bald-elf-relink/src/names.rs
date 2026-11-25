@@ -1,4 +1,3 @@
-//! Repair object-qualified synthesized FILE names on positional input renames.
 use bald_fast_relink_plan::{FastPatchPlan, FastRelinkMiss, FastVerdict};
 use bald_input_cache_patch::{BuildIdDescriptor, FieldWrite, PatchPlan};
 use bald_input_cache_state::CacheRead;
