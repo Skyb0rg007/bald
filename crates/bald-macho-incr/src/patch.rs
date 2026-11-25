@@ -607,9 +607,20 @@ pub fn patch(
     };
     bald_macho_incr_tables::unwind::rewrite(&mini, &image, &mut overlay, &relocated.frames)?;
     let (trie_at, trie_len) = bald_macho_incr_linkedit::linkedit::export_trie(&image);
-    let trie = OutputImage::read_at(&file, trie_at, trie_len).ok_or("the export trie cannot be read")?;
+    // Borrowed from the image's map: an unchanged trie is only looked up.
+    let (map, read);
+    let trie: &[u8] = match overlay.map() {
+        Some(mapped) if (trie_at as usize).checked_add(trie_len).is_some_and(|end| end <= mapped.len()) => {
+            map = mapped;
+            &map[trie_at as usize..trie_at as usize + trie_len]
+        }
+        _ => {
+            read = OutputImage::read_at(&file, trie_at, trie_len).ok_or("the export trie cannot be read")?;
+            &read
+        }
+    };
     let exports = bald_macho_incr_exports::rewrite(&bald_macho_incr_exports::Request {
-        trie: &trie,
+        trie,
         mini: &mini,
         state: &state,
         exported: request.symbols.exported,
@@ -621,7 +632,7 @@ pub fn patch(
     if exports.is_some() && image.dyld_info.is_some() && state.has_weak_dylib_exports {
         return Err("changed exports need a fresh classic weak-bind stream".into());
     }
-    crate::coalescing::check(request, &image, &state, &mini, exports.as_deref().unwrap_or(&trie), &trie)?;
+    crate::coalescing::check(request, &image, &state, &mini, exports.as_deref().unwrap_or(trie), trie)?;
     let has_weak_exports = if let Some(exports) = &exports {
         let weak = bald_macho_incr_exports::has_weak(exports)?;
         let overrides = if state.has_weak_dylib_exports {
