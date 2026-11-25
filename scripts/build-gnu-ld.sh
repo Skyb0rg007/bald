@@ -9,6 +9,8 @@
 # symbols of an object that also holds native code. The CTF oracle links its
 # s390x and PowerPC cases with the cross ld of each compiler it finds on
 # PATH: their 2.44 builds go in PREFIX/binutils-2.44-cross/bin, for PATH.
+# The AArch64 and RISC-V GNU reference rows use 2.44 builds of those targets'
+# ld at the fixed paths PREFIX/binutils-2.44-TARGET/bin/TARGET-ld.
 # Needs a C compiler, make, bison, flex, texinfo and curl.
 #
 #   scripts/build-gnu-ld.sh [PREFIX]
@@ -16,7 +18,8 @@
 # Installs PREFIX/binutils-2.44/bin/{ld,ar},
 # PREFIX/binutils-2.44/lib/libctf.so.0 and
 # PREFIX/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld and
-# PREFIX/binutils-2.44-cross/bin/{s390x,powerpc,powerpc64}-linux-gnu-ld
+# PREFIX/binutils-2.44-cross/bin/{s390x,powerpc,powerpc64}-linux-gnu-ld,
+# PREFIX/binutils-2.44-{aarch64,riscv64}-linux-gnu/bin/*-ld
 # (default PREFIX /opt/bald-test) and prints the ld, MinGW ld and libctf
 # paths and the cross directory, one per line. Rerunning skips a build whose
 # output already exists.
@@ -30,7 +33,11 @@ ctf="$prefix/binutils-$binutils/lib/libctf.so.0"
 mingw="$prefix/binutils-$binutils-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"
 cross="$prefix/binutils-$binutils-cross/bin"
 targets="s390x-linux-gnu powerpc-linux-gnu powerpc64-linux-gnu"
-crossed() { for target in $targets; do [ -x "$cross/$target-ld" ] || return 1; done; }
+own="aarch64-linux-gnu riscv64-linux-gnu"
+crossed() {
+  for target in $targets; do [ -x "$cross/$target-ld" ] || return 1; done
+  for target in $own; do [ -x "$prefix/binutils-$binutils-$target/bin/$target-ld" ] || return 1; done
+}
 
 if [ ! -x "$ld" ] || [ ! -x "$ar" ] || [ ! -e "$ctf" ] || [ ! -x "$mingw" ] || ! crossed; then
   work=$(mktemp -d)
@@ -53,6 +60,10 @@ if [ ! -x "$ld" ] || [ ! -x "$ar" ] || [ ! -e "$ctf" ] || [ ! -x "$mingw" ] || !
   [ -x "$mingw" ] || build "$prefix/binutils-$binutils-x86_64-w64-mingw32" ld --target=x86_64-w64-mingw32
   for target in $targets; do
     [ -x "$cross/$target-ld" ] || build "$prefix/binutils-$binutils-cross" ld --target="$target"
+  done
+  for target in $own; do
+    [ -x "$prefix/binutils-$binutils-$target/bin/$target-ld" ] ||
+      build "$prefix/binutils-$binutils-$target" ld --target="$target"
   done
 fi
 echo "$ld"
