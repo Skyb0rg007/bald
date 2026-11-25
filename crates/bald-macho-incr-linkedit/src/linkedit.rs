@@ -9,6 +9,7 @@ use bald_macho_incr_slots::{ImportSlots, NewSlots};
 use bald_macho_incr_state::StateView;
 use bald_macho_types::{N_STAB, N_TYPE, Nlist64};
 use bald_symbol_pattern::bytes::BytePattern;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs::File;
 
@@ -65,8 +66,9 @@ fn string_at(file: &File, overlay: &mut Overlay<'_, '_>, limit: u64, at: u64) ->
         if len == 0 {
             return Some(out);
         }
+        // Peeked, so that reading a name loads no page into the overlay.
         let chunk = if offset + len <= overlay.limit() {
-            overlay.read(offset, len as usize)?
+            overlay.peek(offset, len as usize)?
         } else {
             OutputImage::read_at(file, offset, len as usize)?
         };
@@ -79,7 +81,11 @@ fn string_at(file: &File, overlay: &mut Overlay<'_, '_>, limit: u64, at: u64) ->
     }
 }
 
-fn read_string(file: &File, at: u64, limit: u64) -> Option<Vec<u8>> {
+fn read_string(file: &File, map: Option<&[u8]>, at: u64, limit: u64) -> Option<Vec<u8>> {
+    if let Some(bytes) = map.and_then(|map| map.get(usize::try_from(at).ok()?..usize::try_from(limit).ok()?)) {
+        let end = bytes.iter().position(|&byte| byte == 0).unwrap_or(bytes.len());
+        return Some(bytes[..end].to_vec());
+    }
     let mut out = Vec::new();
     let mut offset = at;
     while offset < limit {
@@ -124,9 +130,19 @@ pub fn rebuild(
     let freed = bald_macho_incr_image::ranges::Ranges::new(old_ranges);
     let in_old = |address: u64| freed.contains(address);
 
-    let raw = OutputImage::read_at(file, u64::from(symtab.symoff), symtab.nsyms as usize * 16)
-        .ok_or("the symbol table cannot be read")?;
-    let symbols: Vec<Nlist64> = (raw.as_chunks::<16>().0.iter())
+    let mapped = overlay.map();
+    let map = mapped.as_deref().map(|map| &map[..]);
+    let (symoff, symbols_len) = (symtab.symoff as usize, symtab.nsyms as usize * 16);
+    let read;
+    let raw = match map.and_then(|map| map.get(symoff..symoff.checked_add(symbols_len)?)) {
+        Some(raw) => raw,
+        None => {
+            read = OutputImage::read_at(file, u64::from(symtab.symoff), symbols_len)
+                .ok_or("the symbol table cannot be read")?;
+            &read
+        }
+    };
+    let symbols: Vec<Nlist64> = (raw.as_chunks::<16>().0.par_iter())
         .map(|bytes| Nlist64 {
             n_strx: u32::from_le_bytes(bytes[..4].try_into().unwrap_or_default()),
             n_type: bytes[4],
@@ -140,7 +156,7 @@ pub fn rebuild(
         _ => {
             let last = symbols.iter().map(|symbol| symbol.n_strx).max().unwrap_or(0);
             let at = u64::from(symtab.stroff) + u64::from(last);
-            let name = read_string(file, at, string_end).ok_or("the string table cannot be read")?;
+            let name = read_string(file, map, at, string_end).ok_or("the string table cannot be read")?;
             (last + name.len() as u32 + 1).min(symtab.strsize)
         }
     };
@@ -171,11 +187,10 @@ pub fn rebuild(
     let oso: Vec<usize> =
         (1..nlocal).filter(|&index| symbols[index].n_type == N_OSO && symbols[index - 1].n_type == N_SO).collect();
     let oso_paths: FxHashMap<usize, Vec<u8>> = {
-        use rayon::prelude::*;
         (oso.par_iter())
             .map(|&index| {
                 let at = u64::from(symtab.stroff) + u64::from(symbols[index].n_strx);
-                let path = read_string(file, at, string_end).ok_or("a debug-map path cannot be read")?;
+                let path = read_string(file, map, at, string_end).ok_or("a debug-map path cannot be read")?;
                 Ok((index, path))
             })
             .collect::<Result<_, String>>()?
@@ -307,7 +322,6 @@ pub fn rebuild(
     // An alias of a changed object's name is defined where that name is.
     let mut alias_targets: FxHashMap<Vec<u8>, Nlist64> = FxHashMap::default();
     let built: Vec<bald_macho_write::ObjectSymbols> = {
-        use rayon::prelude::*;
         (0..mini.objects.len())
             .into_par_iter()
             .map(|object| bald_macho_write::object_symbols(&input, ObjectId::from_usize_unchecked(object)))
@@ -460,17 +474,21 @@ pub fn rebuild(
     locals.extend(new_locals);
     let new_nlocal = locals.len() as u32;
     let new_ndef = defined.len() as u32;
-    let mut table: Vec<u8> = Vec::with_capacity((locals.len() + defined.len() + undefined.len()) * 16);
+    let all: Vec<&Nlist64> = locals.iter().chain(&defined).chain(&undefined).collect();
+    let mut table = vec![0u8; all.len() * 16];
+    (table.as_chunks_mut::<16>().0.par_iter_mut()).zip(&all).for_each(|(entry, symbol)| {
+        entry[..4].copy_from_slice(&symbol.n_strx.to_le_bytes());
+        (entry[4], entry[5]) = (symbol.n_type, symbol.n_sect);
+        entry[6..8].copy_from_slice(&symbol.n_desc.to_le_bytes());
+        entry[8..].copy_from_slice(&symbol.n_value.to_le_bytes());
+    });
     // Flat weak bindings use ordinal -2, so their retained coalescing policy
     // comes from N_REF_TO_WEAK, not the chained weak-lookup ordinal -3.
-    let mut retain_flat_weak = state.has_weak_dylib_exports
+    let retain_flat_weak = state.has_weak_dylib_exports
         && u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default()) & 0x10080 == 0x10000;
-    for symbol in locals.iter().chain(&defined).chain(&undefined) {
-        if retain_flat_weak
-            && symbol.n_type & (N_TYPE | N_STAB) == 0
-            && symbol.n_desc & 0x80 != 0
-            && symbol.n_strx < used
-        {
+    // The first live flat weak import marks the header.
+    for symbol in if retain_flat_weak { all } else { Vec::new() } {
+        if symbol.n_type & (N_TYPE | N_STAB) == 0 && symbol.n_desc & 0x80 != 0 && symbol.n_strx < used {
             let name = string(overlay, symbol.n_strx).ok_or("a weak import's name cannot be read")?;
             let live = std::str::from_utf8(&name)
                 .ok()
@@ -480,14 +498,9 @@ pub fn rebuild(
                 let flags = overlay.read(24, 4).ok_or("the Mach-O header cannot be read")?;
                 let flags = u32::from_le_bytes(flags.try_into().unwrap()) | 0x10000;
                 overlay.write(24, &flags.to_le_bytes()).ok_or("the weak-binding header cannot be updated")?;
-                retain_flat_weak = false;
+                break;
             }
         }
-        table.extend_from_slice(&symbol.n_strx.to_le_bytes());
-        table.push(symbol.n_type);
-        table.push(symbol.n_sect);
-        table.extend_from_slice(&symbol.n_desc.to_le_bytes());
-        table.extend_from_slice(&symbol.n_value.to_le_bytes());
     }
     // The indirect table names undefined symbols by index, which moved.
     let old_undef = (nlocal + ndef) as u32;
@@ -577,10 +590,11 @@ pub fn rebuild(
     let old_files: Vec<(u64, u64)> = (old_ranges.iter())
         .filter_map(|&(from, to)| image.file_offset(from).map(|at| (at, at + (to - from))))
         .collect();
+    let old_files = bald_macho_incr_image::ranges::Ranges::new(&old_files);
     let mut data_in_code: Vec<u8> = (dic_blob.as_chunks::<8>().0.iter())
         .filter(|entry| {
             let offset = u64::from(u32::from_le_bytes(entry[..4].try_into().unwrap_or_default()));
-            !old_files.iter().any(|&(from, to)| offset >= from && offset < to)
+            !old_files.contains(offset)
         })
         .flatten()
         .copied()

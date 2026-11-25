@@ -621,7 +621,9 @@ mod tests {
 /// `addrs` are image-relative offsets; they are sorted and deduplicated here,
 /// so callers may pass them in any order.
 pub fn encode_function_starts(mut addrs: Vec<u64>) -> Vec<u8> {
-    addrs.sort_unstable();
+    // A patch passes the image's sorted starts and then its new ones: the
+    // stable sort merges such runs in linear time.
+    addrs.sort();
     addrs.dedup();
     if addrs.is_empty() {
         return Vec::new();
