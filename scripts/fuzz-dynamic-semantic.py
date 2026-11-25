@@ -14,7 +14,7 @@ plugin needs the driver's lto-wrapper argv). Both dynamic-list families take
 part; only generated names (`sym_*`, `probe_*`) are compared.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
-POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+POWER under QEMU) and a mode: Bald as `ld.bfd` against GNU ld, or as `ld.lld`
 against LLD.
 
 Usage: uv run --script scripts/fuzz-dynamic-semantic.py [seconds] [seed] [--bald PATH]
@@ -720,14 +720,15 @@ def compile_c(case, stem, source, *, pic, pie, arch="x86_64", lto=True):
 
 
 def linker_dir(case, linker, name):
-    """A -B directory whose `ld` is the linker under test.
+    """A -B directory whose `ld.bfd` is the linker under test, for -fuse-ld=bfd.
 
     An LTO link has to run through the compiler driver: the GCC plugin needs
-    the lto-wrapper argv the driver supplies, and asserts without it.
+    the lto-wrapper argv the driver supplies, and asserts without it. LTO cases
+    are GNU-mode only, and as plain `ld` Bald would behave as LLD.
     """
     directory = case / f"driver-{name}"
     directory.mkdir(exist_ok=True)
-    link = directory / "ld"
+    link = directory / "ld.bfd"
     if not link.exists():
         link.symlink_to(Path(linker).resolve() if Path(linker).is_absolute() else shutil.which(linker))
     return directory
@@ -739,7 +740,7 @@ def link_lto(
 ):
     """Drive an LTO link through gcc, with `ld` resolved to the linker tested."""
     directory = linker_dir(case, linker, name)
-    flags = [f"-B{directory}", "-O2", "-nostdlib", "-ffreestanding"]
+    flags = [f"-B{directory}", "-fuse-ld=bfd", "-O2", "-nostdlib", "-ffreestanding"]
     if lto:
         flags.append("-flto")
     if shared:

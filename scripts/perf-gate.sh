@@ -6,7 +6,7 @@
 #   # edit, then rebuild the candidate with scripts/build-release.sh
 #   scripts/perf-gate.sh /tmp/bald-control
 #
-# RAYON_NUM_THREADS=1: callgrind counts the instructions of rayon's idle
+# BALD_THREADS=1: callgrind counts the instructions of rayon's idle
 # spinning, which depends on scheduling and load.
 #
 # Large mmap outputs go to /dev/shm when it has room: Valgrind has SIGBUSed
@@ -176,7 +176,7 @@ measure() { # side binary name workdir args...
     shift 4
     local out="$T/$side/out" cg="$T/$side/$name.cg" err="$T/$side/$name.stderr"
     rm -f "$out" "$out.bald-cache" "$cg" "$err"
-    if ! (cd "$wd" && controlled env RAYON_NUM_THREADS=1 BALD_CACHE=0 \
+    if ! (cd "$wd" && controlled env BALD_THREADS=1 BALD_CACHE=0 \
         valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
         "$bin" --no-fork "$@" -o "$out" >/dev/null 2>"$err"); then
         echo "perf-gate: $side $name link FAILED" >&2
@@ -196,7 +196,7 @@ measure_null() { # side binary
     # invocations can have different argument identities; priming natively
     # silently measured a full fallback rather than the intended null path.
     for log in "$prime_err" "$err"; do
-        if ! (cd "$W6_DIR" && controlled env RAYON_NUM_THREADS=1 \
+        if ! (cd "$W6_DIR" && controlled env BALD_THREADS=1 \
             valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
             "$bin" --no-fork --stats "@$BENCH/llvm-link.rsp" -o "$out" \
             >/dev/null 2>"$log"); then
@@ -261,7 +261,7 @@ run_pair musl "$BENCH" /usr/lib/x86_64-linux-musl/crt1.o \
 BASE[w6null]=$(control_count w6null measure_null base "$CONTROL")
 CUR[w6null]=$(measure_null cand "$BALD")
 
-echo "perf-gate: same-run A/B, RAYON_NUM_THREADS=1, tolerance +1.50%"
+echo "perf-gate: same-run A/B, BALD_THREADS=1, tolerance +1.50%"
 echo "perf-gate: control   $(sha256sum "$CONTROL" | awk '{print $1}')  $CONTROL"
 echo "perf-gate: candidate $(sha256sum "$BALD" | awk '{print $1}')  $BALD"
 

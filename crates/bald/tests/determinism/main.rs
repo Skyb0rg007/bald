@@ -1,5 +1,5 @@
 //! `BALD_DETERMINISM_LONG=1` grows the corpus, adds thread counts, and
-//! repeats each six times, cycling through --threads, RAYON_NUM_THREADS and
+//! repeats each six times, cycling through --threads, BALD_THREADS and
 //! --no-fork. Differing outputs and a repro line are kept under
 //! `$TMPDIR/bald-determinism/<case>/<variant>/`; `BALD_DETERMINISM_KEEP=1`
 //! keeps every case's inputs and outputs too.

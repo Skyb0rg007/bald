@@ -65,7 +65,7 @@ def main():
         def run(binary, flags, cache='0', accepted=True):
             command = [binary, *(['--no-fork'] if binary == candidate else []), *(['--lto-library', str(llvm_lib)] if binary == candidate and route in ('full-lto', 'thin-lto') else []), *(['/machine:' + {'x64': 'x64', 'i386': 'x86', 'arm64': 'arm64'}[arch]] if frontend == 'lld' else []), *(['/safeseh:no'] if arch == 'i386' and frontend == 'lld' else []), *map(str, flags)]
             result = subprocess.run(command, capture_output=True, timeout=120,
-                                    env=dict(os.environ, BALD_CACHE=cache, RAYON_NUM_THREADS='1'))
+                                    env=dict(os.environ, BALD_CACHE=cache, BALD_THREADS='1'))
             assert (result.returncode == 0) == accepted, (frontend, arch, label, command, result.stderr)
             return result
         def library_bytes(binary):

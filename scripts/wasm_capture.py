@@ -21,7 +21,7 @@ class Builder:
         self.environment = bench_env.controlled_environment()
         for name in ('RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS'):
             self.environment.pop(name, None)
-        self.environment.update(CARGO_BUILD_JOBS='2', RAYON_NUM_THREADS='2')
+        self.environment.update(CARGO_BUILD_JOBS='2', BALD_THREADS='2')
         self.inputs, self.commands, self.cases = {}, [], []
         for path in [Path(__file__), ROOT/'bench_env.py', ROOT/'script_support.py',
                      ROOT/'fixtures/wasm-bench/capture-link.py',

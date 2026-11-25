@@ -124,11 +124,15 @@ variables:
 
 | Variable | Effect |
 |---|---|
-| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0` or `off`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only (see [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking)). |
+| `BALD_CACHE` | Unset, empty, `1` or `on`: the per-output cache `<output>.bald-cache`. `0` or `off`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only (see [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking)). |
 | `BALD_PERSONALITY` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
-| `RAYON_NUM_THREADS` | Worker-pool size when `--threads` is absent. |
+| `BALD_THREADS` | Worker-pool size when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | LLVM LTO helper path, like `--lto-adapter=PATH` (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |
-| `BALD_LARGE_PAGES` | `0` disables large pages on Windows. |
+| `BALD_LARGE_PAGES` | `0` or `off` disables large pages on Windows. |
+
+Switches also accept `true`/`yes` and `false`/`no`, in any case. Variables
+named `BALD_INTERNAL_*` are for Bald's own tests and diagnostics, and may
+change or go in any release.
 
 On Windows, Bald uses large pages when the account holds *Lock pages in
 memory* (`SeLockMemoryPrivilege`, granted under Local Security Policy → User
@@ -163,7 +167,7 @@ bald_elf_lib::link(&["input.o", "-o", "program"], &options)?;
 - Arguments exclude the executable name and must have response files expanded.
   `with_program("lld-link")` or `with_program("ld.lld")` selects that driver's
   conventions; universal dispatch uses `--wasm` for WebAssembly.
-- `--threads` overrides `RAYON_NUM_THREADS`; the per-call maximum caps both and
+- `--threads` overrides `BALD_THREADS`; the per-call maximum caps both and
   LLVM backend jobs. Concurrent calls have independent budgets and can run
   inside a host Rayon pool. Bald's private Rayon fork needs no Cargo patches.
 - Embedded links leave affinity and process settings alone and release

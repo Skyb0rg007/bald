@@ -67,6 +67,20 @@ class EnvReadTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("crates/a/src/lib.rs:6:", output)
 
+    def test_bald_variables_are_documented_or_internal(self):
+        listing = 'Cache = "BALD_CACHE",\nTrace = "BALD_INTERNAL_TRACE",\nPath = "PATH",\n'
+        readme = "| Variable | Effect |\n|---|---|\n| `BALD_CACHE` | x |\n"
+        files = {"crates/bald-env/Cargo.toml": "", "crates/bald-env/src/lib.rs": listing, "README.md": readme}
+        self.assertEqual(self.run_tree(files)[0], 0)
+        undocumented = {**files, "crates/bald-env/src/lib.rs": listing + 'Spacing = "BALD_SPACING",\n'}
+        status, output = self.run_tree(undocumented)
+        self.assertEqual(status, 1)
+        self.assertIn("BALD_SPACING", output)
+        stale = {**files, "README.md": readme + "| `BALD_GONE` | x |\n"}
+        status, output = self.run_tree(stale)
+        self.assertEqual(status, 1)
+        self.assertIn("BALD_GONE", output)
+
 
 if __name__ == "__main__":
     unittest.main()

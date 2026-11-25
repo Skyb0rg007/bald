@@ -182,7 +182,7 @@ def dso_object(arch):
 
 
 def run(binary, args, cwd):
-    env = dict(os.environ, RAYON_NUM_THREADS='1', BALD_CACHE='0')
+    env = dict(os.environ, BALD_THREADS='1', BALD_CACHE='0')
     p = subprocess.run([binary, '--no-fork', *args], cwd=cwd, env=env, capture_output=True, timeout=60)
     return p.returncode, re.sub(rb"thread '([^']*)' \(\d+\)", rb"thread '\1'", p.stdout + p.stderr)
 

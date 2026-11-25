@@ -95,6 +95,9 @@ TARGETS = {
 }
 
 MODES = ("gnu", "lld")
+# The program names that select each mode in Bald, whatever BALD_PERSONALITY
+# says; GNU ld and LLD answer to them too.
+MODE_NAMES = {"gnu": "ld.bfd", "lld": "ld.lld"}
 
 
 @functools.cache
@@ -158,25 +161,26 @@ def driver(case: Path, target: Target, mode: str, linker: str | None, name: str)
     """Compiler-driver arguments that link with ``linker`` in ``mode``.
 
     ``linker`` None means the target's GNU ld (gnu) or LLD (lld). A directory
-    holding the linker as `ld` or `ld.lld` goes on `-B`; Bald picks its mode
-    from that name.
+    holding the linker as `ld.bfd` or `ld.lld` goes on `-B`, with the
+    `-fuse-ld=` that finds it; Bald picks its mode from that name (as plain
+    `ld` it would behave as LLD).
     """
     if linker is None:
         linker = target.gnu_ld if mode == "gnu" else reference_lld()
     directory = case / f"driver-{name}"
     directory.mkdir(exist_ok=True)
-    link = directory / ("ld" if mode == "gnu" else "ld.lld")
+    link = directory / MODE_NAMES[mode]
     if not link.exists():
         resolved = Path(linker) if Path(linker).is_absolute() else Path(shutil.which(linker))
         link.symlink_to(resolved)
-    return [f"-B{directory}"] + (["-fuse-ld=lld"] if mode == "lld" else [])
+    return [f"-B{directory}", "-fuse-ld=lld" if mode == "lld" else "-fuse-ld=bfd"]
 
 
 def direct(case: Path, mode: str, linker: str, name: str) -> str:
     """A path that runs ``linker`` directly in ``mode`` (for `ld -r` and the like)."""
     directory = case / f"direct-{name}"
     directory.mkdir(exist_ok=True)
-    link = directory / ("ld" if mode == "gnu" else "ld.lld")
+    link = directory / MODE_NAMES[mode]
     if not link.exists():
         resolved = Path(linker) if Path(linker).is_absolute() else Path(shutil.which(linker))
         link.symlink_to(resolved)

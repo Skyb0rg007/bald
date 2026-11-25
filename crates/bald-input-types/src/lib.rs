@@ -300,10 +300,10 @@ pub fn incremental_code_slot(size: u64, level: u8) -> u64 {
 /// The roomiest level at which code of `sizes`, with the quarter more a
 /// layout keeps past it, stays within a branch's reach on arm64 (other
 /// targets reach further than any image's size limit); else the tightest.
-/// `BALD_TEST_INCREMENTAL_CODE_LEVEL` picks one, for tests of small images.
+/// `BALD_INTERNAL_TEST_INCREMENTAL_CODE_LEVEL` picks one, for tests of small images.
 pub fn incremental_code_level(sizes: &[u64], arm64: bool) -> u8 {
-    let forced =
-        bald_env::get_string(bald_env::Var::TestIncrementalCodeLevel).and_then(|level| level.parse::<u8>().ok());
+    let forced = bald_env::get_string(bald_env::Var::InternalTestIncrementalCodeLevel)
+        .and_then(|level| level.parse::<u8>().ok());
     if let Some(level) = forced {
         return level.min(INCREMENTAL_CODE_LEVELS - 1);
     }

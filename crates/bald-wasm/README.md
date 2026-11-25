@@ -137,7 +137,7 @@ non-null function pointers, as with LLD.
 
 Archive expansion and large-object emission are parallel; resolution and
 layout are serial. `--threads=N` and `--no-threads` override
-`RAYON_NUM_THREADS`. These control linker workers, not WebAssembly
+`BALD_THREADS`. These control linker workers, not WebAssembly
 application threads.
 
 ## Relocatable output

@@ -66,11 +66,11 @@ fn cli_errors_expose_stable_categories() {
         .arg(&malformed)
         .arg("-o")
         .arg(&output)
-        .env("RAYON_NUM_THREADS", "not-a-number")
+        .env("BALD_THREADS", "not-a-number")
         .output()
         .unwrap();
     category(&invalid_workers, "invalid-invocation");
-    assert!(String::from_utf8_lossy(&invalid_workers.stderr).contains("RAYON_NUM_THREADS"));
+    assert!(String::from_utf8_lossy(&invalid_workers.stderr).contains("BALD_THREADS"));
 
     category(&run(&[malformed.as_os_str(), OsStr::new("-o"), output.as_os_str()]), "malformed-input");
 

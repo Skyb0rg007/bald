@@ -8,7 +8,7 @@ every group's modeled ADDRESS at runtime.
 GNU ld must reproduce the model before Bald is judged against it.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
-POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+POWER under QEMU) and a mode: Bald as `ld.bfd` against GNU ld, or as `ld.lld`
 against LLD.
 
 Usage: uv run --script scripts/fuzz-script-replace.py [seconds] [seed] [--bald PATH]

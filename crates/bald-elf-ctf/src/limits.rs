@@ -2,8 +2,13 @@ use anyhow::{Context, Result, ensure};
 use bald_ctf_types::Limits;
 use bald_env::Var;
 
-const KEYS: [Var; 5] =
-    [Var::CtfMaxBytes, Var::CtfMaxStrings, Var::CtfMaxTypes, Var::CtfMaxReferences, Var::CtfMaxDictionaries];
+const KEYS: [Var; 5] = [
+    Var::InternalCtfMaxBytes,
+    Var::InternalCtfMaxStrings,
+    Var::InternalCtfMaxTypes,
+    Var::InternalCtfMaxReferences,
+    Var::InternalCtfMaxDictionaries,
+];
 
 fn value(index: usize, text: Option<&str>) -> Result<usize> {
     let name = KEYS[index].name();
@@ -28,7 +33,7 @@ fn limits(texts: [Option<Option<&str>>; 5]) -> Result<Limits> {
         }
     }
     let [max_bytes, max_strings, max_types, max_references, max_dictionaries] = values;
-    ensure!(max_types < 0x8000_0000, "BALD_CTF_MAX_TYPES exceeds the CTF type ID range");
+    ensure!(max_types < 0x8000_0000, "BALD_INTERNAL_CTF_MAX_TYPES exceeds the CTF type ID range");
     Ok(Limits { max_bytes, max_strings, max_types, max_references, max_dictionaries })
 }
 

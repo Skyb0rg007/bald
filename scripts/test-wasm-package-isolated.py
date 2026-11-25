@@ -86,7 +86,7 @@ def main():
         assert not any(p.name.startswith(('libLLVM', 'libLTO')) for p in (root/'lib').iterdir())
         prefix = [tools['unshare'], '--mount', '--pid', '--fork',
                   '--mount-proc='+str(root/'proc'), tools['chroot'], str(root)]
-        env = {'PATH': '/empty', 'RAYON_NUM_THREADS': '2', 'LC_ALL': 'C', 'TMPDIR': '/tmp'}
+        env = {'PATH': '/empty', 'BALD_THREADS': '2', 'LC_ALL': 'C', 'TMPDIR': '/tmp'}
 
         def link(name, inputs, flags, output='/work/result.wasm', ok=True):
             command = [*prefix, '/opt/bald/bin/'+name,

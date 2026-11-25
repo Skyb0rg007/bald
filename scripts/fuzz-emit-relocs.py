@@ -7,7 +7,7 @@ symbols (records fall back to section + offset), function pointers, PLT calls
 and --gc-sections; GNU ld's output must pass the same check.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
-POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+POWER under QEMU) and a mode: Bald as `ld.bfd` against GNU ld, or as `ld.lld`
 against LLD.
 
 Usage: uv run --script scripts/fuzz-emit-relocs.py [seconds] [seed] [--bald PATH]

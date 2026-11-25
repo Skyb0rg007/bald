@@ -36,7 +36,7 @@ def main():
         output = Path(temporary)/'out.wasm'
         args[args.index('-o')+1] = str(output)
         commands = {name: [str(binary), *args, '--lto-backend='+str(a.backend.resolve())] for name, binary in binaries.items()}
-        env = {**os.environ, 'RAYON_NUM_THREADS': '2'}
+        env = {**os.environ, 'BALD_THREADS': '2'}
         caches = {name: Path(temporary)/(name+'-cache') for name in commands}
         if a.thin_cache:
             if any(arg.startswith('--thinlto-cache-dir') for arg in args):

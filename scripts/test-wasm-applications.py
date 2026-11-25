@@ -73,7 +73,7 @@ def main():
     fixtures = Path(__file__).resolve().parent/'fixtures/wasm-compat'
     partial_driver = Path(__file__).resolve().with_name('wasm-partial-driver.py')
     linkers = {f'{i}-{path.name}': path.resolve() for i, path in enumerate(a.linker)}
-    env = {**os.environ, 'EMCC_CORES': '2', 'BINARYEN_CORES': '2', 'RAYON_NUM_THREADS': '2', 'EMCC_SKIP_SANITY_CHECK': '1'}
+    env = {**os.environ, 'EMCC_CORES': '2', 'BINARYEN_CORES': '2', 'BALD_THREADS': '2', 'EMCC_SKIP_SANITY_CHECK': '1'}
     # Reference links must not inherit a user's alternative LLVM root.
     for key in ('EM_LLVM_ROOT', 'BALD_LTO_ADAPTER', 'BALD_REAL_LINKER'):
         env.pop(key, None)

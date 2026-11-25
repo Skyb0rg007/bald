@@ -60,7 +60,7 @@ jobs:
       - name: Package and relocate WebAssembly LTO toolchain
         run: |
           uv run --managed-python --script scripts/package-wasm-toolchain.py --profile ci-test --output "$RUNNER_TEMP/bald-wasm-package"
-          RAYON_NUM_THREADS=2 uv run --managed-python --script scripts/test-wasm-package.py --package "$RUNNER_TEMP/bald-wasm-package"
+          BALD_THREADS=2 uv run --managed-python --script scripts/test-wasm-package.py --package "$RUNNER_TEMP/bald-wasm-package"
       - name: WebAssembly LTO without host LLVM
         run: |
           sudo "$(uv python find --managed-python)" scripts/test-wasm-package-isolated.py --package "$RUNNER_TEMP/bald-wasm-package" --report "$RUNNER_TEMP/isolated-lto.json"
@@ -120,7 +120,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      RAYON_NUM_THREADS: "2"
+      BALD_THREADS: "2"
       EMCC_CORES: "2"
       BINARYEN_CORES: "2"
       EMCC_SKIP_SANITY_CHECK: "1"
@@ -197,7 +197,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
-      RAYON_NUM_THREADS: "2"
+      BALD_THREADS: "2"
       EMCC_CORES: "2"
       BINARYEN_CORES: "2"
       EMCC_SKIP_SANITY_CHECK: "1"

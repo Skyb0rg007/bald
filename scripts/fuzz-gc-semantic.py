@@ -9,7 +9,7 @@ GNU ld validates that model before bald is compared and both outputs execute.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode. In GNU mode GNU ld must reproduce the model and
-Bald, as `ld`, must match GNU ld. In LLD mode Bald, as `ld.lld`, must match
+Bald, as `ld.bfd`, must match GNU ld. In LLD mode Bald, as `ld.lld`, must match
 LLD, whose rules for `__start_`/`__stop_` roots differ from GNU ld's.
 
 Usage: uv run --script scripts/fuzz-gc-semantic.py [seconds] [random-seed] [--bald PATH]

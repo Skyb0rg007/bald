@@ -325,9 +325,7 @@ says bald does what GNU ld does, that describes the GNU personality.
   compressed; GNU archives), emits uncompressed GNU CTFv3. Upgraded-v1 wire
   version 2, nested parents and incompatible data models are refused. Default
   limits: 256 MiB expanded metadata, 1,000,000 types, 8,000,000 references,
-  128 MiB strings, 65,536 dictionaries; override with `BALD_CTF_MAX_BYTES`,
-  `BALD_CTF_MAX_TYPES`, `BALD_CTF_MAX_REFERENCES`, `BALD_CTF_MAX_STRINGS`,
-  `BALD_CTF_MAX_DICTIONARIES` (counts are before deduplication).
+  128 MiB strings, 65,536 dictionaries (counts are before deduplication).
 - Non-alloc sections (`.debug_*`, `.comment`) are emitted. SHF_COMPRESSED and
   `.zdebug` inputs are decompressed. `-S`/`-s` strip every section BFD calls
   debugging under `ld`, `.debug*` only under `ld.lld`. gold's
@@ -558,7 +556,7 @@ RISC-V.
 
 - **Threads.** Worker counts are chosen from input sizes and stay within a
   cgroup CPU quota. `--threads=N` (1–4096), `--no-threads` and
-  `RAYON_NUM_THREADS` override them.
+  `BALD_THREADS` override them.
 - **CPU placement.** With automatic worker counts on Linux, bald narrows its
   own affinity: to performance cores on hybrid Intel parts (except very large
   links), and on SMT hosts for links of 512 MiB or more to one CPU per core on

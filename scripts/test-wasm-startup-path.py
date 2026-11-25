@@ -17,7 +17,7 @@ def main():
     sdk, linker = a.sdk.resolve(), a.linker.resolve()
     emcc = sdk/'upstream/emscripten/emcc'
     node = next((sdk/'node').glob('*/bin/node'))
-    env = {**os.environ, 'RAYON_NUM_THREADS': '2', 'EMCC_CORES': '2', 'BINARYEN_CORES': '2', 'EMCC_SKIP_SANITY_CHECK': '1'}
+    env = {**os.environ, 'BALD_THREADS': '2', 'EMCC_CORES': '2', 'BINARYEN_CORES': '2', 'EMCC_SKIP_SANITY_CHECK': '1'}
     records = []
     with tempfile.TemporaryDirectory(prefix='bald-startup-path-') as temporary:
         root = Path(temporary); tools = root/'tools'; tools.mkdir()

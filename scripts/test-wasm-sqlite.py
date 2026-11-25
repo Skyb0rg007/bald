@@ -59,7 +59,7 @@ int main(void){
 }
 ''')
     node=next((sdk/'node').glob('*/bin/node'))
-    env={**os.environ,'EMCC_CORES':'2','BINARYEN_CORES':'2','RAYON_NUM_THREADS':'2','EMCC_SKIP_SANITY_CHECK':'1'}
+    env={**os.environ,'EMCC_CORES':'2','BINARYEN_CORES':'2','BALD_THREADS':'2','EMCC_SKIP_SANITY_CHECK':'1'}
     if a.instructions:
         a.instructions=a.instructions.resolve();a.instructions.parent.mkdir(parents=True,exist_ok=True)
         package=json.loads((linker.parent.parent/'package.json').read_text())

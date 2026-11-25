@@ -924,7 +924,7 @@ fn dependent_libraries_are_added_on_the_two_stage_route() {
     let filler = assemble("fill", ".data\n.byte 1\n").unwrap();
     output_ok(Command::new("ar").arg("rcs").arg(t.path("libdep.a")).arg(&dep), "ar");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .env_remove("RAYON_NUM_THREADS")
+        .env_remove("BALD_THREADS")
         .args(["--no-fork", "--stats", "-o"])
         .arg(t.path("out"))
         .arg(&main)

@@ -38,7 +38,7 @@ allowed CPUs and restores the originals on exit.
 The runner selects one logical CPU per physical core and measures 1, 4, 8,
 16, 32 and the physical-core count on that one mask, so only the worker count
 changes. SMT hosts add an all-logical-CPU configuration, and automatic mode
-sees every allowed CPU with thread flags and `RAYON_NUM_THREADS` removed. On
+sees every allowed CPU with thread flags, `BALD_THREADS` and `RAYON_NUM_THREADS` removed. On
 the 48-core / 96-thread EPYC host:
 
 | Policy | Requested workers | Allowed CPUs |

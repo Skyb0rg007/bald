@@ -686,7 +686,8 @@ def main():
     driver.symlink_to(snapshot)
     base.run(["gcc", "-c", "-x", "assembler", "/dev/null", "-o", work / "empty.o"])
     shim = base.denial_shim(work, "gcc")
-    env = dict(os.environ, BALD_CACHE="0", LD_PRELOAD=str(shim))
+    # GNU links merge CTF; ELF links default to LLD's behaviour, which keeps it as is.
+    env = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu", LD_PRELOAD=str(shim))
     api, oracle = Api(), base.Oracle()
     passed, failures = [], []
     source_guards_checked = False

@@ -21,7 +21,7 @@ PIPELINES = {
 ENVIRONMENT = {
     **os.environ,
     "BALD_CACHE": "0",
-    "RAYON_NUM_THREADS": "2",
+    "BALD_THREADS": "2",
     "DEBUGINFOD_URLS": "",
 }
 

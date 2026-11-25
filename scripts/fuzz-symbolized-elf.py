@@ -65,7 +65,7 @@ def run_case(seed, args, target, bald, references):
     nobj = rng.randint(1, 5)
     sources, code = elf_objects(rng, nobj, target)
     case = new_case(args.work, f"{args.arch}-{seed}")
-    driver_dir(case, bald, ["ld", "ld.lld"])
+    driver_dir(case, bald, ["ld.bfd", "ld.lld"])
     for name, text in sources.items():
         (case / f"{name}.s").write_text(text)
         result = shell(f"llvm-mc -filetype=obj -triple={target.triple} {target.mc_flags} {name}.s -o {name}.o", case)
@@ -80,7 +80,7 @@ def run_case(seed, args, target, bald, references):
             continue
         extra = extra.replace("KEEP", keep)
         outputs = {}
-        for who, linker in (("ref", references[personality]), ("bald", "./" + ("ld" if personality == "gnu" else "ld.lld"))):
+        for who, linker in (("ref", references[personality]), ("bald", "./" + ("ld.bfd" if personality == "gnu" else "ld.lld"))):
             result = link(case, linker, extra, objects, who)
             outputs[who] = failure(result) if result.returncode else elf_probes(case / f"out.{who}", nobj, target, code)
         reference = outputs["ref"]

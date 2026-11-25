@@ -519,7 +519,7 @@ def run(args) -> None:
         "tools": tools, "commands": commands, "orders": orders,
         "large_page_preflight": large_page_preflight,
         "allocator_environment": {"BALD_LARGE_PAGES": os.environ.get("BALD_LARGE_PAGES")},
-        "worker_environment": {"RAYON_NUM_THREADS": os.environ.get("RAYON_NUM_THREADS")},
+        "worker_environment": {"BALD_THREADS": os.environ.get("BALD_THREADS")},
         "artifact_directory": str(artifact_directory),
         "workload": "native x64 chrome.dll, full PDB, REF+ICF, no LTO, no incremental link",
         "caveats": [

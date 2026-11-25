@@ -177,6 +177,7 @@ def link(linker, name, output, case, inputs, options, pie, *, candidate=False):
     directory = linker_dir(case, linker, name)
     flags = [
         f"-B{directory}",
+        "-fuse-ld=bfd",
         "-O2",
         "-flto",
         "-pie" if pie else "-no-pie",
@@ -421,7 +422,7 @@ def link_partial(linker, name, output, case, inputs, pie, *, candidate=False):
     # Deliberately not -nostdlib: a plain driver line is what carries the
     # plugin's -pass-through options, and those are what the relocatable path
     # has to survive. Suppressing them hides the very thing under test.
-    flags = [f"-B{directory}", "-O2", "-flto", "-r"]
+    flags = [f"-B{directory}", "-fuse-ld=bfd", "-O2", "-flto", "-r"]
     if pie:
         flags.append("-fpie")
     result = run(
