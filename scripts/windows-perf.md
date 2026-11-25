@@ -249,9 +249,19 @@ uv run --script scripts/bench-incremental-windows.py --prepare-only --root C:\ba
 uv run --script scripts/bench-incremental-windows.py --root C:\bald-workloads --bald <bald.exe> --steps 12
 ```
 
-`--edits-per-file` (default 3) revisits each file, as an edit loop does: a
-library member's first edit links in full and marks it hot, and later edits
-can patch. Samples are diagnostic only.
+`--edits-per-file` (default 3) revisits each file, as an edit loop does.
+The edit kinds are `lines`, `body`, `helper` and `print` (an `#include` and
+a C library call); `--kinds call` adds the call without the `#include`. Each
+link is timed until the output is complete and the build's pipes are
+released, as Ninja or MSBuild would wait; `/INCREMENTAL` records the next
+patch's state after that, and the next link waits for it. Samples are
+diagnostic only: each link runs once.
+
+Read a Bald link's outcome from its `--stats` log (`link-<step>.log` in the
+arm's output directory): `patch-link` patched, otherwise the `declined:`
+lines say why it linked in full. A `print` edit first declines with
+`archive selection dependencies changed` and then patches after selecting
+archive members again.
 
 ## Profiling
 
@@ -269,6 +279,12 @@ stacks and page faults, see [Native Windows CPU and page-fault profiles](windows
   cumulative large-page allocation time exceeds 64 ms plus 0.15 ms per MiB,
   later requests use ordinary pages (fragmented memory makes large-page
   allocation slow). `BALD_LARGE_PAGES=0` disables them.
+- Links of 256 or more inputs, and every `/INCREMENTAL` link, run in a
+  worker the first process starts; the first process exits once the outputs
+  are published, and the worker's teardown and deferred recording go on
+  after it. The worker closes its copies of the caller's standard handles
+  first, or a caller that reads them to their end waits for the worker
+  anyway. Time links through pipes as well as to files.
 
 ## Regression commands
 

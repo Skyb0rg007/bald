@@ -205,6 +205,44 @@ bootstrap intervals ("Fastest RAD" is RAD 0.9.28-alpha's faster page mode):
 | LLD 22.1.8 | 0.578 s | 1.45 [1.44, 1.47] | 2.12 [2.09, 2.13] |
 | Blender 4.5.3 | 1.878 s | 1.28 [1.24, 1.46] | 1.78 [1.74, 2.04] |
 
+Chromium's `chrome.dll` (pinned revision, monolithic full-debug build, 23,844
+inputs) replayed with `scripts/bench-chromium-windows.py`: 2026-11-25, Ryzen
+9 9950X, Bald 4420476be2, one warmup and six balanced rounds per arm, every
+output passed the runtime and LLDB probes. Paired median ratios, rival/Bald,
+with 95% bootstrap intervals:
+
+| Linker | Median | Rival/Bald |
+|---|---:|---:|
+| Bald | 12.44 s | |
+| LLD 24 (Chromium's) | 23.22 s | 1.87 [1.83, 1.91] |
+| RAD 0.9.28-alpha, large pages | 28.97 s | 2.34 [2.28, 2.39] |
+| RAD 0.9.28-alpha | 30.88 s | 2.49 [2.43, 2.55] |
+
+RAD omits the CFG tables and CET metadata the command asks for; Bald keeps
+both.
+
+Incremental edits: `scripts/bench-incremental-windows.py` replays twelve
+source edits to a Debug Clang 22.1.8 build (four files, three edits each)
+and relinks `clang.exe` with each linker. 2026-11-26, Ryzen 9 9950X, Bald
+61322dfc4f; every output passed its checks. One replay, each link timed
+once and as a build sees it (until the output is complete and the build's
+pipes are released), so these are diagnostic samples, not a scored
+comparison; repeating the first three edits varied Bald's links by about
+0.3 s:
+
+| | Fresh link | Edit a body, comment or new helper (9) | Edit adding an `#include` and a new import (3) | All 13 links |
+|---|---:|---:|---:|---:|
+| Bald `/INCREMENTAL` | 3.69 s | 0.64-0.91 s | 2.05-2.17 s | 17.0 s |
+| Bald `/INCREMENTAL:NO` | 3.75 s | 3.07-3.22 s | 3.19-3.31 s | 41.7 s |
+| RAD 0.9.28-alpha | 3.30 s | 3.32-3.42 s | 3.30-3.37 s | 43.4 s |
+| LLD 22.1.8 | 6.35 s | 6.30-6.32 s | 6.28-6.31 s | 82.0 s |
+| MSVC `link.exe /INCREMENTAL` (14.52) | 11.18 s | 2.42-11.26 s | 10.91-11.20 s | 127.1 s |
+
+Bald patched the image for every edit. Two of MSVC's relinks took 2.4-2.7 s,
+the rest about 11 s. An edit that adds an `#include` reorders the object's
+declarations, so Bald selects archive members again, which costs most of a
+full load.
+
 See the [Windows runbook](scripts/windows-perf.md).
 
 ### Mach-O
