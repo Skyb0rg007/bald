@@ -17,14 +17,11 @@ Recursive groups live in `bald-wasm-rec-types`; subtype checks and
 cross-object type identity live in `bald-wasm-type-check` and
 `bald-wasm-types`.
 
-wasmparser and wasm-encoder are dev dependencies only. The oracle in
-`tests/support` is the previous implementation, kept for differential tests,
-fuzzing and benchmarks.
+wasmparser and wasm-encoder are dev dependencies only; `tests/support` holds
+the previous implementation as a differential oracle.
 
 ```sh
 cargo test -p bald-wasm-value-types -p bald-wasm-types
 cargo +nightly fuzz run wasm_values -- -max_total_time=60
 cargo bench -p bald-wasm-value-types --bench values
 ```
-
-Measurements report the codec benchmark and whole application links separately.

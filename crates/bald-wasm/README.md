@@ -5,9 +5,8 @@ WebAssembly modules. It implements linking itself and does not invoke LLD. The
 same backend runs through `bald --wasm`, `bald -m wasm32` and `bald -m wasm64`
 on any host that builds bald.
 
-Bald follows the current `wasm-ld` release, today wasm-ld 23 (checked against
-LLD 23.1.1). Where an older release behaved differently, Bald does what the
-current one does; older releases are not a target.
+Bald follows the current `wasm-ld` release (wasm-ld 23); older releases are
+not a target.
 
 - [PARITY.md](PARITY.md): implemented features, remaining gaps and evidence.
 - [VALIDATION.md](VALIDATION.md): checks performed while linking versus
@@ -36,16 +35,10 @@ clang --target=wasm32-unknown-unknown -nostdlib \
 `bald-wasm --help` lists the ordinary link options. Advanced LTO runtime
 and helper overrides are documented in [LTO.md](LTO.md#advanced-overrides).
 
-On Linux/glibc, Cargo also builds `bald-wasm-lto`. Keep it beside `bald-wasm`
-when installing the binaries manually. Larger LTO invocations hand off to this
-companion, which uses pinned mimalloc 2.3.2 for LLVM's C/C++ allocations while
-retaining the same optimizer settings. Parallel LTO hosts commit arena pages on demand; explicitly serial Wasm LTO
-uses eager commitment for lower latency. Explicit `MIMALLOC_*` overrides are
-preserved. Native-object links use the regular frontend. Dynamically linked frontends also
-keep LTO links with less than 256 KiB of resolved input files in the original
-process, avoiding an extra startup. Required static-runtime handoffs still run.
-A standalone dynamically linked frontend can still use LLVM without the
-optional companion. Cargo installations and the toolchain packager include it.
+On Linux/glibc, Cargo also builds `bald-wasm-lto`; keep it beside
+`bald-wasm` when installing manually. LTO links with 256 KiB or more of input
+hand off to it, so LLVM's allocations use mimalloc; the frontend still works
+without it. Explicit `MIMALLOC_*` overrides are preserved.
 
 ### memory64
 
@@ -142,12 +135,10 @@ non-null function pointers, as with LLD.
 
 ## Linker threads
 
-Archive expansion and large-object emission use bald's worker pool and archive
-fan-out policy. Resolution and layout are serial. `--threads=N` and
-`--no-threads` override `RAYON_NUM_THREADS`. These control linker workers, not
-WebAssembly application threads. With an explicit budget the one-shot CLI
-counts its calling thread as a worker; that pool lives until process exit.
-Large C++ name maps demangle on the same pool and serialize in index order.
+Archive expansion and large-object emission are parallel; resolution and
+layout are serial. `--threads=N` and `--no-threads` override
+`RAYON_NUM_THREADS`. These control linker workers, not WebAssembly
+application threads.
 
 ## Relocatable output
 
@@ -415,90 +406,40 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   percent and leaves files beside the output. When the
   next link has the same command line and linker binary and none of those
   changed (bytes are compared when only timestamps moved), the output is left
-  as it is. A file map (`--Map`) is retained with a digest of the output
-  and input manifest, and restored on null or in-place relinks even if deleted.
-  Map proof reads the whole output; this is a capability, not a timing claim.
-  Links that write other reports or side files (`--print-map`,
+  as it is. A `--Map` file is restored on null or in-place relinks even if
+  deleted. Links that write other reports or side files (`--print-map`,
   `--trace`, `--trace-symbol`, `--why-extract`, `--print-gc-sections`,
   `--verbose`, `--time-trace`, `--reproduce`, `--lto-obj-path`,
   `--build-id=uuid`), links that warned, and links with bitcode inputs always
   run. `--stats` says which way a relink went and why.
-- **Structural replans.** When a localized patch declines, the linker refreshes
-  resolution, layout, index bindings and metadata, reusing dependency-keyed chunk
-  transformations before relocation application. This handles added functions,
-  new data, changed debug/custom metadata and partial outputs. `--stats` reports
-  actual reused chunks, reused relocated chunks and rebuilt chunks separately.
-- **Patches.** A caching full link also records, in
-  `<cache>.wasm-patch`, where each live function body and data payload
-  landed. When changed
-  objects (loose or archive members) keep everything else — types, imports,
-  symbols, each function's relocations (kind, symbol, addend), data
-  relocations, custom and debug sections, and every payload's size — their
-  bodies and payloads are copied into the output; each relocated field keeps
-  the bytes the link wrote, moved with the field (Wasm code relocations do
-  not depend on their position). The result is the output a full link
-  writes. Unlike a full link, which replaces the output, a patch writes it
-  in place, so an output that is a symlink or has other hard links relinks
-  in full. A named cache also permits unpadded body reframing.
-  An `--incremental` image (not `-r`, PIC, `--emit-relocs` or `--Map`)
-  also carries custom sections named `bald.room`, holding zeros, before
-  CODE and after CODE, DATA and each `.debug_*` section, whose sizes are
-  padded to five bytes: room a re-placing patch grows into without moving
-  what follows. CODE and its room take a stepped span (a quarter more and
-  64 KiB, in quarter powers of two), so a resized body leaves the rest of
-  the image where a full link of the same objects puts it.
-  `--incremental` pads each body with `nop`s before its `end` to its length
-  plus half plus 24 bytes, rounded up a 1-1.5-2 ladder from 32, and a body
-  may grow or shrink. A new canonical slot reframes CODE, retains unchanged
-  relocated bodies, and shifts following data and snapshot offsets. Resizing
-  also updates emitted relocation offsets and partial-output framing. Opaque
-  address-bearing custom metadata proceeds to structural replanning. File maps are reframed from the same proven function
-  placements, including CODE sizes and following data/custom-section offsets.
-  The code section grew 62% on the benchmark below. Edits that move DWARF,
-  as most size changes in `-g` builds do, use structural replanning. Data is patched where it
-  sits in an active segment (including a PIC module's segment at
-  `__memory_base`); TLS, passive and pooled-string data, bodies whose data or
-  element segment indices are renumbered, and GC/typed-reference objects
-  use structural replanning. An archive member the link left out may change if it
-  defines the same names. Partial (`-r`) links also reframe growing code and
-  update emitted relocation offsets. No patch is recorded for
-  `--compress-relocations`. Content-derived `--build-id=fast` and `sha1`
-  regenerate their identifiers over the proven patched image, using the normal
-  writer's LLVM-compatible chunk-tree hashing; this reads and hashes the whole
-  output. Random UUID identifiers still require full links. On a 300-object link (52 MB with `-g`), recording added 7% to a
-  73 ms full link, a same-size patch took 12 ms and a null link 3-7 ms;
-  without `-g`, `--incremental` growth patches took 6-9 ms against a 37 ms
-  full link.
+- **Structural replans.** When a localized patch declines, the linker reruns
+  resolution and layout but reuses unchanged chunk transformations, which
+  handles added functions, new data and changed metadata.
+- **Patches.** A caching full link also records where each function body
+  and data payload landed (`<cache>.wasm-patch`). When changed objects keep
+  everything else (types, imports, symbols, relocations, custom and debug
+  sections, payload sizes), their bodies and payloads are copied into the
+  output in place, giving the bytes a full link writes; an output that is a
+  symlink or has other hard links therefore relinks in full. An
+  `--incremental` image (not `-r`, PIC, `--emit-relocs` or `--Map`) pads each
+  body with `nop`s and carries zero-filled `bald.room` custom sections after
+  CODE, DATA and each `.debug_*` section, so bodies can grow or shrink
+  without moving what follows (the code section grew 62% on a 300-object
+  benchmark). Edits that move DWARF, TLS, passive or pooled-string data, GC
+  objects, and renumbered segment indices use structural replanning. No patch
+  is recorded for `--compress-relocations`; `--build-id=uuid` always links in
+  full.
 - **Re-placing patches.** rustc repartitions a crate's codegen units as an
-  edit changes its functions' sizes, renaming the units it moved, so every
-  such edit would change most of a byte-identical image. Under
-  `--incremental`, when only codegen units (`*.rcgu.o`) came, went or
-  changed, the patch keeps each function's index and body slot, and each
-  datum's address, by name: a moved function whose bytes are its slot's is
-  left alone, a changed one is written into its slot, or appended with the
-  slot calling it if it outgrew it, and a new one is appended; rustc's
-  renumbered read-only constants are found by their bytes, and new data goes
-  to memory left free before the heap (`--stack-first`, no explicit memory
-  size). The placed units' compile units take the places of the replaced
-  ones where they fit, what is left of those being blanked to filler units,
-  and their other debug contributions are appended, relocated against where
-  their code went, so line tables describe the new code; their strings
-  refer to the replaced units' copies where those hold them. All of it goes in
-  the room after each section. A function keeps its slot only if its type
-  is the slot's: a renumbered closure of another type is appended. What an
-  edit comes to use that the link left out is pulled in as the full link
-  would have: from the unchanged unit that defines it, or else from the
-  first archive whose symbol map names a member for it, placing only the
-  chunks the patch reaches and leaving the rest out (a member the link did
-  not load declines if it has constructors, exports or COMDATs). The module
-  behaves as a full link of the same objects but for function indices and
-  placements a program cannot observe; it is not the image a full link
-  writes, so later edits to it re-place too, until one declines (room used
-  up, a new import or global) and the link runs in full. On ripgrep's 69 MB
-  `-g` dev build edits that changed code size relinked in 29-48 ms, where a
-  full link takes 150-180; forty alternating edits in a row fit the room.
-  Edits that add a closure, a `format!` of a std type, a trait object or a
-  new std API call re-place in 26-40 ms too. The state it needs is kept in
+  edit changes function sizes, renaming the units it moved, so such an edit
+  would change most of a byte-identical image. Under `--incremental`, when
+  only codegen units (`*.rcgu.o`) came, went or changed, the patch keeps each
+  function's index and slot and each datum's address by name, appends what
+  outgrew its slot, and places new debug contributions in the room. Missing
+  definitions are pulled in from unchanged units or archives as a full link
+  would. The module behaves as a full link but is not its image, so later
+  edits re-place too until one declines (room used up, a new import or
+  global). On ripgrep's 69 MB `-g` dev build size-changing edits relinked in
+  29-48 ms against 150-180 ms for a full link. The state is kept in
   `<cache>.wasm-replace` (`bald-wasm-replace-state`).
 - **Replay.** `--reproduce=FILE` writes the consumed inputs and a replay
   response file to a tar archive, even when the link fails.
@@ -518,19 +459,11 @@ turns off LLVM's IR verifier. As in wasm-ld, `--shared`, `--pie` and
 `--unresolved-symbols=import-dynamic` links compile bitcode as PIC. A `-r`
 link preserves the bitcode module’s relocation model.
 
-Bitcode runtime helpers are selected before LTO using LLVM's runtime-symbol
-list, so code generation rarely forces a recompile when it introduces a runtime
-call. Speculation is bounded: helper inputs are preselected only if they total
-at most 64 KiB or half the selected IR's size; otherwise normal lazy
-extraction decides. Within that budget, intrinsic hints pick relevant helpers,
-and newly selected IR is inspected once for more hints. Native helpers stay
-lazy, and an earlier native archive provider is never skipped for bitcode. A
-native arrival invalidates LTO only if it can change a bitcode definition's
-visibility or resolution. Later LTO rounds still run when needed. Older helper
-interfaces are not supported.
-
-Packages record the helper's SHA-256, and links verify it when present. This
-checks package consistency, not provenance.
+Bitcode runtime helpers are preselected before LTO from LLVM's
+runtime-symbol list (only if they total at most 64 KiB or half the selected
+IR), so code generation rarely forces another LTO round. An earlier native
+archive provider is never skipped for bitcode. Packages record the helper's
+SHA-256, which checks consistency, not provenance.
 
 ## Object contract
 

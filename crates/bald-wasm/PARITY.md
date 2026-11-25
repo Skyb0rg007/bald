@@ -8,10 +8,8 @@ wasm-ld 23 (checked against LLD 23.1.1, the pinned Rust toolchain's
 `rust-lld`), and for the SDK acceptance suites the LLVM 22 `wasm-ld` pinned by
 Emscripten 4.0.14 (revision `1cc84bcc`).
 
-Bald follows the current wasm-ld release. When a new release changes
-behavior, Bald and its tests move to it; older releases, such as the LLD 18
-that earlier tests compared against, are not a target, and Bald does not keep
-their behavior where it differs.
+When a new wasm-ld release changes behavior, Bald and its tests move to it;
+older releases are not a target.
 
 | Area | Implemented behavior | Validation |
 | --- | --- | --- |
@@ -61,16 +59,13 @@ Toolchain and runtime acceptance covers:
 - A bounded malformed-object/archive corpus.
 - Package relocation and isolation, including Ubuntu 22.04/glibc 2.35 and Wine.
 
-These are acceptance workloads, not a claim that every project, compiler
-release or loader works.
+These are acceptance workloads, not a claim that every project works.
 
 ## Known differences
 
 - **Local `NO_STRIP`.** Bald retains local functions marked `NO_STRIP` under
   garbage collection, including stripped output and partial-to-final links.
-  wasm-ld drops them. `test_local_no_strip_retention_policy` locks
-  this in; this is why demangler dump methods survive in the exception
-  workload.
+  wasm-ld drops them.
 - **Shared memory64 maximum.** Defaults to 16 GiB in PIC modules, matching
   wasm-ld, rather than a specification maximum that engines reject. As in
   LLD, static shared memory without `--max-memory` keeps its initial size.
@@ -94,11 +89,6 @@ release or loader works.
   - makes an internal TLS GOT entry (`sym@GOT@TLS`) an immutable constant
     without `__memory_base` instead of the variable's address.
 
-  In a minimal repro (`static int counter = 1; _Thread_local int first = 1;
-  _Thread_local int value = 8; int get(void) { return value; }` plus a
-  function using `counter` and `first`, built with `-fPIC -matomics
-  -mbulk-memory`), `get()` returns 0, not 8, at any `__memory_base`.
-
   Bald keeps wasm-ld's layout (TLS in the one PIC data segment) and its
   `--shared-memory` ABI for the rest: TLS relocations are offsets within the
   TLS block, `__tls_base` is a mutable global that
@@ -111,9 +101,7 @@ release or loader works.
   and `bulk-memory` features, and nothing else: startup code sets `__tls_base`
   (no `extended-const`), and PIC output always allows mutable globals. As with
   shared memory, exported TLS symbols hold offsets from `__tls_base` and are
-  marked TLS in `dylink.0`. `test_pic_tls_without_shared_memory` loads a PIE
-  and a side module into one memory at several bases, in both widths;
-  `test_tls_features` covers the feature policy and a TLS GOT entry.
+  marked TLS in `dylink.0`.
 - **`--why-extract` row order.** When an archive comes before the input that
   refers to its members, wasm-ld lists a member a nested extraction pulled in
   before the extraction that caused it; Bald lists them in the order they
@@ -130,12 +118,8 @@ release or loader works.
   `.rodata` segment that starts at address 0 as no start yet, so when the
   output has more than one `.rodata` segment it sets `__rodata_start` to the
   second one's address and leaves the first outside the bounds. Bald bounds
-  every `.rodata` segment and gives 0, which we take to be right. It
-  needs a first `.rodata` segment at 0 and another after it: for example
-  `-z stack-size=0 --global-base=0 --no-merge-data-segments` with two live
-  read-only objects from `-fdata-sections` inputs, where wasm-ld gives
-  `__rodata_start` as the second object's address and Bald gives 0. With
-  merged segments, or a single `.rodata` segment, both give 0.
+  every `.rodata` segment and gives 0 (reachable with
+  `-z stack-size=0 --global-base=0 --no-merge-data-segments`).
 - **Weak functions with native and bitcode signatures.** When a weak
   function's bitcode definition comes before a native one with another
   signature, wasm-ld 23 keeps the bitcode definition and its output is
@@ -143,9 +127,7 @@ release or loader works.
   the native definition and sends the bitcode module's calls to a typed trap
   stub (see the README's static link features).
 - **Cooperative threading.** `--cooperative-threading` (WASI P3) follows
-  wasm-ld 23 for wasm32 executables and reactors, checked by
-  `test_cooperative_threading` against wasm-ld and at run time, PIC
-  included. In PIC output, wasm-ld 23 sets TLS GOT entries only in
+  wasm-ld 23 for wasm32 executables and reactors. In PIC output, wasm-ld 23 sets TLS GOT entries only in
   `__wasm_init_tls` and stores TLS-held pointers relative to
   `__init_tls_base`, the main thread's block; Bald also sets the main
   thread's GOT entries at startup and stores each thread's pointers in its
@@ -179,7 +161,3 @@ release or loader works.
   (`scripts/test-wasm-startup-path.py`).
 - WASI memory64 applications: WASI SDK 33 has no wasm64 sysroot. The
   resolution corpus covers freestanding memory64 code.
-
-## Performance
-
-Current performance is tracked by the [benchmark guide](../../scripts/WASM-BENCHMARKS.md).

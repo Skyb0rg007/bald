@@ -61,21 +61,6 @@ before keeping interface entries. Exact function exports are unsupported.
 parser crates for differential tests and benchmarks, and a patched fork in
 `third-party/wasmparser` serves as a development oracle.
 
-## Test coverage
-
-- `scripts/test-wasm.py` and `scripts/test-wasm-gc.py` (both widths) run the
-  differential and GC suites. Operand-stack and initializer type errors are
-  caught by Node in these tests; invalid indices and unsupported encodings are
-  linker diagnostics.
-- `scripts/test-wasm-link-contract.py` validates final, partial, shared, PIE,
-  stripped, build-ID and compressed output and shared-library interfaces with
-  Node's validator.
-- Data-staging tests in `test-wasm.py` compare buffered and staged output and
-  check that fatal warnings preserve existing files and remove temporaries.
-- Fuzz targets `wasm_input` (with valid and malformed shared-library export
-  seeds), `wasm_dso` and the parser-crate targets run in the `formats-and-cli`
-  shard of `.github/workflows/fuzz.yml`.
-- `.github/workflows/ci.yml` runs `scripts/test-wasmparser-fork.py`, the
-  fork's differential oracle against checksummed upstream.
-
-Commands are in [TESTING.md](TESTING.md).
+Operand-stack and initializer type errors in tests are caught by Node's
+validator (`scripts/test-wasm-link-contract.py`). Commands are in
+[TESTING.md](TESTING.md).

@@ -11,23 +11,19 @@ output. Behaviour compatibility and determinism are.
    GNU ld rules ([compatibility](compatibility.md)), in both personalities.
 
    One exception: in the `ld.lld` personality, where the winner depends only on
-   the order archive members are loaded, Bald may use any deterministic order
-   instead of LLD's depth-first extraction order. This covers the first of
-   several weak definitions in loaded members, and the first copy of a
-   duplicate COMDAT group. The two choices differ only for programs with
-   conflicting weak definitions in two loaded members, or non-identical COMDAT
-   copies (an ODR violation). Strong definitions, duplicate-definition errors
-   and *which* members load are unaffected.
+   archive member load order (the first of several weak definitions, the first
+   copy of a COMDAT group), Bald may use any deterministic order instead of
+   LLD's depth-first one. This differs only for conflicting weak definitions
+   or non-identical COMDAT copies (an ODR violation); which members load is
+   unaffected.
 2. **Runtime-visible orders keep their defined rules.** These are semantics, not
    layout:
    - `DT_NEEDED` order and shared-library search order;
    - `.init_array`, `.fini_array`, `.preinit_array`, `.ctors` and `.dtors` order;
    - IRELATIVE (ifunc resolver) order. Resolvers can call back into the
-     program, so a resolver must find what it calls already bound. Resolvers
-     the output defines follow LLD's symbol insertion order, since one may call
-     another. Bald computes that order only when a global binds to an IFUNC
-     definition the output contains (an unloaded archive member's IFUNC does
-     not count). Imported IFUNCs bind after every other import;
+     program, so one must find what it calls already bound. Resolvers the
+     output defines follow LLD's symbol insertion order, since one may call
+     another. Imported IFUNCs bind after every other import;
    - symbol interposition and lookup order;
    - section placement order within output sections. It sets code locality, and
      `--symbol-ordering-file`, `--call-graph-ordering-file`, linker scripts and
@@ -58,4 +54,4 @@ output. Behaviour compatibility and determinism are.
   requirement 4, and compares the runtime-visible orders of requirement 2
   exactly.
 - Tests that assert one of LLD's cosmetic orders should assert the underlying
-  behaviour instead. Tests of requirements 1-3 are unaffected.
+  behaviour instead.

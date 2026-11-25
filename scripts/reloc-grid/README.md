@@ -2,9 +2,9 @@
 
 An enumerated four-way differential test of bald's ELF relocation handling
 on x86-64, aarch64, riscv64, i386, 32-bit ARM (ARM and Thumb), ppc64le
-(and big-endian ELFv2 ppc64) and loongarch64, and (the third round, see
-"Third round" below) s390x, sparc64, ppc32, m68k, sh4, riscv32 and the
-big-endian aarch64_be and armeb. Every cell (relocation type or instruction
+(and big-endian ELFv2 ppc64), loongarch64, s390x, sparc64, ppc32, m68k,
+sh4, riscv32 and the big-endian aarch64_be and armeb (see
+[Later targets](#later-targets)). Every cell (relocation type or instruction
 form × target kind × output kind × addend × placement) is assembled once
 and linked by bald as `ld`, bald as `ld.lld` (the personality comes from
 the argv[0] symlink name), GNU ld and LLD; each output is run (natively or
@@ -27,12 +27,9 @@ compared by their *dynamic shape*. Mismatches are triaged against
 panicked or a mismatch matches no rule. The `reloc-grid` job of the
 `deep-validation` workflow runs the full grid this way.
 
-`run` ends by printing the summary and writing `report.txt`. The first
-lines per architecture give the run verdicts, the shape verdicts, the
-mismatch count by class, and the number of open (untriaged + `bug`)
-mismatches and signatures. Then come clusters, UNTRIAGED first, then the
-confirmed bugs, then one section per rule. `report -v` lists every
-signature, with example messages and shapes.
+`run` writes `report.txt`: per architecture the verdicts and open
+(untriaged + `bug`) signatures, then clusters, UNTRIAGED first. `report -v`
+lists every signature.
 
 Requirements: `gcc` and `as` for x86-64, the `aarch64-linux-gnu-` and
 `riscv64-linux-gnu-` cross gcc/binutils, `llvm-mc` (for relocations GNU as
@@ -70,19 +67,10 @@ ELFv1.
 | `RELOC_GRID_LIBDIR_I386` | `/usr/lib/i386-linux-gnu` | i386 libc and loader |
 | `RELOC_GRID_RULES` | `known-differences.toml` here | rules file |
 
-`fetch-binutils.sh` downloads Debian trixie's binutils 2.44 `.deb`s
-(`binutils-<triple>` for x86-64, aarch64, riscv64, i686, arm-linux-gnueabihf,
-powerpc64le, powerpc64 and loongarch64, `libbinutils`, `libctf0`,
-`libctf-nobfd0`, `libsframe1`, `libjansson4`) and extracts them with
-`dpkg-deb -x` into `$RELOC_GRID_WORK/binutils-2.44` (76 MB), and the cross
-glibc sysroots the host lacks into `$RELOC_GRID_WORK/sysroots` (16 MB). The
-grid then uses that directory automatically, and runs its `ld` (and a
-fetched `as`) with `LD_LIBRARY_PATH=<dir>/usr/lib/x86_64-linux-gnu`. The tools in use are
-recorded in `results/<arch>.meta.json`.
-
-Disk: a full run keeps about 16 MB (`results/<arch>.jsonl`,
-`<arch>.meta.json`, `report.txt`). Each cell's work directory is deleted
-after judging unless `--keep` is given; sources are deterministic, so
+`fetch-binutils.sh` extracts Debian trixie's binutils 2.44 `.deb`s into
+`$RELOC_GRID_WORK/binutils-2.44` and the cross glibc sysroots the host lacks
+into `$RELOC_GRID_WORK/sysroots`; the grid then uses them automatically.
+Each cell's work directory is deleted after judging unless `--keep`;
 `grid.py one CELL_ID` rebuilds any cell.
 
 ## Cells
@@ -179,9 +167,8 @@ plain grid, unchanged), `all`, or a comma list of profiles:
     python3 scripts/reloc-grid/grid.py report --options all [-v]
     python3 scripts/reloc-grid/grid.py one x86_64-field-64-gs_d-p0-text-shared+Bsymbolic+ipos
 
-Option cells are stored apart from the plain ones
-(`results/<arch>.opt.jsonl`, `<arch>.opt.meta.json`, `report-opt.txt`, about
-12 MB per architecture), so a plain run or report never sees them. An option
+Option cells are stored apart from the plain ones (`results/<arch>.opt.jsonl`,
+`report-opt.txt`), so a plain run or report never sees them. An option
 cell is a plain cell (addend 0 or +8 only) plus `opt` (the profile) and
 `ipos`; its id is the plain id plus `+<profile>` and, for the interposition
 variant, `+ipos`. All four linkers get the profile's options on the cell's
@@ -303,9 +290,8 @@ negates. The first rule that matches wins, so narrow rules go first.
 
 Classes:
 
-- `bug`: a confirmed bald bug that is not yet in the backlog. Give the
-  repro and file:line.
-- `backlog`: a ff79dcc5d:CORRECTNESS-BACKLOG.md id.
+- `bug`: a confirmed bald bug. Give the repro and file:line.
+- `backlog`: a correctness-backlog id.
 - `documented`: a docs/compatibility.md choice.
 - `reference-bug`: GNU ld or LLD is wrong.
 - `version`: a reference version difference.
@@ -313,111 +299,14 @@ Classes:
 - `harness`: the cell cannot judge this.
 
 Then run `grid.py report`; no new link is needed. The report also lists
-the rules that matched nothing. Such a rule usually means the item was
-fixed: Y28-1…5 match nothing on bald built after 14:03 on 2026-10-22.
+the rules that matched nothing, which usually means the item was fixed.
 
 ## Regression tests
 
-Every bug this grid confirmed is fixed, and each fix is pinned by a test in
-`crates/bald/tests`: `elf_relocation_edge_fields.rs`,
-`elf_relocation_i386_arm_fields.rs` and
-`elf_relocation_repro_regressions_{a,b}.rs` hold the grid's. A new finding
-gets such a test with its fix; the triage rule that classified it as a bug
-is deleted then too. The rounds below name findings by their IDs (`RG*`,
-`Y28-*`, `<ARCH>-<n>`, `Z2-<arch>-<n>`, `OPT-<n>`); the shell repros they
-mention have been removed.
-
-## Results (2026-10-22, debug bald built 14:03, GNU ld 2.44, LLD 23.1.1)
-
-| arch | cells | links | runtime (4 jobs) | mismatches | signatures | open signatures after rules |
-|---|---|---|---|---|---|---|
-| x86_64 | 15,414 | 61,656 | 560 s | 4,059 (3,568 cells) | 147 | 4 (RG-1, RG-2) |
-| aarch64 | 7,861 | 31,444 | 507 s | 1,346 (1,192 cells) | 184 | 36 (RG-3, RG-4) |
-| riscv64 | 6,623 | 26,492 | 356 s | 2,330 (2,071 cells) | 166 | 59 (RG-1, RG-3…RG-8) |
-
-No bald panics. Every remaining mismatch matches a rule. The open
-signatures are all confirmed bugs, each with a repro in `repros/`. Y28-1…5
-no longer reproduce.
-
-Against the prototype, on x86-64 only:
-
-- Before: 2,650 candidate cells were reported one per cell, and 131 of
-  them (5 %) were bald bugs.
-- After: 3,568 cells mismatch. 1,400 of them are new IFUNC cells; without
-  IFUNC targets the count is 2,168, and it fell mainly because of the
-  restricted boundaries, the DTPOFF and SIZE32 observation fixes, and the
-  Y28 fixes. These cells form 147 signatures. The rules triage them into
-  30 groups, and what stays open is 4 signatures, all real bugs.
-- When this run's results first met the prototype's rules (ported to
-  TOML), 37 signatures stayed untriaged and 4 of them were bugs. The other
-  33 were mostly GNU ld's IFUNC limitations, which one rule covers.
-- agree_unexpected (the harness's own self-check) fell from 126 to 62
-  cells.
-
-## Results on the later architectures (2026-10-22, debug bald built 17:09, GNU ld 2.44, LLD 23.1.1)
-
-| arch | cells | links | runtime (4 jobs) | mismatches | signatures | open signatures after rules |
-|---|---|---|---|---|---|---|
-| i386 | 6,430 | 25,720 | 244 s (native) | 1,882 (1,286 cells) | 178 | 44 (I386-1…7) |
-| arm | 7,861 | 31,444 | 484 s | 1,597 (1,084 cells) | 167 | 32 (ARM-1…4) |
-| ppc64le | 7,052 | 28,208 | 578 s | 2,942 (2,225 cells) | 229 | 18 (PPC64-1…4) |
-| ppc64 (BE ELFv2) | 7,052 | 28,208 | 274 s | 2,550 (2,119 cells) | 183 | 15 (PPC64-1…4) |
-| loongarch64 | 6,570 | 26,280 | 326 s | 2,190 (1,431 cells) | 196 | 43 (LA-1…6) |
-
-No bald panics. Every remaining mismatch matches a rule, and every open
-signature is a confirmed bug with a repro in `repros/`: I386-1…7, ARM-1…4,
-PPC64-1…4 and LA-1…6 (see the rules in `known-differences.toml` for the
-summaries). Many are siblings of bugs fixed on x86-64, aarch64 or riscv64
-(Y4-1/Y28-3, Y28-1, Y29-1, Y28-5/Y29-4, Y29-3, Y29-7, Y29-8). The ppc64
-big-endian dynamic outputs are only linked, so its mismatches take the
-triage of their ppc64le twin cells (`triage.TWIN`); it shows no
-big-endian-only finding. Re-running x86-64 and aarch64 subsets with the
-extended harness gives the same verdicts and shapes as before, and the
-three original architectures' stored results triage identically.
-
-After the Y30 fixes (Y30-1 to Y30-21), a fresh run leaves ppc64le, ppc64
-and loongarch64 with no open signatures. i386 and arm keep three bug rules
-whose remaining cells are reference-linker limitations or one GNU-mode
-case: I386-2 (GNU refuses PC16 to a library variable that bald copies),
-I386-3 (GNU ld 2.44's own IFUNC-word output is wrong) and ARM-1 (a GNU-mode
-position-dependent text word naming a library's protected symbol).
-
-## Results of the options axis (2026-10-22, debug bald built 20:58, GNU ld 2.44, LLD 23.1.1)
-
-| arch | option cells (+ipos) | links | runtime (4 jobs) | mismatches | open signatures after rules |
-|---|---|---|---|---|---|
-| x86_64 | 21,288 (3,696) | 85,152 | 810 s | 6,387 (5,561 cells) | 11 (OPT-1, OPT-2, OPT-3) |
-| aarch64 | 17,181 (2,712) | 68,724 | 1,026 s | 3,246 (2,820 cells) | 19 (OPT-1, OPT-2a; RG-4 again) |
-
-Links count the four links under test; `-shared` cells add GNU ld's loading
-PIE. No bald panics, nothing untriaged. New bugs, with repros:
-
-- **OPT-1** GNU mode, `-z nocopyreloc -z notext`: a read-only word naming a
-  library object still asks for a COPY and the link fails (x86-64 PIE and
-  non-PIE, aarch64 non-PIE); GNU ld and LLD write a text relocation.
-- **OPT-2** `-z text` (ld.lld mode's default too): a PIE's read-only word
-  naming a loader-bound undefined weak symbol is silently 0; LLD (and on
-  aarch64 GNU ld) refuse. ld.lld mode on x86-64 (64, SIZE32, SIZE64), both
-  personalities on aarch64 (OPT-2a).
-- **OPT-3** (low) ld.lld mode, `-z text`: an executable's read-only SIZE of
-  a library object is refused; LLD copies the object and writes its size.
-
-The rest are documented choices (`-Bsymbolic-functions` leaves IFUNCs
-interposable, DF_STATIC_TLS, aarch64 GOT relaxation, `-z
-dynamic-undefined-weak` as the default), equivalent shapes (GNU's symbolic
-IFUNC/TLS records under `-Bsymbolic`, RELR variants of the plain
-equivalences), reference bugs (GNU's `--dynamic-list` leaves IFUNCs and TLS
-interposable; GNU's aarch64 local-dynamic module slot names the variable, so
-an interposer changes it; GNU's `-z text` SIZE of a local; LLD crashes) and
-harness limits (load-base values of PC-relative fields to a weak symbol
-settled to 0). The aarch64 `RG-4` cells are the plain grid's (GNU-mode PIE
-text words naming imports) repeated under other profiles. Harness-class
-mismatches are 3.3 % (x86-64) and 3.0 % (aarch64) of the total.
-
-A plain run with the extended harness gives the same verdicts and shapes as
-before: 7,346 x86-64 and aarch64 cells re-run with both harnesses differ
-only in ASLR-dependent raw values, and every architecture's stored results
-triage to an identical report.
+A confirmed bug gets a regression test with its fix
+(`crates/bald/tests/elf_relocation_edge_fields.rs`,
+`elf_relocation_i386_arm_fields.rs`,
+`elf_relocation_repro_regressions_{a,b}.rs`), and its `bug` rule is deleted.
 
 ## Warm mode
 
@@ -428,13 +317,9 @@ triage to an identical report.
     python3 scripts/reloc-grid/grid.py warm-one x86_64-field-PC32-go_d-p8-text-pie --edits bytes   # keeps its dirs
 
 Checks bald's incremental relinking against itself: a warm relink through
-the cache must produce what a cold link (`BALD_CACHE=0`) of the same
-inputs produces. Only the two bald personalities link (GNU ld still builds
-`libdef.so` and the `-shared`/`-r` second steps, as in the plain grid).
-`warm.py` holds the driver and the edits; `warmcore.py` the sampling, the
-fast-path parsing, the judging, the rules and the report, shared with the
-PE/COFF grid. The cells, sources, assembly and link command lines are the
-plain grid's (`Ctx.link_cmd`, `Ctx.finish`).
+the cache must produce what a cold link (`BALD_CACHE=0`) of the same inputs
+produces. `warm.py` holds the driver and edits; `warmcore.py` the sampling,
+judging, rules and report, shared with the PE/COFF grid.
 
 For a cell, every (edit, mode, personality) gets its own directory with
 private copies of `t.o`, `other.o`, `libdef.so` and the start objects:
@@ -447,17 +332,12 @@ private copies of `t.o`, `other.o`, `libdef.so` and the start objects:
 4. **cold**: the same command with `BALD_CACHE=0`, run in `cold/` so the
    output keeps its own name.
 
-Every link passes `--no-fork` (the cache is on disk when the process exits)
-and `--stats` (the warm link's path: `null`, `patch` or `full`, and the
-reason a fast path was declined); neither is part of the command identity
-(`relink_ignored_args` in bald-args). The warm and cold outputs must be
-**byte-identical**, the contract of `scripts/fuzz-incremental.py` and of
-docs/compatibility.md ("Fast paths are taken only when the result is
-byte-identical to a full relink"; `--incremental` output "stays
-byte-identical to a scratch incremental link"); ELF documents no exception.
-Then the warm output goes through the grid's run step (for `-shared`, GNU
-ld's loading PIE; for `-r`, its final link) and the cold one too when the
-bytes differ.
+Every link passes `--no-fork` (so the cache is on disk when the process
+exits) and `--stats` (the warm path and decline reason); neither is part of
+the command identity (`relink_ignored_args` in bald-args). The warm and cold
+outputs must be **byte-identical**: ELF documents no exception. The warm
+output then goes through the run step, and the cold one too when the bytes
+differ.
 
 Edits (`--edits`, default all; one not applicable to a cell is counted in
 the report's "not applicable" line):
@@ -482,14 +362,9 @@ is not an input there). Modes (`--modes`): `plain` and `incr`
 (`--incremental`); personalities (`--personalities`): `bald_ld`,
 `bald_lld`.
 
-**Sampling.** A full grid × 12 edits × 2 modes × 2 personalities is far too
-many relinks, so cells are taken in a greedy maximum-coverage order (seeded
-by `--seed`) over the relocation type or form, the target class (kind,
-object, binding/visibility: `data-same-hidden`, `dso-func`, ...), the
-output, their pairs, the target, the placement and the addend class, until
-`--budget` seconds (default 900) or `--sample` cells. The meta file and the
-report give the coverage per axis (type, target class, output,
-type × output) against the arch's whole grid.
+**Sampling.** Cells are taken in a greedy maximum-coverage order (seeded by
+`--seed`) over type, target class, output, placement and addend class,
+until `--budget` seconds (default 900) or `--sample` cells.
 
 **Divergences** (one per relink): `panic` (the seed, warm or cold link
 panicked or timed out), `warm_refuses` / `warm_accepts` (one of the warm and
@@ -497,139 +372,35 @@ cold links failed), `bytes` (both linked, outputs differ: the report names
 the differing parts, `ehdr`, `phdr` or section names), `run` (the run
 results differ), or `bytes+run`. Signatures are arch, kind, edit, mode,
 personality, warm path and the diff (or the normalised error line);
-`warm-known-differences.toml` classifies them (`bug`, `backlog`,
-`documented`, `harness`; its header lists the keys). Results go to
-`results/<arch>.warm.jsonl` and `.warm.meta.json`, the report to
-`results/report-warm.txt`, which also tallies the decline reasons of
-full warm links. `RELOC_GRID_WARM_SELFTEST=1` makes the cold link read the
+`warm-known-differences.toml` classifies them. `RELOC_GRID_WARM_SELFTEST=1` makes the cold link read the
 unedited `t.o` and `other.o`: every edit that reaches the output must then
 diverge (a harness check; use another `RELOC_GRID_WORK`).
 
-### Warm results (2026-10-23, debug bald built 07:57, 4 jobs)
+## Later targets
 
-| arch | cells sampled (of grid) | relinks | runtime | warm null / patch / full | divergences |
-|---|---|---|---|---|---|
-| x86_64 | 389 (15,414) | 17,308 | 912 s | 1,367 / 1,736 / 14,205 | 0 |
-| aarch64 | 300 (7,861) | 13,808 | 910 s | 998 / 1,131 / 11,679 | 0 |
-| riscv64 | 264 (6,623) | 11,684 | 611 s | 852 / 1,052 / 9,780 | 0 |
-| i386 | 244 (6,430) | 11,196 | 609 s | 876 / 1,078 / 9,242 | 0 |
-| arm | 222 (7,861) | 9,996 | 605 s | 792 / 0 / 9,204 | 0 |
-| ppc64le | 211 (7,052) | 9,648 | 1,028 s | 698 / 797 / 8,153 | 0 |
-| ppc64 | 338 (7,052) | 15,444 | 800 s | 1,065 / 1,172 / 13,207 | 0 |
-| loongarch64 | 245 (6,570) | 11,252 | 608 s | 856 / 0 / 10,396 | 0 |
-
-(`--budget 900` on x86_64 and aarch64, 600 on the others; a cell already
-running finishes, so ppc64le's cell whose program hangs on every run, 24
-× 20 s, overran.) Every sample covers every relocation type or form,
-target class and output, and 86–97 % of the type × output pairs. A relink
-is one seed/warm/cold triple; 48 per cell less the edits that do not apply.
-
-No divergence: every warm output is byte-identical to its cold link and
-runs the same, no warm link fails or succeeds alone, no panic. The patch
-path is reached by `bytes` (same-size data and code edits), `rename` under
-`--incremental` and, on x86-64, `pad` under `--incremental`; arm and
-loongarch64 never patch (shape-preserving patches are documented for
-x86-64, AArch64 and riscv64; i386 and ppc64 patch too). Null edits that
-link in full are those whose seed was refused (no cache), except one
-x86-64 PIE (`x86_64-insn-jmp_gotpcrelx-if_h-p0-text-pie`, ld.lld, plain)
-whose seed left no usable cache once and null-linked in six reruns. With
-`RELOC_GRID_WARM_SELFTEST=1` (x86_64, 21 cells, 940 relinks) 684 relinks
-diverge, every edit kind that changes `t.o` or `other.o`: the comparison
-and the run step catch a wrong output.
-
-## Third round (2026-10-23, debug bald built 16:57, GNU ld 2.44, LLD 23.1.1)
-
-Eight more ELF targets, from the crates `bald-reloc-scan-*` and
-`bald-output-apply-*` the earlier grid did not reach:
+s390x, sparc64, ppc32, m68k and sh4 need their own binutils and glibc:
 
     RELOC_GRID_TRIPLES="s390x-linux-gnu sparc64-linux-gnu powerpc-linux-gnu m68k-linux-gnu sh4-linux-gnu" \
-        scripts/reloc-grid/fetch-binutils.sh     # 37 MB binutils + 34 MB glibc (libc6-<arch>-cross)
+        scripts/reloc-grid/fetch-binutils.sh
     scripts/reloc-grid/run.sh --arch s390x,sparc64,ppc32,m68k,sh4,riscv32,aarch64_be,armeb
 
-(riscv32, aarch64_be and armeb use the riscv64, aarch64 and arm binutils of
-the first rounds; `fetch-binutils.sh` without `RELOC_GRID_TRIPLES` fetches
-all thirteen.) The new cell modules share `cellkit.py` (target catalogue,
-magic words, addends, enumeration, definitions):
+riscv32, aarch64_be and armeb reuse the riscv64, aarch64 and arm binutils.
+The cell modules share `cellkit.py`. Notes:
 
-- **s390x** (`cells_s390x.py`; qemu-s390x, glibc 2.41): words 64/32/16/8,
-  PC64/32/16, GOTOFF64/32, GOTPC, GOT64/32/16, GOTPLT64, PLT64/32,
-  PLTOFF64/32/16, TLS_LE64, LDO64, IE64, GOTIE64, NONE; `larl` (PC32DBL and
-  @PLT), `brasl`/`jg`/`bras`/`j` calls, `lgrl`, GOTENT, GOTPLTENT, GOT12/20,
-  GOTPLT20, the 12- and 20-bit displacements (`la`, `lay`), TLS LE, IE
-  (IEENT, GOTIE with the TLS_LOAD marker, GOTIE20, absolute IE64), GD and LD
-  with their call markers. LLD is the second reference.
-- **sparc64** (`cells_sparc64.py`; qemu-sparc64): words 64/32/16/8,
-  UA64/32/16, DISP64..8, PLT64/32, PCPLT32, SIZE64/32, TLS_DTPOFF64/32,
-  NONE; HI22/LO10, H44/M44/L44, HH22/HM10/LM22, PC22/PC10 and the 64-bit
-  PC forms, PCPLT22/10, HIPLT22/LOPLT10, the 13/22-bit immediates, GOT22/10
-  and GOT13 (`-K PIC`), GOTDATA_OP, WDISP30/WPLT30/WDISP22/19/16 and every
-  TLS model. GNU as 2.44 cannot install the PCPLT/HIPLT/LOPLT `.reloc`s:
-  the cell writes a placeholder at a label `rt<n>_<NAME>` and
-  `cellkit.retype` rewrites it. LLD 23 links nothing dynamic here, so every
-  form is `GNU_ONLY`.
-- **ppc32** (`cells_ppc32.py`, secure PLT; qemu-ppc): words ADDR32/UADDR32,
-  ADDR16/UADDR16, REL32, PLTREL32, TPREL32, DTPREL32, NONE; ADDR16 HA/HI/LO
-  and plain, REL16 HA/LO, GOT16 (plain and HA/LO), REL24/PLTREL24 calls,
-  REL14, inline PLT, TLS LE, IE (with the marker), GD/LD (with and without
-  markers). r30 holds the GOT, as GNU's PIC PLT stubs need. The forms LLD
-  lacks are `GNU_ONLY`, PLTREL32 (both refuse) `NO_ORACLE`.
-- **m68k** (`cells_m68k.py`; qemu-m68k) and **sh4** (`cells_sh4.py`;
-  qemu-sh4): GNU ld is the only reference. m68k: 32/16/8, PC32/16/8, GOT32,
-  GOT32O, PLT32, PLT32O, TLS words; absolute and PC-relative addresses,
-  `bsr`/`jsr`, GOT8O/16O/32O loads and every TLS model in 16- and 32-bit
-  offsets (narrow forms as raw words with a `.reloc`). sh4 relocations are
-  all words with their addend in place, written with GNU as's operators
-  (`.reloc` would put the addend in r_addend): DIR32, REL32, PLT32, GOT32,
-  GOTOFF, GOTPC, TLS words, and GCC's TLS sequences, which GNU ld relaxes by
-  pattern. Neither target has IFUNC, so those targets are left out.
-- **riscv32** (`cells_riscv32.py`): `cells_riscv64.py` rewritten at 32 bits
-  (no glibc: static outputs run under qemu-riscv32, the rest only link).
-- **aarch64_be** and **armeb** (`cells_aarch64_be.py`, `cells_armeb.py`):
-  the little-endian cells assembled big-endian (`-EB`; armeb links `--be8`,
-  the `link_extra` of `config.Arch`), static outputs run under qemu.
-
-Harness additions: `ccgas.py` builds the start objects that need GNU as
-(sparc64: clang's assembly plus `.register %g7, __thread_self`, as crt1.o
-names it, assembled `-K PIC`; m68k and sh4: `start_<arch>.c` is assembly
-run through cpp); a cell module's `assembler()` may return extra GNU as
-options; `SHAPE_WITHOUT_LLD` (sparc64, m68k, sh4) compares dynamic shapes
-against GNU's alone; `triage.TWIN_RULES` lets riscv32, aarch64_be and armeb
-take their twin's rules where no twin cell answers. The first eight
-architectures' cells, links and stored results triage exactly as before.
-
-| arch | cells | open signatures after rules | findings |
-|---|---|---|---|
-| s390x | 7,851 | 42 | Z2-s390x-1…5 |
-| sparc64 | 8,385 | 87 | Z2-sparc64-1…7 (1, 2 outside the grid) |
-| ppc32 | 4,531 | 19 | Z2-ppc32-1…5 |
-| m68k | 4,119 | 16 | Z2-m68k-1…4 |
-| sh4 | 2,444 | 3 | Z2-sh4-1, 2 |
-| riscv32 | 6,167 | 1 | (riscv64's RG-5 again) |
-| aarch64_be | 7,861 | 1 | (aarch64's RG-4 again) |
-| armeb | 7,861 | 0 | — |
-
-No bald panics. Every open signature is a confirmed bug with a repro in
-`repros/` (`Z2-<arch>-<n>-*.sh`; their rules in `known-differences.toml`
-give the summary and the source line). Most are siblings of bugs fixed on
-the first targets: narrow absolute fields against loader-bound symbols
-(Y29-3: s390x-1, sparc64-6, ppc32-5, m68k-1), GNU's bitfield range (Y28-4:
-s390x-2, sparc64-4, m68k-2), `-z notext` words naming imports (Y29-4:
-s390x-3, ppc32-1, sparc64-7), PC-relative words to undefined weak symbols in
-a PIE (I386-4: ppc32-2, m68k-3, sh4-1), LDO32 naming another module's
-thread-local (ARM-2: m68k-4, sh4-2), IFUNC words with addends (Y30-3:
-sparc64-3), DTP/TP words needing loader records (PPC64-1/3: ppc32-3/4,
-sparc64-5). New: s390x-4 (a non-PIE PC64 word naming an import is written
-as 0), s390x-5 (`larl f@PLT` to a protected function refused), sparc64-1
-(the libraries' undefined STT_REGISTER `__thread_self` is reported as an
-undefined reference) and sparc64-2 (bald writes .dynsym register symbols
-with value 0, so GNU ld refuses to link against bald's libraries).
-
-Limitations of this round: LLD is a reference only on s390x, ppc32 and
-riscv32 (and the twins); sparc64, m68k and sh4 shapes compare against GNU
-ld's, which adds records of its own (the `EQ-*-gnu-extra-records` rules).
-riscv32, aarch64_be and armeb have no glibc, so their dynamic outputs only
-link. ppc32's R_PPC_PLT32 (an inline-PLT slot address, r30-relative in PIC
-output) has no cells.
+- GNU as 2.44 cannot install sparc64's PCPLT/HIPLT/LOPLT `.reloc`s: the cell
+  writes a placeholder at a label `rt<n>_<NAME>` and `cellkit.retype`
+  rewrites it. LLD 23 links nothing dynamic on sparc64, so every form there
+  is `GNU_ONLY`.
+- ppc32 keeps the GOT in r30, as GNU's PIC PLT stubs need.
+- m68k and sh4 have GNU ld as the only reference and no IFUNC. sh4
+  relocations carry their addend in place, so cells use GNU as's operators
+  (`.reloc` would put the addend in r_addend).
+- `ccgas.py` builds start objects that need GNU as (sparc64 names
+  `.register %g7, __thread_self`, as crt1.o does). `SHAPE_WITHOUT_LLD`
+  compares sparc64, m68k and sh4 shapes against GNU ld's alone, which adds
+  records of its own (the `EQ-*-gnu-extra-records` rules).
+  `triage.TWIN_RULES` lets riscv32, aarch64_be and armeb take their twin's
+  rules.
 
 ## Limitations
 
@@ -656,6 +427,9 @@ output) has no cells.
   `REF-*-output-broken`.
 - ppc64 big-endian runs only its static outputs (no ELFv2 big-endian
   glibc); ELFv1 (function descriptors) is not covered.
+- aarch64_be, armeb and riscv32 have no glibc: their dynamic outputs are
+  linked, not run. LLD is a reference only on s390x, ppc32 and riscv32
+  among the later targets. ppc32's R_PPC_PLT32 has no cells.
 - The loongarch64 images of GNU ld and bald sit above 4 GiB, LLD's lower, so
   32-bit absolute and PC-relative reach to address 0 is layout-dependent
   (`H-loongarch-high-image-base`).

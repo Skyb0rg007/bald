@@ -22,10 +22,8 @@ target/release/bald-bench screen campaign-plan.json screen-report.json \
 
 Each workload gets three warmups and four balanced timed rounds per block;
 the default is 8 blocks (`--blocks N`) with a 30-second soft cap
-(`--seconds S`). Three workloads therefore take 336 link launches. Screens
-report descriptive effects only, never confidence bounds or acceptance. An
-unpromising screen does not justify a confirmation run. Run hardware counters
-and profilers separately.
+(`--seconds S`). Screens report descriptive effects only; an unpromising
+screen does not justify a confirmation run.
 
 ## Confirm a worthwhile batch
 
@@ -46,10 +44,7 @@ target/release/bald-bench confirm campaign-plan.json confirm-report.json --block
 
 Exit status: 0 for a complete screen or a passing confirmation; 1 for a time
 cap, insufficient evidence, or an over-budget result; 2 for invalid
-configuration or measurement. Screens always report `acceptance_eligible:
-false` and `summary.passes: null`. Only a complete, valid confirmation can
-report `summary.passes: true`. Interrupted runs keep their completed blocks
-but cannot pass. Report paths must be new.
+configuration or measurement. Report paths must be new.
 
 ## Workload plan
 
@@ -94,8 +89,7 @@ but cannot pass. Report paths must be new.
 - `timeout` bounds launcher setup and execution separately (default 120
   seconds each).
 - `blocks` is optional; the command-line count overrides it.
-- Put free-form notes under `provenance`. Unknown fields are errors, including
-  the removed staged-plan fields `mode`, `checkpoints`, and `max_seconds`.
+- Put free-form notes under `provenance`. Unknown fields are errors.
 
 By default each linked output is executed. `expected` is an integer exit code,
 or `"version"` to run the output with `--version` and expect zero. A workload
@@ -116,33 +110,14 @@ executables and file arguments before and after measurement.
 ## Measurement contract
 
 Each block makes independent executable copies by userspace byte copying (no
-hardlinks or reflinks). Copy assignment and workload order are shuffled;
-cyclic and reverse timed orders balance positions and pair order. Reports
-record the effective plan, hashes, copy identities, orders, raw times, host
-controls, and affinity.
+hardlinks or reflinks). Timing starts on release immediately before `exec` and
+ends when the launcher observes the exit event (pidfd on Linux, kqueue on
+macOS; Windows is unsupported). Do not pool samples from reports without
+`timing_boundary: "release-to-exit-observed"`, which also timed status
+reaping.
 
-The child sets up its environment, working directory, and descriptors before a
-handshake. Timing starts on release immediately before `exec` and ends when the
-launcher observes the process's exit event (`timing_boundary:
-"release-to-exit-observed"`). Status reaping, descendant draining, and output
-validation are outside timing. The interval still includes dispatch and
-notification latency; it is neither an exact kernel exit timestamp nor CPU
-time. Reports without `timing_boundary` also timed the first status-reaping
-call; do not pool samples across boundaries or with reports from the removed
-Python runner, whose schedule differed. Linux uses pidfd exit events;
-macOS uses kqueue. Windows is not supported. Timeout and error cleanup target
-only the launched process group.
-
-Confirmation computes one median paired log ratio per block. Confidence bounds
-use binomial order statistics, corrected across all declared workloads and
-comparison tails; A/A equivalence reserves both tails. The bounds assume IID
-block observations, which balanced copies cannot fully guarantee under host
-drift. Too few samples or a failed A/A control means no acceptance. Do not
-rerun an inconclusive confirmation until it passes, and do not promote
-screening data into acceptance.
-
-## Tests
-
-`cargo test --locked -p bald-bench` covers statistics, balanced scheduling,
-copy independence, and real subprocess failure, timeout, and output-check
-behavior.
+Confirmation computes one median paired log ratio per block, with binomial
+order-statistic bounds corrected across all workloads and comparison tails.
+They assume IID blocks, which balanced copies cannot fully guarantee under
+host drift. Do not rerun an inconclusive confirmation until it passes, and do
+not promote screening data into acceptance.

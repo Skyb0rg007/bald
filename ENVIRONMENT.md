@@ -1,23 +1,20 @@
 # Environment configuration
 
-The dependency-free `bald-env` crate snapshots the core controls once per
-process, and linker phases use its typed accessors. Prefer a command-line
-option where one exists.
+Prefer a command-line option where one exists.
 
 ## Supported controls
 
 | Variable | Values | Effect |
 |---|---|---|
 | `BALD_CACHE` | unset, `0`/`off`, or a path | Uses the default per-output cache (`<output>.bald-cache`), disables caching, or keeps the cache at that path. Outputs sharing a path reuse parse tables only; see the [compatibility reference](docs/compatibility.md#parse-cache-and-incremental-relinking). |
-| `BALD_PERSONALITY` | `gnu` or `lld` | Chooses GNU ld's or LLD's linking behaviour for ELF links run as `bald`, `bald-elf` or `ld`; LLD's is the default. `--personality=` and the names `ld.lld` and `ld.bfd` take precedence (see the [README](README.md#usage)). |
+| `BALD_PERSONALITY` | `gnu` or `lld` | Chooses GNU ld's or LLD's linking behaviour for ELF links run as `bald`, `bald-elf` or `ld`; LLD's is the default. `--personality=` and the names `ld.lld` and `ld.bfd` take precedence (see the [README](README.md#using-it-from-a-compiler)). |
 | `RAYON_NUM_THREADS` | positive integer | Overrides automatic worker-pool sizing when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | path | Advanced override for the automatically discovered LLVM LTO helper, like `--lto-adapter=PATH`; see [troubleshooting and packaging](crates/bald-wasm/LTO.md#advanced-overrides). |
-| `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#development)). |
+| `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#usage)). |
 
 ## Private handshakes
 
-These are implementation details, listed so the inventory is complete. They
-are not user configuration.
+Implementation details, not user configuration.
 
 - `BALD_INTERNAL_GCC_MAKE_ROUTE`: passed from Bald to its GCC LTO make
   wrapper.
@@ -44,9 +41,6 @@ does the same for the PE suites' x86-64 MinGW ld (default: the 2.44 build
 `scripts/build-gnu-ld.sh` installs under `/opt/bald-test`, else the host's
 `x86_64-w64-mingw32-ld`). `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
 `BALD_TEST_LARGE_PAGE_BACKOFF_CHILD` mark test subprocesses.
-
-`BALD_TEST_SYSROOT_PREFIX` prepends a directory to cross-test sysroot paths,
-allowing extracted cross toolchains to run without installation into `/usr`.
-
-`BALD_TEST_I386_RUNNER` supplies an emulator for i386 IFUNC audit programs when
-the host kernel cannot execute 32-bit ELF binaries directly.
+`BALD_TEST_SYSROOT_PREFIX` prepends a directory to cross-test sysroot paths.
+`BALD_TEST_I386_RUNNER` supplies an emulator for i386 programs when the host
+cannot run 32-bit ELF binaries.

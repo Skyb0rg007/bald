@@ -37,20 +37,11 @@ strict. A prebuilt helper installed beside the runtime or linker can be used
 without a writable extraction/build cache. `--verbose` reports helper failures
 and the Mach-O C API fallback.
 
-Cross-version checks on macOS built Bald against LLVM 18.1.8 and 23.1.0 and
-linked full/ThinLTO inputs with the other runtime in each direction. This is
-coverage of those builds, not a promise that arbitrary vendor builds or future
-C++ SDK APIs are compatible.
-
 ## Backend selection
 
 ### Default discovery
 
-Ordinary compiler invocations need no Bald-specific LTO flags. Select Bald
-as the linker and keep the compiler's usual LTO options. Bald discovers the
-LLVM runtime and matching helper automatically; a packaged toolchain supplies
-the pair without requiring LLVM development files on the user's machine.
-A standalone install still needs an installed LLVM runtime as described below.
+Compilers need no Bald-specific LTO flags.
 
 1. A packaged installation's `lib/bald/wasm-lto/backend.json` (relative to the
    running linker) selects libLTO and the helper as a pair. Links verify the
@@ -116,19 +107,13 @@ the `cargo install` command for `bald-lto-build` itself. An explicit
 substitute another LLVM installation.
 
 Automatic selection cannot make an older LLVM read newer or incompatible
-vendor bitcode. Such inputs still need a compatible runtime. A standalone
-Cargo-installed bald also needs that runtime installed; if no matching helper
-is available, its first link needs the development files described above.
-The packaged installations below carry both the runtime and its helper and
-avoid those setup requirements, within the packaged LLVM's bitcode support.
+vendor bitcode. The packaged installations below carry both the runtime and
+its helper.
 
 ### Advanced overrides
 
-These controls are for toolchain packaging, troubleshooting discovery, or
-selecting an unusual LLVM installation. They remain supported escape hatches;
-compilers do not need to recognize or generate them. Prefer default discovery
-for ordinary builds and use `--verbose` to inspect the selected runtime and
-helper before overriding them.
+For toolchain packaging and troubleshooting; use `--verbose` to inspect the
+selected runtime and helper first.
 
 | Control | Purpose |
 | --- | --- |
@@ -144,53 +129,25 @@ GNU linker plugin selected with standard `--plugin` options instead.
 
 ## Building from source
 
-The default `lto` Cargo feature compiles the helper automatically using
-`LLVM_CONFIG` (or a detected `llvm-config`) and the SDK's `clang++` (`CXX`
-overrides). A missing shared LLVM development SDK or any helper build failure
-stops the build with prerequisite instructions and the `--no-default-features`
-opt-out. All Bald code, including the embedded helper, is compiled locally.
-
-`cargo install ... --no-default-features` (or `cargo build` with that flag)
-skips SDK discovery and C++ compilation and disables LLVM LTO and GNU
-linker-plugin LTO. Native-object linking remains available. The standalone
-`bald-wasm-lto` worker requires the `lto` feature and is not installed without
-it. Cross-compiling the linker itself requires disabling LTO; build an
-LTO-enabled linker natively on the host where it will run.
-
-Windows source installs can use MSYS2's prebuilt CLANG64 SDK:
-`pacman -S --needed mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-llvm`.
-Set `LLVM_CONFIG=C:/msys64/clang64/bin/llvm-config.exe` in PowerShell (adjust
-the prefix). Rust may use its normal MSVC host; the adapter uses the SDK's
-GNU-ABI compiler and import libraries. Runtime discovery accepts MSYS2's
-`bin/libLTO.dll` as well as MSVC's `bin/LTO.dll`. No LLVM source build or
-LLVM runtime bundled inside Bald is needed. The SDK's DLLs remain external
-runtime dependencies. A `CXX` override must be compatible with the SDK.
-
-The build SDK supplies a default runtime; explicit library options and packaged
-backends take precedence. LLVM itself remains external and must be installed
-on the machine running Bald. Moving the binary or using `cargo install` does not
-require copying our helper separately.
-
-To build an external helper for a different installed LLVM or for packaging:
+The default `lto` feature builds and embeds the helper (see the
+[README](../../README.md#installing) for SDK prerequisites, including MSYS2 on
+Windows, where runtime discovery accepts MSYS2's `bin/libLTO.dll` as well as
+MSVC's `bin/LTO.dll`). To build an external helper for another installed LLVM
+or for packaging:
 
 ```sh
 cargo run --locked -p bald-lto-build -- --llvm-config llvm-config \
   --install-dir target/release
 ```
 
-Outside a checkout, install the tool with `cargo install --locked --git
-https://github.com/kevinheavey/bald bald-lto-build`, then run, say,
+or, outside a checkout, `cargo install --locked --git
+https://github.com/kevinheavey/bald bald-lto-build` and
 `bald-lto-build --llvm-config /usr/lib/llvm-18/bin/llvm-config --install-dir
-"$(dirname "$(command -v bald)")"`. It carries the helper's sources, so it
-needs no checkout once installed.
-
-The Rust build tool needs no Python interpreter. The SDK must provide LLVM as
-a shared library. The compiler defaults to the
-SDK's `clang++` (`--cxx` overrides). The helper is published only after it
-compiles and passes a load and version check, so a failed build leaves the
-installed helper untouched. Without `--install-dir` or `--output` it is written
-to `target/ci-test/libbald-lto.so` (or the platform equivalent), where
-`scripts/test-wasm.py` finds it beside a `ci-test` binary.
+"$(dirname "$(command -v bald)")"`. The SDK must provide LLVM as a shared
+library. The helper is published only after it compiles and passes a load and
+version check. Without `--install-dir` or `--output` it is written to
+`target/ci-test/libbald-lto.so` (or the platform equivalent), where
+`scripts/test-wasm.py` finds it.
 
 ## Helper-only release packages
 
@@ -209,77 +166,40 @@ cargo run --locked -p bald-lto-build -- \
   --bundle-dir staging/lib/bald/lto-helpers
 ```
 
-Place the matching Bald binaries in `staging/bin`. The commands publish
-content-addressed helper files before atomically updating `helpers.json`;
-concurrent SDK builds serialize the catalog update. Ship the entire helper
-directory with that Bald release. Rebuild the catalog when its C++ sources
-change. The `newer-llvm` CI job builds Linux x86-64 helper-only assets for its
-LLVM 18 and newest-release SDKs, after testing real offline links.
+Place the matching Bald binaries in `staging/bin` and ship the entire helper
+directory with that release; rebuild the catalog when the helper's C++
+sources change. This covers tested runtime builds, not every installation
+with the same version number. Some compiler distributions do not expose the
+shared C++ runtime a helper needs; use complete runtime/backend packages for
+those.
 
-This covers tested runtime builds, not every installation with the same
-version number. Unrecognized builds retain automatic helper compilation and
-cache reuse. Some compiler distributions do not expose the necessary shared
-C++ runtime, so a prebuilt helper alone cannot support them. Keep complete
-runtime/backend packages as an alternative for those toolchains; an older
-backend still cannot read arbitrary newer or vendor-specific bitcode. Source
-Cargo installations do not download precompiled helpers implicitly.
+## Why the C++ helper is needed
 
-## Which operations need the C++ helper?
+LLVM's [public LTO C interface](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.8/llvm/include/llvm-c/lto.h)
+can run full LTO and ThinLTO (`bald-llvm-lto-capi` uses it for the Mach-O
+fallback), but it cannot express the same link decisions (checked against
+LLVM 18 and 22):
 
-The helper is not necessary merely to perform LTO. LLVM's
-[public LTO C interface](https://github.com/llvm/llvm-project/blob/llvmorg-22.1.8/llvm/include/llvm-c/lto.h)
-already exposes full LTO, ThinLTO, symbol preservation, metadata, diagnostics,
-CPU/PIC settings and cache controls. Bald's Rust `bald-llvm-lto-capi` crate
-uses that interface for the Mach-O fallback. The remaining distinction is
-whether it can express the same link decisions and controls as the helper.
+- There is no setter for per-symbol prevailing/visible/final/redefined
+  resolutions; preserving a name is not selecting its definition.
+- Removing rejected COMDAT bodies also needs ThinLTO summaries rebuilt, which
+  the C bitcode writer cannot do: a read/write round trip turns a ThinLTO input
+  into full-LTO bitcode.
+- The legacy interface's optimization options are process-global, and its
+  ThinLTO route cannot enforce an embedded thread limit.
+- Distributed indexes and selective saved stages need C++ summary APIs.
+- LLVM 22's `lto_runtime_lib_symbols_list` has no target argument and returns
+  an empty list, while the C++ query returns 469 names for wasm32 Emscripten.
 
-The original audit checked LLVM 18.1.3 and 22.1.8. The runtime regressions
-were also exercised with LLVM 18.1.8 and 23.1.0:
-
-| Helper responsibility | Is C++ required for the current behavior? |
-| --- | --- |
-| Create/destroy `lto::InputFile` and inspect ordered symbols, COMDAT groups and common sizes | Input-file ownership remains with the C++ pipeline. Inspection is partly movable: Rust already reads compatible serialized symbol tables without LLVM, and could decode more fields. The C API exposes basic symbols and attributes, but not the complete modern input descriptor/reconstruction interface. |
-| Pass per-symbol prevailing, visible, final, redefined and exported decisions to `lto::LTO::add` | Yes: there is no equivalent resolution setter in the checked public C API. Symbol selection policy itself is already Rust. Preserving a name is not the same as selecting its definition. |
-| Remove rejected COMDAT definitions | Much of the IR mutation could use LLVM's Core C API. The complete operation also rebuilds ThinLTO summaries, which its standard C bitcode writer does not expose. A direct read/write round trip turns a ThinLTO input into ordinary full-LTO bitcode. |
-| Run the coordinated full/ThinLTO pipeline with exact per-link settings | Basic compilation is available through C. The modern C++ pipeline supplies ordered resolutions, bounded backend scheduling and per-link optimization/codegen levels. The legacy C interface's optimization options are process-global, and Bald refuses its ThinLTO route when an embedded thread limit must be enforced. |
-| Distributed indexes, skip-index serialization, selective saved stages and task hooks | The current implementation needs C++ summary/index APIs and hooks. Some simpler outputs have C equivalents, including merged bitcode and a ThinLTO save-temps directory; that does not provide the complete distributed/stage behavior. |
-| Target-specific runtime-libcall hints | LLVM 18's `lto_runtime_lib_symbols_list` matches the helper. In LLVM 22 the C entry point has no target argument and returns an empty list in the tested SDK; the C++ query returns 469 names for wasm32 Emscripten. Using the older C query unconditionally would lose needed hints. |
-| Reconstruct intrinsic names for missing/incompatible symbol tables | This could be implemented with Core C bitcode parsing and function iteration. It would still need LLVM to upgrade older IR; parsing bytes in Rust alone does not replace that behavior. The existing fast path and filtering are Rust. |
-| Version/producer strings, request decoding and exporting the intrinsic-lookup pointer | These are small ABI/packaging glue, not inherently C++ algorithms. Intrinsic lookup itself is already a C function; the pointer export also supports Windows dependency lookup and static SDKs. Runtime identity checks must remain tied to the actual helper runtime. |
-| Object collection, paths, cache policy and file handling | These do not inherently require C++. Most policy and output handling is already Rust. The C++ stream subclasses adapt LLVM-owned stream types and callbacks; moving more bookkeeping would not remove the core API dependency. |
-
-The differential regression
-[`native_lto_capi`](../bald/tests/native_lto_capi.rs) establishes both sides:
-the C API folds an ordinary cross-module call to 42 under full LTO and
-ThinLTO, without invoking the helper. With a competing native `LARGEST`
-COMDAT it folds the IR candidate to 43 before the native winner returning
-13 is selected. The helper instead removes the rejected IR body and emits
-a call to the native winner. These are generated-code checks, not timing
-benchmarks.
-
+[`native_lto_capi`](../bald/tests/native_lto_capi.rs) shows the difference:
+with a competing native `LARGEST` COMDAT, the C API folds the IR candidate
+before the native winner is selected, while the helper removes the rejected
+IR body and calls the native winner.
 [`c_api_limits`](../bald-llvm-lto/tests/c_api_limits.rs) records the summary
-round-trip and runtime-hint comparisons. These tests run in ordinary Cargo test invocations and discover the SDK and
-matching helper through native-LTO test support. Require the SDK instead of
-allowing a missing-tool skip with:
-
-```sh
-BALD_REQUIRE_NATIVE_LTO=1 cargo test --profile ci-test --locked \
-  -p bald-llvm-lto --test c_api_limits -- --nocapture
-```
-
-`LLVM_CONFIG` selects the development SDK for the test lane. Explicit
-`BALD_TEST_LTO_LIBRARY`, `BALD_TEST_LTO_ADAPTER`, and `BALD_TEST_CLANG` overrides
-remain available. The runtime-symbol check compares the public C API with the
-same runtime's unspecified-target helper query; it has no LLVM-version allowlist.
-
-Moving administrative code to Rust can shrink the helper, but does not
-remove the matching-SDK requirement while the resolution/summary pipeline
-still uses C++. A broader C API fallback would need an explicit set of safe
-link capabilities, checked against duplicate definitions, native COMDATs,
-interposition, mixed full/ThinLTO inputs and scheduling limits. An
-unconditional fallback is not equivalent. Extending LLVM's public C API for
-the missing resolution and summary operations would address the underlying
-compatibility boundary without reproducing LLVM's optimizer in Bald.
+round-trip and runtime-hint comparisons
+(`BALD_REQUIRE_NATIVE_LTO=1` makes a missing SDK fail instead of skip). An
+unconditional C API fallback is not equivalent; extending LLVM's C API for
+resolutions and summaries would be.
 
 ## Toolchain packages
 
@@ -324,12 +244,9 @@ clang --target=wasm32 -nostdlib -flto=thin \
 The package pins its LLVM components; compiler bitcode must still be
 compatible with that LLVM version. Rebuild packages with the linker, since the
 manifest's `library`/`helper` pair and the helper ABI change together.
-[Package acceptance](TESTING.md#package-acceptance) covers relocation and Linux
-isolation. Validated hosts are Linux x86_64 (Ubuntu 24.04, and an Ubuntu
-22.04/glibc 2.35 userspace) and MinGW Windows binaries under Wine. Native
-macOS and Windows/MSVC acceptance is pending; the manually dispatched
-`native-packages` job in `.github/workflows/wasm.yml` builds both, targeting
-macOS 14 or newer.
+Validated hosts are Linux x86_64 (including an Ubuntu 22.04/glibc 2.35
+userspace) and MinGW Windows binaries under Wine; native macOS and
+Windows/MSVC acceptance is pending.
 
 ## Matching LLVM SDKs
 
@@ -363,13 +280,9 @@ targets from that revision with the same CMake settings, install the `LLVM`,
 shared-library aliases), and pass that prefix's `bin/llvm-config`,
 `--clang` and `--llvm-license` to the packager.
 
-`--host-lto thin` (with `--linker`, for example `/usr/bin/ld.lld-18`) and PGO
-optimize LLVM itself, not the linked application. For PGO, build an SDK with
-`--instrument`, package it, run representative training links with
-`LLVM_PROFILE_FILE` set, merge the profiles with the host compiler's
-`llvm-profdata merge`, and rebuild from the same revision and host compiler
-with `--pgo-profile=FILE`. Do not distribute the instrumented package or train
-on the applications used for performance validation. Both options are opt-in.
+`--host-lto thin` and `--instrument`/`--pgo-profile=FILE` optimize LLVM
+itself. Do not distribute the instrumented package or train on the
+applications used for performance validation.
 
 `scripts/build-wasm-wine-backend.py` cross-builds a static MinGW Windows
 backend with the helper embedded in libLTO, for Wine testing only.
@@ -402,9 +315,6 @@ supplied it), the LLVM runtime it loads and the helper's candidates, by
 size and times; these are not listed in `--dependency-file`. A link with
 `-mllvm` options, which can write files of their own, keeps linking in full.
 
-Mixed native/bitcode definitions follow strength and original input order,
-including duplicate-definition policies. Wrapping uses per-symbol
-`LinkerRedefined` resolutions, so other IR optimization proceeds normally.
-Unused IR is internalized while native references, exports, wrapped symbols
-and partial-link symbols are preserved. These controls are tested with LLVM 18
-and compared with the pinned LLVM 22 `wasm-ld`.
+Mixed native/bitcode definitions follow strength and original input order.
+Wrapping uses per-symbol `LinkerRedefined` resolutions, so other IR
+optimization proceeds normally.

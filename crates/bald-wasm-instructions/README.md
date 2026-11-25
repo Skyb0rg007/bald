@@ -5,10 +5,6 @@ reports the original byte spans of type, `ref.func`, runtime data, runtime
 element and `table.init` table operands. `bald-wasm-code-relocs` does the
 symbol and segment bounds checks, relocation matching and overlap checks.
 
-Flat bodies need no allocation; nested control frames use a stack. Branch and
-catch tables are skipped without building operand vectors. Reads use
-`bald-wasm-binary` and the packed value codec from `bald-wasm-value-types`.
-
 The opcode table covers scalar, memory32/memory64, multi-memory, SIMD, relaxed
 SIMD, atomics, bulk memory, reference, GC and exception encodings. Type-bearing
 descriptor, continuation and shared-atomic instructions are rejected; some
@@ -31,6 +27,4 @@ cargo bench -p bald-wasm-instructions --bench scan
 cargo +nightly fuzz run wasm_instructions
 ```
 
-For instruction-heavy whole links, run
-`scripts/bench-wasm-elements.py --workload instructions`; it checks byte
-equality and Node execution before timing.
+Whole-link benchmark: `scripts/bench-wasm-elements.py --workload instructions`.

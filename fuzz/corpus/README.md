@@ -20,10 +20,8 @@ descriptive names.
 | `coff_structured/` | Valid COFF objects plus structure-aware mutations |
 | `wasm_input/` | Wasm object, archive-member, and shared-module parsers, with raw and structure-aware mutations |
 
-The `wasm_input` harness also synthesizes native, recursive-GC, and passive
-data/element GC relocatable seeds, so new campaigns reach linking metadata,
-type-group validation, segment-index checks, and relocation handling
-immediately. The other targets in `fuzz/Cargo.toml` have no committed seeds.
+The `wasm_input` harness also synthesizes relocatable seeds, so new campaigns
+reach linking metadata immediately. Other targets have no committed seeds.
 
 Run or minimize a corpus:
 
@@ -33,6 +31,5 @@ cargo +nightly fuzz cmin parse_object
 ```
 
 Commit a new input only when it adds coverage, preserves a regression, or
-survives `cmin`. The fuzz package is outside the workspace, so ordinary tests
-do not build it; `scripts/test-all.sh` checks every fuzz target and runs the
-`codec_contracts` test.
+survives `cmin`. The fuzz package is outside the workspace; `scripts/test-all.sh`
+builds every target and runs the `codec_contracts` test.

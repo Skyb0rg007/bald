@@ -16,10 +16,8 @@ and reject SIMD constants, while element heap operands use the reference-type
 codec. Differential tests cover the legacy five-byte negative heap-operand
 case.
 
-Binary reads and integer writes use `bald-wasm-binary`; heap and reference
-types use `bald-wasm-value-types`. wasmparser and wasm-encoder are dev
-dependencies only: the previous implementation is kept as a differential test,
-benchmark and fuzz oracle.
+wasmparser and wasm-encoder are dev dependencies only: the previous
+implementation is kept as a differential oracle.
 
 ```sh
 cargo test -p bald-wasm-const-expr
@@ -27,5 +25,4 @@ cargo bench -p bald-wasm-const-expr --bench expressions   # or --bench globals
 cargo +nightly fuzz run wasm_const_expr
 ```
 
-`scripts/bench-wasm-elements.py` is the synthetic whole-link benchmark. It
-builds GC objects, checks byte equality and Node execution, then times links.
+`scripts/bench-wasm-elements.py` is the whole-link benchmark.

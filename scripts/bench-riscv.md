@@ -12,12 +12,8 @@ Prepare inputs separately from timing:
 uv run --script scripts/prepare-riscv-benchmarks.py --directory /tmp/riscv-inputs
 ```
 
-The workloads cover GP relaxation at 512 and 16,384 pairs, disabled-relaxation
-controls (`--no-relax`, `--no-relax-gp`), C object links, archives at three
-extraction densities, section GC, debug output, glibc, and C++ with libstdc++
-and exceptions. Inputs target RV64GC with the double-float ABI. The runner
-rejects any other population, including old 19-case manifests; regenerate
-them. Do not pool 19-case results with 18-case aggregates. The
+Inputs target RV64GC with the double-float ABI. The runner rejects old
+19-case manifests; do not pool them with 18-case results. The
 [overlap audit](benchmark-overlap-audit.md) records why each row is kept.
 
 The host needs the RISC-V GCC/G++ cross toolchain and libraries, qemu-user,
@@ -60,29 +56,13 @@ taskset -c 24-39 uv run --script scripts/bench-riscv.py \
   --directory /tmp/riscv-scorecard
 ```
 
-- `--directory` must be new.
-- `--threads N ...` runs an explicit scaling diagnostic instead (`0` means
-  automatic).
-- `--samples` and `--confirmation-samples` default to 12 and 24.
+`--directory` must be new. Finish compilation, profiling and other tests
+before timing.
 
-Finish compilation, profiling, other tests, and compression before timing.
+## Acceptance
 
-## Measurement and acceptance
-
-The campaign uses balanced arm order, fresh output files, warm inputs, and
-disabled Bald caches. Time is measured at the direct-exec boundary;
-instructions and GNU time peak RSS are collected in separate runs. Linkers run
-on the host and QEMU validates the RISC-V outputs outside timing, so results
-say nothing about linking on RISC-V hardware. The scorecard measures no-fork
-mode, not forked caller latency.
-
-Per-case paired geometric means use 95% Student-t intervals; wins require the
-upper bound below one in both passes, with no practical margin or suite-wide
-adjustment. Unavailable or invalid comparator outputs stay in the report and never
-count as wins. Bald must pass every runtime check, match the `before` output
-bytes, and stay within 3% instruction growth in both passes.
-
-Every successful arm is traced for resolved-input provenance, and input and
-tool identities are rechecked after timing. `report.json` keeps raw samples,
-commands, failures, resource measurements, and all paired confidence
-intervals.
+Linkers run on the host and QEMU validates outputs outside timing, so results
+say nothing about linking on RISC-V hardware, and no-fork mode is measured.
+Wins need the 95% upper bound below one in both passes (no practical margin or
+suite-wide adjustment). Bald must pass every runtime check, match the `before`
+output bytes, and stay within 3% instruction growth in both passes.

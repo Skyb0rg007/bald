@@ -1,17 +1,30 @@
 # AArch64 PAuth ABI metadata
 
-PAuth core information is a pair of unsigned 64-bit values: platform and signing-schema version. Bald preserves both words of `GNU_PROPERTY_AARCH64_FEATURE_PAUTH` (`0xc0000001`, exactly 16 payload bytes), in either ELF byte order. The first marked selected object chooses the output identity. Another marked object must match both words; an unmarked object does not erase that identity. An explicit invalid identity `(0,0)` remains distinct from an absent marking.
+PAuth core information is two unsigned 64-bit words: platform and
+signing-schema version, from `GNU_PROPERTY_AARCH64_FEATURE_PAUTH`
+(`0xc0000001`, exactly 16 payload bytes) in either byte order. The first marked
+object chooses the output identity; other marked objects must match both
+words; unmarked objects do not erase it. An explicit invalid `(0,0)` is
+distinct from no marking.
 
-Under the LLD driver, `-z pauth-report=none|warning|error` controls reports for unmarked objects when some selected object is marked. The default is `none`, the final setting wins, and an omitted or unknown value is an error. Incompatible marked identities always fail, independently of this setting. Reporting enabled on another architecture is rejected after target selection.
+Under the LLD driver, `-z pauth-report=none|warning|error` (default `none`,
+last wins) reports unmarked objects when some object is marked. Incompatible
+marked identities always fail. Shared libraries keep their own identity but
+their `PT_GNU_PROPERTY` notes are validated, including unused `--as-needed`
+ones. GNU `--just-symbols` donors contribute notes; LLD treats donors as
+unmarked.
 
-Shared libraries keep their own signing identity and do not select or conflict with the output identity. Bald still validates their loader-visible `PT_GNU_PROPERTY` notes, including notes outside section ranges and unused `--as-needed` libraries. GNU `--just-symbols` donors contribute notes and required attributes; LLD ignores donor sections and treats each donor as unmarked for reporting.
+`aeabi_pauthabi` attributes carry the same information in ULEB128 tags 1 and
+2. Attribute `(0,0)` is unmarked and `(0,1)` maps to GNU invalid `(0,0)`;
+`(0,N)` for `N>1` and malformed encodings are rejected. A note and attributes
+on one object must agree after normalization. Unknown required vendors and
+PAuth tags are rejected.
 
-Modern `aeabi_pauthabi` attributes supply the same information through ULEB128 tags 1 and 2. Attribute `(0,0)` is unmarked; attribute `(0,1)` maps to GNU invalid `(0,0)`. Reserved `(0,N)` attribute pairs for `N>1` and overflowing/malformed PAuth encodings are rejected. A note and attributes on the same object must agree after normalization. Output core information is normalized into the GNU property note. When an attributes blob is emitted, it also carries the required PAuth subsection with the same full-width identity; invalid GNU `(0,0)` becomes attribute `(0,1)`. Unknown required vendors and PAuth tags are rejected, while unknown optional data may be skipped.
+This follows the [Arm PAuth core-information definition](https://github.com/ARM-software/abi-aa/blob/main/pauthabielf64/pauthabielf64.rst#core-information)
+and [build-attribute mapping](https://github.com/ARM-software/abi-aa/blob/main/buildattr64/buildattr64.rst#aeabi_pauthabi-and-gnu-program-properties).
+Two deliberate differences from LLD 23.1.1: it truncates attribute values
+above 32 bits (accepting incompatible identities), and it compares notes and
+attributes before normalization (rejecting equivalent invalid encodings).
 
-The implementation follows the [Arm PAuth ABI core-information definition](https://github.com/ARM-software/abi-aa/blob/main/pauthabielf64/pauthabielf64.rst#core-information) and [the build-attribute mapping](https://github.com/ARM-software/abi-aa/blob/main/buildattr64/buildattr64.rst#aeabi_pauthabi-and-gnu-program-properties). There are two deliberate corrections to pinned LLD 23.1.1: its attribute storage truncates values above 32 bits, potentially accepting incompatible signing identities, and its note/attribute comparison rejects equivalent invalid encodings before normalization. Bald preserves all 64 bits and compares the normalized identities. The executable reference oracle records these differences explicitly.
-
-`GnuProperty` is a 24-byte output-layout record with inline storage for the second payload word. This applies to the small merged property list, not symbols or relocations. PAuth per-object vectors remain unallocated unless a PAuth note or attribute is present; ordinary links do not initialize tables or allocate PAuth state.
-
-The metadata is integrated with the [authenticated relocation implementation](aarch64-pauth.md). There is no blanket rejection of PAuth-marked objects.
-
-Run focused tests with `cargo test --profile ci-test -p bald-gnu-property-metadata -p bald-gnu-properties -p bald-layout-records -p bald-args`. Run the actual ELF64LE/BE LLD oracle with `cargo test --profile ci-test -p bald-gnu-property-metadata --test lld_pauth -- --ignored --nocapture`; `BALD_REFERENCE_LLD` can select the pinned binary explicitly.
+The LLD oracle test is
+`cargo test --profile ci-test -p bald-gnu-property-metadata --test lld_pauth -- --ignored --nocapture`.

@@ -1,8 +1,4 @@
-# bald — design and performance strategy
-
-Bald separates input ownership, resolution, layout, and output writing into
-explicit phases. [README.md](README.md) covers usage and supported formats;
-[BENCHMARKS.md](BENCHMARKS.md) defines the measurement protocol.
+# bald — design
 
 ## Core principles
 
@@ -33,8 +29,8 @@ explicit phases. [README.md](README.md) covers usage and supported formats;
    is a pure function of the inputs, never by completion order; see the
    [output order policy](docs/output-order-policy.md).
 
-7. **Measure everything.** `--stats` prints per-phase wall times. Every
-   optimization lands with a measurement.
+7. **Measure everything.** Every optimization lands with a measurement
+   (`--stats` prints per-phase wall times).
 
 ## Current pipeline
 
@@ -62,35 +58,22 @@ primitives but keep format-specific phase types.
 
 ## Output reuse and process lifetime
 
-Output reuse rolls back on failure. Incremental patches match a full link in
-behavior; some do not preserve its bytes. On supported Unix paths
-Bald forks before creating workers: the
-parent returns after the output is committed and the child finishes teardown
-(`--no-fork` disables this).
-
-Preloading and daemon mode are non-goals. Unsupported features are rejected
-when accepting them would change link semantics; see the
-[compatibility reference](docs/compatibility.md) for format limitations.
+Output reuse rolls back on failure. On Unix Bald forks before creating
+workers: the parent returns after the output is committed and the child
+finishes teardown (`--no-fork` disables this). Preloading and daemon mode are
+non-goals. Unsupported features are rejected when accepting them would change
+link semantics.
 
 ## Testing strategy
 
-- Integration tests compile real C/asm with the system compiler, link with
-  Bald, execute the result, and check exit codes and stdout. Behavior, not
-  byte diffs, is ground truth.
-- Error-path tests check that diagnostics (undefined and duplicate symbols)
-  name the symbol and file.
-- Format-aware structural checks use the GNU and LLVM object tools.
-- Differential suites compare ELF, Mach-O, and PE/COFF behavior and metadata
-  with the relevant reference linkers.
-- Coverage-guided parser targets and semantic fuzzers exercise malformed
-  inputs as well as valid resolution, layout, relocation, and incremental
-  behavior.
-- `scripts/test-all.sh` is the ordinary project gate. It runs the test and
-  harness suites, compiles the separate fuzz workspace, and reports every
-  dependency-gated test body that skip-passed. `--full` adds the differential,
-  fuzz, incremental-soak, self-host, and execute-what-you-link sweeps.
+- Integration tests compile real C/asm, link with Bald, execute the result,
+  and check exit codes and stdout. Behavior, not byte diffs, is ground truth.
+- Differential suites compare behavior and metadata with the reference
+  linkers; fuzzers cover malformed inputs and valid resolution, layout,
+  relocation and incremental behavior.
+- `scripts/test-all.sh` is the project gate and reports every
+  dependency-gated test that skip-passed. `--full` adds the differential,
+  fuzz, incremental-soak, self-host and execute-what-you-link sweeps.
 
-## Benchmarking
-
-Methodology and results are in [BENCHMARKS.md](BENCHMARKS.md); rejected
-experiments are in the [performance notes](docs/performance-notes.md).
+Rejected performance experiments are in the
+[performance notes](docs/performance-notes.md).

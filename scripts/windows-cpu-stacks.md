@@ -2,7 +2,7 @@
 
 Use these helpers for attribution, never for scored comparisons (see
 [Windows performance targets](windows-perf.md)). Keep raw traces and exports on
-the benchmark machine; summarize findings in the commit message.
+the benchmark machine.
 
 `windows-cpu-stacks.wprp` records sampled CPU stacks, all page faults, context
 switches, and process/thread and image events into a 512 MiB memory buffer. It
@@ -32,10 +32,8 @@ if ($linkExit) { throw "Link failed: $linkExit" }
 ```
 
 Never cancel another recording; pick a different instance name if this one is
-in use. Enter the link/stop block only after `wpr -start` succeeds. `finally`
-covers ordinary errors, but after a dropped SSH session, check the recorder and
-process state before retrying. Afterwards, validate and hash the outputs and
-reclaim them through the normal benchmark harness.
+in use. After a dropped SSH session, check the recorder and process state
+before retrying.
 
 ## Headless export
 

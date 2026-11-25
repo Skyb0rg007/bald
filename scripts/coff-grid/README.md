@@ -28,12 +28,8 @@ compared by their structural *shape*. Mismatches are triaged against
     python3 scripts/coff-grid/grid.py warm --arch amd64 --jobs 4        # warm vs cold relinks, ~15 min (Warm mode)
 
 `run` and `report` take `--fail-on-untriaged`: they exit non-zero when bald
-panicked or a mismatch matches no rule. `run` ends by printing the summary
-and writing `results/report.txt`, laid out as the ELF grid's report: per
-machine the run and shape verdicts of each family, the mismatch count by
-kind, personality and class, and the open (untriaged + `bug`) signatures;
-then clusters, UNTRIAGED first, then the confirmed bugs, then one section
-per rule. `report -v` lists every signature.
+panicked or a mismatch matches no rule. `run` writes `results/report.txt`,
+laid out as the ELF grid's report.
 
 Requirements: `llvm-mc`, `llvm-dlltool` and `clang` (LLVM 18 here) for the
 MSVC triples, the MinGW binutils (`x86_64-w64-mingw32-ld`,
@@ -55,25 +51,17 @@ a pipe.
 | `COFF_GRID_LLVM_MC`, `_DLLTOOL`, `_CLANG`, `_WINE` | from `PATH` | tools |
 | `COFF_GRID_RULES` | `known-differences.toml` here | rules file |
 
-Disk: a full run keeps about 10 MB (`results/<machine>.jsonl`,
-`.meta.json`, `report.txt`) plus `common/` (~0.3 MB per machine). Each
-cell's work directory (~110 KB: six links, six runs) is deleted after
-judging unless `--keep`; sources are deterministic, so `grid.py one ID`
-rebuilds any cell.
+Each cell's work directory is deleted after judging unless `--keep`;
+sources are deterministic, so `grid.py one ID` rebuilds any cell.
 
 ## Code layout and what is shared with the ELF grid
 
-A separate directory rather than a mode of `reloc-grid`: the cell model,
-link commands, runner and shape reader have nothing ELF in common, while
-the judging and triage machinery is reused unchanged. `coff_triage.py`
-loads `scripts/reloc-grid/triage.py` by path (as `rg_triage`) for the
-outcome signatures (`sig`), error-line stems (`stem`), addend classes and
-the rule glob matcher, and `grid.py` loads `scripts/reloc-grid/grid.py` (as
-`rg_grid`) for `sh` and `first_line`. Nothing in `reloc-grid` was edited,
-so ELF behaviour cannot change. (The warm mode later split the ELF grid's
-`Ctx.link_one` into `link_cmd` and `finish`, with the same commands.) The
-module names here (`coff_config`, `coff_cells`, `coff_triage`,
-`coff_warm`) avoid `reloc-grid`'s `config`/`triage`/`warm`.
+The cell model, link commands, runner and shape reader are PE-specific; the
+judging and triage machinery is `reloc-grid`'s, loaded by path
+(`coff_triage.py` loads `scripts/reloc-grid/triage.py` as `rg_triage`,
+`grid.py` loads `scripts/reloc-grid/grid.py` as `rg_grid`). The module
+names here avoid `reloc-grid`'s `config`/`triage`/`warm`, since both
+directories are imported by path.
 
 - `grid.py`: driver (`run`, `report`, `one`, `list`), link commands, Wine
   runner, oracle (`judge`, `judge_shape`), bald snapshot.
@@ -197,47 +185,10 @@ re-applies them without linking and lists rules that matched nothing.
 
 ## Regression tests
 
-The confirmed bugs below are fixed, and their fixes are pinned by tests:
-`crates/bald/tests/pe/mingw_gnu.rs` (`gnu_relocation_reach_follows_bfd`)
-and `crates/bald-pe-gnu-reach` cover CG-2 to CG-5. CG-1 was settled the
-other way: LLD's silent REL32 truncation is classed as an LLD bug
-(`REF-LLD-rel32-wrapped`), and bald refuses it in every personality. A new
-finding gets such a test with its fix; the shell repros the results below
-mention have been removed.
-
-## Results (2026-10-22, debug bald built 19:04, GNU ld 2.41.90.20240122 (Ubuntu's 2.42), LLD 23.1.1, Wine 9.0)
-
-| machine | cells | links | runs | runtime (4 jobs) | mismatches | signatures | open signatures after rules |
-|---|---|---|---|---|---|---|---|
-| amd64 | 5,754 | 34,524 | Wine | 1,942 s | 1,998 (1,130 cells) | 47 | 17 (CG-1…CG-4, all `bug`) |
-| i386 | 2,806 | 16,836 | Wine | 578 s | 391 (269 cells) | 13 | 3 (CG-3, CG-5) |
-| arm64 | 1,954 | 9,770 | static | 74 s | 905 (304 cells) | 30 | 0 |
-
-No bald panics and no untriaged mismatch; every open signature is a
-confirmed bug with a repro:
-
-- CG-1: bald as ld.lld's MinGW driver applies GNU ld's absolute-reach
-  check (REL32/REL32_k/ADDR32NB to an absolute symbol out of reach), where
-  LLD's MinGW driver links.
-- CG-2: GNU mode exempts every undefined weak target from that check; GNU
-  ld exempts only plain REL32 (ADDR32NB and REL32_1..5 are refused).
-- CG-3 (low): GNU mode refuses SECREL against an absolute symbol (GNU ld
-  writes its value) and writes lld-link's sentinel for SECTION against one
-  (GNU ld writes 0).
-- CG-4 (low): GNU mode's ADDR32NB range for absolute targets is
-  [-2^32, 2^32); BFD's bitfield check is [-2^31, 2^32).
-- CG-5 (low): GNU mode never range-checks i386 REL32 (GNU ld: DISP32).
-
-The rest are reference bugs (LLD truncating ADDR32 and wrapping REL32
-silently, LLD rejecting the `*_ABSOLUTE` type, LLD writing no base
-relocation for ARM64 ADDR32, GNU ld writing base relocations for
-SECREL/SECTION, GNU ld's SECREL to a defaulted weak external and its
-"0-bit reloc in dll") and documented choices (bald's own `.idata`/`.edata`
-sections change the SECTION sentinel; ARM64 ADR/ADRP to an absolute
-address out of reach becomes a MOVZ). None of ff79dcc5d:CORRECTNESS-BACKLOG.md's
-Y9/Y19/Y27 items re-appears: Y19-2 (REL32 to an undefined weak refused in
-GNU mode) stays fixed, and CG-2 is the part of GNU ld's behaviour that fix
-made too broad.
+A confirmed bug gets a test with its fix (for example
+`crates/bald/tests/pe/mingw_gnu.rs` and `crates/bald-pe-gnu-reach`). LLD's
+silent REL32 truncation is classed as an LLD bug (`REF-LLD-rel32-wrapped`);
+bald refuses it in every personality.
 
 ## Warm mode
 
@@ -272,23 +223,8 @@ copies per relink, the rest stays in `common/`.
   byte differences are classified `documented` (`DOC-pe-replace` in
   `warm-known-differences.toml`); its run result must still match.
 
-Results: `results/<arch>.warm.jsonl`, `.warm.meta.json`,
-`results/report-warm.txt`.
-
-### Warm results (2026-10-23, debug bald built 07:57, Wine 9.0, 4 jobs)
-
-| run | cells sampled (of 5,754) | relinks | runtime | warm null / patch / replace / full | divergences |
-|---|---|---|---|---|---|
-| amd64, incr, lld-link + ld | 403 | 7,862 | 909 s | 693 / 3 / 2,567 / 4,599 | 827 `bytes`, all `DOC-pe-replace` |
-| amd64, incr + plain, lld-link + ld.lld (`--seed 1 --budget 300`) | 85 | 3,260 | 315 s | 146 / 0 / 552 / 2,562 | 176 `bytes`, all `DOC-pe-replace` |
-
-The samples cover every type/form, target and output. Every byte
-difference comes from a re-placing patch (`grow`, `pad`, and `addend`,
-`bytes`, `vis`, `move_obj` edits that re-place) and every re-placed image
-runs as its cold link does; no in-place patch or null link differs, no warm
-link fails or succeeds alone, no panic. `plain` links are always full
-(no cache). `rename` always links in full ("input-path renames" are a
-documented full-link case), as does `opt`.
+`plain` links are always full (no cache); `rename` and `opt` always link
+in full.
 
 ## Limitations
 

@@ -19,7 +19,3 @@ cargo test -p bald-wasm-sections
 cargo +nightly fuzz run wasm_sections -- -max_total_time=60
 cargo bench -p bald-wasm-sections --bench framing
 ```
-
-The benchmark measures framing alone against the previous wasmparser archive
-path (including its bulk code-body skip), with four warmup pairs and 31 alternating samples, over tiny objects, many
-functions, large bodies and large data sections.

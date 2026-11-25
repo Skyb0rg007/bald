@@ -1,28 +1,11 @@
 # Windows performance targets
 
-This runbook covers Bald's native Windows application benchmarks against the
-RAD Linker and LLD: the workloads, how to prepare and measure them, and the
-rules a result must meet. Host setup and the synthetic `bench-pe.ps1` loop are
-in [Native Windows bootstrap](README.md#native-windows-bootstrap).
+Native Windows application benchmarks against the RAD Linker and LLD. Host
+setup and the synthetic `bench-pe.ps1` loop are in
+[Native Windows bootstrap](README.md#native-windows-bootstrap).
 
-## Current result
-
-The 2026-09-30 application comparison
-at `6320add1` covers the six public application workloads against RAD
-0.9.28-alpha (ordinary and large pages) and LLD 22.1.8 on a Ryzen 9 9900X.
-Bald leads the faster RAD configuration on median and mean for every
-workload, with every paired 95% interval in its favor, and wins 47 of 48
-measured rounds. It saves 21.7% (Blender) to 40.0% (SQLite) of median link
-time. The one lost round is a slow Blender sample; both large-page linkers
-varied on that workload.
-
-Chromium was last measured in the
-2026-09-09 comparison
-at `b1594806` on a Ryzen 9 7950X: 16.02 s versus 28.29 s for RAD with large
-pages. That run also covered the six applications and won all 56 pairs.
-
-The runs are fresh full links with `BALD_CACHE=0` and warm filesystem caches;
-they say nothing about cold-disk or first-link-after-boot performance.
+Results are in [BENCHMARKS.md](../BENCHMARKS.md#pecoff-windows). They are
+fresh full links with warm caches and say nothing about cold-disk performance.
 
 ## Targets
 
@@ -35,30 +18,20 @@ uses these applications:
 | UE5 Editor | Win64 Shipping | Needs the corresponding Unreal source/build inputs |
 | Fortnite Game | Win64 Debug | Needs Epic's game source or a supplied link reproduction |
 
-RAD's chart uses RADLink 0.9.13, including a large-pages arm, on a 64-core
-Threadripper PRO 3995WX with 256 GiB RAM. Those numbers are not baselines for
-other machines. Run the installed RAD on the same host as Bald and record its
-binary hash. A new Chromium build is the same application target, not the
-unpublished inputs from that chart. No UE5 or Fortnite result is claimed.
+RAD's chart (RADLink 0.9.13 on a 64-core Threadripper PRO) is not a baseline
+for other machines: run RAD on the same host as Bald. No UE5 or Fortnite
+result is claimed.
 
 ## Comparison rules
 
-- Preserve each workload's inputs, response file, build arguments, source and
-  tool revisions, output sizes and checksums.
-- Replay identical inputs with matching GC, ICF, LTO, debug and
-  incremental-link settings. Record unsupported flags or inputs as
-  compatibility failures; never drop them silently from one linker's command.
-- Disable Bald's persistent reuse with `BALD_CACHE=0`. The harness scripts
-  set it for every linker invocation.
-- Validate every output before it counts. A successful link and a parseable
-  PDB do not establish debug equivalence: check execution, source breakpoints,
-  typed locals and stack walking.
-- Run balanced, repeated full links with fresh outputs. Report paired
-  intervals. Keep cold-cache and warm-cache results separate.
-- Include RAD's large-pages mode as its own arm. Never compare only against a
+- Replay identical inputs with matching GC, ICF, LTO, debug and incremental
+  settings. Record unsupported flags as compatibility failures; never drop
+  them silently from one linker's command.
+- Validate every output. A successful link and a parseable PDB do not
+  establish debug equivalence: check execution, source breakpoints, typed
+  locals and stack walking.
+- Include RAD's large-pages mode as its own arm; never compare only against a
   weaker RAD configuration.
-- Commit code and concise aggregate summaries only, never generated run
-  directories or raw evidence archives.
 
 RAD 0.9.28-alpha accepts `/guard:cf` but emits no CFG function table and no CET
 compatibility metadata; Bald and the reference outputs keep both. RAD's Chromium
@@ -122,24 +95,10 @@ Set-Location C:\src\bald
 uv run --script scripts/bench-iterate-chromium-windows.py
 ```
 
-This builds Bald with a persistent dependency cache and runs one Chromium link
-with `--stats`. It accepts uncommitted edits. Source bytes are fingerprinted
-before and after the build, so changed sources rebuild workspace and patched
-local packages even when a transfer preserved old mtimes; registry
-dependencies stay cached. The executable, logs, source identity and phase/wall
-times go to `iteration-<UTC>` under `--evidence` (default
-`C:\Users\Administrator\bald-results\chromium-link`). Diagnostic outputs go to
-`out\BaldPerf\.bald-iteration` and are replaced by the next run.
-
-Native runtime and debugger checks run for each new DLL/PDB/import-library
-hash. They are reused only when the output hashes and validation context
-(inputs, runtime support files, probe scripts, debugger binaries, Windows
-version) match; `--fresh-validation` bypasses reuse. The report is one
-as-is-cache sample with no warmup or interval, shown next to the latest
-completed comparison of the same inputs; `--reference-report PATH` picks a
-different baseline. A source edit took about 83 s versus about 29 minutes for a
-full comparison.
-A per-build lock prevents concurrent iterations and comparisons.
+This builds Bald (uncommitted edits included; sources are fingerprinted, so
+transfers that preserve old mtimes still rebuild) and runs one Chromium link
+with `--stats` and native checks: about 83 s against 29 minutes for a full
+comparison. It is one as-is-cache sample, not a measurement.
 
 ### Full comparison
 
@@ -159,45 +118,20 @@ last error of `AdjustTokenPrivileges`, which can succeed without assigning the
 privilege ([Microsoft documentation](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges)).
 It never grants account rights.
 
-The harness requires a clean checkout and a quiet host. It builds Bald from the
-locked dependencies in a fresh directory and verifies the checkout did not
-change during the build. It checks the input inventory and linker hashes,
-records every command and raw sample, and preserves the original Chromium
-outputs. The report goes to `comparison-<UTC>/comparison.json` under
-`--evidence`.
-
-Outside the timers, each output is validated by the native probes, matched to
-its DLL/PDB hashes, then copied into a content-addressed archive and rehashed
-before the working filenames are reused. Only hash-identical outputs within an
-arm share a copy. `--artifact-root PATH` puts the archive on another volume
-(default: the experiment's `artifacts` directory). On Windows the copies and
-their rehashes use unbuffered I/O: through the file cache, about 29 GB of
-archive a round filled the standby list, and Bald's rounds 5-6 then ran
-15.6-19.1 s against 12.5 s because large pages and fresh memory had to be
-taken back from that cache. Use a volume with room for the archive (each
-Chromium run keeps about 110 GB). Each copy needs a 20 GiB
-reserve, and after warmups the harness requires room for every remaining
-artifact to differ. It never compresses or evicts. Reports include medians,
-means, ranges, sample standard deviations and paired intervals.
-
-Post-run modes (mutually exclusive):
-
-- `--validate-report PATH` rechecks each retained sample against its native
-  validation, even after build-tree outputs changed.
-- `--archive-report PATH` audits every retained sample and rejects
-  unvalidated reports, replaced artifacts and conflicting files.
-- `--finish-report PATH` completes an archive interrupted after all links and
-  checks finished. It keeps the original report and hash, checks sample order,
-  inputs and linker identities, and never reruns a link. Missing measurements,
-  changed inputs or overwritten unarchived outputs are rejected.
+The harness requires a clean checkout and a quiet host. Outside the timers
+each output is validated and copied into a content-addressed archive
+(`--artifact-root PATH`; each Chromium run keeps about 110 GB). The copies use
+unbuffered I/O: through the file cache, about 29 GB of archive a round filled
+the standby list, and Bald's later rounds slowed from 12.5 s to 15.6-19.1 s
+because large pages had to be taken back from that cache. `--validate-report`,
+`--archive-report` and `--finish-report` recheck or complete a finished run
+without relinking.
 
 ### Native probes
 
 The harness runs the probes in `scripts/windows-probes/`:
 
-- `chromium-runtime-probe.ps1` runs a headless DOM check with a fresh profile
-  in a directory keyed by DLL hash and run tag. It keeps its own copy of the
-  candidate and preserves failed output and timeout evidence.
+- `chromium-runtime-probe.ps1` runs a headless DOM check with a fresh profile.
 - `chromium-runtime-system-probe.ps1` runs that probe as a temporary SYSTEM
   scheduled task. Under an SSH logon even the original Chromium build fails
   DPAPI initialization; the SYSTEM context is a headless smoke test, not
@@ -255,39 +189,20 @@ token. It keeps servicing logs and never restarts Windows itself.
 
 Preparation clones pinned sources under `D:\bald-workloads` (`--root`),
 compiles once, and captures the final link before temporary Rust/SCons
-response files disappear. Objects, archives and resources are copied into each
-application's capture directory. SDK libraries and compiler type-server PDBs
-stay in place, inventoried by path, size and SHA-256. Source pins, compiler
-identities and recipes are verified on reuse; a changed recipe needs a separate
-`--root`. `--only` selects a subset for `prepare-windows-apps.py`,
-`prepare-windows-llvm.py` and the benchmark scripts.
-
-Recipe details:
-
-- SCons is pinned to 4.10.1, the release that supports Visual Studio 2026.
-- The SQLite ZIP checksum is enforced before extraction and on reuse.
-- LLVM and Blender install CMake 3.31.6 and Ninja 1.11.1.4 into the corpus
-  Python environment. LLVM disables optional zlib, zstd and libxml2.
-- Blender uses its pinned Windows dependency submodule
-  `a5426d2cc41dddeaea3dfa150c24798e02f757fc`. Its manifest and private
-  assemblies accompany every replay. A verified copy of its CRT/shared
-  libraries is cached on the output volume and hardlinked into each sample
-  directory, because Windows rejects cross-volume junctions for these
-  activation contexts.
+response files disappear. A changed recipe needs a separate `--root`.
+SCons is pinned to 4.10.1, the release that supports Visual Studio 2026.
+Blender's CRT/shared libraries are hardlinked into each sample directory from
+a copy on the output volume, because Windows rejects cross-volume junctions
+for these activation contexts.
 
 ### Comparison
 
-`bench-windows-apps.py` builds a fresh Bald release from a clean checkout and
-runs Bald, RAD, RAD with large pages and LLD on identical inputs. After one
-warmup per arm, it runs blocks of eight rounds in which every linker takes each
-position, and follows each linker (itself included), equally often. `--rounds`
-must be a multiple of eight (default 8); simple rotation does not balance
-predecessor effects.
-
-Link wall time includes linker subprocesses such as resource conversion.
-Compilation, hashing, execution and debugging are outside the timer. Every
-sample gets a fresh EXE/PDB, response file and logs, and must pass execution
-plus a live LLDB source breakpoint, typed-value and stack check:
+`bench-windows-apps.py` runs Bald, RAD, RAD with large pages and LLD in
+blocks of eight rounds in which every linker takes each position and follows
+each linker equally often (`--rounds` must be a multiple of eight; simple
+rotation does not balance predecessor effects). Link wall time includes
+linker subprocesses such as resource conversion. Every sample must pass
+execution plus a live LLDB breakpoint, typed-value and stack check:
 
 | Program | Functional check |
 | --- | --- |
@@ -298,13 +213,9 @@ plus a live LLDB source breakpoint, typed-value and stack check:
 | LLD | Links and runs a fixture returning 42; reports an undefined symbol |
 | Blender | Creates a mesh and evaluates a subdivision modifier in background mode |
 
-These are smoke and debug checks, not application test suites. The report
-records every attempt. A failed link or validation is excluded from claims but
-kept in the table; paired bootstrap intervals need all rounds to pass for both
-linkers, and any input or tool mutation invalidates the run. The `lld` workload
-is the program being linked, distinct from the `lld` comparison arm.
-`--diagnostic --bald <existing-binary>` does one link per arm and is ineligible
-for performance claims.
+These are smoke and debug checks, not application test suites.
+`--diagnostic --bald <existing-binary>` does one link per arm and supports no
+performance claim.
 
 ### Iteration
 
@@ -314,38 +225,16 @@ uv run --script scripts/bench-iterate-windows-apps.py --only blender
 uv run --script scripts/bench-iterate-windows-apps.py --only clang lld
 ```
 
-`--only` is required; the runner never runs RAD, LLD or the whole suite. It
-keeps its Cargo target, content-addressed linker snapshots, provenance and
-reports under `--state` (default `D:\bald-workloads\.bald-iteration`; use a
-drive with ample space). Changed source bytes rebuild local packages even with
-preserved timestamps, and an interrupted build invalidates the previous build
-key. `--bald <path>` skips the build and records the supplied tool.
-
-The first run hashes the whole input corpus. Later runs reuse that check when
-manifest content and file metadata match, which misses same-size edits with
-restored timestamps; `--fresh-inputs` forces hashing. Every new EXE/PDB gets
-fresh functional and LLDB validation and a hash audit before reclamation.
-Failed outputs are kept; `--keep-outputs` also keeps successful ones.
-`--repeat N` runs a diagnostic batch with idle settling once per application.
-Stage timings separate build, input verification, idle settling, linking,
-hashing, validation and reclamation.
-
-Iteration samples use the cache as-is and support no competitive claim. Once a
-candidate shows promise, run the balanced comparison and the relevant native
-tests. Over SSH, batch source transfers through one ControlMaster connection,
-wait for them to finish, then invoke the runner once; the benchmark host has
+`--only` is required. Input-hash reuse misses same-size edits with restored
+timestamps; `--fresh-inputs` forces hashing. Iteration samples support no
+competitive claim. Over SSH, batch source transfers through one
+ControlMaster connection and invoke the runner once: the benchmark host has
 shown intermittent pre-authentication resets.
 
 ## Incremental edit replay
 
-`bench-incremental-windows.py` measures the edit loop rather than fresh
-links. It keeps its own Debug LLVM worktree and build (`llvm-replay-src`,
-`llvm-replay-build` under `--root`), captures the final `clang.exe` link,
-and then replays source edits: each step edits one function of a clang or
-LLVM library source (`--kinds`: a comment that moves later lines, a new
-local, a debug print, a new helper), rebuilds the objects and static
-libraries with ninja, and times each arm's relink in its own output
-directory:
+`bench-incremental-windows.py` replays source edits to a Debug LLVM build
+and times each arm's relink of `clang.exe`:
 
 | Arm | Command |
 | --- | --- |
@@ -360,12 +249,9 @@ uv run --script scripts/bench-incremental-windows.py --prepare-only --root C:\ba
 uv run --script scripts/bench-incremental-windows.py --root C:\bald-workloads --bald <bald.exe> --steps 12
 ```
 
-Bald's `--stats` outcome (patched, null or full, with the fallback reason)
-is recorded per step, and every output runs `clang --version` and compiles
-a fixture outside the timer. `--edits-per-file` (default 3) revisits each
-file, as an edit loop does: a library member's first edit links in full
-and marks it hot, and its later edits can patch. Samples are single,
-unbalanced and diagnostic; they support no comparative claim.
+`--edits-per-file` (default 3) revisits each file, as an edit loop does: a
+library member's first edit links in full and marks it hot, and later edits
+can patch. Samples are diagnostic only.
 
 ## Profiling
 
@@ -375,20 +261,14 @@ stacks and page faults, see [Native Windows CPU and page-fault profiles](windows
 
 ## Windows-specific output and allocation
 
-- PDB MSF streams are written with disjoint parallel page writes into a fresh
-  file mapping on local fixed NTFS/ReFS volumes. Large DLL/EXE outputs use
-  mapped copies there when the kernel is at least 10.0.17763. Other volumes
-  and older kernels use buffered output. All paths share the rollback
-  transaction.
-- Allocations of at least 2 MiB, and the 2 MiB magazines that serve smaller
-  ones, use large pages when the account already holds
-  `SeLockMemoryPrivilege`. Bald enables that right only in its own process
-  token. A missing privilege or failed allocation falls back to pageable
-  memory. Once cumulative large-page allocation time across workers exceeds
-  64 ms plus 0.15 ms per allocated MiB, later requests use ordinary pages;
-  calls already in flight still finish, so this is not a latency bound.
-  `BALD_LARGE_PAGES=0` disables large pages. Benchmark reports record this
-  variable.
+- PDB streams and large outputs use parallel writes into a file mapping only
+  on local fixed NTFS/ReFS volumes (and for outputs, kernel 10.0.17763+);
+  elsewhere output is buffered.
+- Allocations of at least 2 MiB, and the 2 MiB magazines serving smaller
+  ones, use large pages when the account holds `SeLockMemoryPrivilege`. Once
+  cumulative large-page allocation time exceeds 64 ms plus 0.15 ms per MiB,
+  later requests use ordinary pages (fragmented memory makes large-page
+  allocation slow). `BALD_LARGE_PAGES=0` disables them.
 
 ## Regression commands
 
@@ -406,12 +286,6 @@ uv run --script scripts/test-bench-windows-apps.py
 uv run --script scripts/test-bench-iterate-windows-apps.py
 ```
 
-The PDB fixtures cover Clang and MSVC at both optimization levels: source
-breakpoints, initialized locals, recursive types, globals, folded aliases and
-stack frames. Two import cases that need GNU dlltool run on Linux only. The
-Linux workspace suite needs LLVM tools on `PATH`.
+Two import cases that need GNU dlltool run on Linux only.
 
-## Experiment records
-
-An archive-resolution reuse cache, for example, had zero hits on Blender and
-was removed.
+An archive-resolution reuse cache had zero hits on Blender and was removed.

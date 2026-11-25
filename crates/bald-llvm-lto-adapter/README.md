@@ -1,15 +1,9 @@
 # LLVM LTO adapter
 
-Discovers the shared C++ LTO helper and builds requests for synchronous,
-in-process compilation. Ordinary builds select the runtime and helper
-automatically. `cargo build` builds and embeds a helper against the installed
-LLVM SDK; when no external helper matches, discovery materializes the embedded
-helper in a private cache. For a different LLVM SDK or packaging, build a separate
-helper with `cargo run --locked -p bald-lto-build --` (or an installed
-`bald-lto-build`).
-[LTO.md](../bald-wasm/LTO.md) covers discovery order and packaging.
-`--lto-adapter=PATH` or `BALD_LTO_ADAPTER` remains an advanced override for
-helper development and troubleshooting; see [advanced overrides](../bald-wasm/LTO.md#advanced-overrides).
+Discovers the shared C++ LTO helper for in-process compilation; when no
+external helper matches, the embedded one is materialized in a private cache.
+[LTO.md](../bald-wasm/LTO.md) covers discovery order, packaging and
+[advanced overrides](../bald-wasm/LTO.md#advanced-overrides).
 
 The helper and libLTO must return the same LLVM-owned version-string address,
 not just matching version text, which detects two copies of the LLVM runtime.
