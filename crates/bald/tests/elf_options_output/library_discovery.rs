@@ -1,23 +1,9 @@
 #![cfg(target_os = "linux")]
 use crate::support::assemble;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use std::path::Path;
 use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-libsearch-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// `_start` calls `foo`; `foo.o` defines it; `baz.o` defines `baz`.
 fn objects(dir: &Path) {
@@ -32,7 +18,7 @@ fn ar(dir: &Path, args: &[&str]) {
 }
 
 fn link(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    Command::new(bald_as(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
 /// GNU ld 2.42 and 2.44 (`elf_link_add_archive_symbols`)
@@ -44,7 +30,8 @@ fn link(dir: &Path, personality: &str, args: &[&str]) -> Output {
 /// personality matches).
 #[test]
 fn a34_libsearch_02_gnu_refuses_an_archive_without_an_index() {
-    let dir = scratch("noindex");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     objects(&dir);
     ar(&dir, &["rcS", "libfoo.a", "foo.o"]);
     let out = link(&dir, "ld", &["start.o", "libfoo.a", "-o", "out"]);
@@ -63,7 +50,8 @@ fn a34_libsearch_02_gnu_refuses_an_archive_without_an_index() {
 /// "unable to find library -lfoo".
 #[test]
 fn a34_libsearch_03_nostdlib_ignores_script_search_dirs() {
-    let dir = scratch("nostdlib");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     objects(&dir);
     std::fs::create_dir_all(dir.join("d")).unwrap();
     ar(&dir, &["rcs", "d/libfoo.a", "foo.o"]);
@@ -90,7 +78,8 @@ fn a34_libsearch_03_nostdlib_ignores_script_search_dirs() {
 /// front and errors (bald's ld.lld personality matches).
 #[test]
 fn a34_libsearch_05_gnu_thin_archive_tolerates_a_missing_unneeded_member() {
-    let dir = scratch("thinmissing");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     objects(&dir);
     ar(&dir, &["rcsT", "libm.a", "foo.o", "baz.o"]);
     std::fs::remove_file(dir.join("baz.o")).unwrap();
@@ -104,7 +93,8 @@ fn a34_libsearch_05_gnu_thin_archive_tolerates_a_missing_unneeded_member() {
 /// zero-length members, nested archives.
 #[test]
 fn a34_libsearch_06_lld_warns_for_non_object_archive_members() {
-    let dir = scratch("junkmember");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     objects(&dir);
     std::fs::write(dir.join("junk.txt"), "hello text\n").unwrap();
     std::fs::write(dir.join("zero.o"), "").unwrap();
@@ -127,7 +117,8 @@ fn a34_libsearch_06_lld_warns_for_non_object_archive_members() {
 /// link fails.
 #[test]
 fn a34_libsearch_07_lld_fatal_warnings_covers_non_relocatable_archive_member() {
-    let dir = scratch("execmember");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     objects(&dir);
     let out = link(&dir, "ld.lld", &["-e", "baz", "baz.o", "-o", "exe.o"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

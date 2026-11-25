@@ -1,24 +1,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use crate::support::bald_bin;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-fixregress13-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    bin
-}
 
 fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(format!("{name}.c"));
@@ -72,7 +57,8 @@ int check(void) {
 fn a34_fixregress13_01_replaced_object_reading_data_bounds_sees_its_own_data() {
     let mut wrong = Vec::new();
     for (kind, flags) in [("pie", ["-pie", "-fPIE"]), ("nopie", ["-no-pie", "-fno-pie"])] {
-        let dir = scratch(kind);
+        let scratch = TestDir::new();
+        let dir = scratch.dir.path().to_path_buf();
         let cflags = ["-O1", flags[1]];
         let main = compile(&dir, "main", MAIN, &cflags);
         let lib = compile(&dir, "lib", BEFORE, &cflags);
@@ -126,7 +112,8 @@ int main(void) { int n = 0; for (int i = 0; i < 64; i++) n += payload[i] == 0x5a
 /// symbol in it reads them. Both programs below print 64 and exit 0.
 #[test]
 fn a34_fixregress13_02_eh_frame_hdr_input_payload_survives_the_header_writer() {
-    let dir = scratch("ehhdr");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let src = dir.join("payload.s");
     std::fs::write(&src, PAYLOAD_ASM).unwrap();
     let payload = dir.join("payload.o");
@@ -179,7 +166,8 @@ static volatile char zero[3000];
 int check(void) { zero[1] = dat[0]; return 41 + zero[1]; }
 "#;
     for (name, source) in [("code-bounds", code_bounds), ("unobserved-bounds", moved_data)] {
-        let dir = scratch(name);
+        let scratch = TestDir::new();
+        let dir = scratch.dir.path().to_path_buf();
         let main = compile(&dir, "main", MAIN, &["-O1", "-fPIE"]);
         let lib = compile(&dir, "lib", BEFORE, &["-O1", "-fPIE"]);
         let exe = dir.join("out");

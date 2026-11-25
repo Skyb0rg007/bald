@@ -3,17 +3,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::{run_ok, tools};
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 /// The address of `name` in `.symtab`.
 fn symbol_address(file: &Path, name: &str) -> String {

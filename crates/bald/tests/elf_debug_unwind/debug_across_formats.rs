@@ -2,17 +2,14 @@
 use crate::support::write;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const GNU_LD_244: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn tools(names: &[&str]) -> bool {
-    let missing: Vec<&&str> = names.iter().filter(|t| !have(t)).collect();
+    let missing: Vec<&&str> = names.iter().filter(|t| !available(t)).collect();
     if missing.is_empty() {
         return true;
     }

@@ -205,8 +205,3 @@ fn split(line: &str) -> Vec<String> {
         words.push(word);
     }
 }
-
-/// Does `program` run (`--version`)?
-pub fn have(program: &str) -> bool {
-    Command::new(program).arg("--version").output().is_ok_and(|out| out.status.success())
-}

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -82,7 +82,7 @@ impl Case {
 /// globs (`m_a01`, `m_a1*`), with `--gc-sections`, and for bitcode members.
 #[test]
 fn lld_undefined_glob_weak_reference_from_extracted_member_keeps_insertion_order() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: needs clang and llvm-ar");
         return;
     }
@@ -119,7 +119,7 @@ fn lld_undefined_glob_weak_reference_from_extracted_member_keeps_insertion_order
 /// already match LLD.
 #[test]
 fn lld_expression_reads_extract_after_undefined_glob() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: needs clang and llvm-ar");
         return;
     }

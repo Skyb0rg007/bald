@@ -1,16 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_lld, compile, run_ok, shared, tools};
+use crate::support::{compile, run_ok, shared, tools};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit40-lldres-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Link a PIE with clang through `linker` and run it: `Ok(stdout)` or
 /// `Err(link diagnostics)`.
@@ -49,14 +44,15 @@ fn lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library() {
     if !tools(&["clang"]) {
         return;
     }
-    let dir = scratch("dso-wrapper");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "mock", "int __wrap_fn1(void) { return 3000; }\n");
     let main = "#include <stdio.h>\nint fn1(void);\nint main(void) { printf(\"%d\\n\", fn1()); return 0; }\n";
     compile(&dir, "main", main, &["-flto"]);
     let args = ["-flto", "main.o", "-lmock", "-Wl,--wrap=fn1"];
     let reference = link_and_run(&dir, &reference_lld_path(Flavor::LdLld), &args, "ref.out");
     assert_eq!(reference.as_deref(), Ok("3000\n"), "reference LLD");
-    let bald = link_and_run(&dir, &bald_lld(&dir), &args, "bald.out");
+    let bald = link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald.out");
     assert_eq!(bald.as_deref(), Ok("3000\n"), "bald must bind the wrapped call to the shared wrapper");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -72,7 +68,8 @@ fn lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper() {
     if !tools(&["clang"]) {
         return;
     }
-    let dir = scratch("weak-wrap");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let main = "#include <stdio.h>\nextern int fn1(void) __attribute__((weak));\n\
                 int __wrap_fn1(void) { return 5; }\n\
                 int main(void) { printf(\"%d\\n\", fn1 ? fn1() : -2); return 0; }\n";
@@ -81,7 +78,7 @@ fn lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper() {
     let args = ["-flto", "main.o", "f.o", "-Wl,--wrap=fn1"];
     let reference = link_and_run(&dir, &reference_lld_path(Flavor::LdLld), &args, "ref.out");
     assert_eq!(reference.as_deref(), Ok("5\n"), "reference LLD");
-    let bald = link_and_run(&dir, &bald_lld(&dir), &args, "bald.out");
+    let bald = link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald.out");
     assert_eq!(bald.as_deref(), Ok("5\n"), "bald must keep the wrapper the weak reference was redirected to");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -96,7 +93,8 @@ fn lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_libr
     if !tools(&["clang", "readelf"]) {
         return;
     }
-    let dir = scratch("forced-weak");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "w", "__attribute__((weak)) int fn1(void) { return 9; }\nint other(void) { return 1; }\n");
     let main = "#include <stdio.h>\nint fn1(void) __attribute__((weak));\n\
                 extern int other(void) __attribute__((weak));\n\
@@ -105,7 +103,7 @@ fn lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_libr
     let args = ["main.o", "-Wl,--as-needed", "-lw", "-Wl,-u,fn1"];
     let reference = link_and_run(&dir, &reference_lld_path(Flavor::LdLld), &args, "ref.out");
     assert_eq!(reference.as_deref(), Ok("9 1\n"), "reference LLD");
-    let bald = link_and_run(&dir, &bald_lld(&dir), &args, "bald.out");
+    let bald = link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald.out");
     assert_eq!(bald.as_deref(), Ok("9 1\n"), "bald must keep libw.so for the forced strong reference");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -138,7 +136,8 @@ fn lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export
     if !tools(&["clang", "llvm-ar", "llvm-readelf"]) {
         return;
     }
-    let dir = scratch("anon-exclude");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(&dir, "a", "int g2(void) { return 2; }\n", &["-flto"]);
     compile(&dir, "main", "int g2(void);\nint main(void) { return g2() - 2; }\n", &[]);
     run_ok(Command::new("llvm-ar").current_dir(&dir).args(["rcs", "liba.a", "a.o"]), "llvm-ar");
@@ -147,7 +146,7 @@ fn lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export
     let reference = link_and_run(&dir, &reference_lld_path(Flavor::LdLld), &args, "ref.out");
     assert_eq!(reference.as_deref(), Ok(""), "reference LLD");
     assert_eq!(dynamic_names(&dir.join("ref.out"), "g2"), ["g2"], "LLD 23 exports the LTO-defined g2");
-    let bald = link_and_run(&dir, &bald_lld(&dir), &args, "bald.out");
+    let bald = link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald.out");
     assert_eq!(bald.as_deref(), Ok(""), "bald link");
     assert_eq!(dynamic_names(&dir.join("bald.out"), "g2"), ["g2"], "bald must export g2 like LLD 23");
     let _ = std::fs::remove_dir_all(&dir);

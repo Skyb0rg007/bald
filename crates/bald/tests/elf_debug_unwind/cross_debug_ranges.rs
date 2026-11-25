@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use crate::support::{run_ok, tools};
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_tools::available;
 
 /// `<compiler> -c` of `source`, written as `name` in `dir`.
@@ -12,14 +13,6 @@ fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str])
     let obj = src.with_extension("o");
     run_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
     obj
-}
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {

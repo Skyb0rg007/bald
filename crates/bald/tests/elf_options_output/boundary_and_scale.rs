@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -43,14 +43,6 @@ fn scratch(name: &str) -> Scratch {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     Scratch { dir, _turn: turn }
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
 }
 
 fn run(dir: &Path, program: &str, args: &[&str]) -> Output {
@@ -97,7 +89,7 @@ fn fastest(dir: &Path, personality: &str, envs: &[(&str, &str)], args: &[&str], 
     for round in 0..3 {
         let out_name = format!("{tag}-{round}.out");
         let start = Instant::now();
-        let out = Command::new(driver(dir, personality))
+        let out = Command::new(bald_as(dir, personality))
             .current_dir(dir)
             .envs(envs.iter().copied())
             .args(args)
@@ -122,7 +114,7 @@ fn fastest(dir: &Path, personality: &str, envs: &[(&str, &str)], args: &[&str], 
 /// functions: 0.8 s; 160,000: 4.3 s).
 #[test]
 fn a34_scale_01_unique_output_sections_code_fill_is_linear() {
-    if !have("as") {
+    if !available("as") {
         eprintln!("skipping: GNU as is missing");
         return;
     }
@@ -145,7 +137,7 @@ fn a34_scale_01_unique_output_sections_code_fill_is_linear() {
 /// s).
 #[test]
 fn a34_scale_02_script_output_section_lookup_is_linear() {
-    if !have("as") {
+    if !available("as") {
         eprintln!("skipping: GNU as is missing");
         return;
     }
@@ -200,13 +192,13 @@ fn macho_sdk(dir: &Path) -> PathBuf {
 /// instead of truncating its section ordinal back to a different section.
 #[test]
 fn a34_scale_03_macho_section_order_keeps_symbols_below_256() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc is missing");
         return;
     }
     let dir = scratch("macho256");
     let root = macho_sdk(&dir);
-    let bald = driver(&dir, "ld64.lld");
+    let bald = bald_as(&dir, "ld64.lld");
     let reference = reference_lld_path(Flavor::Ld64Lld);
     for overflow in [false, true] {
         for part in 0..2 {
@@ -260,7 +252,7 @@ fn a34_scale_03_macho_section_order_keeps_symbols_below_256() {
 /// reject the link.
 #[test]
 fn a34_scale_04_riscv32_jal_across_the_address_space_top_is_out_of_range() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc is missing");
         return;
     }
@@ -277,7 +269,7 @@ fn a34_scale_04_riscv32_jal_across_the_address_space_top_is_out_of_range() {
         ("ld", &["-m", "elf32lriscv", "--no-relax", "-T", "wrap.t", "wrap.o", "-o", "gnu.out"][..]),
         ("ld.lld", &["--no-relax", "-T", "wrap.t", "wrap.o", "-o", "lld.out"][..]),
     ] {
-        let out = Command::new(driver(&dir, personality))
+        let out = Command::new(bald_as(&dir, personality))
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
             .args(args)
@@ -298,7 +290,7 @@ fn a34_scale_04_riscv32_jal_across_the_address_space_top_is_out_of_range() {
 /// `.data`).
 #[test]
 fn a34_scale_05_elf_object_larger_than_4_gib_links() {
-    if !have("as") {
+    if !available("as") {
         eprintln!("skipping: GNU as is missing");
         return;
     }
@@ -312,7 +304,7 @@ fn a34_scale_05_elf_object_larger_than_4_gib_links() {
     let object = std::fs::read(dir.join("small.o")).unwrap();
     move_past_4_gib(&object, &dir.join("huge.o"));
     for personality in ["ld", "ld.lld"] {
-        let out = Command::new(driver(&dir, personality))
+        let out = Command::new(bald_as(&dir, personality))
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
             .args(["huge.o", "-o", &format!("{personality}.out")])
@@ -361,14 +353,14 @@ fn move_past_4_gib(object: &[u8], to: &Path) {
 /// `.dynsym` its table.
 #[test]
 fn a34_scale_06_gnu_shared_output_with_xindex_dynamic_symbols() {
-    if !have("as") || !have("readelf") {
+    if !available("as") || !available("readelf") {
         eprintln!("skipping: GNU as/readelf are missing");
         return;
     }
     let dir = scratch("dynxindex");
     std::fs::write(dir.join("many.s"), many_sections_source(33_000)).unwrap();
     ok(&run(&dir, "as", &["many.s", "-o", "many.o"]), "as");
-    let out = Command::new(driver(&dir, "ld"))
+    let out = Command::new(bald_as(&dir, "ld"))
         .current_dir(&dir)
         .env("BALD_CACHE", "0")
         .args(["-shared", "--unique=*", "many.o", "-o", "many.so"])

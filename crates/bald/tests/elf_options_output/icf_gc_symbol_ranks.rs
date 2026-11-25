@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::Path;
 use std::process::Command;
@@ -51,7 +51,7 @@ fn link_and_run(dir: &Path, bald: bool) -> Option<i32> {
 /// the output).
 #[test]
 fn lld_sysv_imported_ifunc_binds_after_archive_inserted_definitions() {
-    if !cfg!(target_arch = "x86_64") || !have("clang") || !have("ar") {
+    if !cfg!(target_arch = "x86_64") || !available("clang") || !available("ar") {
         eprintln!("skipping: needs an x86-64 host with clang and ar");
         return;
     }

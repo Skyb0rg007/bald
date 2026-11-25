@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::tool_available;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
@@ -19,7 +19,7 @@ fn dynamic_symbols(image: &Path) -> String {
 
 #[test]
 fn gnu_patch_exports_a_function_that_was_hidden() {
-    if !tool_available("gcc") || !tool_available("readelf") {
+    if !available("gcc") || !available("readelf") {
         eprintln!("skipping: gcc or readelf not available");
         return;
     }

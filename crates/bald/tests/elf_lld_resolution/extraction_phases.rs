@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use crate::support::have;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
@@ -52,7 +52,7 @@ static inline void say(const char *s, unsigned long n) {
 /// prints "crt0 board_init".
 #[test]
 fn lld_entry_member_is_extracted_before_undefined_glob_matches() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang/llvm-ar missing");
         return;
     }
@@ -92,8 +92,7 @@ void driver_uart_probe(void) {}
     let args = ["main.o", "libcrt0.a", "libdrivers.a", "--undefined-glob=driver_*"];
     let expected = link_and_run(dir, &reference, "prog_ref", &args);
     assert_eq!(expected, "rc=Some(0) crt0 board_init\n", "LLD 23 output changed");
-    let bald_link = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_link).unwrap();
+    let bald_link = bald_as(&dir, "ld.lld");
     let actual = link_and_run(dir, &bald_link, "prog_bald", &args);
     assert_eq!(actual, expected, "the entry member must be extracted before --undefined-glob matches");
 }
@@ -124,7 +123,7 @@ fn clang_link_and_run(dir: &Path, linker: &Path, out: &str, args: &[&str]) -> St
 /// constructor registers first.
 #[test]
 fn lld_undefined_glob_keeps_weak_reference_insertion_of_a_member_extracted_while_reading() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang/llvm-ar missing");
         return;
     }
@@ -160,8 +159,7 @@ fn lld_undefined_glob_keeps_weak_reference_insertion_of_a_member_extracted_while
         expected, "rc=Some(0) register zlib\nregister gzip\ncore: zlib plugin present\n",
         "LLD 23 output changed"
     );
-    let bald_link = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_link).unwrap();
+    let bald_link = bald_as(&dir, "ld.lld");
     let actual = clang_link_and_run(dir, &bald_link, "prog_bald", &args);
     assert_eq!(actual, expected, "a weak reference read from an extracted member is inserted before later archives");
 }

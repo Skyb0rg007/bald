@@ -1,13 +1,11 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
 
 fn run(command: &mut Command) -> Output {
     let out = command.output().unwrap_or_else(|err| panic!("spawn {command:?}: {err}"));
@@ -23,10 +21,7 @@ fn run(command: &mut Command) -> Output {
 fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
-    }
+    bald_as(&bin, "ld.lld");
     bin
 }
 
@@ -64,7 +59,7 @@ fn link_and_run(dir: &Path, bald: bool, mode: &str, inputs: &[&str]) -> (String,
 /// file's names are inserted.
 #[test]
 fn lld_member_extracted_by_undefined_ranks_after_the_whole_parent_file() {
-    if !cfg!(target_arch = "x86_64") || !have("gcc") || !have("ar") {
+    if !cfg!(target_arch = "x86_64") || !available("gcc") || !available("ar") {
         eprintln!("skipping: needs an x86-64 host with gcc and ar");
         return;
     }
@@ -107,7 +102,7 @@ fn lld_member_extracted_by_undefined_ranks_after_the_whole_parent_file() {
 /// insertion rank at the library's command-line position.
 #[test]
 fn lld_shared_library_undefined_references_rank_at_the_library() {
-    if !cfg!(target_arch = "x86_64") || !have("gcc") {
+    if !cfg!(target_arch = "x86_64") || !available("gcc") {
         eprintln!("skipping: needs an x86-64 host with gcc");
         return;
     }

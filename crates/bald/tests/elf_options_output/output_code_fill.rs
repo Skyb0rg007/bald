@@ -1,26 +1,18 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 
 /// Two compiler-generated functions, the second 32-byte aligned, so the
 /// linker pads between their input sections (`-ffunction-sections`).
 const SOURCE: &str = "int first(void) { return 0; }\n__attribute__((aligned(32))) int second(void) { return 1; }\n";
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
+    bald_test_support_base::bald_as(&dir, name)
 }
 
 fn run_ok(command: &mut Command, what: &str) {
@@ -68,7 +60,7 @@ fn hex(bytes: &[u8]) -> String {
 /// trapping at once, and the bytes differ from LLD 23's output.
 #[test]
 fn lld_non_x86_code_padding_is_the_target_trap() {
-    if !have("clang") || !have("llvm-objcopy") {
+    if !available("clang") || !available("llvm-objcopy") {
         eprintln!("skipping: clang or llvm-objcopy is missing");
         return;
     }
@@ -102,7 +94,7 @@ fn lld_non_x86_code_padding_is_the_target_trap() {
 /// surviving trap bytes retain the original gap's phase on reused outputs too.
 #[test]
 fn lld_code_padding_keeps_phase_under_script_data_and_output_reuse() {
-    if !have("clang") || !have("llvm-objcopy") || !have("llvm-nm") {
+    if !available("clang") || !available("llvm-objcopy") || !available("llvm-nm") {
         eprintln!("skipping: clang, llvm-objcopy or llvm-nm is missing");
         return;
     }

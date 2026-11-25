@@ -1,15 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-demangle-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn run(command: &mut Command) -> Output {
     command.output().unwrap_or_else(|error| panic!("{command:?}: {error}"))
@@ -32,11 +26,12 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
 /// `@`, demangles `_Z3fooi` and appends the version again.
 #[test]
 fn cref_demangles_versioned_aliases() {
-    if !have("g++") {
+    if !available("g++") {
         eprintln!("skipping: no g++");
         return;
     }
-    let dir = scratch("cref");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let lib = write(&dir, "lib.cpp", "int foo(int x) { return x; }\n");
     let map = write(&dir, "v.map", "V1 { global: extern \"C++\" { \"foo(int)\"; }; local: *; };\n");
     let so = dir.join("libl.so");
@@ -70,9 +65,9 @@ fn pe_gnu_undefined_references_are_demangled() {
     for (compiler, emulation, entry) in
         [("x86_64-w64-mingw32-g++", "i386pep", "mainCRTStartup"), ("i686-w64-mingw32-g++", "i386pe", "_mainCRTStartup")]
     {
-        let mut compile = if have(compiler) {
+        let mut compile = if available(compiler) {
             Command::new(compiler)
-        } else if have("clang++") {
+        } else if available("clang++") {
             let mut command = Command::new("clang++");
             command.arg(if emulation == "i386pe" {
                 "--target=i686-w64-windows-gnu"
@@ -84,7 +79,8 @@ fn pe_gnu_undefined_references_are_demangled() {
             eprintln!("skipping: no {compiler} or clang++");
             continue;
         };
-        let dir = scratch(emulation);
+        let scratch = TestDir::new();
+        let dir = scratch.dir.path().to_path_buf();
         let cpp = write(&dir, "m.cpp", source);
         let obj = dir.join("m.o");
         ok(compile.arg("-c").arg(&cpp).arg("-o").arg(&obj));

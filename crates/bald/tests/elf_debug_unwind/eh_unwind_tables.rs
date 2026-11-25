@@ -3,18 +3,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::run_ok;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, m32_links};
 
 fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD")
         .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit31-eh-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
 }
 
 /// A directory holding only an `ld` symlink to `target`, for `gcc -B`.
@@ -60,7 +54,8 @@ fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
         eprintln!("skipping: g++ -m32 cannot link (no i386 C++ multilib)");
         return;
     }
-    let dir = scratch("i386-nopic-pie");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     std::fs::write(
         dir.join("a.cc"),
         "extern \"C\" int printf(const char*, ...);\n\

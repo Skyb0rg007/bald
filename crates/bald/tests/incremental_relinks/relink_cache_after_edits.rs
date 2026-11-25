@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{gcc, gnu_dir, tool_available, write};
+use crate::support::{gcc, gnu_dir, write};
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -39,7 +40,7 @@ fn wasm_link(out: &Path, cache: &str, inputs: &[PathBuf]) -> String {
 /// the CODE section, also with `--no-gc-sections` or `--export-all`.
 #[test]
 fn wasm_patch_counts_the_synthetic_constructor_body() {
-    if !tool_available("clang") {
+    if !available("clang") {
         eprintln!("skipping: clang not available");
         return;
     }
@@ -65,7 +66,7 @@ fn wasm_patch_counts_the_synthetic_constructor_body() {
     std::fs::create_dir(&fresh_dir).unwrap();
     let fresh = fresh_dir.join("app.wasm");
     wasm_link(&fresh, "0", &inputs);
-    if tool_available("node") {
+    if available("node") {
         let script = "const fs=require('fs');const i=new WebAssembly.Instance(new WebAssembly.Module(\
                       fs.readFileSync(process.argv[1])),{});i.exports._start();console.log(i.exports.get());";
         for module in [&fresh, &image] {
@@ -86,7 +87,7 @@ fn wasm_patch_counts_the_synthetic_constructor_body() {
 }
 
 fn have_gnu_cc() -> bool {
-    tool_available("gcc") && tool_available("gdb")
+    available("gcc") && available("gdb")
 }
 
 /// What `gdb -batch -ex 'break work'` says about `program`.
@@ -156,7 +157,7 @@ fn replaced_object_types_reach_the_merged_ctf() {
         .arg(probe.path().join("p.o"))
         .output()
         .is_ok_and(|output| output.status.success());
-    if !ctf || !tool_available("objdump") {
+    if !ctf || !available("objdump") {
         eprintln!("skipping: gcc -gctf or objdump not available");
         return;
     }
@@ -196,7 +197,7 @@ fn in_place_patch_rewrites_the_merged_ctf() {
         .arg(probe.path().join("p.o"))
         .output()
         .is_ok_and(|output| output.status.success());
-    if !ctf || !tool_available("objdump") {
+    if !ctf || !available("objdump") {
         eprintln!("skipping: gcc -gctf or objdump not available");
         return;
     }

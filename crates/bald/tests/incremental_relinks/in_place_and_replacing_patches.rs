@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{tool_available, wine_exit};
+use crate::support::wine_exit;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::process::Command;
 
@@ -16,7 +17,7 @@ fn checked(command: &mut Command) -> String {
 /// `u1_base`.
 #[test]
 fn pe_new_initializer_runs_in_its_objects_place_after_a_patch() {
-    if !tool_available("clang") || !tool_available("wine") {
+    if !available("clang") || !available("wine") {
         eprintln!("skipping: clang or wine not available");
         return;
     }

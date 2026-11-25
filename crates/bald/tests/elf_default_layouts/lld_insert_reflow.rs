@@ -1,42 +1,13 @@
 #![cfg(target_os = "linux")]
-use crate::support::{assemble, exit_code};
-use bald_test_support_base::bald_executable;
+use crate::support::{assemble, bald_bin, exit_code, tools};
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-lldinsert-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// A directory holding an `ld.lld` symlink to bald.
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    bin
-}
-
-/// True when every tool runs; otherwise prints why the test is skipped.
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if !Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()) {
-            eprintln!("skipping: {tool} is not available");
-            return false;
-        }
-    }
-    true
-}
 
 /// Links with bald run as `ld.lld`.
 fn link(dir: &Path, out: &str, args: &[&str]) -> PathBuf {
     let exe = dir.join(out);
-    let result = Command::new(bald_bin(dir).join("ld.lld"))
+    let result = Command::new(bald_bin(dir, &["ld.lld"]).join("ld.lld"))
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(args)
@@ -61,10 +32,11 @@ fn link(dir: &Path, out: &str, args: &[&str]) -> PathBuf {
 /// bit 0 alone, 1.
 #[test]
 fn a34_lldinsert_01_etext_ends_last_readonly_load_after_insert() {
-    if !have(&["as"]) {
+    if !tools(&["as"]) {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = assemble(
         &dir,
         "e",
@@ -99,7 +71,7 @@ fn gcc_lld(dir: &Path, source: &str, args: &[&str], out: &str) -> PathBuf {
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(["-O1", "-w", "-fuse-ld=lld"])
-        .arg(format!("-B{}", bald_bin(dir).display()))
+        .arg(format!("-B{}", bald_bin(dir, &["ld.lld"]).display()))
         .arg(&src)
         .args(args)
         .arg("-o")
@@ -135,11 +107,12 @@ fn pt_tls(image: &Path) -> (u64, u64) {
 /// starts PT_TLS at 0xaef80 (`p_align` 0x40) and the program prints `5 6 3`.
 #[test]
 fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
-    if !have(&["gcc", "readelf"]) || !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
+    if !tools(&["gcc", "readelf"]) || !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
         eprintln!("skipping: needs gcc, readelf and the x86-64 glibc static-pie start files");
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     for body in [
         ".init_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*))) KEEP(*(.init_array)) }",
         ".fini_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.fini_array.*))) KEEP(*(.fini_array)) }",
@@ -178,10 +151,11 @@ fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
 /// program below exits 42 (`-static`, `-pie`).
 #[test]
 fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
-    if !have(&["as"]) {
+    if !tools(&["as"]) {
         return;
     }
-    let dir = scratch("03");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = assemble(
         &dir,
         "c",
@@ -199,7 +173,7 @@ fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
         std::fs::write(dir.join(&name), script).unwrap();
         for kind in ["-static", "-pie"] {
             let exe = dir.join(format!("c{i}{kind}.out"));
-            let result = Command::new(bald_bin(&dir).join("ld.lld"))
+            let result = Command::new(bald_bin(&dir, &["ld.lld"]).join("ld.lld"))
                 .current_dir(&dir)
                 .env("BALD_CACHE", "0")
                 .args([kind, o, "-T", &name, "-o"])
@@ -226,10 +200,11 @@ fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
 /// qemu-riscv64.
 #[test]
 fn a34_lldinsert_04_riscv_insert_expression_reads_bss_start_as_symbol() {
-    if !have(&["llvm-mc", "qemu-riscv64-static"]) {
+    if !tools(&["llvm-mc", "qemu-riscv64-static"]) {
         return;
     }
-    let dir = scratch("04");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let src = dir.join("r.s");
     std::fs::write(
         &src,
@@ -256,10 +231,11 @@ fn a34_lldinsert_04_riscv_insert_expression_reads_bss_start_as_symbol() {
 
 #[test]
 fn lld_insert_etext_aliases_and_data_commands_end_readonly_not_writable_code() {
-    if !have(&["as"]) {
+    if !tools(&["as"]) {
         return;
     }
-    let dir = scratch("etext-neighbours");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let object = assemble(
         &dir,
         "e",

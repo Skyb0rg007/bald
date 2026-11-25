@@ -1,29 +1,17 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-ehrun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn bald_bin(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
+        bald_as(&bin, name);
     }
     bin
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 /// Assembles x86-64 `source` with the host `as`.
@@ -60,11 +48,12 @@ fn exit_code(exe: &Path) -> Option<i32> {
 /// the program runs (exit 42).
 #[test]
 fn a34_ehrun_01_gnu_static_insert_of_an_empty_eh_frame_hdr_links_and_runs() {
-    if !have("as") {
+    if !available("as") {
         println!("skipping: no host `as`");
         return;
     }
-    let dir = scratch("01");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let mut ran = 0;
     for (tag, extra) in [
         ("tdata", ".section .tdata,\"awT\",@progbits\n.long 3\n"),

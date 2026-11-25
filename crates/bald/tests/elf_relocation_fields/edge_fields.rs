@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 use crate::support::{ready, records, success};
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_base::{bald_as, bald_executable};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -221,10 +221,7 @@ fn link_as(t: &TestDir, lld: bool, image: &Path, objects: &[&Path], flags: &[&st
     if !lld {
         return link(image, objects, flags);
     }
-    let program = t.path("ld.lld");
-    if !program.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &program).unwrap();
-    }
+    let program = bald_as(t.dir.path(), "ld.lld");
     Command::new(program)
         .env("BALD_CACHE", "off")
         .args(["--no-fork", "--threads=1"])

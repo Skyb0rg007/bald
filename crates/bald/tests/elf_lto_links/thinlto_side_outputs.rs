@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
 
 fn run(dir: &Path, program: &Path, args: &[&str]) -> Output {
     Command::new(program)
@@ -46,7 +43,7 @@ fn index_files(dir: &Path) -> Vec<String> {
 /// ld.bfd does.
 #[test]
 fn lld_thinlto_index_only_suffix_replace_renames_archive_members() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang or llvm-ar not found");
         return;
     }
@@ -62,8 +59,7 @@ fn lld_thinlto_index_only_suffix_replace_renames_archive_members() {
     std::fs::write(dir.join("member.c"), "int member(int x) { return x - 1; }\n").expect("write member.c");
     run_ok(dir, Path::new("clang"), &["-O2", "-flto=thin", "-c", "main.c", "member.c"]);
     run_ok(dir, Path::new("llvm-ar"), &["rcs", "libm.a", "member.o"]);
-    let bald = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).expect("symlink bald as ld.lld");
+    let bald = bald_as(&dir, "ld.lld");
 
     let mut results = Vec::new();
     for linker in [&reference, &bald] {
@@ -106,7 +102,7 @@ fn lld_thinlto_index_only_suffix_replace_renames_archive_members() {
 /// identifier (`out.lto.lib.a(util.o at 86).s`), which keeps members apart.
 #[test]
 fn lld_lto_emit_asm_names_archive_member_modules_like_lld() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang or llvm-ar not found");
         return;
     }
@@ -128,8 +124,7 @@ fn lld_lto_emit_asm_names_archive_member_modules_like_lld() {
         .expect("write m.c");
     run_ok(dir, Path::new("clang"), &["-O2", "-flto=thin", "-c", "m.c"]);
     run_ok(dir, Path::new("llvm-ar"), &["rcs", "lib.a", "x/util.o", "y/util.o"]);
-    let bald = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).expect("symlink bald as ld.lld");
+    let bald = bald_as(&dir, "ld.lld");
 
     let mut results = Vec::new();
     for (linker, output) in [(&reference, "ref"), (&bald, "bald")] {
@@ -153,7 +148,7 @@ fn lld_lto_emit_asm_names_archive_member_modules_like_lld() {
 
 #[test]
 fn lld_thinlto_empty_old_suffix_renames_each_object_once() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang or llvm-ar not found");
         return;
     }
@@ -169,8 +164,7 @@ fn lld_thinlto_empty_old_suffix_renames_each_object_once() {
     std::fs::write(dir.join("unused.c"), "int unused(void) { return 17; }\n").unwrap();
     run_ok(dir, Path::new("clang"), &["-O1", "-flto=thin", "-c", "main.c", "member.c", "unused.c"]);
     run_ok(dir, Path::new("llvm-ar"), &["rcs", "libm.a", "member.o", "unused.o"]);
-    let bald = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+    let bald = bald_as(&dir, "ld.lld");
     let mut results = Vec::new();
     for linker in [&reference, &bald] {
         for name in index_files(dir) {

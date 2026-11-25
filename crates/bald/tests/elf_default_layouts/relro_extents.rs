@@ -1,28 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
-use bald_test_support_base::bald_executable;
+use crate::support::bald_bin;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-relroall-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// `ld` and `ld.lld` symlinks to bald, for `gcc -B<dir>`.
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
-    }
-    bin
-}
 
 /// GNU ld 2.44 selects its `.got.plt`-less `-z now` scripts on
 /// x86-64 and i386 (as on AArch64, RISC-V and LoongArch) only for
@@ -33,12 +14,13 @@ fn bald_bin(dir: &Path) -> PathBuf {
 /// default `-z separate-code` the statement is absent and GNU refuses too.)
 #[test]
 fn a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links() {
-    if !have("gcc") {
+    if !available("gcc") {
         println!("skipping: gcc not found");
         return;
     }
-    let dir = scratch("01");
-    let bin = bald_bin(&dir);
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
+    let bin = bald_bin(&dir, &["ld", "ld.lld"]);
     std::fs::write(dir.join("ins.ld"), "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got.plt;\n").unwrap();
     std::fs::write(
         dir.join("w.c"),
@@ -98,11 +80,12 @@ fn readelf(args: &[&str], file: &Path) -> String {
 /// the program when an armhf ld.so and qemu-arm are installed).
 #[test]
 fn a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable() {
-    if !have("clang") || !have("readelf") {
+    if !available("clang") || !available("readelf") {
         println!("skipping: clang or readelf not found");
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(
         dir.join("lib.s"),
         ".eabi_attribute 28, 1\n.text\n.globl f\n.type f,%function\nf: mov r0, #13\n bx lr\n",
@@ -133,7 +116,7 @@ fn a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable() 
             .unwrap();
         assert!(st.success());
     }
-    let bald_ld = bald_bin(&dir).join("ld");
+    let bald_ld = bald_bin(&dir, &["ld", "ld.lld"]).join("ld");
     let ld = |args: &[&str]| {
         let out = Command::new(&bald_ld).current_dir(&dir).env("BALD_CACHE", "0").args(args).output().unwrap();
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -142,7 +125,7 @@ fn a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable() 
     let rpath = dir.display().to_string();
     let sysroot = std::env::var_os("BALD_A34_SYSROOT_ARM")
         .map_or_else(|| PathBuf::from("/usr/arm-linux-gnueabihf"), PathBuf::from);
-    let runtime = sysroot.join("lib/ld-linux-armhf.so.3").exists() && have("qemu-arm-static");
+    let runtime = sysroot.join("lib/ld-linux-armhf.so.3").exists() && available("qemu-arm-static");
     for script in [false, true] {
         for binding in ["lazy", "now"] {
             let mut args = vec![

@@ -4,9 +4,9 @@
 //! objects, which LLVM cannot assemble, are written directly.
 
 use crate::support::{records, success};
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_base::{bald_as, bald_executable};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -21,15 +21,7 @@ fn ready() -> bool {
 
 /// bald as `ld` (GNU personality) or, through a symlink, as `ld.lld`.
 fn link_as(t: &TestDir, lld: bool, image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
-    let program = if lld {
-        let program = t.path("ld.lld");
-        if !program.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &program).unwrap();
-        }
-        program
-    } else {
-        bald_executable()
-    };
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     Command::new(program)
         .env("BALD_CACHE", "off")
         .args(["--no-fork", "--threads=1"])

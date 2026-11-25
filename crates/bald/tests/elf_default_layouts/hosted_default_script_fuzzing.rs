@@ -1,12 +1,13 @@
 #![cfg(target_os = "linux")]
-use crate::support::{driver_dir, have};
+use crate::support::driver_dir;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
 fn x86_64_tools() -> bool {
-    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| have(t));
+    let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| available(t));
     if !ok {
         eprintln!("skipping: needs an x86-64 host with gcc and readelf");
     }
@@ -224,7 +225,7 @@ fn symbol(image: &std::path::Path, name: &str) -> u64 {
 /// `__bss_start` = `.bss`).
 #[test]
 fn gnu_orphan_data_beside_insert_after_data_stays_before_edata() {
-    if !(cfg!(target_arch = "x86_64") && ["as", "nm"].iter().all(|t| have(t))) {
+    if !(cfg!(target_arch = "x86_64") && ["as", "nm"].iter().all(|t| available(t))) {
         eprintln!("skipping: needs an x86-64 host with as and nm");
         return;
     }

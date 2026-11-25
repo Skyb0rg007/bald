@@ -1,6 +1,6 @@
 //! Packing and loader store forms follow placed addresses, including script replay.
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, read_at_va, sym_addr};
 use bald_test_support_elf::elf_debug::relr_places;
@@ -63,10 +63,7 @@ fn relr_split_settles_after_odd_output_bases_and_input_alignment() {
                 "reference {reference:?} align={alignment} prefix={prefix}: pointer={reference_pointer:#x}, packed={reference_packed}"
             );
             let flavor = if reference.file_name().unwrap() == "ld" { "ld" } else { "ld.lld" };
-            let linker = t.path(flavor);
-            if !linker.exists() {
-                std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-            }
+            let linker = bald_as(t.dir.path(), flavor);
             for deferred in [false, true] {
                 let image = t.path("bald.so");
                 let mut command = Command::new(&linker);

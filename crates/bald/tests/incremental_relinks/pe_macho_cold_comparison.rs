@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Sdk, have_arm64_clang};
@@ -24,10 +25,7 @@ fn import_dlls(image: &Path) -> Vec<String> {
 
 /// GNU personality (`ld` symlink) MinGW link of `inputs` into `image`.
 fn gnu_link(t: &P, image: &Path, cache: &str, inputs: &[&Path]) -> String {
-    let ld = t.path("ld");
-    if !ld.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
-    }
+    let ld = bald_as(t.dir.path(), "ld");
     let output = Command::new(ld)
         .env("BALD_CACHE", cache)
         .args(["--no-fork", "--stats", "-m", "i386pep", "-e", "start", "--no-insert-timestamp", "--incremental", "-o"])

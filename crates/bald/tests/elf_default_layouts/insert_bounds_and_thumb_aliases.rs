@@ -1,28 +1,15 @@
 #![cfg(target_os = "linux")]
+use crate::support::assemble_with;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::have;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 
 fn bald_as(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn assemble(t: &TestDir, tool: &[&str], name: &str, source: &str) -> PathBuf {
-    let src = t.path(&format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = t.path(&format!("{name}.o"));
-    let out = Command::new(tool[0]).args(&tool[1..]).arg(&src).arg("-o").arg(&obj).output().expect("run assembler");
-    assert!(out.status.success(), "{tool:?}: {}", String::from_utf8_lossy(&out.stderr));
-    obj
+    bald_test_support_base::bald_as(&dir, name)
 }
 
 fn link(t: &TestDir, linker: &Path, args: &[&str]) -> std::process::Output {
@@ -50,12 +37,12 @@ fn nm_value(image: &Path, name: &str) -> u64 {
 /// for `INSERT AFTER .data1`).
 #[test]
 fn s390x_insert_before_bss_keeps_inserted_data_below_edata() {
-    if !(have("s390x-linux-gnu-as") && have("nm")) {
+    if !(available("s390x-linux-gnu-as") && available("nm")) {
         eprintln!("skipping: needs s390x-linux-gnu-as and nm");
         return;
     }
     let t = TestDir::new();
-    assemble(
+    assemble_with(
         &t,
         &["s390x-linux-gnu-as"],
         "z",
@@ -82,13 +69,13 @@ fn s390x_insert_before_bss_keeps_inserted_data_below_edata() {
 /// and catches through the table).
 #[test]
 fn gnu_arm_exidx_followed_by_other_inputs_in_one_output_section_links() {
-    if !have("arm-linux-gnueabihf-as") {
+    if !available("arm-linux-gnueabihf-as") {
         eprintln!("skipping: needs arm-linux-gnueabihf-as");
         return;
     }
     let t = TestDir::new();
     // What gcc -O1 -funwind-tables -mthumb emits for two small functions.
-    assemble(
+    assemble_with(
         &t,
         &["arm-linux-gnueabihf-as"],
         "f",
@@ -124,12 +111,12 @@ fn gnu_arm_exidx_followed_by_other_inputs_in_one_output_section_links() {
 /// (aarch64-linux-gnu-ld 2.44, `-n`: 0x41ffec; `-Tbss`: 0x4100b8).
 #[test]
 fn aarch64_empty_bss_keeps_the_arm_bss_aliases_at_the_data_end() {
-    if !(have("aarch64-linux-gnu-as") && have("nm")) {
+    if !(available("aarch64-linux-gnu-as") && available("nm")) {
         eprintln!("skipping: needs aarch64-linux-gnu-as and nm");
         return;
     }
     let t = TestDir::new();
-    assemble(
+    assemble_with(
         &t,
         &["aarch64-linux-gnu-as"],
         "n",

@@ -1,5 +1,6 @@
 //! Helpers shared by this binary's modules.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::path::PathBuf;
@@ -76,4 +77,151 @@ pub(crate) fn tools(names: &[&str]) -> bool {
 
 pub(crate) fn works(program: &str, args: &[&str]) -> bool {
     Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
+}
+
+/// A scratch directory with `bald/ld` and, when installed, `ref/ld` (GNU ld
+/// 2.44), for `gcc -B<dir>/`.
+pub(crate) struct GnuCase {
+    _tmp: tempfile::TempDir,
+    pub(crate) dir: PathBuf,
+}
+
+impl GnuCase {
+    pub(crate) fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for sub in ["bald", "ref"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join("ld")).unwrap();
+        if gnu_ld().is_file() {
+            std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join("ld")).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    pub(crate) fn write(&self, file: &str, text: &str) {
+        std::fs::write(self.dir.join(file), text).unwrap();
+    }
+
+    /// Write `file` and compile it with `gcc <flags> -c`.
+    pub(crate) fn compile(&self, flags: &[&str], file: &str, text: &str) {
+        self.write(file, text);
+        ok(Command::new("gcc").args(flags).args(["-c", file]).current_dir(&self.dir), "gcc");
+    }
+
+    pub(crate) fn ar(&self, archive: &str, members: &[&str]) {
+        ok(Command::new("ar").arg("rcs").arg(archive).args(members).current_dir(&self.dir), "ar");
+    }
+
+    /// Link `args` with `gcc -B<linker>/ -o <out>`.
+    pub(crate) fn link(&self, linker: &str, out: &str, args: &[&str]) {
+        ok(
+            Command::new("gcc")
+                .arg(format!("-B{}/", self.dir.join(linker).display()))
+                .args(["-o", out])
+                .args(args)
+                .env("BALD_CACHE", "0")
+                .current_dir(&self.dir),
+            &format!("{linker} link of {out}"),
+        );
+    }
+
+    /// Run `program`.
+    pub(crate) fn run(&self, program: &str) -> String {
+        let out = Command::new(self.dir.join(program))
+            .env("LD_LIBRARY_PATH", &self.dir)
+            .current_dir(&self.dir)
+            .output()
+            .unwrap();
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    }
+
+    pub(crate) fn reference(&self) -> bool {
+        gnu_ld().is_file()
+    }
+}
+
+/// A scratch directory with `bald/ld` and, when installed, `ref/ld` (GNU ld
+/// 2.44), for `gcc -B<dir>/`.
+pub(crate) struct GnuNeededCase {
+    _tmp: tempfile::TempDir,
+    pub(crate) dir: PathBuf,
+}
+
+impl GnuNeededCase {
+    pub(crate) fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for sub in ["bald", "ref"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join("ld")).unwrap();
+        if gnu_ld().is_file() {
+            std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join("ld")).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    pub(crate) fn write(&self, file: &str, text: &str) {
+        std::fs::write(self.dir.join(file), text).unwrap();
+    }
+
+    /// Write `file` and compile it with `gcc -O1 <flags> -c`.
+    pub(crate) fn compile(&self, flags: &[&str], file: &str, text: &str) {
+        self.write(file, text);
+        ok(Command::new("gcc").arg("-O1").args(flags).args(["-c", file]).current_dir(&self.dir), "gcc");
+    }
+
+    /// `gcc -shared <object> -o <library>` with the system linker.
+    pub(crate) fn shared(&self, object: &str, library: &str) {
+        ok(
+            Command::new("gcc")
+                .args(["-shared", object, &format!("-Wl,-soname,{library}"), "-o", library])
+                .current_dir(&self.dir),
+            "gcc -shared",
+        );
+    }
+
+    pub(crate) fn ar(&self, archive: &str, members: &[&str]) {
+        ok(Command::new("ar").arg("rcs").arg(archive).args(members).current_dir(&self.dir), "ar");
+    }
+
+    /// Link `args` with `gcc -B<linker>/ -o <out>`.
+    pub(crate) fn link(&self, linker: &str, out: &str, args: &[&str]) {
+        ok(
+            Command::new("gcc")
+                .arg(format!("-B{}/", self.dir.join(linker).display()))
+                .args(["-o", out])
+                .args(args)
+                .env("BALD_CACHE", "0")
+                .current_dir(&self.dir),
+            &format!("{linker} link of {out}"),
+        );
+    }
+
+    /// Run `program`.
+    pub(crate) fn run(&self, program: &str) -> String {
+        let out = Command::new(self.dir.join(program))
+            .env("LD_LIBRARY_PATH", &self.dir)
+            .current_dir(&self.dir)
+            .output()
+            .unwrap();
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    }
+
+    /// The `libL*.so` entries of `out`'s `DT_NEEDED`, in order.
+    pub(crate) fn needed(&self, out: &str) -> Vec<String> {
+        let dynamic = ok(Command::new("readelf").args(["-dW", out]).current_dir(&self.dir), "readelf -d");
+        String::from_utf8_lossy(&dynamic.stdout)
+            .lines()
+            .filter(|line| line.contains("(NEEDED)"))
+            .filter_map(|line| line.split('[').nth(1)?.split(']').next().map(str::to_owned))
+            .filter(|name| name.starts_with("libL"))
+            .collect()
+    }
+
+    pub(crate) fn reference(&self) -> bool {
+        gnu_ld().is_file()
+    }
 }

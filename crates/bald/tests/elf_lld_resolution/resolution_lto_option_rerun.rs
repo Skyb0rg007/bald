@@ -1,14 +1,14 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn have_lto() -> bool {
-    have("clang")
-        && have("llvm-ar")
-        && have("llvm-nm")
+    available("clang")
+        && available("llvm-ar")
+        && available("llvm-nm")
         && (Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
             || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
                 output.status.success()
@@ -309,7 +309,7 @@ fn lld_member_sharing_a_name_with_bitcode_is_not_extracted_for_defined_names() {
 /// and bitcode members alike.
 #[test]
 fn lld_undefined_glob_extracts_in_symbol_table_order() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: needs clang and llvm-ar");
         return;
     }

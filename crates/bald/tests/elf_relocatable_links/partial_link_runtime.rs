@@ -1,28 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::run;
-use bald_test_support_base::bald_executable;
+use crate::support::{have_all, run};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-relocatablerun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn have(tools: &[&str]) -> bool {
-    tools.iter().all(|tool| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()))
-}
-
-fn gnu_driver(dir: &Path) -> PathBuf {
-    let link = dir.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
+use std::path::Path;
 
 /// `llvm-readelf -u` entries of an executable's `.ARM.exidx`: (function
 /// address, entry text).
@@ -57,11 +38,12 @@ fn symbol_value(dir: &Path, exe: &str, name: &str) -> u64 {
 /// give every function its own index entry.
 #[test]
 fn gnu_arm_partial_unique_keeps_one_exception_index_per_text_section() {
-    if !have(&["clang", "llvm-readelf", "llvm-nm"]) {
+    if !have_all(&["clang", "llvm-readelf", "llvm-nm"]) {
         println!("skipping: clang, llvm-readelf or llvm-nm missing");
         return;
     }
-    let dir = scratch("arm-unique-exidx");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     std::fs::write(
         dir.join("a.s"),
         ".syntax unified\n.text\n.globl fa\n.type fa,%function\nfa:\n.fnstart\n.cantunwind\nbx lr\n.fnend\n\
@@ -81,7 +63,7 @@ fn gnu_arm_partial_unique_keeps_one_exception_index_per_text_section() {
             &["--target=armv7a-linux-gnueabihf", "-c", &format!("{name}.s"), "-o", &format!("{name}.o")],
         );
     }
-    let ld = gnu_driver(&dir);
+    let ld = bald_as(&dir, "ld");
     run(&dir, &ld, &["-m", "armelf_linux_eabi", "-r", "--unique", "a.o", "b.o", "-o", "r.o"]);
     run(&dir, &reference_lld_path(Flavor::LdLld), &["r.o", "-e", "fa", "-o", "a.out"]);
     let fb = symbol_value(&dir, "a.out", "fb");
@@ -107,11 +89,12 @@ fn gnu_arm_partial_unique_keeps_one_exception_index_per_text_section() {
 /// exactly as the direct link of `a.o b.o` does.
 #[test]
 fn gnu_partial_unique_keeps_each_objects_constructor_sections_separate() {
-    if !have(&["gcc"]) {
+    if !have_all(&["gcc"]) {
         println!("skipping: gcc missing");
         return;
     }
-    let dir = scratch("unique-ctors");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     for name in ["a", "b"] {
         std::fs::write(
             dir.join(format!("{name}.c")),
@@ -128,7 +111,7 @@ fn gnu_partial_unique_keeps_each_objects_constructor_sections_separate() {
     }
     std::fs::write(dir.join("m.c"), "int main(void) { return 0; }\n").unwrap();
     run(&dir, Path::new("gcc"), &["-O1", "-c", "m.c", "-o", "m.o"]);
-    let ld = gnu_driver(&dir);
+    let ld = bald_as(&dir, "ld");
     run(&dir, &ld, &["-r", "--unique", "a.o", "b.o", "-o", "r.o"]);
     let prefix = format!("-B{}/", dir.display());
     run(&dir, Path::new("gcc"), &[&prefix, "r.o", "m.o", "-o", "a.out"]);

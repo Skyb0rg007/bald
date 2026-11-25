@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -22,7 +23,7 @@ fn compile(dir: &Path, name: &str, source: &str, lto: bool) {
     checked(command.args([&format!("{name}.c"), "-o", &format!("{name}.o")]));
 }
 fn tools() -> bool {
-    ["gcc", "ar"].iter().all(|tool| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()))
+    ["gcc", "ar"].into_iter().all(available)
 }
 fn link(dir: &Path, args: &[&str], bald: bool) -> Output {
     let mut command = Command::new("gcc");

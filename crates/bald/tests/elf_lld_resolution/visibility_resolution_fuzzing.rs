@@ -1,16 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, bald_lld, run_ok, tools};
+use crate::support::{archive, run_ok, tools};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit36-lldres-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Write `source` to `<stem>.c` and compile it with `clang -c -O1` plus
 /// `flags`.
@@ -84,7 +79,8 @@ fn lld_shared_definition_forgets_a_lazy_member_a_later_hidden_reference_cannot_e
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("lazy-shared");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(&dir, "a", "int var1 = 7;\nint from_archive(void) { return 1; }\n", &["-fPIE"]);
     compile(
         &dir,
@@ -103,7 +99,7 @@ fn lld_shared_definition_forgets_a_lazy_member_a_later_hidden_reference_cannot_e
     archive(&dir, "liba.a", &["a.o"]);
     shared(&dir, "d", "int var1 = 5;\n");
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for order in
         [["main.o", "liba.a", "libd.so", "ref.o", "late.o"], ["main.o", "libd.so", "liba.a", "ref.o", "late.o"]]
     {
@@ -132,7 +128,8 @@ fn lld_exclude_libs_keeps_a_bitcode_member_unexported_under_a_named_version_node
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("exclude-named");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(&dir, "bar", "int helper = 5;\nint helper_fn(void) { return 1; }\n", &["-fPIE", "-flto"]);
     compile(
         &dir,
@@ -156,7 +153,7 @@ fn lld_exclude_libs_keeps_a_bitcode_member_unexported_under_a_named_version_node
     shared(&dir, "pd", "__attribute__((weak)) int helper = 3;\nint plug(void) { return helper; }\n");
     std::fs::write(dir.join("v.map"), "V1 { global: *; };\n").unwrap();
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for (lib, want) in [("-lplug", "6 -1\n"), ("-lpd", "6 3\n")] {
         let args = [
             "-flto",
@@ -189,7 +186,8 @@ fn lld_bitcode_hidden_reference_after_a_shared_definition_extracts_an_archive_me
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("ir-hidden");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "p", "int var1 = 170;\n");
     compile(
         &dir,
@@ -211,7 +209,7 @@ fn lld_bitcode_hidden_reference_after_a_shared_definition_extracts_an_archive_me
     let expected = link_and_run(&dir, &reference, &args, "ref").expect("LLD 23 links");
     assert_eq!(expected, "5 5\n", "LLD 23 extracts libs.a(s.o) for the hidden bitcode reference");
     assert_eq!(
-        link_and_run(&dir, &bald_lld(&dir), &args, "bald"),
+        link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald"),
         Ok(expected),
         "bald does not extract libs.a(s.o) for a hidden reference from bitcode after a shared definition"
     );

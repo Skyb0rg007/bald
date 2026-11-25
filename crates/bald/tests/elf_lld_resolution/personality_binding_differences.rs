@@ -1,8 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::process::Command;
 
 #[test]
@@ -11,8 +10,7 @@ fn merge_and_common_gc_follow_personality() {
     let object = t.obj("gc.s", ".text\n.globl _start\n_start: lea used(%rip),%rax; mov common_used(%rip),%eax; ret\n.comm common_used,8,8\n.comm common_dead,8,8\n.section .rodata.str1.1,\"aMS\",@progbits,1\nused: .string \"used\"\n.globl version_stamp\nversion_stamp: .string \"dead-stamp\"\n", &[]);
     for lld in [false, true] {
         let image = t.path(if lld { "lld" } else { "gnu" });
-        let driver = t.path(if lld { "ld.lld" } else { "ld" });
-        make_file_link(bald_executable(), &driver).unwrap();
+        let driver = bald_as(t.dir.path(), if lld { "ld.lld" } else { "ld" });
         let mut command = Command::new(driver);
         command.args(["--no-fork", "--gc-sections"]);
         output_ok(command.arg(&object).arg("-o").arg(&image), "GC personality");
@@ -35,8 +33,7 @@ fn real_reference_strengthens_weak_original_in_lld() {
         &[],
     );
     let image = t.path("wrap");
-    let driver = t.path("ld.lld");
-    make_file_link(bald_executable(), &driver).unwrap();
+    let driver = bald_as(t.dir.path(), "ld.lld");
     output_ok(
         Command::new(driver).args(["--no-fork", "--wrap=f"]).arg(&object).arg("-o").arg(&image),
         "wrapped binding",
@@ -101,8 +98,7 @@ fn tls_module_base_is_local_and_personality_places_it() {
     let mut t = TestDir::new();
     let object = t.obj("tls.s", ".text\n.globl get\nget: lea _TLS_MODULE_BASE_@TLSDESC(%rip),%rax; call *_TLS_MODULE_BASE_@TLSCALL(%rax); ret\n.section .tdata,\"awT\",@progbits\n.long 5\n", &[]);
     for lld in [false, true] {
-        let driver = t.path(if lld { "ld.lld" } else { "ld" });
-        make_file_link(bald_executable(), &driver).unwrap();
+        let driver = bald_as(t.dir.path(), if lld { "ld.lld" } else { "ld" });
         let image = t.path("tls.so");
         output_ok(Command::new(driver).arg("-shared").arg(&object).arg("-o").arg(&image), "TLS base");
         let symbols = readelf_stdout(&["-Ws"], &image);
@@ -124,8 +120,7 @@ fn mingw_lld_output_def_uses_lld_format() {
     );
     let definition = t.path("input.def");
     std::fs::write(&definition, "EXPORTS\n f @5 NONAME\n g PRIVATE\n fw=kernel32.Sleep\n").unwrap();
-    let driver = t.path("ld.lld");
-    make_file_link(bald_executable(), &driver).unwrap();
+    let driver = bald_as(t.dir.path(), "ld.lld");
     let generated = t.path("output.def");
     output_ok(
         Command::new(driver)

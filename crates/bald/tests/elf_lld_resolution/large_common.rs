@@ -3,7 +3,7 @@
 //! -fcommon`) is storage in `.lbss` under either personality. LLD 23
 //! defines it as an absolute symbol at its alignment, and the program
 //! faults on its first access; bald does not imitate that.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
@@ -22,10 +22,7 @@ fn large_common_is_lbss_storage_in_both_personalities() {
         &[],
     );
     for personality in ["ld", "ld.lld"] {
-        let driver = t.path(personality);
-        if !driver.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
-        }
+        let driver = bald_as(t.dir.path(), personality);
         let image = t.path(&format!("{personality}.out"));
         output_ok(Command::new(&driver).env("BALD_CACHE", "0").arg(&object).arg("-o").arg(&image), personality);
         let symbols = readelf_stdout(&["-sW"], &image);

@@ -1,20 +1,11 @@
 #![cfg(target_os = "linux")]
+use crate::support::{run, runs, show};
+use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{run, show};
-use bald_test_support_base::bald_executable;
-
-fn have(tool: &str, probe: &str) -> bool {
-    Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
-}
-
 fn gnu_ld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
+    bald_as(dir, "ld")
 }
 
 fn ok(cmd: &mut Command, what: &str) -> Output {
@@ -48,7 +39,7 @@ fn addresses(exe: &Path, names: &[&str]) -> Vec<u64> {
 /// "syntax error in section-ordering-file script").
 #[test]
 fn gnu_section_ordering_file_is_a_script_fragment() {
-    if !have("gcc", "--version") || !have("nm", "--version") {
+    if !runs("gcc", "--version") || !runs("nm", "--version") {
         eprintln!("skipping: gcc/nm not available");
         return;
     }
@@ -85,7 +76,7 @@ fn gnu_section_ordering_file_is_a_script_fragment() {
 /// `struct s` once, and `struct t` from the second file.
 #[test]
 fn ctf_sections_are_merged_into_one_dictionary() {
-    if !have("gcc", "--version") || !have("objdump", "--version") {
+    if !runs("gcc", "--version") || !runs("objdump", "--version") {
         eprintln!("skipping: gcc/objdump not available");
         return;
     }

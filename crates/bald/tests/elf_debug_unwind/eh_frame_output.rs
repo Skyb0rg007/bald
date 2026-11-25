@@ -1,22 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-unwind-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -34,7 +20,7 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 fn link(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    Command::new(bald_as(dir, personality)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
 fn linked(dir: &Path, personality: &str, args: &[&str]) -> Output {
@@ -81,7 +67,8 @@ fn raw_eh_frame(version: u8, augmentation: &str, encoding: u8, directive: &str, 
 /// only the non-empty FDEs remain.
 #[test]
 fn gnu_drops_zero_length_fdes() {
-    let dir = scratch("zerolen");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     assemble(
         &dir,
         "z",
@@ -99,7 +86,8 @@ fn gnu_drops_zero_length_fdes() {
 /// (".eh_frame_hdr entry overflow", "final link failed: bad value").
 #[test]
 fn gnu_refuses_eh_frame_hdr_entry_overflow() {
-    let dir = scratch("hdroverflow");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let source = format!(
         ".text\n.globl _start\n_start: ret\n.section .text.far,\"ax\",@progbits\nfar: ret\n{}",
         raw_eh_frame(1, "zR", 0x1c, ".quad", &[("_start-.", 1), ("far-.", 1)])
@@ -121,7 +109,8 @@ fn gnu_refuses_eh_frame_hdr_entry_overflow() {
 /// will be created".
 #[test]
 fn gnu_warns_when_eh_frame_cannot_be_parsed() {
-    let dir = scratch("opaque");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let source = format!(
         ".text\n.globl _start\n_start: ret\nf: ret\n{}",
         raw_eh_frame(1, "zRX", 0x1b, ".long", &[("_start-.", 1), ("f-.", 1)])
@@ -137,7 +126,8 @@ fn gnu_warns_when_eh_frame_cannot_be_parsed() {
 /// links (only "zXR" is "unknown .eh_frame augmentation string").
 #[test]
 fn lld_ignores_augmentation_after_r() {
-    let dir = scratch("augafter");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let source = format!(
         ".text\n.globl _start\n_start: ret\nf: ret\n{}",
         raw_eh_frame(1, "zRX", 0x1b, ".long", &[("_start-.", 1), ("f-.", 1)])
@@ -153,7 +143,8 @@ fn lld_ignores_augmentation_after_r() {
 /// its PC-relative rewrite.
 #[test]
 fn gnu_refuses_absolute_32bit_fde_pointer_in_shared_object() {
-    let dir = scratch("abs32");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let source = format!(
         ".text\n.globl _start\n_start: ret\nf: ret\n{}",
         raw_eh_frame(1, "zR", 0x0b, ".long", &[("_start", 1), ("f", 1)])
@@ -169,7 +160,8 @@ fn gnu_refuses_absolute_32bit_fde_pointer_in_shared_object() {
 #[test]
 fn gnu_refuses_partially_overlapping_fdes() {
     for target in ["_start", "local"] {
-        let dir = scratch(target);
+        let tmp = TestDir::new();
+        let dir = tmp.dir.path().to_path_buf();
         let first = format!("{target}-.");
         let second = format!("{target}+2-.");
         let source = format!(
@@ -184,7 +176,8 @@ fn gnu_refuses_partially_overlapping_fdes() {
 
 #[test]
 fn icf_reuse_does_not_carry_folds_across_personalities() {
-    let dir = scratch("icfreuse");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let mut source =
         String::from(".section .text._start,\"ax\",@progbits\n.globl _start\n_start: call f1\ncall f3\nret\n");
     for (name, byte) in [("f1", 1), ("f3", 1)] {
@@ -198,7 +191,7 @@ fn icf_reuse_does_not_carry_folds_across_personalities() {
                .section .data.rel.local.DW.ref.p,\"awG\",@progbits,DW.ref.p,comdat\nDW.ref.p: .quad p\n";
     assemble(&dir, "l", &source);
     let run = |personality: &str| {
-        let out = Command::new(driver(&dir, personality))
+        let out = Command::new(bald_as(&dir, personality))
             .current_dir(&dir)
             .env_remove("BALD_CACHE")
             .args(["l.o", "-o", "out", "--icf=all", "--print-icf-sections"])
@@ -219,7 +212,8 @@ fn icf_reuse_does_not_carry_folds_across_personalities() {
 /// writes the header regardless.
 #[test]
 fn gnu_writes_no_eh_frame_hdr_for_a_renamed_eh_frame() {
-    let dir = scratch("renamed");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     assemble(
         &dir,
         "r",
@@ -253,7 +247,8 @@ fn gnu_writes_no_eh_frame_hdr_for_a_renamed_eh_frame() {
 /// LLD 23 collects it too.
 #[test]
 fn gnu_gc_does_not_root_functions_named_by_fdes() {
-    let dir = scratch("fderoot");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let source = format!(
         ".section .text._start,\"ax\",@progbits\n.globl _start\n_start: ret\n\
          .section .text.f,\"ax\",@progbits\n.globl f\nf: call missing\nret\n{}",
@@ -265,7 +260,8 @@ fn gnu_gc_does_not_root_functions_named_by_fdes() {
 
 #[test]
 fn gnu_overlap_validation_includes_local_section_symbol_ranges() {
-    let dir = scratch("local-overlap");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let source = format!(
         ".text\n.globl _start\n_start: .fill 8,1,0x90\n{}",
         raw_eh_frame(1, "zR", 0x1b, ".long", &[(".text-.", 4), (".text+2-.", 4)])
@@ -278,7 +274,8 @@ fn gnu_overlap_validation_includes_local_section_symbol_ranges() {
 
 #[test]
 fn gnu_zero_range_pruning_preserves_riscv_relocation_computed_ranges() {
-    let dir = scratch("relocated-range");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let frames = raw_eh_frame(1, "zR", 0x1b, ".long", &[("_start-.", 0)]).replace("@unwind", "@progbits").replace(
         "\t.long 0\n\t.uleb128 0",
         "\t.long 0\n\t.reloc .-4, R_RISCV_ADD32, .Lend\n\t.reloc .-4, R_RISCV_SUB32, _start\n\t.uleb128 0",
@@ -302,7 +299,8 @@ fn gnu_zero_range_pruning_preserves_riscv_relocation_computed_ranges() {
 /// `.text`, dropping their FDEs.
 #[test]
 fn lld_icf_folds_empty_function_sections() {
-    let dir = scratch("icfempty");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     assemble(
         &dir,
         "e",

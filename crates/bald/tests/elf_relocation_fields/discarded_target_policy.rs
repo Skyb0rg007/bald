@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::success;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
+use bald_test_support_base::{bald_as, bald_executable};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -28,10 +28,7 @@ fn link(t: &TestDir, inputs: &[&Path], flags: &[&str], threads: &str) -> Output 
 }
 /// Link in ld.lld mode, through a symlink of that name.
 fn link_lld(t: &TestDir, inputs: &[&Path], flags: &[&str], threads: &str) -> Output {
-    let lld = t.path("ld.lld");
-    if !lld.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-    }
+    let lld = bald_as(t.dir.path(), "ld.lld");
     link_as(lld, t, inputs, flags, threads)
 }
 fn link_as(

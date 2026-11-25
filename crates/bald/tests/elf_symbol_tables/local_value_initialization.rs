@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
+use bald_test_support_base::{bald_as, bald_executable};
 use std::fmt::Write as _;
 use std::process::Command;
 
@@ -36,8 +36,7 @@ fn check_values(count: usize) {
     }
     source.push_str(".quad absolute_zero,absolute_answer,missing\n.section .note.GNU-stack,\"\",@progbits\n");
     let object = t.obj("locals.s", &source, &[]);
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for driver in [bald_executable(), lld] {
         for discard in [false, true] {
             let mut previous = None;

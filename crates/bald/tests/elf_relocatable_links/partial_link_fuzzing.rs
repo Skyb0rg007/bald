@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{gnu_ld, have, run_ok, write};
+use crate::support::{run_ok, write};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,7 +20,7 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
 /// }`).
 #[test]
 fn gnu_partial_gc_with_script_keeps_constructor_arrays() {
-    if !have("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc missing");
         return;
     }
@@ -41,7 +43,7 @@ fn gnu_partial_gc_with_script_keeps_constructor_arrays() {
     );
     let partial = d.join("p.o");
     run_ok(
-        Command::new(gnu_ld(d))
+        Command::new(bald_as(d, "ld"))
             .args(["-r", "--gc-sections", "-u", "main", "-T"])
             .arg(&script)
             .arg(&obj)
@@ -68,7 +70,7 @@ fn gnu_partial_gc_with_script_keeps_constructor_arrays() {
 /// `.text.helper`.
 #[test]
 fn gnu_partial_gc_does_not_redirect_collected_debug_ranges_to_a_namesake_section() {
-    if !have("gcc") || !have("addr2line") || !have("nm") {
+    if !available("gcc") || !available("addr2line") || !available("nm") {
         eprintln!("skipping: gcc/addr2line/nm missing");
         return;
     }
@@ -90,7 +92,12 @@ fn gnu_partial_gc_does_not_redirect_collected_debug_ranges_to_a_namesake_section
     );
     let partial = d.join("p.o");
     run_ok(
-        Command::new(gnu_ld(d)).args(["-r", "--gc-sections", "-u", "main"]).arg(&a).arg(&b).arg("-o").arg(&partial),
+        Command::new(bald_as(d, "ld"))
+            .args(["-r", "--gc-sections", "-u", "main"])
+            .arg(&a)
+            .arg(&b)
+            .arg("-o")
+            .arg(&partial),
         "bald -r --gc-sections",
     );
     let exe = d.join("p");
@@ -114,7 +121,7 @@ fn gnu_partial_gc_does_not_redirect_collected_debug_ranges_to_a_namesake_section
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn gnu_partial_gc_keeps_array_types_but_final_replacing_script_keeps_its_own_roots() {
-    if !have("gcc") || !have("readelf") {
+    if !available("gcc") || !available("readelf") {
         eprintln!("skipping: gcc/readelf missing");
         return;
     }
@@ -129,7 +136,7 @@ fn gnu_partial_gc_keeps_array_types_but_final_replacing_script_keeps_its_own_roo
     let script = write(d, "roots.lds", "SECTIONS { . = 0x400000; .text : { *(.text*) } }\n");
     for partial in [false, true] {
         let output = d.join(if partial { "partial.o" } else { "final" });
-        let mut command = Command::new(gnu_ld(d));
+        let mut command = Command::new(bald_as(d, "ld"));
         command.args(["--gc-sections", "-e", "main", "-T"]).arg(&script).arg(&object).arg("-o").arg(&output);
         if partial {
             command.args(["-r", "-u", "main"]);

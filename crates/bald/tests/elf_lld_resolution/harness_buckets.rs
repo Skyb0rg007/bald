@@ -1,16 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_lld, run_ok, tools};
+use crate::support::{run_ok, tools};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit43-lldharness-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Write `source` to `<stem>.c` and compile it to `<stem>.o` with
 /// `clang -c -O1 -fPIC -fcommon`.
@@ -87,7 +82,8 @@ fn lld_common_is_not_combined_with_a_non_default_version_of_its_name() {
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("common-symver");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(&dir, "main", MAIN_PRINTS_S);
     compile(&dir, "common", "__attribute__((common)) int s[4];\nint *common_s(void) { return s; }\n");
     compile(&dir, "compat", "int s_v1[1] = {102};\n__asm__(\".symver s_v1, s@V1\");\n");
@@ -96,7 +92,7 @@ fn lld_common_is_not_combined_with_a_non_default_version_of_its_name() {
     let expected = link_and_run(&dir, &reference_lld_path(Flavor::LdLld), &args, "ref.out");
     assert_eq!(expected.as_deref(), Ok("0\n"), "LLD 23 keeps the COMMON separate from s@V1");
     assert_eq!(
-        link_and_run(&dir, &bald_lld(&dir), &args, "bald.out"),
+        link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald.out"),
         expected,
         "bald binds references to the COMMON `s` to the non-default definition s@V1"
     );
@@ -114,14 +110,15 @@ fn lld_excluded_archive_definition_is_not_combined_with_a_non_default_version_of
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("excluded-symver");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(&dir, "main", MAIN_PRINTS_S);
     compile(&dir, "a", "int s[1] = {101};\n");
     archive(&dir, "liba.a", &["a.o"]);
     compile(&dir, "compat", "int s_v1[1] = {102};\n__asm__(\".symver s_v1, s@V1\");\n");
     std::fs::write(dir.join("v.map"), "V1 { global: s; local: *; };\n").unwrap();
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for order in [["liba.a", "compat.o"], ["compat.o", "liba.a"]] {
         let mut args = vec!["main.o"];
         args.extend(order);
@@ -150,7 +147,8 @@ fn lld_shared_definition_does_not_satisfy_a_hidden_reference_so_a_later_archive_
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("member-hidden");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(
         &dir,
         "main",
@@ -163,7 +161,7 @@ fn lld_shared_definition_does_not_satisfy_a_hidden_reference_so_a_later_archive_
     compile(&dir, "s", "int s[1] = {3};\n");
     archive(&dir, "libs.a", &["s.o"]);
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for order in [["libh.a", "libd.so", "libs.a"], ["libd.so", "libh.a", "libs.a"]] {
         let mut args = vec!["main.o"];
         args.extend(order);

@@ -4,9 +4,9 @@
 // These fixtures execute Linux x86-64 syscalls.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::path::Path;
 use std::process::Command;
 
@@ -19,14 +19,6 @@ fn section_size(image: &Path, name: &str) -> Option<u64> {
         // Type, address, offset, then size.
         u64::from_str_radix(fields.nth(3)?, 16).ok()
     })
-}
-
-fn bald(t: &TestDir, flavor: &str) -> std::path::PathBuf {
-    let linker = t.path(flavor);
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
-    linker
 }
 
 #[test]
@@ -59,7 +51,7 @@ fn icf_drops_the_link_order_metadata_of_folded_functions() {
                     off => off.into(),
                 };
                 output_ok(
-                    Command::new(bald(&t, flavor))
+                    Command::new(bald_as(t.dir.path(), flavor))
                         .env("BALD_CACHE", cache)
                         .args(["--icf=all", "-z", "nostart-stop-gc", "-o"])
                         .arg(&output)
@@ -109,7 +101,7 @@ fn markers_only_a_shared_library_names_are_defined_and_exported() {
     for flavor in ["ld", "ld.lld"] {
         for gc in [false, true] {
             let output = t.path("out");
-            let mut command = Command::new(bald(&t, flavor));
+            let mut command = Command::new(bald_as(t.dir.path(), flavor));
             command
                 .env("BALD_CACHE", "off")
                 .args(["-z", "now", "-rpath"])
@@ -164,7 +156,7 @@ fn gc_keeps_jcr() {
     for flavor in ["ld", "ld.lld"] {
         let output = t.path("out");
         output_ok(
-            Command::new(bald(&t, flavor))
+            Command::new(bald_as(t.dir.path(), flavor))
                 .env("BALD_CACHE", "off")
                 .args(["--gc-sections", "-o"])
                 .arg(&output)
@@ -208,7 +200,7 @@ fn lld_wrap_redirects_references_to_a_files_own_definition() {
                 "on" => t.path(&format!("cache-{flavor}-{gc}")).into_os_string(),
                 off => off.into(),
             };
-            let mut command = Command::new(bald(&t, flavor));
+            let mut command = Command::new(bald_as(t.dir.path(), flavor));
             command.env("BALD_CACHE", cache).args(["--wrap=foo", "-o"]).arg(&output).args(&t.objects);
             if gc {
                 command.arg("--gc-sections");
@@ -266,7 +258,7 @@ fn icf_on_arm_drops_the_unwind_entries_of_folded_functions() {
 /// image, which counts `meta`'s non-null records, or the failure.
 fn meta_records(t: &TestDir, flavor: &str, args: &[&str], objects: &[&Path]) -> Option<i32> {
     let output = t.path(&format!("meta-{flavor}"));
-    let result = Command::new(bald(t, flavor))
+    let result = Command::new(bald_as(t.dir.path(), flavor))
         .env("BALD_CACHE", "off")
         .args(args)
         .arg("-o")
@@ -344,7 +336,7 @@ fn link_order_metadata_of_a_losing_comdat_copy_goes_with_it() {
         // inl's record once, f1's and f2's: as GNU ld keeps them.
         assert_eq!(meta_records(&t, "ld", &["-z", "notext"], &objects), Some(3));
         let partial = t.path("partial.o");
-        let result = Command::new(bald(&t, "ld"))
+        let result = Command::new(bald_as(t.dir.path(), "ld"))
             .env("BALD_CACHE", "off")
             .args(["-r", "-o"])
             .arg(&partial)

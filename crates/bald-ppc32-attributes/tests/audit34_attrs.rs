@@ -6,12 +6,9 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_attrs::object_attributes::{self, Attributes};
 use bald_ppc32_attributes::merge_attributes;
+use bald_test_support_base::elf_tools::available;
 use std::collections::BTreeMap;
 use std::process::Command;
-
-fn have_llvm_mc() -> bool {
-    Command::new("llvm-mc").arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn merge(inputs: &[&[(u64, u64)]]) -> anyhow::Result<Attributes> {
     let dir = tempfile::tempdir().unwrap();
@@ -56,7 +53,7 @@ fn merge(inputs: &[&[(u64, u64)]]) -> anyhow::Result<Attributes> {
 /// struct-return value 3 (a warning), and passes no other tag on.
 #[test]
 fn a34_attrs_14_ppc_attributes_keep_only_the_known_fields() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     assert_eq!(merge(&[&[(6, 1)], &[(4, 1)]]).unwrap(), BTreeMap::from([(4, object_attributes::Value::Int(1))]));

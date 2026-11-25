@@ -1,27 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::run;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-rrun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn have(tools: &[&str]) -> bool {
-    tools.iter().all(|tool| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()))
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
+use crate::support::{have_all, run};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
+use std::path::Path;
 
 /// Address of the `.symtab` symbol `name` (the first one llvm-nm lists).
 fn symbol_address(dir: &Path, exe: &str, name: &str) -> String {
@@ -43,10 +24,11 @@ fn symbol_address(dir: &Path, exe: &str, name: &str) -> String {
 /// take over such references.
 #[test]
 fn gnu_riscv_partial_gc_does_not_move_collected_locals_into_a_same_named_section() {
-    if !have(&["clang", "llvm-nm", "llvm-addr2line"]) {
+    if !have_all(&["clang", "llvm-nm", "llvm-addr2line"]) {
         return;
     }
-    let dir = scratch("gc-locals");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     std::fs::write(
         dir.join("f0.c"),
         "__attribute__((noinline)) static unsigned helper(unsigned x) { return x * 7u + 1u; }\n\
@@ -63,7 +45,7 @@ fn gnu_riscv_partial_gc_does_not_move_collected_locals_into_a_same_named_section
     let target = "--target=riscv64-linux-gnu";
     run(&dir, clang, &[target, "-O1", "-ffunction-sections", "-c", "f0.c", "-o", "f0.o"]);
     run(&dir, clang, &[target, "-O1", "-g", "-ffunction-sections", "-c", "f1.c", "-o", "f1.o"]);
-    let ld = driver(&dir, "ld");
+    let ld = bald_as(&dir, "ld");
     run(&dir, &ld, &["-m", "elf64lriscv", "-r", "--gc-sections", "-u", "main", "f0.o", "f1.o", "-o", "r.o"]);
     run(&dir, &ld, &["-m", "elf64lriscv", "-static", "-e", "main", "r.o", "-o", "a.out"]);
     let helper = symbol_address(&dir, "a.out", "helper");
@@ -79,10 +61,11 @@ fn gnu_riscv_partial_gc_does_not_move_collected_locals_into_a_same_named_section
 /// matching twin. Its local debug reference must still reach that copy.
 #[test]
 fn gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin() {
-    if !have(&["clang", "llvm-readelf"]) {
+    if !have_all(&["clang", "llvm-readelf"]) {
         return;
     }
-    let dir = scratch("comdat-locals");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let member = ".section .text.foo,\"axG\",@progbits,foo,comdat\n\
                   .global foo\n.type foo,@function\nfoo:\n\
                   .local inner\ninner:\nret\n";
@@ -95,7 +78,7 @@ fn gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin() {
             &["--target=riscv64-linux-gnu", "-c", &format!("{name}.s"), "-o", &format!("{name}.o")],
         );
     }
-    let ld = driver(&dir, "ld");
+    let ld = bald_as(&dir, "ld");
     run(&dir, &ld, &["-m", "elf64lriscv", "-r", "a.o", "b.o", "-o", "r.o"]);
     let relocs = run(&dir, Path::new("llvm-readelf"), &["--relocations", "r.o"]);
     assert!(

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::tool_available;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -20,10 +20,7 @@ fn clang_macho(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 fn ld64(dir: &Path, cache: &str, out: &Path, extra: &[&str], inputs: &[&Path]) -> String {
-    let link = dir.join("ld64.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(dir, "ld64.lld");
     let output = Command::new(&link)
         .env("BALD_CACHE", cache)
         .args(["--stats", "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", "-dylib"])
@@ -50,7 +47,7 @@ fn export_of_f(image: &Path) -> String {
 /// referenced, even when the new definition is only weak.
 #[test]
 fn macho_patch_lets_a_new_weak_definition_preempt_an_archive_member() {
-    if !tool_available("clang") || !tool_available("llvm-ar") || !tool_available("llvm-objdump") {
+    if !available("clang") || !available("llvm-ar") || !available("llvm-objdump") {
         eprintln!("skipping: needs clang, llvm-ar and llvm-objdump");
         return;
     }

@@ -1,16 +1,13 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const GNU_LD_244: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn gnu_bald(t: &TestDir) -> PathBuf {
     let dir = t.path("gnu-bin");
@@ -56,7 +53,7 @@ fn run_with_limit(t: &TestDir, linker: &Path, args: &[&str], limit: Duration) ->
 /// progresses. Smaller merge sections build the radix serially and never hang.
 #[test]
 fn large_string_merge_section_with_local_labels_does_not_deadlock() {
-    if !cfg!(target_arch = "x86_64") || !have("as") {
+    if !cfg!(target_arch = "x86_64") || !available("as") {
         eprintln!("skipping: needs an x86-64 host with GNU as");
         return;
     }

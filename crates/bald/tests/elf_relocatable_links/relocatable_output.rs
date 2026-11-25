@@ -2,8 +2,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 
 struct Case {
     _tmp: tempfile::TempDir,
@@ -77,7 +77,7 @@ impl Case {
 /// `STT_FILE` precedes them, i.e. to the previous input's source file.
 #[test]
 fn gnu_partial_link_names_inputs_without_a_file_symbol() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }
@@ -104,7 +104,7 @@ fn gnu_partial_link_names_inputs_without_a_file_symbol() {
 /// `.debug_str`/`.debug_line_str`).
 #[test]
 fn lld_partial_link_merges_mergeable_strings() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }
@@ -125,7 +125,7 @@ fn lld_partial_link_merges_mergeable_strings() {
 /// or the original object, both are exported).
 #[test]
 fn ppc64_elfv1_partial_link_adds_no_synthetic_dot_symbols() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }
@@ -259,7 +259,7 @@ fn rela_to_crel(path: &std::path::Path) {
 /// keeps `.rela.*`).
 #[test]
 fn lld_partial_link_keeps_crel_relocation_tables() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }
@@ -279,7 +279,7 @@ fn lld_partial_link_keeps_crel_relocation_tables() {
 /// NOPs (`66 2e 0f 1f 84 00 00 00 00 00 0f 1f 40 00`), LLD writes `0xcc` traps.
 #[test]
 fn partial_link_fills_trailing_script_gaps_in_code_sections() {
-    if !have("llvm-mc") || !have("llvm-objcopy") {
+    if !available("llvm-mc") || !available("llvm-objcopy") {
         eprintln!("skip: llvm-mc or llvm-objcopy unavailable");
         return;
     }
@@ -307,7 +307,7 @@ fn partial_link_fills_trailing_script_gaps_in_code_sections() {
 /// and an aligned file offset, in `-r` output exactly as in final links.
 #[test]
 fn gnu_partial_link_aligns_compressed_debug_sections() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }
@@ -337,7 +337,7 @@ fn gnu_partial_link_aligns_compressed_debug_sections() {
 /// (other suffixed names such as `.debug_line.foo` stay separate under `-r`).
 #[test]
 fn gnu_partial_link_renames_stub_and_gnu_extab_inputs() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }
@@ -357,7 +357,7 @@ fn gnu_partial_link_renames_stub_and_gnu_extab_inputs() {
 
 #[test]
 fn lld_partial_merge_preserves_named_and_section_references() {
-    if !have("llvm-mc") || !have("llvm-readelf") {
+    if !available("llvm-mc") || !available("llvm-readelf") {
         eprintln!("skip: llvm-mc or llvm-readelf unavailable");
         return;
     }

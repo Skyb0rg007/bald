@@ -1,8 +1,7 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::clang_object;
+use bald_test_support_base::elf_tools::{available, clang_object};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -24,17 +23,18 @@ pub(crate) fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 pub(crate) fn bald_as(dir: &Path, name: &str) -> Command {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_test_support_base::bald_as(dir, name);
     let mut command = Command::new(link);
     command.env("BALD_CACHE", "0").current_dir(dir);
     command
 }
 
 pub(crate) fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
+    let found = available(tool);
+    if !found {
+        eprintln!("skipping: {tool} missing");
+    }
+    found
 }
 
 pub(crate) fn ok(command: &mut Command, what: &str) -> Output {
@@ -45,6 +45,10 @@ pub(crate) fn ok(command: &mut Command, what: &str) -> Output {
 
 pub(crate) fn run(cmd: &mut Command) -> Output {
     cmd.env("BALD_CACHE", "0").output().expect("spawn")
+}
+
+pub(crate) fn runs(tool: &str, probe: &str) -> bool {
+    Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
 }
 
 pub(crate) fn show(out: &Output) -> String {

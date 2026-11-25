@@ -1,15 +1,12 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn have_lto() -> bool {
-    have("clang") && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+    available("clang") && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
 }
 
 struct Case {
@@ -102,7 +99,7 @@ fn ok(out: &Output, what: &str) {
 /// strong `hook` as `GLOBAL`, as they do for the same object compiled natively.
 #[test]
 fn lld_provide_default_keeps_strong_binding_of_lto_definition() {
-    if !have_lto() || !have("llvm-readelf") {
+    if !have_lto() || !available("llvm-readelf") {
         eprintln!("skipping: clang/LLVMgold/llvm-readelf missing");
         return;
     }
@@ -133,7 +130,7 @@ fn lld_provide_default_keeps_strong_binding_of_lto_definition() {
 /// `__ehdr_start` also referenced, or in PIEs, the value agrees.
 #[test]
 fn lld_non_pie_executable_start_is_the_image_base_without_ehdr_start() {
-    if !have("clang") || !have("llvm-readelf") {
+    if !available("clang") || !available("llvm-readelf") {
         eprintln!("skipping: clang/llvm-readelf missing");
         return;
     }

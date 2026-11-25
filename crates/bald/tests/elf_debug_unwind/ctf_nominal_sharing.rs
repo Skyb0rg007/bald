@@ -1,44 +1,9 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Command;
 
-use crate::support::{child_part, gnu_ld, have, parent_part, show};
-
-fn run(cmd: &mut Command) -> Output {
-    cmd.env("BALD_CACHE", "0").output().expect("spawn")
-}
-
-/// Compile each `(name, source)` with `gcc -gctf -c`; false when unsupported.
-fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
-    if !have("gcc", "--version") || !have("objdump", "--version") {
-        eprintln!("skipping: gcc/objdump not available");
-        return false;
-    }
-    for (name, source) in sources {
-        std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
-        let out = run(Command::new("gcc")
-            .args(["-gctf", "-O1", "-c", &format!("{name}.c"), "-o", &format!("{name}.o")])
-            .current_dir(dir));
-        if !out.status.success() {
-            eprintln!("skipping: gcc -gctf unsupported:\n{}", show(&out));
-            return false;
-        }
-    }
-    true
-}
-
-fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {
-    let ld = gnu_ld(dir);
-    let result = run(Command::new(&ld).arg("-r").args(inputs).args(["-o", out]).current_dir(dir));
-    assert!(result.status.success(), "bald -r failed:\n{}", show(&result));
-    let dump = run(Command::new("objdump").args(["--ctf=.ctf", out]).current_dir(dir));
-    let text = String::from_utf8_lossy(&dump.stdout).into_owned();
-    if !text.contains("Types:") {
-        eprintln!("skipping: objdump cannot read CTF");
-        return None;
-    }
-    Some(text)
-}
+use crate::support::{bald_relocatable, child_part, compile, have, parent_part, run, show};
+use bald_test_support_base::bald_as;
 
 /// When an ordinary (non-tag) name has several definitions, libctf keeps the
 /// most *popular* one in the shared parent, counting each citation of the type
@@ -160,7 +125,7 @@ fn gnu_i386_partial_link_ctf_archive_links_again() {
     assert!(partial.status.success(), "GNU ld -r failed:\n{}", show(&partial));
     let again = run(Command::new(&gnu).args(["-m", "elf_i386", "-r", "gp.o", "c.o", "-o", "gnu.o"]).current_dir(d));
     assert!(again.status.success(), "GNU ld relinks its own output:\n{}", show(&again));
-    let ld = gnu_ld(d);
+    let ld = bald_as(d, "ld");
     let result = run(Command::new(&ld).args(["-m", "elf_i386", "-r", "gp.o", "c.o", "-o", "bald.o"]).current_dir(d));
     assert!(
         result.status.success(),

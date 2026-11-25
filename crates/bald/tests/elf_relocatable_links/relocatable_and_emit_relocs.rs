@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{gnu_ld, have, run_ok, write};
+use crate::support::{run_ok, write};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
@@ -38,7 +40,7 @@ fn symbol_address(image: &Path, name: &str) -> u64 {
 /// non-COMDAT functions `fa` and `fb`.
 #[test]
 fn gnu_partial_script_keeps_group_patch_records_apart_from_ordinary_ones() {
-    if !have("g++") || !have("readelf") || !have("nm") {
+    if !available("g++") || !available("readelf") || !available("nm") {
         eprintln!("skipping: needs g++, readelf and nm");
         return;
     }
@@ -77,7 +79,7 @@ fn gnu_partial_script_keeps_group_patch_records_apart_from_ordinary_ones() {
          \t.text : { *(.text .text.[0-9a-zA-Z_]*) }\n\
          }\n",
     );
-    let ld = gnu_ld(dir);
+    let ld = bald_as(dir, "ld");
     let partial = dir.join("part.o");
     run_ok(
         Command::new(&ld).arg("-r").arg("-T").arg(&script).arg(&objects[0]).arg(&objects[1]).arg("-o").arg(&partial),

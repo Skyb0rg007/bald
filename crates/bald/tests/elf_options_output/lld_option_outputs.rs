@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -19,7 +19,7 @@ impl Work {
     /// A scratch directory, or `None` (after explaining) when a tool is missing.
     fn new(tools: &[&str]) -> Option<Work> {
         for tool in tools {
-            if !have(tool) {
+            if !available(tool) {
                 eprintln!("skipping: {tool} not found");
                 return None;
             }

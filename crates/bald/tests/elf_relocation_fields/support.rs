@@ -1,8 +1,9 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::path::Path;
 use std::process::Command;
 use std::process::Output;
@@ -40,4 +41,19 @@ pub(crate) fn refused(out: Output, what: &str) {
 
 pub(crate) fn success(out: Output) {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Select GNU or LLD explicitly, independent of the default or inherited environment.
+pub(crate) fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str]) -> Output {
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
+    Command::new(program)
+        .env("BALD_CACHE", "off")
+        .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
+        .args(["--no-fork", "--threads=1"])
+        .args(flags)
+        .args(inputs)
+        .arg("-o")
+        .arg(image)
+        .output()
+        .unwrap()
 }

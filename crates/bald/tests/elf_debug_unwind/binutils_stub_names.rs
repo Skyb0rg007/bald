@@ -1,31 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::write;
+use crate::support::{have_all, run_ok_uncached, write};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::Path;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn have_all(tools: &[&str]) -> bool {
-    let ok = tools.iter().all(|t| have(t));
-    if !ok {
-        eprintln!("skipping: one of {tools:?} is missing");
-    }
-    ok
-}
-
-fn run_ok(cmd: &mut Command, what: &str) {
-    let out = cmd.env("BALD_CACHE", "0").output().unwrap_or_else(|e| panic!("{what}: {e}"));
-    assert!(
-        out.status.success(),
-        "{what} failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
 
 /// The `brasl` call lines of `s390x-linux-gnu-objdump -d`.
 fn s390x_calls(image: &Path) -> Vec<String> {
@@ -63,7 +41,7 @@ fn s390x_plt_stubs_are_named_for_their_own_imports_by_binutils() {
          int run(void) { return lib_add(1, 2) + lib_mul(3, 4) + lib_sub(5, 6); }\n",
     );
     for (src, obj) in [(&lib, "l.o"), (&user, "m.o")] {
-        run_ok(
+        run_ok_uncached(
             Command::new("clang")
                 .args(["--target=s390x-linux-gnu", "-fPIC", "-O1", "-c"])
                 .arg(src)
@@ -73,7 +51,7 @@ fn s390x_plt_stubs_are_named_for_their_own_imports_by_binutils() {
         );
     }
     let so = t.path("libl.so");
-    run_ok(
+    run_ok_uncached(
         Command::new(bald_executable())
             .args(["-m", "elf64_s390", "-shared", "-soname", "libl.so"])
             .arg(t.path("l.o"))
@@ -91,7 +69,7 @@ fn s390x_plt_stubs_are_named_for_their_own_imports_by_binutils() {
         if program == "gnu.so" {
             cmd.args(["-m", "elf64_s390"]);
         }
-        run_ok(cmd.arg("-shared").arg(t.path("m.o")).arg(&so).arg("-o").arg(&out), "bald -shared user");
+        run_ok_uncached(cmd.arg("-shared").arg(t.path("m.o")).arg(&so).arg("-o").arg(&out), "bald -shared user");
         let calls = s390x_calls(&out);
         assert_eq!(
             calls, expected,

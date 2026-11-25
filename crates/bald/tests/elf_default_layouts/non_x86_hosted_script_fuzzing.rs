@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{driver_dir, have};
+use crate::support::driver_dir;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::process::Command;
 
 /// GNU ld's own `-pie -z now` script for ppc64le (`elf64lppc`), as
@@ -26,7 +27,7 @@ fn ppc64le_default_pie_now_script() -> Option<String> {
 fn ppc64_iplt_statement_in_the_default_data_segment_gets_no_code() {
     let gcc = "powerpc64le-linux-gnu-gcc";
     let script = ppc64le_default_pie_now_script();
-    let Some(script) = script.filter(|_| have(gcc) && have("readelf")) else {
+    let Some(script) = script.filter(|_| available(gcc) && available("readelf")) else {
         eprintln!("skipping: needs {gcc}, powerpc64le-linux-gnu-ld and readelf");
         return;
     };
@@ -62,7 +63,7 @@ fn ppc64_iplt_statement_in_the_default_data_segment_gets_no_code() {
 
     let qemu = "qemu-ppc64le-static";
     let sysroot = bald_test_support_base::cross::sysroot_path("/usr/powerpc64le-linux-gnu");
-    if !have(qemu) || !sysroot.exists() {
+    if !available(qemu) || !sysroot.exists() {
         eprintln!("skipping the run: needs {qemu} and {}", sysroot.display());
         return;
     }

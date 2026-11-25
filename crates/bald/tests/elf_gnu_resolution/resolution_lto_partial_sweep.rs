@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{gcc_link_and_run, have, have_gcc_lto};
+use crate::support::{gcc_link_and_run, have, have_gcc_lto, run_ok};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn gnu_ld() -> &'static Path {
     static GNU_LD: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -25,12 +25,6 @@ fn gnu_ld() -> &'static Path {
     })
 }
 
-fn ok(command: &mut Command, what: &str) -> Output {
-    let output = command.env("BALD_CACHE", "0").output().unwrap();
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
-}
-
 /// A scratch directory with `bald/ld` (bald's GNU personality) and, when
 /// GNU ld 2.44 is installed, `ref/ld`, for `gcc -B`.
 fn scratch(name: &str) -> PathBuf {
@@ -48,7 +42,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .arg("-O1")
             .args(flags)
@@ -80,8 +74,8 @@ fn expression_read_does_not_settle_on_a_dropped_as_needed_library() {
     );
     cc(&dir, "shared", &["-fPIC"], "const char *hook(void) { return \"shared\"; }\n");
     cc(&dir, "member", &[], "const char *hook(void) { return \"archive\"; }\n");
-    ok(Command::new("gcc").args(["-shared", "shared.o", "-o", "libhook.so"]).current_dir(&dir), "libhook.so");
-    ok(Command::new("ar").args(["rcs", "libhook_static.a", "member.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("gcc").args(["-shared", "shared.o", "-o", "libhook.so"]).current_dir(&dir), "libhook.so");
+    run_ok(Command::new("ar").args(["rcs", "libhook_static.a", "member.o"]).current_dir(&dir), "ar");
     std::fs::write(dir.join("alias.ld"), "hook_alias = hook;\n").unwrap();
     for alias in ["-Wl,--defsym=hook_alias=hook", "alias.ld"] {
         let args = [alias, "main.o", "-L.", "-Wl,--as-needed", "-lhook", "-Wl,--no-as-needed", "libhook_static.a"];
@@ -112,9 +106,9 @@ fn partial_link_keeps_weak_binding_of_a_forced_undefined() {
     let dir = scratch("r-u-weak");
     cc(&dir, "part", &[], "extern int f2(void) __attribute__((weak));\nint f1(void) { return f2 ? f2() : 41; }\n");
     cc(&dir, "main", &[], "#include <stdio.h>\nint f1(void);\nint main(void) { printf(\"%d\\n\", f1()); return 0; }\n");
-    ok(Command::new("ar").args(["rcs", "libpart.a", "part.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libpart.a", "part.o"]).current_dir(&dir), "ar");
     let binding = |object: &str| {
-        let out = ok(Command::new("readelf").args(["-sW", object]).current_dir(&dir), "readelf");
+        let out = run_ok(Command::new("readelf").args(["-sW", object]).current_dir(&dir), "readelf");
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .find(|line| line.ends_with(" f2"))
@@ -122,14 +116,14 @@ fn partial_link_keeps_weak_binding_of_a_forced_undefined() {
             .unwrap_or_default()
     };
     if gnu_ld().is_file() {
-        ok(
+        run_ok(
             Command::new(gnu_ld()).args(["-r", "-u", "f1", "-u", "f2", "libpart.a", "-o", "ref.o"]).current_dir(&dir),
             "GNU ld -r",
         );
         assert_eq!(binding("ref.o"), "WEAK");
         assert_eq!(gcc_link_and_run(&dir, "ref", &["main.o", "ref.o"]).as_deref(), Ok("41\n"));
     }
-    ok(
+    run_ok(
         Command::new(bald_executable())
             .args(["-r", "-u", "f1", "-u", "f2", "libpart.a", "-o", "bald.o"])
             .current_dir(&dir),
@@ -165,7 +159,7 @@ fn post_plugin_rescan_loads_a_fat_lto_member() {
     );
     cc(&dir, "fat", &["-flto", "-ffat-lto-objects"], "int f3(void) { return 1; }\n");
     cc(&dir, "use", &["-flto"], "int f3(void);\nint use(void) { return f3(); }\n");
-    ok(Command::new("ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "ar");
     let args = ["-flto", "main.o", "libfat.a", "use.o"];
     if gnu_ld().is_file() {
         assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok("1\n"), "GNU ld 2.44");
@@ -209,7 +203,7 @@ fn post_plugin_rescan_keeps_native_only_fat_exports() {
         "fat-native-export",
         "int placeholder(void) { return 1; }\n__asm__(\".globl f3\\n.set f3,placeholder\\n\");\n",
     );
-    ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "llvm-ar");
+    run_ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "llvm-ar");
     check_fat_rescan(&dir, "the native-only assembly export must survive deferred fat-member scanning");
 }
 
@@ -222,7 +216,7 @@ fn post_plugin_rescan_prefers_an_earlier_weak_fat_member() {
     }
     let dir = fat_rescan_fixture("fat-weak-first", "__attribute__((weak)) int f3(void) { return 1; }\n");
     cc(&dir, "later", &[], "int f3(void) { return 2; }\n");
-    ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o", "later.o"]).current_dir(&dir), "llvm-ar");
+    run_ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o", "later.o"]).current_dir(&dir), "llvm-ar");
     check_fat_rescan(&dir, "the earlier weak fat definition must load before the later native definition");
 }
 
@@ -238,9 +232,10 @@ fn unclaimed_fat_native_export_satisfies_a_forced_root() {
         "int placeholder(void) { return 1; }\n__asm__(\".globl f3\\n.set f3,placeholder\\n\");\n",
     );
     cc(&dir, "main", &[], "int main(void) { return 0; }\n");
-    ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "llvm-ar");
+    run_ok(Command::new("llvm-ar").args(["rcs", "libfat.a", "fat.o"]).current_dir(&dir), "llvm-ar");
     let defined = |linker: &str| {
-        let output = ok(Command::new("readelf").args(["-sW", &format!("{linker}.out")]).current_dir(&dir), "readelf");
+        let output =
+            run_ok(Command::new("readelf").args(["-sW", &format!("{linker}.out")]).current_dir(&dir), "readelf");
         String::from_utf8_lossy(&output.stdout)
             .lines()
             .any(|line| line.ends_with(" f3") && line.split_whitespace().nth(6) != Some("UND"))
@@ -286,7 +281,7 @@ fn ir_common_extraction_continues_the_archive_walk() {
         &["-fcommon"],
         "#include <stdio.h>\nint v1;\n__attribute__((constructor)) static void c(void) { puts(\"ctor a02\"); }\n",
     );
-    ok(Command::new("ar").args(["rcs", "lib.a", "a00.o", "a01.o", "a02.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "lib.a", "a00.o", "a01.o", "a02.o"]).current_dir(&dir), "ar");
     let args = ["-flto", "main.o", "lib.a"];
     if gnu_ld().is_file() {
         assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok("ctor a02\n2\n"), "GNU ld 2.44");
@@ -327,8 +322,8 @@ fn post_plugin_rescan_counts_references_of_a_claimed_member() {
         "#include <stdio.h>\nlong m_native(void) { return 195; }\n\
          __attribute__((constructor)) static void c(void) { puts(\"ctor native\"); }\n",
     );
-    ok(Command::new("ar").args(["rcs", "libnative.a", "native.o"]).current_dir(&dir), "ar");
-    ok(Command::new("ar").args(["rcs", "libir.a", "ir.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libnative.a", "native.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libir.a", "ir.o"]).current_dir(&dir), "ar");
     let args = ["-flto", "main.o", "libnative.a", "libir.a"];
     if gnu_ld().is_file() {
         assert_eq!(gcc_link_and_run(&dir, "ref", &args).as_deref(), Ok("ctor native\nv0=193\n"), "GNU ld 2.44");

@@ -1,24 +1,10 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::run_ok;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit12-consumers-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
-}
 
 /// `-z noseparate-code` is LLD's own default (projects pass it explicitly to
 /// undo distribution configs or for size). LLD 23 then keeps every read-only
@@ -37,7 +23,8 @@ fn lld_noseparate_code_read_only_data_keeps_valgrind_unwinding() {
         eprintln!("skipping: clang or valgrind missing");
         return;
     }
-    let dir = scratch("vg");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     let src = dir.join("t.c");
     std::fs::write(
         &src,

@@ -1,6 +1,5 @@
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, sym_addr};
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -147,10 +146,7 @@ fn unresolved_weak_calls_follow_each_driver_policy() {
                 let target = if bits == 32 { (base + low) as u32 as u64 } else { (base + low) as u64 };
                 assert_eq!(target, 0, "RV{bits} {relocation} {relaxation}: {pair:x?}");
                 // LLD sends an unresolved weak call back to its own site.
-                let driver = t.path("ld.lld");
-                if !driver.exists() {
-                    make_file_link(bald_executable(), &driver).unwrap();
-                }
+                let driver = bald_as(t.dir.path(), "ld.lld");
                 for (name, mut command) in
                     [("lld-reference", reference_lld(Flavor::LdLld)), ("lld-bald", Command::new(&driver))]
                 {

@@ -1,16 +1,13 @@
 #![cfg(target_os = "linux")]
 //! Reduced exact-script differential cases: GNU 2.44 and LLD 23.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn link(t: &TestDir, personality: &str, script: &str, objects: &[&Path]) -> PathBuf {
-    let driver = t.path(personality);
-    if !driver.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
-    }
+    let driver = bald_as(t.dir.path(), personality);
     let script_path = t.path("layout.ld");
     std::fs::write(&script_path, script).unwrap();
     let image = t.path("image");

@@ -1,36 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::bald_bin;
+use crate::support::tools;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-lldinsert2-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// A directory holding an `ld.lld` symlink to bald.
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    bin
-}
-
-/// True when every tool runs; otherwise prints why the test is skipped.
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if !Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()) {
-            eprintln!("skipping: {tool} is not available");
-            return false;
-        }
-    }
-    true
-}
 
 /// Compiles `source` with gcc at `-O1` and links it with bald as `ld.lld`
 /// (`-fuse-ld=lld -B<bald symlink>`) and `args`.
@@ -42,7 +15,7 @@ fn gcc_lld(dir: &Path, source: &str, args: &[&str], out: &str) -> PathBuf {
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(["-O1", "-w", "-fuse-ld=lld"])
-        .arg(format!("-B{}", bald_bin(dir).display()))
+        .arg(format!("-B{}", bald_bin(dir, &["ld.lld"]).display()))
         .arg(&src)
         .args(args)
         .arg("-o")
@@ -70,10 +43,11 @@ fn stdout_of(exe: &Path) -> String {
 /// `INSERT` fragment.
 #[test]
 fn a34_lldinsert2_01_lld_overwrite_sections_keeps_init_priority_order() {
-    if !have(&["gcc"]) {
+    if !tools(&["gcc"]) {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(dir.join("ow.ld"), "OVERWRITE_SECTIONS { .foo : { *(.foo) } }\n").unwrap();
     let source = r#"#include <stdio.h>
 __attribute__((constructor(300))) static void c300(void) { putchar('c'); }
@@ -119,10 +93,11 @@ int main(void) { putchar('|'); return 0; }
 
 #[test]
 fn lld_overwrite_array_priorities_respect_description_boundaries() {
-    if !have(&["gcc"]) {
+    if !tools(&["gcc"]) {
         return;
     }
-    let dir = scratch("priority-descriptions");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let source = r#"#include <stdio.h>
 __attribute__((constructor(300))) static void c300(void) { putchar('c'); }
 __attribute__((constructor(101))) static void c101(void) { putchar('a'); }
@@ -167,10 +142,11 @@ int main(void) { putchar('|'); return 0; }
 #[test]
 #[cfg(target_arch = "x86_64")]
 fn lld_overwrite_legacy_arrays_keep_crt_sentinels_and_explicit_groups() {
-    if !have(&["gcc", "objcopy"]) {
+    if !tools(&["gcc", "objcopy"]) {
         return;
     }
-    let dir = scratch("legacy-priority");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let mut lists = ".text\n.globl _start\n_start: ret\n".to_owned();
     for prefix in [".ctors", ".dtors"] {
         for (suffix, value) in [(".65335", 200), (".65434", 101), (".65235", 300), ("", 65535)] {
@@ -201,7 +177,7 @@ fn lld_overwrite_legacy_arrays_keep_crt_sentinels_and_explicit_groups() {
             body.replace(".ctors", ".dtors")
         );
         std::fs::write(dir.join("control.ld"), script).unwrap();
-        let result = Command::new(bald_bin(&dir).join("ld.lld"))
+        let result = Command::new(bald_bin(&dir, &["ld.lld"]).join("ld.lld"))
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
             .args(["lists.o", "crtbegin.o", "crtend.o", "-T", "control.ld", "-o", "legacy.out"])
@@ -238,10 +214,11 @@ fn run(exe: &Path) -> (Option<i32>, String) {
 /// `ALIGN` (or a header `ALIGN(n)` on a section) does not change that.
 #[test]
 fn a34_lldinsert2_02_lld_insert_align_noseparate_code_no_rosegment_keeps_code_executable() {
-    if !have(&["gcc"]) {
+    if !tools(&["gcc"]) {
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(
         dir.join("f.ld"),
         "SECTIONS { .ins.ro : { *(.ins.ro) . = ALIGN(32); } .ins.text : { *(.ins.text) } } INSERT AFTER .eh_frame;\n",

@@ -1,30 +1,11 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use crate::support::bald_bin;
+use crate::support::tools;
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::run_ok;
 use bald_test_support_base::cross::Cross;
-use bald_test_support_base::elf_tools::available;
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
-fn driver_dir(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    bin
-}
 
 fn hex(field: &str) -> u64 {
     u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap_or_else(|_| panic!("not hex: {field}"))
@@ -130,7 +111,7 @@ fn gnu_ppc64_plt_binding_policy_matches_both_abis_with_and_without_insert() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let bin = driver_dir(dir.path());
+    let bin = bald_bin(dir.path(), &["ld"]);
     let script = dir.path().join("insert.ld");
     std::fs::write(&script, "SECTIONS { .aftertoc : { *(.wtab) } } INSERT AFTER .toc;\n").unwrap();
     for (abi, endian, emulation) in [(1, "-mbig", "elf64ppc"), (2, "-mlittle", "elf64lppc")] {
@@ -257,7 +238,7 @@ fn gnu_insert_ahead_of_full_script_keeps_data_only_package_note() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let bin = driver_dir(dir.path());
+    let bin = bald_bin(dir.path(), &["ld"]);
     let src = dir.path().join("s.s");
     std::fs::write(&src, ".globl _start\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n.data\n.quad 1\n").unwrap();
     let obj = dir.path().join("s.o");
@@ -293,7 +274,7 @@ fn gnu_generated_notes_do_not_reuse_data_only_statements() {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    let bin = driver_dir(dir.path());
+    let bin = bald_bin(dir.path(), &["ld"]);
     let src = dir.path().join("s.s");
     std::fs::write(&src, ".globl _start\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n").unwrap();
     let obj = dir.path().join("s.o");

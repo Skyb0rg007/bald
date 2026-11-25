@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,7 +67,7 @@ fn ifunc_library_from_partial(dir: &Path, partial_linker: &Path, final_linker: &
 /// processing by ld.so calls the resolver).
 #[test]
 fn lld_partial_link_keeps_input_symbol_order_that_later_dynamic_relocations_follow() {
-    if !have("gcc") || !have("clang") {
+    if !available("gcc") || !available("clang") {
         eprintln!("skipping: gcc or clang missing");
         return;
     }

@@ -1,20 +1,15 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::have;
+use crate::support::run_ok;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let output = command.env("BALD_CACHE", "0").output().unwrap();
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
 }
 
 /// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
@@ -34,7 +29,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .arg("-O1")
             .args(flags)
@@ -45,7 +40,7 @@ fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
 }
 
 fn gcc_link(dir: &Path, linker: &str, args: &[&str]) {
-    ok(
+    run_ok(
         Command::new("gcc")
             .arg(format!("-B{}", dir.join(linker).display()))
             .args(args)
@@ -62,7 +57,7 @@ fn run(dir: &Path, linker: &str) -> String {
 }
 
 fn dynsym(dir: &Path, file: &str, base: &str) -> Vec<String> {
-    let out = ok(Command::new("readelf").args(["--dyn-syms", "-W", file]).current_dir(dir), "readelf --dyn-syms");
+    let out = run_ok(Command::new("readelf").args(["--dyn-syms", "-W", file]).current_dir(dir), "readelf --dyn-syms");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| line.split_whitespace().nth(7))
@@ -87,7 +82,7 @@ fn plain_and_pinned_default_version_references_share_one_import() {
     let dir = scratch("pinned-default");
     cc(&dir, "l", &["-fPIC"], "const char *f(void) { return \"L\"; }\n");
     std::fs::write(dir.join("l.map"), "V1 { global: f; };\n").unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-shared", "l.o", "-Wl,--version-script=l.map", "-Wl,-soname,libL.so", "-o", "libL.so"])
             .current_dir(&dir),
@@ -136,14 +131,14 @@ fn copy_dt_needed_library_imports_stay_unversioned() {
     let dir = scratch("copy-dt-needed");
     cc(&dir, "c", &["-fPIC"], "int opt(void) { return 7; }\n");
     std::fs::write(dir.join("c.map"), "VC1 { global: *; };\n").unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-shared", "c.o", "-Wl,--version-script=c.map", "-Wl,-soname,libC.so", "-o", "libC.so"])
             .current_dir(&dir),
         "libC.so",
     );
     cc(&dir, "b", &["-fPIC"], "int bf(void) { return 1; }\n");
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-shared", "b.o", "-Wl,-soname,libB.so", "-L.", "-Wl,--no-as-needed", "-lC", "-o", "libB.so"])
             .current_dir(&dir),
@@ -158,7 +153,8 @@ fn copy_dt_needed_library_imports_stay_unversioned() {
     );
     let args = ["m.o", "-L.", "-Wl,-rpath-link=.", "-Wl,--copy-dt-needed-entries", "-lB"];
     let verneed = |linker: &str| {
-        let out = ok(Command::new("readelf").args(["-VW", &format!("{linker}.out")]).current_dir(&dir), "readelf -V");
+        let out =
+            run_ok(Command::new("readelf").args(["-VW", &format!("{linker}.out")]).current_dir(&dir), "readelf -V");
         String::from_utf8_lossy(&out.stdout).contains("File: libC.so")
     };
     if gnu_ld().is_file() {
@@ -195,7 +191,7 @@ fn ir_reference_to_a_default_version_is_not_first_pass_as_needed_demand() {
     cc(&dir, "l", &["-fPIC"], "const char *f(void) { return \"L\"; }\n");
     std::fs::write(dir.join("l.map"), "V1 { global: f; };\n").unwrap();
     for (lib, script) in [("Lv", Some("-Wl,--version-script=l.map")), ("Lu", None)] {
-        ok(
+        run_ok(
             Command::new("gcc")
                 .args(["-shared", "l.o", &format!("-Wl,-soname,lib{lib}.so"), "-o", &format!("lib{lib}.so")])
                 .args(script)
@@ -204,7 +200,7 @@ fn ir_reference_to_a_default_version_is_not_first_pass_as_needed_demand() {
         );
     }
     cc(&dir, "ar", &[], "const char *f(void) { return \"A\"; }\n");
-    ok(Command::new("ar").args(["rcs", "libA.a", "ar.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "ar.o"]).current_dir(&dir), "ar");
     let sources = [
         ("g", "#include <stdio.h>\nconst char *f(void);\nint main(void) { puts(f()); return 0; }\n"),
         (
@@ -223,7 +219,8 @@ fn ir_reference_to_a_default_version_is_not_first_pass_as_needed_demand() {
         }
     }
     let needed = |linker: &str| {
-        let out = ok(Command::new("readelf").args(["-dW", &format!("{linker}.out")]).current_dir(&dir), "readelf -d");
+        let out =
+            run_ok(Command::new("readelf").args(["-dW", &format!("{linker}.out")]).current_dir(&dir), "readelf -d");
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         ["libLv.so", "libLu.so"].into_iter().filter(|lib| text.contains(lib)).collect::<Vec<_>>()
     };

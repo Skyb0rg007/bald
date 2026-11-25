@@ -1,21 +1,12 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
-pub(crate) fn gnu_ld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
-pub(crate) fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+pub(crate) fn have_all(tools: &[&str]) -> bool {
+    tools.iter().all(|tool| available(tool))
 }
 
 pub(crate) fn ok(command: &mut Command, what: &str) {

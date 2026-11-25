@@ -812,6 +812,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-attrs",
+ "bald-test-support-base",
  "tempfile",
 ]
 
@@ -5734,6 +5735,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-records",
  "bald-riscv-isa-implications",
+ "bald-test-support-base",
  "tempfile",
 ]
 
@@ -15115,6 +15117,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-attrs",
+ "bald-test-support-base",
  "tempfile",
 ]
 

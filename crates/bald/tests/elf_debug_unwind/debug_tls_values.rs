@@ -4,7 +4,7 @@
 //! `.zdebug_*` range lists, and which sections `-S` counts as debugging.
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use std::path::{Path, PathBuf};
@@ -16,10 +16,7 @@ fn object(t: &TestDir, name: &str, triple: &str, source: &str) -> PathBuf {
 
 /// Link with bald as `flavor` (`ld` or `ld.lld`), through a symlink.
 fn link(t: &TestDir, flavor: &str, inputs: &[&Path], flags: &[&str]) -> PathBuf {
-    let program = t.path(flavor);
-    if !program.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &program).unwrap();
-    }
+    let program = bald_as(t.dir.path(), flavor);
     let image = t.path("image");
     let out = Command::new(program)
         .env("BALD_CACHE", "off")

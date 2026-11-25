@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use crate::support::assemble_with;
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::driver_dir;
@@ -13,15 +14,6 @@ fn gnu_ld(t: &TestDir, args: &[&str]) -> std::process::Output {
         .args(args)
         .output()
         .expect("run bald")
-}
-
-fn assemble(t: &TestDir, tool: &[&str], name: &str, source: &str) -> PathBuf {
-    let src = t.path(&format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = t.path(&format!("{name}.o"));
-    let out = Command::new(tool[0]).args(&tool[1..]).arg(&src).arg("-o").arg(&obj).output().expect("run assembler");
-    assert!(out.status.success(), "{tool:?}: {}", String::from_utf8_lossy(&out.stderr));
-    obj
 }
 
 /// The raw `st_value` of a `.symtab` symbol (llvm-nm clears ARM's Thumb bit).
@@ -101,7 +93,7 @@ fn gnu_script_alias_of_a_thumb_function_keeps_the_thumb_bit() {
         return;
     }
     let t = TestDir::new();
-    let object = assemble(&t, &["llvm-mc", "-triple=thumbv7m-none-eabi", "-filetype=obj"], "startup", CM_STARTUP);
+    let object = assemble_with(&t, &["llvm-mc", "-triple=thumbv7m-none-eabi", "-filetype=obj"], "startup", CM_STARTUP);
     std::fs::write(t.path("cm.ld"), CM_SCRIPT).unwrap();
     let out = gnu_ld(&t, &["-T", "cm.ld", object.to_str().unwrap(), "-o", "firmware.elf"]);
     assert!(out.status.success(), "bald: {}", String::from_utf8_lossy(&out.stderr));
@@ -180,7 +172,7 @@ fn gnu_nmagic_image_without_bss_keeps_bss_start_and_end_at_the_data_end() {
         return;
     }
     let t = TestDir::new();
-    let object = assemble(&t, &["as"], "prog", ".globl _start\n.text\n_start: ret\n.data\nvalue: .quad 1\n");
+    let object = assemble_with(&t, &["as"], "prog", ".globl _start\n.text\n_start: ret\n.data\nvalue: .quad 1\n");
     let out = gnu_ld(&t, &["-n", object.to_str().unwrap(), "-o", "prog"]);
     assert!(out.status.success(), "bald: {}", String::from_utf8_lossy(&out.stderr));
     let image: &Path = &t.path("prog");
@@ -200,7 +192,7 @@ fn gnu_nmagic_empty_bss_still_aligns_its_logical_cursor() {
     }
     for alignment in [8, 4096] {
         let t = TestDir::new();
-        let object = assemble(
+        let object = assemble_with(
             &t,
             &["as"],
             "prog",

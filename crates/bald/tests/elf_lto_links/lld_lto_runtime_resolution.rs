@@ -1,25 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::{archive, run_ok, tools};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_lld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-lldltores-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Write `source` to `<stem>.c` and compile it with `clang -c -O2 -fPIE`
 /// plus `flags`.
@@ -100,7 +86,8 @@ fn lld_exclude_libs_common_owner_counts_an_earlier_shared_definitions_size() {
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("exclude-common");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "d", "long s0[4] = {7000};\nlong dget(void) { return s0[0]; }\n");
     compile(
         &dir,
@@ -110,7 +97,7 @@ fn lld_exclude_libs_common_owner_counts_an_earlier_shared_definitions_size() {
         &[],
     );
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     // (archive COMMON size, object COMMON size, archive first, LLD output)
     let cases = [(1, 2, true, "7000 0 0\n"), (4, 1, false, "0 0 0\n")];
     for lto in [&["-flto"][..], &["-flto=thin"], &[]] {
@@ -181,7 +168,8 @@ fn lld_exclude_libs_common_owner_is_the_same_for_mixed_bitcode_and_native_common
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("exclude-common-mixed");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "d", "long s0[1] = {7000};\nlong dget(void) { return s0[0]; }\n");
     compile(
         &dir,
@@ -191,7 +179,7 @@ fn lld_exclude_libs_common_owner_is_the_same_for_mixed_bitcode_and_native_common
         &[],
     );
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     let builds: [(&[&str], &[&str]); 2] = [(&["-flto"], &[]), (&[], &["-flto"])];
     for (member_flags, object_flags) in builds {
         for (archive_size, object_size, archive_first) in [(4, 4, false), (1, 2, true)] {
@@ -222,7 +210,8 @@ fn lld_weak_hidden_reference_lets_a_later_strong_reference_extract_past_a_shared
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("weak-hidden");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "d", "long s0[4] = {7000};\nlong dget(void) { return s0[0]; }\n");
     compile(&dir, "an", "extern long s0[];\nlong anget(void) { return s0[0] + 2; }\n", &[]);
     compile(&dir, "ai", "long s0[4] = {55};\n", &["-flto"]);
@@ -235,7 +224,7 @@ fn lld_weak_hidden_reference_lets_a_later_strong_reference_extract_past_a_shared
     );
     archive(&dir, "liba1.a", &["ai.o"]);
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for lto in [&["-flto"][..], &["-flto=thin"], &[]] {
         compile(
             &dir,
@@ -275,7 +264,8 @@ fn lld_member_extracted_after_lto_keeps_its_weak_definition_of_an_internalized_i
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("post-lto-weak");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(
         &dir,
         "m",
@@ -285,7 +275,7 @@ fn lld_member_extracted_after_lto_keeps_its_weak_definition_of_an_internalized_i
         &["-flto"],
     );
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for (tls, visibility, mode) in [
         ("__thread ", "visibility(\"hidden\"), ", "-pie"),
         ("__thread ", "visibility(\"hidden\"), ", "-static"),
@@ -333,7 +323,8 @@ fn lld_unused_bitcode_real_reference_does_not_keep_an_as_needed_library() {
     if !tools(&["clang"]) {
         return;
     }
-    let dir = scratch("wrap-as-needed");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(
         &dir,
         "d",
@@ -342,7 +333,7 @@ fn lld_unused_bitcode_real_reference_does_not_keep_an_as_needed_library() {
     );
     compile(&dir, "m", "#include <stdio.h>\nint main(void) { puts(\"main\"); return 0; }\n", &[]);
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for lto in ["-flto", "-flto=thin"] {
         compile(&dir, "i1", "long __real_s0(void);\nlong __wrap_s0(void) { return __real_s0() + 1; }\n", &[lto]);
         let args = ["-no-pie", "i1.o", "m.o", "-Wl,--as-needed", "libd.so", "-Wl,--wrap=s0"];

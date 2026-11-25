@@ -1,16 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{have, have_gcc_lto};
+use crate::support::{have, have_gcc_lto, ok};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::compiler_archiver;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
-}
+use std::process::Command;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bald-audit14-gnuresolve-{name}-{}", std::process::id()));

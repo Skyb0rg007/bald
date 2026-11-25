@@ -4,10 +4,11 @@
 //! a debug (or another unallocated) section alone does not keep it, unless
 //! --emit-relocs copies that relocation into the output.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 
 const SOURCE: &str = r#"
@@ -25,12 +26,6 @@ _start:
     .quad note_only
 "#;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
-}
-
 fn symtab_names(file: &Path) -> Vec<String> {
     let out = Command::new("readelf").args(["-sW"]).arg(file).output().expect("run readelf");
     assert!(out.status.success(), "readelf failed: {}", String::from_utf8_lossy(&out.stderr));
@@ -40,10 +35,7 @@ fn symtab_names(file: &Path) -> Vec<String> {
 }
 
 fn link(dir: &Path, personality: &str, extra: &[&str]) -> Vec<String> {
-    let linker = dir.join(personality);
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).expect("symlink bald");
-    }
+    let linker = bald_as(&dir, personality);
     let output = dir.join(format!("{personality}{}.out", extra.join("")));
     let status = Command::new(&linker)
         .args(["--gc-sections", "-pie"])
@@ -63,7 +55,8 @@ fn gc_sections_drops_names_only_unallocated_sections_reference() {
         eprintln!("skipping: as or readelf is not available");
         return;
     }
-    let dir = scratch("gc-unallocated");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     std::fs::write(dir.join("input.s"), SOURCE).expect("write source");
     let status =
         Command::new("as").arg(dir.join("input.s")).arg("-o").arg(dir.join("input.o")).status().expect("run as");

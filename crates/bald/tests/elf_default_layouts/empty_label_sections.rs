@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn run(command: &mut Command, context: &str) -> Output {
     let output = command.env("BALD_CACHE", "0").output().expect("spawn tool");
@@ -35,7 +32,7 @@ fn symbol(dir: &Path, image: &str, name: &str) -> u64 {
 #[test]
 fn gnu_insert_of_an_empty_aligned_label_section_does_not_move_bss() {
     for tool in ["gcc", "nm"] {
-        if !have(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} is not available");
             return;
         }

@@ -1,14 +1,11 @@
 #![cfg(target_os = "linux")]
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{gnu_ld, have, parent_part, show};
+use crate::support::{ctf_dump, have, parent_part, run, show};
+use bald_test_support_base::bald_as;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn run(cmd: &mut Command) -> Output {
-    cmd.env("BALD_CACHE", "0").output().expect("spawn")
-}
 
 /// Compile each `(name, source)` with `gcc -gctf -c`; false when unsupported.
 fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
@@ -27,13 +24,6 @@ fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
         }
     }
     true
-}
-
-/// `objdump --ctf` of `file`, or None when objdump cannot read CTF.
-fn ctf_dump(dir: &Path, file: &str) -> Option<String> {
-    let out = run(Command::new("objdump").args(["--ctf=.ctf", file]).current_dir(dir));
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.contains("Types:").then_some(text)
 }
 
 /// GNU ld (libctf) writes such a partial link as a shared parent holding a
@@ -69,7 +59,7 @@ fn gnu_partial_link_with_parent_forward_links_again() {
         eprintln!("skipping: GNU ld did not write a parent forward:\n{gnu}");
         return;
     }
-    let ld = gnu_ld(d);
+    let ld = bald_as(d, "ld");
     let out = run(Command::new(&ld).args(["-r", "gnu.o", "-o", "again.o"]).current_dir(d));
     assert!(
         out.status.success(),
@@ -113,7 +103,7 @@ fn pointer_to_conflicted_struct_keeps_citing_type_shared() {
     ) {
         return;
     }
-    let ld = gnu_ld(d);
+    let ld = bald_as(d, "ld");
     let out = run(Command::new(&ld).args(["-r", "l1.o", "l2.o", "-o", "both.o"]).current_dir(d));
     assert!(out.status.success(), "bald -r failed:\n{}", show(&out));
     let Some(text) = ctf_dump(d, "both.o") else {
@@ -145,7 +135,7 @@ fn enumerator_clash_keeps_one_enum_shared() {
     ) {
         return;
     }
-    let ld = gnu_ld(d);
+    let ld = bald_as(d, "ld");
     let out = run(Command::new(&ld).args(["-r", "e1.o", "e2.o", "-o", "both.o"]).current_dir(d));
     assert!(out.status.success(), "bald -r failed:\n{}", show(&out));
     let Some(text) = ctf_dump(d, "both.o") else {
@@ -167,7 +157,7 @@ fn ctf_link_options_are_accepted() {
     if !compile(d, &[("v", "struct v { int a; };\nstruct v gv;\nstatic int sv;\nint *use = &sv;\n")]) {
         return;
     }
-    let ld = gnu_ld(d);
+    let ld = bald_as(d, "ld");
     for flag in ["--ctf-variables", "--ctf-share-types=share-unconflicted"] {
         let out = run(Command::new(&ld).args(["-r", flag, "v.o", "-o", "out.o"]).current_dir(d));
         assert!(out.status.success(), "GNU ld 2.44 accepts `{flag}`; bald refuses it:\n{}", show(&out));

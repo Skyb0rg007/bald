@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{stdout_of, tool_available};
+use crate::support::stdout_of;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
@@ -25,14 +26,14 @@ fn scratch() -> tempfile::TempDir {
 /// before `m2.o` (defines `f2`, which calls `f1`, a constructor).
 #[test]
 fn patch_follows_the_archive_member_load_order_an_edit_changes() {
-    if !tool_available("gcc") || !tool_available("ar") {
+    if !available("gcc") || !available("ar") {
         eprintln!("skipping: gcc or ar not available");
         return;
     }
     for (personality, driver, flags) in
         [("GNU", "gcc", vec!["-B"]), ("ld.lld", "clang", vec!["-fuse-ld=lld", "--ld-path="])]
     {
-        if !tool_available(driver) {
+        if !available(driver) {
             eprintln!("skipping {personality}: {driver} not available");
             continue;
         }
@@ -94,7 +95,7 @@ fn patch_follows_the_archive_member_load_order_an_edit_changes() {
 /// `five`'s new body.
 #[test]
 fn lld_icf_patch_repoints_a_table_at_a_changed_function_others_were_folded_into() {
-    if !tool_available("gcc") || !tool_available("clang") {
+    if !available("gcc") || !available("clang") {
         eprintln!("skipping: gcc or clang not available");
         return;
     }

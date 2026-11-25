@@ -1,22 +1,9 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use crate::support::{run, runs, show};
+use bald_test_support_base::bald_as;
 use std::process::Command;
 
-use crate::support::{run, show};
-use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
-
-fn have(tool: &str, probe: &str) -> bool {
-    Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
-}
-
-fn personality(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// Meson's `guess_win_linker` identifies an MSVC-style linker by running
 /// `<linker> /logo --version` and looking for `LLD` on the first line of
@@ -26,7 +13,7 @@ fn personality(dir: &Path, name: &str) -> PathBuf {
 #[test]
 fn lld_link_version_probe_with_logo_prints_the_version() {
     let dir = tempfile::tempdir().unwrap();
-    let lld_link = personality(dir.path(), "lld-link");
+    let lld_link = bald_as(dir.path(), "lld-link");
     let out = run(Command::new(&lld_link).args(["/logo", "--version"]).current_dir(dir.path()));
     let stdout = String::from_utf8_lossy(&out.stdout);
     let first = stdout.lines().next().unwrap_or("");
@@ -44,7 +31,7 @@ fn lld_link_version_probe_with_logo_prints_the_version() {
 /// (response.txt plus every input) there; LLD 23 does so for all four.
 #[test]
 fn lld_reproduce_environment_variable_writes_the_tarball() {
-    if !have("cc", "--version") {
+    if !runs("cc", "--version") {
         eprintln!("skipping: cc is missing");
         return;
     }
@@ -54,7 +41,7 @@ fn lld_reproduce_environment_variable_writes_the_tarball() {
     let obj = dir.path().join("m.o");
     let cc = Command::new("cc").arg("-c").arg(&src).arg("-o").arg(&obj).output().unwrap();
     assert!(cc.status.success(), "cc: {}", show(&cc));
-    let ld_lld = personality(dir.path(), "ld.lld");
+    let ld_lld = bald_as(dir.path(), "ld.lld");
     let tar = dir.path().join("env-repro.tar");
     let out = run(Command::new(&ld_lld)
         .env("LLD_REPRODUCE", &tar)
@@ -72,7 +59,7 @@ fn lld_reproduce_environment_variable_writes_the_tarball() {
 /// overrides it; only COFF's `/linkrepro:` explicitly disables reproduction.
 #[test]
 fn lld_empty_reproducer_paths_follow_each_personality() {
-    if !have("cc", "--version") || !have("clang", "--version") {
+    if !runs("cc", "--version") || !runs("clang", "--version") {
         eprintln!("skipping: cc or clang is missing");
         return;
     }
@@ -119,7 +106,7 @@ fn lld_empty_reproducer_paths_follow_each_personality() {
         ("wasm-ld", Flavor::WasmLd, vec!["--no-entry", "--export=add", "w.o", "-o", "module.wasm"]),
     ];
     for (name, flavor, options) in cases {
-        let driver = personality(root, name);
+        let driver = bald_as(root, name);
         for reference in [false, true] {
             let mut command = if reference { reference_lld(flavor) } else { Command::new(&driver) };
             command.args(&options).current_dir(root).env("LLD_REPRODUCE", "");
@@ -153,7 +140,7 @@ fn lld_empty_reproducer_paths_follow_each_personality() {
             }
         }
     }
-    let gnu = personality(root, "ld");
+    let gnu = bald_as(root, "ld");
     for ambient in ["", "gnu-ignored.tar"] {
         let output = run(Command::new(&gnu)
             .args(["m.o", "-e", "main", "-o", "gnu.out"])
@@ -172,7 +159,7 @@ fn lld_empty_reproducer_paths_follow_each_personality() {
 /// search paths.
 #[test]
 fn ld64_lld_verbose_probe_names_ld64_lld_on_stderr() {
-    if !have("clang", "--version") {
+    if !runs("clang", "--version") {
         eprintln!("skipping: clang is missing");
         return;
     }
@@ -180,7 +167,7 @@ fn ld64_lld_verbose_probe_names_ld64_lld_on_stderr() {
     let sdk = dir.path().join("sdk");
     std::fs::create_dir_all(sdk.join("usr/lib")).unwrap();
     std::fs::write(sdk.join("usr/lib/libSystem.tbd"), SYSTEM_TBD).unwrap();
-    let ld64 = personality(dir.path(), "ld64.lld");
+    let ld64 = bald_as(dir.path(), "ld64.lld");
     let out = run(Command::new("clang")
         .args(["--target=arm64-apple-macos13", "-fuse-ld=lld"])
         .arg(format!("--ld-path={}", ld64.display()))
@@ -201,7 +188,7 @@ fn ld64_lld_verbose_probe_names_ld64_lld_on_stderr() {
 /// ld64.lld alike.
 #[test]
 fn lld_time_trace_default_file_has_the_json_suffix() {
-    if !have("cc", "--version") || !have("clang", "--version") {
+    if !runs("cc", "--version") || !runs("clang", "--version") {
         eprintln!("skipping: cc or clang is missing");
         return;
     }
@@ -222,10 +209,10 @@ fn lld_time_trace_default_file_has_the_json_suffix() {
     std::fs::create_dir_all(root.join("sdk/usr/lib")).unwrap();
     std::fs::write(root.join("sdk/usr/lib/libSystem.tbd"), SYSTEM_TBD).unwrap();
 
-    let ld_lld = personality(root, "ld.lld");
+    let ld_lld = bald_as(root, "ld.lld");
     let out = run(Command::new(&ld_lld).args(["m.o", "-e", "main", "-o", "elf.out", "--time-trace"]).current_dir(root));
     assert!(out.status.success(), "ld.lld link: {}", show(&out));
-    let ld64 = personality(root, "ld64.lld");
+    let ld64 = bald_as(root, "ld64.lld");
     let out = run(Command::new(&ld64)
         .args(["-arch", "arm64", "-platform_version", "macos", "13.0", "13.0", "-syslibroot", "sdk", "-lSystem"])
         .args(["mm.o", "-o", "macho.out", "--time-trace"])
@@ -258,7 +245,7 @@ const SYSTEM_TBD: &str = "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos 
 /// not found for -lSystem" and "framework not found for -framework Foo".
 #[test]
 fn macho_reproduce_rewrites_syslibroot_and_framework_paths() {
-    if !have("clang", "--version") || !have("tar", "--version") {
+    if !runs("clang", "--version") || !runs("tar", "--version") {
         eprintln!("skipping: clang or tar is missing");
         return;
     }
@@ -282,7 +269,7 @@ fn macho_reproduce_rewrites_syslibroot_and_framework_paths() {
         .unwrap();
     assert!(cc.status.success(), "clang: {}", show(&cc));
 
-    let ld64 = personality(root, "ld64.lld");
+    let ld64 = bald_as(root, "ld64.lld");
     let out = run(Command::new(&ld64)
         .args(["-arch", "arm64", "-platform_version", "macos", "13.0", "13.0", "-syslibroot"])
         .arg(&sdk)

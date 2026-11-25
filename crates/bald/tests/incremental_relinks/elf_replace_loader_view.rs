@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{readelf, tool_available};
+use crate::support::readelf;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
@@ -73,7 +74,7 @@ const ROOM: &str = "{ volatile int s = 1; for (int i = 0; i < x; i++) s = s * 3 
 /// program where it lacks a strong one.
 #[test]
 fn lld_patch_keeps_a_weakly_needed_version_weak() {
-    if !tool_available("clang") || !tool_available("gcc") || !tool_available("readelf") {
+    if !available("clang") || !available("gcc") || !available("readelf") {
         eprintln!("skipping: clang, gcc or readelf not available");
         return;
     }
@@ -126,7 +127,7 @@ fn lld_patch_keeps_a_weakly_needed_version_weak() {
 /// member of a class template) `STB_GNU_UNIQUE` binding.
 #[test]
 fn gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol() {
-    if !tool_available("g++") {
+    if !available("g++") {
         eprintln!("skipping: g++ not available");
         return;
     }
@@ -164,7 +165,7 @@ fn gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol() {
 
 #[test]
 fn patch_drops_a_copy_relocation_whose_last_direct_read_goes() {
-    if !tool_available("gcc") || !tool_available("readelf") {
+    if !available("gcc") || !available("readelf") {
         eprintln!("skipping: gcc or readelf not available");
         return;
     }

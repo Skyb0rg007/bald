@@ -1,25 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use crate::support::{archive, run_ok, tools};
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_lld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit33-lldmix-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Compile `source` (C or C++ by `file`'s extension) to `<stem>.o` with
 /// `-O1 -fPIC` plus `flags`.
@@ -72,7 +58,8 @@ fn lld_exclude_libs_keeps_a_bitcode_member_definition_local_under_an_executable_
     if !tools(&["clang", "clang++", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("exclude");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(&dir, "d.c", "__attribute__((weak)) int shared_v = 3;\nint dso_get(void) { return shared_v; }\n", &[]);
     compile(
         &dir,
@@ -93,7 +80,7 @@ fn lld_exclude_libs_keeps_a_bitcode_member_definition_local_under_an_executable_
     link(&dir, &reference, &["-shared", "d.o"], "libd.so");
     let args = ["m.o", "libd.so", "libl.a", "-Wl,--exclude-libs=ALL", "-Wl,--version-script=v.map"];
     link(&dir, &reference, &args, "ref");
-    link(&dir, &bald_lld(&dir), &args, "bald");
+    link(&dir, &bald_as(&dir, "ld.lld"), &args, "bald");
     let expected = run(&dir, "ref");
     assert_eq!(expected, "7 3\n", "LLD 23 keeps the excluded member's shared_v local");
     assert_eq!(run(&dir, "bald"), expected, "bald exports the excluded bitcode member's shared_v");
@@ -109,7 +96,8 @@ fn lld_default_version_definition_and_its_plain_name_resolve_in_input_order_acro
     if !tools(&["clang", "clang++"]) {
         return;
     }
-    let dir = scratch("symver");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(
         &dir,
         "c.c",
@@ -127,7 +115,7 @@ fn lld_default_version_definition_and_its_plain_name_resolve_in_input_order_acro
     );
     std::fs::write(dir.join("v.map"), "V2 { global: foo; local: *; };\n").unwrap();
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for ir in ["e.o", "e-thin.o"] {
         for (inputs, expected) in [([ir, "c.o"], "foo E\n"), (["c.o", ir], "foo C\n")] {
             let mut outputs = Vec::new();

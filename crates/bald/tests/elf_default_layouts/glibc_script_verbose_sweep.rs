@@ -1,12 +1,13 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use crate::support::{driver_dir, have};
+use crate::support::driver_dir;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::{Command, Output};
 
 fn tools() -> bool {
-    let ok = ["gcc", "readelf", "nm"].iter().all(|t| have(t));
+    let ok = ["gcc", "readelf", "nm"].iter().all(|t| available(t));
     if !ok {
         eprintln!("skipping: needs gcc, readelf and nm");
     }
@@ -274,7 +275,7 @@ fn script_less_link_without_data_keeps_bss_start_at_bss() {
             bad.push(format!("{flags:?}: __bss_start {start:#x}, _edata {edata:#x}, but .bss (buf) at {buf:#x}"));
         }
     }
-    if have("riscv64-linux-gnu-gcc") {
+    if available("riscv64-linux-gnu-gcc") {
         let source = format!("{BSS_BOUNDS}void _start(void) {{ check(); for (;;) {{}} }}\n");
         std::fs::write(t.path("r.c"), source).unwrap();
         run_ok(

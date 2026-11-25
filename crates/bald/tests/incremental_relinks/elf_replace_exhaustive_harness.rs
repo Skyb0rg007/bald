@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::tool_available;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,7 +44,7 @@ impl Scratch {
     /// None when a tool the personality needs is missing.
     fn new(personality: Personality) -> Option<Self> {
         let compiler = if personality == Personality::Gnu { "gcc" } else { "clang" };
-        if !tool_available(compiler) || !tool_available("ar") {
+        if !available(compiler) || !available("ar") {
             eprintln!("skipping: {compiler} or ar not available");
             return None;
         }

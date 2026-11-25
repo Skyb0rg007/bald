@@ -3,7 +3,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::{clang_object, readelf_stdout};
+use bald_test_support_base::elf_tools::{available, clang_object, readelf_stdout};
 use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -26,16 +26,12 @@ fn link(t: &TestDir, program: &Path, args: &[&str], object: &Path, name: &str) -
     image
 }
 
-fn has(program: &str) -> bool {
-    Command::new(program).arg("--version").output().is_ok_and(|out| out.status.success())
-}
-
 /// GNU ld gives PT_GNU_STACK BFD's `elf_backend_stack_align`, 16 on every
 /// target bald links but SH (8, not checked here: no SH binutils), and lld
 /// gives 0.
 #[test]
 fn gnu_stack_alignment_follows_each_personality() {
-    if !has("clang") {
+    if !available("clang") {
         eprintln!("skipping: no clang");
         return;
     }
@@ -65,7 +61,7 @@ fn gnu_stack_alignment_follows_each_personality() {
             assert_eq!(stack_align(&ours), "0", "bald as ld.lld {target} {kind:?}");
             let theirs = link(&t, &lld, &args, &object, "lld");
             assert_eq!(stack_align(&theirs), "0", "lld {target} {kind:?}");
-            if let Some(gnu) = gnu.filter(|gnu| has(gnu)) {
+            if let Some(gnu) = gnu.filter(|gnu| available(gnu)) {
                 let theirs = link(&t, Path::new(gnu), &args, &object, "gnu");
                 assert_eq!(stack_align(&theirs), "0x10", "{gnu} {target} {kind:?}");
             }

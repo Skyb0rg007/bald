@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{gcc, tool_available, write};
+use crate::support::{gcc, write};
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 
 fn gnu_dir(lld: bool) -> tempfile::TempDir {
@@ -37,7 +38,7 @@ fn map_text_size(lines: &[String], lld: bool) -> u64 {
 /// `-Map` does not force a full link, so an in-place patch must rewrite the map.
 #[test]
 fn in_slot_patch_writes_the_current_section_sizes_to_the_map() {
-    if !tool_available("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc not available");
         return;
     }
@@ -82,7 +83,7 @@ fn check_map(lld: bool) {
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn lld_map_refreshes_resized_contributions_and_symbols() {
-    if !tool_available("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc not available");
         return;
     }

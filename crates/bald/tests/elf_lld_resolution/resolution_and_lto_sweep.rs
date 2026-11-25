@@ -1,13 +1,13 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn have_lto() -> bool {
-    have("clang")
-        && have("llvm-ar")
+    available("clang")
+        && available("llvm-ar")
         && (Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
             || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
                 output.status.success()
@@ -204,7 +204,7 @@ fn lld_backward_extracted_bitcode_member_does_not_win_the_weak_tie() {
 /// links.
 #[test]
 fn lld_default_versioned_definition_after_a_reference_links() {
-    if !have("clang") {
+    if !available("clang") {
         eprintln!("skipping: needs clang");
         return;
     }

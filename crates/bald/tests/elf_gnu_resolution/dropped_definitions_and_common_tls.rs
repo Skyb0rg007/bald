@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object};
@@ -22,15 +23,7 @@ fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
     link_to(t, lld, "image", inputs, flags)
 }
 fn link_to(t: &TestDir, lld: bool, output: &str, inputs: &[&Path], flags: &[&str]) -> Output {
-    let program = if lld {
-        let lld = t.path("ld.lld");
-        if !lld.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
-        }
-        lld
-    } else {
-        bald_executable()
-    };
+    let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     Command::new(program)
         .env("BALD_CACHE", "off")
         .args(["--no-fork", "-o"])

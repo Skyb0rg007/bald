@@ -2,31 +2,18 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::tools;
+use crate::support::{run_ok, tools};
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 fn run(command: &mut Command) -> Output {
     command.output().expect("spawn tool")
 }
 
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = run(command);
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, text).expect("write input");
     path
-}
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 /// The bytes of section `name` of an ELF file, located through readelf.

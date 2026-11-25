@@ -1,8 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::process::Command;
 
 #[test]
@@ -71,8 +71,7 @@ fn split_stack_objects_link_in_gnu_mode_and_are_rejected_by_lld_final_links() {
                              .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for (linker, lld_mode) in [(bald_executable(), false), (lld, true)] {
         for flags in [vec![], vec!["-shared"], vec!["-r"]] {
             for input in [&split, &archive] {

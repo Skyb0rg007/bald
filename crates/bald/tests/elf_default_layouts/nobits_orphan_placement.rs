@@ -3,17 +3,14 @@
 //! matches (`_bfd_elf_match_sections_by_type`), as it does for every other
 //! orphan class, and only falls back to the last allocated output when no
 //! statement has a matching type.
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn link(t: &TestDir, script: &str, object: &Path) -> PathBuf {
-    let driver = t.path("ld");
-    if !driver.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
-    }
+    let driver = bald_as(t.dir.path(), "ld");
     let script_path = t.path("layout.ld");
     std::fs::write(&script_path, script).unwrap();
     let image = t.path("image");

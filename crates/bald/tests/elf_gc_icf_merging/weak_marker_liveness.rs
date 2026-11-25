@@ -1,8 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::process::Command;
 
 #[test]
@@ -38,8 +37,7 @@ fn collected_and_retained_markers_cover_the_64_name_boundary() {
         dead.push_str(".section .note.GNU-stack,\"\",@progbits\n");
         t.compile("dead.s", &dead, &[]);
         t.compile("markers.s", &source, &[]);
-        let lld = t.path("ld.lld");
-        make_file_link(bald_executable(), &lld).unwrap();
+        let lld = bald_as(t.dir.path(), "ld.lld");
         for linker in [bald_executable(), lld, "ld".into()] {
             let image = t.path("image");
             let mut command = Command::new(&linker);
@@ -84,8 +82,7 @@ fn markers_demanded_only_by_a_shared_library_cover_both_search_paths() {
             ".text\n.globl _start\n_start: call probe@PLT\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n",
             &[],
         );
-        let lld = t.path("ld.lld");
-        make_file_link(bald_executable(), &lld).unwrap();
+        let lld = bald_as(t.dir.path(), "ld.lld");
         for linker in [bald_executable(), lld, "ld".into()] {
             let image = t.path("image");
             output_ok(
@@ -115,8 +112,7 @@ fn collected_weak_markers_keep_shared_definitions() {
     let library = t.path("libmarkers.so");
     output_ok(Command::new("ld").arg("-shared").arg(&libobj).arg("-o").arg(&library), "link marker provider");
     let object = t.obj("main.c", "extern int __start_myset[] __attribute__((weak)); extern int __stop_myset[] __attribute__((weak)); static __attribute__((section(\"myset\"),used)) int me=1; int lfun(void); int main(void){int n=0; for(int *q=__start_myset;q<__stop_myset;q++)n+=*q; return n==18 ? lfun() : 1;}\n", &["-fPIC"]);
-    let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for mode in ["-pie", "-no-pie"] {
         let image = t.path("markers");
         output_ok(

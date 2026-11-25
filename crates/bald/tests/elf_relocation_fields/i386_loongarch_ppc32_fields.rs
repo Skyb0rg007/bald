@@ -1,34 +1,8 @@
 #![cfg(target_os = "linux")]
-use crate::support::{ready, records, refused, success};
-use bald_test_support_base::bald_executable;
+use crate::support::{link_as, ready, records, refused, success};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, read_at_va, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-/// Link in ld.lld's dialect (through an `ld.lld` name) or GNU ld's, selected
-/// explicitly rather than inherited from the environment.
-fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str]) -> Output {
-    let program = if lld {
-        let program = t.path("ld.lld");
-        if !program.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &program).unwrap();
-        }
-        program
-    } else {
-        bald_executable()
-    };
-    Command::new(program)
-        .env("BALD_CACHE", "off")
-        .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
-        .args(["--no-fork", "--threads=1"])
-        .args(flags)
-        .args(inputs)
-        .arg("-o")
-        .arg(image)
-        .output()
-        .unwrap()
-}
 fn object(t: &TestDir, target: &str, name: &str, source: &str) -> PathBuf {
     clang_object(&t.path(name), source, &["-target", target])
 }

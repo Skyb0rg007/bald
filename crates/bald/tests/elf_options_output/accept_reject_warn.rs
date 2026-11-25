@@ -1,22 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-diag-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// Assemble x86-64 `source`, marking the stack non-executable as GNU as
 /// does by default (so no "missing .note.GNU-stack" warning interferes).
@@ -40,7 +26,7 @@ fn assemble_for(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 }
 
 fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
-    Command::new(driver(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
+    Command::new(bald_as(dir, flavor)).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
 fn assert_links(dir: &Path, flavor: &str, args: &[&str]) {
@@ -69,14 +55,16 @@ const START_STACK: &str = ".globl _start\n_start: ret\n";
 /// relocation. (LLD's `-w` silences warnings only; ld.lld mode is right.)
 #[test]
 fn gnu_no_warnings_writes_the_output_through_an_undefined_reference() {
-    let dir = scratch("no-warnings");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "a", ".globl _start\n_start: call foo\n");
     assert_links(&dir, "ld", &["a.o", "-w", "-o", "out"]);
 }
 
 #[test]
 fn gnu_no_warnings_writes_the_output_through_a_duplicate_definition() {
-    let dir = scratch("no-warnings-dup");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "a", ".globl _start\n_start: ret\n.globl x\nx: ret\n");
     assemble(&dir, "b", ".globl x\nx: ret\n");
     assert_links(&dir, "ld", &["a.o", "b.o", "--no-warnings", "-o", "out"]);
@@ -87,7 +75,8 @@ fn gnu_no_warnings_writes_the_output_through_a_duplicate_definition() {
 /// --fatal-warnings` links silently.
 #[test]
 fn lld_ignores_warn_execstack() {
-    let dir = scratch("lld-warn-execstack");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "n", START_STACK);
     assert_links(&dir, "ld.lld", &["n.o", "-z", "execstack", "--warn-execstack", "--fatal-warnings", "-o", "out"]);
 }
@@ -96,7 +85,8 @@ fn lld_ignores_warn_execstack() {
 /// DT_TEXTREL library without a warning.
 #[test]
 fn lld_ignores_warn_shared_textrel() {
-    let dir = scratch("lld-warn-shared-textrel");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "tr", ".globl f\n.text\nf: movabs $g, %rax\n ret\n.data\n.globl g\ng: .quad 0\n");
     assert_links(
         &dir,
@@ -113,7 +103,8 @@ fn lld_ignores_warn_shared_textrel() {
 /// warns without any option, so `--fatal-warnings` fails the link.
 #[test]
 fn gnu_warns_when_a_definition_is_less_aligned_than_the_common_it_overrides() {
-    let dir = scratch("common-align");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble(&dir, "c", ".comm x,8,8\n");
     assemble(&dir, "dd", ".globl x\n.data\nx: .quad 1\n");
@@ -127,7 +118,8 @@ fn gnu_warns_when_a_definition_is_less_aligned_than_the_common_it_overrides() {
 /// option, so `--fatal-warnings` fails.
 #[test]
 fn gnu_warns_when_a_definition_changes_the_size_of_a_common() {
-    let dir = scratch("common-size");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble(&dir, "c2", ".comm x,16,8\n");
     assemble(&dir, "d8", ".globl x\n.data\n.p2align 3\nx: .quad 1\n.size x,8\n.type x,@object\n");
@@ -140,7 +132,8 @@ fn gnu_warns_when_a_definition_changes_the_size_of_a_common() {
 /// a real definition still warns and adds 2.44's note.
 #[test]
 fn gnu_dynamic_common_in_a_shared_object_does_not_warn() {
-    let dir = scratch("dyn-common");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble(&dir, "c", ".comm ccom,16,16\n");
     assemble(&dir, "lib", ".globl ccom\n.bss\n.p2align 2\nccom: .zero 4\n.size ccom,4\n.type ccom,@object\n");
@@ -158,9 +151,10 @@ fn gnu_dynamic_common_in_a_shared_object_does_not_warn() {
 /// Other parse-time diagnostics keep their own positional behavior.
 #[test]
 fn gnu_ignored_z_warning_uses_the_final_fatal_warning_policy() {
-    let dir = scratch("parse-warning-order");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "n", START_STACK);
-    let mut linkers = vec![driver(&dir, "ld")];
+    let mut linkers = vec![bald_as(&dir, "ld")];
     // binutils 2.42 leaves an ignored -z option's warning unfatal.
     let since = |reference: &PathBuf| bald_test_support_base::elf_tools::gnu_ld_since(reference, (2, 44));
     match bald_test_support_elf::elf_script::system_ld_path() {
@@ -201,7 +195,8 @@ fn gnu_ignored_z_warning_uses_the_final_fatal_warning_policy() {
 /// `--fatal-warnings` the link fails.
 #[test]
 fn lld_warns_about_a_duplicate_ordered_symbol() {
-    let dir = scratch("dup-ordered");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "n", START_STACK);
     std::fs::write(dir.join("o.txt"), "_start\n_start\n").unwrap();
     assert_fails(&dir, "ld.lld", &["n.o", "--symbol-ordering-file=o.txt", "--fatal-warnings", "-o", "out"]);
@@ -217,7 +212,8 @@ fn object_with_section_type(dir: &Path, flags: &str, sh_type: &str) {
 /// final links and `-r`, unless `--no-warn-mismatch`.
 #[test]
 fn lld_refuses_an_unknown_generic_section_type() {
-    let dir = scratch("lld-unknown-generic-type");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     object_with_section_type(&dir, "", "0x20");
     assert_fails(&dir, "ld.lld", &["v.o", "-o", "out"]);
     object_with_section_type(&dir, "a", "0x1000");
@@ -229,7 +225,8 @@ fn lld_refuses_an_unknown_generic_section_type() {
 /// --no-warn-mismatch` → rc 0.
 #[test]
 fn lld_no_warn_mismatch_accepts_an_unknown_user_section_type() {
-    let dir = scratch("lld-no-warn-mismatch");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     object_with_section_type(&dir, "a", "0x80000123");
     assert_links(&dir, "ld.lld", &["v.o", "--no-warn-mismatch", "-o", "out"]);
 }
@@ -242,7 +239,8 @@ fn lld_no_warn_mismatch_accepts_an_unknown_user_section_type() {
 /// it silently.
 #[test]
 fn gnu_refuses_an_unknown_section_type_without_no_warn_mismatch() {
-    let dir = scratch("gnu-unknown-type");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     object_with_section_type(&dir, "a", "0x1000");
     assert_fails(&dir, "ld", &["v.o", "-o", "out"]);
 }
@@ -256,7 +254,8 @@ fn gnu_refuses_an_unknown_section_type_without_no_warn_mismatch() {
 /// defined" and writes nothing.
 #[test]
 fn lld_noinhibit_exec_writes_the_output_through_an_undefined_hidden_symbol() {
-    let dir = scratch("lld-noinhibit-hidden");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "he", ".globl _start\n_start: call foo\n.hidden foo\n");
     assert_links(&dir, "ld.lld", &["he.o", "--noinhibit-exec", "-o", "out"]);
 }
@@ -265,7 +264,8 @@ fn lld_noinhibit_exec_writes_the_output_through_an_undefined_hidden_symbol() {
 /// `--noinhibit-exec` makes it a warning and writes the output (rc 0).
 #[test]
 fn lld_noinhibit_exec_writes_the_output_through_an_unknown_section_type() {
-    let dir = scratch("lld-noinhibit-unknown-type");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     object_with_section_type(&dir, "a", "0x80000123");
     assert_links(&dir, "ld.lld", &["v.o", "--noinhibit-exec", "-o", "out"]);
 }
@@ -276,7 +276,8 @@ fn lld_noinhibit_exec_writes_the_output_through_an_unknown_section_type() {
 /// with `--noinhibit-exec`; GNU mode is right.)
 #[test]
 fn lld_noinhibit_exec_writes_the_output_through_a_tls_attribute_mismatch() {
-    let dir = scratch("lld-noinhibit-tls");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble(&dir, "c", ".comm x,8,8\n");
     assemble(&dir, "tl", ".section .tbss,\"awT\",@nobits\n.globl x\nx: .zero 8\n");
@@ -291,7 +292,8 @@ fn lld_noinhibit_exec_writes_the_output_through_a_tls_attribute_mismatch() {
 /// the link's architecture X86_64" in either personality.
 #[test]
 fn noinhibit_exec_writes_the_output_past_an_incompatible_input() {
-    let dir = scratch("noinhibit-incompatible");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble_for(&dir, "i386-linux-gnu", "i3", ".globl g\ng: ret\n");
     for flavor in ["ld", "ld.lld"] {
@@ -307,7 +309,8 @@ fn noinhibit_exec_writes_the_output_past_an_incompatible_input() {
 /// refuses; ld.lld mode is right.
 #[test]
 fn gnu_no_warn_mismatch_permits_a_mismatched_machine() {
-    let dir = scratch("gnu-no-warn-mismatch-machine");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble_for(&dir, "i386-linux-gnu", "i3", ".globl g\ng: ret\n");
     assert_links(&dir, "ld", &["s.o", "i3.o", "--no-warn-mismatch", "-o", "out"]);
@@ -318,7 +321,8 @@ fn gnu_no_warn_mismatch_permits_a_mismatched_machine() {
 /// the output is written (rc 0).
 #[test]
 fn lld_noinhibit_exec_writes_the_output_through_a_section_type_mismatch() {
-    let dir = scratch("lld-noinhibit-type-mismatch");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble(&dir, "y1", ".section .xx,\"a\",@0x6fffff00\n.quad 1\n");
     assemble(&dir, "y2", ".section .xx,\"a\",@progbits\n.quad 2\n");
@@ -330,7 +334,8 @@ fn lld_noinhibit_exec_writes_the_output_through_a_section_type_mismatch() {
 /// is a warning and the library is written (rc 0).
 #[test]
 fn lld_noinhibit_exec_writes_the_output_through_an_undefined_version_script_symbol() {
-    let dir = scratch("lld-noinhibit-undefined-version");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "f", ".globl f\nf: ret\n");
     std::fs::write(dir.join("v.map"), "V1 { global: f; nothere; local: *; };\n").unwrap();
     assert_links(&dir, "ld.lld", &["-shared", "f.o", "--version-script", "v.map", "--noinhibit-exec", "-o", "out"]);
@@ -342,7 +347,8 @@ fn lld_noinhibit_exec_writes_the_output_through_an_undefined_version_script_symb
 /// definition from libd8.so" (library first).
 #[test]
 fn gnu_warn_common_reports_a_common_meeting_a_shared_definition() {
-    let dir = scratch("warn-common-dso");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble(&dir, "c2", ".comm x,16,8\n");
     assemble(&dir, "d8", ".globl x\n.data\n.p2align 3\nx: .quad 1\n.size x,8\n.type x,@object\n");
@@ -362,7 +368,8 @@ fn linked_library(dir: &Path, object: &str, library: &str) {
 /// right.)
 #[test]
 fn lld_warn_common_reports_a_weak_definition_meeting_a_common() {
-    let dir = scratch("lld-warn-common-weak");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     assemble(&dir, "c2", ".comm x,16,8\n");
     assemble(&dir, "wk", ".weak x\n.data\n.p2align 3\nx: .quad 1\n.size x,8\n.type x,@object\n");
@@ -376,7 +383,8 @@ fn lld_warn_common_reports_a_weak_definition_meeting_a_common() {
 /// fails such a link.
 #[test]
 fn gnu_warns_about_an_rwx_segment_from_a_linker_script() {
-    let dir = scratch("rwx-script");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "a", ".globl _start\n_start: ret\n.data\n.quad 2\n");
     std::fs::write(dir.join("x.ld"), "SECTIONS { .text : { *(.text) } .data : { *(.data) } }\n").unwrap();
     assert_fails(&dir, "ld", &["a.o", "-T", "x.ld", "--fatal-warnings", "-o", "out"]);
@@ -387,7 +395,8 @@ fn gnu_warns_about_an_rwx_segment_from_a_linker_script() {
 /// contents. bald converts the section the same way but says nothing.
 #[test]
 fn gnu_warns_when_a_data_statement_turns_bss_into_progbits() {
-    let dir = scratch("bss-progbits");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "a", ".globl _start\n_start: ret\n.bss\n.zero 8\n");
     std::fs::write(dir.join("x.ld"), "SECTIONS { .text : { *(.text) } .bss : { *(.bss) LONG(0) } }\n").unwrap();
     assert_fails(&dir, "ld", &["a.o", "-T", "x.ld", "--no-warn-rwx-segments", "--fatal-warnings", "-o", "out"]);
@@ -402,7 +411,8 @@ fn gnu_warns_when_a_data_statement_turns_bss_into_progbits() {
 /// externally can not be used when making a shared object".
 #[test]
 fn gnu_pie_refuses_pc_relative_code_reference_to_undefined_weak_without_shared_inputs() {
-    let dir = scratch("gnu-pie-weak-pcrel");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "xw", ".globl _start\n_start: lea w(%rip), %rax\n.weak w\n");
     assert_fails(&dir, "ld", &["xw.o", "-pie", "-o", "out"]);
     assemble_for(&dir, "aarch64-linux-gnu", "aw", ".globl _start\n_start: adrp x0, w\n add x0, x0, :lo12:w\n.weak w\n");
@@ -417,7 +427,8 @@ fn gnu_pie_refuses_pc_relative_code_reference_to_undefined_weak_without_shared_i
 /// as GNU ld does.)
 #[test]
 fn lld_write_time_error_removes_the_previous_output() {
-    let dir = scratch("lld-stale-output");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "ov", ".globl _start\n_start: movl $big, %eax\n");
     std::fs::write(dir.join("out"), "old").unwrap();
     let out = link(&dir, "ld.lld", &["ov.o", "--defsym", "big=0x100000000", "-o", "out"]);
@@ -431,7 +442,8 @@ fn lld_write_time_error_removes_the_previous_output() {
 /// both linkers.
 #[test]
 fn gnu_relocatable_link_warns_about_a_missing_stack_note() {
-    let dir = scratch("r-missing-note");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "s", START_STACK);
     let src = dir.join("fn.s");
     std::fs::write(&src, ".globl f\nf: ret\n").unwrap();
@@ -452,7 +464,8 @@ fn gnu_relocatable_link_warns_about_a_missing_stack_note() {
 /// scripts alike). (LLD 23 still fails with a script; ld.lld mode is right.)
 #[test]
 fn gnu_noinhibit_exec_writes_the_output_through_orphan_handling_error() {
-    let dir = scratch("gnu-noinhibit-orphan");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     assemble(&dir, "a", ".globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 1\n");
     assert_links(&dir, "ld", &["a.o", "--orphan-handling=error", "--noinhibit-exec", "-o", "out"]);
 }

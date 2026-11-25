@@ -1,6 +1,6 @@
 //! Empty partial-link CFI records use the same relocation-aware pruning as final GNU links.
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use std::path::{Path, PathBuf};
@@ -17,10 +17,7 @@ fn assemble(t: &TestDir, triple: &str, source: &str) -> PathBuf {
     object
 }
 fn link(t: &TestDir, lld: bool, input: &Path, partial: bool, output: &Path) {
-    let linker = t.path(if lld { "ld.lld" } else { "ld" });
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
+    let linker = bald_as(t.dir.path(), if lld { "ld.lld" } else { "ld" });
     let mut command = Command::new(linker);
     command.env("BALD_CACHE", "0").arg("--no-fork");
     if partial {

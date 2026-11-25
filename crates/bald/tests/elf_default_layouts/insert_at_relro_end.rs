@@ -1,39 +1,10 @@
 #![cfg(target_os = "linux")]
+use crate::support::bald_bin;
 use crate::support::hex;
-use bald_test_support_base::bald_executable;
+use crate::support::tools;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-insertrun3-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// A directory holding `ld` (GNU personality) and `ld.lld` symlinks to bald.
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
-    }
-    bin
-}
-
-/// True when every tool runs; otherwise prints why the test is skipped.
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if !Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success()) {
-            eprintln!("skipping: {tool} is not available");
-            return false;
-        }
-    }
-    true
-}
 
 fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -53,7 +24,7 @@ fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 /// Links with bald run under the personality `name` (`ld` or `ld.lld`).
 fn link(dir: &Path, name: &str, out: &str, args: &[&str]) -> Result<PathBuf, String> {
     let exe = dir.join(out);
-    let result = Command::new(bald_bin(dir).join(name))
+    let result = Command::new(bald_bin(dir, &["ld", "ld.lld"]).join(name))
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(args)
@@ -113,10 +84,11 @@ const WTAB: &str = "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT ";
 /// program may write into it.
 #[test]
 fn a34_insertrun3_01_gnu_sh4_insert_at_got_stays_writable() {
-    if !have(&["llvm-mc", "readelf"]) {
+    if !tools(&["llvm-mc", "readelf"]) {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let i386 = llvm_mc(
         &dir,
         "i386-linux-gnu",
@@ -153,10 +125,11 @@ fn a34_insertrun3_01_gnu_sh4_insert_at_got_stays_writable() {
 /// a program may write into it.
 #[test]
 fn a34_insertrun3_02_gnu_ppc64_insert_after_relro_end_stays_writable() {
-    if !have(&["llvm-mc", "readelf"]) {
+    if !tools(&["llvm-mc", "readelf"]) {
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let triple = "powerpc64le-linux-gnu";
     let lib = llvm_mc(&dir, triple, "lib", ".abiversion 2\n.text\n.globl f\n.type f,@function\nf: blr\n");
     link(&dir, "ld", "libf.so", &["-shared", lib.to_str().unwrap(), "-soname", "libf.so"]).unwrap();
@@ -196,10 +169,11 @@ fn a34_insertrun3_02_gnu_ppc64_insert_after_relro_end_stays_writable() {
 /// qemu-ppc.
 #[test]
 fn a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links() {
-    if !have(&["llvm-mc", "qemu-ppc-static"]) {
+    if !tools(&["llvm-mc", "qemu-ppc-static"]) {
         return;
     }
-    let dir = scratch("03");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = llvm_mc(
         &dir,
         "powerpc-linux-gnu",
@@ -235,10 +209,11 @@ fn a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links() {
 /// magic through `__ehdr_start`, exits 0.
 #[test]
 fn a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped() {
-    if !have(&["llvm-mc"]) {
+    if !tools(&["llvm-mc"]) {
         return;
     }
-    let dir = scratch("04");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = llvm_mc(
         &dir,
         "x86_64-linux-gnu",
@@ -280,10 +255,11 @@ fn a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped() {
 /// `.w` at 0x80004000, RELRO ends 0x80004000, `-static`).
 #[test]
 fn a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable() {
-    if !have(&["llvm-mc", "readelf"]) {
+    if !tools(&["llvm-mc", "readelf"]) {
         return;
     }
-    let dir = scratch("05");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = llvm_mc(
         &dir,
         "m68k-linux-gnu",
@@ -313,10 +289,11 @@ fn a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable() {
 /// refuses ("unable to insert .xx after .eh_frame_hdr").
 #[test]
 fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
-    if !have(&["llvm-mc"]) {
+    if !tools(&["llvm-mc"]) {
         return;
     }
-    let dir = scratch("06");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = llvm_mc(&dir, "x86_64-linux-gnu", "x", ".globl _start\n_start: mov $60, %eax\n mov $7, %edi\n syscall\n");
     let mut failures = Vec::new();
     for side in ["AFTER", "BEFORE"] {
@@ -351,10 +328,11 @@ fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
 /// under qemu-riscv64.
 #[test]
 fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable() {
-    if !have(&["llvm-mc", "readelf"]) {
+    if !tools(&["llvm-mc", "readelf"]) {
         return;
     }
-    let dir = scratch("07");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(dir.join("w.ld"), "SECTIONS { .w : { . = ALIGN(16); KEEP(*(.wtab)) } } INSERT BEFORE .data;\n")
         .unwrap();
     let obj = llvm_mc(
@@ -387,7 +365,7 @@ fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable()
     let libraries = sysroot.join("lib");
     let gcc = std::env::var_os("BALD_A34_RISCV_GCC")
         .map_or_else(|| PathBuf::from("/usr/lib/gcc-cross/riscv64-linux-gnu/13"), PathBuf::from);
-    if !libraries.join("libc.a").exists() || !gcc.join("libgcc.a").exists() || !have(&["clang", "qemu-riscv64-static"])
+    if !libraries.join("libc.a").exists() || !gcc.join("libgcc.a").exists() || !tools(&["clang", "qemu-riscv64-static"])
     {
         eprintln!("skipping the run-time half: riscv64 cross glibc, clang or qemu-riscv64-static missing");
     } else {
@@ -447,10 +425,11 @@ fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable()
 /// (the program reading `__ehdr_start`), and both programs exit 7.
 #[test]
 fn a34_insertrun3_08_gnu_insert_reflow_with_tbss_below_base_links() {
-    if !have(&["as"]) {
+    if !tools(&["as"]) {
         return;
     }
-    let dir = scratch("08");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(dir.join("a.ld"), "SECTIONS { .w : { . = ALIGN(16); KEEP(*(.wtab)) } } INSERT AFTER .data;\n")
         .unwrap();
     let source = |name: &str, body: &str| {

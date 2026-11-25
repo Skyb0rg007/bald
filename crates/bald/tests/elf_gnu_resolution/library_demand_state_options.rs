@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::have;
+use crate::support::run_ok;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -9,12 +10,6 @@ fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let output = command.env("BALD_CACHE", "0").output().unwrap();
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
 }
 
 /// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
@@ -34,7 +29,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-O1", "-fPIC"])
             .args(flags)
@@ -64,7 +59,7 @@ fn link_and_run(dir: &Path, linker: &str, args: &[&str]) -> String {
 }
 
 fn needed(dir: &Path, file: &str, prefix: &str) -> Vec<String> {
-    let out = ok(Command::new("readelf").args(["-dW", file]).current_dir(dir), "readelf -d");
+    let out = run_ok(Command::new("readelf").args(["-dW", file]).current_dir(dir), "readelf -d");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|line| line.contains("(NEEDED)"))
@@ -101,7 +96,7 @@ fn as_needed_library_answering_a_versioned_reference_stays_needed_after_a_later_
     );
     cc(&dir, "a0", &[], "const char *f4(void) { return \"a0\"; }\n");
     std::fs::write(dir.join("l1.map"), "L1_1 { global: *; };\n").unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-shared", "l1.o", "-o", "libL1.so", "-Wl,-soname,libL1.so", "-Wl,--version-script=l1.map"])
             .current_dir(&dir),
@@ -145,11 +140,11 @@ fn versioned_reference_binds_the_named_version_beside_a_later_plain_reference() 
          int main(void) { printf(\"%s %s\\n\", f0(), f5()); return 0; }\n",
     );
     cc(&dir, "a1", &[], "extern const char *f0(void);\nconst char *f5(void) { return f0(); }\n");
-    ok(Command::new("ar").args(["rcs", "libA.a", "a1.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a1.o"]).current_dir(&dir), "ar");
     for name in ["L0", "L2"] {
         cc(&dir, name, &[], &format!("const char *f0(void) {{ return \"{name}\"; }}\n"));
         std::fs::write(dir.join(format!("{name}.map")), format!("{name}_1 {{ global: *; }};\n")).unwrap();
-        ok(
+        run_ok(
             Command::new("gcc")
                 .args(["-shared", &format!("{name}.o"), "-o", &format!("lib{name}.so")])
                 .arg(format!("-Wl,-soname,lib{name}.so"))
@@ -177,7 +172,7 @@ fn versioned_reference_binds_the_named_version_beside_a_later_plain_reference() 
 /// `-soname lib<stem>.so`.
 fn shared(dir: &Path, stem: &str, source: &str) {
     cc(dir, stem, &[], source);
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-shared", &format!("{stem}.o"), "-o", &format!("lib{stem}.so")])
             .arg(format!("-Wl,-soname,lib{stem}.so"))
@@ -212,7 +207,7 @@ fn group_rescan_extracts_an_earlier_archive_member_before_keeping_an_as_needed_l
         "#include <stdio.h>\n__attribute__((weak)) const char *f5(void) { return \"a0\"; }\n\
          __attribute__((constructor)) static void k(void) { puts(\"ctor a0\"); }\n",
     );
-    ok(Command::new("ar").args(["rcs", "libA.a", "a0.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a0.o"]).current_dir(&dir), "ar");
     shared(
         &dir,
         "L3",
@@ -262,7 +257,7 @@ fn group_rescan_extracts_an_earlier_archive_member_before_keeping_an_as_needed_l
         "#include <stdio.h>\n__attribute__((weak)) const char *f4(void) { return \"a0\"; }\n\
          __attribute__((constructor)) static void k(void) { puts(\"ctor a0\"); }\n",
     );
-    ok(Command::new("ar").args(["rcs", "libB.a", "b0.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libB.a", "b0.o"]).current_dir(&dir), "ar");
     shared(&dir, "L5", "const char *f4(void) { return \"L3\"; }\n");
     shared(&dir, "L4", "extern const char *f4(void);\nconst char *f0(void) { return f4(); }\n");
     let args = ["-L.", "main2.o", "-Wl,--as-needed", "-Wl,--start-group", "-lL5", "-lL4", "-lB", "-Wl,--end-group"];
@@ -306,7 +301,7 @@ fn no_undefined_shared_library_does_not_extract_an_earlier_member_for_a_dso_refe
         "extern const char *f5(void);\nconst char *f4(void) { return \"a0\"; }\n\
          const char *m_a0(void) { return f5(); }\n",
     );
-    ok(Command::new("ar").args(["rcs", "libA.a", "a0.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a0.o"]).current_dir(&dir), "ar");
     shared(&dir, "L1", "extern const char *f4(void);\nconst char *m_L1(void) { return f4(); }\n");
     let args = ["-shared", "-L.", "-Wl,--no-undefined", "main.o", "-lA", "-Wl,--no-as-needed", "-lL1"];
     if gnu_ld().is_file() {
@@ -367,10 +362,10 @@ fn dropped_as_needed_dependency_does_not_shadow_a_later_archive_member() {
          __attribute__((weak)) const char *f2(void) { return \"a1\"; }\n\
          __attribute__((constructor)) static void k(void) { puts(\"ctor a1\"); }\n",
     );
-    ok(Command::new("ar").args(["rcs", "libA.a", "a0.o", "a1.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a0.o", "a1.o"]).current_dir(&dir), "ar");
     shared(&dir, "L0", "const char *f2(void) { return \"L0\"; }\n");
     cc(&dir, "L3", &[], "extern const char *f2(void);\nconst char *f4(void) { return f2(); }\n");
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-shared", "L3.o", "-o", "libL3.so", "-Wl,-soname,libL3.so", "-L.", "-lL0"])
             .current_dir(&dir),
@@ -460,7 +455,7 @@ fn lto_reference_binds_a_versioned_as_needed_library() {
     }
     cc(&dir, "l2", &[], "const char *f4(void) { return \"L2\"; }\n");
     std::fs::write(dir.join("l2.map"), "L2_1 { global: *; };\n").unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-shared", "l2.o", "-o", "libL2.so", "-Wl,-soname,libL2.so", "-Wl,--version-script=l2.map"])
             .current_dir(&dir),

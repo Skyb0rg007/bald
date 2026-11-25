@@ -1,28 +1,18 @@
 #![cfg(target_os = "linux")]
+use crate::support::have;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::PathBuf;
 use std::process::Command;
 
-fn have(tool: &str) -> bool {
-    let found = Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success());
-    if !found {
-        eprintln!("skipping: {tool} missing");
-    }
-    found
-}
-
 /// The `--ld-path` for the reference LLD, or bald run as `ld.lld`.
 fn lld_path(t: &TestDir, reference: bool) -> PathBuf {
     if reference {
         return reference_lld_path(Flavor::LdLld);
     }
-    let path = t.path("ld.lld");
-    if !path.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &path).unwrap();
-    }
-    path
+    bald_as(t.dir.path(), "ld.lld")
 }
 
 /// Links with `driver` (`clang`/`clang++`) through the reference LLD or bald.

@@ -17,6 +17,7 @@ bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-test-support-base = { path = "../bald-test-support-base" }
 tempfile.workspace = true
 
 [lints]

@@ -1,15 +1,10 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::have;
+use crate::support::ok;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
-}
+use std::process::Command;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bald-audit9-groups-{name}-{}", std::process::id()));

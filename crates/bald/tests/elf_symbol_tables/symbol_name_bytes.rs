@@ -1,8 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::{bald_as, bald_executable};
 use std::collections::HashSet;
 use std::process::Command;
 
@@ -23,8 +23,7 @@ fn local_and_global_names_keep_boundary_lengths_and_terminators() {
     }
     source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     let object = t.obj("names.s", &source, &[]);
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for driver in [bald_executable(), lld] {
         let mut previous = None;
         for threads in ["--threads=1", "--threads=4"] {

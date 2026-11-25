@@ -1,34 +1,15 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
+use crate::support::bald_bin;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-insertrun-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// A directory holding `ld` (GNU personality) and `ld.lld` symlinks to
-/// bald, for `gcc -B<dir>` (and `-fuse-ld=lld`).
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
-    }
-    bin
-}
 
 /// Compiles and links `source` with gcc through bald (`-B` to the bald
 /// symlinks; `-fuse-ld=lld` in `args` selects the ld.lld personality).
 fn gcc_link(dir: &Path, source: &str, args: &[&str], out: &str) -> Result<(), String> {
-    let bin = bald_bin(dir);
+    let bin = bald_bin(dir, &["ld", "ld.lld"]);
     let src = dir.join(format!("{out}.c"));
     std::fs::write(&src, source).unwrap();
     let result = Command::new("gcc")
@@ -68,10 +49,11 @@ const DLOPEN_MAIN: &str = "#include <stdio.h>\n#include <dlfcn.h>\n\
 /// `42`; the static-PIE program links and prints `42` as well.
 #[test]
 fn a34_insertrun_01_insert_before_first_builtin_section_stays_past_headers() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(dir.join("lib.ld"), "SECTIONS { tab_start = .; .tab : { KEEP(*(.tab)) } } INSERT BEFORE .hash;\n")
         .unwrap();
     let library = "extern const char tab_start[];\n\
@@ -123,10 +105,11 @@ fn a34_insertrun_01_insert_before_first_builtin_section_stays_past_headers() {
 /// the RELRO segment, so the program can fill the buffer and prints `1 7 3`.
 #[test]
 fn a34_insertrun_02_lld_static_insert_before_tdata_keeps_writable_section_off_relro_page() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(
         dir.join("ins.ld"),
         "SECTIONS {\n  .wb : { KEEP(*(.wbuf)) }\n  .mytls : { . = ALIGN(16); KEEP(*(.mytd)) }\n} INSERT BEFORE .tdata;\n",
@@ -171,10 +154,11 @@ fn asm(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 /// under qemu.
 #[test]
 fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("03");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     for (triple, qemu, source, anchor) in [
         (
             "armv7a-linux-gnueabihf",
@@ -210,7 +194,7 @@ fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() 
             .output()
             .unwrap();
         assert!(out.status.success(), "{triple} INSERT {anchor}: {}", String::from_utf8_lossy(&out.stderr));
-        if have(qemu) {
+        if available(qemu) {
             let status = Command::new(qemu).arg(&image).output().unwrap().status.code();
             assert_eq!(status, Some(7), "{triple} INSERT {anchor}");
         }
@@ -225,10 +209,11 @@ fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() 
 /// prints `41 0 1`.
 #[test]
 fn a34_insertrun_04_lld_insert_nobits_segment_after_tbss_keeps_tls_image_page() {
-    if !have("gcc") {
+    if !available("gcc") {
         return;
     }
-    let dir = scratch("04");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(
         dir.join("ins.ld"),
         "SECTIONS { .a : { . = ALIGN(16); } } INSERT BEFORE .eh_frame_hdr;\n\
@@ -257,10 +242,11 @@ fn a34_insertrun_04_lld_insert_nobits_segment_after_tbss_keeps_tls_image_page() 
 /// qemu.
 #[test]
 fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("05");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let script = dir.join("g.ld");
     std::fs::write(&script, "SECTIONS { .xx : { LONG(1) } } INSERT BEFORE .got.plt;\n").unwrap();
     for (triple, qemu, source) in [
@@ -281,7 +267,7 @@ fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{triple}: {}", String::from_utf8_lossy(&out.stderr));
-        if have(qemu) {
+        if available(qemu) {
             assert_eq!(Command::new(qemu).arg(&image).output().unwrap().status.code(), Some(7), "{triple}");
         }
     }
@@ -295,10 +281,11 @@ fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
 /// the freestanding program below exits 7.
 #[test]
 fn a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         return;
     }
-    let dir = scratch("06");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = asm(
         &dir,
         "x86_64-linux-gnu",
@@ -308,7 +295,7 @@ fn a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links() {
     );
     let script = dir.join("eh.ld");
     std::fs::write(&script, "SECTIONS { .xx : { LONG(1) } } INSERT AFTER .eh_frame_hdr;\n").unwrap();
-    let bin = bald_bin(&dir);
+    let bin = bald_bin(&dir, &["ld", "ld.lld"]);
     let image = dir.join("eh.out");
     let out = Command::new(bin.join("ld.lld"))
         .env("BALD_CACHE", "0")
@@ -333,10 +320,11 @@ fn a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links() {
 /// GNU's program faults too).
 #[test]
 fn a34_insertrun_07_gnu_arm_static_insert_after_got_stays_writable() {
-    if !have("llvm-mc") || !have("readelf") {
+    if !available("llvm-mc") || !available("readelf") {
         return;
     }
-    let dir = scratch("07");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = asm(
         &dir,
         "armv7a-linux-gnueabihf",

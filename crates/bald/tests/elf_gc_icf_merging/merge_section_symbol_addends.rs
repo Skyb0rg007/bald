@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_elf64_view::Elf64View;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
+use bald_test_support_base::{bald_as, bald_executable};
 use std::process::Command;
 
 #[test]
@@ -45,8 +45,7 @@ fn global_section_symbols_still_remap_merge_addends() {
     assert_eq!(bytes[info] >> 4, 1);
     bytes[info] = 0x13; // STB_GLOBAL | STT_SECTION, retaining its original index.
     std::fs::write(&object, bytes).unwrap();
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for large in [false, true] {
         let mut source =
             String::from(".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"target\"\n.asciz \"prefix\"\n");

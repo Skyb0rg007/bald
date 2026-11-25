@@ -1,33 +1,14 @@
 #![cfg(target_os = "linux")]
-use crate::support::{assemble, exit_code, have};
-use bald_test_support_base::bald_executable;
+use crate::support::{assemble, bald_bin, exit_code};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-insertrun2-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// A directory holding `ld` (GNU personality) and `ld.lld` symlinks to bald.
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
-    }
-    bin
-}
 
 /// Links with bald run under the personality `name` (`ld` or `ld.lld`).
 fn link(dir: &Path, name: &str, args: &[&str]) -> Result<PathBuf, String> {
     let exe = dir.join(format!("{name}-{}.out", args.len()));
-    let out = Command::new(bald_bin(dir).join(name))
+    let out = Command::new(bald_bin(dir, &["ld", "ld.lld"]).join(name))
         .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(args)
@@ -47,11 +28,12 @@ fn link(dir: &Path, name: &str, args: &[&str]) -> Result<PathBuf, String> {
 /// program exits with `nb_e - nb_s` = 32.
 #[test]
 fn a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input() {
-    if !have("as") {
+    if !available("as") {
         eprintln!("skipping: as not found");
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = assemble(
         &dir,
         "nb",
@@ -87,10 +69,11 @@ fn a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols
 /// both programs exit 42 (12 from `.data` + 30 from `.rodata`).
 #[test]
 fn a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections() {
-    if !have("as") {
+    if !available("as") {
         return;
     }
-    let dir = scratch("02");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = assemble(
         &dir,
         "ow",
@@ -124,10 +107,11 @@ fn a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_section
 /// (PIE, static) on x86-64, AArch64 and i386 run too.
 #[test]
 fn a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links() {
-    if !have("as") {
+    if !available("as") {
         return;
     }
-    let dir = scratch("03");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = assemble(
         &dir,
         "q",
@@ -195,10 +179,11 @@ fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 /// store into `.w` print `5 13` under qemu-sparc64.
 #[test]
 fn a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable() {
-    if !have("llvm-mc") || !have("readelf") {
+    if !available("llvm-mc") || !available("readelf") {
         return;
     }
-    let dir = scratch("04");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = llvm_mc(
         &dir,
         "sparc64-linux-gnu",

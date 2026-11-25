@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::cc;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -121,18 +122,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-fn bald_lld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn clang_available() -> bool {
-    Command::new("clang").arg("--version").output().is_ok_and(|out| out.status.success())
-}
-
 /// Compile C `source` to `<stem>.o` (or, with `-shared` in `flags`, to the
 /// named output) with clang.
 fn clang(dir: &Path, stem: &str, source: &str, flags: &[&str], out: &str) {
@@ -166,7 +155,7 @@ fn dynsym_names(dir: &Path, exe: &str) -> Vec<String> {
 #[test]
 fn lld_undefined_glob_imports_a_matching_shared_library_symbol() {
     let lld = reference_lld_path(Flavor::LdLld);
-    if !clang_available() || !lld.is_file() {
+    if !available("clang") || !lld.is_file() {
         eprintln!("skipping: clang or the pinned ld.lld missing");
         return;
     }
@@ -181,7 +170,7 @@ fn lld_undefined_glob_imports_a_matching_shared_library_symbol() {
         "libq.so",
     );
     clang(&dir, "m", "int main(void) { return 0; }\n", &["-c"], "m.o");
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for (gc, referenced) in [(false, false), (true, false), (true, true)] {
         let source = if referenced {
             "int qq_fn(void); int qq_weak(void); int main(void) { return qq_fn() + qq_weak(); }\n"
@@ -270,14 +259,14 @@ fn lto_side_files(linker: &Path, dir: &Path, mode: &str, extra: &[&str]) -> Vec<
 #[test]
 fn lld_save_temps_stage_selector_limits_the_saved_stages() {
     let lld = reference_lld_path(Flavor::LdLld);
-    if !clang_available() || !lld.is_file() {
+    if !available("clang") || !lld.is_file() {
         eprintln!("skipping: clang or the pinned ld.lld missing");
         return;
     }
     let root = std::env::temp_dir().join(format!("bald-audit34-lto-stages-{}", std::process::id()));
     let bald_dir = root.join("bald");
     std::fs::create_dir_all(&bald_dir).unwrap();
-    let bald = bald_lld(&bald_dir);
+    let bald = bald_as(&bald_dir, "ld.lld");
     for (stage, expected) in [("resolution", "o.resolution.txt"), ("opt", "o.0.4.opt.bc"), ("prelink", "o.lto.o")] {
         let flag = format!("--save-temps={stage}");
         let reference = lto_side_files(&lld, &root.join("ref"), "full", &[&flag]);
@@ -294,14 +283,14 @@ fn lld_save_temps_stage_selector_limits_the_saved_stages() {
 #[test]
 fn lld_save_temps_writes_no_gold_named_task_objects() {
     let lld = reference_lld_path(Flavor::LdLld);
-    if !clang_available() || !lld.is_file() {
+    if !available("clang") || !lld.is_file() {
         eprintln!("skipping: clang or the pinned ld.lld missing");
         return;
     }
     let root = std::env::temp_dir().join(format!("bald-audit34-lto-tasks-{}", std::process::id()));
     let bald_dir = root.join("bald");
     std::fs::create_dir_all(&bald_dir).unwrap();
-    let bald = bald_lld(&bald_dir);
+    let bald = bald_as(&bald_dir, "ld.lld");
     for (mode, extra) in [("thin", &["--save-temps"][..]), ("full", &["--save-temps", "--lto-partitions=2"][..])] {
         let reference = lto_side_files(&lld, &root.join("ref"), mode, extra);
         assert!(
@@ -351,7 +340,7 @@ fn plain_reference_to_a_default_version_definition_is_one_symtab_global() {
     assemble(&dir, "m", ".globl _start\n_start: call foo\n");
     assemble(&dir, "f", ".globl foo_impl\nfoo_impl: ret\n.symver foo_impl, foo@@V1\n");
     std::fs::write(dir.join("v.map"), "V1 { global: *; };\n").unwrap();
-    let bald_lld = bald_lld(&dir);
+    let bald_lld = bald_as(&dir, "ld.lld");
     let link = |linker: &Path, out: &str| {
         run_ok(
             Command::new(linker).current_dir(&dir).args(["-shared", "m.o", "f.o", "--version-script=v.map", "-o", out]),
@@ -404,7 +393,7 @@ fn lld_lazy_default_version_spelling_versions_the_plain_definition() {
     assemble(&dir, "x", ".text\n.globl foo_1\n.type foo_1,@function\nfoo_1: ret\n.symver foo_1, foo@@V1\n");
     run_ok(Command::new("ar").current_dir(&dir).args(["rc", "x.a", "x.o"]), "ar");
     std::fs::write(dir.join("v.map"), "V1 { };\nV2 { global: *; } V1;\n").unwrap();
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for inputs in [["p.o", "x.a"], ["x.a", "p.o"]] {
         let mut found = Vec::new();
         for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
@@ -444,7 +433,7 @@ fn lld_plain_and_default_version_definitions_in_one_object_are_not_duplicates() 
         ".text\n.globl bar\n.type bar,@function\nbar: ret\n.globl bi\n.type bi,@function\nbi: nop\nret\n.symver bi, bar@@V2\n",
     );
     std::fs::write(dir.join("v.map"), "V1 { global: *; };\nV2 { } V1;\n").unwrap();
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     let mut found = Vec::new();
     for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
         run_ok(
@@ -549,7 +538,7 @@ fn lld_nondefault_version_absorbs_the_plain_definition_the_script_gives_that_ver
          .symver fi, foo@V2\n.globl use\nuse: call foo@PLT\n",
     );
     std::fs::write(dir.join("v.map"), "V1 { };\nV2 { global: *; } V1;\n").unwrap();
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     let mut found = Vec::new();
     for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
         run_ok(
@@ -628,7 +617,7 @@ fn lld_localized_nondefault_version_does_not_collide_with_the_default() {
     assemble(&dir, "n1", ".text\n.globl x1\n.type x1,@function\nx1: ret\n.symver x1, bar@V1\n");
     assemble(&dir, "dd1", ".text\n.globl x2\n.type x2,@function\nx2: nop\nret\n.symver x2, bar@@V1\n");
     std::fs::write(dir.join("v.map"), "V1 { local: *; };\n").unwrap();
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     let mut found = Vec::new();
     for (linker, out) in [(lld.as_path(), "lld.so"), (bald.as_path(), "bald.so")] {
         run_ok(

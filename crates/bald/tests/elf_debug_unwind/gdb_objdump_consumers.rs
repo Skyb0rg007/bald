@@ -1,21 +1,9 @@
 #![cfg(target_os = "linux")]
-use crate::support::write;
+use crate::support::{have_all, run_ok_uncached, write};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn have_all(tools: &[&str]) -> bool {
-    let ok = tools.iter().all(|t| have(t));
-    if !ok {
-        eprintln!("skipping: one of {tools:?} is missing");
-    }
-    ok
-}
 
 fn driver_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bald-bin");
@@ -26,16 +14,6 @@ fn driver_dir(t: &TestDir) -> PathBuf {
         }
     }
     dir
-}
-
-fn run_ok(cmd: &mut Command, what: &str) {
-    let out = cmd.env("BALD_CACHE", "0").output().unwrap_or_else(|e| panic!("{what}: {e}"));
-    assert!(
-        out.status.success(),
-        "{what} failed:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 const LIB: &str = "int lib_work(int x) {\n  return x + 1;\n}\nint lib_two(int x) {\n  return x + 2;\n}\n";
@@ -65,7 +43,7 @@ fn gnu_ibt_plt_lets_gdb_break_on_library_function_before_run() {
     let main = write(&t, "m.c", MAIN);
     let so = t.path("libl.so");
     let app = t.path("app");
-    run_ok(
+    run_ok_uncached(
         Command::new("gcc")
             .args(["-g", "-O0", "-fPIC", "-shared", "-fcf-protection=full", &bin])
             .arg(&lib)
@@ -73,7 +51,7 @@ fn gnu_ibt_plt_lets_gdb_break_on_library_function_before_run() {
             .arg(&so),
         "gcc -shared",
     );
-    run_ok(
+    run_ok_uncached(
         Command::new("gcc")
             .args(["-g", "-O0", "-fcf-protection=full", "-Wl,-z,ibt", &bin])
             .arg(&main)
@@ -107,7 +85,7 @@ fn gnu_i386_ibt_plt_stubs_are_recognised_by_binutils() {
         "int lib_work(int);\nint lib_two(int);\nvoid _start(void) {\n  lib_work(1);\n  lib_two(2);\n  for (;;) {}\n}\n",
     );
     for (src, obj) in [(&lib, "l.o"), (&main, "m.o")] {
-        run_ok(
+        run_ok_uncached(
             Command::new("clang")
                 .args(["--target=i686-linux-gnu", "-fcf-protection=full", "-fPIC", "-O1", "-c"])
                 .arg(src)
@@ -118,7 +96,7 @@ fn gnu_i386_ibt_plt_stubs_are_recognised_by_binutils() {
     }
     let so = t.path("libl.so");
     let app = t.path("app");
-    run_ok(
+    run_ok_uncached(
         Command::new(bald_executable())
             .args(["-m", "elf_i386", "-shared", "-z", "ibt", "-soname", "libl.so"])
             .arg(t.path("l.o"))
@@ -126,7 +104,7 @@ fn gnu_i386_ibt_plt_stubs_are_recognised_by_binutils() {
             .arg(&so),
         "bald -shared",
     );
-    run_ok(
+    run_ok_uncached(
         Command::new(bald_executable())
             .args(["-m", "elf_i386", "-pie", "-z", "ibt", "--dynamic-linker", "/lib/ld-linux.so.2"])
             .arg(t.path("m.o"))
@@ -157,7 +135,7 @@ fn lld_ibt_plt_stubs_are_recognised_by_binutils() {
     let main = write(&t, "m.c", MAIN);
     let so = t.path("libl.so");
     let app = t.path("app");
-    run_ok(
+    run_ok_uncached(
         Command::new("clang")
             .args(["-O0", "-fPIC", "-shared", "-fcf-protection=full", "-fuse-ld=lld", &ld_path])
             .arg(&lib)
@@ -165,7 +143,7 @@ fn lld_ibt_plt_stubs_are_recognised_by_binutils() {
             .arg(&so),
         "clang -shared",
     );
-    run_ok(
+    run_ok_uncached(
         Command::new("clang")
             .args(["-O0", "-fcf-protection=full", "-fuse-ld=lld", "-Wl,-z,force-ibt", &ld_path])
             .arg(&main)

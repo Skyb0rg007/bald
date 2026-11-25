@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{readelf, tool_available};
+use crate::support::readelf;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
@@ -49,7 +50,7 @@ fn edit_and_relink(dir: &Path, compile: &[&str], edit: (&str, &str), objects: &[
 /// reference`).
 #[test]
 fn gnu_patch_drops_a_version_only_a_symver_reference_required() {
-    if !tool_available("gcc") || !tool_available("readelf") {
+    if !available("gcc") || !available("readelf") {
         eprintln!("skipping: gcc or readelf not available");
         return;
     }
@@ -100,7 +101,7 @@ fn gnu_patch_drops_a_version_only_a_symver_reference_required() {
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn patch_merges_cet_properties_again_when_the_restricting_object_changes() {
-    if !tool_available("gcc") || !tool_available("readelf") {
+    if !available("gcc") || !available("readelf") {
         eprintln!("skipping: gcc or readelf not available");
         return;
     }

@@ -2,7 +2,8 @@
 //! insertion order where nothing observes it, and must stay deterministic.
 #![cfg(target_os = "linux")]
 
-use crate::support::have;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -21,10 +22,7 @@ fn run(command: &mut Command) -> Output {
 fn bald_dir(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).unwrap();
-    }
+    bald_as(&bin, "ld.lld");
     bin
 }
 
@@ -63,7 +61,7 @@ fn link(dir: &Path, threads: Option<usize>, out: &str) -> Vec<u8> {
 
 #[test]
 fn ld_lld_output_is_identical_at_every_thread_count() {
-    if !cfg!(target_arch = "x86_64") || !have("gcc") || !have("ar") {
+    if !cfg!(target_arch = "x86_64") || !available("gcc") || !available("ar") {
         eprintln!("skipping: needs an x86-64 host with gcc and ar");
         return;
     }

@@ -1,15 +1,12 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn tools(cc: &str) -> bool {
-    let ok = [cc, "llvm-readelf", "llvm-objcopy"].iter().all(|t| have(t));
+    let ok = [cc, "llvm-readelf", "llvm-objcopy"].iter().all(|t| available(t));
     if !ok {
         eprintln!("skipping: {cc}, llvm-readelf or llvm-objcopy missing");
     }
@@ -183,7 +180,7 @@ fn gnu_memory_seal_writes_the_memory_seal_property() {
 /// stubs.
 #[test]
 fn gnu_ibt_plt_stubs_are_recognised_by_binutils() {
-    if !tools("gcc") || !have("objdump") || !bald_test_support_base::elf_core::elf_x86_64_host() {
+    if !tools("gcc") || !available("objdump") || !bald_test_support_base::elf_core::elf_x86_64_host() {
         return;
     }
     let t = TestDir::new();

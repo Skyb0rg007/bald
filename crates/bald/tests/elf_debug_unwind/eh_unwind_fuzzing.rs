@@ -1,24 +1,10 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::run_ok;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit14-ehfuzz-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
-}
 
 /// A non-PIC C object's CIE names `__gcc_personality_v0` directly (augmentation
 /// `zPLR`, personality encoding `udata4`, an `R_X86_64_32` against the
@@ -34,7 +20,8 @@ fn gnu_gc_keeps_direct_personality_of_non_pic_cie() {
         eprintln!("skipping: gcc/g++ missing");
         return;
     }
-    let dir = scratch("cpers");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     std::fs::write(
         dir.join("a.cc"),
         "#include <cstdio>\n\

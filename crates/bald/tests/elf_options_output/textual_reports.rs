@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -63,7 +63,7 @@ impl Case {
 }
 
 fn tools() -> bool {
-    let present = have("as") && Path::new("/usr/bin/ld").exists();
+    let present = available("as") && Path::new("/usr/bin/ld").exists();
     if !present {
         eprintln!("skipping: needs GNU as and ld");
     }
@@ -320,7 +320,7 @@ fn maps_demangle_symbol_names_by_default() {
 /// [  1] _cv`, file 1 being `mc.o`.
 #[test]
 fn macho_map_attributes_commons_to_their_object() {
-    if !have("clang") {
+    if !available("clang") {
         eprintln!("skipping: no clang");
         return;
     }
@@ -371,9 +371,9 @@ fn lld_why_live_names_a_root_inside_a_reference_cycle() {
 /// `10008 10008 10 8  <internal>:(.text.thunk)`.
 #[test]
 fn maps_list_range_extension_thunks() {
-    let mut assembler = if have("aarch64-linux-gnu-as") {
+    let mut assembler = if available("aarch64-linux-gnu-as") {
         Command::new("aarch64-linux-gnu-as")
-    } else if have("llvm-mc") {
+    } else if available("llvm-mc") {
         let mut command = Command::new("llvm-mc");
         command.args(["-triple=aarch64-unknown-linux-gnu", "-filetype=obj"]);
         command
@@ -399,7 +399,7 @@ fn maps_list_range_extension_thunks() {
 /// symbol there (`201190 ... <internal>:(.iplt)` then `201190 ... ifn`).
 #[test]
 fn lld_map_lists_an_ifunc_at_its_symtab_value() {
-    if !tools() || !have("nm") {
+    if !tools() || !available("nm") {
         return;
     }
     let case = Case::new();

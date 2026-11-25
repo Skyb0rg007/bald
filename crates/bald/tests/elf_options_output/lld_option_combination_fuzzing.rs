@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::reference_lld_dir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 struct Case {
     _tmp: tempfile::TempDir,
@@ -88,8 +85,8 @@ const IMPL_F: &str = "_ZNK4ImplILi3EE1fEv";
 /// omitted. Native objects behave the same in both linkers.
 #[test]
 fn lld_explicitly_exported_omittable_ir_definition_stays_in_dynsym() {
-    if !have("clang++")
-        || !have("llvm-nm")
+    if !available("clang++")
+        || !available("llvm-nm")
         || !(Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
             || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
                 output.status.success()
@@ -132,7 +129,7 @@ fn lld_explicitly_exported_omittable_ir_definition_stays_in_dynsym() {
 /// `SORT`, exactly as without a script and as with a full `-T` script.
 #[test]
 fn lld_symbol_ordering_file_applies_with_an_insert_script() {
-    if !have("gcc") || !have("clang") || !have("llvm-nm") {
+    if !available("gcc") || !available("clang") || !available("llvm-nm") {
         eprintln!("skipping: gcc/clang/llvm-nm not installed");
         return;
     }
@@ -175,7 +172,7 @@ fn lld_symbol_ordering_file_applies_with_an_insert_script() {
 /// order — in the order of the glob options.
 #[test]
 fn lld_undefined_glob_extracts_members_in_option_order() {
-    if !have("gcc") || !have("clang") || !have("ar") {
+    if !available("gcc") || !available("clang") || !available("ar") {
         eprintln!("skipping: gcc/clang/ar not installed");
         return;
     }

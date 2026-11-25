@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::clang_object;
@@ -18,10 +19,7 @@ fn command(t: &TestDir, lld: bool, reference: bool) -> Option<Command> {
             command
         }
         (true, false) => {
-            let alias = t.path("ld.lld");
-            if !alias.exists() {
-                std::os::unix::fs::symlink(bald_executable(), &alias).unwrap();
-            }
+            let alias = bald_as(t.dir.path(), "ld.lld");
             let mut command = Command::new(alias);
             command.env("BALD_CACHE", "off");
             command

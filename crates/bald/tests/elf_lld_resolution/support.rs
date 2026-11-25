@@ -1,25 +1,15 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld_path;
 use std::path::Path;
-use std::path::PathBuf;
 use std::process::Command;
 use std::process::Output;
 
 pub(crate) fn archive(dir: &Path, name: &str, members: &[&str]) {
     let _ = std::fs::remove_file(dir.join(name));
     run_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
-}
-
-pub(crate) fn bald_lld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 /// Write `source` to `<stem>.c` and compile it with `clang -c -O1 -fPIE`
@@ -37,10 +27,6 @@ pub(crate) fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
             .arg(format!("{stem}.o")),
         &file,
     );
-}
-
-pub(crate) fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {

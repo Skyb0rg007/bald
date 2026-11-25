@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::fmt::Write as _;
 use std::process::Command;
@@ -34,8 +34,7 @@ fn speculative_root_parse_errors_only_matter_for_selected_members() {
         .unwrap();
     bytes[relocation + 24..relocation + 32].copy_from_slice(&u64::MAX.to_le_bytes());
     std::fs::write(&unused, bytes).unwrap();
-    let linker = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+    let linker = bald_as(t.dir.path(), "ld.lld");
     for threads in [1, 4, 16] {
         for fork in ["--fork", "--no-fork"] {
             let image = t.path(&format!("image-{threads}-{fork}"));

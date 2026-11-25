@@ -1,28 +1,13 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use crate::support::bald_bin;
+use crate::support::run;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit38-script-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    bin
-}
-
 fn cc_link(dir: &Path, cc: &str, args: &[&str], out: &str) -> Result<(), String> {
-    let bin = bald_bin(dir);
+    let bin = bald_bin(dir, &["ld"]);
     let result = Command::new(cc)
         .current_dir(dir)
         .env("BALD_CACHE", "0")
@@ -33,19 +18,6 @@ fn cc_link(dir: &Path, cc: &str, args: &[&str], out: &str) -> Result<(), String>
         .output()
         .unwrap();
     if result.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&result.stderr).into_owned()) }
-}
-
-fn run(dir: &Path, runner: &[&str], exe: &str) -> (Option<i32>, String) {
-    let mut command = match runner.split_first() {
-        Some((first, rest)) => {
-            let mut command = Command::new(first);
-            command.args(rest).arg(dir.join(exe));
-            command
-        }
-        None => Command::new(dir.join(exe)),
-    };
-    let output = command.current_dir(dir).output().unwrap();
-    (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// GNU ld 2.44 links `SECTIONS { .hooks : { __hooks_start = .; KEEP(*(.hooks))
@@ -74,11 +46,12 @@ int main(void) { for (hook *p = __hooks_start; *p; p++) (*p)(); return 0; }
         ("aarch64-linux-gnu-gcc", vec!["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu"]),
         ("riscv64-linux-gnu-gcc", vec!["qemu-riscv64-static", "-L", "/usr/riscv64-linux-gnu"]),
     ] {
-        if !have(cc) || runner.first().is_some_and(|q| !have(q)) {
+        if !available(cc) || runner.first().is_some_and(|q| !available(q)) {
             eprintln!("skipping {cc}: toolchain or qemu missing");
             continue;
         }
-        let dir = scratch(&format!("hooks-{cc}"));
+        let scratch = TestDir::new();
+        let dir = scratch.dir.path().to_path_buf();
         std::fs::write(dir.join("t.c"), source).unwrap();
         std::fs::write(dir.join("h.ld"), script).unwrap();
         for mode in [&["-pie"][..], &["-pie", "-Wl,-z,now"]] {
@@ -132,11 +105,12 @@ int main(void) {
         ("aarch64-linux-gnu-gcc", vec!["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu"]),
         ("riscv64-linux-gnu-gcc", vec!["qemu-riscv64-static", "-L", "/usr/riscv64-linux-gnu"]),
     ] {
-        if !have(cc) || runner.first().is_some_and(|q| !have(q)) {
+        if !available(cc) || runner.first().is_some_and(|q| !available(q)) {
             eprintln!("skipping {cc}: toolchain or qemu missing");
             continue;
         }
-        let dir = scratch(&format!("end-{cc}"));
+        let scratch = TestDir::new();
+        let dir = scratch.dir.path().to_path_buf();
         std::fs::write(dir.join("e.c"), source).unwrap();
         std::fs::write(dir.join("ie.ld"), script).unwrap();
         for mode in ["-no-pie", "-static"] {
@@ -176,11 +150,12 @@ fn compile(dir: &Path, args: &[&str]) {
 /// `--no-as-needed` both linkers take the shared definition.
 #[test]
 fn gnu_defined_of_a_symbol_only_an_unneeded_as_needed_library_defines_is_false_for_archive_demand() {
-    if !have("gcc") || !have("ar") {
+    if !available("gcc") || !available("ar") {
         eprintln!("skipping: gcc/ar missing");
         return;
     }
-    let dir = scratch("asneeded-defined");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(dir.join("plat.c"), "void board_init(void) {}\n").unwrap();
     std::fs::write(
         dir.join("generic.c"),

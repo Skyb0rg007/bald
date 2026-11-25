@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -45,10 +45,7 @@ impl Work {
     fn bald_dir(&self, name: &str) -> PathBuf {
         let dir = self.path("bald-bin");
         std::fs::create_dir_all(&dir).expect("create bin dir");
-        let link = dir.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-        }
+        bald_as(&dir, name);
         dir
     }
 

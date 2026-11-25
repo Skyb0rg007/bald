@@ -1,20 +1,14 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{gcc_link_and_run, have};
+use crate::support::{gcc_link_and_run, have, run_ok};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let output = command.env("BALD_CACHE", "0").output().unwrap();
-    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
-    output
 }
 
 /// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
@@ -34,7 +28,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .arg("-O2")
             .args(flags)
@@ -65,7 +59,7 @@ fn gcc_ir_common_member_does_not_bring_duplicate_definitions() {
          int main(void) { printf(\"%d\\n\", counter + helper()); return 0; }\n",
     );
     cc(&dir, "lib", &["-fcommon", "-flto"], "int counter;\nint helper(void) { return 2; }\n");
-    ok(Command::new("ar").args(["rcs", "libx.a", "lib.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libx.a", "lib.o"]).current_dir(&dir), "ar");
     let args = ["-flto", "main.o", "libx.a"];
     if gnu_ld().is_file() {
         let reference = gcc_link_and_run(&dir, "ref", &args);
@@ -78,7 +72,7 @@ fn gcc_ir_common_member_does_not_bring_duplicate_definitions() {
 
 fn shared(dir: &Path, stem: &str, source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
-    ok(
+    run_ok(
         Command::new("gcc")
             .args(["-O1", "-fPIC", "-shared", &format!("{stem}.c"), "-o", &format!("lib{stem}.so")])
             .arg(format!("-Wl,-soname,lib{stem}.so"))
@@ -88,7 +82,7 @@ fn shared(dir: &Path, stem: &str, source: &str) {
 }
 
 fn needed(dir: &Path, file: &str) -> Vec<String> {
-    let out = ok(Command::new("readelf").args(["-dW", file]).current_dir(dir), "readelf -d");
+    let out = run_ok(Command::new("readelf").args(["-dW", file]).current_dir(dir), "readelf -d");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|line| line.contains("(NEEDED)"))
@@ -120,7 +114,7 @@ fn group_rescan_does_not_keep_a_library_whose_symbol_an_earlier_pass_resolved() 
          int main(void) { printf(\"%d %d\\n\", a(), c); return 0; }\n",
     );
     cc(&dir, "a", &["-fPIC"], "extern int s(void);\nint a(void) { return s(); }\n");
-    ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
     shared(&dir, "s1", "int s(void) { return 1; }\nint c = 5;\n");
     shared(&dir, "s2", "int s(void) { return 2; }\n");
     let args = ["-L.", "main.o", "-Wl,--as-needed", "-Wl,--start-group", "-ls2", "-ls1", "libA.a", "-Wl,--end-group"];
@@ -168,8 +162,8 @@ fn group_rescan_extracts_members_an_as_needed_library_references() {
         "#include <stdio.h>\nint g(void) { return 7; }\n\
          __attribute__((constructor)) static void k(void) { puts(\"ctor g\"); }\n",
     );
-    ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
-    ok(Command::new("ar").args(["rcs", "libG.a", "g.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libG.a", "g.o"]).current_dir(&dir), "ar");
     shared(&dir, "s", "extern int g(void);\nint f(void) { return 100 + g(); }\n");
     let args = ["-L.", "main.o", "libA.a", "-Wl,--as-needed", "-Wl,--start-group", "libG.a", "-ls", "-Wl,--end-group"];
     if gnu_ld().is_file() {
@@ -207,12 +201,12 @@ fn post_plugin_rescan_keeps_an_as_needed_library_a_needed_library_references() {
     );
     cc(&dir, "a", &["-fPIC"], "extern int f(void);\nint a(void) { return f(); }\n");
     cc(&dir, "z", &["-flto"], "int unrelated(void) { return 1; }\n");
-    ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
     shared(&dir, "u", "int h(void) { return 5; }\n");
     shared(&dir, "s", "extern int h(void);\nint f(void) { return 100 + h(); }\n");
     let args = ["-flto", "-L.", "main.o", "libA.a", "z.o", "-Wl,--as-needed", "-lu", "-ls"];
     let needed_all = |file: &str| {
-        let out = ok(Command::new("readelf").args(["-dW", file]).current_dir(&dir), "readelf -d");
+        let out = run_ok(Command::new("readelf").args(["-dW", file]).current_dir(&dir), "readelf -d");
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter(|line| line.contains("(NEEDED)") && (line.contains("libu.so") || line.contains("libs.so")))
@@ -250,7 +244,7 @@ fn lto_reference_to_a_dropped_as_needed_library_is_still_undefined() {
          int main(void) { printf(\"%d %d\\n\", a(), f ? f() : -1); return 0; }\n",
     );
     cc(&dir, "a", &["-flto", "-fPIC"], "extern int f(void);\nint a(void) { return f(); }\n");
-    ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
     shared(&dir, "s", "int f(void) { return 100; }\n");
     let args = ["-flto", "-L.", "main.o", "-Wl,--as-needed", "-ls", "libA.a"];
     let link = |linker: &str| {
@@ -302,8 +296,8 @@ fn group_first_read_need_survives_a_later_overriding_member() {
     );
     cc(&dir, "a00", &["-fPIC"], "extern const char *f3(void);\nconst char *f2(void) { return f3(); }\n");
     cc(&dir, "a10", &["-fPIC"], "const char *f3(void) { return \"a10\"; }\nlong m_a10(void) { return 194; }\n");
-    ok(Command::new("ar").args(["rcs", "libL0.a", "a00.o"]).current_dir(&dir), "ar");
-    ok(Command::new("ar").args(["rcs", "libL1.a", "a10.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libL0.a", "a00.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libL1.a", "a10.o"]).current_dir(&dir), "ar");
     shared(
         &dir,
         "s0",
@@ -353,13 +347,13 @@ fn repeated_group_library_is_needed_at_the_listing_that_kept_it() {
          int main(void) { printf(\"%d %s\\n\", a(), who ? who() : \"none\"); return 0; }\n",
     );
     cc(&dir, "a", &["-fPIC"], "extern int f(void);\nextern int s(void);\nint a(void) { return f() + s(); }\n");
-    ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
+    run_ok(Command::new("ar").args(["rcs", "libA.a", "a.o"]).current_dir(&dir), "ar");
     shared(&dir, "p", "int f(void) { return 1; }\nconst char *who(void) { return \"p\"; }\n");
     shared(&dir, "q", "int s(void) { return 2; }\nconst char *who(void) { return \"q\"; }\n");
     let args =
         ["-L.", "main.o", "-Wl,--as-needed", "-Wl,--start-group", "-lp", "-lq", "libA.a", "-lp", "-Wl,--end-group"];
     let order = |file: &str| {
-        let out = ok(Command::new("readelf").args(["-dW", file]).current_dir(&dir), "readelf -d");
+        let out = run_ok(Command::new("readelf").args(["-dW", file]).current_dir(&dir), "readelf -d");
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter(|line| line.contains("(NEEDED)"))

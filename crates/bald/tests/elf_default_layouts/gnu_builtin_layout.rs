@@ -1,12 +1,12 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn tools() -> bool {
-    let ok = ["llvm-mc", "llvm-nm", "llvm-readelf"].iter().all(|t| have(t));
+    let ok = ["llvm-mc", "llvm-nm", "llvm-readelf"].iter().all(|t| available(t));
     if !ok {
         eprintln!("skipping: llvm-mc, llvm-nm or llvm-readelf missing");
     }

@@ -1,8 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,8 +44,7 @@ fn undefined_type_precedence_matches_each_native_frontend() {
             )
         })
         .collect();
-    let lld_driver = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld_driver).unwrap();
+    let lld_driver = bald_as(t.dir.path(), "ld.lld");
     let mut mismatches = Vec::new();
     for lld in [false, true] {
         let reference = if lld { reference_lld_path(Flavor::LdLld) } else { PathBuf::from("ld") };
@@ -97,8 +96,7 @@ fn repeated_untyped_references_still_merge_hidden_and_protected_visibility() {
     }
     let mut t = TestDir::new();
     let first = t.obj("first.s", ".data\n.globl external\n.quad external\n", &[]);
-    let driver = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &driver).unwrap();
+    let driver = bald_as(t.dir.path(), "ld.lld");
     for visibility in ["hidden", "internal", "protected"] {
         let later = t.obj("later.s", &format!(".data\n.globl external\n.{visibility} external\n.quad external\n"), &[]);
         for lld in [false, true] {

@@ -1,25 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use crate::support::have;
+use crate::support::bald_bin;
 use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-fixregress8-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver_dir(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    bin
-}
 
 fn run_ok(dir: &Path, program: &str, args: &[&str]) -> String {
     let out = Command::new(program).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
@@ -57,11 +42,12 @@ fn symbol(dir: &Path, image: &str, name: &str) -> Option<u64> {
 /// `_end` runs under GNU ld and dies with SIGSEGV under bald.
 #[test]
 fn gnu_end_after_removed_large_data_sections_of_the_default_script() {
-    if !have("gcc") || !have("ld") || !have("nm") {
+    if !available("gcc") || !available("ld") || !available("nm") {
         eprintln!("skipping: gcc, ld or nm not available");
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
 
     // Minimal script: the `_end` value.
     std::fs::write(dir.join("t.s"), ".data\n.quad 1\n.bss\n.zero 12\n").unwrap();
@@ -99,7 +85,7 @@ fn gnu_end_after_removed_large_data_sections_of_the_default_script() {
     assert!(script.len() >= 3 && script[1].contains(".ldata"), "GNU ld --verbose prints its default script");
     std::fs::write(dir.join("default.ld"), script[1]).unwrap();
     run_ok(&dir, "gcc", &["-no-pie", "q.o", "-Wl,-T,default.ld", "-o", "q.gnu"]);
-    let bin = format!("-B{}/", driver_dir(&dir).display());
+    let bin = format!("-B{}/", bald_bin(&dir, &["ld"]).display());
     run_ok(&dir, "gcc", &[&bin, "-no-pie", "q.o", "-Wl,-T,default.ld", "-o", "q.bald"]);
     let gnu = run_program(&dir, "q.gnu");
     assert_eq!(gnu.0, Some(0), "GNU ld's program runs: {gnu:?}");
@@ -119,11 +105,12 @@ fn gnu_end_after_removed_large_data_sections_of_the_default_script() {
 /// for the next real output. Compare the whole sequence with GNU directly.
 #[test]
 fn gnu_consecutive_removed_outputs_keep_live_and_sizing_counters_distinct() {
-    if !have("as") || !have("ld") || !have("nm") {
+    if !available("as") || !available("ld") || !available("nm") {
         eprintln!("skipping: as, ld or nm unavailable");
         return;
     }
-    let dir = scratch("removed-counter-runs");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(dir.join("input.s"), ".data\n.quad 1\n.bss\n.zero 12\n").unwrap();
     run_ok(&dir, "as", &["input.s", "-o", "input.o"]);
     for (body_index, body) in

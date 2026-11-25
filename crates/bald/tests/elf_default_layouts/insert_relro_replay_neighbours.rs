@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::have;
 use bald_test_support_base::bald_executable;
 
 struct Case {
@@ -102,7 +102,7 @@ zero: .zero 64
 /// glibc programs).
 #[test]
 fn a34_script_01_insert_before_bss_stays_below_bss_start_on_aarch64_and_arm() {
-    if !have("llvm-mc") || !have("llvm-nm") {
+    if !available("llvm-mc") || !available("llvm-nm") {
         eprintln!("skipping: llvm-mc or llvm-nm missing");
         return;
     }
@@ -163,7 +163,7 @@ board_handler:
 /// `--defsym` wins, and the earlier PROVIDE wins over a later one.
 #[test]
 fn a34_script_02_implicit_script_assignments_keep_their_position_against_t_scripts() {
-    if !have("llvm-mc") || !have("llvm-nm") {
+    if !available("llvm-mc") || !available("llvm-nm") {
         eprintln!("skipping: llvm-mc or llvm-nm missing");
         return;
     }
@@ -232,7 +232,7 @@ _start:
 /// implicit scripts in that order behave the same.
 #[test]
 fn a34_script_03_provide_activated_by_an_earlier_provide_expression_skips_the_archive_member() {
-    if !have("llvm-mc") || !have("llvm-nm") || !have("ar") {
+    if !available("llvm-mc") || !available("llvm-nm") || !available("ar") {
         eprintln!("skipping: llvm-mc, llvm-nm or ar missing");
         return;
     }
@@ -271,7 +271,7 @@ fn a34_script_03_provide_activated_by_an_earlier_provide_expression_skips_the_ar
 /// library) and also through `--defsym`: `have_puts` = 1.
 #[test]
 fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
-    if !have("gcc") || !have("llvm-nm") {
+    if !available("gcc") || !available("llvm-nm") {
         eprintln!("skipping: gcc or llvm-nm missing");
         return;
     }
@@ -330,7 +330,7 @@ fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
 /// reduced; x86-64 and AArch64).
 #[test]
 fn a34_script_05_insert_fragments_providing_one_name_before_the_main_script_link() {
-    if !have("llvm-mc") || !have("llvm-nm") {
+    if !available("llvm-mc") || !available("llvm-nm") {
         eprintln!("skipping: llvm-mc or llvm-nm missing");
         return;
     }
@@ -361,7 +361,7 @@ fn a34_script_05_insert_fragments_providing_one_name_before_the_main_script_link
 /// rejection).
 #[test]
 fn a34_script_06_two_self_defaults_across_an_insert_fragment_settle() {
-    if !have("llvm-mc") || !have("llvm-nm") {
+    if !available("llvm-mc") || !available("llvm-nm") {
         eprintln!("skipping: llvm-mc or llvm-nm missing");
         return;
     }

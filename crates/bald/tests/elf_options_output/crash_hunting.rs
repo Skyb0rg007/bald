@@ -1,22 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit34-panichunt-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn driver(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 fn assemble(dir: &Path, triple: &str, attrs: &str, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
@@ -51,7 +37,8 @@ fn a34_panichunt_01_riscv_align_inside_deleted_tprel_add_does_not_panic() {
     if Command::new("llvm-mc").arg("--version").output().is_err() {
         return;
     }
-    let dir = scratch("01");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     let obj = assemble(
         &dir,
         "riscv64",
@@ -73,7 +60,7 @@ fn a34_panichunt_01_riscv_align_inside_deleted_tprel_add_does_not_panic() {
     b[align + 16..align + 24].copy_from_slice(&2i64.to_le_bytes());
     std::fs::write(&obj, &b).unwrap();
     for personality in ["ld", "ld.lld"] {
-        let out = Command::new(driver(&dir, personality))
+        let out = Command::new(bald_as(&dir, personality))
             .current_dir(&dir)
             .env("BALD_CACHE", "0")
             .env("RUST_BACKTRACE", "0")

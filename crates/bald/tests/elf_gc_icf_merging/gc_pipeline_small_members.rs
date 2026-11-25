@@ -1,9 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
-use bald_test_support_base::fs::make_file_link;
+use bald_test_support_base::{bald_as, bald_executable};
 use std::process::Command;
 
 #[test]
@@ -41,8 +40,7 @@ fn small_member_edges_keep_file_ids_across_pipeline_and_cache_paths() {
     ));
     let refs: Vec<_> = members.iter().map(|p| p.as_path()).collect();
     t.archive("members.a", &refs, "rcs");
-    let lld = t.path("ld.lld");
-    make_file_link(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for (driver, linker) in [bald_executable(), lld].into_iter().enumerate() {
         for threads in ["--threads=1", "--threads=8"] {
             let cache_path = t.path(&format!("cache-{driver}-{threads}"));

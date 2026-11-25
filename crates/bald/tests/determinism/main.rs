@@ -7,8 +7,9 @@
 mod corpus;
 mod harness;
 
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_macho::macho::{Sdk, have_tools};
-use corpus::{Size, compile, driver_link_line, have};
+use corpus::{Size, compile, driver_link_line};
 use harness::{Findings, Link, Mode, Threads, check, strings};
 use std::path::Path;
 
@@ -67,7 +68,7 @@ fn run_all(links: &[Link], mode: &Mode) {
 /// x86-64 ELF, natively: PIE, a shared library, -r, and a linker script.
 #[test]
 fn elf_x86_64() {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) || !have("gcc") || !have("g++") {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) || !available("gcc") || !available("g++") {
         eprintln!("skipping: not an x86-64 Linux host with gcc and g++");
         return;
     }
@@ -157,7 +158,7 @@ fn elf_x86_64() {
 /// A PIE for a GNU cross target, linked as its compiler driver links.
 fn elf_cross(prefix: &str, extra: &[&str]) {
     let (gcc, gxx) = (format!("{prefix}gcc"), format!("{prefix}g++"));
-    if !have(&gcc) || !have(&gxx) {
+    if !available(&gcc) || !available(&gxx) {
         eprintln!("skipping: {gcc} or {gxx} not installed");
         return;
     }
@@ -202,7 +203,7 @@ fn elf_s390x() {
 #[test]
 fn pe_mingw() {
     let (gcc, gxx) = ("x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-g++");
-    if !have(gcc) || !have(gxx) {
+    if !available(gcc) || !available(gxx) {
         eprintln!("skipping: {gcc} or {gxx} not installed");
         return;
     }

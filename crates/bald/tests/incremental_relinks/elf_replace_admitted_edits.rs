@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{gnu_dir, tool_available};
+use crate::support::gnu_dir;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
@@ -75,7 +76,7 @@ const MAIN_CPP: &str = "#include \"reg.h\"\nReg early(\"main\");\nint registry_s
 /// priority.
 #[test]
 fn replace_keeps_initializer_priority_order() {
-    if !tool_available("g++") {
+    if !available("g++") {
         eprintln!("skipping: g++ not available");
         return;
     }
@@ -100,7 +101,7 @@ fn replace_keeps_initializer_priority_order() {
 /// data behaves the same.
 #[test]
 fn replace_exports_a_new_protected_definition() {
-    if !tool_available("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc not available");
         return;
     }

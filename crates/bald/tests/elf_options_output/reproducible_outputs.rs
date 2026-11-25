@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+use crate::support::have;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use std::path::{Path, PathBuf};
@@ -26,21 +28,10 @@ fn gnu_pe_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)
 }
 
-fn have(tool: &str) -> bool {
-    let found = Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success());
-    if !found {
-        eprintln!("skipping: {tool} missing");
-    }
-    found
-}
-
 fn gnu_ld_dir(t: &TestDir) -> PathBuf {
     let dir = t.path("bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let ld = dir.join("ld");
-    if !ld.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
-    }
+    bald_as(&dir, "ld");
     dir
 }
 

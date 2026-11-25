@@ -1,10 +1,17 @@
 //! Helpers shared by this binary's modules.
 
 use bald_relink_cost::History;
-use bald_test_support_base::bald_executable;
-use std::path::Path;
+use bald_test_support_base::bald_as;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Output;
+
+pub(crate) fn bald_bin(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    bald_as(&bin, "ld");
+    bin
+}
 
 pub(crate) fn gcc(dir: &Path, cache: &str, args: &[&str]) -> String {
     let output = Command::new("gcc")
@@ -20,7 +27,7 @@ pub(crate) fn gcc(dir: &Path, cache: &str, args: &[&str]) -> String {
 
 pub(crate) fn gnu_dir() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink(bald_executable(), temp.path().join("ld")).unwrap();
+    bald_as(temp.path(), "ld");
     temp
 }
 
@@ -69,10 +76,6 @@ pub(crate) fn stdout_of(program: &Path) -> String {
 pub(crate) fn success(output: Output) -> String {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stderr).unwrap()
-}
-
-pub(crate) fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
 /// Runs `exe` under wine and returns its exit code.

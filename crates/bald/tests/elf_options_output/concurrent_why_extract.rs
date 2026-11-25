@@ -1,13 +1,10 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn compile(dir: &Path, name: &str, source: &str) {
     std::fs::write(dir.join(format!("{name}.c")), source).expect("write source");
@@ -51,7 +48,7 @@ fn why_extract_with(dir: &Path, linker: &Path, archives: &[&str]) -> String {
 #[test]
 fn lld_why_extract_names_the_member_whose_recursive_extraction_pulled_a_shared_dependency() {
     let reference = reference_lld_path(Flavor::LdLld);
-    if !reference.is_file() || !tool_available("gcc") || !tool_available("ar") {
+    if !reference.is_file() || !available("gcc") || !available("ar") {
         eprintln!("skipping: needs the reference ld.lld, gcc and ar");
         return;
     }
@@ -81,7 +78,7 @@ fn lld_why_extract_names_the_member_whose_recursive_extraction_pulled_a_shared_d
 
 fn report_linkers(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let reference = reference_lld_path(Flavor::LdLld);
-    if !reference.is_file() || !tool_available("gcc") || !tool_available("ar") {
+    if !reference.is_file() || !available("gcc") || !available("ar") {
         eprintln!("skipping: needs the reference ld.lld, gcc and ar");
         return None;
     }

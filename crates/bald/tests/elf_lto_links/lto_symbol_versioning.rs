@@ -1,15 +1,15 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 fn have_llvm_lto() -> bool {
-    have("clang") && have("llvm-ar") && have("llvm-readelf") && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+    available("clang")
+        && available("llvm-ar")
+        && available("llvm-readelf")
+        && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
 }
 
 struct Case {
@@ -113,7 +113,7 @@ fn lld_exclude_libs_hides_versioned_definitions_from_bitcode_members() {
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
 fn have_gcc_lto() -> bool {
-    have("gcc") && have("llvm-readelf") && Path::new(GNU_LD).exists()
+    available("gcc") && available("llvm-readelf") && Path::new(GNU_LD).exists()
 }
 
 /// A directory per linker holding `ld` for `gcc -B`.
@@ -215,7 +215,7 @@ fn gnu_no_undefined_version_counts_internalized_ir_definitions() {
 /// definitions instead.)
 #[test]
 fn gnu_exclude_libs_hides_triple_at_versions_from_gcc_bitcode_members() {
-    if !have_gcc_lto() || !have("gcc-ar") {
+    if !have_gcc_lto() || !available("gcc-ar") {
         eprintln!("skipping: needs gcc with the LTO plugin, gcc-ar, llvm-readelf and GNU ld 2.44");
         return;
     }

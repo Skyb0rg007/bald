@@ -2,14 +2,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::tools;
+use crate::support::{run_ok, tools};
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
 
 /// `clang++ --target=<triple> -c` of `source`, written as `name` in `dir`.
 fn clangxx_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -21,14 +16,6 @@ fn clangxx_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&
         "clang++",
     );
     obj
-}
-
-fn bald_as(dir: &Path, name: &str) -> PathBuf {
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), &link).expect("symlink bald");
-    }
-    link
 }
 
 fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {

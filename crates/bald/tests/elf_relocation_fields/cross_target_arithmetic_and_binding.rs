@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_elf_rewrite::retype_relocations;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -547,8 +547,7 @@ fn aarch64_prel_unsigned_positive_values_are_refused_by_both_drivers() {
         return;
     }
     let t = TestDir::new();
-    let lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    let lld = bald_as(t.dir.path(), "ld.lld");
     for (rtype, width, value) in [("R_AARCH64_PREL16", 2, 0x9000u64), ("R_AARCH64_PREL32", 4, 0x90000000)] {
         let object = clang_object(
             &t.path("prel.s"),

@@ -1,11 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 struct Case {
     _tmp: tempfile::TempDir,
@@ -43,7 +40,7 @@ impl Case {
 /// program prints `-1` (the weak reference is null).
 #[test]
 fn gnu_strip_all_non_pie_with_an_undefined_weak_reference_links_and_runs() {
-    if !have("gcc") {
+    if !available("gcc") {
         eprintln!("skipping: gcc not found");
         return;
     }
@@ -89,7 +86,7 @@ fn gnu_lto_partitions_untyped_reference_to_a_tls_variable_links() {
         let out = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().ok()?;
         out.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
     });
-    if !have("clang") || !llvm_gold.is_some_and(|path| path.is_file()) {
+    if !available("clang") || !llvm_gold.is_some_and(|path| path.is_file()) {
         eprintln!("skipping: clang or LLVMgold 18 not found");
         return;
     }

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 use crate::support::ok;
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
@@ -66,8 +66,7 @@ int main(int argc, char **argv) {
     }
     let bald_dir = dir.join("bald-bin");
     std::fs::create_dir_all(&bald_dir).unwrap();
-    let bald = bald_dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+    let bald = bald_as(&bald_dir, "ld.lld");
     std::fs::write(dir.join("d3.c"), "int table[8];\n").unwrap();
     for (first, second, hidden, reverse) in [
         ("thin", "thin", false, false),

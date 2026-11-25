@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{clang_object, readelf_stdout, sym_addr};
@@ -124,10 +125,7 @@ fn partial_script_groups_share_their_replayed_output_storage() {
 }
 
 fn bald_lld_link(t: &TestDir, source: &str, script: &str) -> std::path::PathBuf {
-    let linker = t.path("ld.lld");
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
+    let linker = bald_as(t.dir.path(), "ld.lld");
     let object = clang_object(&t.path("in.s"), source, &[]);
     let script_path = t.path("script.ld");
     std::fs::write(&script_path, script).unwrap();

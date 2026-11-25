@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -125,7 +125,7 @@ big_bss:\t.zero 16
 /// zero-initialised state" routine walks.
 #[test]
 fn a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }
@@ -137,7 +137,7 @@ fn a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32() {
         let obj = case.asm(triple, triple, source);
         let image = format!("{triple}.out");
         case.link(&["-static", "-o", &image, &obj]);
-        if !have(qemu) {
+        if !available(qemu) {
             eprintln!("skipping the run on {triple}: {qemu} not found");
             continue;
         }
@@ -222,7 +222,7 @@ big_bss:\t.zero 16
 /// before `.sdata` and `__bss_start` after `.sbss`.
 #[test]
 fn a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss() {
-    if !have("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not found");
         return;
     }
@@ -241,7 +241,7 @@ fn a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss() 
          __bss_start); layout:\n{}",
         case.sections("insert.out")
     );
-    if have("qemu-loongarch64-static") {
+    if available("qemu-loongarch64-static") {
         let obj = case.asm("loongarch64", "la", LOONGARCH_SDATA_BEFORE_EDATA);
         case.link(&["-static", "-o", "la-plain.out", &obj]);
         case.link(&["-static", "-T", "insert.ld", "-o", "la-insert.out", &obj]);

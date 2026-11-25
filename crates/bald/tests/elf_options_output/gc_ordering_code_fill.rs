@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use std::path::PathBuf;
 use std::process::Command;
@@ -13,11 +13,7 @@ fn have(tool: &str, args: &[&str]) -> bool {
 }
 
 fn bald_lld(t: &TestDir) -> PathBuf {
-    let path = t.path("ld.lld");
-    if !path.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &path).unwrap();
-    }
-    path
+    bald_as(t.dir.path(), "ld.lld")
 }
 
 fn compile(t: &TestDir, compiler: &[&str], name: &str, source: &str, object: &str) {

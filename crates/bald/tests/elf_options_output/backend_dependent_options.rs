@@ -2,12 +2,9 @@
 //! The run-time checks need a glibc sysroot: `/usr/<triplet>` or `BALD_A34_SYSROOT_<ARCH>`.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 struct Case {
     _tmp: tempfile::TempDir,
@@ -234,7 +231,7 @@ pf:\t.long wf
 /// glibc 2.39).
 #[test]
 fn a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero() {
-    if !have("llvm-mc") || !have("readelf") {
+    if !available("llvm-mc") || !available("readelf") {
         eprintln!("skipping: llvm-mc or readelf not found");
         return;
     }
@@ -262,7 +259,7 @@ fn a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero() {
             ));
         }
         if let Some(root) = sysroot(arch, target.triplet, target.loader)
-            && have(target.qemu)
+            && available(target.qemu)
         {
             let status = case.run(target.qemu, &root, "a.out", "libp.so");
             ran.push(arch);
@@ -290,7 +287,7 @@ fn a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero() {
 /// defines `wd = 7` (qemu-ppc, glibc 2.39), and 1 without the option.
 #[test]
 fn a34_backendopts_02_ppc32_dynamic_undefined_weak_binds_absolute_code_references() {
-    if !have("llvm-mc") || !have("readelf") {
+    if !available("llvm-mc") || !available("readelf") {
         eprintln!("skipping: llvm-mc or readelf not found");
         return;
     }
@@ -331,7 +328,7 @@ _start:
         ));
     }
     if let Some(root) = sysroot("ppc", "powerpc-linux-gnu", "/lib/ld.so.1")
-        && have("qemu-ppc-static")
+        && available("qemu-ppc-static")
     {
         let status = case.run("qemu-ppc-static", &root, "a.out", "libp.so");
         if status != 7 {
@@ -400,7 +397,7 @@ fn a34_backendopts_03_sh4_mrelax_objects_link_and_run() {
             failures.push(format!("ld {args:?} refused: {}", String::from_utf8_lossy(&out.stderr).trim()));
             continue;
         }
-        if have("qemu-sh4-static") {
+        if available("qemu-sh4-static") {
             let status = Command::new("qemu-sh4-static").arg(case.path("a.out")).output().unwrap().status.code();
             if status != Some(5) {
                 failures.push(format!("ld {args:?}: program exits {status:?}; GNU ld 2.44's exits 5"));

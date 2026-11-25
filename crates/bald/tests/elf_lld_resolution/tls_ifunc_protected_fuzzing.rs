@@ -1,16 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, bald_lld, compile, run_ok, shared, tools};
+use crate::support::{archive, compile, run_ok, shared, tools};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit37-lldres-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Link a PIE with clang through `linker` and run it: `Ok((stdout,
 /// DT_NEEDED list))` or `Err(link diagnostics)`.
@@ -54,7 +49,8 @@ fn lld_undefined_glob_matching_only_a_weak_shared_definition_keeps_an_as_needed_
     if !tools(&["clang", "llvm-readelf"]) {
         return;
     }
-    let dir = scratch("glob-weak");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "x", "__attribute__((weak)) int var1 = 172;\nint dfn(void) { return 1; }\n");
     compile(
         &dir,
@@ -69,7 +65,7 @@ fn lld_undefined_glob_matching_only_a_weak_shared_definition_keeps_an_as_needed_
     assert_eq!(expected.0, "no library\n", "LLD 23 leaves libx.so unneeded");
     assert!(!expected.1.iter().any(|name| name == "libx.so"), "LLD 23 writes no NEEDED libx.so: {:?}", expected.1);
     assert_eq!(
-        link_and_run(&dir, &bald_lld(&dir), &args, "bald"),
+        link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald"),
         Ok(expected),
         "bald makes an --as-needed library needed for a glob that matches only its weak definition"
     );
@@ -92,7 +88,8 @@ fn lld_weak_hidden_reference_does_not_bind_to_a_shared_definition_a_later_refere
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("weak-hidden");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "s", "int fn1(void) { return 1; }\n");
     compile(&dir, "a", "int fn1(void) { return 2; }\n", &[]);
     archive(&dir, "liba.a", &["a.o"]);
@@ -110,7 +107,7 @@ fn lld_weak_hidden_reference_does_not_bind_to_a_shared_definition_a_later_refere
     let expected = link_and_run(&dir, &reference, &args, "ref").expect("LLD 23 links");
     assert_eq!(expected.0, "2 2\n", "LLD 23 extracts liba.a(a.o) for c.o's reference");
     assert_eq!(
-        link_and_run(&dir, &bald_lld(&dir), &args, "bald"),
+        link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald"),
         Ok(expected),
         "bald binds a weak hidden reference to the shared definition and skips the archive member"
     );
@@ -132,7 +129,8 @@ fn lld_lto_wrap_of_an_unreferenced_bitcode_definition_needs_no_wrapper() {
     if !tools(&["clang"]) {
         return;
     }
-    let dir = scratch("wrap-def");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(
         &dir,
         "main",
@@ -144,7 +142,7 @@ fn lld_lto_wrap_of_an_unreferenced_bitcode_definition_needs_no_wrapper() {
     let expected = link_and_run(&dir, &reference, &args, "ref").expect("LLD 23 links");
     assert_eq!(expected.0, "ok\n");
     assert_eq!(
-        link_and_run(&dir, &bald_lld(&dir), &args, "bald"),
+        link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald"),
         Ok(expected),
         "bald requires __wrap_fn1 for a bitcode definition of the wrapped name nothing references"
     );
@@ -162,7 +160,8 @@ fn lld_version_script_name_left_lazy_by_a_weak_reference_is_not_undefined() {
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("verscript-lazy");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(
         &dir,
         "va",
@@ -182,7 +181,7 @@ fn lld_version_script_name_left_lazy_by_a_weak_reference_is_not_undefined() {
     };
     let reference = link(&reference_lld_path(Flavor::LdLld), "ref.so");
     assert!(reference.status.success(), "LLD 23 links: {}", String::from_utf8_lossy(&reference.stderr));
-    let bald = link(&bald_lld(&dir), "bald.so");
+    let bald = link(&bald_as(&dir, "ld.lld"), "bald.so");
     assert!(
         bald.status.success(),
         "bald refuses a version-script name that a weak reference leaves lazy: {}",

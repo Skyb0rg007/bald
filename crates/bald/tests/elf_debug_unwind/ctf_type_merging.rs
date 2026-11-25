@@ -1,14 +1,11 @@
 #![cfg(target_os = "linux")]
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{gnu_ld, have, parent_part, show};
+use crate::support::{ctf_dump, have, parent_part, run, show};
+use bald_test_support_base::bald_as;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn run(cmd: &mut Command) -> Output {
-    cmd.env("BALD_CACHE", "0").output().expect("spawn")
-}
 
 /// Compile each `(name, source)` with `gcc -gctf -c`; false when unsupported.
 fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
@@ -29,15 +26,8 @@ fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
     true
 }
 
-/// `objdump --ctf` of `file`, or None when objdump cannot read CTF.
-fn ctf_dump(dir: &Path, file: &str) -> Option<String> {
-    let out = run(Command::new("objdump").args(["--ctf=.ctf", file]).current_dir(dir));
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.contains("Types:").then_some(text)
-}
-
 fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {
-    let ld = gnu_ld(dir);
+    let ld = bald_as(dir, "ld");
     let result = run(Command::new(&ld).arg("-r").args(inputs).args(["-o", out]).current_dir(dir));
     assert!(result.status.success(), "bald -r failed:\n{}", show(&result));
     let text = ctf_dump(dir, out);
@@ -110,7 +100,7 @@ fn gnu_partial_link_with_shadowed_typedef_links_again() {
     }
     let out = run(Command::new(GNU_LD).args(["-r", "gnu.o", "c.o", "e.o", "-o", "gnu2.o"]).current_dir(d));
     assert!(out.status.success(), "GNU ld relinks its own -r output:\n{}", show(&out));
-    let ld = gnu_ld(d);
+    let ld = bald_as(d, "ld");
     let out = run(Command::new(&ld).args(["-r", "gnu.o", "c.o", "e.o", "-o", "again.o"]).current_dir(d));
     assert!(
         out.status.success(),

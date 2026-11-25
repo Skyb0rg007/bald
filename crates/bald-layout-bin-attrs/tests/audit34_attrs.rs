@@ -2,11 +2,8 @@ use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_attrs::merge_riscv_attributes;
+use bald_test_support_base::elf_tools::available;
 use std::process::Command;
-
-fn have_llvm_mc() -> bool {
-    Command::new("llvm-mc").arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn assemble(dir: &std::path::Path, index: usize, attrs: &[&str]) -> Vec<u8> {
     let mut source = String::new();
@@ -59,7 +56,7 @@ fn payload(section: &[u8]) -> &[u8] {
 /// `rv64i2p1_zfinx1p0`.
 #[test]
 fn a34_attrs_11_merged_arch_strings_are_not_conflict_checked_like_lld() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     for lld in [false, true] {
@@ -76,7 +73,7 @@ fn a34_attrs_11_merged_arch_strings_are_not_conflict_checked_like_lld() {
 /// string ones (Tag_RISCV_arch).
 #[test]
 fn a34_attrs_12_lld_writes_integer_riscv_attributes_first() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let attrs = [r#"arch, "rv64i2p1_a2p1""#, "unaligned_access, 1", "14, 1", "stack_align, 16"];
@@ -91,7 +88,7 @@ fn a34_attrs_12_lld_writes_integer_riscv_attributes_first() {
 /// after it are lost: only the ones read before it are merged.
 #[test]
 fn a34_attrs_13_lld_stops_at_any_unknown_low_riscv_tag() {
-    if !have_llvm_mc() {
+    if !available("llvm-mc") {
         return;
     }
     let merged = merge(&[&[r#"arch, "rv64i2p1""#, "20, 1", "unaligned_access, 1"]], true).unwrap();

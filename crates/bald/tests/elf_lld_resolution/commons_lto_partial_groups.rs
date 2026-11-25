@@ -1,16 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, bald_lld, compile, run_ok, shared, tools};
+use crate::support::{archive, compile, run_ok, shared, tools};
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit38-lldres-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// Size column of the `.symtab` entry called `name`.
 fn symbol_size(path: &Path, name: &str) -> Option<String> {
@@ -31,7 +26,8 @@ fn lld_relocatable_thin_lto_commons_keep_the_largest_size() {
     if !tools(&["clang", "llvm-readelf"]) {
         return;
     }
-    let dir = scratch("rthincommon");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     compile(
         &dir,
         "a",
@@ -52,7 +48,7 @@ fn lld_relocatable_thin_lto_commons_keep_the_largest_size() {
         &["-fno-common"],
     );
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for (linker, out) in [(&reference, "ref.o"), (&bald, "bald.o")] {
         run_ok(
             Command::new(linker).current_dir(&dir).env("BALD_CACHE", "0").args(["-r", "a.o", "b.o", "-o", out]),
@@ -116,7 +112,8 @@ fn lld_provide_over_a_shared_definition_survives_a_lazy_bitcode_member_and_a_ver
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("provide-lazy-bitcode");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "d", "int var1 = 171;\n");
     compile(&dir, "lz", "int var1 = 304;\n", &["-flto"]);
     archive(&dir, "liblz.a", &["lz.o"]);
@@ -131,7 +128,7 @@ fn lld_provide_over_a_shared_definition_survives_a_lazy_bitcode_member_and_a_ver
     std::fs::write(dir.join("glob.map"), "VX { global: *; };\n").unwrap();
     std::fs::write(dir.join("named.map"), "VX { global: var1; local: *; };\n").unwrap();
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for map in ["glob.map", "named.map"] {
         let flag = format!("-Wl,--version-script={map}");
         let args = ["m.o", "-ld", "liblz.a", "p.lds", flag.as_str()];
@@ -155,7 +152,8 @@ fn lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
-    let dir = scratch("defsym-exclude-insert");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     shared(&dir, "d", "__attribute__((weak)) int var1[1] = {152};\nint dfn(void) { return var1[0]; }\n");
     compile(&dir, "lib", "int var1[1] = {200};\nint lib_value(void) { return var1[0]; }\n", &[]);
     archive(&dir, "libl.a", &["lib.o"]);
@@ -172,7 +170,7 @@ fn lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_
     let expected = link_and_run(&dir, &reference_lld_path(Flavor::LdLld), &args, "ref.out").expect("LLD 23 links");
     assert_eq!(expected, "778 778\n", "reference run");
     assert_eq!(
-        link_and_run(&dir, &bald_lld(&dir), &args, "bald.out"),
+        link_and_run(&dir, &bald_as(&dir, "ld.lld"), &args, "bald.out"),
         Ok(expected),
         "bald must export the --defsym definition of var1 that libd.so also defines"
     );
@@ -190,7 +188,8 @@ fn lld_lto_default_version_definition_is_the_definition_of_its_plain_name() {
     if !tools(&["clang"]) {
         return;
     }
-    let dir = scratch("weak-symver");
+    let tmp = TestDir::new();
+    let dir = tmp.dir.path().to_path_buf();
     std::fs::write(dir.join("v.map"), "V2 { global: api; };\n").unwrap();
     compile(&dir, "fallback", "__attribute__((weak)) int api(void) { return 5; }\n", &["-fPIC"]);
     compile(
@@ -201,7 +200,7 @@ fn lld_lto_default_version_definition_is_the_definition_of_its_plain_name() {
     );
     let source = "__attribute__((weak)) int api_v2(void) { return 2; }\n__asm__(\".symver api_v2, api@@V2\");\n";
     let reference = reference_lld_path(Flavor::LdLld);
-    let bald = bald_lld(&dir);
+    let bald = bald_as(&dir, "ld.lld");
     for lto in ["-flto", "-flto=thin"] {
         compile(&dir, "api", source, &["-fPIC", lto]);
         let mut runs = Vec::new();

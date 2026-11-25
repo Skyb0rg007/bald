@@ -1,31 +1,13 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use crate::support::bald_bin;
+use crate::support::run;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::available;
+use std::path::Path;
 use std::process::Command;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit42-script-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// A directory holding `ld` and `ld.lld` symlinks to bald.
-fn bald_bin(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for name in ["ld", "ld.lld"] {
-        let link = bin.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-        }
-    }
-    bin
-}
-
 fn cc_link(dir: &Path, cc: &str, args: &[&str], out: &str) -> Result<(), String> {
-    let bin = bald_bin(dir);
+    let bin = bald_bin(dir, &["ld", "ld.lld"]);
     let result = Command::new(cc)
         .current_dir(dir)
         .env("BALD_CACHE", "0")
@@ -36,19 +18,6 @@ fn cc_link(dir: &Path, cc: &str, args: &[&str], out: &str) -> Result<(), String>
         .output()
         .unwrap();
     if result.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&result.stderr).into_owned()) }
-}
-
-fn run(dir: &Path, runner: &[&str], exe: &str) -> (Option<i32>, String) {
-    let mut command = match runner.split_first() {
-        Some((first, rest)) => {
-            let mut command = Command::new(first);
-            command.args(rest).arg(dir.join(exe));
-            command
-        }
-        None => Command::new(dir.join(exe)),
-    };
-    let output = command.current_dir(dir).output().unwrap();
-    (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Value of symbol `name` from `llvm-nm`.
@@ -92,11 +61,12 @@ int main(void) {
     for (cc, runner) in
         [("gcc", vec![]), ("aarch64-linux-gnu-gcc", vec!["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu"])]
     {
-        if !have(cc) || runner.first().is_some_and(|q| !have(q)) {
+        if !available(cc) || runner.first().is_some_and(|q| !available(q)) {
             eprintln!("skipping {cc}: toolchain or qemu missing");
             continue;
         }
-        let dir = scratch(&format!("marker-{cc}"));
+        let scratch = TestDir::new();
+        let dir = scratch.dir.path().to_path_buf();
         std::fs::write(dir.join("m.c"), source).unwrap();
         std::fs::write(dir.join("m.ld"), script).unwrap();
         for mode in ["-no-pie", "-pie"] {
@@ -134,11 +104,12 @@ int main(void) {
 /// x86-64/AArch64 with any orphan writable section.
 #[test]
 fn lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols() {
-    if !have("clang") || !have("llvm-nm") {
+    if !available("clang") || !available("llvm-nm") {
         eprintln!("skipping: clang/llvm-nm missing");
         return;
     }
-    let dir = scratch("orphan-sdata");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(
         dir.join("fw.c"),
         "int ready;\nint counter = 7;\nextern char end[];\n\
@@ -180,7 +151,7 @@ fn lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols
          \x20 _end = .;\n  PROVIDE(end = .);\n}\n",
     )
     .unwrap();
-    let ld = bald_bin(&dir).join("ld.lld");
+    let ld = bald_bin(&dir, &["ld", "ld.lld"]).join("ld.lld");
     let result = Command::new(&ld)
         .current_dir(&dir)
         .env("BALD_CACHE", "0")
@@ -210,7 +181,7 @@ fn lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols
 /// as in LLD.
 #[test]
 fn lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker() {
-    if !have("clang") {
+    if !available("clang") {
         eprintln!("skipping: clang missing");
         return;
     }
@@ -225,11 +196,12 @@ int main(void) {
     return 0;
 }
 "#;
-    let dir = scratch("lld-end");
+    let scratch = TestDir::new();
+    let dir = scratch.dir.path().to_path_buf();
     std::fs::write(dir.join("e.c"), source).unwrap();
     std::fs::write(dir.join("ie.ld"), "SECTIONS { .image_end : { KEEP(*(.image_end)) } } INSERT AFTER .bss;\n")
         .unwrap();
-    let ld = bald_bin(&dir).join("ld.lld");
+    let ld = bald_bin(&dir, &["ld", "ld.lld"]).join("ld.lld");
     let mut failures = Vec::new();
     for mode in ["-no-pie", "-pie", "-static"] {
         let out = Command::new("clang")

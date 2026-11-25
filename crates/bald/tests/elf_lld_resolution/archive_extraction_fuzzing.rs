@@ -1,13 +1,13 @@
 #![cfg(target_os = "linux")]
-use crate::support::have;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn have_lto() -> bool {
-    have("clang")
-        && have("llvm-ar")
+    available("clang")
+        && available("llvm-ar")
         && Command::new("clang").arg("-print-file-name=LLVMgold.so").output().is_ok_and(|out| {
             out.status.success() && std::str::from_utf8(&out.stdout).is_ok_and(|path| Path::new(path.trim()).is_file())
         })
@@ -280,7 +280,7 @@ fn lld_shared_library_reference_does_not_strengthen_weak_ir_reference() {
 /// without `--exclude-libs`, or with `f3` in a plain object, is fine.
 #[test]
 fn lld_exclude_libs_does_not_hide_the_wrap_import() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: needs clang and llvm-ar");
         return;
     }
@@ -316,7 +316,7 @@ fn lld_exclude_libs_does_not_hide_the_wrap_import() {
 /// written.
 #[test]
 fn lld_wrap_does_not_turn_undefined_roots_into_shared_imports() {
-    if !have("clang") {
+    if !available("clang") {
         eprintln!("skipping: needs clang");
         return;
     }
