@@ -5,7 +5,7 @@
 # suites compare with (BALD_REFERENCE_MINGW_LD). The CTF differential oracles
 # load that libctf (BALD_REFERENCE_LIBCTF). Ubuntu 24.04's own ld, MinGW ld
 # and libctf are 2.42 snapshots with different layout and export rules, and
-# its libctf marks fewer merged types root-visible; its ar indexes only the IR
+# its libctf links non-root-visible types as root-visible; its ar indexes only the IR
 # symbols of an object that also holds native code.
 #
 # One more 2.44 ld serves the AArch64, RISC-V, s390x and PowerPC references:

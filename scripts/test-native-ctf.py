@@ -6,8 +6,8 @@ uv run --script scripts/test-native-ctf.py --bald target/release/bald --work /tm
 No Python packages or libctf development headers are needed. Exit 77 means tools
 are unavailable. Artifacts and complete commands are retained in --work.
 The reference is GNU libctf 2.44: BALD_REFERENCE_LIBCTF names it, else the
-system libctf is used (Ubuntu 24.04's 2.42 marks fewer merged types root-visible;
-scripts/build-gnu-ld.sh builds 2.44).
+system libctf is used (Ubuntu 24.04's 2.42 links non-root-visible types as
+root-visible; scripts/build-gnu-ld.sh builds 2.44).
 
 The native linker intentionally retains valid metadata from selected CTF inputs,
 including bindings GNU omits from final outputs. Types and roots must match
