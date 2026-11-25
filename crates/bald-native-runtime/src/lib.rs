@@ -200,8 +200,10 @@ fn run(
     // the moment the output is written; teardown happens in the child.
     // Windows starts a worker process instead (about 4 ms), worth it for
     // links of many inputs: Chromium's teardown took 1.9 s; a few objects'
-    // costs less than the start.
-    let worth = parsed.common.inputs.len() >= 256;
+    // costs less than the start. An incremental link also records its
+    // patch state and caches after the output is done (Debug clang's,
+    // from some 140 inputs, ~0.5 s): the build need not wait for them.
+    let worth = parsed.common.inputs.len() >= 256 || parsed.elf.linking.incremental;
     let done_fd = if parsed.common.fork { subprocess::early_exit(&parsed.common.output, worth) } else { None };
     if done_fd.is_some() {
         bald_input_cache_io::output_digest::note_forked();
