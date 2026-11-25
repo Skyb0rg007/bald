@@ -362,18 +362,6 @@ ref = "README.md (options axis)"
 # ======================================================================
 
 [[rule]]
-id = "RG-4"
-class = "bug"
-kind = ["run", "shape"]
-arch = "aarch64"
-type = ["ABS64", "64"]
-place = "text"
-sym = ["dso_*", "wu"]
-out = ["nopie", "pie"]
-reason = "aarch64 ignores -z notext for an ABS64 word in .text: an import gets a COPY or canonical PLT entry (a protected one is refused in ld.lld mode) and an undefined weak word is 0 with no record, where GNU ld and LLD write a symbolic text relocation"
-ref = "repros/RG4-aarch64-notext-abs64.sh; bald-reloc-scan-aarch64/src/lib.rs:108-110,190-193; bald-reloc/src/lib.rs:331"
-
-[[rule]]
 id = "RG-5"
 class = "bug"
 arch = "riscv64"

@@ -328,6 +328,11 @@ script has one). Each script sources
 (`ARCH=` picks the target) and prints each linker's outcome; most also
 run the outputs.
 
+A repro is deleted once its bug is fixed: the regression test that keeps it
+fixed lives in `crates/bald/tests` (`elf_relocation_edge_fields.rs` and
+`elf_relocation_i386_arm_fields.rs` hold the grid's). The findings below
+still name the repros as they stood in each round.
+
 ## Results (2026-10-22, debug bald built 14:03, GNU ld 2.44, LLD 23.1.1)
 
 | arch | cells | links | runtime (4 jobs) | mismatches | signatures | open signatures after rules |
