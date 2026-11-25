@@ -11,6 +11,7 @@ bald-id = { path = "../bald-id" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-atomic-write = { path = "../bald-atomic-write" }
 bald-macho-incr-slots-state = { path = "../bald-macho-incr-slots-state" }
+rayon.workspace = true
 rustc-hash.workspace = true
 twox-hash.workspace = true
 

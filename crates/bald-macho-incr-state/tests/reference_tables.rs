@@ -63,15 +63,18 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
     };
     let encoded = state.encode();
     // Preserve the independent BMOINC22 table oracle. Version 25 invalidates
-    // caches missing LTO and loader-visible weak-definition facts, changing only this tag and checksum.
+    // caches missing LTO and loader-visible weak-definition facts, and 26
+    // seals the state with a hash of its 4 MiB chunks' hashes, changing only
+    // this tag and checksum.
     let legacy = include_bytes!("legacy-state.bin");
     let end = legacy.len() - 16;
     assert_eq!(&legacy[..8], b"BMOINC22");
     assert_eq!(twox_hash::XxHash3_128::oneshot(&legacy[..end]).to_le_bytes(), legacy[end..]);
     assert!(StateView::parse(legacy).is_none(), "old import-reference state must be rejected");
     let mut expected = legacy.to_vec();
-    expected[..8].copy_from_slice(b"BMOINC25");
-    let checksum = twox_hash::XxHash3_128::oneshot(&expected[..end]);
+    expected[..8].copy_from_slice(b"BMOINC26");
+    let chunk = twox_hash::XxHash3_128::oneshot(&expected[..end]).to_le_bytes();
+    let checksum = twox_hash::XxHash3_128::oneshot(&chunk);
     expected[end..].copy_from_slice(&checksum.to_le_bytes());
     assert_eq!(encoded, expected);
     let view = StateView::parse(&encoded).unwrap();

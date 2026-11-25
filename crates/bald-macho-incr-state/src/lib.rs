@@ -133,7 +133,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC25";
+const MAGIC: &[u8; 8] = b"BMOINC26";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
@@ -362,8 +362,7 @@ impl IncrState {
             out.extend_from_slice(table);
         }
         out.extend_from_slice(&names);
-        let checksum = twox_hash::XxHash3_128::oneshot(&out);
-        out.extend_from_slice(&checksum.to_le_bytes());
+        out.extend_from_slice(&checksum(&out));
         out
     }
 
@@ -378,6 +377,17 @@ fn fixed16(text: &str) -> [u8; 16] {
     let bytes = &text.as_bytes()[..text.len().min(16)];
     field[..bytes.len()].copy_from_slice(bytes);
     field
+}
+
+/// The checksum sealing `bytes`: a hash of its 4 MiB chunks' hashes, which
+/// the chunks' threads compute at once.
+fn checksum(bytes: &[u8]) -> [u8; CHECKSUM] {
+    use rayon::prelude::*;
+    let chunks: Vec<u8> = (bytes.par_chunks(4 << 20))
+        .map(|chunk| twox_hash::XxHash3_128::oneshot(chunk).to_le_bytes())
+        .collect::<Vec<_>>()
+        .concat();
+    twox_hash::XxHash3_128::oneshot(&chunks).to_le_bytes()
 }
 
 fn u64_at(bytes: &[u8], at: usize) -> u64 {
@@ -467,7 +477,7 @@ impl<'a> StateView<'a> {
             return None;
         }
         let (bytes, checksum) = bytes.split_at(bytes.len() - CHECKSUM);
-        if twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes() != checksum {
+        if self::checksum(bytes) != checksum {
             return None;
         }
         let uuid = bytes[8..24].try_into().ok()?;
@@ -520,8 +530,7 @@ impl<'a> StateView<'a> {
     pub fn encode_with_uuid(&self, uuid: [u8; 16]) -> Vec<u8> {
         let mut bytes = self.bytes.to_vec();
         bytes[8..24].copy_from_slice(&uuid);
-        let checksum = twox_hash::XxHash3_128::oneshot(&bytes);
-        bytes.extend_from_slice(&checksum.to_le_bytes());
+        bytes.extend_from_slice(&checksum(&bytes));
         bytes
     }
 
@@ -537,8 +546,7 @@ impl<'a> StateView<'a> {
             (new.len() == len).then(|| bytes[offset..offset + len].copy_from_slice(new.as_bytes()))?;
         }
         bytes[8..24].copy_from_slice(&uuid);
-        let checksum = twox_hash::XxHash3_128::oneshot(&bytes);
-        bytes.extend_from_slice(&checksum.to_le_bytes());
+        bytes.extend_from_slice(&checksum(&bytes));
         Some(bytes)
     }
 
