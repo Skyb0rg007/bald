@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 use crate::support::bald_bin;
-use crate::support::tools;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::run_ok;
 use bald_test_support_base::cross::Cross;
 
 fn hex(field: &str) -> u64 {
@@ -12,7 +12,7 @@ fn hex(field: &str) -> u64 {
 }
 
 fn readelf(args: &[&str], image: &Path) -> String {
-    let out = run_ok(Command::new("readelf").args(args).arg("-W").arg(image), "readelf");
+    let out = output_ok(Command::new("readelf").args(args).arg("-W").arg(image), "readelf");
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -107,7 +107,7 @@ fn section_bounds(image: &Path, name: &str) -> (u64, u64) {
 /// INSERT AFTER .toc remains beyond RELRO in both binding modes.
 #[test]
 fn gnu_ppc64_plt_binding_policy_matches_both_abis_with_and_without_insert() {
-    if !tools(&["powerpc64le-linux-gnu-as", "powerpc64le-linux-gnu-ld", "readelf"]) {
+    if !tools_available(&["powerpc64le-linux-gnu-as", "powerpc64le-linux-gnu-ld", "readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -138,14 +138,14 @@ fn gnu_ppc64_plt_binding_policy_matches_both_abis_with_and_without_insert() {
                 format!(".abiversion {abi}\n{header}{body}{tables}.section .note.GNU-stack,\"\",@progbits\n"),
             )
             .unwrap();
-            run_ok(
+            output_ok(
                 Command::new("powerpc64le-linux-gnu-as").args(["-a64", endian]).arg(&source).arg("-o").arg(&object),
                 "assemble PPC64 fixture",
             );
             objects.push(object);
         }
         let library = dir.path().join(format!("abi{abi}-lib.so"));
-        run_ok(
+        output_ok(
             Command::new("powerpc64le-linux-gnu-ld")
                 .args(["-m", emulation, "-shared"])
                 .arg(&objects[0])
@@ -166,7 +166,7 @@ fn gnu_ppc64_plt_binding_policy_matches_both_abis_with_and_without_insert() {
                     if insert {
                         command.arg("-T").arg(&script);
                     }
-                    run_ok(command.arg(&objects[1]).arg(&library).arg("-o").arg(&image), &tag);
+                    output_ok(command.arg(&objects[1]).arg(&library).arg("-o").arg(&image), &tag);
                     let phdrs = segments(&readelf(&["-l"], &image));
                     let (start, end) = phdrs
                         .iter()
@@ -234,7 +234,7 @@ const FULL_SCRIPT: &str = r#"SECTIONS
 /// with input sections.
 #[test]
 fn gnu_insert_ahead_of_full_script_keeps_data_only_package_note() {
-    if !tools(&["as", "readelf"]) {
+    if !tools_available(&["as", "readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -242,11 +242,11 @@ fn gnu_insert_ahead_of_full_script_keeps_data_only_package_note() {
     let src = dir.path().join("s.s");
     std::fs::write(&src, ".globl _start\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n.data\n.quad 1\n").unwrap();
     let obj = dir.path().join("s.o");
-    run_ok(Command::new("as").arg(&src).arg("-o").arg(&obj), "as");
+    output_ok(Command::new("as").arg(&src).arg("-o").arg(&obj), "as");
     std::fs::write(dir.path().join("package-notes.ld"), PACKAGE_NOTES).unwrap();
     std::fs::write(dir.path().join("full.ld"), FULL_SCRIPT).unwrap();
     let exe = dir.path().join("s");
-    run_ok(
+    output_ok(
         Command::new(bin.join("ld"))
             .env("BALD_CACHE", "0")
             .current_dir(dir.path())
@@ -270,7 +270,7 @@ fn gnu_insert_ahead_of_full_script_keeps_data_only_package_note() {
 /// even when an earlier data-only statement has the same output name.
 #[test]
 fn gnu_generated_notes_do_not_reuse_data_only_statements() {
-    if !tools(&["as", "readelf"]) {
+    if !tools_available(&["as", "readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -278,7 +278,7 @@ fn gnu_generated_notes_do_not_reuse_data_only_statements() {
     let src = dir.path().join("s.s");
     std::fs::write(&src, ".globl _start\n_start: mov $60, %eax\n xor %edi, %edi\n syscall\n").unwrap();
     let obj = dir.path().join("s.o");
-    run_ok(Command::new("as").arg(&src).arg("-o").arg(&obj), "as");
+    output_ok(Command::new("as").arg(&src).arg("-o").arg(&obj), "as");
     let data = "LONG(4) LONG(8) LONG(0x12345678) LONG(0x00445541) \
                 BYTE(0x61) BYTE(0x75) BYTE(0x64) BYTE(0x69) \
                 BYTE(0x74) BYTE(0x2d) BYTE(0x6f) BYTE(0x6b)";
@@ -299,7 +299,7 @@ fn gnu_generated_notes_do_not_reuse_data_only_statements() {
         )
         .unwrap();
         let image = dir.path().join("s");
-        run_ok(
+        output_ok(
             Command::new(bin.join("ld"))
                 .env("BALD_CACHE", "0")
                 .args(["-T"])

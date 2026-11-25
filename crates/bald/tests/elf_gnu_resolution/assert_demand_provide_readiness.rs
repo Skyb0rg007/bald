@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{linker_dir, reference_gnu_ld, run_ok, tools};
+use crate::support::{linker_dir, reference_gnu_ld, run_ok};
 use bald_test_support_base::bald_executable;
 
 /// Writes `files` into a fresh directory, compiles every `.c` file with
@@ -12,7 +13,7 @@ use bald_test_support_base::bald_executable;
 /// ld 2.44 and with bald. Returns, per linker, the program's output or `link
 /// failed: <stderr>`.
 fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> Option<[String; 2]> {
-    if !tools(&["gcc", "ar"]) {
+    if !tools_available(&["gcc", "ar"]) {
         return None;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -147,7 +148,7 @@ fn needed(object: &Path) -> Vec<String> {
 /// `DT_NEEDED` is `libplug.so`.
 #[test]
 fn gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference() {
-    if !tools(&["gcc", "readelf"]) {
+    if !tools_available(&["gcc", "readelf"]) {
         return;
     }
     if !Command::new("gcc")

@@ -1,15 +1,17 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald_ok, run_ok, tools};
+use crate::support::bald_ok;
 use bald_test_support_base::cross::Cross;
 
 fn compile(dir: &Path, compiler: &[&str], name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(
+    output_ok(
         Command::new(compiler[0]).args(&compiler[1..]).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj),
         compiler[0],
     );
@@ -17,7 +19,7 @@ fn compile(dir: &Path, compiler: &[&str], name: &str, source: &str, flags: &[&st
 }
 
 fn readelf(args: &[&str], file: &Path) -> String {
-    String::from_utf8_lossy(&run_ok(Command::new("readelf").args(args).arg(file), "readelf").stdout).into_owned()
+    String::from_utf8_lossy(&output_ok(Command::new("readelf").args(args).arg(file), "readelf").stdout).into_owned()
 }
 
 /// ARM EHABI unwind tables name their compact personality routine only through
@@ -36,7 +38,7 @@ fn readelf(args: &[&str], file: &Path) -> String {
 /// `libgcc_s.so.1` from `DT_NEEDED` altogether).
 #[test]
 fn arm_exidx_personality_import_survives_gc_sections() {
-    if !tools(&["clang", "readelf"]) {
+    if !tools_available(&["clang", "readelf"]) {
         return;
     }
     let tmp = tempfile::tempdir().expect("temp dir");

@@ -1,15 +1,17 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald, run_ok, tools};
+use crate::support::bald;
 
 /// `clang --target=<triple> -c` of `source`, written as `name` in `dir`.
 fn clang_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(
+    output_ok(
         Command::new("clang").arg(format!("--target={triple}")).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj),
         "clang",
     );
@@ -25,7 +27,7 @@ fn clang_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&st
 /// LTO shared library for ppc64le); other targets are fine.
 #[test]
 fn ppc64_libraries_added_after_inputs_do_not_overflow_the_scan_rank() {
-    if !tools(&["clang", "llvm-ar", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-ar", "llvm-readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -38,7 +40,7 @@ fn ppc64_libraries_added_after_inputs_do_not_overflow_the_scan_rank() {
         &["-O2", "-fPIC"],
     );
     let bar = clang_object(dir.path(), triple, "bar.c", "int bar(void) { return 41; }\n", &["-O2", "-fPIC"]);
-    run_ok(Command::new("llvm-ar").arg("rc").arg(dir.path().join("libbar.a")).arg(&bar), "llvm-ar");
+    output_ok(Command::new("llvm-ar").arg("rc").arg(dir.path().join("libbar.a")).arg(&bar), "llvm-ar");
     let out = bald(
         dir.path(),
         "ld.lld",
@@ -47,7 +49,7 @@ fn ppc64_libraries_added_after_inputs_do_not_overflow_the_scan_rank() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success() && !stderr.contains("panicked"), "LLD 23 links this; bald: {stderr}");
     let symbols =
-        run_ok(Command::new("llvm-readelf").arg("--dyn-syms").arg(dir.path().join("user.so")), "llvm-readelf");
+        output_ok(Command::new("llvm-readelf").arg("--dyn-syms").arg(dir.path().join("user.so")), "llvm-readelf");
     let symbols = String::from_utf8_lossy(&symbols.stdout);
     assert!(
         symbols.lines().any(|line| line.ends_with(" bar") && !line.contains(" UND ")),
@@ -68,7 +70,7 @@ fn ppc64_libraries_added_after_inputs_do_not_overflow_the_scan_rank() {
 /// linked by bald).
 #[test]
 fn arm_gnu_attribute_merge_keeps_hardfp_use_and_optimization_goals_as_gnu_ld() {
-    if !tools(&["clang", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -89,7 +91,7 @@ fn arm_gnu_attribute_merge_keeps_hardfp_use_and_optimization_goals_as_gnu_ld() {
         &["-m", "armelf_linux_eabi", first.to_str().unwrap(), second.to_str().unwrap(), "-o", "out"],
     );
     assert!(out.status.success(), "bald failed: {}", String::from_utf8_lossy(&out.stderr));
-    let attrs = run_ok(Command::new("llvm-readelf").arg("-A").arg(dir.path().join("out")), "llvm-readelf -A");
+    let attrs = output_ok(Command::new("llvm-readelf").arg("-A").arg(dir.path().join("out")), "llvm-readelf -A");
     let attrs = String::from_utf8_lossy(&attrs.stdout);
     for tag in ["ABI_HardFP_use", "ABI_optimization_goals"] {
         assert!(

@@ -1,8 +1,10 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald, run_ok, tools};
+use crate::support::bald;
 use bald_test_support_base::elf_tools::available;
 
 /// Compile or assemble `source` (named `name`) with clang for `target`.
@@ -10,7 +12,7 @@ fn clang_object(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(Command::new("clang").args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), "clang");
+    output_ok(Command::new("clang").args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), "clang");
     obj
 }
 
@@ -47,7 +49,7 @@ SECTIONS
 /// multilib `riscv64-unknown-elf-ld` directly with such a script cannot link.
 #[test]
 fn gnu_triple_default_emulation_yields_to_script_output_format() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -57,7 +59,7 @@ fn gnu_triple_default_emulation_yields_to_script_output_format() {
 
     let reference = Path::new("/opt/bald-test/binutils-2.44-riscv64-linux-gnu/bin/riscv64-linux-gnu-ld");
     if reference.is_file() {
-        run_ok(Command::new(reference).current_dir(dir.path()).args(["-T", "rv32.ld", obj, "-o", "ref"]), "GNU ld");
+        output_ok(Command::new(reference).current_dir(dir.path()).args(["-T", "rv32.ld", obj, "-o", "ref"]), "GNU ld");
         assert_eq!(elf_class(&dir.path().join("ref")), 1, "GNU ld writes an ELF32 image");
     }
 

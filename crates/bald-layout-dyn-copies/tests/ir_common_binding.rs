@@ -4,7 +4,8 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, DynamicSymbolId, GlobalId};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{CopyAlias, CopyRelocation, CopyRelocationId, DynStringOffset};
-use bald_resolve_types::{Definition, DynamicSource, Global, IR_COMMON_PROVIDER, RejectedSymbols, Resolution};
+use bald_resolve_types::{Definition, DynamicSource, Global, IR_COMMON_PROVIDER};
+use bald_test_support_resolution::empty_resolution;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[test]
 fn ir_common_copy_export_binding_preserves_alias_geometry() {
@@ -35,39 +36,7 @@ fn ir_common_copy_export_binding_preserves_alias_geometry() {
                                 global
                             })
                             .collect();
-                        let mut resolution = Resolution {
-                            lld_symbol_ranks: Vec::new(),
-                            name_hash_keys: storage.name_hash().keys(),
-                            globals,
-                            file_globals: Vec::new(),
-                            shards: Vec::new(),
-                            start_stop_defined: Vec::new(),
-                            start_stop_renamed: Vec::new(),
-                            linker_aliases: Vec::new(),
-                            defsym_aliases: Vec::new(),
-                            has_common: false,
-                            undefined: Vec::new(),
-                            undefined_tail: 0,
-                            positional_history: Vec::new(),
-                            strong_dynamic_references: Vec::new(),
-                            absolute_assigned: Vec::new(),
-                            fixed_assigned: Vec::new(),
-                            moving_absolute_assigned: Vec::new(),
-                            script_symbols: Vec::new(),
-                            dso_name_globals: Vec::new(),
-                            rejected_symbols: RejectedSymbols::default(),
-                            active_script_provides: Default::default(),
-                            inherited_version_nodes: None,
-                            original_script_defs: FxHashMap::default(),
-                            discarded_dynamic_sizes: Default::default(),
-                            excluded_visibility: None,
-                            undefined_assigned: Vec::new(),
-                            script_sections: None,
-                            cross_ref_sections: None,
-                            gc_parents: None,
-                            lazy_definitions: Vec::new(),
-                            lazy_default_versions: Vec::new(),
-                        };
+                        let mut resolution = empty_resolution(storage.name_hash().keys(), globals);
 
                         let mut old_copies = order
                             .iter()

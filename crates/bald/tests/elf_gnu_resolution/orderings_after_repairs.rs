@@ -1,46 +1,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
-use std::path::Path;
-use std::process::Command;
-
-use crate::support::{GNU_LD, LtoCase, Style, assert_clean, works};
+use crate::support::{LtoCase, Style, assert_clean};
 use bald_test_support_base::elf_tools::compiler_archiver;
 
 const STYLE: Style = Style { search_here: true, run_ok: true, exit_line: false, needed: false, dlopen: None };
-
-/// A scratch directory; `None` (test skipped) when `gcc -flto` (and, for
-/// `clang`, clang with the LLVM gold plugin) cannot be used here.
-fn new_case(clang: bool) -> Option<LtoCase> {
-    case_with_gnu(clang, Path::new(GNU_LD))
-}
-
-fn case_with_gnu(clang: bool, reference: &Path) -> Option<LtoCase> {
-    let case = LtoCase::unchecked(STYLE, reference);
-    let dir = &case.dir;
-    std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
-    let mut ok = works("ar", &["--version"])
-        && Command::new("gcc")
-            .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
-            .current_dir(dir)
-            .output()
-            .is_ok_and(|out| out.status.success());
-    if clang {
-        ok &= Command::new("clang")
-            .args(["-flto", "-c", "probe.c", "-o", "probe_ir.o"])
-            .current_dir(dir)
-            .output()
-            .is_ok_and(|out| out.status.success())
-            && Command::new("clang")
-                .arg("-print-file-name=LLVMgold.so")
-                .output()
-                .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file());
-    }
-    if !ok {
-        eprintln!("skipping: gcc -flto, clang LLVMgold or ar unavailable");
-        return None;
-    }
-    Some(case)
-}
 
 /// A legacy GCC COMMON probe is claimed in command-line order without
 /// choosing the LTO insertion point. Claim-file-v2 drops that optional input.
@@ -51,7 +14,7 @@ fn gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order() {
         eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
         return;
     };
-    let Some(case) = case_with_gnu(false, &reference) else { return };
+    let Some(case) = LtoCase::with_gnu_lto(STYLE, false, &reference) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nlong va[2];\nlong g2(void) __attribute__((weak));\n\
@@ -103,7 +66,7 @@ fn gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order() {
 /// `g2` stays null).
 #[test]
 fn gnu_clang_lto_common_probe_member_contributes_its_constructor() {
-    let Some(case) = new_case(true) else { return };
+    let Some(case) = LtoCase::new_lto(STYLE, true) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nlong va[2];\nlong g2(void) __attribute__((weak));\n\
@@ -152,7 +115,7 @@ fn gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol() {
         eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
         return;
     };
-    let Some(case) = case_with_gnu(false, &reference) else { return };
+    let Some(case) = LtoCase::with_gnu_lto(STYLE, false, &reference) else { return };
     case.write("d.c", "int var1[1] = {102};\nint dfn(void) { return var1[0]; }\n");
     case.write("c.c", "int var1[1];\n");
     case.write("h.c", "__attribute__((visibility(\"hidden\"))) int var1[1];\nint gh(void) { return var1[0]; }\n");
@@ -185,7 +148,7 @@ fn gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol() {
 /// members (and then itself reports `missing_elsewhere`).
 #[test]
 fn gnu_gcc_lto_shared_definition_ends_the_common_archive_probe() {
-    let Some(case) = new_case(false) else { return };
+    let Some(case) = LtoCase::new_lto(STYLE, false) else { return };
     case.write("d.c", "int var1[1] = {102};\nint dfn(void) { return var1[0]; }\n");
     case.write("c.c", "int var1[1];\n");
     case.write(
@@ -239,7 +202,7 @@ fn gnu_gcc_lto_shared_definition_ends_the_common_archive_probe() {
 /// `var1=200`, the same as with `--no-as-needed`.
 #[test]
 fn gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_definition() {
-    let Some(case) = new_case(false) else { return };
+    let Some(case) = LtoCase::new_lto(STYLE, false) else { return };
     case.write("c.c", "int var1;\n");
     case.write("lib.c", "int var1 = 102;\n");
     case.write("w.c", "__attribute__((weak)) int var1 = 200;\n");
@@ -270,7 +233,7 @@ fn gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_d
 /// supplying the copy-relocated variable: GNU ld prints `0 161`.
 #[test]
 fn gnu_gcc_lto_group_rescan_common_follows_an_earlier_weak_shared_definition() {
-    let Some(case) = new_case(false) else { return };
+    let Some(case) = LtoCase::new_lto(STYLE, false) else { return };
     case.write("d.c", "__attribute__((weak)) long vb[1] = {161};\nlong dget(void) { return vb[0]; }\n");
     case.write("c.c", "long va[1];\nlong vb[1];\nlong g0(void) { return va[0] + vb[0]; }\n");
     case.write(

@@ -104,16 +104,19 @@ def mismatches(rec, oracle_of):
                            ref_shape=sh[r], bald_shape=sh[b], bald_msg="", ref_msg="")
 
 
-def load_rules():
-    with open(RULES, "rb") as f:
+def load_rules(path=None):
+    """The rules of path (default RULES), each checked for a known class
+    and its id, reason and ref."""
+    path = path or RULES
+    with open(path, "rb") as f:
         data = tomllib.load(f)
     rules = data.get("rule", [])
     for r in rules:
         if r.get("class") not in CLASSES:
-            raise SystemExit(f"{RULES}: rule {r.get('id')}: class must be one of {CLASSES}")
+            raise SystemExit(f"{path}: rule {r.get('id')}: class must be one of {CLASSES}")
         for k in ("id", "reason", "ref"):
             if k not in r:
-                raise SystemExit(f"{RULES}: rule {r.get('id')}: missing {k}")
+                raise SystemExit(f"{path}: rule {r.get('id')}: missing {k}")
     return rules
 
 
@@ -130,11 +133,20 @@ def _match_any(value, pats):
     return not pos or any(fnmatch.fnmatchcase(s, str(p)) for p in pos)
 
 
-def rule_matches(rule, m):
+# Outcome-signature keys of a mismatch, and (rule key, linker whose message
+# it matches; None: the mismatch's own key) for the message regexes.
+SIG_KEYS = ("gnu", "lld", "ref_sig", "bald_sig")
+MSG_KEYS = (("gnu_msg", "gnu"), ("lld_msg", "lld"), ("bald_msg", None), ("ref_msg", None))
+
+
+def rule_matches(rule, m, fields=FIELDS, sig_keys=SIG_KEYS, msg_keys=MSG_KEYS):
+    """Whether rule matches mismatch m: its kind (default run), every glob
+    key of fields (type: rtype or form; addend: class or value), the
+    outcome signatures, the message, shape_diff and expected regexes."""
     kind = rule.get("kind", "run")
     if not _match_any(m["kind"], _globs(kind)):
         return False
-    for f in FIELDS:
+    for f in fields:
         if f in ("kind",) or f not in rule:
             continue
         pats = _globs(rule[f])
@@ -146,11 +158,10 @@ def rule_matches(rule, m):
                 return False
         elif not _match_any(m.get(f, ""), pats):
             return False
-    for f in ("gnu", "lld", "ref_sig", "bald_sig"):
+    for f in sig_keys:
         if f in rule and not _match_any(m.get(f, ""), _globs(rule[f])):
             return False
-    for f, key in (("gnu_msg", "gnu"), ("lld_msg", "lld"), ("bald_msg", None),
-                   ("ref_msg", None)):
+    for f, key in msg_keys:
         if f in rule:
             text = m.get(f) if key is None else m["msgs"].get(key, "")
             if not re.search(rule[f], text or ""):
@@ -200,13 +211,19 @@ def signature(m):
     s = [m["arch"], m["kind"], t, m["personality"], f"{m['ref_sig']}->{m['bald_sig']}"]
     if m.get("opt", "none") != "none":
         s.insert(3, m["opt"] + ("+ipos" if m.get("ipos") else ""))
+    return tuple(s + signature_detail(m))
+
+
+def signature_detail(m):
+    """The signature's last part: the shape difference, or the stem of the
+    refusing side's error line."""
     if m["kind"] == "shape":
-        s.append(m["shape_diff"])
-    elif m["bald_sig"] == "ref":
-        s.append("bald: " + stem(m["bald_msg"]))
-    elif m["ref_sig"] in ("ref", "fref"):
-        s.append("ref: " + stem(m["ref_msg"]))
-    return tuple(s)
+        return [m["shape_diff"]]
+    if m["bald_sig"] == "ref":
+        return ["bald: " + stem(m["bald_msg"])]
+    if m["ref_sig"] in ("ref", "fref"):
+        return ["ref: " + stem(m["ref_msg"])]
+    return []
 
 
 def axes(group):
@@ -288,13 +305,25 @@ def report(recs, arches, verbose=False, twin_recs=(), opts=False):
                   f"agree_run={sum(1 for r in ro if r['verdict'] == 'agree_run')}; "
                   f"mismatches {len(mo)} in {len({m['id'] for m in mo})} cells; "
                   f"open {len(oo)} ({len({signature(m) for m in oo})} signatures)")
-    hits = Counter(m["rule"]["id"] for m in ms if m["rule"])
     # Option rules (an opt or ipos key) are reported stale only for an
     # options run, and the plain rules only for a plain run.
+    write_clusters(w, ms, rules, arches, verbose, signature,
+                   lambda ex: f"gnu={ex.get('gnu', '-')} lld={ex.get('lld', '-')}",
+                   lambda r: opts == ("opt" in r or "ipos" in r))
+    return "\n".join(out) + "\n"
+
+
+def write_clusters(w, ms, rules, arches, verbose, signature, outcomes, in_scope=lambda r: True):
+    """The report's rule list and clusters: the rules in this run's scope
+    (in_scope(rule), and an arch among arches) that matched nothing, then
+    the classified mismatches ms grouped by rule (untriaged first, then
+    bugs) and clustered by signature, each cluster with an example
+    (outcomes(example): its references' outcome signatures)."""
+    hits = Counter(m["rule"]["id"] for m in ms if m["rule"])
     stale = [r["id"] for r in rules
              if not hits[r["id"]] and any(_match_any(a, _globs(r.get("arch", "*")))
                                           for a in arches)
-             and opts == ("opt" in r or "ipos" in r)]
+             and in_scope(r)]
     if stale:
         w("rules that matched nothing (fixed, or out of this run's scope): " + ", ".join(stale))
     w("")
@@ -318,7 +347,7 @@ def report(recs, arches, verbose=False, twin_recs=(), opts=False):
             ex = c[0]
             w(f"  {len(c):5}  {' | '.join(s)}")
             w(f"         {axes(c)}")
-            w(f"         e.g. {ex['id']}  gnu={ex.get('gnu', '-')} lld={ex.get('lld', '-')}")
+            w(f"         e.g. {ex['id']}  {outcomes(ex)}")
             if not rule or verbose:
                 for k, msg in ex["msgs"].items():
                     if msg:
@@ -329,4 +358,3 @@ def report(recs, arches, verbose=False, twin_recs=(), opts=False):
         if limit and len(items) > limit:
             w(f"  ... {len(items) - limit} more signatures (report -v)")
         w("")
-    return "\n".join(out) + "\n"

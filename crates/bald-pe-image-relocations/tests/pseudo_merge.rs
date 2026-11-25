@@ -9,60 +9,10 @@ use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{OutSec, PeOptions, Placement};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
+use bald_test_support_pe_prepared::empty_prepared;
 
 fn fixture() -> Prepared<'static> {
-    let mut p = Prepared {
-        script_outputs: Vec::new(),
-        deferred_merges: Default::default(),
-        merged: Default::default(),
-        original_sizes: Default::default(),
-        warnings: Default::default(),
-        runtime_pseudo_reloc: None,
-        edata_offset: 0,
-        script_reloc: None,
-        comdats: Default::default(),
-        gnu_ld: false,
-        demangle: true,
-        file_align: Default::default(),
-        sect_align: Default::default(),
-        arm64: Default::default(),
-        i386: Default::default(),
-        fixed: false,
-        thunk_size: Default::default(),
-        thunk_offsets: Default::default(),
-        outsecs: Default::default(),
-        out_index: Default::default(),
-        placements: Default::default(),
-        traditional_import: None,
-        directive_aliases: Default::default(),
-        alternate_by_source: Default::default(),
-        weak_aliases: Default::default(),
-        local_weak: Default::default(),
-        coff_weak_by_source: Default::default(),
-        one_hop_alternates: Default::default(),
-        ctor_list_out: None,
-        dtor_list_out: None,
-        common_place: Default::default(),
-        common_out: None,
-        common_spans: Default::default(),
-        forced_symbols: Default::default(),
-        forced_imports: Default::default(),
-        thunk_syms: Default::default(),
-        idata_plan: bald_pe_import::plan(&[], 8).unwrap(),
-        delay_plan: bald_pe_import::delay::plan(&[], false, false).unwrap(),
-        delay_layout: None,
-        idata_section: None,
-        export_requests: Default::default(),
-        dropped_exports: Default::default(),
-        edata_plan: None,
-        thunk_base: Default::default(),
-        text_idx: None,
-        edata_idx: None,
-        debug_plan: None,
-        arm64_range_thunks: Default::default(),
-        order: Default::default(),
-        reserves: Default::default(),
-    };
+    let mut p = Prepared { demangle: true, ..empty_prepared() };
     let source = OutputSectionId::from_usize_unchecked(0);
     let target = OutputSectionId::from_usize_unchecked(1);
     for (name, align, size) in [(b".data".as_slice(), 64, 76), (b".rdata".as_slice(), 8, 24)] {

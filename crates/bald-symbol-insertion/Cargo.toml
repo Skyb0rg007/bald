@@ -17,3 +17,5 @@ workspace = true
 [dev-dependencies]
 bald-input-name = { path = "../bald-input-name" }
 bald-input-parse = { path = "../bald-input-parse" }
+bald-test-support-elf-images = { path = "../bald-test-support-elf-images" }
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }

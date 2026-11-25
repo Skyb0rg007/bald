@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use crate::support::gcc_lld;
-use crate::support::{assemble, bald_bin, exit_code, tools};
+use crate::support::{assemble, bald_bin, exit_code};
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,7 +34,7 @@ fn link(dir: &Path, out: &str, args: &[&str]) -> PathBuf {
 /// bit 0 alone, 1.
 #[test]
 fn a34_lldinsert_01_etext_ends_last_readonly_load_after_insert() {
-    if !tools(&["as"]) {
+    if !tools_available(&["as"]) {
         return;
     }
     let scratch = TestDir::new();
@@ -87,7 +88,7 @@ fn pt_tls(image: &Path) -> (u64, u64) {
 /// starts PT_TLS at 0xaef80 (`p_align` 0x40) and the program prints `5 6 3`.
 #[test]
 fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
-    if !tools(&["gcc", "readelf"]) || !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
+    if !tools_available(&["gcc", "readelf"]) || !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
         eprintln!("skipping: needs gcc, readelf and the x86-64 glibc static-pie start files");
         return;
     }
@@ -131,7 +132,7 @@ fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
 /// program below exits 42 (`-static`, `-pie`).
 #[test]
 fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
-    if !tools(&["as"]) {
+    if !tools_available(&["as"]) {
         return;
     }
     let scratch = TestDir::new();
@@ -180,7 +181,7 @@ fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
 /// qemu-riscv64.
 #[test]
 fn a34_lldinsert_04_riscv_insert_expression_reads_bss_start_as_symbol() {
-    if !tools(&["llvm-mc", "qemu-riscv64-static"]) {
+    if !tools_available(&["llvm-mc", "qemu-riscv64-static"]) {
         return;
     }
     let scratch = TestDir::new();
@@ -211,7 +212,7 @@ fn a34_lldinsert_04_riscv_insert_expression_reads_bss_start_as_symbol() {
 
 #[test]
 fn lld_insert_etext_aliases_and_data_commands_end_readonly_not_writable_code() {
-    if !tools(&["as"]) {
+    if !tools_available(&["as"]) {
         return;
     }
     let scratch = TestDir::new();

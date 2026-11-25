@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::run_ok;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, m32_links};
 
@@ -89,7 +89,7 @@ fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
     let mut results = Vec::new();
     for (name, bin) in [("ref", &reference_dir), ("bald", &bald_dir)] {
         let exe = dir.join(format!("{name}.exe"));
-        run_ok(
+        output_ok(
             Command::new("g++")
                 .env("BALD_CACHE", "0")
                 .current_dir(&dir)
@@ -99,7 +99,7 @@ fn gnu_i386_non_pic_eh_frame_relocations_in_a_pie_do_not_overrun_rel_plt() {
                 .arg(&exe),
             &format!("{name} link"),
         );
-        let relocs = run_ok(Command::new("readelf").args(["-rW"]).arg(&exe), "readelf -r");
+        let relocs = output_ok(Command::new("readelf").args(["-rW"]).arg(&exe), "readelf -r");
         let relocs = String::from_utf8_lossy(&relocs.stdout).into_owned();
         let plt = relocs.split("'.rel.plt'").nth(1).unwrap_or("").to_owned();
         let foreign = plt.lines().filter(|line| line.starts_with('0') && !line.contains("R_386_JUMP_SLOT")).count();

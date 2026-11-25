@@ -1,18 +1,18 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::run_ok;
 use bald_test_support_base::elf_tools::available;
 
 fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
-    run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
+    output_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
 }
 
 /// Value of every defined symbol called `name` in the static symbol table.
 fn symbol(file: &Path, name: &str) -> Option<u64> {
-    let out = run_ok(Command::new("nm").arg(file), "nm");
+    let out = output_ok(Command::new("nm").arg(file), "nm");
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let mut fields = line.split_whitespace();
         let (value, _kind, symbol) = (fields.next()?, fields.next()?, fields.next()?);
@@ -44,7 +44,7 @@ fn gnu_tdata_without_data_input_still_places_following_bss() {
          void _start(void){ for (int i = 0; i < 16; i++) buf[i] = msg[i & 1]; counter++; for (;;); }\n",
     )
     .expect("write source");
-    run_ok(
+    output_ok(
         Command::new("gcc")
             .args(["-O1", "-ffreestanding", "-nostdlib", "-fno-pic", "-fno-stack-protector", "-c"])
             .arg(&source)

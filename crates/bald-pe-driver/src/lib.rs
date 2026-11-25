@@ -14,12 +14,11 @@ pub fn link<'link>(
         if input_context.cache_read().is_enabled() { request.cache_side_outputs() } else { request.side_outputs() };
     let maps: Vec<_> = request.map_files().into_iter().map(std::path::Path::to_path_buf).collect();
     let output = request.output;
-    let output_transaction = request.output_transaction;
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let result = link_inner(input_context, cache_commit, request, timer).with_kind(ErrorKind::MalformedInput);
     // `/lldemit` writes no image for a later link to relink.
     if result.as_ref().is_ok_and(|&linked| linked) {
-        bald_pe_relink_artifact::record(input_context, cache_commit, output_transaction, &side_outputs, &maps, output)
+        bald_pe_relink_artifact::record(input_context, cache_commit, &side_outputs, &maps, output)
             .with_kind(ErrorKind::InternalInvariant)?;
     }
     timer.phase("pe-cleanup");

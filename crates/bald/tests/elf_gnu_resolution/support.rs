@@ -1,7 +1,6 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::path::PathBuf;
@@ -104,16 +103,6 @@ pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
     out
 }
 
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
 pub(crate) fn works(program: &str, args: &[&str]) -> bool {
     Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
 }
@@ -150,6 +139,37 @@ impl LtoCase {
         Some(Self::unchecked(style, reference))
     }
 
+    /// A scratch directory; `None` (test skipped) when `gcc -flto` (and, for
+    /// `clang`, clang with the LLVM gold plugin) cannot be used here.
+    pub(crate) fn new_lto(style: Style, clang: bool) -> Option<Self> {
+        Self::with_gnu_lto(style, clang, Path::new(GNU_LD))
+    }
+
+    pub(crate) fn with_gnu_lto(style: Style, clang: bool, reference: &Path) -> Option<Self> {
+        let case = Self::unchecked(style, reference);
+        let dir = &case.dir;
+        std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
+        let mut ok = works("ar", &["--version"])
+            && Command::new("gcc")
+                .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
+                .current_dir(dir)
+                .output()
+                .is_ok_and(|out| out.status.success());
+        if clang {
+            ok &= Command::new("clang")
+                .args(["-flto", "-c", "probe.c", "-o", "probe_ir.o"])
+                .current_dir(dir)
+                .output()
+                .is_ok_and(|out| out.status.success())
+                && llvm_gold();
+        }
+        if !ok {
+            eprintln!("skipping: gcc -flto, clang LLVMgold or ar unavailable");
+            return None;
+        }
+        Some(case)
+    }
+
     pub(crate) fn unchecked(style: Style, reference: &Path) -> Self {
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
@@ -172,11 +192,7 @@ impl LtoCase {
             .current_dir(&self.dir)
             .output()
             .is_ok_and(|out| out.status.success());
-        let plugin = driver != "clang"
-            || Command::new("clang")
-                .arg("-print-file-name=LLVMgold.so")
-                .output()
-                .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file());
+        let plugin = driver != "clang" || llvm_gold();
         built && plugin
     }
 
@@ -257,6 +273,13 @@ impl LtoCase {
         }
         String::new()
     }
+}
+
+fn llvm_gold() -> bool {
+    Command::new("clang")
+        .arg("-print-file-name=LLVMgold.so")
+        .output()
+        .is_ok_and(|out| Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file())
 }
 
 pub(crate) struct ProvideCase {

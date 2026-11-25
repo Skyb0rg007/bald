@@ -1,6 +1,7 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::path::PathBuf;
@@ -150,17 +151,6 @@ pub(crate) fn run_la32(image: &Path) -> Option<i32> {
     Command::new("qemu-loongarch64-static").arg(&wrapped).status().ok()?.code()
 }
 
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
-
 pub(crate) fn symbol(dir: &Path, image: &str, name: &str) -> u64 {
     let output = run(Command::new("nm").current_dir(dir).arg(image), "nm");
     String::from_utf8_lossy(&output.stdout)
@@ -176,16 +166,6 @@ pub(crate) fn tool(name: &str, args: &[&str], image: &Path) -> String {
     let out = Command::new(name).args(args).arg(image).output().unwrap();
     assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap()
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn works(program: &str, args: &[&str]) -> bool {
@@ -251,12 +231,12 @@ pub(crate) fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flag
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
+    output_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
     obj
 }
 
 pub(crate) fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    run_ok(
+    output_ok(
         Command::new(bald_test_support_base::bald_as(dir, personality))
             .env("BALD_CACHE", "0")
             .current_dir(dir)
@@ -268,7 +248,7 @@ pub(crate) fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
 /// `(start, end)` of every FDE in `file`, from `readelf --debug-dump=frames`.
 pub(crate) fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
     let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|line| line.contains(" FDE "))
@@ -283,7 +263,7 @@ pub(crate) fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
 /// `(function, bl target label)` for every `bl` inside a `<call_*>` function
 /// of `objdump -d`.
 pub(crate) fn call_labels(objdump: &str, file: &Path) -> Vec<(String, String)> {
-    let out = run_ok(Command::new(objdump).arg("-d").arg(file), objdump);
+    let out = output_ok(Command::new(objdump).arg("-d").arg(file), objdump);
     let mut function = String::new();
     let mut calls = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {

@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
@@ -13,11 +14,11 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
 }
 
 fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
-    run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
+    output_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
 }
 
 fn lld_ok(dir: &Path, args: &[&str]) {
-    run_ok(Command::new(reference_lld_path(Flavor::LdLld)).current_dir(dir).args(args), "reference ld.lld");
+    output_ok(Command::new(reference_lld_path(Flavor::LdLld)).current_dir(dir).args(args), "reference ld.lld");
 }
 
 /// Compile or assemble `source` (named `name`) with clang for `target`.
@@ -83,7 +84,7 @@ fn elf32_moved(from: &Path, to: &Path, delta: u32) {
 /// move by one header. GNU mode does the same.
 #[test]
 fn arm_phdrs_script_gets_no_riscv_attributes_header() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -127,7 +128,7 @@ fn arm_phdrs_script_gets_no_riscv_attributes_header() {
 /// PIC veneers for v6-M and v7-M there).
 #[test]
 fn thumb_pic_veneer_thunks_are_position_independent() {
-    if !tools(&["clang", "qemu-arm-static"]) {
+    if !tools_available(&["clang", "qemu-arm-static"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -195,7 +196,7 @@ fn thumb_pic_veneer_thunks_are_position_independent() {
 /// qemu-aarch64).
 #[test]
 fn text_at_the_image_base_links_as_lld_does() {
-    if !tools(&["clang", "qemu-aarch64-static"]) {
+    if !tools_available(&["clang", "qemu-aarch64-static"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -249,7 +250,7 @@ fn elf64_load_flags(file: &Path) -> Vec<u32> {
 /// without a linker script, the text PT_LOAD has `p_flags == PF_X`.
 #[test]
 fn aarch64_execute_only_text_stays_unreadable_under_a_script() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");

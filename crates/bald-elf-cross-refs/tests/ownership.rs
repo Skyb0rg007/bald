@@ -1,77 +1,19 @@
-use bald_address_domains::FileOffset;
-use bald_address_domains::Lma;
 use bald_elf_cross_refs::{BoundPolicy, OwnerInputs, TargetSection, record, target_section};
-use bald_input_name::{NameHashContext, NameHashKeys};
+use bald_input_name::NameHashContext;
 use bald_input_types::GlobalId;
-use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_resolve_types::{Definition, Resolution};
-use bald_resolve_types::{Global, NSHARDS, RejectedSymbols, Shard, intern_extra};
+use bald_layout_merge_types::OutputSectionId;
+use bald_resolve_types::Definition;
+use bald_resolve_types::{Global, NSHARDS, Shard, intern_extra};
 use bald_script_env::SectionRef;
 use bald_script_expr::eval::SymbolSection;
-use rustc_hash::FxHashMap;
-
-fn resolution<'a>(keys: &'a NameHashKeys, globals: Vec<Global<'a>>) -> Resolution<'a> {
-    Resolution {
-        lld_symbol_ranks: Vec::new(),
-        name_hash_keys: keys,
-        globals,
-        file_globals: Vec::new(),
-        shards: Vec::new(),
-        start_stop_defined: Vec::new(),
-        start_stop_renamed: Vec::new(),
-        linker_aliases: Vec::new(),
-        defsym_aliases: Vec::new(),
-        has_common: false,
-        undefined: Vec::new(),
-        undefined_tail: 0,
-        positional_history: Vec::new(),
-        strong_dynamic_references: Vec::new(),
-        absolute_assigned: Vec::new(),
-        fixed_assigned: Vec::new(),
-        moving_absolute_assigned: Vec::new(),
-        script_symbols: Vec::new(),
-        dso_name_globals: Vec::new(),
-        rejected_symbols: RejectedSymbols::default(),
-        active_script_provides: Default::default(),
-        inherited_version_nodes: None,
-        original_script_defs: FxHashMap::default(),
-        discarded_dynamic_sizes: Default::default(),
-        excluded_visibility: None,
-        undefined_assigned: Vec::new(),
-        script_sections: None,
-        cross_ref_sections: None,
-        gc_parents: None,
-        lazy_definitions: Vec::new(),
-        lazy_default_versions: Vec::new(),
-    }
-}
-
-fn section(name: &[u8], flags: u64, sh_type: u32, size: u64, align: u64, addr: u64) -> OutputSection {
-    OutputSection {
-        mbind_node: 0,
-        name: name.into(),
-        flags,
-        sh_type,
-        size,
-        align,
-        addr,
-        lma: Lma::at_vma(addr),
-        offset: FileOffset::new(0),
-        inputs: bald_output_section_bits::HostedInputs::ORDINARY,
-        script_command: None,
-        entsize: 0,
-        rank: 0,
-        script_name_primary: true,
-        backend_metadata: bald_output_section_bits::BackendMetadata::NONE,
-        script_input_policy: bald_output_section_bits::ScriptInputPolicy::NONE,
-    }
-}
+use bald_test_support_output_section::section;
+use bald_test_support_resolution::empty_resolution;
 
 #[test]
 fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let mut resolution = resolution(keys, Vec::new());
+    let mut resolution = empty_resolution(keys, Vec::new());
     let storage = bald_input_storage::LinkStorage::new();
     resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
     let names: [&[u8]; 4] = [b"relative", b"absolute", b"dot", b"__start_foo"];
@@ -144,7 +86,7 @@ fn script_ownership_is_typed_not_inferred_from_numeric_ranges() {
 fn allocated_common_and_linker_bounds_have_explicit_owners() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let mut resolution = resolution(keys, vec![Global::undefined(b"common"), Global::undefined(b"__stop_foo")]);
+    let mut resolution = empty_resolution(keys, vec![Global::undefined(b"common"), Global::undefined(b"__stop_foo")]);
     resolution.globals[0].def = Definition::Common { size: 8, align: 8 };
     resolution.globals[1].def = Definition::LinkerDefined;
     let outsecs = vec![section(b"foo", 2, 8, 16, 8, 0x500000)];
@@ -184,7 +126,7 @@ fn lld_early_conditional_aliases_and_reassignments_preserve_typed_owners() {
     let context = NameHashContext::default();
     let keys = context.keys();
     let storage = bald_input_storage::LinkStorage::new();
-    let mut resolution = resolution(keys, Vec::new());
+    let mut resolution = empty_resolution(keys, Vec::new());
     resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
     let names: [&[u8]; 10] = [
         b"dot",
@@ -251,7 +193,7 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
             let context = NameHashContext::default();
             let keys = context.keys();
             let storage = bald_input_storage::LinkStorage::new();
-            let mut resolution = resolution(keys, Vec::new());
+            let mut resolution = empty_resolution(keys, Vec::new());
             resolution.shards =
                 (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
             let obj = intern_extra(&mut resolution.shards, &mut resolution.globals, keys, b"obj");
@@ -321,7 +263,7 @@ fn unallocated_common_uses_logical_owner_without_changing_symbol_values() {
 fn named_and_indexed_owners_keep_distinct_raw_identities() {
     let context = NameHashContext::default();
     let keys = context.keys();
-    let mut resolution = resolution(keys, Vec::new());
+    let mut resolution = empty_resolution(keys, Vec::new());
     let storage = bald_input_storage::LinkStorage::new();
     resolution.shards = (0..NSHARDS).map(|_| Shard::new_in(bald_input_storage::ArenaAlloc::new(&storage))).collect();
     let names: [&[u8]; 4] = [b"indexed", b"named", b"unmaterialized", b"absolute"];

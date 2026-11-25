@@ -76,22 +76,6 @@ pub(crate) fn run(dir: &Path, runner: &[&str], exe: &str) -> (Option<i32>, Strin
     (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
 pub(crate) fn w_in_relro_pages(image: &Path, page: u64) -> Option<String> {
     let readelf = |flag: &str| {
         let out = Command::new("readelf").arg(flag).arg(image).output().unwrap();

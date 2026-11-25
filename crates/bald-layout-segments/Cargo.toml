@@ -34,6 +34,7 @@ workspace = true
 
 [dev-dependencies]
 bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-test-support-output-section = { path = "../bald-test-support-output-section" }
 
 [[bench]]
 name = "tls_adjacent"

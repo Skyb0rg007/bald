@@ -1,10 +1,11 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{run_ok, write};
+use crate::support::write;
 use bald_test_support_base::elf_core::TestDir;
 
 fn x86_64_tools() -> bool {
@@ -15,17 +16,17 @@ fn x86_64_tools() -> bool {
 fn gcc_object(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = write(t, &format!("{name}.c"), source);
     let obj = t.path(&format!("{name}.o"));
-    run_ok(Command::new("gcc").args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), "gcc -c");
+    output_ok(Command::new("gcc").args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), "gcc -c");
     obj
 }
 
 fn bald_gnu(t: &TestDir, args: &[&Path]) {
     let ld = bald_as(t.dir.path(), "ld");
-    run_ok(Command::new(&ld).env("BALD_CACHE", "0").args(args), "bald (GNU personality)");
+    output_ok(Command::new(&ld).env("BALD_CACHE", "0").args(args), "bald (GNU personality)");
 }
 
 fn stdout(command: &mut Command, what: &str) -> String {
-    String::from_utf8_lossy(&run_ok(command, what).stdout).into_owned()
+    String::from_utf8_lossy(&output_ok(command, what).stdout).into_owned()
 }
 
 /// GNU ld defines `__preinit_array_*`, `__init_array_*` and `__fini_array_*`

@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 use crate::support::bald_bin;
 use crate::support::gcc_lld;
-use crate::support::tools;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
@@ -23,7 +23,7 @@ fn stdout_of(exe: &Path) -> String {
 /// `INSERT` fragment.
 #[test]
 fn a34_lldinsert2_01_lld_overwrite_sections_keeps_init_priority_order() {
-    if !tools(&["gcc"]) {
+    if !tools_available(&["gcc"]) {
         return;
     }
     let scratch = TestDir::new();
@@ -73,7 +73,7 @@ int main(void) { putchar('|'); return 0; }
 
 #[test]
 fn lld_overwrite_array_priorities_respect_description_boundaries() {
-    if !tools(&["gcc"]) {
+    if !tools_available(&["gcc"]) {
         return;
     }
     let scratch = TestDir::new();
@@ -122,7 +122,7 @@ int main(void) { putchar('|'); return 0; }
 #[test]
 #[cfg(target_arch = "x86_64")]
 fn lld_overwrite_legacy_arrays_keep_crt_sentinels_and_explicit_groups() {
-    if !tools(&["gcc", "objcopy"]) {
+    if !tools_available(&["gcc", "objcopy"]) {
         return;
     }
     let scratch = TestDir::new();
@@ -194,7 +194,7 @@ fn run(exe: &Path) -> (Option<i32>, String) {
 /// `ALIGN` (or a header `ALIGN(n)` on a section) does not change that.
 #[test]
 fn a34_lldinsert2_02_lld_insert_align_noseparate_code_no_rosegment_keeps_code_executable() {
-    if !tools(&["gcc"]) {
+    if !tools_available(&["gcc"]) {
         return;
     }
     let scratch = TestDir::new();

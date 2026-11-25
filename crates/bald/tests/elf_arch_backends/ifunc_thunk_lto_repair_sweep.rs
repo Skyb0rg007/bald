@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::cross::sysroot_path;
 
 /// A directory holding bald symlinks named `ld` and `ld.lld`, for `gcc -B`.
@@ -22,11 +23,11 @@ struct Target {
 
 impl Target {
     fn usable(&self) -> bool {
-        if !tools(&[self.gcc]) {
+        if !tools_available(&[self.gcc]) {
             return false;
         }
         if let Some((qemu, sysroot)) = self.qemu
-            && (!tools(&[qemu]) || !sysroot_path(sysroot).join("lib").exists())
+            && (!tools_available(&[qemu]) || !sysroot_path(sysroot).join("lib").exists())
         {
             eprintln!("skipping: no {qemu} sysroot");
             return false;
@@ -82,7 +83,7 @@ fn ifunc_word_and_got(target: &Target, flags: &[&str]) -> (String, bool) {
     let dir = tempfile::tempdir().expect("temp dir");
     let bin = bald_dir(dir.path());
     std::fs::write(dir.path().join("main.c"), IFUNC_WORD_AND_GOT).expect("write main.c");
-    run_ok(target.gcc(dir.path(), &bin).args(["-O1", "-fPIC"]).args(flags).args(["main.c", "-o", "prog"]), "link");
+    output_ok(target.gcc(dir.path(), &bin).args(["-O1", "-fPIC"]).args(flags).args(["main.c", "-o", "prog"]), "link");
     target.run(dir.path(), "prog")
 }
 
@@ -159,7 +160,7 @@ fn ppc64le_lld_pie_pcrel_got_load_of_ifunc_matches_its_data_word() {
          }\n",
     )
     .expect("write main.c");
-    run_ok(
+    output_ok(
         PPC64LE.gcc(dir.path(), &bin).args([
             "-O1",
             "-mcpu=power10",
@@ -196,7 +197,7 @@ fn ppc64le_lld_pie_pcrel_got_load_of_ifunc_matches_its_data_word() {
 /// exits with 24 (`-static`) or crashes (`-static-libstdc++`).
 #[test]
 fn aarch64_lld_static_lto_keeps_linkonce_helpers_shared_with_libstdcxx_archive() {
-    if !tools(&["clang++", "qemu-aarch64-static", "aarch64-linux-gnu-g++"]) {
+    if !tools_available(&["clang++", "qemu-aarch64-static", "aarch64-linux-gnu-g++"]) {
         return;
     }
     let sysroot = sysroot_path("/usr/aarch64-linux-gnu");
@@ -212,7 +213,7 @@ fn aarch64_lld_static_lto_keeps_linkonce_helpers_shared_with_libstdcxx_archive()
     )
     .expect("write main.cc");
     for mode in ["-static", "-static-libstdc++"] {
-        run_ok(
+        output_ok(
             Command::new("clang++")
                 .current_dir(dir.path())
                 .env("BALD_CACHE", "0")

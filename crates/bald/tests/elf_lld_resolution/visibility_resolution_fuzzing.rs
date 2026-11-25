@@ -1,8 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, run_ok, tools};
+use crate::support::archive;
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -12,7 +14,7 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-c", "-O1", "-fcommon"])
@@ -28,7 +30,7 @@ fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
 fn shared(dir: &Path, stem: &str, source: &str) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-O1", "-fPIC", "-shared", "-fuse-ld=lld"])
@@ -57,7 +59,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
     if !linked.status.success() {
         return Err(String::from_utf8_lossy(&linked.stderr).into_owned());
     }
-    let ran = run_ok(&mut Command::new(dir.join(out)), out);
+    let ran = output_ok(&mut Command::new(dir.join(out)), out);
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
@@ -76,7 +78,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
 /// program object.
 #[test]
 fn lld_shared_definition_forgets_a_lazy_member_a_later_hidden_reference_cannot_extract() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -125,7 +127,7 @@ fn lld_shared_definition_forgets_a_lazy_member_a_later_hidden_reference_cannot_e
 /// which has its own weak `helper = 3`).
 #[test]
 fn lld_exclude_libs_keeps_a_bitcode_member_unexported_under_a_named_version_node() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -183,7 +185,7 @@ fn lld_exclude_libs_keeps_a_bitcode_member_unexported_under_a_named_version_node
 /// archive member that defines it.
 #[test]
 fn lld_bitcode_hidden_reference_after_a_shared_definition_extracts_an_archive_member() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();

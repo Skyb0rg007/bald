@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald, ppc32_gcc, run_ok};
+use crate::support::{bald, ppc32_gcc};
 use bald_test_support_base::elf_tools::available;
 
 fn qemu(candidates: &[&'static str]) -> Option<&'static str> {
@@ -37,7 +38,7 @@ fn ppc32_object(dir: &Path, gcc: (&str, &[&str]), flags: &[&str]) -> PathBuf {
     let src = dir.join("gd.c");
     std::fs::write(&src, PPC32_GD_PROGRAM).expect("write source");
     let obj = dir.join("gd.o");
-    run_ok(
+    output_ok(
         Command::new(gcc.0)
             .args(gcc.1)
             .args(["-O2", "-ffreestanding", "-nostdlib", "-fno-stack-protector", "-c"])

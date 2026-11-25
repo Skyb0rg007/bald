@@ -1,15 +1,17 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, compile, run_ok, shared, tools};
+use crate::support::{archive, compile, shared};
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// Size column of the `.symtab` entry called `name`.
 fn symbol_size(path: &Path, name: &str) -> Option<String> {
-    let out = run_ok(Command::new("llvm-readelf").arg("-s").arg(path), "llvm-readelf -s");
+    let out = output_ok(Command::new("llvm-readelf").arg("-s").arg(path), "llvm-readelf -s");
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
         (fields.len() >= 8 && fields[7] == name).then(|| fields[2].to_owned())
@@ -23,7 +25,7 @@ fn symbol_size(path: &Path, name: &str) -> Option<String> {
 /// `fill()` writing `table[2..7]` overwrites the neighbouring `guard` array.
 #[test]
 fn lld_relocatable_thin_lto_commons_keep_the_largest_size() {
-    if !tools(&["clang", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-readelf"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -50,7 +52,7 @@ fn lld_relocatable_thin_lto_commons_keep_the_largest_size() {
     let reference = reference_lld_path(Flavor::LdLld);
     let bald = bald_as(&dir, "ld.lld");
     for (linker, out) in [(&reference, "ref.o"), (&bald, "bald.o")] {
-        run_ok(
+        output_ok(
             Command::new(linker).current_dir(&dir).env("BALD_CACHE", "0").args(["-r", "a.o", "b.o", "-o", out]),
             out,
         );
@@ -59,7 +61,7 @@ fn lld_relocatable_thin_lto_commons_keep_the_largest_size() {
     let mut runs = Vec::new();
     for partial in ["ref.o", "bald.o"] {
         let exe = format!("{partial}.out");
-        run_ok(
+        output_ok(
             Command::new("clang")
                 .current_dir(&dir)
                 .arg("-fuse-ld=lld")
@@ -67,7 +69,7 @@ fn lld_relocatable_thin_lto_commons_keep_the_largest_size() {
                 .args(["-pie", "m.o", partial, "-o", &exe]),
             &exe,
         );
-        let ran = run_ok(&mut Command::new(dir.join(&exe)), &exe);
+        let ran = output_ok(&mut Command::new(dir.join(&exe)), &exe);
         runs.push(String::from_utf8_lossy(&ran.stdout).into_owned());
     }
     assert_eq!(runs[0], "3 guard 0 0 0 0\n", "reference run");
@@ -99,7 +101,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
     if !linked.status.success() {
         return Err(String::from_utf8_lossy(&linked.stderr).into_owned());
     }
-    let ran = run_ok(&mut Command::new(dir.join(out)), out);
+    let ran = output_ok(&mut Command::new(dir.join(out)), out);
     Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
@@ -109,7 +111,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
 /// program reads its own `varalt` and prints `778`.
 #[test]
 fn lld_provide_over_a_shared_definition_survives_a_lazy_bitcode_member_and_a_version_script() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -149,7 +151,7 @@ fn lld_provide_over_a_shared_definition_survives_a_lazy_bitcode_member_and_a_ver
 /// the program's `varalt` and the program prints `778 778`.
 #[test]
 fn lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_script() {
-    if !tools(&["clang", "llvm-ar"]) {
+    if !tools_available(&["clang", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -185,7 +187,7 @@ fn lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_
 /// is not extracted, the program prints `2`.
 #[test]
 fn lld_lto_default_version_definition_is_the_definition_of_its_plain_name() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -205,7 +207,7 @@ fn lld_lto_default_version_definition_is_the_definition_of_its_plain_name() {
         compile(&dir, "api", source, &["-fPIC", lto]);
         let mut runs = Vec::new();
         for (linker, lib) in [(&reference, "ref"), (&bald, "bald")] {
-            run_ok(
+            output_ok(
                 Command::new("clang")
                     .current_dir(&dir)
                     .env("BALD_CACHE", "0")

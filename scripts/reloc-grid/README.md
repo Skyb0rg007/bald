@@ -316,8 +316,10 @@ and its `bug` rule is deleted.
 
 Checks bald's incremental relinking against itself: a warm relink through
 the cache must produce what a cold link (`BALD_CACHE=0`) of the same inputs
-produces. `warm.py` holds the driver and edits; `warmcore.py` the sampling,
-judging, rules and report, shared with the PE/COFF grid.
+produces. `warm.py` holds the ELF edits, builds and link commands;
+`warmcore.py` the sampling, judging, rules and report and the driver
+around them (per-cell edit loop, per-architecture run, stored results, the
+`warm`/`warm-report`/`warm-one` subcommands), shared with the PE/COFF grid.
 
 For a cell, every (edit, mode, personality) gets its own directory with
 private copies of `t.o`, `other.o`, `libdef.so` and the start objects:
@@ -383,7 +385,10 @@ s390x, sparc64, ppc32, m68k and sh4 need their own binutils and glibc:
     scripts/reloc-grid/run.sh --arch s390x,sparc64,ppc32,m68k,sh4,riscv32,aarch64_be,armeb
 
 riscv32, aarch64_be and armeb reuse the riscv64, aarch64 and arm binutils.
-The cell modules share `cellkit.py`. Notes:
+The cell modules share `cellkit.py`: the target catalogue, magic words,
+addend ranges, cell enumeration and ids, the `observe()` wrapper
+(`observe_source`, from each module's prologue and epilogue) and the
+definition objects. Notes:
 
 - GNU as 2.44 cannot install sparc64's PCPLT/HIPLT/LOPLT `.reloc`s: the cell
   writes a placeholder at a label `rt<n>_<NAME>` and `cellkit.retype`

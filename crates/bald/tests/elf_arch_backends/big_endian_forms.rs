@@ -1,9 +1,8 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-use crate::support::tools;
 
 fn run(command: &mut Command) -> Output {
     command.output().expect("spawn a tool")
@@ -39,7 +38,7 @@ fn clang(dir: &Path, target: &str, flags: &[&str], name: &str, source: &str) -> 
 /// to executables and shared libraries fine.
 #[test]
 fn aarch64_be_relocatable_link_keeps_the_gnu_property_note() {
-    if !tools(&["clang", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("tempdir");

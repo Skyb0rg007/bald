@@ -33,12 +33,6 @@ pub(crate) fn parent_part(dump: &str) -> &str {
     dump.split("CTF archive member:").next().unwrap_or("")
 }
 
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
 pub(crate) fn run_ok_uncached(cmd: &mut Command, what: &str) {
     let out = cmd.env("BALD_CACHE", "0").output().unwrap_or_else(|e| panic!("{what}: {e}"));
     assert!(
@@ -51,16 +45,6 @@ pub(crate) fn run_ok_uncached(cmd: &mut Command, what: &str) {
 
 pub(crate) fn show(out: &Output) -> String {
     format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {

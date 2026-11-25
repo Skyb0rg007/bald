@@ -1,20 +1,21 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, write};
+use crate::support::write;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 fn link(linker: &Path, args: &[&Path], what: &str) {
-    run_ok(Command::new(linker).env("BALD_CACHE", "0").args(args), what);
+    output_ok(Command::new(linker).env("BALD_CACHE", "0").args(args), what);
 }
 
 /// `(p_vaddr, p_paddr)` of every PT_LOAD, as `readelf -lW` prints them.
 fn loads(elf: &Path) -> Vec<(u64, u64)> {
-    let out = run_ok(Command::new("readelf").arg("-lW").arg(elf), "readelf -lW");
+    let out = output_ok(Command::new("readelf").arg("-lW").arg(elf), "readelf -lW");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -52,7 +53,7 @@ fn gnu_section_fill_overwrites_veneers_after_empty_last_input() {
     let mut objects = Vec::new();
     for src in [&main, &data] {
         let obj = src.with_extension("o");
-        run_ok(
+        output_ok(
             Command::new("aarch64-linux-gnu-gcc")
                 .args(["-O2", "-fno-pie", "-ffreestanding", "-c"])
                 .arg(src)
@@ -105,7 +106,7 @@ fn lld_at_region_load_address_is_aligned_from_region_cursor() {
          \t.data\n\t.p2align 3\n\t.quad 3\n",
     );
     let obj = t.path("fw.o");
-    run_ok(Command::new("aarch64-linux-gnu-as").arg(&src).arg("-o").arg(&obj), "aarch64-linux-gnu-as");
+    output_ok(Command::new("aarch64-linux-gnu-as").arg(&src).arg("-o").arg(&obj), "aarch64-linux-gnu-as");
     let script = write(
         &t,
         "fw.ld",

@@ -36,3 +36,4 @@ harness = false
 bald-input-name = { path = "../bald-input-name" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-test-support-resolution = { path = "../bald-test-support-resolution" }

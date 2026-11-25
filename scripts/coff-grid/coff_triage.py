@@ -1,7 +1,8 @@
 """Triage of PE/COFF grid results: per-personality mismatches, classified by
 the rules in known-differences.toml and clustered by signature. The outcome
-signatures, error-line stems, addend classes and rule glob matching are the
-ELF grid's (scripts/reloc-grid/triage.py, loaded here unchanged).
+signatures, error-line stems, addend classes, rule loading and matching and
+the report's clusters are the ELF grid's (scripts/reloc-grid/triage.py,
+loaded here unchanged), with this grid's fields, linkers and examples.
 
 Personalities: `link` (bald as lld-link, judged against LLD's lld-link),
 `ld` (bald as MinGW GNU ld) and `lld` (bald as ld.lld's MinGW driver), the
@@ -10,10 +11,8 @@ last two judged by the ELF grid's rule against GNU ld and LLD's MinGW driver.
 
 import importlib.util
 import os
-import re
 import sys
-import tomllib
-from collections import Counter, defaultdict
+from collections import Counter
 
 import coff_config
 import peshape
@@ -23,8 +22,7 @@ _spec = importlib.util.spec_from_file_location(
     "rg_triage", os.path.join(coff_config.RELOC_GRID, "triage.py"))
 rg = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rg)
-sig, stem, addend_class = rg.sig, rg.stem, rg.addend_class
-_globs, _match_any = rg._globs, rg._match_any
+sig, stem, addend_class, axes = rg.sig, rg.stem, rg.addend_class, rg.axes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES = os.environ.get("COFF_GRID_RULES", os.path.join(HERE, "known-differences.toml"))
@@ -34,6 +32,9 @@ FIELDS = ("arch", "type", "sym", "out", "place", "personality", "addend", "fam",
 PERSONALITIES = {"link": ("link", "bald_link"), "ld": ("mingw", "bald_ld"),
                  "lld": ("mingw", "bald_lld")}
 REF_SIG_KEYS = {"link": "lld_link", "gnu": "gnu", "lld": "lld_mingw"}
+SIG_KEYS = ("gnu", "lld", "link", "ref_sig", "bald_sig")
+MSG_KEYS = (("gnu_msg", "gnu"), ("lld_msg", "lld_mingw"), ("link_msg", "lld_link"),
+            ("bald_msg", None), ("ref_msg", None))
 
 
 def references(res, fam, get):
@@ -83,47 +84,11 @@ def mismatches(rec):
 
 
 def load_rules():
-    with open(RULES, "rb") as f:
-        data = tomllib.load(f)
-    rules = data.get("rule", [])
-    for r in rules:
-        if r.get("class") not in CLASSES:
-            raise SystemExit(f"{RULES}: rule {r.get('id')}: class must be one of {CLASSES}")
-        for k in ("id", "reason", "ref"):
-            if k not in r:
-                raise SystemExit(f"{RULES}: rule {r.get('id')}: missing {k}")
-    return rules
+    return rg.load_rules(RULES)
 
 
 def rule_matches(rule, m):
-    if not _match_any(m["kind"], _globs(rule.get("kind", "run"))):
-        return False
-    for f in FIELDS:
-        if f not in rule:
-            continue
-        pats = _globs(rule[f])
-        if f == "type":
-            if not (_match_any(m["rtype"], pats) or _match_any(m.get("form", ""), pats)):
-                return False
-        elif f == "addend":
-            if not (_match_any(addend_class(m["addend"]), pats) or _match_any(m["addend"], pats)):
-                return False
-        elif not _match_any(m.get(f, ""), pats):
-            return False
-    for f in ("gnu", "lld", "link", "ref_sig", "bald_sig"):
-        if f in rule and not _match_any(m.get(f, ""), _globs(rule[f])):
-            return False
-    for f, key in (("gnu_msg", "gnu"), ("lld_msg", "lld_mingw"), ("link_msg", "lld_link"),
-                   ("bald_msg", None), ("ref_msg", None)):
-        if f in rule:
-            text = m.get(f) if key is None else m["msgs"].get(key, "")
-            if not re.search(rule[f], text or ""):
-                return False
-    if "shape_diff" in rule and not re.search(rule["shape_diff"], m.get("shape_diff", "")):
-        return False
-    if "expected" in rule and (m.get("expected") is None) != (rule["expected"] == "none"):
-        return False
-    return True
+    return rg.rule_matches(rule, m, FIELDS, SIG_KEYS, MSG_KEYS)
 
 
 def classify(ms, rules):
@@ -135,22 +100,7 @@ def classify(ms, rules):
 def signature(m):
     t = m["rtype"] if m.get("form") in (None, "data") else f"{m['rtype']}/{m['form']}"
     s = [m["arch"], m["kind"], t, m["personality"], f"{m['ref_sig']}->{m['bald_sig']}"]
-    if m["kind"] == "shape":
-        s.append(m["shape_diff"])
-    elif m["bald_sig"] == "ref":
-        s.append("bald: " + stem(m["bald_msg"]))
-    elif m["ref_sig"] in ("ref", "fref"):
-        s.append("ref: " + stem(m["ref_msg"]))
-    return tuple(s)
-
-
-def axes(group):
-    parts = []
-    for f in ("sym", "out", "place"):
-        vals = sorted({str(m[f]) for m in group})
-        parts.append(f"{f}={'|'.join(vals)}")
-    parts.append("addend=" + "|".join(sorted({addend_class(m["addend"]) for m in group})))
-    return " ".join(parts)
+    return tuple(s + rg.signature_detail(m))
 
 
 def report(recs, arches, verbose=False):
@@ -179,43 +129,7 @@ def report(recs, arches, verbose=False):
         open_ = [m for m in am if m["rule"] is None or m["rule"]["class"] == "bug"]
         w(f"  signatures: {len({signature(m) for m in am})}; open (untriaged + bug): "
           f"{len(open_)} mismatches, {len({signature(m) for m in open_})} signatures")
-    hits = Counter(m["rule"]["id"] for m in ms if m["rule"])
-    stale = [r["id"] for r in rules
-             if not hits[r["id"]] and any(_match_any(a, _globs(r.get("arch", "*")))
-                                          for a in arches)]
-    if stale:
-        w("rules that matched nothing (fixed, or out of this run's scope): " + ", ".join(stale))
-    w("")
-    groups = defaultdict(list)
-    for m in ms:
-        key = (m["rule"]["class"] + " " + m["rule"]["id"]) if m["rule"] else "UNTRIAGED"
-        groups[key].append(m)
-    order = sorted(groups, key=lambda k: (k != "UNTRIAGED", not k.startswith("bug"), k))
-    for key in order:
-        g = groups[key]
-        rule = g[0]["rule"]
-        w(f"## {key}: {len(g)} mismatches in {len({m['id'] for m in g})} cells")
-        if rule:
-            w(f"   {rule['reason']}  [{rule['ref']}]")
-        clusters = defaultdict(list)
-        for m in g:
-            clusters[signature(m)].append(m)
-        limit = None if (verbose or not rule) else 8
-        items = sorted(clusters.items(), key=lambda kv: -len(kv[1]))
-        for s, c in items[:limit]:
-            ex = c[0]
-            w(f"  {len(c):5}  {' | '.join(s)}")
-            w(f"         {axes(c)}")
-            w(f"         e.g. {ex['id']}  link={ex.get('link', '-')} gnu={ex.get('gnu', '-')} "
-              f"lld={ex.get('lld', '-')} exp={ex.get('expected')}")
-            if not rule or verbose:
-                for k, msg in ex["msgs"].items():
-                    if msg:
-                        w(f"           {k}: {msg[:200]}")
-                if ex["kind"] == "shape":
-                    w(f"           ref  shape: {ex['ref_shape']}")
-                    w(f"           bald shape: {ex['bald_shape']}")
-        if limit and len(items) > limit:
-            w(f"  ... {len(items) - limit} more signatures (report -v)")
-        w("")
+    rg.write_clusters(w, ms, rules, arches, verbose, signature,
+                      lambda ex: f"link={ex.get('link', '-')} gnu={ex.get('gnu', '-')} "
+                                 f"lld={ex.get('lld', '-')} exp={ex.get('expected')}")
     return "\n".join(out) + "\n"

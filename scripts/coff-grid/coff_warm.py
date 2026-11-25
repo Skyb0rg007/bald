@@ -12,16 +12,11 @@ with the same incremental layout"), except for a re-placing patch, whose
 result is compared (rule DOC-pe-replace in warm-known-differences.toml).
 """
 
-import collections
-import concurrent.futures as cf
 import importlib.util
-import json
 import os
 import re
 import shutil
 import struct
-import subprocess
-import time
 
 import coff_cells as cells
 import coff_config as config
@@ -53,21 +48,7 @@ RULES = os.environ.get("COFF_GRID_WARM_RULES",
                        os.path.join(config.HERE, "warm-known-differences.toml"))
 
 
-def env(cache):
-    e = dict(os.environ, LC_ALL="C")
-    e.pop("BALD_CACHE", None)
-    if not cache:
-        e["BALD_CACHE"] = "0"
-    return e
-
-
-def sh(cmd, cwd, cache, timeout=60):
-    try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                           env=env(cache), errors="replace")
-        return p.returncode, p.stderr
-    except subprocess.TimeoutExpired:
-        return -999, "TIMEOUT"
+sh, put = warmcore.sh, warmcore.put
 
 
 def link_state(rc, err, product):
@@ -223,14 +204,6 @@ def changed_files(st, prev):
     return out
 
 
-def put(src, dst):
-    with open(src, "rb") as f:
-        data = f.read()
-    with open(dst, "r+b" if os.path.exists(dst) else "wb") as f:
-        f.write(data)
-        f.truncate()
-
-
 def pe_diff(a, b):
     """The differing parts of two PE images: "headers" (DOS, COFF and
     optional headers; "timestamp" when only TimeDateStamp moved), "sectab",
@@ -296,36 +269,11 @@ def relink(ctx, cell, root, base, st, edit, mode, lname, edir, keep, tls):
     ccmd, cprod = ctx.link_cmd(lname, cell, cold, tls, files(st), flags)
     crc, cerr = sh(ccmd, cold, False)
     cerr = warmcore.strip_stats(cerr)
-    warm, cold_s = link_state(wrc, werr, product), link_state(crc, cerr, cprod)
-    r = dict(e=edit, m=mode, p=lname, path=path)
-    if seed != "OK":
-        r["seed"] = seed
-    if why:
-        r["why"] = why
-    equal = None
-    if warm == "OK" and cold_s == "OK":
-        wb, cb = open(product, "rb").read(), open(cprod, "rb").read()
-        equal = wb == cb
-        if not equal:
-            r["diff"] = pe_diff(wb, cb)
-    wrun = crun = None
-    if warm == "OK":
-        wrun = ctx.run_product(cell, d, product)
-    if cold_s == "OK" and (not equal or wrun is None):
-        crun = ctx.run_product(cell, cold, cprod)
-    elif equal:
-        crun = wrun
-    kind = warmcore.divergence(seed, warm, cold_s, equal, wrun, crun)
-    r["run"] = wrun
-    if kind:
-        r.update(kind=kind, seed=seed, warm=warm if warm != "OK" else wrun,
-                 cold=cold_s if cold_s != "OK" else crun,
-                 msg=grid.first_line(werr if warm != "OK" else cerr) if warm != cold_s else "")
-        if seed == "PANIC":
-            r["msg"] = "seed: " + grid.first_line(err)
-        elif "PANIC" in (warm, cold_s):
-            r["msg"] = next((x for x in (werr + cerr).splitlines() if "panicked" in x),
-                            grid.first_line(werr or cerr))[:300]
+    r = warmcore.relink_record(
+        edit, mode, lname, path, why,
+        (seed, link_state(wrc, werr, product), link_state(crc, cerr, cprod)), (err, werr, cerr),
+        (product, cprod), pe_diff, lambda: ctx.run_product(cell, d, product),
+        lambda: ctx.run_product(cell, cold, cprod), grid.first_line)
     if not keep:
         shutil.rmtree(d, ignore_errors=True)
     return r
@@ -339,34 +287,13 @@ def do_cell(ctx, cell, edits, modes, pers, keep=False):
     src, _, _ = cells.cell_source(cell)
     other = cells.other_object(cell["arch"])
     base = dict(t=src, other=other, cell=cell, opts={}, other_name="other.o")
-    ok, e = build(ctx, base, os.path.join(root, "base"))
-    if not ok:
-        rec["asm_error"] = e
-        shutil.rmtree(root, ignore_errors=True)
-        return rec
     tls = cell["sym"].startswith("tl_")
-    for edit in edits:
-        st, why = apply_edit(cell, base, edit)
-        if st is None:
-            rec["na"].append(edit)
-            continue
-        edir = os.path.join(root, "edit-" + edit)
-        if changed_files(st, base):
-            shutil.copytree(os.path.join(root, "base"), edir, dirs_exist_ok=True)
-            ok, e = build(ctx, st, edir, base)
-            if not ok:
-                rec["na"].append(edit)
-                rec.setdefault("edit_errors", {})[edit] = e
-                continue
-        for mode in modes:
-            for lname in pers:
-                rec["relinks"].append(relink(ctx, cell, root, base, st, edit, mode, lname,
-                                             edir, keep, tls))
-        if not keep:
-            shutil.rmtree(edir, ignore_errors=True)
-    if not keep:
-        shutil.rmtree(root, ignore_errors=True)
-    return rec
+    return warmcore.relink_edits(
+        rec, root, base, edits, modes, pers, keep,
+        lambda st, d, prev=None: build(ctx, st, d, prev),
+        lambda edit: apply_edit(cell, base, edit), changed_files,
+        lambda st, edit, mode, lname, edir: relink(ctx, cell, root, base, st, edit, mode, lname,
+                                                   edir, keep, tls))
 
 
 def features(c):
@@ -380,25 +307,11 @@ AXES = {"type": lambda c: f"{c['rtype']}/{c['form']}", "target": lambda c: c["sy
         "out": lambda c: c["out"], "type×out": lambda c: (c["rtype"], c["form"], c["out"])}
 
 
-def results_path(arch, ext="jsonl"):
-    return os.path.join(grid.RESULTS, f"{arch}.warm.{ext}")
-
-
-def pick(spec, known, what):
-    if spec == "all":
-        return list(known)
-    names = spec.split(",")
-    for n in names:
-        if n not in known:
-            raise SystemExit(f"unknown {what} {n}; known: {', '.join(known)}")
-    return names
-
-
 def cmd_warm(args):
     os.makedirs(grid.RESULTS, exist_ok=True)
-    edits = pick(args.edits, EDITS, "edit")
-    modes = pick(args.modes, MODES, "mode")
-    pers = pick(args.personalities, PERSONALITIES, "personality")
+    edits = warmcore.pick(args.edits, EDITS, "edit")
+    modes = warmcore.pick(args.modes, MODES, "mode")
+    pers = warmcore.pick(args.personalities, PERSONALITIES, "personality")
     meta = grid.snapshot_bald()
     grid.start_wine()
     try:
@@ -411,86 +324,15 @@ def cmd_warm(args):
             if args.filter:
                 rx = re.compile(args.filter)
                 cs = [c for c in cs if rx.search(c["id"])]
-            order = warmcore.sample(cs, features, args.sample or len(cs), args.seed)
-            ctx.build_common()
-            shutil.rmtree(ctx.work, ignore_errors=True)
-            os.makedirs(ctx.work)
-            t0 = time.time()
-            done = []
-
-            def one(c):
-                if args.budget and time.time() - t0 > args.budget:
-                    return None
-                return do_cell(ctx, c, edits, modes, pers, args.keep)
-
-            with cf.ThreadPoolExecutor(args.jobs) as ex:
-                for rec in ex.map(one, order):
-                    if rec is None:
-                        continue
-                    done.append(rec)
-                    if len(done) % 25 == 0:
-                        nd = sum(1 for r in done for x in r["relinks"] if x.get("kind"))
-                        print(f"{arch}: {len(done)} cells {time.time() - t0:.0f}s,"
-                              f" {nd} divergences", flush=True)
-            el = time.time() - t0
-            with open(results_path(arch) + ".tmp", "w") as f:
-                for rec in done:
-                    f.write(json.dumps(rec, separators=(",", ":")) + "\n")
-            os.replace(results_path(arch) + ".tmp", results_path(arch))
-            ids = {r["id"] for r in done}
-            sampled = [c for c in cs if c["id"] in ids]
-            m = dict(meta, arch=arch, cells=len(done), universe_cells=len(allc),
-                     seconds=round(el), jobs=args.jobs, budget=args.budget, seed=args.seed,
-                     filter=args.filter, edits=edits, modes=modes, personalities=pers,
-                     relinks=sum(len(r["relinks"]) for r in done),
-                     coverage=warmcore.coverage(sampled, AXES),
-                     universe=warmcore.coverage(allc, AXES))
-            with open(results_path(arch, "meta.json"), "w") as f:
-                json.dump(m, f, indent=1)
-            print(f"{arch}: {len(done)} cells, {m['relinks']} relinks in {el:.0f}s")
-            if not args.keep:
-                shutil.rmtree(ctx.work, ignore_errors=True)
+            warmcore.run_arch(ctx, arch, allc, cs, features, AXES, do_cell, args, meta, edits,
+                              modes, pers, grid.RESULTS)
     finally:
         grid.release_snapshot()
     cmd_warm_report(args)
 
 
-def divergences(rec):
-    out = []
-    for x in rec.get("relinks", []):
-        if not x.get("kind"):
-            continue
-        out.append(dict(arch=rec["arch"], cell=rec["id"], out=rec["out"], fam=rec["fam"],
-                        type=rec["type"], sym=rec["sym"], kind=x["kind"], edit=x["e"],
-                        mode=x["m"], personality=x["p"].replace("bald_", ""), path=x["path"],
-                        why=x.get("why", ""), diff=x.get("diff", ""), msg=x.get("msg", ""),
-                        warm=x.get("warm"), cold=x.get("cold")))
-    return out
-
-
 def cmd_warm_report(args):
-    names = args.arch.split(",")
-    recs, metas = [], {}
-    for arch in names:
-        if os.path.exists(results_path(arch)):
-            recs += [json.loads(x) for x in open(results_path(arch))]
-            if os.path.exists(results_path(arch, "meta.json")):
-                metas[arch] = json.load(open(results_path(arch, "meta.json")))
-    if not recs:
-        raise SystemExit(f"no warm results under {grid.RESULTS}")
-    text = warmcore.report(recs, names, divergences, warmcore.load_rules(RULES), metas,
-                           verbose=getattr(args, "verbose", False))
-    why = collections.Counter((x["p"], x["m"], warmcore.short_reason(x.get("why", "")))
-                              for r in recs for x in r["relinks"] if x["path"] == "full")
-    text += "\n## Full-link reasons (personality, mode, reason)\n\n" + "".join(
-        f"{n:6d} {p} {m} {w}\n" for (p, m, w), n in why.most_common(40))
-    path = os.path.join(grid.RESULTS, "report-warm.txt")
-    with open(path, "w") as f:
-        f.write(text)
-    print(text.split("\n## ")[0])
-    print(f"full report: {path}")
-    if getattr(args, "fail_on_untriaged", False) and "UNTRIAGED" in text.split("## Full")[0]:
-        raise SystemExit("untriaged warm divergences: see the report above")
+    warmcore.write_report(args, args.arch.split(","), grid.RESULTS, RULES)
 
 
 def cmd_warm_one(args):
@@ -503,42 +345,18 @@ def cmd_warm_one(args):
     grid.start_wine()
     try:
         ctx.build_common()
-        rec = do_cell(ctx, cs[args.id], pick(args.edits, EDITS, "edit"),
-                      pick(args.modes, MODES, "mode"),
-                      pick(args.personalities, PERSONALITIES, "personality"), keep=True)
+        rec = do_cell(ctx, cs[args.id], warmcore.pick(args.edits, EDITS, "edit"),
+                      warmcore.pick(args.modes, MODES, "mode"),
+                      warmcore.pick(args.personalities, PERSONALITIES, "personality"), keep=True)
     finally:
         grid.release_snapshot()
-    for x in rec["relinks"]:
-        print(json.dumps(x))
-    if rec.get("na"):
-        print("not applicable:", ", ".join(rec["na"]), rec.get("edit_errors", ""))
-    print("kept in", os.path.join(ctx.work, args.id))
+    warmcore.show_one(rec, ctx.work, args.id)
 
 
 def add_parsers(sp):
     global grid
     import sys
     grid = sys.modules["__main__"]
-    w = sp.add_parser("warm", help="warm-versus-cold incremental relinks (coff_warm.py)")
-    w.add_argument("--arch", default="amd64")
-    w.add_argument("--jobs", type=int, default=os.cpu_count())
-    w.add_argument("--filter")
-    w.add_argument("--sample", type=int, default=0)
-    w.add_argument("--budget", type=int, default=900)
-    w.add_argument("--seed", type=int, default=0)
-    w.add_argument("--edits", default="all")
-    w.add_argument("--modes", default=DEFAULT_MODES)
-    w.add_argument("--personalities", default=DEFAULT_PERSONALITIES)
-    w.add_argument("--keep", action="store_true")
-    w.add_argument("--fail-on-untriaged", action="store_true")
-    w.add_argument("-v", "--verbose", action="store_true")
-    wr = sp.add_parser("warm-report")
-    wr.add_argument("--arch", default="amd64")
-    wr.add_argument("-v", "--verbose", action="store_true")
-    wr.add_argument("--fail-on-untriaged", action="store_true")
-    wo = sp.add_parser("warm-one")
-    wo.add_argument("id")
-    wo.add_argument("--edits", default="all")
-    wo.add_argument("--modes", default=DEFAULT_MODES)
-    wo.add_argument("--personalities", default=DEFAULT_PERSONALITIES)
-    return {"warm": cmd_warm, "warm-report": cmd_warm_report, "warm-one": cmd_warm_one}
+    return warmcore.add_parsers(sp, (cmd_warm, cmd_warm_report, cmd_warm_one), "coff_warm.py",
+                                arch="amd64", modes=DEFAULT_MODES,
+                                personalities=DEFAULT_PERSONALITIES)

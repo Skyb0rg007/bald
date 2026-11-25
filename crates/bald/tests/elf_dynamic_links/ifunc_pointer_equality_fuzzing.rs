@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{Target, bald_bin, run_ok};
+use crate::support::{Target, bald_bin};
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::m32_links;
 
 const I386: Target = Target { gcc: "gcc", cflags: &["-m32"], qemu: None };
@@ -38,7 +39,7 @@ fn bsymbolic_functions_ifunc(target: &Target, call: bool) -> String {
          int main(void) { printf(\"call=%d tab=%d code=%d\\n\", lib_call(), lib_tab[0](), lib_code()()); return 0; }\n",
     )
     .expect("write main.c");
-    run_ok(
+    output_ok(
         target.gcc(dir.path(), &bin).args([
             "-O2",
             "-fPIC",
@@ -50,7 +51,7 @@ fn bsymbolic_functions_ifunc(target: &Target, call: bool) -> String {
         ]),
         "link library",
     );
-    run_ok(
+    output_ok(
         target.gcc(dir.path(), &bin).args([
             "-O2",
             "-fPIE",
@@ -133,8 +134,8 @@ fn arm_library_word_vs_dlsym(lib: &str, flags: &[&str], map: Option<&str>) -> St
         std::fs::write(dir.path().join("lib.map"), map).expect("write lib.map");
         link.arg("-Wl,--version-script=lib.map");
     }
-    run_ok(link.args(["lib.c", "-ldl", "-o", "libf.so"]), "link library");
-    run_ok(
+    output_ok(link.args(["lib.c", "-ldl", "-o", "libf.so"]), "link library");
+    output_ok(
         ARM.gcc(dir.path(), &bin).args(["-O2", "main.c", "./libf.so", "-Wl,-rpath,.", "-ldl", "-o", "prog"]),
         "link program",
     );
@@ -204,7 +205,7 @@ fn x86_64_pic_executable_ifunc(lld: bool) -> String {
     if lld {
         link.arg("-fuse-ld=lld");
     }
-    run_ok(link.args(["-O2", "-fPIC", "-no-pie", "-rdynamic", "main.c", "-ldl", "-o", "prog"]), "link program");
+    output_ok(link.args(["-O2", "-fPIC", "-no-pie", "-rdynamic", "main.c", "-ldl", "-o", "prog"]), "link program");
     X86_64.run(dir.path(), "prog")
 }
 

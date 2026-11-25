@@ -1,8 +1,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -12,7 +13,7 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 fn compile(dir: &Path, stem: &str, object: &str, source: &str, flags: &[&str]) {
     let file = format!("{stem}.c");
     std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .current_dir(dir)
             .args(["-c", "-O1", "-fPIC"])
@@ -27,7 +28,7 @@ fn compile(dir: &Path, stem: &str, object: &str, source: &str, flags: &[&str]) {
 /// Sorted `<binding> <name>` pairs of the `.dynsym` entries of `path` whose
 /// name is `name` with any version suffix.
 fn dynsym_versions(path: &Path, name: &str) -> Vec<String> {
-    let out = run_ok(Command::new("llvm-readelf").arg("--dyn-syms").arg(path), "llvm-readelf");
+    let out = output_ok(Command::new("llvm-readelf").arg("--dyn-syms").arg(path), "llvm-readelf");
     let mut found: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -53,7 +54,7 @@ fn dynsym_versions(path: &Path, name: &str) -> Vec<String> {
 /// joined.
 #[test]
 fn lld_bitcode_definition_joining_a_native_default_version_keeps_the_versioned_name() {
-    if !tools(&["clang", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-readelf"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -86,7 +87,7 @@ fn lld_bitcode_definition_joining_a_native_default_version_keeps_the_versioned_n
             let mut results = Vec::new();
             for linker in [&reference, &bald] {
                 let _ = std::fs::remove_file(dir.join("libv.so"));
-                run_ok(
+                output_ok(
                     Command::new(linker)
                         .current_dir(&dir)
                         .env("BALD_CACHE", "0")
@@ -104,7 +105,7 @@ fn lld_bitcode_definition_joining_a_native_default_version_keeps_the_versioned_n
                     .output()
                     .expect("spawn clang");
                 let run = if program.status.success() {
-                    String::from_utf8_lossy(&run_ok(&mut Command::new(dir.join("drv")), "drv").stdout).into_owned()
+                    String::from_utf8_lossy(&output_ok(&mut Command::new(dir.join("drv")), "drv").stdout).into_owned()
                 } else {
                     format!("link failed: {}", String::from_utf8_lossy(&program.stderr).lines().next().unwrap_or(""))
                 };

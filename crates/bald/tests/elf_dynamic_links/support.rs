@@ -3,8 +3,10 @@
 use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_core::elf_x86_64_host;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_tools::tools_available;
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -94,17 +96,6 @@ pub(crate) fn output(command: &mut Command) -> Output {
     command.env("BALD_CACHE", "0").output().expect("spawn")
 }
 
-pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
-
 pub(crate) fn s(path: &Path) -> &str {
     path.to_str().unwrap()
 }
@@ -112,16 +103,6 @@ pub(crate) fn s(path: &Path) -> &str {
 pub(crate) fn script(t: &TestDir, name: &str, text: &str) -> String {
     std::fs::write(t.path(name), text).unwrap();
     format!("--version-script={}", t.path(name).display())
-}
-
-pub(crate) fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) struct Case {
@@ -250,7 +231,7 @@ pub(crate) struct ClangDir {
 
 impl ClangDir {
     pub(crate) fn new(names: &[&str]) -> Option<Self> {
-        tools(names).then(|| Self { dir: tempfile::tempdir().unwrap() })
+        tools_available(names).then(|| Self { dir: tempfile::tempdir().unwrap() })
     }
 
     pub(crate) fn path(&self, name: &str) -> PathBuf {
@@ -449,12 +430,12 @@ pub(crate) struct Target {
 
 impl Target {
     pub(crate) fn usable(&self) -> bool {
-        if !tools(&[self.gcc]) {
+        if !tools_available(&[self.gcc]) {
             return false;
         }
         match self.qemu {
             Some((qemu, sysroot)) => {
-                if !tools(&[qemu]) || !sysroot_path(sysroot).join("lib").exists() {
+                if !tools_available(&[qemu]) || !sysroot_path(sysroot).join("lib").exists() {
                     eprintln!("skipping: no {qemu} sysroot");
                     return false;
                 }
@@ -473,17 +454,17 @@ impl Target {
 
     pub(crate) fn run(&self, dir: &Path, exe: &str) -> String {
         let out = match self.qemu {
-            Some((qemu, sysroot)) => run_ok(
+            Some((qemu, sysroot)) => output_ok(
                 Command::new(qemu).current_dir(dir).arg("-L").arg(sysroot_path(sysroot)).arg(format!("./{exe}")),
                 qemu,
             ),
-            None if self.cflags.contains(&"-m32") && std::env::var_os("BALD_TEST_I386_RUNNER").is_some() => run_ok(
+            None if self.cflags.contains(&"-m32") && std::env::var_os("BALD_TEST_I386_RUNNER").is_some() => output_ok(
                 Command::new(std::env::var_os("BALD_TEST_I386_RUNNER").unwrap())
                     .arg(format!("./{exe}"))
                     .current_dir(dir),
                 exe,
             ),
-            None => run_ok(Command::new(format!("./{exe}")).current_dir(dir), exe),
+            None => output_ok(Command::new(format!("./{exe}")).current_dir(dir), exe),
         };
         String::from_utf8_lossy(&out.stdout).into_owned()
     }

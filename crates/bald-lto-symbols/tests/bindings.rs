@@ -2,57 +2,8 @@ use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
 use bald_lto_symbols::apply_bindings;
+use bald_test_support_elf_images::object_bytes;
 use rustc_hash::{FxHashMap, FxHashSet};
-
-fn object_bytes(symbols: &[(&[u8], bool)]) -> Vec<u8> {
-    let sections = b"\0.text\0.symtab\0.strtab\0.shstrtab\0";
-    let mut strings = vec![0];
-    let offsets: Vec<_> = symbols
-        .iter()
-        .map(|(name, _)| {
-            let offset = strings.len() as u32;
-            strings.extend_from_slice(name);
-            strings.push(0);
-            offset
-        })
-        .collect();
-    let sym_size = (symbols.len() + 1) * 24;
-    let str_at = 392 + sym_size;
-    let names_at = str_at + strings.len();
-    let mut bytes = vec![0; names_at + sections.len()];
-    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
-    for (at, value) in [(16, 1u16), (18, 62), (52, 64), (58, 64), (60, 5), (62, 4)] {
-        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
-    }
-    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
-    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
-    for (index, name, kind, offset, size, align) in [
-        (1, 1u32, 1u32, 384u64, 4u64, 4u64),
-        (2, 7, 2, 392, sym_size as u64, 8),
-        (3, 15, 3, str_at as u64, strings.len() as u64, 1),
-        (4, 23, 3, names_at as u64, sections.len() as u64, 1),
-    ] {
-        let at = 64 + index * 64;
-        bytes[at..at + 4].copy_from_slice(&name.to_le_bytes());
-        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
-        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
-        bytes[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
-    }
-    bytes[136..144].copy_from_slice(&6u64.to_le_bytes());
-    bytes[232..236].copy_from_slice(&3u32.to_le_bytes());
-    bytes[236..240].copy_from_slice(&1u32.to_le_bytes());
-    bytes[248..256].copy_from_slice(&24u64.to_le_bytes());
-    for (i, ((_, undefined), offset)) in symbols.iter().zip(offsets).enumerate() {
-        let at = 392 + (i + 1) * 24;
-        bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
-        bytes[at + 4] = 0x10;
-        bytes[at + 6..at + 8].copy_from_slice(&u16::from(!undefined).to_le_bytes());
-    }
-    bytes[str_at..names_at].copy_from_slice(&strings);
-    bytes[names_at..].copy_from_slice(sections);
-    bytes
-}
 
 #[test]
 fn original_strong_ir_binding_strengthens_only_existing_native_weak_uses() {

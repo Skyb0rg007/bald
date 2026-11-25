@@ -1,8 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{compile, run_ok, shared, tools};
+use crate::support::{compile, shared};
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -41,7 +43,7 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
 /// although every reference was redirected to the shared `__wrap_fn1`.
 #[test]
 fn lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -65,7 +67,7 @@ fn lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library() {
 /// too.
 #[test]
 fn lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -90,7 +92,7 @@ fn lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper() {
 /// fn1` writes `NEEDED libw.so`, a strong `fn1` import, and prints `9 1`.
 #[test]
 fn lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library() {
-    if !tools(&["clang", "readelf"]) {
+    if !tools_available(&["clang", "readelf"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -110,7 +112,7 @@ fn lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_libr
 
 /// `.dynsym` names (with version suffixes) of `path` that start with `prefix`.
 fn dynamic_names(path: &Path, prefix: &str) -> Vec<String> {
-    let out = run_ok(Command::new("llvm-readelf").arg("--dyn-syms").arg(path), "llvm-readelf");
+    let out = output_ok(Command::new("llvm-readelf").arg("--dyn-syms").arg(path), "llvm-readelf");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| line.split_whitespace().nth(7))
@@ -133,14 +135,14 @@ fn dynamic_names(path: &Path, prefix: &str) -> Vec<String> {
 /// is referenced by DSO".)
 #[test]
 fn lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic() {
-    if !tools(&["clang", "llvm-ar", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-ar", "llvm-readelf"]) {
         return;
     }
     let tmp = TestDir::new();
     let dir = tmp.dir.path().to_path_buf();
     compile(&dir, "a", "int g2(void) { return 2; }\n", &["-flto"]);
     compile(&dir, "main", "int g2(void);\nint main(void) { return g2() - 2; }\n", &[]);
-    run_ok(Command::new("llvm-ar").current_dir(&dir).args(["rcs", "liba.a", "a.o"]), "llvm-ar");
+    output_ok(Command::new("llvm-ar").current_dir(&dir).args(["rcs", "liba.a", "a.o"]), "llvm-ar");
     std::fs::write(dir.join("v.map"), "{ global: *; };\n").unwrap();
     let args = ["-flto", "main.o", "liba.a", "-Wl,--exclude-libs=ALL", "-Wl,-E", "-Wl,--version-script=v.map"];
     let reference = link_and_run(&dir, &reference_lld_path(Flavor::LdLld), &args, "ref.out");

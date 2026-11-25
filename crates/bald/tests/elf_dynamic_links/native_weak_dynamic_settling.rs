@@ -1,16 +1,10 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::PathBuf;
-use std::process::{Command, Output};
-
-use crate::support::tools;
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
+use std::process::Command;
 
 fn reference_gnu_ld() -> Option<PathBuf> {
     let path = std::env::var_os("BALD_REFERENCE_GNU_LD")
@@ -20,7 +14,7 @@ fn reference_gnu_ld() -> Option<PathBuf> {
 
 #[test]
 fn gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero() {
-    if !tools(&["gcc", "readelf"]) {
+    if !tools_available(&["gcc", "readelf"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -38,8 +32,8 @@ fn gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero() {
     )
     .expect("write main.c");
     std::fs::write(dir.join("pre.c"), "int hook(void) { return 9; }\nint wv = 8;\n").expect("write pre.c");
-    run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-fPIE", "-c", "main.c"]), "gcc main.c");
-    run_ok(
+    output_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-fPIE", "-c", "main.c"]), "gcc main.c");
+    output_ok(
         Command::new("gcc").current_dir(dir).args(["-shared", "-fPIC", "pre.c", "-o", "libpre.so"]),
         "gcc libpre.so",
     );
@@ -51,7 +45,7 @@ fn gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero() {
     bald_as(&bald_dir, "ld");
     let mut results = Vec::new();
     for (linker_dir, output) in [(ref_dir, "ref.out"), (bald_dir, "bald.out")] {
-        run_ok(
+        output_ok(
             Command::new("gcc")
                 .current_dir(dir)
                 .env("BALD_CACHE", "0")
@@ -60,7 +54,7 @@ fn gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero() {
             output,
         );
         let symbols =
-            run_ok(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(dir.join(output)), "readelf dynsym");
+            output_ok(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(dir.join(output)), "readelf dynsym");
         let symbols = String::from_utf8_lossy(&symbols.stdout);
         for name in ["hook", "wv"] {
             assert!(
@@ -71,7 +65,7 @@ fn gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero() {
         let run =
             Command::new(dir.join(output)).env("LD_PRELOAD", dir.join("libpre.so")).output().expect("run program");
         assert!(run.status.success(), "{output} does not run: {run:?}");
-        let relocs = run_ok(Command::new("readelf").args(["-rW"]).arg(dir.join(output)), "readelf -r");
+        let relocs = output_ok(Command::new("readelf").args(["-rW"]).arg(dir.join(output)), "readelf -r");
         let relocs = String::from_utf8_lossy(&relocs.stdout).into_owned();
         let named = relocs
             .lines()

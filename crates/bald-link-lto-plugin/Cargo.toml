@@ -42,6 +42,7 @@ bald-lto-abi = { path = "../bald-lto-abi" }
 
 [dev-dependencies]
 bald-dynamic = { path = "../bald-dynamic" }
+bald-test-support-elf-images = { path = "../bald-test-support-elf-images" }
 
 [lints]
 workspace = true

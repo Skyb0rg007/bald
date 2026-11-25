@@ -3,17 +3,9 @@
 use bald_test_support_base::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn tools(names: &[&str]) -> bool {
-    let missing: Vec<&str> = names.iter().copied().filter(|t| !available(t)).collect();
-    if !missing.is_empty() {
-        eprintln!("skipping: missing {missing:?}");
-    }
-    missing.is_empty()
-}
 
 fn mc(t: &TestDir, triple: &str, name: &str, source: &str) -> PathBuf {
     let src = t.path(&format!("{name}.s"));
@@ -86,7 +78,7 @@ fn dyn_relocs(image: &Path) -> Vec<(String, String)> {
 
 #[test]
 fn riscv_gnu_writable_orphan_precedes_sdata() {
-    if !tools(&["llvm-mc", "llvm-nm", "llvm-readelf"]) {
+    if !tools_available(&["llvm-mc", "llvm-nm", "llvm-readelf"]) {
         return;
     }
     let t = TestDir::new();
@@ -118,7 +110,7 @@ fn riscv_gnu_writable_orphan_precedes_sdata() {
 
 #[test]
 fn arm_dynamic_executable_writes_own_tls_module_id_statically() {
-    if !tools(&["clang", "llvm-mc", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-mc", "llvm-readelf"]) {
         return;
     }
     let t = TestDir::new();
@@ -162,7 +154,7 @@ fn arm_dynamic_executable_writes_own_tls_module_id_statically() {
 
 #[test]
 fn x86_64_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_copy() {
-    if !tools(&["llvm-mc", "llvm-readelf"]) {
+    if !tools_available(&["llvm-mc", "llvm-readelf"]) {
         return;
     }
     let t = TestDir::new();
@@ -207,7 +199,7 @@ fn x86_64_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_co
 
 #[test]
 fn riscv_gnu_protected_ifunc_plt_slot_is_irelative() {
-    if !tools(&["llvm-mc", "llvm-readelf"]) {
+    if !tools_available(&["llvm-mc", "llvm-readelf"]) {
         return;
     }
     let t = TestDir::new();

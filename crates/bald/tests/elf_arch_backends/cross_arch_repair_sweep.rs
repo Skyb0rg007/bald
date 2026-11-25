@@ -1,13 +1,15 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_ok, compile, elfv1_gcc, fde_ranges, run_ok, tools};
+use crate::support::{bald_ok, compile, elfv1_gcc, fde_ranges};
 use bald_test_support_base::elf_tools::available;
 
 /// Value of the `.symtab` symbol `name`, from `nm`.
 fn symbol_value(nm: &str, file: &Path, name: &str) -> Option<u64> {
-    let out = run_ok(Command::new(nm).arg(file), nm);
+    let out = output_ok(Command::new(nm).arg(file), nm);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .find(|line| line.split_whitespace().nth(2) == Some(name))
@@ -17,7 +19,7 @@ fn symbol_value(nm: &str, file: &Path, name: &str) -> Option<u64> {
 /// `(address, size)` of the section called `name`, from `readelf -SW`.
 fn section_range(file: &Path, name: &str) -> Option<(u64, u64)> {
     let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let parts: Vec<&str> = line.split_once(']')?.1.split_whitespace().collect();
         (parts.first() == Some(&name))
@@ -39,7 +41,7 @@ fn ppc64_elfv1_lazy_glink_resolver_has_an_unwind_fde() {
         eprintln!("skipping: no powerpc64-linux-gnu-gcc");
         return;
     };
-    if !tools(&["powerpc64-linux-gnu-nm"]) {
+    if !tools_available(&["powerpc64-linux-gnu-nm"]) {
         return;
     }
     let nm = "powerpc64-linux-gnu-nm";
@@ -51,7 +53,7 @@ fn ppc64_elfv1_lazy_glink_resolver_has_an_unwind_fde() {
         |file: &Path, address: u64| fde_ranges(file).iter().any(|&(start, end)| start <= address && address < end);
     if available("powerpc64-linux-gnu-ld") {
         let reference = dir.path().join("reference.so");
-        run_ok(Command::new("powerpc64-linux-gnu-ld").args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
+        output_ok(Command::new("powerpc64-linux-gnu-ld").args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
         let resolver = symbol_value(nm, &reference, "__glink_PLTresolve").expect("GNU ld names its resolver");
         assert!(covered(&reference, resolver), "GNU ld gives the ELFv1 __glink_PLTresolve an FDE");
     }
@@ -70,7 +72,7 @@ fn ppc64_elfv1_lazy_glink_resolver_has_an_unwind_fde() {
 
 /// `bl` target labels inside the function `function`, from `objdump -d`.
 fn bl_labels(objdump: &str, file: &Path, function: &str) -> Vec<String> {
-    let out = run_ok(Command::new(objdump).arg("-d").arg(file), objdump);
+    let out = output_ok(Command::new(objdump).arg("-d").arg(file), objdump);
     let header = format!("<{function}>:");
     let mut inside = false;
     let mut labels = Vec::new();
@@ -118,7 +120,7 @@ const IFUNC_SOURCE: &str = "static int impl(int x) { return x + 1; }\n\
 #[test]
 fn ppc64le_long_branch_and_ifunc_call_stubs_are_named_for_their_targets() {
     let (gcc, objdump) = ("powerpc64le-linux-gnu-gcc", "powerpc64le-linux-gnu-objdump");
-    if !tools(&[gcc, objdump]) {
+    if !tools_available(&[gcc, objdump]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -131,8 +133,8 @@ fn ppc64le_long_branch_and_ifunc_call_stubs_are_named_for_their_targets() {
     if available("powerpc64le-linux-gnu-ld") {
         let exe = dir.path().join("ref.out");
         let so = dir.path().join("ref.so");
-        run_ok(Command::new("powerpc64le-linux-gnu-ld").args(["-T", script, far, "-o"]).arg(&exe), "GNU ld far");
-        run_ok(Command::new("powerpc64le-linux-gnu-ld").args(["-shared", ifunc, "-o"]).arg(&so), "GNU ld ifunc");
+        output_ok(Command::new("powerpc64le-linux-gnu-ld").args(["-T", script, far, "-o"]).arg(&exe), "GNU ld far");
+        output_ok(Command::new("powerpc64le-linux-gnu-ld").args(["-shared", ifunc, "-o"]).arg(&so), "GNU ld ifunc");
         let (calls, ifunc_calls) = (bl_labels(objdump, &exe, "caller"), bl_labels(objdump, &so, "call_op"));
         assert!(calls.iter().all(|label| named(label, "far_fn")) && !calls.is_empty(), "GNU ld: {calls:?}");
         assert!(

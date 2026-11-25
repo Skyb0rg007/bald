@@ -1,15 +1,16 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// The address of `name` in `.symtab`.
 fn symbol_address(file: &Path, name: &str) -> String {
-    let out = run_ok(Command::new("nm").arg(file), "nm");
+    let out = output_ok(Command::new("nm").arg(file), "nm");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let line = text.lines().find(|line| line.split_whitespace().nth(2) == Some(name)).expect("symbol in nm output");
     format!("0x{}", line.split_whitespace().next().expect("address"))
@@ -17,7 +18,7 @@ fn symbol_address(file: &Path, name: &str) -> String {
 
 /// The `.symtab` order of the non-local symbols in `names`.
 fn symtab_order(file: &Path, names: &[&str]) -> Vec<String> {
-    let out = run_ok(Command::new("readelf").args(["-sW"]).arg(file), "readelf -s");
+    let out = output_ok(Command::new("readelf").args(["-sW"]).arg(file), "readelf -s");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let symtab = text.split("Symbol table '.symtab'").nth(1).expect(".symtab present");
     symtab
@@ -33,7 +34,7 @@ fn link_and_symbolize(dir: &Path, extra: &[&str], names: &[&str]) -> Vec<(Vec<St
     let bald = bald_as(dir, "ld.lld");
     let mut results = Vec::new();
     for (linker, output) in [(reference_lld_path(Flavor::LdLld), "ref"), (bald, "bald")] {
-        run_ok(
+        output_ok(
             Command::new("clang")
                 .current_dir(dir)
                 .env("BALD_CACHE", "0")
@@ -45,7 +46,7 @@ fn link_and_symbolize(dir: &Path, extra: &[&str], names: &[&str]) -> Vec<(Vec<St
         );
         let file = dir.join(output);
         let address = symbol_address(&file, names[0]);
-        let out = run_ok(
+        let out = output_ok(
             Command::new("llvm-symbolizer").arg(format!("--obj={}", file.display())).arg(&address),
             "llvm-symbolizer",
         );
@@ -60,7 +61,7 @@ fn link_and_symbolize(dir: &Path, extra: &[&str], names: &[&str]) -> Vec<(Vec<St
 /// them. The output must be the same whatever the thread count.
 #[test]
 fn archive_alias_symbolization_names_a_defining_alias_deterministically() {
-    if !tools(&["clang", "nm", "readelf", "llvm-symbolizer", "llvm-ar"]) {
+    if !tools_available(&["clang", "nm", "readelf", "llvm-symbolizer", "llvm-ar"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -77,7 +78,7 @@ fn archive_alias_symbolization_names_a_defining_alias_deterministically() {
     std::fs::write(dir.join("main.c"), "int use(int);\nint main(int c, char **v) { return use(c); }\n")
         .expect("write main.c");
     for name in ["m1", "m2", "main"] {
-        run_ok(
+        output_ok(
             Command::new("clang").current_dir(dir).args([
                 "-O1",
                 "-c",
@@ -88,7 +89,7 @@ fn archive_alias_symbolization_names_a_defining_alias_deterministically() {
             "clang -c",
         );
     }
-    run_ok(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "m1.o", "m2.o"]), "llvm-ar");
+    output_ok(Command::new("llvm-ar").current_dir(dir).args(["rcs", "lib.a", "m1.o", "m2.o"]), "llvm-ar");
     let names = ["impl", "pub", "_IO_pub"];
     for extra in [
         vec!["main.o", "lib.a"],
@@ -112,7 +113,7 @@ fn archive_alias_symbolization_names_a_defining_alias_deterministically() {
 
 #[test]
 fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
-    if !tools(&["clang", "nm", "readelf", "llvm-symbolizer"]) {
+    if !tools_available(&["clang", "nm", "readelf", "llvm-symbolizer"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -131,9 +132,9 @@ fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
          int main(void) { return api(4) != 28 || impl(5) != 35 || alias_a(6) != 42 || alias_z(7) != 49; }\n",
     )
     .expect("write caller.c");
-    run_ok(Command::new("clang").current_dir(dir).args(["-c", "caller.c", "-o", "caller.o"]), "compile caller");
+    output_ok(Command::new("clang").current_dir(dir).args(["-c", "caller.c", "-o", "caller.o"]), "compile caller");
     for name in ["la", "lb"] {
-        run_ok(
+        output_ok(
             Command::new("clang").current_dir(dir).args([
                 "-fPIC",
                 "-O1",
@@ -159,7 +160,7 @@ fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
             for alias in ["alias_a", "alias_z"] {
                 assert_eq!(symbol_address(&path, alias), symbol_address(&path, "impl"), "{image}: {alias}");
             }
-            run_ok(
+            output_ok(
                 Command::new("clang").current_dir(dir).args([
                     "caller.o",
                     &format!("./{image}"),
@@ -169,7 +170,7 @@ fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
                 ]),
                 "link alias caller",
             );
-            run_ok(Command::new(dir.join("caller")).current_dir(dir), "alias calls and pointer identity");
+            output_ok(Command::new(dir.join("caller")).current_dir(dir), "alias calls and pointer identity");
         }
     };
     let results = link_and_symbolize(dir, &["-shared", "la.o", "lb.o"], &names);
@@ -198,7 +199,7 @@ fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
 }
 
 fn dynamic_symbol_names(file: &Path) -> Vec<String> {
-    let out = run_ok(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(file), "readelf --dyn-syms");
+    let out = output_ok(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(file), "readelf --dyn-syms");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -214,7 +215,7 @@ fn gnu_got_referenced_eh_frame_hdr_marker_stays_out_of_the_riscv_and_s390x_dynam
     for triple in ["riscv64-linux-gnu", "s390x-linux-gnu"] {
         let gcc = format!("{triple}-gcc");
         if !available(&gcc) || !available("readelf") {
-            if tools(&["clang", "readelf"]) {
+            if tools_available(&["clang", "readelf"]) {
                 pic_eh_frame_hdr(triple);
                 ran = true;
             }
@@ -235,7 +236,7 @@ fn gnu_got_referenced_eh_frame_hdr_marker_stays_out_of_the_riscv_and_s390x_dynam
         )
         .expect("write main.c");
         let exe = tmp.path().join("main");
-        run_ok(
+        output_ok(
             Command::new(&gcc)
                 .env("BALD_CACHE", "0")
                 .arg(format!("-B{}/", bin.display()))
@@ -265,7 +266,7 @@ fn pic_eh_frame_hdr(triple: &str) {
         "extern const unsigned char __GNU_EH_FRAME_HDR[]; const void *_start(void){return __GNU_EH_FRAME_HDR;}\n",
     )
     .unwrap();
-    run_ok(
+    output_ok(
         Command::new("clang")
             .args([
                 &format!("--target={triple}"),
@@ -295,7 +296,10 @@ fn pic_eh_frame_hdr(triple: &str) {
             if export {
                 command.arg("--export-dynamic");
             }
-            run_ok(command.arg(dir.join("probe.o")).arg("-o").arg(&output).env("BALD_CACHE", "0"), "PIC header marker");
+            output_ok(
+                command.arg(dir.join("probe.o")).arg("-o").arg(&output).env("BALD_CACHE", "0"),
+                "PIC header marker",
+            );
             assert!(
                 !dynamic_symbol_names(&output).iter().any(|name| name == "__GNU_EH_FRAME_HDR"),
                 "{triple}: {}",

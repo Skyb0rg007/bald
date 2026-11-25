@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{run_ok, tools};
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_tools::available;
 
@@ -11,7 +12,7 @@ fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str])
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
+    output_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
     obj
 }
 
@@ -27,7 +28,7 @@ fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
 /// `(low_pc, length)` of every DIE with a non-zero `DW_AT_low_pc` followed by
 /// a length-form `DW_AT_high_pc`, from `objdump --dwarf=info`.
 fn die_ranges(objdump: &str, file: &Path) -> Vec<(u64, u64)> {
-    let out = run_ok(Command::new(objdump).arg("--dwarf=info").arg(file), objdump);
+    let out = output_ok(Command::new(objdump).arg("--dwarf=info").arg(file), objdump);
     let text = String::from_utf8_lossy(&out.stdout);
     let value = |line: &str| -> Option<u64> {
         let field = line.rsplit(':').next()?.trim();
@@ -54,7 +55,7 @@ fn die_ranges(objdump: &str, file: &Path) -> Vec<(u64, u64)> {
 
 /// `(value, size, name)` of every sized function symbol, from `nm -S`.
 fn functions(nm: &str, file: &Path) -> Vec<(u64, u64, String)> {
-    let out = run_ok(Command::new(nm).args(["-S", "--defined-only"]).arg(file), nm);
+    let out = output_ok(Command::new(nm).args(["-S", "--defined-only"]).arg(file), nm);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -93,7 +94,7 @@ fn overhanging_ranges(objdump: &str, nm: &str, file: &Path) -> Vec<String> {
 #[test]
 fn riscv_kept_comdat_twin_for_debug_needs_the_relaxed_size_to_match() {
     let (gxx, objdump, nm) = ("riscv64-linux-gnu-g++", "riscv64-linux-gnu-objdump", "riscv64-linux-gnu-nm");
-    if !tools(&[gxx, objdump, nm]) {
+    if !tools_available(&[gxx, objdump, nm]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -111,7 +112,7 @@ fn riscv_kept_comdat_twin_for_debug_needs_the_relaxed_size_to_match() {
     let reference = Path::new("/opt/bald-test/binutils-2.44-riscv64-linux-gnu/bin/riscv64-linux-gnu-ld");
     if reference.is_file() {
         let out = dir.path().join("reference.so");
-        run_ok(Command::new(reference).args(["-shared", first, second, "-o"]).arg(&out), "GNU ld 2.44");
+        output_ok(Command::new(reference).args(["-shared", first, second, "-o"]).arg(&out), "GNU ld 2.44");
         assert_eq!(overhanging_ranges(objdump, nm, &out), Vec::<String>::new(), "GNU ld reference");
     }
 
@@ -128,7 +129,7 @@ fn riscv_kept_comdat_twin_for_debug_needs_the_relaxed_size_to_match() {
 #[test]
 fn riscv_fixed_executable_got_load_of_ifunc_uses_its_canonical_entry() {
     let (gcc, qemu) = ("riscv64-linux-gnu-gcc", "qemu-riscv64-static");
-    if !tools(&[gcc]) || !available_qemu(qemu) {
+    if !tools_available(&[gcc]) || !available_qemu(qemu) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -155,7 +156,7 @@ fn riscv_fixed_executable_got_load_of_ifunc_uses_its_canonical_entry() {
         .output()
         .expect("run gcc");
     assert!(link.status.success(), "bald link: {}", String::from_utf8_lossy(&link.stderr));
-    let run = run_ok(Command::new(qemu).arg(&program), "qemu");
+    let run = output_ok(Command::new(qemu).arg(&program), "qemu");
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         "1 2\n",
@@ -175,7 +176,7 @@ fn available_qemu(qemu: &str) -> bool {
 /// `.dynsym` names defined (not `UND`) in `file`.
 fn exported(file: &Path) -> Vec<String> {
     let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).args(["--dyn-syms", "-W"]).arg(file), readelf);
+    let out = output_ok(Command::new(readelf).args(["--dyn-syms", "-W"]).arg(file), readelf);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| {
@@ -196,7 +197,7 @@ fn exported(file: &Path) -> Vec<String> {
 #[test]
 fn s390x_initial_exec_tls_definition_is_not_exported_from_an_executable() {
     let gcc = "s390x-linux-gnu-gcc";
-    if !tools(&[gcc]) {
+    if !tools_available(&[gcc]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -215,7 +216,7 @@ fn s390x_initial_exec_tls_definition_is_not_exported_from_an_executable() {
         if let Some(prefix) = prefix {
             command.arg(format!("-B{}/", prefix.display()));
         }
-        run_ok(command.arg("-pie").arg(&user).arg(&defs).arg("-o").arg(program), "s390x link");
+        output_ok(command.arg("-pie").arg(&user).arg(&defs).arg("-o").arg(program), "s390x link");
     };
     if available("s390x-linux-gnu-ld") {
         let reference = dir.path().join("reference");
@@ -235,7 +236,7 @@ fn s390x_initial_exec_tls_definition_is_not_exported_from_an_executable() {
 
 /// `(start, end)` of every FDE in `file`, from `readelf --debug-dump=frames`.
 fn fde_ranges(readelf: &str, file: &Path) -> Vec<(u64, u64)> {
-    let out = run_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|line| line.contains(" FDE "))
@@ -249,7 +250,7 @@ fn fde_ranges(readelf: &str, file: &Path) -> Vec<(u64, u64)> {
 
 /// Address of the first section called `name`, from `readelf -SW`.
 fn section_address(readelf: &str, file: &Path, name: &str) -> Option<u64> {
-    let out = run_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let line = line.split_once(']')?.1;
         let parts: Vec<&str> = line.split_whitespace().collect();
@@ -265,7 +266,7 @@ fn section_address(readelf: &str, file: &Path, name: &str) -> Option<u64> {
 #[test]
 fn ppc64_lazy_glink_resolver_has_an_unwind_fde() {
     let (gcc, readelf) = ("powerpc64le-linux-gnu-gcc", "powerpc64le-linux-gnu-readelf");
-    if !tools(&[gcc, readelf]) {
+    if !tools_available(&[gcc, readelf]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -277,8 +278,8 @@ fn ppc64_lazy_glink_resolver_has_an_unwind_fde() {
     };
     if available("powerpc64le-linux-gnu-ld") {
         let reference = dir.path().join("reference.so");
-        run_ok(Command::new("powerpc64le-linux-gnu-ld").args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
-        let nm = run_ok(Command::new("powerpc64le-linux-gnu-nm").arg(&reference), "nm");
+        output_ok(Command::new("powerpc64le-linux-gnu-ld").args(["-shared", obj, "-o"]).arg(&reference), "GNU ld");
+        let nm = output_ok(Command::new("powerpc64le-linux-gnu-nm").arg(&reference), "nm");
         let resolver = String::from_utf8_lossy(&nm.stdout)
             .lines()
             .find(|line| line.ends_with(" __glink_PLTresolve"))

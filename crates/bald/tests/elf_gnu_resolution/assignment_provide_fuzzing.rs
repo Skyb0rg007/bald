@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::elf_tools::tools_available;
 use std::process::Command;
 
-use crate::support::{linker_dir, reference_gnu_ld, run_ok, tools};
+use crate::support::{linker_dir, reference_gnu_ld, run_ok};
 use bald_test_support_base::bald_executable;
 
 /// Writes `files` into a fresh directory, compiles every `.c` file there with
@@ -11,7 +12,7 @@ use bald_test_support_base::bald_executable;
 /// and with bald. Returns, per linker, the program's output or `link failed:
 /// <stderr>`.
 fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> Option<[String; 2]> {
-    if !tools(&["gcc", "ar"]) {
+    if !tools_available(&["gcc", "ar"]) {
         return None;
     }
     let Some(reference) = reference_gnu_ld() else {

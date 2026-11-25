@@ -1,25 +1,10 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
 
 fn reference_gnu_ld() -> Option<PathBuf> {
     let path = std::env::var_os("BALD_REFERENCE_GNU_LD")
@@ -44,7 +29,7 @@ fn link_dir(dir: &Path, name: &str, target: &Path) -> PathBuf {
 /// it; only the GNU personality is affected.)
 #[test]
 fn gnu_gc_sections_keeps_unreferenced_binary_format_inputs() {
-    if !tools(&["gcc", "nm"]) {
+    if !tools_available(&["gcc", "nm"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -68,12 +53,12 @@ fn gnu_gc_sections_keeps_unreferenced_binary_format_inputs() {
          }\n",
     )
     .expect("write main.c");
-    run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-c", "main.c"]), "gcc main.c");
+    output_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-c", "main.c"]), "gcc main.c");
     let ref_dir = link_dir(dir, "ref", &reference);
     let bald_dir = link_dir(dir, "bald", &bald_executable());
 
     let build = |ld_dir: &Path, out: &str, partial: bool| -> (String, String) {
-        run_ok(
+        output_ok(
             Command::new("gcc")
                 .current_dir(dir)
                 .env("BALD_CACHE", "0")
@@ -87,8 +72,8 @@ fn gnu_gc_sections_keeps_unreferenced_binary_format_inputs() {
                 .args(["-o", out]),
             out,
         );
-        let run = run_ok(Command::new(dir.join(out)).current_dir(dir), "run");
-        let nm = run_ok(Command::new("nm").arg(dir.join(out)), "nm");
+        let run = output_ok(Command::new(dir.join(out)).current_dir(dir), "run");
+        let nm = output_ok(Command::new("nm").arg(dir.join(out)), "nm");
         let mut syms: Vec<String> = String::from_utf8_lossy(&nm.stdout)
             .lines()
             .filter_map(|l| l.split_whitespace().last())
@@ -108,7 +93,7 @@ fn gnu_gc_sections_keeps_unreferenced_binary_format_inputs() {
     );
     let mut partials = Vec::new();
     for (linker, out) in [(&ref_dir, "ref-partial.out"), (&bald_dir, "bald-partial.out")] {
-        run_ok(
+        output_ok(
             Command::new(linker.join("ld")).current_dir(dir).args([
                 "-r",
                 "-b",

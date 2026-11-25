@@ -36,4 +36,4 @@ workspace = true
 
 [dev-dependencies]
 bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }
-bald-pe-import = { path = "../bald-pe-import" }
+bald-test-support-pe-prepared = { path = "../bald-test-support-pe-prepared" }

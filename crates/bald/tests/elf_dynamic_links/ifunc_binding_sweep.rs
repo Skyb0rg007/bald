@@ -1,8 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::process::Command;
 
-use crate::support::{Target, bald_bin, run_ok, tools};
+use crate::support::{Target, bald_bin};
 
 const ARM: Target =
     Target { gcc: "arm-linux-gnueabihf-gcc", cflags: &[], qemu: Some(("qemu-arm-static", "/usr/arm-linux-gnueabihf")) };
@@ -27,8 +29,8 @@ fn ppc64le_library_program(lib: &str, main: &str, flags: &[&str], map: Option<&s
         std::fs::write(dir.path().join("lib.map"), map).expect("write lib.map");
         link.arg("-Wl,--version-script=lib.map");
     }
-    run_ok(link.args(["lib.c", "-ldl", "-o", "libf.so"]), "link library");
-    run_ok(
+    output_ok(link.args(["lib.c", "-ldl", "-o", "libf.so"]), "link library");
+    output_ok(
         PPC64LE.gcc(dir.path(), &bin).args(["-O2", "main.c", "./libf.so", "-Wl,-rpath,.", "-ldl", "-o", "prog"]),
         "link program",
     );
@@ -54,7 +56,7 @@ fn arm_pie_ifunc_word_and_got(lld: bool) -> (String, bool) {
     if lld {
         link.arg("-fuse-ld=lld");
     }
-    run_ok(link.args(["-O2", "-fPIE", "-pie", "main.c", "-o", "prog"]), "link program");
+    output_ok(link.args(["-O2", "-fPIE", "-pie", "main.c", "-o", "prog"]), "link program");
     ARM.run_status(dir.path(), "prog")
 }
 
@@ -111,8 +113,8 @@ fn x86_64_gnu_non_pie_called_ifunc_is_exported_at_its_plt_entry() {
          int main(void) { printf(\"%d %d\\n\", f(), lib_call() / 10); return 0; }\n",
     )
     .expect("write main.c");
-    run_ok(X86_64.gcc(dir.path(), &bin).args(["-O2", "-fPIC", "-shared", "l.c", "-o", "libl.so"]), "link library");
-    run_ok(
+    output_ok(X86_64.gcc(dir.path(), &bin).args(["-O2", "-fPIC", "-shared", "l.c", "-o", "libl.so"]), "link library");
+    output_ok(
         X86_64.gcc(dir.path(), &bin).args(["-O2", "-fno-pic", "-no-pie", "main.c", "./libl.so", "-o", "prog"]),
         "link program",
     );
@@ -204,7 +206,7 @@ fn ppc64le_gnu_bsymbolic_functions_keeps_called_ifunc_address_local() {
 /// `42`.
 #[test]
 fn ppc64le_gnu_ifunc_slot_stays_in_relro_under_the_default_now_script() {
-    if !PPC64LE.usable() || !tools(&["powerpc64le-linux-gnu-ld", "readelf"]) {
+    if !PPC64LE.usable() || !tools_available(&["powerpc64le-linux-gnu-ld", "readelf"]) {
         return;
     }
     let verbose = Command::new("powerpc64le-linux-gnu-ld").args(["--verbose", "-pie", "-z", "now"]).output();
@@ -230,7 +232,7 @@ fn ppc64le_gnu_ifunc_slot_stays_in_relro_under_the_default_now_script() {
          int main(void) { printf(\"%d\\n\", f()); return 0; }\n",
     )
     .expect("write main.c");
-    run_ok(
+    output_ok(
         PPC64LE.gcc(dir.path(), &bin).args([
             "-O2",
             "-fPIE",
@@ -244,7 +246,7 @@ fn ppc64le_gnu_ifunc_slot_stays_in_relro_under_the_default_now_script() {
         "link program",
     );
     assert_eq!(PPC64LE.run_status(dir.path(), "prog"), ("42\n".to_string(), true));
-    let headers = run_ok(Command::new("readelf").args(["-Wl", "prog"]).current_dir(dir.path()), "readelf -l");
+    let headers = output_ok(Command::new("readelf").args(["-Wl", "prog"]).current_dir(dir.path()), "readelf -l");
     let headers = String::from_utf8_lossy(&headers.stdout);
     let relro = headers
         .lines()
@@ -257,7 +259,7 @@ fn ppc64le_gnu_ifunc_slot_stays_in_relro_under_the_default_now_script() {
             })
         })
         .expect("PT_GNU_RELRO");
-    let relocs = run_ok(Command::new("readelf").args(["-Wr", "prog"]).current_dir(dir.path()), "readelf -r");
+    let relocs = output_ok(Command::new("readelf").args(["-Wr", "prog"]).current_dir(dir.path()), "readelf -r");
     let slots: Vec<u64> = String::from_utf8_lossy(&relocs.stdout)
         .lines()
         .filter(|line| line.contains("R_PPC64_IRELATIVE"))

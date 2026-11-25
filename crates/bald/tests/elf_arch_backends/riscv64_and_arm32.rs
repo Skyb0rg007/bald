@@ -1,20 +1,22 @@
 #![cfg(target_os = "linux")]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{bald, run_ok, tools};
+use crate::support::bald;
 
 fn assemble(dir: &Path, assembler: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(name);
     std::fs::write(&src, source).expect("write source");
     let obj = src.with_extension("o");
-    run_ok(Command::new(assembler).args(flags).arg(&src).arg("-o").arg(&obj), assembler);
+    output_ok(Command::new(assembler).args(flags).arg(&src).arg("-o").arg(&obj), assembler);
     obj
 }
 
 /// `(address, size)` of section `name`, from `readelf -SW`.
 fn section(readelf: &str, file: &Path, name: &str) -> Option<(u64, u64)> {
-    let out = run_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
+    let out = output_ok(Command::new(readelf).arg("-SW").arg(file), readelf);
     String::from_utf8_lossy(&out.stdout).lines().find_map(|line| {
         let rest = line.split_once(']')?.1;
         let parts: Vec<&str> = rest.split_whitespace().collect();
@@ -84,7 +86,7 @@ SECTIONS
 #[test]
 fn gnu_section_after_addressed_successor_of_overlay_resumes_after_it() {
     let (assembler, readelf) = ("arm-linux-gnueabihf-as", "arm-linux-gnueabihf-readelf");
-    if !tools(&[assembler, readelf]) {
+    if !tools_available(&[assembler, readelf]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -95,7 +97,7 @@ fn gnu_section_after_addressed_successor_of_overlay_resumes_after_it() {
 
     let reference = Path::new("/usr/bin/arm-linux-gnueabihf-ld");
     if reference.is_file() {
-        run_ok(Command::new(reference).current_dir(dir.path()).args(args).args(["-o", "ref"]), "GNU ld");
+        output_ok(Command::new(reference).current_dir(dir.path()).args(args).args(["-o", "ref"]), "GNU ld");
         let (dynsym, size) = section(readelf, &dir.path().join("ref"), ".dynsym").expect("reference .dynsym");
         let (dynstr, _) = section(readelf, &dir.path().join("ref"), ".dynstr").expect("reference .dynstr");
         assert_eq!(dynstr, dynsym + size, "GNU ld reference");

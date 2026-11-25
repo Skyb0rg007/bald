@@ -9,6 +9,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{GlobalId, InputSymbolId};
 use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_resolve_types::{Definition, Global, Resolution, ScriptSection, ScriptSymbol};
+use bald_test_support_resolution::empty_resolution;
 use bald_version_script::DynamicList;
 use rustc_hash::FxHashSet;
 
@@ -16,39 +17,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, definition: Definition, visibility: u8
     let mut global = Global::undefined(b"kept");
     global.def = definition;
     global.visibility = visibility;
-    Resolution {
-        lld_symbol_ranks: Vec::new(),
-        lazy_definitions: Vec::new(),
-        lazy_default_versions: Vec::new(),
-        name_hash_keys: keys,
-        globals: vec![global],
-        file_globals: Vec::new(),
-        shards: Vec::new(),
-        start_stop_defined: Vec::new(),
-        start_stop_renamed: Vec::new(),
-        linker_aliases: Vec::new(),
-        defsym_aliases: Vec::new(),
-        has_common: false,
-        undefined: Vec::new(),
-        undefined_tail: 0,
-        positional_history: Vec::new(),
-        strong_dynamic_references: Vec::new(),
-        absolute_assigned: Vec::new(),
-        fixed_assigned: Vec::new(),
-        moving_absolute_assigned: Vec::new(),
-        script_symbols: Vec::new(),
-        dso_name_globals: Vec::new(),
-        rejected_symbols: Default::default(),
-        active_script_provides: Default::default(),
-        inherited_version_nodes: None,
-        original_script_defs: Default::default(),
-        discarded_dynamic_sizes: Default::default(),
-        excluded_visibility: None,
-        undefined_assigned: Vec::new(),
-        script_sections: None,
-        cross_ref_sections: None,
-        gc_parents: None,
-    }
+    empty_resolution(keys, vec![global])
 }
 fn policy(lld: bool, excluded: &FxHashSet<Vec<u8>>) -> BindingPolicy<'_> {
     BindingPolicy {

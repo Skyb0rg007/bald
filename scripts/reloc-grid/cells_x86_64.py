@@ -8,46 +8,20 @@ from the site for the site-relative target, or st_size for SIZE types.
 """
 
 import struct
-import zlib
+
+import cellkit as K
+from cellkit import (ABS_VALUE, DATA, DATA_S, FUNC, FUNC_S, MISC, NARROW_T, TLS, expr, is_dso,
+                     kind_of)
 
 ARCH = "x86_64"
-
-ABS_VALUE = 0x1234
 MASK64 = (1 << 64) - 1
 
 
 def magic(name):
-    return (0x5A00000000000000 | (zlib.crc32(name.encode()) << 16) | 0xBEEF) & MASK64
+    return K.magic(name, 64)
 
-
-# name -> (kind, where, visibility)
-DATA = ["loc_d", "gs_d", "hs_d", "ps_d", "go_d", "ho_d", "po_d", "dso_d", "dso_pd"]
-IFUNC = ["if_l", "if_s", "if_h", "if_o", "dso_if"]
-FUNC = ["loc_f", "gs_f", "ps_f", "go_f", "ho_f", "po_f", "dso_f", "dso_pf"] + IFUNC
-MISC = ["wu", "abs_sym", "site"]
-TLS = ["tl_loc", "tg_s", "tg_o", "th_o", "dso_tls"]
-# Representative subsets for the costlier families.
-DATA_S = ["loc_d", "gs_d", "hs_d", "go_d", "po_d", "dso_d", "dso_pd"]
-FUNC_S = ["loc_f", "gs_f", "go_f", "dso_f", "dso_pf", "if_l", "if_s", "if_o", "dso_if"]
-NARROW_T = ["abs_sym", "wu", "site", "loc_d", "go_d", "dso_d"]
 
 SIZES = {"data": 32, "func": 11, "tls": 8, "ifunc": 8}
-
-
-def kind_of(sym):
-    if sym in DATA:
-        return "data"
-    if sym in IFUNC:
-        return "ifunc"
-    if sym in FUNC:
-        return "func"
-    if sym in TLS:
-        return "tls"
-    return sym  # wu / abs_sym / site / GOT
-
-
-def is_dso(sym):
-    return sym.startswith("dso_")
 
 
 def finisher(sym):
@@ -157,12 +131,6 @@ def field_addends(t, sym):
         if a not in out:
             out.append(a)
     return out
-
-
-def expr(sym, a):
-    if a == 0:
-        return sym
-    return f"{sym}+{a}" if a > 0 else f"{sym}-{-a}"
 
 
 def field_cell(t, sym, a, place):
@@ -568,52 +536,8 @@ def tls_def(name, vis=None, glob=True):
     return s
 
 
-SAME_OBJECT_DEFS = "".join(
-    [
-        tls_def("tl_loc", glob=False),
-        tls_def("tg_s"),
-        data_def("loc_d", glob=False),
-        data_def("gs_d"),
-        data_def("hs_d", "hidden"),
-        data_def("ps_d", "protected"),
-        func_def("loc_f", glob=False),
-        func_def("gs_f"),
-        func_def("ps_f", "protected"),
-        ifunc_def("if_l", glob=False),
-        ifunc_def("if_s"),
-        ifunc_def("if_h", "hidden"),
-        "    .weak wu\n",
-        '    .section .note.GNU-stack,"",@progbits\n',
-    ]
-)
-
-OTHER_OBJECT = "".join(
-    [
-        data_def("go_d"),
-        data_def("ho_d", "hidden"),
-        data_def("po_d", "protected"),
-        func_def("go_f"),
-        func_def("ho_f", "hidden"),
-        func_def("po_f", "protected"),
-        ifunc_def("if_o"),
-        tls_def("tg_o"),
-        tls_def("th_o", "hidden"),
-        f"    .globl abs_sym\n    abs_sym = {ABS_VALUE:#x}\n",
-        '    .section .note.GNU-stack,"",@progbits\n',
-    ]
-)
-
-LIBDEF = "".join(
-    [
-        data_def("dso_d"),
-        data_def("dso_pd", "protected"),
-        func_def("dso_f"),
-        func_def("dso_pf", "protected"),
-        ifunc_def("dso_if"),
-        tls_def("dso_tls"),
-        '    .section .note.GNU-stack,"",@progbits\n',
-    ]
-)
+SAME_OBJECT_DEFS, OTHER_OBJECT, LIBDEF = K.objects(data_def, func_def, ifunc_def, tls_def,
+                                                 tls_first=True)
 
 
 def post_assemble(cell, path):

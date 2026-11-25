@@ -1,8 +1,10 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{archive, run_ok, tools};
+use crate::support::archive;
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -13,7 +15,7 @@ fn compile(dir: &Path, file: &str, source: &str, flags: &[&str]) {
     std::fs::write(dir.join(file), source).unwrap();
     let (stem, ext) = file.rsplit_once('.').unwrap();
     let driver = if ext == "c" { "clang" } else { "clang++" };
-    run_ok(
+    output_ok(
         Command::new(driver)
             .current_dir(dir)
             .args(["-c", "-O1", "-fPIC"])
@@ -28,7 +30,7 @@ fn compile(dir: &Path, file: &str, source: &str, flags: &[&str]) {
 /// Link with clang++ through `linker` (`-fuse-ld=lld --ld-path=`), with
 /// `$ORIGIN` as the run path.
 fn link(dir: &Path, linker: &Path, args: &[&str], out: &str) {
-    run_ok(
+    output_ok(
         Command::new("clang++")
             .current_dir(dir)
             .env("BALD_CACHE", "0")
@@ -43,7 +45,7 @@ fn link(dir: &Path, linker: &Path, args: &[&str], out: &str) {
 }
 
 fn run(dir: &Path, exe: &str) -> String {
-    let out = run_ok(&mut Command::new(dir.join(exe)), exe);
+    let out = output_ok(&mut Command::new(dir.join(exe)), exe);
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
@@ -55,7 +57,7 @@ fn run(dir: &Path, exe: &str) -> String {
 /// member and for the bitcode member without the version script).
 #[test]
 fn lld_exclude_libs_keeps_a_bitcode_member_definition_local_under_an_executable_version_script() {
-    if !tools(&["clang", "clang++", "llvm-ar"]) {
+    if !tools_available(&["clang", "clang++", "llvm-ar"]) {
         return;
     }
     let tmp = TestDir::new();
@@ -93,7 +95,7 @@ fn lld_exclude_libs_keeps_a_bitcode_member_definition_local_under_an_executable_
 /// library's `foo@@V2` is "foo E", with `c.o` first it is "foo C".
 #[test]
 fn lld_default_version_definition_and_its_plain_name_resolve_in_input_order_across_bitcode() {
-    if !tools(&["clang", "clang++"]) {
+    if !tools_available(&["clang", "clang++"]) {
         return;
     }
     let tmp = TestDir::new();

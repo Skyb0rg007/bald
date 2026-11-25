@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::support::{linker_dir, run_ok, tools};
+use crate::support::{linker_dir, run_ok};
 use bald_test_support_base::bald_executable;
 
 fn reference_gnu_ld() -> Option<PathBuf> {
@@ -17,7 +18,7 @@ fn reference_gnu_ld() -> Option<PathBuf> {
 /// then links `main.o <script> libsupport.a` with GNU ld 2.44 and bald for
 /// every script spelling and returns `(spelling, GNU output, bald output)`.
 fn chain_outputs(statements: &str) -> Option<Vec<(String, String, String)>> {
-    if !tools(&["gcc", "ar"]) {
+    if !tools_available(&["gcc", "ar"]) {
         return None;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -133,7 +134,7 @@ fn gnu_provide_referenced_only_by_a_later_provide_stays_inactive_at_its_own_posi
 /// matches GNU ld.
 #[test]
 fn gnu_insert_fragment_provide_opened_before_the_full_script_keeps_its_value() {
-    if !tools(&["gcc", "readelf"]) {
+    if !tools_available(&["gcc", "readelf"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {
@@ -202,7 +203,7 @@ fn gnu_insert_fragment_provide_opened_before_the_full_script_keeps_its_value() {
 /// `reserve=0x2000`.
 #[test]
 fn gnu_defined_of_another_name_assigned_by_an_earlier_insert_fragment_follows_layout_order() {
-    if !tools(&["gcc"]) {
+    if !tools_available(&["gcc"]) {
         return;
     }
     let Some(reference) = reference_gnu_ld() else {

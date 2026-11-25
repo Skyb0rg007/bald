@@ -45,3 +45,4 @@ bald-lto-abi = { path = "../bald-lto-abi" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-script = { path = "../bald-input-script" }
 bald-resolve-map-walk = { path = "../bald-resolve-map-walk" }
+bald-test-support-elf-images = { path = "../bald-test-support-elf-images" }

@@ -29,6 +29,18 @@ pub fn available(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
+/// Are all of `names` [`available`]? Names the first missing one, so the
+/// caller skips visibly ("skipping:").
+pub fn tools_available(names: &[&str]) -> bool {
+    match names.iter().find(|name| !available(name)) {
+        Some(name) => {
+            eprintln!("skipping: {name} is not available");
+            false
+        }
+        None => true,
+    }
+}
+
 /// Can `compiler -m32` (`gcc` or `g++`) link and run a program? Compiling
 /// alone is not enough: hosts often have the i386 headers without its
 /// startup files or C++ runtime.

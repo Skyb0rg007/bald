@@ -1,9 +1,10 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use crate::support::{clang_assemble, tools};
+use crate::support::clang_assemble;
 
 fn link(dir: &Path, args: &[&str], inputs: &[&Path], out: &Path) -> Output {
     Command::new(bald_as(dir, "ld.lld"))
@@ -51,7 +52,7 @@ fn branch_target(insn: &str) -> Option<u64> {
 /// taken branch jumps to address 0 rather than spinning in place.
 #[test]
 fn ppc64_conditional_branch_to_unresolved_weak_branches_to_itself() {
-    if !tools(&["clang", "llvm-objdump"]) {
+    if !tools_available(&["clang", "llvm-objdump"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -80,7 +81,7 @@ fn ppc64_conditional_branch_to_unresolved_weak_branches_to_itself() {
 /// the place for EM_PPC), conditional `R_PPC_REL14` forms included.
 #[test]
 fn ppc32_conditional_branch_to_unresolved_weak_branches_to_itself() {
-    if !tools(&["clang", "llvm-objdump"]) {
+    if !tools_available(&["clang", "llvm-objdump"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -121,7 +122,7 @@ fn ppc32_conditional_branch_to_unresolved_weak_branches_to_itself() {
 ///   which LLD refuses.
 #[test]
 fn ppc64_conditional_branch_through_plt_stub_follows_the_nop_rule() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -183,7 +184,7 @@ fn ppc64_conditional_branch_through_plt_stub_follows_the_nop_rule() {
 /// `g` calls its own preemptible `f` with a bare `bl f` links.
 #[test]
 fn ppc64_nopless_call_to_same_file_preemptible_function_links() {
-    if !tools(&["clang"]) {
+    if !tools_available(&["clang"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");
@@ -212,7 +213,7 @@ fn ppc64_nopless_call_to_same_file_preemptible_function_links() {
 /// writes the wrapped value).
 #[test]
 fn elf32_thread_local_label_below_the_tls_segment_is_written_wrapped() {
-    if !tools(&["clang", "llvm-readelf"]) {
+    if !tools_available(&["clang", "llvm-readelf"]) {
         return;
     }
     let dir = tempfile::tempdir().expect("temp dir");

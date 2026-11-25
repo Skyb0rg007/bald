@@ -11,42 +11,19 @@ large and absolute), GD, LD and descriptor sequences, including the
 `pcaddi` (`*_PCREL20_S2`) forms.
 """
 
-import zlib
+import cellkit as K
+from cellkit import (ABS_VALUE, DATA_S, FUNC_S, MISC, NEAR_F, TLS, TLS_LOCAL, expr, is_dso,
+                     kind_of)
 
 ARCH = "loongarch64"
-ABS_VALUE = 0x1234
 MASK64 = (1 << 64) - 1
 
 
 def magic(name):
-    return (0x5A00000000000000 | (zlib.crc32(name.encode()) << 16) | 0xBEEF) & MASK64
+    return K.magic(name, 64)
 
 
-IFUNC = ["if_l", "if_s", "if_h", "if_o", "dso_if"]
-DATA = ["loc_d", "gs_d", "hs_d", "ps_d", "go_d", "ho_d", "po_d", "dso_d", "dso_pd"]
-FUNC = ["loc_f", "gs_f", "ps_f", "go_f", "ho_f", "po_f", "dso_f", "dso_pf"] + IFUNC
-MISC = ["wu", "abs_sym", "site"]
-TLS = ["tl_loc", "tg_s", "tg_o", "th_o", "dso_tls"]
-TLS_LOCAL = ["tl_loc", "tg_s", "tg_o", "th_o"]
-DATA_S = ["loc_d", "gs_d", "hs_d", "go_d", "po_d", "dso_d", "dso_pd"]
-FUNC_S = ["loc_f", "gs_f", "go_f", "dso_f", "dso_pf", "if_l", "if_s", "if_o", "dso_if"]
 SIZES = {"data": 32, "func": 20, "tls": 8, "ifunc": 12}
-
-
-def kind_of(sym):
-    if sym in IFUNC:
-        return "ifunc"
-    if sym in DATA:
-        return "data"
-    if sym in FUNC:
-        return "func"
-    if sym in TLS:
-        return "tls"
-    return sym
-
-
-def is_dso(sym):
-    return sym.startswith("dso_")
 
 
 def finisher(sym):
@@ -62,12 +39,6 @@ def finisher(sym):
     if k == "site":
         return "    sub.d $a0, $a0, $s0\n", 0
     raise ValueError(sym)
-
-
-def expr(sym, a):
-    if a == 0:
-        return sym
-    return f"{sym}+{a}" if a > 0 else f"{sym}-{-a}"
 
 
 NOREL = "    .option push\n    .option norelax\n"
@@ -118,32 +89,15 @@ def field_addends(t, sym):
     width, signed, rk = FIELD[t]
     if t == "NONE":
         return [0]
-    bits = width * 8
     if rk == "six":
         return [0, 8, 63, 64]
     if rk == "uleb":
         return [0, 8] if sym != "site" else [0, 8, (1 << 28) - 1, 1 << 28]
-    adds = [0, 8, -8]
-    exact = bits == 64 or (rk == "abs" and sym == "abs_sym") or (rk == "pc" and sym == "site")
-    if exact and bits == 64:
-        adds += [(1 << 63) - 1, -(1 << 63)]
-    elif exact:
-        adds += [(1 << (bits - 1)) - 1, -(1 << (bits - 1))]
-    if rk == "abs" and sym == "abs_sym" and bits < 64:
-        hi, lo = (1 << bits) - 1, -(1 << (bits - 1))
-        adds += [hi - ABS_VALUE, hi + 1 - ABS_VALUE, lo - ABS_VALUE, lo - 1 - ABS_VALUE]
-    if rk == "pc" and sym == "site" and bits < 64:
-        adds += [1 << (bits - 1), -(1 << (bits - 1)) - 1]
-    return list(dict.fromkeys(adds))
+    return K.field_addends(width, rk, sym, 8)
 
 
 def relocs(t, sym, a, label):
-    names = t.split("+")
-    e = expr(sym, a)
-    if len(names) == 1:
-        return f"    .reloc {label}, R_LARCH_{names[0]}, {e}\n"
-    return (f"    .reloc {label}, R_LARCH_{names[0]}, {e}\n"
-            f"    .reloc {label}, R_LARCH_{names[1]}, {label}\n")
+    return K.reloc_pair("R_LARCH_", t, sym, a, label)
 
 
 def field_cell(t, sym, a, place):
@@ -207,7 +161,6 @@ def field_cell(t, sym, a, place):
 ADDR_T = DATA_S + FUNC_S + ["wu", "abs_sym"]
 NEAR_T = DATA_S + FUNC_S
 CALL_T = FUNC_S + ["wu"]
-NEAR_F = ["loc_f", "gs_f", "go_f"]
 TPADD = "    add.d $a0, $a0, $tp\n"
 TLSCALL = "    bl __tls_get_addr\n"
 
@@ -296,128 +249,49 @@ def insn_cell(name, sym, a):
     return code + fin, expected
 
 
-OUTPUTS = ["static", "nopie", "pie", "shared", "r"]
+def insn_addends(form, spec, sym):
+    _, _, tmpl, how, _ = spec
+    return [0, 8] if "{E}" in tmpl and how == "fin" and sym not in ("wu", "site") else [0]
 
 
 def enumerate_cells():
-    cells = []
-    for t in FIELD:
-        for sym in field_targets(t):
-            for a in field_addends(t, sym):
-                for place in ("text", "data"):
-                    for out in OUTPUTS:
-                        if out == "static" and is_dso(sym):
-                            continue
-                        cells.append(dict(arch=ARCH, fam="field", rtype=t, sym=sym, addend=a,
-                                          place=place, out=out))
-    for name, (rtype, targets, tmpl, how, _) in INSN.items():
-        for sym in targets:
-            adds = [0, 8] if "{E}" in tmpl and how == "fin" and sym not in ("wu", "site") \
-                else [0]
-            for a in adds:
-                for out in OUTPUTS:
-                    if out == "static" and is_dso(sym):
-                        continue
-                    cells.append(dict(arch=ARCH, fam="insn", rtype=rtype, form=name, sym=sym,
-                                      addend=a, place="text", out=out))
-    for c in cells:
-        c["id"] = cell_id(c)
-    return cells
+    return K.enumerate_cells(ARCH, FIELD, field_targets, field_addends, INSN, insn_addends)
 
 
-def cell_id(c):
-    a = c["addend"]
-    a = f"p{a:x}" if a >= 0 else f"m{-a:x}"
-    form = c.get("form", c["rtype"]).replace("+", "_")
-    return f"{ARCH}-{c['fam']}-{form}-{c['sym']}-{a}-{c['place']}-{c['out']}"
+PROLOGUE = ["    addi.d $sp, $sp, -32", "    st.d $ra, $sp, 24", "    st.d $s0, $sp, 16",
+            "    st.d $s1, $sp, 8"]
+EPILOGUE = ["    ld.d $s1, $sp, 8", "    ld.d $s0, $sp, 16", "    ld.d $ra, $sp, 24",
+            "    addi.d $sp, $sp, 32", "    ret"]
 
 
 def cell_source(c):
-    tsite = dsite = None
-    if c["fam"] == "field":
-        code, tsite, dsite, expected = field_cell(c["rtype"], c["sym"], c["addend"], c["place"])
-    else:
-        code, expected = insn_cell(c["form"], c["sym"], c["addend"])
-    src = [
-        "    .text",
-        "    .globl observe",
-        "    .type observe, @function",
-        "    .balign 4",
-        "observe:",
-        "    addi.d $sp, $sp, -32",
-        "    st.d $ra, $sp, 24",
-        "    st.d $s0, $sp, 16",
-        "    st.d $s1, $sp, 8",
-        code.rstrip("\n"),
-        "    ld.d $s1, $sp, 8",
-        "    ld.d $s0, $sp, 16",
-        "    ld.d $ra, $sp, 24",
-        "    addi.d $sp, $sp, 32",
-        "    ret",
-        "    .size observe, .-observe",
-    ]
-    if c["sym"] in TLS and c["sym"] not in ("tl_loc", "tg_s"):
-        src.append(f"    .type {c['sym']}, @tls_object")
-    if tsite:
-        src.append("    .text\n" + tsite)
-    if dsite:
-        src.append("    .data\n" + dsite)
-    src.append(SAME_OBJECT_DEFS)
-    return "\n".join(src) + "\n", expected
-
-
-def _head(name, vis, glob):
-    s = ""
-    if glob:
-        s += f"    .globl {name}\n"
-    if vis:
-        s += f"    .{vis} {name}\n"
-    return s
+    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS)
 
 
 def data_def(name, vis=None, glob=True):
-    return (f"    .data\n    .balign 16\n{_head(name, vis, glob)}    .type {name}, @object\n"
+    return (f"    .data\n    .balign 16\n{K.head(name, vis, glob)}    .type {name}, @object\n"
             f"    .size {name}, 32\n{name}:\n    .dword {magic(name):#x}\n    .zero 24\n")
 
 
 def func_def(name, vis=None, glob=True):
-    return (f"    .text\n    .balign 4\n{_head(name, vis, glob)}    .type {name}, @function\n"
+    return (f"    .text\n    .balign 4\n{K.head(name, vis, glob)}    .type {name}, @function\n"
             f"{name}:\n    li.d $a0, {magic(name):#x}\n    ret\n    .size {name}, 20\n")
 
 
 def ifunc_def(name, vis=None, glob=True):
-    return (f"    .text\n    .balign 4\n{_head(name, vis, glob)}"
+    return (f"    .text\n    .balign 4\n{K.head(name, vis, glob)}"
             f"    .type {name}, @gnu_indirect_function\n{name}:\n{NOREL}"
             f"    la.pcrel $a0, {name}_impl\n{POP}    ret\n    .size {name}, 12\n{name}_impl:\n"
             f"    li.d $a0, {magic(name):#x}\n    ret\n")
 
 
 def tls_def(name, vis=None, glob=True):
-    return (f"    .section .tdata,\"awT\",@progbits\n    .balign 8\n{_head(name, vis, glob)}"
+    return (f"    .section .tdata,\"awT\",@progbits\n    .balign 8\n{K.head(name, vis, glob)}"
             f"    .type {name}, @tls_object\n    .size {name}, 8\n{name}:\n"
             f"    .dword {magic(name):#x}\n")
 
 
-NOTE = '    .section .note.GNU-stack,"",@progbits\n'
-SAME_OBJECT_DEFS = "".join([
-    func_def("loc_f", glob=False), func_def("gs_f"), func_def("ps_f", "protected"),
-    tls_def("tl_loc", glob=False), tls_def("tg_s"),
-    data_def("loc_d", glob=False), data_def("gs_d"), data_def("hs_d", "hidden"),
-    data_def("ps_d", "protected"),
-    ifunc_def("if_l", glob=False), ifunc_def("if_s"), ifunc_def("if_h", "hidden"),
-    "    .weak wu\n", NOTE,
-])
-OTHER_OBJECT = "".join([
-    data_def("go_d"), data_def("ho_d", "hidden"), data_def("po_d", "protected"),
-    func_def("go_f"), func_def("ho_f", "hidden"), func_def("po_f", "protected"),
-    ifunc_def("if_o"), tls_def("tg_o"), tls_def("th_o", "hidden"),
-    f"    .globl abs_sym\n    abs_sym = {ABS_VALUE:#x}\n", NOTE,
-])
-LIBDEF = "".join([
-    data_def("dso_d"), data_def("dso_pd", "protected"), func_def("dso_f"),
-    func_def("dso_pf", "protected"), ifunc_def("dso_if"), tls_def("dso_tls"), NOTE,
-])
-
+SAME_OBJECT_DEFS, OTHER_OBJECT, LIBDEF = K.objects(data_def, func_def, ifunc_def, tls_def)
 DYN_TYPES = {0: "NONE", 3: "RELATIVE", 4: "COPY", 5: "JUMP_SLOT", 6: "DTPMOD", 7: "DTPMOD",
              8: "DTPOFF", 9: "DTPOFF", 10: "TPOFF", 11: "TPOFF", 12: "IRELATIVE",
              13: "TLSDESC", 14: "TLSDESC"}
