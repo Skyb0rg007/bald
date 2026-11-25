@@ -1199,12 +1199,13 @@ fn guard_pointer_images_patch_other_objects() {
     link(&t, &objects);
     let sections = readobj(&["--sections"], &t.path("app.exe"));
     assert!(!sections.contains("Name: .00cfg"), "merged into .rdata: {sections}");
-    code(40);
+    // (Wine reports the exit code's low byte: the sums stay under 256.)
+    code(20);
     assert_patched(&link(&t, &objects), "an edit beside the guard pointers");
-    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-guard"), 780);
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-guard"), 190);
     runtime(9);
     assert_full(&link(&t, &objects), "the guard pointers' object", "contributes to .00cfg");
-    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-guard"), 780);
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-guard"), 190);
 }
 
 /// `<cstdio>` adds `/FAILIFMISMATCH:_CRT_STDIO_ISO_WIDE_SPECIFIERS=0` to an
@@ -1230,10 +1231,11 @@ fn edits_may_add_failifmismatch_pairs_the_image_agrees_on() {
     let a = edited("", 3);
     let objects: [&Path; 2] = [&a, &other];
     link(&t, &objects);
-    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n", 40);
+    // (Wine reports the exit code's low byte: the sums stay under 256.)
+    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n", 20);
     assert_patched(&link(&t, &objects), "a pair the image agrees on");
-    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 780);
-    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n#pragma comment(linker, \"/FAILIFMISMATCH:Other=1\")\n", 41);
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 190);
+    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n#pragma comment(linker, \"/FAILIFMISMATCH:Other=1\")\n", 21);
     assert_full(&link(&t, &objects), "a key the image lacks", "does not already agree on");
-    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 820);
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 210);
 }
