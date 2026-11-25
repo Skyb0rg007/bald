@@ -366,8 +366,6 @@ fn rename_debug_map(
     index: &mut bald_macho_patch_snapshot::DebugMap,
     pages: &mut Pages<'_, '_>,
 ) -> Result<(), String> {
-    const N_SO: u8 = 0x64;
-    const N_OSO: u8 = 0x66;
     let mut resolver = bald_macho_debug::OsoPathResolver::default();
     let mut resolve = |pairs: &[(String, String)]| -> Result<NativeRenames, String> {
         (pairs.iter())
@@ -406,15 +404,9 @@ fn rename_debug_map(
         let mut symbols = vec![0u8; nsyms * 16];
         file.read_exact_at(&mut symbols, symoff as u64)
             .map_err(|_| String::from("the output's symbol table cannot be read"))?;
-        index.names = (symbols.as_chunks::<16>().0.iter())
-            .filter(|symbol| matches!(symbol[4], N_OSO | N_SO))
-            .map(|symbol| {
-                let at = stroff + u32::from_le_bytes(symbol[..4].try_into().unwrap_or_default()) as usize;
-                let (whole, path) = name_hashes(&name_at(pages, at, end)?);
-                Some(DebugName { at: (at as u64) << 1 | u64::from(symbol[4] == N_OSO), whole, path })
-            })
-            .collect::<Option<_>>()
-            .ok_or_else(|| String::from("the output's string table cannot be read"))?;
+        index.names =
+            bald_macho_patch_snapshot::debug_names::find(&symbols, stroff, end, |at, end| name_at(pages, at, end))
+                .ok_or_else(|| String::from("the output's string table cannot be read"))?;
         index.image = image.uuid;
     }
     for entry in &mut index.names {
@@ -429,7 +421,7 @@ fn rename_debug_map(
             pages.write(at, new).ok_or_else(|| String::from("the output's string table cannot be written"))?;
             let now =
                 name_at(pages, at, end).ok_or_else(|| String::from("the output's string table cannot be read"))?;
-            (entry.whole, entry.path) = name_hashes(&now);
+            (entry.whole, entry.path) = bald_macho_patch_snapshot::debug_names::name_hashes(&now);
         }
     }
     Ok(())
@@ -448,12 +440,6 @@ fn name_at(pages: &Pages<'_, '_>, at: usize, end: usize) -> Option<Vec<u8>> {
         }
         len *= 4;
     }
-}
-
-/// A debug-map name's hashes, as `DebugName` records them.
-fn name_hashes(name: &[u8]) -> (u64, u64) {
-    let path = name.iter().position(|&byte| byte == b'(').unwrap_or(name.len());
-    (bald_input_fingerprint::probe_hash(name), bald_input_fingerprint::probe_hash(&name[..path]))
 }
 
 /// Old and new object names: whole archive-member names, spelled under the

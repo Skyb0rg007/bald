@@ -26,6 +26,7 @@ bald-input-archive = { path = "../bald-input-archive" }
 bald-input-load = { path = "../bald-input-load" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
+memmap2.workspace = true
 
 [lints]
 workspace = true

@@ -9,6 +9,7 @@
 
 use bald_cache_codec::{Cursor, write_blob, write_u64, write_usize};
 
+pub mod debug_names;
 pub mod fingerprint;
 pub mod loading;
 pub mod names;

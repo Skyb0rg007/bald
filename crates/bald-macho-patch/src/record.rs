@@ -56,6 +56,14 @@ pub fn record_after_link<'link>(
             bald_output_retain::forget(cache);
             return;
         }
+        // Where the debug map names objects, which the first patch would
+        // otherwise read the whole symbol table to find.
+        let snapshot = snapshot.map(|mut snapshot| {
+            if let Some(names) = uuid.and_then(|uuid| debug_names(&output, uuid)) {
+                snapshot.debug_map = bald_macho_patch_snapshot::DebugMap { image: snapshot.uuid, names };
+            }
+            snapshot
+        });
         if snapshot.and_then(|snapshot| snapshot.save(&snapshot_path)).is_none() {
             let _ = std::fs::remove_file(&snapshot_path);
         }
@@ -123,6 +131,16 @@ fn input_bytes<'link>(context: &InputContext<'link>, path: &Path, data: &'link [
         data,
         members: Some(members.into_iter().map(|member| (member.name, member.data)).collect()),
     })
+}
+
+/// [`bald_macho_patch_snapshot::debug_names::in_image`] of the output,
+/// if it is the image whose UUID is `uuid`.
+fn debug_names(output: &Path, uuid: [u8; 16]) -> Option<Vec<bald_macho_patch_snapshot::DebugName>> {
+    let file = std::fs::File::open(output).ok()?;
+    // SAFETY: a read-only view of the published output, which links replace
+    // by renaming a staged file over it but where no staging file can be made.
+    let image = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    (image_uuid(&image) == Some(uuid)).then(|| bald_macho_patch_snapshot::debug_names::in_image(&image)).flatten()
 }
 
 /// The output's first 64 KiB, which hold its load commands.
