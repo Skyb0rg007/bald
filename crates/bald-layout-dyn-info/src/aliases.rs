@@ -251,7 +251,6 @@ fn alias_binds_to_copy(
         return crate::base::dynamic_metadata(global, resolution, effective)
             .is_some_and(|metadata| metadata.source.dso() == Some(source));
     }
-    // retained providers; discarded --as-needed inputs cannot shadow them.
     !retained
         .iter()
         .take_while(|&&provider| provider != source)

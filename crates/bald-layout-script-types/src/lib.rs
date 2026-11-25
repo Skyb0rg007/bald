@@ -70,7 +70,7 @@ pub enum ScriptItem {
     },
     /// `. = ALIGN(n)`.
     Align(u64),
-    /// `. = <expr>`: the location counter moved to an address the script computed — the kernel's `.text` aligns a thunk to a 2 MB alias this way. The expression is evaluated by layout, which is the only place that knows what the symbols in it are worth, so the item carries only the assignment's id.
+    /// `. = <expr>`; layout evaluates it, so the item carries only the assignment's id.
     SetDot { id: AssignId },
     /// `. += n`.
     Advance(u64),
@@ -82,7 +82,7 @@ pub enum ScriptItem {
     Fill { pattern: Vec<u8> },
     /// The common symbols allocated in this section (`*(COMMON)`).
     Commons { align: u64, size: u64 },
-    /// A section the linker makes (`.got`, the build-id note) that a pattern here claims, as ld's patterns claim the sections of its own internal input: its bytes go here, at whatever size it has by then.
+    /// A linker-made section (`.got`, the build-id note) that a pattern here claims.
     Synthetic { name: &'static [u8] },
     /// Cold GNU dynamic-relocation input reservation, replaced after sizing.
     RelocationSlot { spec: bald_script_sections::InputSpecId },
@@ -335,7 +335,6 @@ pub struct ReplayOut {
     pub synthetic_padding: u64,
     /// (block, offset) for each `Merged` item.
     pub merged: Vec<(u32, u64)>,
-    /// The section's size.
     pub size: u64,
 }
 /// Output-name bindings used by binning and script expressions.
@@ -520,7 +519,6 @@ pub struct Frag {
     pub in_off: u32,
     /// Record length including the 4-byte length field.
     pub len: u32,
-    /// Assigned offset within the output .eh_frame section.
     pub out_off: u64,
     pub kind: FragKind,
 }

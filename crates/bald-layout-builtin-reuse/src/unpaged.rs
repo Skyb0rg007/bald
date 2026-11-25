@@ -1,4 +1,3 @@
-//! GNU unpaged LOAD grouping after explicit section VMAs are known.
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::SHF_TLS;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

@@ -149,7 +149,6 @@ fn layout_retained(
         });
     }
 
-    // Group them into segments.
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut backwards = false;
     let (mut writable, mut executable, mut lead_perm) = (false, false, 0);

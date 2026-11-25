@@ -422,9 +422,7 @@ fn scan_merge_string_hash<const H2: bool>(strings: MergeStringData<'_>) -> (usiz
 #[inline(always)]
 fn scan_merge_string_hash<const H2: bool>(strings: MergeStringData<'_>) -> (usize, u64, u64) {
     let data = strings.bytes();
-    // Byte-at-a-time, as the 64-bit path's own tail scan already is: this
-    // fallback exists for non-64-bit targets, and carrying a dependency for
-    // it alone is not worth it.
+    // Byte-at-a-time; only non-64-bit targets use this fallback.
     let len = strings.first_nul_from(0) + 1;
     let mut h = FxHasher::default();
     h.write(&data[..len]);
@@ -492,10 +490,8 @@ pub fn for_each_fragment(
             bail!("{}: SHF_STRINGS merge section is not NUL-terminated", obj.name);
         };
         debug_assert!(std::ptr::eq(strings.bytes(), data));
-        // Tiny sections (every object's `.comment`) use a plain byte loop:
-        // setting up the fused word scanner costs more than the whole
-        // section. Larger ones find each terminator while computing its
-        // FxHash.
+        // Tiny sections (every object's `.comment`) use a plain byte loop;
+        // larger ones find each terminator while computing its FxHash.
         let mut start = 0usize;
         let unit = shdr.sh_entsize as usize;
         if unit > 1 {
@@ -711,9 +707,7 @@ fn scan_merge_sections_large_pipelined<'link>(
     loaded_indices: &[usize],
     pipeline: &MergePipeline<'link>,
 ) -> Result<ScannedSections<'link, LARGE_MERGE_OFFSETS>> {
-    // Preserve the existing whole-section shortcut for its deliberately
-    // narrow small-byte regime. Large debug links exceed this budget and use
-    // the per-member scans below.
+    // The whole-section shortcut is for small links only.
     let total_bytes = merge_input_bytes(files, merge_inputs);
     if bald_performance_policy::merge::PRODUCTION.whole_dedup(merge_inputs.len(), total_bytes) {
         return scan_merge_sections::<LARGE_MERGE_SHARDS, LARGE_MERGE_OFFSETS>(

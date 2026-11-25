@@ -62,7 +62,7 @@ enum LazyDefinition {
 /// `lazy_definition` for every name in `expected` at once: a definition of
 /// the name itself (versioned when it holds `@`), or a `name@@VER` alias.
 /// Only `defaults`, the lazy definitions that may spell `@@`, are searched
-/// for aliases: scanning every (long, cold) name for one was most of the cost.
+/// for aliases.
 fn expected_definitions<'a>(
     (lazy, defaults): (&[&'a [u8]], &[&'a [u8]]),
     expected: &FxHashSet<Vec<u8>>,

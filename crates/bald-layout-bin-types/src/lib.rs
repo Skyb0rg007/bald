@@ -331,13 +331,11 @@ const _: () = assert!(std::mem::size_of::<PreLayout<'static>>() <= 16);
 /// Split so the caller can run the relocation scan CONCURRENTLY with the
 /// tail — the scan reads only placement `out_sec` values and a snapshot of
 /// these output sections' flags, while the tail mutates offsets/sizes and
-/// appends sections (see bald-layout's build).
+/// appends sections.
 pub struct BinCore<'link> {
     pub outsecs: OutSecs,
     pub placements: Vec<&'link mut [Placement]>,
-    /// Per file, the only sections a placement can give an output section
-    /// (classification's active words, `shndx << 8 | class`), or `None` when
-    /// any can: later passes visit these instead of every section.
+    /// See `Bin::placement_candidates`.
     pub placement_candidates: Vec<Option<&'link [u32]>>,
     /// The body of each script output section, ready to replay against the
     /// address layout gives it. Empty without a script.
@@ -346,8 +344,7 @@ pub struct BinCore<'link> {
     pub property_inputs: Vec<InputSectionId>,
     pub riscv_attribute_inputs: Vec<InputSectionId>,
     pub priority_inputs: Vec<InputSectionId>,
-    /// SHF_LINK_ORDER inputs. Empty for almost every link; when it is not,
-    /// layout has ordering to honor.
+    /// SHF_LINK_ORDER inputs; empty for almost every link.
     pub link_order_inputs: Vec<InputSectionId>,
     pub stack_exec: bool,
     pub link_warnings: Vec<LinkWarning<'link>>,

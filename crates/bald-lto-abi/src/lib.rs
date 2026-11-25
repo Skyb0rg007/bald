@@ -78,7 +78,7 @@ pub unsafe fn format_message(format: *const c_char, words: MessageWords) -> Stri
         let written =
             unsafe { libc::snprintf(buffer.as_mut_ptr().cast(), buffer.len(), format, a0, a1, a2, a3, a4, a5, a6, a7) };
         let Ok(written) = usize::try_from(written) else {
-            // SAFETY: as above, the format is NUL-terminated.
+            // SAFETY: the format is NUL-terminated.
             return unsafe { CStr::from_ptr(format) }.to_string_lossy().into_owned();
         };
         if written < buffer.len() {

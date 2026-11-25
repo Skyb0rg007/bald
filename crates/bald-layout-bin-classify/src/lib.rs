@@ -108,7 +108,6 @@ impl PreClass<'_> {
 
 /// One file's name-heavy classification. `active` is the compact stream of
 /// (section index, class) records which survived the classification pre-pass.
-/// No dense table is needed: every consumer walks only this stream.
 #[derive(Clone, Copy)]
 pub struct PreFile<'link> {
     pub active: ActiveSet<'link>,
@@ -391,7 +390,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         }
         // These types are never placed, and their names are deliberately
         // left lazy by the parser. Test the structural verdict before asking
-        // for a name; `.rela.*` alone mirrors ~12 MB of mangled names on W8.
+        // for a name.
         if !obj.sec_class[shndx].named() || bald_elf_section_contracts::empty_arm_exidx(obj, shndx) {
             continue;
         }
@@ -714,8 +713,7 @@ pub struct FileBin<'link> {
     pub chunks: Chunks<'link>,
     pub stack_exec: bool,
     /// Section indices classified Merge / Property / RiscvAttrs, so the
-    /// serial fold visits them directly instead of re-scanning every class
-    /// of every file (a full pass over all sections in the link).
+    /// serial fold visits them directly.
     pub merge_secs: &'link [SectionId],
     pub special_secs: &'link [SectionId],
     /// Init/fini-array contributors compacted during classification.

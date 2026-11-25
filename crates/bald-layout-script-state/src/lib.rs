@@ -711,7 +711,6 @@ pub struct PassInputs<'a> {
     /// The linker-made sections' sizes before the walk (see `LinkerMade`).
     pub linker_made: &'a [LinkerMade],
 }
-/// Validate page size and section/command identities in anchors, order and plans.
 pub fn region_index(sections: &Sections, regions: &[Region], name: &[u8]) -> Result<usize> {
     let resolved = sections.region_of(name);
     regions.iter().position(|region| region.name == resolved).ok_or_else(|| {

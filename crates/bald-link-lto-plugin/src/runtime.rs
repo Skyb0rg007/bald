@@ -348,7 +348,6 @@ pub fn retain_shared(
     bald_lto_rescan::omit_root_ir_references(keys, raw, roots, &libraries, &live, &mut scan);
     bald_resolve_extract_worklist::held::rooted_ir_libraries((keys, raw, None), roots, &libraries, &live, &mut scan);
     let versioned = libraries.iter().any(|&i| matches!(&raw[i], RawInput::Dso(dso) if dso.has_version_definitions));
-    // A group with no additional input facts shares its initial retention
     let first_read = (versioned && bald_resolve_extract_types::demand::distinct_group_reads(raw, &live))
         .then(|| bald_resolve_extract_demand::first_read_libraries(keys, raw, &libraries, &live, &mut scan));
     let query = |scan: &mut Option<bald_resolve_extract_demand::DemandScan>| {

@@ -62,9 +62,8 @@ pub fn order(tables: DynsymTables<'_>, gnu_hash_emitted: bool, sysv_hash_emitted
     }
     let entries = bucket_order(&buckets, shape.nbucket);
 
-    // Renumber and gather every table in the new order. An export table of
-    // half a million names made this a serial chain of cache misses on
-    // layout's critical path; each slot depends only on `entries`.
+    // Renumber and gather every table in the new order; each slot depends
+    // only on `entries`.
     let tail_globals = globals - first;
     let index_of = |k: usize| DynamicSymbolId::from_usize_unchecked(first + 1 + k);
     match map.dense_mut() {

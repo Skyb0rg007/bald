@@ -41,7 +41,6 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     let MergeDedupContext { storage, naming, files, gc_sections, script, merge_inputs } = context;
     debug_assert_eq!(OFFSETS, SHARDS + 1);
     // Prove the u32 fragment-offset bound before GC compacts the shards.
-    // no branch is added to either per-fragment dedup loop.
     if gc_sections {
         for shard in &pd.shards {
             for (ni, &size) in shard.sizes.iter().enumerate() {

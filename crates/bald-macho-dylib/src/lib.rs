@@ -235,7 +235,6 @@ fn parse_dylib_bytes_impl(
         allowable_clients,
     })
 }
-/// Does this file look like a TAPI text stub (.tbd)?
 pub fn is_tbd(data: &[u8]) -> bool {
     // Bytes, not text: 64 bytes may end inside a UTF-8 sequence. TAPI v1
     // opens with a bare `---`; the later YAML versions name their tag.

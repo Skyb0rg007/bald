@@ -57,7 +57,6 @@ use bald_resolve_types::{Definition, Resolution};
 /// 0x800 (the low part's sign extension).
 const PCALA_REACH: (i64, i64) = (-(1 << 31) + 0x800, (1 << 31) - 0x1800);
 
-/// Everything a planning pass reads.
 #[derive(Clone, Copy)]
 pub struct RelaxInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
@@ -110,7 +109,6 @@ fn fits(value: i64, bits: u32) -> bool {
     (-half..half).contains(&value)
 }
 
-/// One section's planning context.
 struct Section<'s, 'a, 'link> {
     inputs: &'s RelaxInputs<'a, 'link>,
     file: FileId,

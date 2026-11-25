@@ -19,7 +19,6 @@ const FB_WEAK: u32 = 1 << 4;
 const FB_COMMON: u32 = 1 << 5;
 const FB_GLOBAL: u32 = 1 << 10;
 const FB_FORMAT_SPECIFIC: u32 = 1 << 11;
-/// The little-endian word at `offset`.
 pub fn word(bytes: &[u8], offset: usize) -> Result<usize> {
     let bytes = bytes
         .get(offset..offset.checked_add(4).context("symbol table offset overflow")?)

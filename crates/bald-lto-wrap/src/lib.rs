@@ -46,7 +46,6 @@ impl Layout {
         }
     }
 
-    /// The natural word: 8 bytes for ELF64, 4 for ELF32.
     fn word(self) -> usize {
         if self.wide { 8 } else { 4 }
     }
@@ -81,7 +80,6 @@ fn read_sections(data: &[u8]) -> Option<Table> {
         return None;
     }
     let layout = Layout { wide: *data.get(4)? == 2, big: *data.get(5)? == 2 };
-    // MIPS64 packs relocation info differently; leave it alone.
     if layout.get(data, 18, 2)? == u64::from(EM_MIPS) {
         return None;
     }

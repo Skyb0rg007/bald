@@ -309,9 +309,8 @@ pub fn load_archive<'link>(
         })
         .collect();
     // A Rust rlib is a crate on the dependency graph, and a link needs
-    // nearly all of its codegen units (96% of 25,000 members in Bald's debug
-    // link), so scanning its members' symbols before parsing the selected
-    // ones parses them twice. Parse it outright.
+    // nearly all of its codegen units, so scanning its members' symbols
+    // before parsing the selected ones parses them twice. Parse it outright.
     let rlib = path.extension().is_some_and(|extension| extension == "rlib");
     if bitcode.is_empty()
         && !whole_archive

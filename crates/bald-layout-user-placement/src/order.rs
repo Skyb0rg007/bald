@@ -67,7 +67,6 @@ pub struct OrderInputs<'a> {
     pub headers_size: &'a dyn Fn(u64) -> u64,
     /// Whether a section belongs to RELRO (always false when it is off).
     pub relro: &'a dyn Fn(&OutputSection) -> bool,
-    /// The image is dynamically linked.
     pub dynamic: bool,
 }
 

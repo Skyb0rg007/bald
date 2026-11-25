@@ -257,7 +257,6 @@ struct Entry<'link> {
     tail_of: Option<usize>,
 }
 
-/// One class's block and its size.
 fn merge<'link>(
     storage: &'link LinkStorage,
     out_sec: OutputSectionId,

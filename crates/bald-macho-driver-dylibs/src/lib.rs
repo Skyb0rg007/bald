@@ -616,8 +616,7 @@ fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> M
 /// large stubs, the ones some object defines. Stubs export a few thousand
 /// names and a debug Rust link imports millions, so the stubs' names are
 /// the table and each object's references probe it, with the hashes
-/// computed when the objects were parsed. Building a set of the imports
-/// instead took 25 ms of a 320 ms link.
+/// computed when the objects were parsed.
 fn keep_imported_exports(
     dylibs: &mut [MachoDylib],
     (is_stub, aliases): (&[bool], &[Option<usize>]),

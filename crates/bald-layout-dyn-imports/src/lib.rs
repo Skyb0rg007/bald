@@ -84,8 +84,7 @@ pub fn classify(
             || policy.arch.is_riscv()
             || matches!(policy.arch, Arch::S390x | Arch::Sparc64 | Arch::M68k)
             || policy.arch.is_sh4());
-    // Large shared links import over a million symbols; each needs two hash
-    // lookups, so classify them in parallel and keep only the assembly serial.
+    // Each import needs two hash lookups: classify in parallel, assemble serially.
     let outcomes: Vec<Result<Outcome>> = import_order
         .par_iter()
         .map(|&global_index| {

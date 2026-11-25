@@ -477,7 +477,6 @@ fn link_inner(
         diagnostics.warn(format_args!("{text}"))
     })
     .map_err(anyhow::Error::msg)?;
-    // Partial links use their own writer.
     if relocatable {
         macho_args.validate_partial_options().map_err(anyhow::Error::msg)?;
         if explicit_dylibs > 0 {

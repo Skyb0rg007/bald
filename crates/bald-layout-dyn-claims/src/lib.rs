@@ -321,8 +321,6 @@ fn separate_pool(
     first
 }
 
-/// GNU combreloc gives unclaimed loader and PLT relocations one ELF header,
-/// while keeping their payload spans distinct for writers and dynamic tags.
 /// Whether a script plan item already places output section `id`, named
 /// `name`.
 fn claims(item: &ScriptItem, name: &[u8], id: bald_layout_merge_types::OutputSectionId) -> bool {

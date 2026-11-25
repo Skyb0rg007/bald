@@ -286,9 +286,7 @@ pub fn order_keys(
                     }
                     // A section with contents never goes after a NOBITS one
                     // of its own class: everything between them would have
-                    // to be materialised in the file, which is how a
-                    // `.dynamic` orphan behind the kernel decompressor's
-                    // `.pgtable` added 240 KB of zeroes to the boot image.
+                    // to be materialised in the file.
                     let contentful = !o.is_nobits();
                     let mut same = script_secs
                         .iter()

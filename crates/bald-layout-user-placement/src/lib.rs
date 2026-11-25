@@ -1,8 +1,3 @@
-//! Placement the command line asks for on top of the ordinary layout:
-//! `--section-order` (see [`order`]), the `-z separate-*` padding between
-//! LOAD segments, `-Trodata-segment` and `-Tldata-segment`, and
-//! `--physical-image-base`.
-
 pub mod empty_data;
 pub mod order;
 

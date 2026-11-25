@@ -127,7 +127,7 @@ impl<'link> Prescanned<'link> {
 /// `discarded`, when given, drops the merge sections GC swept since the
 /// classification.
 fn collect_merge_inputs(pre: &PreClass, discarded: Option<&[Option<Vec<bool>>]>) -> Vec<InputSectionId> {
-    // Per file in parallel (Chrome: millions of active sections), then in order.
+    // Per file in parallel, then in order.
     let per_file: Vec<Vec<InputSectionId>> = (pre.per_file.par_iter().enumerate())
         .map(|(fi, pfile)| {
             let mask = discarded.and_then(|discarded| discarded[fi].as_deref());
@@ -223,7 +223,7 @@ pub fn prescan_merge_with<'link>(
     }
 }
 
-/// The most merge input the grouped scan takes (ClickHouse release: 127 MB).
+/// The most merge input the grouped scan takes.
 const GROUPED_MAX_BYTES: u64 = 512 << 20;
 
 /// The grouped route (`bald_layout_bin_merge_grouped`) for a giant uncached
@@ -242,9 +242,7 @@ fn prescan_grouped<'link>(
         return Ok(None);
     }
     let bytes: u64 = merge_inputs.iter().map(|s| files[s.file().index()].sections[s.section().index()].sh_size).sum();
-    // Per-fragment records cost 32 bytes each. On a debug link's string
-    // tables (ClickHouse debug: 3.8 GB) faulting them in made the link 5%
-    // slower than the per-section route.
+    // Per-fragment records cost 32 bytes each; past this they cost more than they save.
     if bytes >= GROUPED_MAX_BYTES {
         return Ok(None);
     }
@@ -316,9 +314,7 @@ fn prescan_grouped<'link>(
 }
 
 /// Hand the pass's scan tables to the warm-relink cache in ONE batch, then
-/// drop the per-section cache-hit flags. Every caller of
-/// `scan_merge_sections` funnels through here, so the recording is always
-/// the batched (single lock pair) form.
+/// drop the per-section cache-hit flags.
 fn record_and_strip<'link, const OFFSETS: usize>(
     cache_session: CacheRecorder<'link>,
     files: &[FileRef<'link>],

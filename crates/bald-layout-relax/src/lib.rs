@@ -26,8 +26,6 @@ use bald_riscv_encoding::{absolute_or_tls, is_pcrel_hi20, padding_alignment};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
-/// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
-/// offset — i.e. did the assembler bless this relocation as relaxable?
 fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
     relas.get(i + 1).is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas.at(i).r_offset)
 }
@@ -53,9 +51,6 @@ fn pcrel_low_label(rela: &Rela, (symbols, extended): (&[Sym], &[u32]), shndx: us
 }
 /// Section-local lookup for PC-relative gp relaxation. A low part names a
 /// label at its high instruction, rather than the high part's target symbol.
-/// Build this lazily: most sections have no gp-reachable PC-relative pairs.
-/// Store the usual single low part directly in the offset index. Only aliases
-/// need a secondary buffer, avoiding an extra pointer chase for ordinary pairs.
 #[derive(Default)]
 struct PcRelPairs {
     lows: LabelIndex<u32>,
@@ -163,8 +158,6 @@ impl PcRelPairs {
     }
 }
 // One or two pairs do not repay heap allocations for a hash index.
-// Both paths share the same high-kind and low-label rules; larger sections
-// retain the indexed lookup to avoid quadratic scans.
 fn collect_pcrel_rebases(
     relas: &Relocations<'_>,
     symbols: (&[Sym], &[u32]),
@@ -193,9 +186,6 @@ fn collect_pcrel_rebases(
 /// end up reading from.
 const GP_REG: u8 = 3;
 const TP_REG: u8 = 4;
-/// Is a thread-local within the 2 KB an access off `tp` can reach? Unlike
-/// the gp window this needs no margin: a variable's offset inside the TLS
-/// block does not move when text shrinks.
 /// Where a gp-relative access may point: the sections near `gp`, each with
 /// the margin its distance to gp can drift by.
 struct GpWindow {
@@ -384,8 +374,7 @@ pub struct RelaxLayout<'a, 'link> {
 /// Whether each global's address moves with the section it lies in, so that
 /// the drift bounds hold for it. An absolute symbol stays put, and a
 /// linker-defined one is only finalized with the relaxed layout; mold leaves
-/// both unrelaxed too. Settled once per global: asking per relocation chased
-/// the definition into another file's symbol table for every call.
+/// both unrelaxed too.
 fn movable_globals(layout: &RelaxLayout<'_, '_>) -> Vec<bool> {
     layout
         .resolution
@@ -448,8 +437,6 @@ fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
     let gp = GpWindow::new(&layout);
     let movable = if layout.relax { movable_globals(&layout) } else { Vec::new() };
     // A page or less of surviving code cannot repay parallel planning.
-    // Keep tiny post-GC plans and small input sets in one task. A startup
-    // object beside one substantial code object supplies no useful split.
     let code_bytes: u64 =
         layout.outsecs.iter().filter(|section| section.flags & SHF_EXECINSTR != 0).map(|section| section.size).sum();
     let files_per_task = if code_bytes <= 4096 || files.len() <= 4 {
@@ -543,11 +530,8 @@ impl Agreement {
                 entry.1 |= r.rtype() == R_RISCV_HI20;
             }
             let ok = match r.rtype() {
-                // TLS local-exec: a `lui`, an `add tp`, and one or more
-                // accesses. When the variable sits within 2 KB of the
-                // thread pointer — which is where nearly every one of them
-                // is — the high/add instructions are dead weight and every
-                // access can name `tp` directly.
+                // TLS local-exec: a `lui`, an `add tp`, and accesses. Within 2 KB
+                // of tp the high/add instructions go and every access names `tp`.
                 R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
                     relaxable(relas, i)
                         && tp_reachable(
@@ -710,7 +694,7 @@ impl Section<'_, '_, '_> {
                     rebase.push((off as u32, TP_REG));
                 }
                 // An absolute `lui`/`%lo` pair whose symbol sits in the
-                // small-data window: the high part goes, and every low part
+                // small-data window: the high part goes.
                 R_RISCV_HI20 if gp_ok(rela.sym()) => {
                     dels.push((off as u32, 4));
                     deleted += 4;

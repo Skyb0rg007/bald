@@ -499,7 +499,6 @@ impl<'link> LtoPlugin<'link> {
         with_callback_context(&mut context, invoke)
     }
 
-    /// Fail with the errors the plugin reported during its last call.
     fn check_errors(&mut self) -> Result<()> {
         let errors = std::mem::take(&mut self.host.errors);
         if errors.is_empty() {
@@ -638,8 +637,7 @@ impl<'link> LtoPlugin<'link> {
 
     /// The GNU linker-plugin ABI exchanges Unix file descriptors and its
     /// production implementations are shared objects. PE/COFF links do not
-    /// use it; diagnose an explicitly requested ELF LTO plugin instead of
-    /// compromising the native Windows linker path with emulation.
+    /// use it; diagnose an explicitly requested ELF LTO plugin.
     #[cfg(windows)]
     pub fn load(
         path: &str,

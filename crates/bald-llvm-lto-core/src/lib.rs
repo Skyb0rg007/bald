@@ -9,7 +9,6 @@ use std::{
     ffi::{CStr, c_char, c_void},
     path::Path,
 };
-/// A symbol's visibility, as libLTO reports it.
 pub const LTO_SYMBOL_DEFINITION_MASK: u32 = 0x0000_0700;
 pub const LTO_SYMBOL_DEFINITION_UNDEFINED: u32 = 0x0000_0400;
 pub const LTO_SYMBOL_DEFINITION_WEAKUNDEF: u32 = 0x0000_0500;

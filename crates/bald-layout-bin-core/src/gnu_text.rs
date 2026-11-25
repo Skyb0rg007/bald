@@ -1,4 +1,3 @@
-//! Pack implicit GNU text groups before placement scatter.
 use anyhow::Result;
 use bald_error::implementation::missing;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};

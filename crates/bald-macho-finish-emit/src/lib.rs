@@ -59,7 +59,6 @@ pub struct EmitCommandOptions<'a> {
 }
 pub struct EmitSymbols<'a> {
     pub dyld: DyldBlobs,
-    /// The encoded export trie.
     pub export: Vec<u8>,
     /// MH_WEAK_DEFINES: weak exports or strong overrides of dylib weak definitions.
     pub weak_defines: bool,
@@ -367,8 +366,7 @@ fn emit_parts(
         (rebase, export, chained_fixups, function_starts)
     };
     // Given the output, the link-edit data before the symbol table is
-    // written, and its pages hashed, while the table is built: it is final,
-    // and on a debug Rust link the export trie alone is 30 MB.
+    // written, and its pages hashed, while the table is built: it is final.
     let page_size = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
     let early_file =
         early_file.filter(|_| u64::try_from(image_len) == Ok(linkedit_fileoff) && image_len.is_multiple_of(page_size));

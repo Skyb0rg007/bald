@@ -9,8 +9,7 @@ pub mod collected;
 pub mod needed;
 /// O(1) name tag for the auto-export Bloom prescreen: length plus the
 /// boundary bytes, mixed with one multiply. Deliberately NOT a full-name
-/// hash — avoiding that scan for the ~99% of DSO names that cannot match
-/// a regular definition is the whole point.
+/// hash: most DSO names cannot match a regular definition.
 #[inline]
 pub(crate) fn quick_tag(name: &[u8]) -> u64 {
     let n = name.len();

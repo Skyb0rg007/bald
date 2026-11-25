@@ -207,8 +207,6 @@ pub struct ScriptOptions<'a> {
 }
 
 /// Output-shaping options passed to layout (mostly derived from CLI flags).
-/// The groups mirror independent layout concerns and make phase dependencies
-/// explicit without adding indirection or changing ownership.
 pub struct Options<'a> {
     pub stats: bool,
     pub target: TargetOptions,

@@ -459,8 +459,7 @@ pub fn apply_link_order(
                 outs
             });
         outs.sort_unstable();
-        // Few outputs (XRay's two, each with hundreds of thousands of
-        // inputs) group in parallel, keeping input order.
+        // Few outputs, each with many inputs, group in parallel, keeping input order.
         let mut by_out: FxHashMap<OutputSectionId, Vec<InputSectionId>> = if outs.len() <= 8 {
             (outs.iter())
                 .map(|&out| {
@@ -641,8 +640,7 @@ pub fn apply_link_order(
                 offsets.push((section, size));
                 size += sec_size;
             }
-            // Store the offsets file by file in parallel: XRay's hundreds of
-            // thousands of scattered placement writes would otherwise run alone.
+            // Store the offsets file by file in parallel.
             offsets.par_sort_unstable_by_key(|&(section, _)| (section.file().index(), section.section().index()));
             placements.par_iter_mut().enumerate().for_each(|(file, rows)| {
                 let start = offsets.partition_point(|(section, _)| section.file().index() < file);

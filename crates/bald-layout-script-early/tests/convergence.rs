@@ -85,8 +85,7 @@ fn forward_zero_defers_but_settled_zero_remains_an_error() {
     assert!(bald_layout_script_early::defer(&input, &env, arithmetic_error()).is_err());
 
     // Several component fragments can repeat the same overridable default.
-    // Expanding all same-name assignments recursively used to branch until
-    // depth 256, without ever finishing this ordinary dot-sizing query.
+    // Expanding all same-name assignments recursively must still finish.
     let source = "__stack_size = DEFINED(__stack_size) ? __stack_size : 0x2000;\n".repeat(8);
     let parsed = bald_script_parse::parse_linking_for(&source, None, false, false).unwrap();
     let assigned = [(b"__stack_size".to_vec(), 0x2000)].into_iter().collect();

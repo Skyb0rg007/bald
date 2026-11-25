@@ -491,7 +491,6 @@ mod tests {
         for v in [0u64, 1, 127, 128, 255, 16384, 0x1_0000_0000] {
             let mut b = Vec::new();
             uleb(&mut b, v);
-            // decode
             let mut got = 0u64;
             let mut shift = 0;
             for &byte in &b {

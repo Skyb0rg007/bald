@@ -115,8 +115,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             let destination = sections[placement.out_sec.index()].offset as usize + placement.offset as usize;
             let range = destination..destination + bytes.len();
             // Applying an atom's relocations costs less than proving and
-            // replaying a retained result: retention made a cached full
-            // link of Rust's std 5x slower than linking without the cache.
+            // replaying a retained result.
             output[range].copy_from_slice(bytes);
             match arch {
                 Arch::Arm64 => apply_relocs_arm64(output, &context, object_index, section_index, placement),
@@ -264,8 +263,7 @@ pub struct UnwindInput<'a> {
 
 /// Each FDE in the output `__eh_frame`, by function address, the last FDE
 /// winning for an address. Every input's part starts a run of whole
-/// records, so the parts are read in parallel; walking the section's record
-/// chain on one thread was most of writing unwind info.
+/// records, so the parts are read in parallel.
 fn fde_offsets(bytes: &[u8], section: &OutSec) -> Vec<Fde> {
     use rayon::prelude::*;
     let mut starts: Vec<usize> =

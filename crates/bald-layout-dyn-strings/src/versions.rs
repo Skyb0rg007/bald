@@ -25,9 +25,7 @@ pub struct Definitions {
 
 impl Definitions {
     /// The version an export is defined under, given the export-to-node map
-    /// these definitions were built from. Large shared links export over a
-    /// million symbols, so the versions are found here, in parallel, rather
-    /// than collected into one map up front.
+    /// these definitions were built from.
     pub(crate) fn version(&self, export_node: &ExportNodes, global: GlobalId) -> u16 {
         self.explicit_versions
             .get(&global)
@@ -235,7 +233,7 @@ pub fn build_requirements<'link>(
             .map(|version| (dso, version))
     };
     // Each symbol's provider (a cold DSO table probe) or export version,
-    // found once and in parallel: TensorFlow exports half a million.
+    // found once and in parallel.
     let provided: Vec<Result<(DsoId, &'link [u8]), u16>> = inputs
         .dynsyms
         .par_iter()
@@ -362,7 +360,6 @@ pub fn build_requirements<'link>(
     Ok(Requirements { symbols: versym, needed: verneeds })
 }
 
-// Bit 15 of a versym is the hidden flag, not part of the version index.
 /// GNU ld defines a version an executable's `.symver` names when no script
 /// node declares it, after the script's, with the base record if there is
 /// none yet; first-defined global first.

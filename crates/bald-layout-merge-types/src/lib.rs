@@ -14,10 +14,6 @@ bald_id::define_u32_id! {
 }
 
 /// Index of a real ELF output section.
-///
-/// This is deliberately distinct from input-section indices and from the
-/// synthetic placement states used for dropped, merge, and `.eh_frame`
-/// inputs. It has the same representation and indexing code as `u32`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, bytemuck::Zeroable)]
 pub struct OutputSectionId(u32);
@@ -74,13 +70,8 @@ pub struct OutputSection {
     pub size: u64,
     /// SHF_MERGE record size retained by partial links; final links emit zero.
     pub entsize: u64,
-    /// Assigned virtual address.
     pub addr: u64,
-    /// Assigned LOAD address — where the image is loaded, as opposed to
-    /// where it runs. The two differ only when a linker script gives the
-    /// section an `AT` address: firmware runs `.data` from RAM but is
-    /// flashed with it sitting after `.text` in ROM. Equal to `addr`
-    /// everywhere else.
+    /// Assigned LOAD address; differs from `addr` only under a script's `AT`.
     pub lma: Lma,
     /// Assigned file offset (for NOBITS: position where it would start).
     pub offset: FileOffset,
@@ -205,7 +196,7 @@ pub struct MergeFrag {
     pub owned: bool,
     /// The dedup shard whose region `out_off` starts in, until rebased. It
     /// fills padding, and lets the rebase walk each table in order instead
-    /// of scattering through it shard by shard (3 CPU-s on Clang debug).
+    /// of scattering through it shard by shard.
     pub shard: u8,
 }
 
@@ -216,8 +207,6 @@ const _: [(); 16] = [(); std::mem::size_of::<MergeFrag>()];
 #[derive(Clone, Copy)]
 pub struct MergeWrite<'link> {
     /// The first byte of an input-mapping range retained for `'link`.
-    /// Keeping a thin reference plus the checked u32 length preserves the
-    /// original 16-byte hot record while letting Rust derive Send/Sync.
     src: &'link u8,
     pub out_off: u32,
     len: u32,
@@ -337,9 +326,7 @@ pub struct MergeWritePlan<'link> {
 }
 
 impl<'link> MergeWritePlan<'link> {
-    /// `clone`, copying each group's writes on the pool: a debug link's
-    /// string tables hold hundreds of millions (TensorFlow debug: 96 ms
-    /// on one thread).
+    /// `clone`, copying each group's writes on the pool.
     pub fn par_clone(&self) -> Self {
         use rayon::prelude::*;
         let groups = self.groups.iter().map(|group| MergeWriteGroup {
@@ -501,8 +488,7 @@ const _: [(); std::mem::align_of::<std::sync::OnceLock<PreparedOffsetMap<'static
 /// A fragment table whose final pass (expanding scan-order dedup results, or
 /// adding shard bases) runs on first use. Most tables are first needed by
 /// relocation apply, inside the parallel write, rather than on the layout's
-/// critical path (Clang debug: 120 ms of 12-core expansion at that barrier).
-/// Whole-section duplicates share one, so the pass runs once.
+/// critical path. Whole-section duplicates share one, so the pass runs once.
 pub struct LazyFrags<'link> {
     len: usize,
     /// The table's fragment 0, known before the table is finished: section
@@ -684,17 +670,12 @@ impl<'link> FragMap<'link> {
         }
     }
 
-    /// Map an input-section offset to its absolute output address.
     #[inline]
     pub fn map_addr(&self, outsecs: &[OutputSection], in_off: u64) -> Result<u64> {
         Ok(outsecs[self.outsec].addr + self.map_offset(in_off)?)
     }
 
-    /// Map an input-section offset to its byte offset within the output
-    /// section (i.e. `map_addr` without the section base). Callers that resolve
-    /// many references into one merge section — the apply pass, once per
-    /// relocation — look the base up once and add it, keeping this out of the
-    /// hot path.
+    /// `map_addr` without the section base, for callers that hoist the base.
     #[inline]
     /// Named symbols in collected fragments have no output symbol-table record.
     pub fn is_discarded(&self, in_off: u64) -> bool {
@@ -712,8 +693,6 @@ impl<'link> FragMap<'link> {
     }
 
     /// Prepare the immutable radix used by repeated offset lookups. A caller
-    /// that already caches this `FragMap` may retain the returned descriptor
-    /// and avoid probing the `OnceLock` again for every lookup.
     #[inline]
     pub fn prepare_offset_map(&self) -> PreparedOffsetMap<'link> {
         match self.bucket.get() {
@@ -730,9 +709,6 @@ impl<'link> FragMap<'link> {
     /// `self.prepare_offset_map()`.
     #[inline]
     pub unsafe fn map_offset_prepared(&self, bucket: PreparedOffsetMap<'link>, in_off: u64) -> Result<u64> {
-        // The index is built once per merge section and read millions of
-        // times. Both the build and the error path are outlined so this is
-        // small enough to inline into the relocation applier.
         // Clamp offsets past the last bucket onto it: the forward walk
         // still lands on the last fragment at or below the target.
         let compact = bucket.coarse() != 0;
@@ -758,10 +734,7 @@ impl<'link> FragMap<'link> {
                 *bucket.slots().as_ptr().cast::<u32>().add(b)
             }
         };
-        // Walked as a slice iterator, not an index: the indexed form reloads
-        // the slice length and redoes the bounds check every step, which cost
-        // more than the comparison it guards. The average walk is 3 steps and
-        // this is the hottest line in the link.
+        // A slice iterator avoids reloading the length and bounds check each step.
         let start = start as usize;
         let mut i = start;
         // Safe suffix forms leave a panic landing pad in this very hot loop.
@@ -809,9 +782,7 @@ impl<'link> FragMap<'link> {
                 return PreparedOffsetMap::EMPTY;
             };
             let nb = (last.in_off as usize >> FRAG_BUCKET_SHIFT) + 1;
-            // ClickHouse's largest map took 9 ms to index on the worker that
-            // first needed it, while the others waited: a large index is
-            // built in parallel ranges, each starting from a binary search.
+            // A large index is built in parallel ranges, each starting from a binary search.
             const RANGE: usize = 1 << 14;
             let workers = RadixWorkers::reserve(if nb >= 4 * RANGE { nb.div_ceil(RANGE) } else { 1 });
             let range =

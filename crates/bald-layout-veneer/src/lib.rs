@@ -227,7 +227,6 @@ struct IslandRef {
 pub struct Plan {
     islands: Islands,
     wide_range: i64,
-    /// that every file still has as many.
     bases: Vec<usize>,
     /// The far branches in relocation order, by file, when each one's origin
     /// is known: routing then need not walk every relocation again.
@@ -307,8 +306,6 @@ fn plan_spaced(
     let mut bases = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
     let exact = walked.iter().all(|walk| walk.exact);
-    // (Chrome: four across nine million calls), so every group selects its
-    // batch with one parallel pass instead of sorting all calls by site.
     let mut outputs: Vec<OutputSectionId> = Vec::new();
     for walk in &walked {
         bases.push(total);
@@ -354,7 +351,7 @@ fn plan_spaced(
     let range = spacing as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
     let leading_reach = range - margin;
-    // Zeroed in parallel: one thread faulting in every page took 10 ms.
+    // Zeroed in parallel to spread page faults.
     let mut planned_routes: Vec<u32> = (0..total).into_par_iter().map(|_| 0).collect();
     let mut groups = Vec::new();
     let mut unwind = Vec::new();
@@ -423,7 +420,6 @@ fn plan_spaced(
             let (needed_calls, count, keys) = loop {
                 // All calls in a batch see the same already-finalized groups, so
                 // their relocation decisions are data-parallel.
-                // Collect call indices and distinct targets in one pass.
                 let needs_thunk = |call: &bald_veneer_bins::Binned| {
                     let site_offset = call.site.wrapping_sub(osec.addr);
                     if site_offset < lower || site_offset >= batch_end {
@@ -884,7 +880,7 @@ fn group_routes(
     }
     let slots: FxHashMap<u64, u64> =
         (group.targets.iter().copied()).zip(offsets.iter().map(|offset| base + offset)).collect();
-    // One part can hold a million branches (Chrome arm64): split within parts.
+    // One part can hold a million branches: split within parts.
     let redirects: Vec<(u64, u64)> =
         group.parts.par_iter().flat_map(|part| part.par_iter().map(|&(site, target)| (site, slots[&target]))).collect();
     if let Some(&(site, address)) = redirects.par_iter().find_first(|&&(site, address)| !in_range(site, address, range))

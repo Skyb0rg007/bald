@@ -709,13 +709,6 @@ pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, _page: u64, lld: boo
     (Some(tls), tp_addr)
 }
 
-/// Whether the image has a PT_PHDR (given a LOAD maps the headers). GNU ld
-/// writes one only beside PT_INTERP (`_bfd_elf_map_sections_to_segments`):
-/// a shared library or a static PIE has none. lld writes one for every
-/// image whose headers it loads, a static executable's too, and `-N`/`-n`
-/// load none. Nothing needs it there: glibc takes a library's or a static
-/// PIE's load bias from its mapping or `_DYNAMIC`, and the kernel finds
-/// AT_PHDR from `e_phoff` in the LOAD that maps it.
 /// A nonempty TLS input (GNU: not a `.tdata : { QUAD(7) }` TLS by name only)
 /// or, in LLD, description reserves the TLS program header.
 pub fn has_tls_sections_in(outsecs: &[OutputSection], lld: bool) -> bool {

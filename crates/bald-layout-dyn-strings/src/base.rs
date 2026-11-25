@@ -18,7 +18,6 @@ pub fn validate_dynstr_growth(current: usize, lengths: impl IntoIterator<Item = 
     Ok(())
 }
 
-/// Append `text` and its terminator to a string table.
 pub(crate) fn append_string(table: &mut Vec<u8>, text: &[u8]) -> DynStringOffset {
     let offset = DynStringOffset::from_usize_unchecked(table.len());
     table.extend_from_slice(text);

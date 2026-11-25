@@ -16,7 +16,6 @@ use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 
-/// Inputs for building a linker-script-declared program header table.
 pub struct DeclaredPhdrInputs<'a> {
     pub anchors: &'a [i64],
     pub sections: &'a Sections,

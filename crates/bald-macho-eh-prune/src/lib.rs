@@ -75,7 +75,6 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             obj.sections[si].relocs = relocs;
             return; // leave anything unexpected exactly as it was
         }
-        // `tail` starts the terminator/alignment bytes after the last record.
 
         // Locate each relocation's record once without reordering the source
         // list: paired relocations must remain adjacent in the final output.
@@ -160,7 +159,6 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
             return; // nothing to do, and no rewrite to pay for
         }
 
-        // Rebuild, recording where each entry moved.
         let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
         // Relocations already identify entries by index. Keep their new offsets
         // in that same order instead of hashing the old offset for each use.

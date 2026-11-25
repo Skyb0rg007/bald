@@ -121,19 +121,16 @@ impl Drift {
         self.before[from].saturating_add(place.saturating_sub(outsecs[from].addr))
     }
 
-    /// The output section holding `addr`, if any.
     fn section_of(&self, addr: u64) -> Option<usize> {
         let i = self.spans.partition_point(|&(start, _, _)| start <= addr);
         let &(_, end, section) = self.spans.get(i.checked_sub(1)?)?;
         (addr < end).then_some(section as usize)
     }
 
-    /// The segment output section `section` belongs to.
     pub fn segment_of(&self, section: usize) -> Option<u32> {
         self.segment.get(section).copied().filter(|&s| s != NONE)
     }
 
-    /// The largest section alignment in `segment`.
     pub fn segment_align(&self, segment: u32) -> u64 {
         self.segment_align[segment as usize]
     }

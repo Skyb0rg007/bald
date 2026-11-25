@@ -69,8 +69,7 @@ pub struct CommandSegments {
     pub sizeofcmds: u32,
     pub text_vmsize: u64,
     pub text_filesize: u64,
-    /// The data segments, in address order: __DATA_CONST then __DATA today,
-    /// but the writer only loops over whatever it is given.
+    /// The data segments, in address order.
     pub data_segs: Vec<SegOut>,
     pub linkedit_fileoff: u64,
     pub linkedit_vmaddr: u64,

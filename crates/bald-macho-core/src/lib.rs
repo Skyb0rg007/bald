@@ -56,7 +56,6 @@ impl Arch {
             Arch::X86_64 => CPU_SUBTYPE_X86_64_ALL,
         }
     }
-    /// Size of one PLT-style stub entry.
     pub fn stub_size(self) -> usize {
         match self {
             Arch::Arm64 => 12, // adrp + ldr + br
@@ -64,7 +63,6 @@ impl Arch {
         }
     }
 }
-/// Validate a non-empty set of Mach-O input names and CPU types.
 pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)>) -> Result<Arch> {
     let (_, first_cputype) =
         inputs.next().ok_or_else(|| bald_error::unsupported("no inputs, or unsupported Mach-O architecture"))?;
@@ -80,7 +78,6 @@ pub fn validate_architecture<'a>(mut inputs: impl Iterator<Item = (&'a str, i32)
     }
     Ok(arch)
 }
-/// What kind of Mach-O image to produce.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {
     /// Self-contained static executable (LC_UNIXTHREAD, no dyld).
@@ -91,8 +88,6 @@ pub enum OutputKind {
     /// dlopen'd rather than linked against, so it carries no LC_ID_DYLIB.
     Bundle,
 }
-/// Fully resolved Mach-O image mode.
-///
 /// `OutputKind::Executable` is a command-line choice; whether it uses dyld is
 /// only known after dependency discovery. Carry this enum after that point so
 /// impossible combinations of `dylib`, `bundle`, `dynamic_executable`, and
@@ -124,7 +119,6 @@ impl OutputKind {
     }
 }
 impl OutputMode {
-    /// See [`OutputKind::header_symbol`].
     pub const fn header_symbol(self) -> &'static [u8] {
         match self {
             Self::StaticExecutable | Self::DynamicExecutable => OutputKind::Executable,
@@ -161,7 +155,6 @@ impl OutputMode {
 }
 /// LC_SOURCE_VERSION: cmd, cmdsize and a packed version.
 pub const SOURCE_VERSION_CMD_SIZE: u32 = 16;
-/// Whether the deployment target supports chained fixups by default.
 /// Device dyld back-deploys them earlier than the corresponding simulator;
 /// macOS keeps architecture-specific defaults.
 pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u32)) -> bool {
@@ -227,7 +220,6 @@ pub struct DylibUse {
     pub reexport_parent: Option<usize>,
 }
 
-/// Header flags and optional load commands chosen on the command line.
 #[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
     /// ld64.lld profile-guided atom ordering; enabled by the driver by default.
@@ -351,17 +343,14 @@ pub struct MachoOpts<'a> {
     pub kind: OutputKind,
     pub warn_unused_dylibs: bool,
     pub entry: &'a str,
-    /// Render C++ symbol names readably in diagnostics.
     pub demangle: bool,
     /// LC_BUILD_VERSION: (platform id, minimum OS, SDK version).
     pub platform_version: (u32, u32, u32),
     /// LC_ID_DYLIB install name for a dylib (defaults to the output path).
     pub install_name: Option<&'a str>,
     /// Emit `LC_DYLD_CHAINED_FIXUPS` + `LC_DYLD_EXPORTS_TRIE` instead of the
-    /// classic `LC_DYLD_INFO_ONLY` opcode streams. ld64's default for years;
-    /// `-no_fixup_chains` turns it off.
+    /// classic `LC_DYLD_INFO_ONLY` opcode streams (`-no_fixup_chains` clears it).
     pub chained_fixups: bool,
-    /// Apply ARM64 linker optimization hints after relocation.
     pub optimize_hints: bool,
     /// `-exported_symbols_list`: when present, only these names are exported.
     /// Entries may end in `*`, which ld64 treats as a prefix wildcard.
@@ -384,9 +373,7 @@ pub struct MachoOpts<'a> {
     /// The opened output, for writing the image's segments while its
     /// symbol table is still being built.
     pub early_output: Option<&'a std::fs::File>,
-    /// Leave the link's own structures for process exit to reclaim: in a
-    /// one-shot process, their destructors are the last 5 ms of a debug
-    /// Rust link before the caller hears it is done.
+    /// Leave the link's own structures for process exit to reclaim.
     pub retain_link: bool,
     /// Hand the objects and their placements back with the image, for a
     /// snapshot that lets a later link patch this output.
@@ -424,7 +411,6 @@ pub struct MachoOpts<'a> {
     /// `-init`: a symbol to run when the image is loaded, in addition to any
     /// initialisers the inputs already carry.
     pub init: Option<&'a str>,
-    /// Whether the finished image should also render an ld64-format link map.
     pub emit_map: bool,
     pub header: HeaderOptions,
     /// `-U`: names left for dyld to find by flat lookup.
@@ -452,9 +438,6 @@ pub struct MachoOpts<'a> {
     pub max_default_common_align: u8,
 }
 
-/// One output segment: a named, page-aligned span holding some of the output
-/// sections, such as __DATA_CONST, whose data dyld makes read-only once its
-/// fixups are applied.
 #[derive(Clone)]
 pub struct SegOut {
     pub name: String,
@@ -649,9 +632,6 @@ pub struct Placement {
 const _: [(); std::mem::size_of::<(OutputSectionId, u64)>()] = [(); std::mem::size_of::<Placement>()];
 
 /// Flat per-object placement table for one Mach-O link.
-///
-/// The wrapper prevents callers from accidentally swapping object and section
-/// indices while retaining the same ragged storage and lookup cost.
 #[repr(transparent)]
 pub struct MachoPlacements {
     entries: bald_ragged_table::RaggedTable<Option<Placement>>,
@@ -729,7 +709,6 @@ pub enum ImportRef {
     Got,
 }
 
-/// Does this relocation load a thread-local variable pointer (TLVP)?
 pub fn is_tlvp_reloc(arch: Arch, rtype: u8) -> bool {
     match arch {
         Arch::Arm64 => {
@@ -756,7 +735,6 @@ pub fn import_ref_kind(arch: Arch, rtype: u8) -> Option<ImportRef> {
     }
 }
 
-/// Write one PLT-style stub that jumps through the symbol's GOT slot.
 pub fn write_stub(out: &mut [u8], arch: Arch, field: usize, stub_addr: u64, slot_addr: u64) {
     match arch {
         Arch::Arm64 => {
@@ -779,8 +757,6 @@ pub fn write_stub(out: &mut [u8], arch: Arch, field: usize, stub_addr: u64, slot
     }
 }
 
-/// Write an arm64 Objective-C selector stub.
-///
 /// Apple Clang names these undefined call targets `_objc_msgSend$selector`.
 /// The linker-defined stub loads the selector reference into x1, then jumps
 /// through `_objc_msgSend`'s GOT slot.
@@ -813,10 +789,6 @@ fn align_u32(v: u32, a: u32) -> u32 {
 
 /// Size of a load command whose fixed header is followed by a NUL-terminated
 /// string and padding to eight bytes.
-///
-/// This is checked once while planning the command region and again at the
-/// writer boundary. The byte emitters can then stay simple without allowing
-/// an oversized user-provided path to wrap the command size.
 pub fn command_string_size(value: &str, header_size: u32, field: &str) -> Result<u32> {
     let string_size = u32::try_from(value.len())
         .map_err(|conversion_error| int_context_message(conversion_error, format!("Mach-O {field} exceeds 4 GiB")))?;
@@ -879,7 +851,6 @@ pub fn put_rpath(out: &mut [u8], off: &mut usize, path: &str) {
     }
 }
 
-/// Byte size of the `LC_RPATH` commands for these paths.
 pub fn rpaths_size(paths: &[String]) -> Result<u32> {
     paths.iter().try_fold(0u32, |total, path| {
         let size = command_string_size(path, 12, "rpath")?;
@@ -906,7 +877,6 @@ pub fn matches_compiled_pattern(name: &[u8], patterns: &[BytePattern]) -> bool {
     patterns.iter().any(|pattern| pattern.matches(name))
 }
 
-/// Append `bytes` at `*off` in the output buffer, advancing the cursor.
 pub fn put(out: &mut [u8], off: &mut usize, bytes: &[u8]) {
     out[*off..*off + bytes.len()].copy_from_slice(bytes);
     *off += bytes.len();

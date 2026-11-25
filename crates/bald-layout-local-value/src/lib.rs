@@ -2,7 +2,7 @@
 //!
 //! A thunk-planning layout is discarded once its plan is made, and planning
 //! reads only its branch targets' values. Rather than assign every local of
-//! every input (Chrome holds tens of millions), it asks for these alone.
+//! every input, it asks for these alone.
 //! This is the value `bald_layout_assign_locals` assigns to a local of a file
 //! without IFUNCs when no section has relaxation deletions.
 use bald_elf_types::STT_SECTION;

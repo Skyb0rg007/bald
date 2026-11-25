@@ -38,8 +38,6 @@ use bald_macho_chain_encoding::{
 /// `image` is the whole output; each fixup's slot is overwritten with its
 /// packed record, so this must run AFTER every other writer has had its say —
 /// the packed value replaces whatever address was there.
-///
-/// Returns the blob for `LC_DYLD_CHAINED_FIXUPS`.
 pub fn build(
     image: &mut [u8],
     segments: &[SegmentSpan],

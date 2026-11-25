@@ -105,7 +105,6 @@ fn section_def(obj: &MachoObject, object_id: ObjectId, symbol_id: SymbolId) -> O
     })
 }
 
-/// The FDEs in an `__eh_frame` section.
 fn fde_count(bytes: &[u8]) -> usize {
     bald_eh_frame_read::records(bytes)
         .map_while(Result::ok)

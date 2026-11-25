@@ -85,7 +85,7 @@ pub fn merge_names<'link>(
 ) -> Result<MergeNames<'link>> {
     let nsec = merge_inputs.len();
     // Each section's header, name and bytes are cold: read them in parallel
-    // (Chrome has a quarter of a million merge inputs). Each chunk interns
+    // Each chunk interns
     // its names locally; merging the chunks' short lists in order then
     // interns them in first-occurrence order without a serial walk over
     // every section.

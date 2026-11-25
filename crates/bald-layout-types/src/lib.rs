@@ -141,7 +141,6 @@ impl IpltTable {
 
 pub const IPLT_ENTRY_SIZE: u64 = 16;
 pub const PLT_ENTRY_SIZE: u64 = 16;
-/// A complete PLT: code, loader slots, and relocation records.
 #[derive(Clone, Copy, Debug)]
 pub struct PltSections {
     /// Separate x86 IBT lazy resolver section; callable entries are in `.plt.sec`.
@@ -168,8 +167,7 @@ pub struct PltSections {
 
 const _: [(); 48] = [(); std::mem::size_of::<PltSections>()];
 impl PltSections {
-    /// Offset of entry `index` from the start of the PLT section. Only
-    /// SPARC's `.plt` is its own `.got.plt`, and its entries past the 1 MiB
+    /// Only SPARC's `.plt` is its own `.got.plt`, and its entries past the 1 MiB
     /// reach of a branch to the loader's resolver change shape.
     fn entry_offset(&self, index: u64) -> u64 {
         if self.got == self.code {
@@ -180,7 +178,6 @@ impl PltSections {
 }
 
 /// Dynamic PLT state, including reserved loader words without call entries.
-/// The rare state shares the existing optional PLT storage.
 #[derive(Clone, Copy, Default)]
 pub enum DynamicPlt {
     #[default]
@@ -235,7 +232,6 @@ pub enum ImportKind {
     PltAddress,
 }
 
-/// Precomputed loader hashes for one non-null dynamic symbol.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DynamicSymbolHash {
@@ -268,7 +264,6 @@ pub struct DynamicMetadata {
     /// Queried GNU names and earliest retained provider positions, sorted by name.
     pub script_dso_definitions: Vec<(Vec<u8>, usize)>,
     pub lld: bool,
-    /// Target architecture (PLT encoding, dynamic reloc types).
     pub arch: Arch,
     /// Building a shared library (affects preemption: an import's address is
     /// never baked in as a canonical-PLT/COPY value; it is left to a symbolic
@@ -310,7 +305,6 @@ pub struct DynamicMetadata {
     /// dense vector to avoid building a second six-figure hash table.
     pub dynsym_map: DynsymMap,
     pub dynstr: Vec<u8>,
-    /// Dynstr offset per entry in `dynsyms`, in the same order.
     pub dynsym_name_offs: Vec<DynStringOffset>,
     /// dynstr offsets of DT_NEEDED sonames.
     pub needed_off: Vec<DynStringOffset>,
@@ -408,9 +402,6 @@ pub struct DynInfo {
 }
 
 /// Membership set over resolution-global indices.
-///
-/// Sparse sets suit few members; dense sets avoid hashing for many or densely packed globals.
-/// Dense clones share their immutable membership bitmap.
 #[derive(Clone)]
 pub enum GlobalSet {
     Sparse(FxHashSet<GlobalId>),
@@ -429,7 +420,6 @@ impl GlobalSet {
     }
 
     /// Prefer an index when its byte span is bounded by the member count.
-    /// This also avoids allocating a hash table for moderately sized sets.
     pub fn from_bounded_slice(indices: &[GlobalId], globals: usize) -> Self {
         if indices.len() >= 64 && indices.len() >= globals / 2 {
             Self::dense_from_slice(indices, globals)
@@ -530,7 +520,6 @@ impl DynsymMap {
         }
     }
 
-    /// The global's dynamic symbol, if it has one.
     #[inline]
     pub fn get(&self, global: GlobalId) -> Option<DynamicSymbolId> {
         match self {
@@ -557,9 +546,7 @@ pub struct VerDef {
     /// Assigned version index (1 = base, 2.. = named nodes).
     pub ndx: u16,
     pub flags: u16,
-    /// dynstr offset of the version name.
     pub name_off: DynStringOffset,
-    /// ELF hash of the version name (vd_hash).
     pub hash: u32,
     /// Parent version names in the order emitted into the Verdaux chain.
     pub parent_name_offsets: Vec<DynStringOffset>,
@@ -621,7 +608,6 @@ impl DynInfo {
     }
 }
 
-/// PT_TLS segment description.
 #[derive(Clone, Copy)]
 pub struct TlsInfo {
     pub vaddr: u64,
@@ -633,9 +619,6 @@ pub struct TlsInfo {
     pub align: u64,
 }
 
-/// Final static-symbol records gathered while layout already has each input
-/// symbol and placement hot. The writer assigns string offsets and scatters
-/// these records directly into the output mapping.
 pub type SymChunk<'link> = &'link [(Sym, &'link [u8])];
 
 #[derive(Default)]
@@ -673,7 +656,6 @@ pub struct OutputRelocationSection {
 }
 
 pub struct TargetLayout {
-    /// Target architecture used for input decoding and relocations.
     pub arch: Arch,
     /// ELF machine identity; generic GNU formats emit EM_NONE.
     pub output_machine: u16,
@@ -688,7 +670,6 @@ pub struct TargetLayout {
     pub x86_relax: bool,
     pub ppc64_power10_stubs: bool,
     pub lld: bool,
-    /// 32-bit ARM's relocation readings and instruction rewrites.
     pub arm: bald_args_elf::ArmOptions,
     /// 32-bit ARM's merged Tag_CPU_arch (0 when none): what its branches
     /// and thunks may use.
@@ -756,9 +737,7 @@ pub struct SectionLayout<'link> {
     pub many_merge_frags: bool,
     /// Output sections that carry SHF_LINK_ORDER, with the output section their `sh_link` names.
     pub link_order_targets: Vec<LinkOrderTarget>,
-    /// `.gnu.warning.SYM` records discovered while input sections were
-    /// already being classified. Diagnostics consume these directly instead
-    /// of rescanning every section in every input after layout.
+    /// `.gnu.warning.SYM` records found during classification.
     pub link_warnings: Vec<LinkWarning<'link>>,
     /// (section, start, end): the linker's own contents in an output
     /// section of their name that also holds input sections (`.plt` with an
@@ -778,9 +757,7 @@ pub struct SyntheticLayout {
     /// The address code means by `_GLOBAL_OFFSET_TABLE_`.
     /// On i386 this is `.got.plt` when present; other targets use `.got`.
     pub got_base: u64,
-    /// Per-global byte offset of each global's `Addr` GOT slot, indexed by global index. Lets the
-    /// apply pass resolve the common GOTPCREL-slot case with a single indexed load instead of
-    /// re-hashing a `GotEntry` per relocation.
+    /// Byte offset of each global's `Addr` GOT slot, indexed by global.
     pub got_addr_off_global: Vec<Option<GotOffset>>,
     pub eh: EhFrames,
     pub eh_sec: Option<OutputSectionId>,
@@ -804,8 +781,6 @@ pub struct SyntheticLayout {
 }
 
 pub struct DynamicState {
-    /// Final layout keeps optional dynamic metadata off its inline footprint.
-    /// Planning continues to own DynInfo directly until this boundary.
     pub info: Option<Box<DynInfo>>,
     /// PT_GNU_RELRO region (0 size if RELRO is off or inapplicable).
     pub relro_addr: u64,
@@ -907,12 +882,10 @@ pub struct ImageLayout {
 }
 
 pub struct SymbolLayout<'link> {
-    /// Fully resolved symbol values for every file: values[file][sym_idx].
+    /// values[file][sym_idx].
     pub values: Vec<&'link [SymbolValue]>,
-    /// Static output symbols fused into the final value-assignment scans.
     pub symtab: SymtabPlan<'link>,
     /// Per-symbol merge/discard facts from `bald_input_types::symbol_flags`.
-    /// One byte per symbol, computed during value assignment.
     pub symbol_flags: Vec<&'link [u8]>,
     /// A thunk-planning layout left the locals of inputs that
     /// `bald_layout_local_value::eligible` admits unvalued (and their flags
@@ -920,8 +893,6 @@ pub struct SymbolLayout<'link> {
     pub lazy_locals: bool,
 }
 
-/// A synthetic metadata section and the payload reserved for it. Keeping the two in one value makes
-/// it impossible for phase transitions to retain one without the other.
 #[derive(Clone)]
 pub struct MetadataSection<T> {
     pub section: OutputSectionId,
@@ -947,11 +918,9 @@ pub struct MetadataLayout {
     pub memtag: Option<MetadataSection<u32>>,
     /// Merged `.note.gnu.property` and its `(pr_type, value)` contents.
     pub gnu_property: Option<MetadataSection<Vec<bald_layout_records::GnuProperty>>>,
-    /// Merged RISC-V file attributes and their synthetic output section.
     pub riscv_attributes: Option<MetadataSection<Vec<u8>>>,
     /// ARM code generation uses merged requirements even when LLD emits raw attributes.
     pub arm_attributes: Option<bald_arm_attributes::Summary>,
-    /// The merged `.sframe` table, written once addresses are known.
     pub sframe: Option<MetadataSection<bald_sframe::Plan>>,
     /// The merged output promises IBT (x86) or BTI (AArch64), so every stub
     /// needs a landing pad.

@@ -575,7 +575,6 @@ pub struct Resolutions {
     pub plugin_definitions: Vec<Vec<u8>>,
 }
 
-/// Answer the plugin's resolution query for every claimed symbol.
 pub fn build_resolutions(
     claimed: &[ClaimedFile<'_>],
     native: &NativeSymbols<'_>,

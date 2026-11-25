@@ -1,4 +1,3 @@
-//! GNU default-script groups within .text.
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_order::lay_out;
 use bald_layout_placement::{Deletions, Placement};

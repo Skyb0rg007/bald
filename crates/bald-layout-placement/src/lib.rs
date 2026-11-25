@@ -13,7 +13,6 @@ pub const EHDR_SIZE: u64 = 64;
 const PHDR_SIZE: u64 = 56;
 const SHDR_SIZE: u64 = 64;
 
-/// The same three, and the symbol entry, at the width the target writes.
 pub const fn ehdr_size(arch: bald_elf_types::Arch) -> u64 {
     if arch.is_32bit() { 52 } else { EHDR_SIZE }
 }
@@ -45,8 +44,6 @@ pub fn symbol_section(index: u32) -> (u16, u32) {
     }
 }
 
-/// Either a real output section or a non-output placement state.
-///
 /// A transparent wrapper keeps `Placement` ABI- and cache-identical while
 /// preventing its sentinels from being passed as arbitrary section indices.
 /// Output sections are stored complemented so that `DROPPED` is all-zero:
@@ -108,7 +105,6 @@ pub const MERGE_SEC: PlacementTarget = PlacementTarget::MERGE;
 pub struct Placement {
     /// A real `Layout::sections.outsecs` index or a typed non-output state.
     pub out_sec: PlacementTarget,
-    /// Byte offset within the output section.
     pub offset: u64,
 }
 
@@ -126,7 +122,6 @@ impl Placement {
         MergeMapId::from_usize_unchecked(self.offset as usize)
     }
 
-    /// Install the finalized map identity for an SHF_MERGE placement.
     #[inline(always)]
     pub fn set_merge_map(&mut self, map: MergeMapId) {
         debug_assert!(self.out_sec.0 == PlacementTarget::MERGE.0);
@@ -136,8 +131,6 @@ impl Placement {
 
 /// A section's deletions: sorted `(start offset, byte count)` ranges, plus a
 /// prefix sum `cum` where `cum[k]` is the total bytes deleted by `dels[..k]`.
-/// The prefix sum lets `remap` binary-search instead of scanning every deletion
-/// on every relocation (a large relaxed section has thousands of both).
 /// Deletion ranges are immutable so the cached prefix sums stay in sync.
 ///
 /// ```compile_fail
@@ -195,8 +188,6 @@ impl SectionDels {
         Some(SectionDels { dels, rebase, cum })
     }
 
-    /// Whether a deletion begins exactly at `off` — i.e. whether the
-    /// instruction that was there is gone.
     #[inline]
     pub fn deleted_at(&self, off: u64) -> bool {
         self.dels.binary_search_by_key(&(off as u32), |&(o, _)| o).is_ok()
@@ -250,7 +241,6 @@ impl SectionDels {
     }
 
     /// Output offset of the input byte at `off` within this section. Binary
-    /// searches the deletions ending at/before `off` and reads the prefix sum.
     /// Use this in a per-relocation loop after resolving the section once, to
     /// avoid repeating the `(file, shndx)` map lookup that `Deletions::remap`
     /// does on every call.
@@ -322,8 +312,7 @@ impl SectionRemapper<'_> {
 
 /// --icf: give every folded section its representative's placement, so
 /// address assignment, symbol values and the symbol-table writers need no
-/// fold awareness. Large links fold hundreds of thousands of sections, and
-/// each layout pass repeats this, so big fold lists run in parallel.
+/// fold awareness. Big fold lists run in parallel.
 pub fn apply_folds(placements: &mut [&mut [Placement]], folds: &[bald_input_types::SectionFold]) {
     use rayon::prelude::*;
     if folds.len() < 1 << 14 {
@@ -423,11 +412,9 @@ pub struct Deletions {
 }
 
 impl Deletions {
-    /// Length of an input range after instruction deletion.
     #[inline]
     pub fn remap_size(&self, section: InputSectionId, start: u64, size: u64) -> u64 {
-        // Both ends remap to one offset: relaxation labels, tens of thousands
-        // in a static glibc link, skip the two lookups.
+        // Both ends remap to one offset: relaxation labels skip the two lookups.
         if size == 0 {
             return 0;
         }
@@ -466,7 +453,6 @@ impl Deletions {
     /// referenced (deletions cover only removed instruction tails).
     #[inline(always)]
     pub fn remap(&self, section: InputSectionId, off: u64) -> u64 {
-        // No relaxation: identity, no map lookup.
         if self.map.is_empty() {
             return off;
         }
@@ -512,15 +498,12 @@ impl Deletions {
     pub fn changes_size(&self) -> bool {
         self.map.values().any(|sd| sd.cum.last().is_some_and(|&n| n != 0))
     }
-    /// Whether a deletion begins exactly at `off` — used to tell whether a
-    /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
+    /// Whether a deletion begins exactly at `off` (a relaxed call's removed `jalr`).
     pub fn deleted_at(&self, section: InputSectionId, off: u64) -> bool {
         self.map.get(&section).is_some_and(|sd| sd.deleted_at(off))
     }
     /// A section's relaxed byte image: `input` with every deleted range
     /// removed. Returns `input` unchanged (borrowed) when nothing is deleted.
-    /// Inline so the per-copy-job call collapses to the `is_empty` test on
-    /// every non-relaxed (x86-64/aarch64) link.
     #[inline]
     pub fn relaxed<'a>(&self, section: InputSectionId, input: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
         if self.map.is_empty() {
@@ -608,7 +591,6 @@ impl LldSegments {
         lld.then_some(Self { rosegment, relro, xosegment: true })
     }
 
-    /// Control whether execute-only sections require their own LOAD.
     pub fn with_xosegment(self, _enabled: bool) -> Self {
         self
     }

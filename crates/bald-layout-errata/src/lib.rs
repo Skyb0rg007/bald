@@ -24,7 +24,6 @@ use bald_layout_types::Layout;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 
-/// The final layout state the scan reads.
 #[derive(Clone, Copy)]
 pub struct ErrataLayout<'view, 'link> {
     resolution: &'view Resolution<'link>,
@@ -455,7 +454,6 @@ fn arm_stub_reaches(kind: PatchKind, site: u64, stub: u64, size: u64) -> bool {
     reaches(site, stub) && reaches(stub + size - 4, site + 4)
 }
 
-/// What a 32-bit ARM stub is called in a diagnostic.
 fn arm_stub_name(kind: PatchKind) -> &'static str {
     match kind {
         PatchKind::PpcGot(_) => "PPC32 protected-data stub",

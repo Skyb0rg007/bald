@@ -1,11 +1,3 @@
-//! Command-line controls over where the ELF layout puts things: the section
-//! and segment placement options Mold (and some of GNU ld and lld) offer
-//! beyond a linker script. They are parsed here, carried as one value through
-//! the option pipeline, and read by the layout and output phases.
-//!
-//! Every field's default is what bald does without the option, so an
-//! ordinary link reads nothing here but a few `None`s and empty lists.
-
 use anyhow::{Result, bail};
 
 /// `-z separate-loadable-segments`, `-z separate-code`, `-z noseparate-code`:
@@ -13,7 +5,7 @@ use anyhow::{Result, bail};
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SeparateCode {
     /// Every segment starts a new page in memory and in the file, so no two
-    /// segments share a page. What bald has always done.
+    /// segments share a page.
     #[default]
     Loadable,
     /// Only an executable/non-executable boundary is padded in the file;
@@ -148,7 +140,6 @@ impl LayoutControl {
         self.ld_lld || !self.gnu_rosegment && self.script_separate_code(arch)
     }
 
-    /// The alignment `--section-align` asks of an output section.
     pub fn section_align(&self, name: &[u8]) -> Option<u64> {
         self.section_align.iter().rev().find(|(n, _)| n.as_bytes() == name).map(|&(_, align)| align)
     }

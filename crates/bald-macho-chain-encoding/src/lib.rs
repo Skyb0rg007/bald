@@ -38,7 +38,6 @@ pub const DYLD_CHAINED_PTR_START_MULTI: u16 = 0x8000;
 /// One fixup site, addressed by its runtime offset from the image base.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixup {
-    /// Offset of the pointer slot from the image base.
     pub offset: u64,
     pub kind: FixupKind,
     /// Pointer-authentication metadata, on arm64e. `None` everywhere else,
@@ -109,7 +108,6 @@ pub struct Auth {
 
 /// A segment the fixups blob must describe, in load-command order.
 pub struct SegmentSpan {
-    /// Runtime offset of the segment from the image base.
     pub offset: u64,
     /// Segment size in memory, used only to size the page-start array.
     pub size: u64,
@@ -175,7 +173,7 @@ fn rebase_target_fits(target: u64, bits: u32) -> DiagnosticResult<()> {
 pub fn pack_arm64e(kind: PreparedFixupKind, auth: Option<Auth>, next: u64) -> DiagnosticResult<u64> {
     let tail = (next << 51) | ((matches!(kind, PreparedFixupKind::Bind { .. }) as u64) << 62);
     Ok(match (kind, auth) {
-        // As above: arm64e keeps 43 low bits and the same top byte, at 43.
+        // arm64e keeps 43 low bits and the same top byte, at 43.
         (PreparedFixupKind::Rebase { target }, None) => {
             let high8 = (target >> 56) & 0xFF;
             rebase_target_fits(target, 43)?;

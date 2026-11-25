@@ -90,8 +90,6 @@ fn x86_pcrel_target(cputype: i32, data: &[u8], source: &MachoSection, relocation
 }
 
 /// Piece ranges are disjoint and sorted by start after cut-point deduplication.
-/// Keep single-piece lookups simple; large sections need logarithmic lookup
-/// for each symbol and relocation instead of repeatedly walking every atom.
 #[inline]
 fn find_piece(pieces: &[(u64, u64, usize)], offset: u64) -> Option<&(u64, u64, usize)> {
     let piece = if pieces.len() == 1 {
@@ -139,11 +137,8 @@ fn distribute_relocations(relocs: Vec<RelocationInfo>, pieces: &[(u64, u64, usiz
 /// that promise a section's pieces may depend on their relative placement,
 /// and splitting would be a miscompile rather than an optimization.
 ///
-/// Runs for dead stripping or full ICF. It changes how sections are laid out
-/// (each atom aligns and places on its own), so leaving it off the default
-/// path keeps ordinary links byte-for-byte what they were.
+/// Runs for dead stripping or full ICF.
 pub fn split_atoms(objects: &mut [MachoObject]) {
-    // Each object splits independently.
     objects.par_iter_mut().for_each(|object| split_object(object, None, false));
 }
 
@@ -156,8 +151,7 @@ pub fn split_icf_atoms(objects: &mut [MachoObject]) {
 
 /// Cut only around weak functions: each weak definition in a code section
 /// becomes its own atom, and everything else stays whole. That is all
-/// ld64's coalescing of weak copies and its deduplication need, at a
-/// fraction of the relocation and write cost of splitting everything.
+/// ld64's coalescing of weak copies and its deduplication need.
 ///
 /// With `unexported`, local and hidden functions get atoms too, for
 /// deduplication, which folds whatever no other image can see.
@@ -334,8 +328,6 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         cuts[si].push(sym.n_value - sec.addr);
     }
     // With no cuts, every section and symbol keeps its original index.
-    // Avoid building piece tables, remapping unchanged relocations, and
-    // reallocating the section list for these common small objects.
     if cuts.iter().all(Vec::is_empty) {
         obj.sections = old;
         return;
@@ -449,7 +441,6 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         old[si].relocs = fixed;
     }
 
-    // Rebuild the section list from the piece table.
     let mut new_secs: Vec<MachoSection> = Vec::with_capacity(next);
     for (si, mut sec) in old.into_iter().enumerate() {
         if pieces[si].len() == 1 {
