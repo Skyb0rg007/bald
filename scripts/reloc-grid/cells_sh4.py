@@ -224,45 +224,30 @@ def enumerate_cells():
     return K.enumerate_cells(ARCH, FIELD, field_targets, field_addends, INSN)
 
 
+PROLOGUE = [
+    "    mov.l r8, @-r15",
+    "    mov.l r9, @-r15",
+    "    mov.l r12, @-r15",
+    "    sts.l pr, @-r15",
+    "    mova 71f, r0",
+    "    mov.l 71f, r12",
+    "    bra 72f",
+    "    add r0, r12",
+    "    .align 2",
+    "71: .long _GLOBAL_OFFSET_TABLE_",
+    "72:",
+]
+EPILOGUE = [
+    "    lds.l @r15+, pr",
+    "    mov.l @r15+, r12",
+    "    mov.l @r15+, r9",
+    "    rts",
+    "    mov.l @r15+, r8",
+]
+
+
 def cell_source(c):
-    tsite = dsite = None
-    if c["fam"] == "field":
-        code, tsite, dsite, expected = field_cell(c["rtype"], c["sym"], c["addend"], c["place"])
-    else:
-        code, expected = insn_cell(c["form"], c["sym"], c["addend"])
-    src = [
-        "    .text",
-        "    .globl observe",
-        "    .type observe, @function",
-        "    .balign 4",
-        "observe:",
-        "    mov.l r8, @-r15",
-        "    mov.l r9, @-r15",
-        "    mov.l r12, @-r15",
-        "    sts.l pr, @-r15",
-        "    mova 71f, r0",
-        "    mov.l 71f, r12",
-        "    bra 72f",
-        "    add r0, r12",
-        "    .align 2",
-        "71: .long _GLOBAL_OFFSET_TABLE_",
-        "72:",
-        code.rstrip("\n"),
-        "    lds.l @r15+, pr",
-        "    mov.l @r15+, r12",
-        "    mov.l @r15+, r9",
-        "    rts",
-        "    mov.l @r15+, r8",
-        "    .size observe, .-observe",
-    ]
-    if c["sym"] in TLS and c["sym"] not in ("tl_loc", "tg_s"):
-        src.append(f"    .type {c['sym']}, @tls_object")
-    if tsite:
-        src.append("    .text\n" + tsite)
-    if dsite:
-        src.append("    .data\n" + dsite)
-    src.append(SAME_OBJECT_DEFS)
-    return "\n".join(src) + "\n", expected
+    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS)
 
 
 def data_def(name, vis=None, glob=True):

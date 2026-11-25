@@ -262,37 +262,23 @@ def enumerate_cells():
     return K.enumerate_cells(ARCH, FIELD, field_targets, field_addends, INSN)
 
 
+PROLOGUE = [
+    "    save %sp, -192, %sp",
+    "    sethi %pc22(_GLOBAL_OFFSET_TABLE_-4), %l7",
+    "    rd %pc, %o7",
+    "    or %l7, %pc10(_GLOBAL_OFFSET_TABLE_+4), %l7",
+    "    add %l7, %o7, %l7",
+]
+EPILOGUE = [
+    "    mov %o0, %i0",
+    "    ret",
+    "    restore",
+]
+
+
 def cell_source(c):
-    tsite = dsite = None
-    if c["fam"] == "field":
-        code, tsite, dsite, expected = field_cell(c["rtype"], c["sym"], c["addend"], c["place"])
-    else:
-        code, expected = insn_cell(c["form"], c["sym"], c["addend"])
-    src = [
-        "    .text",
-        "    .globl observe",
-        "    .type observe, @function",
-        "    .balign 8",
-        "observe:",
-        "    save %sp, -192, %sp",
-        "    sethi %pc22(_GLOBAL_OFFSET_TABLE_-4), %l7",
-        "    rd %pc, %o7",
-        "    or %l7, %pc10(_GLOBAL_OFFSET_TABLE_+4), %l7",
-        "    add %l7, %o7, %l7",
-        code.rstrip("\n"),
-        "    mov %o0, %i0",
-        "    ret",
-        "    restore",
-        "    .size observe, .-observe",
-    ]
-    if c["sym"] in TLS and c["sym"] not in ("tl_loc", "tg_s"):
-        src.append(f"    .type {c['sym']}, @tls_object")
-    if tsite:
-        src.append("    .text\n" + tsite)
-    if dsite:
-        src.append("    .data\n" + dsite)
-    src.append(SAME_OBJECT_DEFS)
-    return "\n".join(src) + "\n", expected
+    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS,
+                            align="    .balign 8")
 
 
 def data_def(name, vis=None, glob=True):

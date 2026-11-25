@@ -7,45 +7,20 @@ the GOT first (`R_386_GOTPC`), as PIC code must before a PLT call, and
 reaches a data site through a call/pop PC-relative `lea`.
 """
 
-import zlib
-
+import cellkit as K
+from cellkit import (ABS_VALUE, DATA, DATA_S, FUNC, FUNC_S, MISC, NARROW_T, TLS, TLS_LOCAL, expr,
+                     is_dso, kind_of)
 import relfix
 
 ARCH = "i386"
-ABS_VALUE = 0x1234
 MASK = (1 << 32) - 1
 
 
 def magic(name):
-    return 0x5A0000EF | (zlib.crc32(name.encode()) & 0xFFFF) << 8
+    return K.magic(name, 32)
 
 
-IFUNC = ["if_l", "if_s", "if_h", "if_o", "dso_if"]
-DATA = ["loc_d", "gs_d", "hs_d", "ps_d", "go_d", "ho_d", "po_d", "dso_d", "dso_pd"]
-FUNC = ["loc_f", "gs_f", "ps_f", "go_f", "ho_f", "po_f", "dso_f", "dso_pf"] + IFUNC
-MISC = ["wu", "abs_sym", "site"]
-TLS = ["tl_loc", "tg_s", "tg_o", "th_o", "dso_tls"]
-TLS_LOCAL = ["tl_loc", "tg_s", "tg_o", "th_o"]
-DATA_S = ["loc_d", "gs_d", "hs_d", "go_d", "po_d", "dso_d", "dso_pd"]
-FUNC_S = ["loc_f", "gs_f", "go_f", "dso_f", "dso_pf", "if_l", "if_s", "if_o", "dso_if"]
-NARROW_T = ["abs_sym", "wu", "site", "loc_d", "go_d", "dso_d"]
 SIZES = {"data": 32, "func": 6, "tls": 8, "ifunc": 12}
-
-
-def kind_of(sym):
-    if sym in IFUNC:
-        return "ifunc"
-    if sym in DATA:
-        return "data"
-    if sym in FUNC:
-        return "func"
-    if sym in TLS:
-        return "tls"
-    return sym
-
-
-def is_dso(sym):
-    return sym.startswith("dso_")
 
 
 def finisher(sym):
@@ -61,12 +36,6 @@ def finisher(sym):
     if k == "site":
         return "    sub %esi, %eax\n", 0
     raise ValueError(sym)
-
-
-def expr(sym, a):
-    if a == 0:
-        return sym
-    return f"{sym}+{a}" if a > 0 else f"{sym}-{-a}"
 
 
 # type -> (width, signed load, reconstruct kind)
@@ -245,6 +214,7 @@ INSN = {
              "    addl %gs:0, %eax\n", "fin", [0]),
 }
 
+
 def post_assemble(cell, path):
     """GNU as mangles REL `.reloc` addends (relfix.py): set each field."""
     sites = []
@@ -282,127 +252,61 @@ def insn_cell(name, sym, a):
     return code + fin, expected
 
 
-OUTPUTS = ["static", "nopie", "pie", "shared", "r"]
+def insn_addends(form, spec, sym):
+    return spec[4] if sym != "wu" else [0]
 
 
 def enumerate_cells():
-    cells = []
-    for t in FIELD:
-        for sym in field_targets(t):
-            for a in field_addends(t, sym):
-                for place in ("text", "data"):
-                    for out in OUTPUTS:
-                        if out == "static" and is_dso(sym):
-                            continue
-                        cells.append(dict(arch=ARCH, fam="field", rtype=t, sym=sym, addend=a,
-                                          place=place, out=out))
-    for name, (rtype, targets, _, _, adds) in INSN.items():
-        for sym in targets:
-            for a in adds if sym != "wu" else [0]:
-                for out in OUTPUTS:
-                    if out == "static" and is_dso(sym):
-                        continue
-                    cells.append(dict(arch=ARCH, fam="insn", rtype=rtype, form=name, sym=sym,
-                                      addend=a, place="text", out=out))
-    for c in cells:
-        c["id"] = cell_id(c)
-    return cells
+    return K.enumerate_cells(ARCH, FIELD, field_targets, field_addends, INSN, insn_addends)
 
 
-def cell_id(c):
-    a = c["addend"]
-    a = f"p{a:x}" if a >= 0 else f"m{-a:x}"
-    form = c.get("form", c["rtype"])
-    return f"{ARCH}-{c['fam']}-{form}-{c['sym']}-{a}-{c['place']}-{c['out']}"
+PROLOGUE = [
+    "    push %ebp",
+    "    push %ebx",
+    "    push %esi",
+    "    push %edi",
+    "    call 9f",
+    "9:  pop %ebx",
+    "    addl $_GLOBAL_OFFSET_TABLE_+(.-9b), %ebx",
+]
+EPILOGUE = [
+    "    pop %edi",
+    "    pop %esi",
+    "    pop %ebx",
+    "    pop %ebp",
+    "    ret",
+]
 
 
 def cell_source(c):
-    tsite = dsite = None
-    if c["fam"] == "field":
-        code, tsite, dsite, expected = field_cell(c["rtype"], c["sym"], c["addend"], c["place"])
-    else:
-        code, expected = insn_cell(c["form"], c["sym"], c["addend"])
-    src = [
-        "    .text",
-        "    .globl observe",
-        "    .type observe, @function",
-        "observe:",
-        "    push %ebp",
-        "    push %ebx",
-        "    push %esi",
-        "    push %edi",
-        "    call 9f",
-        "9:  pop %ebx",
-        "    addl $_GLOBAL_OFFSET_TABLE_+(.-9b), %ebx",
-        code.rstrip("\n"),
-        "    pop %edi",
-        "    pop %esi",
-        "    pop %ebx",
-        "    pop %ebp",
-        "    ret",
-        "    .size observe, .-observe",
-    ]
-    if c["sym"] in TLS and c["sym"] not in ("tl_loc", "tg_s"):
-        src.append(f"    .type {c['sym']}, @tls_object")
-    if tsite:
-        src.append(tsite)
-    if dsite:
-        src.append("    .data\n" + dsite)
-    src.append(SAME_OBJECT_DEFS)
-    return "\n".join(src) + "\n", expected
-
-
-def _head(name, vis, glob):
-    s = ""
-    if glob:
-        s += f"    .globl {name}\n"
-    if vis:
-        s += f"    .{vis} {name}\n"
-    return s
+    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS,
+                            align=None, text_site=False)
 
 
 def data_def(name, vis=None, glob=True):
-    return (f"    .data\n    .balign 16\n{_head(name, vis, glob)}    .type {name}, @object\n"
+    return (f"    .data\n    .balign 16\n{K.head(name, vis, glob)}    .type {name}, @object\n"
             f"    .size {name}, 32\n{name}:\n    .long {magic(name):#x}\n    .zero 28\n")
 
 
 def func_def(name, vis=None, glob=True):
-    return (f"    .text\n{_head(name, vis, glob)}    .type {name}, @function\n"
+    return (f"    .text\n{K.head(name, vis, glob)}    .type {name}, @function\n"
             f"{name}:\n    movl ${magic(name):#x}, %eax\n    ret\n    .size {name}, .-{name}\n")
 
 
 def ifunc_def(name, vis=None, glob=True):
-    return (f"    .text\n{_head(name, vis, glob)}    .type {name}, @gnu_indirect_function\n"
+    return (f"    .text\n{K.head(name, vis, glob)}    .type {name}, @gnu_indirect_function\n"
             f"{name}:\n    call 7f\n7:  pop %eax\n    lea {name}_impl-7b(%eax), %eax\n    ret\n"
             f"    .size {name}, 12\n{name}_impl:\n    movl ${magic(name):#x}, %eax\n    ret\n")
 
 
 def tls_def(name, vis=None, glob=True):
-    return (f"    .section .tdata,\"awT\",@progbits\n    .balign 8\n{_head(name, vis, glob)}"
+    return (f"    .section .tdata,\"awT\",@progbits\n    .balign 8\n{K.head(name, vis, glob)}"
             f"    .type {name}, @tls_object\n    .size {name}, 8\n{name}:\n"
             f"    .long {magic(name):#x}\n    .long 0\n")
 
 
-NOTE = '    .section .note.GNU-stack,"",@progbits\n'
-SAME_OBJECT_DEFS = "".join([
-    tls_def("tl_loc", glob=False), tls_def("tg_s"),
-    data_def("loc_d", glob=False), data_def("gs_d"), data_def("hs_d", "hidden"),
-    data_def("ps_d", "protected"),
-    func_def("loc_f", glob=False), func_def("gs_f"), func_def("ps_f", "protected"),
-    ifunc_def("if_l", glob=False), ifunc_def("if_s"), ifunc_def("if_h", "hidden"),
-    "    .weak wu\n", NOTE,
-])
-OTHER_OBJECT = "".join([
-    data_def("go_d"), data_def("ho_d", "hidden"), data_def("po_d", "protected"),
-    func_def("go_f"), func_def("ho_f", "hidden"), func_def("po_f", "protected"),
-    ifunc_def("if_o"), tls_def("tg_o"), tls_def("th_o", "hidden"),
-    f"    .globl abs_sym\n    abs_sym = {ABS_VALUE:#x}\n", NOTE,
-])
-LIBDEF = "".join([
-    data_def("dso_d"), data_def("dso_pd", "protected"), func_def("dso_f"),
-    func_def("dso_pf", "protected"), ifunc_def("dso_if"), tls_def("dso_tls"), NOTE,
-])
-
+SAME_OBJECT_DEFS, OTHER_OBJECT, LIBDEF = K.objects(data_def, func_def, ifunc_def, tls_def,
+                                                 tls_first=True)
 # R_386_TLS_TPOFF (negated offset) and R_386_TLS_TPOFF32 (positive) differ.
 DYN_TYPES = {0: "NONE", 5: "COPY", 6: "GLOB_DAT", 7: "JUMP_SLOT", 8: "RELATIVE", 14: "TPOFF",
              35: "DTPMOD", 36: "DTPOFF", 37: "TPOFF32", 38: "SIZE", 41: "TLSDESC",

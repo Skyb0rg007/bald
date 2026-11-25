@@ -225,46 +225,31 @@ def enumerate_cells():
     return K.enumerate_cells(ARCH, FIELD, field_targets, field_addends, INSN)
 
 
+PROLOGUE = [
+    "    stwu 1, -64(1)",
+    "    mflr 0",
+    "    stw 0, 68(1)",
+    "    stw 31, 60(1)",
+    "    stw 30, 56(1)",
+    "    stw 29, 52(1)",
+    "    bcl 20, 31, 1f",
+    "1:  mflr 30",
+    "    addis 30, 30, _GLOBAL_OFFSET_TABLE_-1b@ha",
+    "    addi 30, 30, _GLOBAL_OFFSET_TABLE_-1b@l",
+]
+EPILOGUE = [
+    "    lwz 0, 68(1)",
+    "    mtlr 0",
+    "    lwz 31, 60(1)",
+    "    lwz 30, 56(1)",
+    "    lwz 29, 52(1)",
+    "    addi 1, 1, 64",
+    "    blr",
+]
+
+
 def cell_source(c):
-    tsite = dsite = None
-    if c["fam"] == "field":
-        code, tsite, dsite, expected = field_cell(c["rtype"], c["sym"], c["addend"], c["place"])
-    else:
-        code, expected = insn_cell(c["form"], c["sym"], c["addend"])
-    src = [
-        "    .text",
-        "    .globl observe",
-        "    .type observe, @function",
-        "    .balign 4",
-        "observe:",
-        "    stwu 1, -64(1)",
-        "    mflr 0",
-        "    stw 0, 68(1)",
-        "    stw 31, 60(1)",
-        "    stw 30, 56(1)",
-        "    stw 29, 52(1)",
-        "    bcl 20, 31, 1f",
-        "1:  mflr 30",
-        "    addis 30, 30, _GLOBAL_OFFSET_TABLE_-1b@ha",
-        "    addi 30, 30, _GLOBAL_OFFSET_TABLE_-1b@l",
-        code.rstrip("\n"),
-        "    lwz 0, 68(1)",
-        "    mtlr 0",
-        "    lwz 31, 60(1)",
-        "    lwz 30, 56(1)",
-        "    lwz 29, 52(1)",
-        "    addi 1, 1, 64",
-        "    blr",
-        "    .size observe, .-observe",
-    ]
-    if c["sym"] in TLS and c["sym"] not in ("tl_loc", "tg_s"):
-        src.append(f"    .type {c['sym']}, @tls_object")
-    if tsite:
-        src.append("    .text\n" + tsite)
-    if dsite:
-        src.append("    .data\n" + dsite)
-    src.append(SAME_OBJECT_DEFS)
-    return "\n".join(src) + "\n", expected
+    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS)
 
 
 def data_def(name, vis=None, glob=True):

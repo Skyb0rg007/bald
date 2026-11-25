@@ -13,30 +13,23 @@ place their addends correctly.
 """
 
 import struct
-import zlib
 
+import cellkit as K
 import relfix
+from cellkit import ABS_VALUE, DATA, DATA_S, IFUNC, MISC, NARROW_T, TLS, TLS_LOCAL, expr, is_dso
 
 ARCH = "arm"
-ABS_VALUE = 0x1234
 MASK = (1 << 32) - 1
 
 
 def magic(name):
-    return 0x5A0000EF | (zlib.crc32(name.encode()) & 0xFFFF) << 8
+    return K.magic(name, 32)
 
 
-IFUNC = ["if_l", "if_s", "if_h", "if_o", "dso_if"]
 THUMB = ["tf_l", "tf_s", "tf_o", "dso_tf"]
-DATA = ["loc_d", "gs_d", "hs_d", "ps_d", "go_d", "ho_d", "po_d", "dso_d", "dso_pd"]
 FUNC = ["loc_f", "gs_f", "ps_f", "go_f", "ho_f", "po_f", "dso_f", "dso_pf"] + THUMB + IFUNC
-MISC = ["wu", "abs_sym", "site"]
-TLS = ["tl_loc", "tg_s", "tg_o", "th_o", "dso_tls"]
-TLS_LOCAL = ["tl_loc", "tg_s", "tg_o", "th_o"]
-DATA_S = ["loc_d", "gs_d", "hs_d", "go_d", "po_d", "dso_d", "dso_pd"]
 FUNC_S = ["loc_f", "gs_f", "go_f", "dso_f", "dso_pf", "tf_s", "tf_o", "dso_tf", "if_l", "if_s",
           "if_o", "dso_if"]
-NARROW_T = ["abs_sym", "wu", "site", "loc_d", "go_d", "dso_d"]
 SIZES = {"data": 32, "func": 12, "thumb": 10, "tls": 8, "ifunc": 8}
 
 
@@ -54,10 +47,6 @@ def kind_of(sym):
     return sym
 
 
-def is_dso(sym):
-    return sym.startswith("dso_")
-
-
 def finisher(sym):
     """Turns r0 = address of sym into the observed value (ARM state)."""
     k = kind_of(sym)
@@ -72,12 +61,6 @@ def finisher(sym):
     if k == "site":
         return "    sub r0, r0, r6\n", 0
     raise ValueError(sym)
-
-
-def expr(sym, a):
-    if a == 0:
-        return sym
-    return f"{sym}+{a}" if a > 0 else f"{sym}-{-a}"
 
 
 def const(reg, value):
@@ -330,75 +313,35 @@ def insn_cell(name, sym, a):
     return code + fin, expected
 
 
-OUTPUTS = ["static", "nopie", "pie", "shared", "r"]
+def insn_addends(form, spec, sym):
+    return spec[4] if sym != "wu" else [0]
 
 
 def enumerate_cells():
-    cells = []
-    for t in FIELD:
-        for sym in field_targets(t):
-            for a in field_addends(t, sym):
-                for place in ("text", "data"):
-                    for out in OUTPUTS:
-                        if out == "static" and is_dso(sym):
-                            continue
-                        cells.append(dict(arch=ARCH, fam="field", rtype=t, sym=sym, addend=a,
-                                          place=place, out=out))
-    for name, (rtype, targets, _, _, adds, _) in INSN.items():
-        for sym in targets:
-            for a in adds if sym != "wu" else [0]:
-                for out in OUTPUTS:
-                    if out == "static" and is_dso(sym):
-                        continue
-                    cells.append(dict(arch=ARCH, fam="insn", rtype=rtype, form=name, sym=sym,
-                                      addend=a, place="text", out=out))
-    for c in cells:
-        c["id"] = cell_id(c)
-    return cells
-
-
-def cell_id(c):
-    a = c["addend"]
-    a = f"p{a:x}" if a >= 0 else f"m{-a:x}"
-    form = c.get("form", c["rtype"])
-    return f"{ARCH}-{c['fam']}-{form}-{c['sym']}-{a}-{c['place']}-{c['out']}"
+    return K.enumerate_cells(ARCH, FIELD, field_targets, field_addends, INSN, insn_addends)
 
 
 HEAD = "    .syntax unified\n    .arch armv7-a\n    .eabi_attribute Tag_ABI_VFP_args, 1\n    .arm\n"
 
 
+PROLOGUE = [
+    "    push {r4-r8, lr}",
+    "    ldr r4, 9f",
+    "8:  add r4, pc, r4",
+    "    b 7f",
+    "    .balign 4",
+    "9:  .word _GLOBAL_OFFSET_TABLE_-(8b+8)",
+    "7:",
+]
+EPILOGUE = [
+    "    pop {r4-r8, pc}",
+]
+
+
 def cell_source(c):
-    tsite = dsite = None
-    if c["fam"] == "field":
-        code, tsite, dsite, expected = field_cell(c["rtype"], c["sym"], c["addend"], c["place"])
-    else:
-        code, expected = insn_cell(c["form"], c["sym"], c["addend"])
-    src = [
-        HEAD.rstrip("\n") + ("\n    @ llvm-mc" if c.get("form") in LLVM_MC_FORMS else ""),
-        "    .text",
-        "    .globl observe",
-        "    .type observe, %function",
-        "    .balign 4",
-        "observe:",
-        "    push {r4-r8, lr}",
-        "    ldr r4, 9f",
-        "8:  add r4, pc, r4",
-        "    b 7f",
-        "    .balign 4",
-        "9:  .word _GLOBAL_OFFSET_TABLE_-(8b+8)",
-        "7:",
-        code.rstrip("\n"),
-        "    pop {r4-r8, pc}",
-        "    .size observe, .-observe",
-    ]
-    if c["sym"] in TLS and c["sym"] not in ("tl_loc", "tg_s"):
-        src.append(f"    .type {c['sym']}, %tls_object")
-    if tsite:
-        src.append("    .text\n" + tsite)
-    if dsite:
-        src.append("    .data\n" + dsite)
-    src.append(SAME_OBJECT_DEFS)
-    return "\n".join(src) + "\n", expected
+    head = HEAD.rstrip("\n") + ("\n    @ llvm-mc" if c.get("form") in LLVM_MC_FORMS else "")
+    return K.observe_source(c, field_cell, insn_cell, PROLOGUE, EPILOGUE, SAME_OBJECT_DEFS,
+                            at="%", head=head)
 
 
 def _prel31(old, value):
@@ -418,41 +361,32 @@ def post_assemble(cell, path):
     relfix.patch(path, sites, enc)
 
 
-def _head(name, vis, glob):
-    s = ""
-    if glob:
-        s += f"    .globl {name}\n"
-    if vis:
-        s += f"    .{vis} {name}\n"
-    return s
-
-
 def data_def(name, vis=None, glob=True):
-    return (f"    .data\n    .balign 16\n{_head(name, vis, glob)}    .type {name}, %object\n"
+    return (f"    .data\n    .balign 16\n{K.head(name, vis, glob)}    .type {name}, %object\n"
             f"    .size {name}, 32\n{name}:\n    .word {magic(name):#x}\n    .zero 28\n")
 
 
 def func_def(name, vis=None, glob=True):
-    return (f"    .text\n    .arm\n    .balign 4\n{_head(name, vis, glob)}"
+    return (f"    .text\n    .arm\n    .balign 4\n{K.head(name, vis, glob)}"
             f"    .type {name}, %function\n{name}:\n{const('r0', magic(name))}    bx lr\n"
             f"    .size {name}, .-{name}\n")
 
 
 def thumb_def(name, vis=None, glob=True):
-    return (f"    .text\n    .thumb\n    .balign 4\n{_head(name, vis, glob)}"
+    return (f"    .text\n    .thumb\n    .balign 4\n{K.head(name, vis, glob)}"
             f"    .type {name}, %function\n    .thumb_func\n{name}:\n{const('r0', magic(name))}"
             f"    bx lr\n    .size {name}, .-{name}\n    .arm\n")
 
 
 def ifunc_def(name, vis=None, glob=True):
-    return (f"    .text\n    .arm\n    .balign 4\n{_head(name, vis, glob)}"
+    return (f"    .text\n    .arm\n    .balign 4\n{K.head(name, vis, glob)}"
             f"    .type {name}, %gnu_indirect_function\n{name}:\n    adr r0, {name}_impl\n"
             f"    bx lr\n    .size {name}, 8\n{name}_impl:\n{const('r0', magic(name))}"
             "    bx lr\n")
 
 
 def tls_def(name, vis=None, glob=True):
-    return (f"    .section .tdata,\"awT\",%progbits\n    .balign 8\n{_head(name, vis, glob)}"
+    return (f"    .section .tdata,\"awT\",%progbits\n    .balign 8\n{K.head(name, vis, glob)}"
             f"    .type {name}, %tls_object\n    .size {name}, 8\n{name}:\n"
             f"    .word {magic(name):#x}\n    .word 0\n")
 
