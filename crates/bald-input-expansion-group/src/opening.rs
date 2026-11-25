@@ -19,10 +19,7 @@ impl GroupEnds {
                 for script in scripts {
                     let early = script.opening_phase == ProvidePhase::BeforeDefault
                         && (!script.provide_positions.is_empty() || script.assignments.iter().any(|a| a.provide));
-                    if !early
-                        && script.assignments.is_empty()
-                        && script.externs.is_empty()
-                        && script.sections.is_none()
+                    if !early && script.assignments.is_empty() && script.externs.is_empty() && script.sections.is_none()
                     {
                         continue;
                     }
