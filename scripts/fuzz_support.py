@@ -162,9 +162,13 @@ def available_arches(arches):
 
 
 def linker_driver_directory(case: Path, linker, name: str) -> Path:
+    """A `-B` directory holding ``linker`` as `ld.bfd`, for `-fuse-ld=bfd`.
+
+    That name gives Bald GNU ld's behaviour; as plain `ld` it would be LLD's.
+    """
     directory = case / f"driver-{name}"
     directory.mkdir(exist_ok=True)
-    link = directory / "ld"
+    link = directory / "ld.bfd"
     if not link.exists():
         target = Path(linker)
         link.symlink_to(target if target.is_absolute() else shutil.which(linker))

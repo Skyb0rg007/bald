@@ -10,7 +10,7 @@ consumer combination around a relocatable (`-r`) link.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
 POWER under QEMU) and a mode. In GNU mode, GNU ld validates the model and
-Bald, as `ld`, must match it. LLD resolves archives by other rules (it does
+Bald, as `ld.bfd`, must match it. LLD resolves archives by other rules (it does
 not care where an archive sits), so in LLD mode the oracle is what LLD
 does: Bald, as `ld.lld`, must extract, bind and compute what LLD does.
 

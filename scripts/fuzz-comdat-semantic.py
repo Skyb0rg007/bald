@@ -9,7 +9,7 @@ relocatable (`-r`) link. Partial outputs must also preserve exactly the modeled
 set of SHT_GROUP signatures.
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
-POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+POWER under QEMU) and a mode: Bald as `ld.bfd` against GNU ld, or as `ld.lld`
 against LLD, which select COMDAT groups by the same first-in-order rule.
 
 Usage: uv run --script scripts/fuzz-comdat-semantic.py [seconds] [seed] [--bald PATH]

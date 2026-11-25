@@ -7,7 +7,7 @@ themselves; units are linked in shuffled order through archives, a -r step and
 sequence (including archive members that are never extracted).
 
 Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
-POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+POWER under QEMU) and a mode: Bald as `ld.bfd` against GNU ld, or as `ld.lld`
 against LLD. The reference must reproduce the model before Bald is judged.
 
 Usage: uv run --script scripts/fuzz-init-order.py [seconds] [seed] [--bald PATH]
