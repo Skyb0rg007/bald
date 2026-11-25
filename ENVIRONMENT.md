@@ -39,7 +39,10 @@ optional tools. `BALD_REFERENCE_LLD` replaces the pinned toolchain's
 script-layout suites, which follow GNU ld 2.44. `BALD_REFERENCE_MINGW_LD`
 does the same for the PE suites' x86-64 MinGW ld (default: the 2.44 build
 `scripts/build-gnu-ld.sh` installs under `/opt/bald-test`, else the host's
-`x86_64-w64-mingw32-ld`). `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
+`x86_64-w64-mingw32-ld`). The CTF oracles load `BALD_REFERENCE_LIBCTF` (that
+script's 2.44 libctf) and link their s390x and PowerPC cases with the cross
+`ld` on `PATH`: put the script's `binutils-2.44-cross/bin` first, since
+Ubuntu 24.04's are 2.42. `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
 `BALD_TEST_LARGE_PAGE_BACKOFF_CHILD` mark test subprocesses.
 `BALD_TEST_SYSROOT_PREFIX` prepends a directory to cross-test sysroot paths.
 `BALD_TEST_I386_RUNNER` supplies an emulator for i386 programs when the host
