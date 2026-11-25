@@ -507,7 +507,7 @@ fn a34_lldlinkopts_16_arm64_delay_helper_has_precise_unwind() {
     let annotated = t.assemble(
         "expected",
         "aarch64-pc-windows-msvc",
-        include_str!("../../bald-pe-import/tests/fixtures/arm64_delay_unwind.s"),
+        include_str!("../../../bald-pe-import/tests/fixtures/arm64_delay_unwind.s"),
     );
     let expected_path = t.path("expected.xdata");
     let dump = std::process::Command::new("llvm-objcopy")

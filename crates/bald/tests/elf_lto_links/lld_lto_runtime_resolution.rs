@@ -287,7 +287,7 @@ fn lld_exclude_libs_common_owner_is_the_same_for_mixed_bitcode_and_native_common
 ///
 /// With the weak hidden reference bald does not extract `ai.o` and refuses
 /// the link: "hidden symbol `s0` isn't defined". This differs from the
-/// round-36 findings in crates/bald/tests/audit36_lldres.rs (a strong hidden
+/// round-36 findings in crates/bald/tests/elf_lld_resolution/visibility_resolution_fuzzing.rs (a strong hidden
 /// bitcode reference, and a hidden reference read after the archive):
 /// here the hidden reference is weak and the strong one is default.
 /// Likely: the archive demand for a weakly referenced name in

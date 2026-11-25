@@ -33,7 +33,7 @@ fn section(name: &[u8]) -> OutputSection {
 /// section-index table passed here is empty.
 /// Offender: crates/bald-layout-symbol-range/src/lib.rs `lld_end_section`
 /// indexed `indices[id]` unconditionally (A34-FIXREGRESS9-01; e2e repro
-/// `crates/bald/tests/audit34_fixregress9.rs`).
+/// `crates/bald/tests/elf_options_output/strip_all_init_array_end.rs`).
 #[test]
 fn lld_end_section_without_a_symbol_table_has_no_index() {
     let outsecs = vec![section(b".init_array")];

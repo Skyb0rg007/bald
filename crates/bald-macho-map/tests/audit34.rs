@@ -14,7 +14,7 @@ use std::process::Command;
 /// `mc.o`), not to `[  0] linker synthesized`.
 /// Repro: `ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -dylib
 /// -o mc.dylib mc.o -map mc.map` with `.comm _cv, 4, 2` (end to end:
-/// crates/bald/tests/audit34_reports.rs::macho_map_attributes_commons_to_their_object).
+/// crates/bald/tests/elf_options_output/textual_reports.rs::macho_map_attributes_commons_to_their_object).
 /// Offending function: `bald_macho_map::render_map`, which used file index 0
 /// for every `common_syms` entry.
 #[test]

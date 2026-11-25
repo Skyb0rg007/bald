@@ -1,0 +1,54 @@
+//! ELF dynamic linking: dynamic symbols and exports, versioning, IFUNC, TLS, preemption, text and packed relocations, loader behaviour.
+//!
+//! Each module holds the regression tests for one subject.
+
+mod batched_repair_neighbours;
+mod cxx_and_rust_libraries;
+mod cxx_linkage_semantics;
+mod data_pointer_relocations;
+mod dso_activation_and_binding;
+mod dynamic_linking_fuzzing;
+mod dynamic_output_resolution;
+mod dynamic_section_tag_options;
+mod dynamic_tls_eh_refuzz;
+mod generated_dynamic_fuzzing;
+mod generated_program_fuzzing;
+mod glibc_dynamic_semantics;
+mod gnu_dynamic_options;
+mod gnu_tls_rules;
+mod hidden_pie_call_metadata;
+mod ifunc_binding_sweep;
+mod ifunc_output_kinds;
+mod ifunc_pointer_equality_fuzzing;
+mod ifunc_runtime_matrix;
+mod ifunc_runtime_matrix_extended;
+mod language_toolchains;
+mod lazy_plt_and_weak_import_sweep;
+mod lld_dynamic_symbol_tables;
+mod lld_dynsym_and_compact_layouts;
+mod loader_matrix_across_arches;
+mod loader_semantics;
+mod native_weak_dynamic_settling;
+mod nodynamic_weak_and_ifunc_alias_regressions;
+mod non_x86_dynamic_structures;
+mod packed_dynamic_relocations;
+mod preemption_runtime;
+mod realistic_c_programs;
+mod relocation_dynamic_tls_sweep;
+mod shared_export_controls;
+mod shared_library_warnings;
+mod symbol_kind_runtime;
+mod symbol_kind_runtime_other_targets;
+mod text_relocations;
+mod tls_across_targets;
+mod tls_layout;
+mod tls_runtime_matrix;
+mod undefined_weak_and_end_symbol_backlog;
+mod unusual_codegen_flags;
+mod unusual_shared_objects;
+mod version_script_fuzzing;
+mod versioned_archive_matching;
+mod versioning_export_control;
+mod weak_runtime;
+mod writable_pc_relative_and_protected_ifunc;
+mod writable_words_and_protected_ifunc_plt;

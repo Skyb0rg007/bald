@@ -16,7 +16,7 @@ use std::process::Command;
 /// Repro: `ld --gc-sections --print-gc-sections a.o` where `a.o` has a dead
 /// `.text.dead`; bald also printed `removing unused section '.text'`,
 /// `'.data'` and `'.bss'` (end to end:
-/// crates/bald/tests/audit34_reports.rs::gnu_print_gc_sections_skips_empty_sections).
+/// crates/bald/tests/elf_options_output/textual_reports.rs::gnu_print_gc_sections_skips_empty_sections).
 /// Offending function: `bald_gc_state::report::collected_sections`.
 #[test]
 fn gnu_report_skips_empty_collected_sections() {

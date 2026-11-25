@@ -18,7 +18,7 @@ fn parse_as(program: &str, options: &[&'static str]) -> bald_args_elf::Diagnosti
 /// Severity: rejection (ld.lld mode, under `--fatal-warnings`).
 /// Reference: LLD 23 accepts `--warn-execstack` and `--warn-shared-textrel`
 /// and ignores them; bald as ld.lld turned on GNU ld's executable-stack and
-/// DT_TEXTREL warnings for them (see `crates/bald/tests/audit34_diag.rs`).
+/// DT_TEXTREL warnings for them (see `crates/bald/tests/elf_options_output/accept_reject_warn.rs`).
 /// Offending code: `crates/bald-args-parse-a/src/elf.rs` (the two arms had no `state.common.lld` gate).
 #[test]
 fn lld_ignores_gnu_warn_execstack_and_warn_shared_textrel() {

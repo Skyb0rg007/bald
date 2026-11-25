@@ -6,7 +6,7 @@ use bald_pe_import::{Needed, delay};
 /// ordinal hint (the regular import table keeps it). Repro: `llvm-lib /def:`
 /// with `EXPORTS f @7`, `lld-link ... /delayload:d.dll` -> LLD 23/18
 /// `Symbol: f (0)` under DelayImport, bald `f (7)`. End-to-end test:
-/// crates/bald/tests/audit34_pe.rs::lld_link_delay_import_hints_are_zero.
+/// crates/bald/tests/pe_coff_links/lld_link_and_mingw_differential.rs::lld_link_delay_import_hints_are_zero.
 /// Offending code: `delay::write`, crates/bald-pe-import/src/delay.rs.
 #[test]
 fn delay_load_hint_name_entries_have_hint_zero() {

@@ -1,0 +1,57 @@
+//! Per-architecture ELF back ends: relocations, thunks and veneers, e_flags, relaxation and cross-architecture runs.
+//!
+//! Each module holds the regression tests for one subject.
+
+mod aarch64_arm32_lld;
+mod aarch64_backend;
+mod aarch64_got_reach_far_empty;
+mod aarch64_got_reach_shortcut;
+mod aarch64_veneers_and_bti;
+mod access_kind_harness;
+mod access_kind_oracle_harness;
+mod arch_repair_sweep;
+mod arm32_backend;
+mod arm32_interworking;
+mod arm_execute_only_thunks;
+mod arm_exidx_cmse_bti;
+mod arm_tls_descriptor_and_group_relocs;
+mod arm_tls_descriptors_and_float_abi;
+mod big_endian_forms;
+mod big_endian_runtime;
+mod byte_order_and_word_size;
+mod cross_arch_repair_sweep;
+mod cross_compiled_programs;
+mod e_flags_merging;
+mod far_code_thunks;
+mod hardening_properties;
+mod i386_backend;
+mod i386_personalities;
+mod ifunc_thunk_lto_repair_sweep;
+mod large_project_builds;
+mod less_common_targets_runtime;
+mod lld_arm_tls_descriptor_calls;
+mod lld_less_common_arches;
+mod loongarch64_abi_checks;
+mod loongarch_and_riscv32_codegen;
+mod loongarch_m68k_sh4;
+mod minor_arch_outputs;
+mod non_x86_generated_programs;
+mod non_x86_runtime_differential;
+mod plt_and_weak_repair_neighbours;
+mod powerpc_toc_and_stub_groups;
+mod ppc32_and_sparc;
+mod ppc64_backend;
+mod ppc_s390x_i386;
+mod ppc_save_restore_and_partial;
+mod random_cross_programs;
+mod rare_relocation_runtime;
+mod relocation_and_branch_range;
+mod risc_relocation_fuzzing;
+mod riscv64_and_arm32;
+mod riscv_backend;
+mod riscv_links;
+mod riscv_loongarch_relaxation;
+mod s390x_and_ppc64_programs;
+mod s390x_sparc_backends;
+mod thumb_thunk_symbols;
+mod x86_64_backend;

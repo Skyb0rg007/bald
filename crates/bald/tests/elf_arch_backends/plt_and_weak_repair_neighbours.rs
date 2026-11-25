@@ -498,7 +498,7 @@ fn only_the_last_oformat_is_checked() {
 /// still list the name in `.dynsym` under `-z dynamic-undefined-weak`
 /// (the explicit publication request). Commit 2e9d84bbf6 made
 /// `weak::direct_zero` return `pie && dynamic_weak` for exactly that, and
-/// `crates/bald/tests/audit31_weak.rs::gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero`
+/// `crates/bald/tests/elf_dynamic_links/native_weak_dynamic_settling.rs::gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero`
 /// checks it; 48535e3fac replaced the value with `false` (and passes
 /// `x86 && dynamic_undefined_weak`, which is then unused), so `w` vanishes
 /// from `.dynsym` and that older test fails too. Repro: `.weak w; .data;
@@ -743,7 +743,7 @@ fn lld_static_tls_link_keeps_got_plt_for_a_named_global_offset_table() {
 /// foo; ... }`, i.e. the base version) the reference still binds to the
 /// library: GNU ld 2.42/2.44 import `foo@V1` (`JUMP_SLOT foo@V1`). bald
 /// now calls the executable's own `foo`.
-/// `crates/bald/tests/audit25_native.rs::gnu_pinned_reference_beside_an_own_definition_binds_the_library_version`
+/// `crates/bald/tests/elf_gnu_resolution/native_archive_chronology.rs::gnu_pinned_reference_beside_an_own_definition_binds_the_library_version`
 /// (its GNU ld 2.44 reference check passes) fails again. Repro: `l.so`
 /// exports `foo@@V1`; `m.o` `_start: call foo@PLT; foo: ret; call q@PLT;
 /// .symver q,foo@V1`; `ld m.o l.so --version-script=a.map` with `{ global:
@@ -785,7 +785,7 @@ fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library()
 /// binutils 2.41.90, and its repair stopped merging `.CRT` into `.rdata`
 /// and made it writable, so the 2.44 behaviour bald's GNU PE personality
 /// reports (`MajorLinkerVersion` 2.44) and that
-/// `crates/bald/tests/audit3_pe.rs::gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata`
+/// `crates/bald/tests/pe_coff_links/mingw_parity.rs::gnu_pe_default_script_places_crt_and_ctor_tables_in_rdata`
 /// checks is lost (that test now fails: sections `.text .data .rdata .CRT
 /// .reloc`). Repro: an x86-64 COFF object with `.CRT$XCU` and `.ctors`
 /// words; `ld -m i386pep -e entry a.o`. Offending code:
