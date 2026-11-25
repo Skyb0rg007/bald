@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Enforce the first-party Rust crate size limit in AGENTS.md."""
+"""Fail when a first-party crate has more than 1,000 lines of src/**/*.rs."""
 
 from pathlib import Path
 

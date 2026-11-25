@@ -97,7 +97,7 @@ def main(root: Path | None = None) -> int:
     for entry in found:
         print(entry)
     if found:
-        print("path-attributes: use conventional modules or Cargo dependencies (AGENTS.md)")
+        print("path-attributes: use conventional modules or Cargo dependencies")
         return 1
     print("path-attributes: OK")
     return 0

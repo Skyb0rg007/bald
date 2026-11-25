@@ -1,11 +1,9 @@
-No first-party Rust crate may exceed 1,000 lines across its src/**/*.rs files.
-
-Commit as `kevinheavey` (author and committer): set it in the repository config and verify both before committing.
-
-Keep raw logs, profiles, archives, compiled fixtures and large measurement dumps out of Git; commit only sources, generators, concise reports and manifests with archive locations/checksums. Do not split archives to get under size limits (`scripts/check-git-size.py`).
+Commit as `kevinheavey` (author and committer), set in the repository config.
 
 Keep GitHub Actions workflows `workflow_dispatch`-only. Do not dispatch or rerun CI unless asked.
 
-Do not use `#[path]`, including through `cfg_attr` (`scripts/check-path-attributes.py`).
+Keep raw logs, profiles, archives and other bulk output out of Git, and do not split archives to fit.
 
-Workspace members inherit `[workspace.lints]` (`[lints] workspace = true`), which forbids `pub use` re-exports and wildcard imports. Wildcards are only allowed for `prelude::*` and `use super::*` in tests (`scripts/check-wildcard-imports.py`).
+Before committing, run `scripts/check-crate-size.py`, `scripts/check-wildcard-imports.py`, `scripts/check-path-attributes.py` and `scripts/check-git-size.py`.
+
+New workspace members need `[lints] workspace = true`.

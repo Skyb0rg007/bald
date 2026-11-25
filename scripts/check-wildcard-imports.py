@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Enforce AGENTS.md's ban on wildcard imports where clippy cannot.
+"""Ban wildcard imports where clippy cannot.
 
 `clippy::wildcard_imports` skips integration tests, function-local imports
 and `use super::*`. This allows `prelude::*`, and `use super::*` in test
@@ -53,7 +53,7 @@ def main() -> int:
     for entry in found:
         print(entry)
     if found:
-        print("wildcard-imports: name each item instead (AGENTS.md)")
+        print("wildcard-imports: name each item; only prelude::* and test use super::* are allowed")
         return 1
     print("wildcard-imports: OK")
     return 0
