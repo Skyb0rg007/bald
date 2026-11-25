@@ -53,7 +53,6 @@ pub fn readelf() -> &'static str {
     })
 }
 
-/// The standard output of `readelf <args> <image>`.
 pub fn readelf_stdout(args: &[&str], image: &Path) -> String {
     let output = output_ok(Command::new(readelf()).args(args).arg(image), "readelf");
     String::from_utf8_lossy(&output.stdout).into_owned()

@@ -1,8 +1,3 @@
-//! What the loader, and a tool that reads what an image depends on, see of
-//! an ELF image: what a re-placing patch must leave as a full link of the
-//! same inputs has it, since the image may be run and packaged where it
-//! was not built.
-
 use std::path::Path;
 use std::process::Command;
 

@@ -91,7 +91,6 @@ pub struct Layout<'a> {
     pub init_memory_id: Option<u32>,
     pub data_relocs_id: Option<u32>,
     pub global_relocs_id: Option<u32>,
-    /// `__wasm_start`, which calls both of the two above.
     pub start_id: Option<u32>,
     pub function_count: u32,
     pub code_offsets: bald_wasm_compress::compress::locations::Locations,

@@ -484,7 +484,7 @@ impl<'a> ExprParser for Parser<'a> {
     fn assignment_end(&mut self) -> Result<()> {
         if self.eat(";") || !self.st.lld && self.eat(",") { Ok(()) } else { self.expect(";") }
     }
-    /// Parse the `= expr;` half of an assignment. Returns None (leaving the / cursor where it was) when what follows is not an assignment operator, / which is how an output section description is told from a symbol.
+    /// `None`, leaving the cursor in place, when no assignment operator follows: how an output section description is told from a symbol.
     #[inline]
     fn assign_rest(&mut self, name: Name, provide: bool, hidden: bool) -> Result<Option<Assign>> {
         Ok(match self.assignment_or_name(name, provide, hidden)? {
@@ -639,7 +639,7 @@ impl<'a> ExprParser for Parser<'a> {
         self.expect(")")?;
         Ok((a, b))
     }
-    /// Precedence-climbing over the C operator set ld's expressions use. / The operators this level takes apply left to right, so they collect / into one flat [`Expr::Chain`] rather than a tree as deep as the run.
+    /// Operators of one level apply left to right, so they collect into one flat [`Expr::Chain`] rather than a tree as deep as the run.
     fn binary(&mut self, min_prec: u8) -> Result<Expr> {
         let lhs = self.unary()?;
         let mut rest = Vec::new();
@@ -670,7 +670,7 @@ impl<'a> ExprParser for Parser<'a> {
             _ => Expr::Chain(Box::new(lhs), rest),
         })
     }
-    /// Every level of nesting — a parenthesis, a function's operand, a / unary operator — passes through here, so this is where the depth is / bounded: parsing, folding and evaluating all recurse once per level.
+    /// Every nesting level passes through here, so this is where the depth is bounded: parsing, folding and evaluating all recurse once per level.
     fn unary(&mut self) -> Result<Expr> {
         if self.st.expr_depth >= MAX_EXPR_DEPTH {
             return Err(format!("expression nested more than {MAX_EXPR_DEPTH} levels deep {}", self.here()).into());

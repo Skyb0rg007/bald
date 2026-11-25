@@ -154,7 +154,6 @@ fn has_table(global: &Global) -> bool {
     !global.weak && global.kind != Kind::Tls && global.values.len().is_multiple_of(2)
 }
 
-/// Whether `global` is defined tentatively.
 fn tentative(global: &Global) -> bool {
     global.kind == Kind::Bss && !global.weak && global.vis == Vis::Default && global.values.len().is_multiple_of(3)
 }

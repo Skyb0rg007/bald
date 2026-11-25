@@ -115,7 +115,6 @@ impl Expr {
         };
         a.into_iter().chain(b).chain(c).chain(rest.iter().map(|(_, e)| e))
     }
-    /// Does this expression or any subexpression satisfy `pred`?
     pub fn any<'a>(&'a self, pred: &impl Fn(&'a Expr) -> bool) -> bool {
         pred(self) || self.children().any(|e| e.any(pred))
     }

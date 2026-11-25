@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use std::time::{Duration, Instant};
 
-/// One measured link phase.
 #[derive(Clone)]
 pub struct PhaseSample {
     pub(crate) name: String,
@@ -217,8 +216,7 @@ impl Timer {
     }
 
     /// Run opt-in observation work without charging it to either the current
-    /// phase or cumulative link time. Strategy labels must compare the linker,
-    /// not a serial feature scan that will eventually be fused into parsing.
+    /// phase or cumulative link time.
     pub fn exclude<T>(&mut self, observe: impl FnOnce() -> T) -> T {
         if !self.enabled() {
             return observe();

@@ -102,7 +102,7 @@ fn main() {
                 check(&[&format!("@{}", path.display())], &["entry"]);
             }
         }
-        // Native tokens now share process argv's typed transport, including when
+        // Native tokens share process argv's typed transport, including when
         // a response file selected the quoting. Bytes after GNU's NUL remain ignored.
         for (payload, flags, expected) in [
             (
@@ -130,7 +130,6 @@ fn main() {
         }
     }
 
-    // Migrated from the private unit helper to the complete process loader.
     let leaf = dir.join("depth-0.rsp");
     std::fs::write(&leaf, "-rpath @loader_path/no-such-bald-response-depth-test").unwrap();
     let mut previous = leaf.clone();

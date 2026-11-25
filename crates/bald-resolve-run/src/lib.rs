@@ -46,7 +46,6 @@ pub struct ResolveInputs<'a, 'link> {
     pub symbols: bald_args_elf::SymbolPolicy,
     /// Borrowed `--just-symbols` addresses and GNU collision policy.
     pub just_symbols: JustSymbols<'a>,
-    /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
     pub script_layout: Option<&'a bald_script_sections::Sections>,
     pub script_symbols: &'a [(&'a [u8], bool, bool)],
     pub script_reads: &'a ScriptReads<'a>,

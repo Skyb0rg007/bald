@@ -86,7 +86,6 @@ pub trait Env {
     fn region_length(&self, name: &[u8]) -> Option<u64>;
     /// Record the raw and rounded ends of the RELRO prefix.
     fn note_relro_end(&self, raw: u64, rounded: u64, prefix_end: u64);
-    /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
     fn note_headers_read(&self);
     fn note_data_segment(&self, addr: u64, max_page: u64);
     fn data_segment_page_size(&self) -> u64;
@@ -112,16 +111,13 @@ pub trait BaseEnv {
     fn lld(&self) -> bool {
         false
     }
-    /// Roll back all speculative note_data/relro effects, on hits and misses.
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
         None
     }
     fn dot(&self) -> u64;
-    /// Relocation base of the location counter, if one has been established.
     fn dot_section(&self) -> Option<SectionRef> {
         None
     }
-    /// Dot's value is an early section offset in LLD partial links before placement.
     fn dot_provenance(&self) -> (Option<SectionRef>, bool) {
         (BaseEnv::dot_section(self), false)
     }
@@ -129,11 +125,9 @@ pub trait BaseEnv {
         None
     }
     fn symbol(&self, name: &[u8]) -> Option<u64>;
-    /// Relocation base of a symbol; absolute symbols read as plain numbers in bodies.
     fn symbol_section(&self, _name: &[u8]) -> Option<SectionRef> {
         None
     }
-    /// Preserve dot origin through aliases for frontend-specific restrictions.
     fn symbol_provenance(&self, name: &[u8]) -> (Option<SectionRef>, SymbolOrigin) {
         let section = BaseEnv::symbol_section(self, name);
         let origin = if section.is_some() && BaseEnv::symbol_from_dot(self, name) {
@@ -146,16 +140,13 @@ pub trait BaseEnv {
     fn symbol_from_dot(&self, _name: &[u8]) -> bool {
         false
     }
-    /// LD_FEATURE(SANE_EXPR) treats outside-section numbers as plain numbers.
     fn sane_expr(&self) -> bool {
         false
     }
-    /// `DEFINED(name)`: whether the name is defined at this point in the pass.
     fn defined(&self, name: &[u8]) -> bool {
         BaseEnv::symbol(self, name).is_some()
     }
     fn section(&self, name: &[u8]) -> Option<(u64, u64)>;
-    /// Resolve a script name to the section whose relocation base it denotes.
     fn section_identity(&self, name: &[u8]) -> SectionRef {
         name.into()
     }
@@ -169,7 +160,6 @@ pub trait BaseEnv {
     fn section_ref_processed(&self, _section: &SectionRef) -> bool {
         true
     }
-    /// Require existence only for evaluated operands, preserving forward references.
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
@@ -194,34 +184,27 @@ pub trait BaseEnv {
     fn region_length(&self, name: &[u8]) -> Option<u64> {
         BaseEnv::region(self, name).map(|region| region.1)
     }
-    /// Record the raw and rounded ends of the RELRO prefix.
     fn note_relro_end(&self, _raw: u64, _rounded: u64, _prefix_end: u64) {}
-    /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
     fn note_headers_read(&self) {}
     fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
     fn data_segment_page_size(&self) -> u64 {
         BaseEnv::max_page_size(self)
     }
-    /// Previous-pass placement adjustment for the RELRO prefix.
     fn relro_adjustment(&self) -> Option<RelroAdjustment> {
         None
     }
-    /// False under GNU ld's `-z norelro`: `DATA_SEGMENT_RELRO_END` is `exp`.
     fn relro_enabled(&self) -> bool {
         true
     }
-    /// True rejects a false ASSERT; fixpoint callers record it and return false.
     fn note_assert(&self, _msg: &[u8]) -> bool {
         true
     }
-    /// Forward assignments may read as zero while settling; misspellings remain errors.
     fn defers(&self, _name: &[u8]) -> bool {
         false
     }
     fn headers_size(&self) -> u64;
     fn max_page_size(&self) -> u64;
     fn common_page_size(&self) -> u64;
-    /// Command-line segment address, overriding SEGMENT_START's default.
     fn segment_start(&self, _name: &str) -> Option<u64> {
         None
     }

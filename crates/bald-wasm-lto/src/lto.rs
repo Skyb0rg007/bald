@@ -300,7 +300,6 @@ impl<'a> Lto<'a> {
         self.dirty = true;
         self.inputs.remove(index).1
     }
-    /// Whether the generated code is stale.
     pub fn dirty(&self) -> bool {
         self.dirty
     }

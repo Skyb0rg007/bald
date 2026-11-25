@@ -348,8 +348,6 @@ fn glob_match(pat: &[u8], s: &[u8]) -> bool {
     pi == pat.len()
 }
 
-/// Match a `[...]` class at the front of `pat` against byte `c`. Returns
-/// `(matched, bytes_consumed)` or None if the class is malformed.
 enum ClassMatch {
     Set(bool, usize),
     UnclosedRange,

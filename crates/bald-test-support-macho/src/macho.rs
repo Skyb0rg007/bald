@@ -85,7 +85,6 @@ impl Md {
     pub fn cc(&self, name: &str, src: &str) -> PathBuf {
         self.cc_for(ARM64, name, src)
     }
-    /// Compile C to a Mach-O object for a specific target triple.
     pub fn cc_for(&self, target: &str, name: &str, src: &str) -> PathBuf {
         self.compile(&["clang", "-target", target], name, src, &["-O0"])
     }
@@ -93,7 +92,6 @@ impl Md {
     pub fn cc_with(&self, name: &str, src: &str, flags: &[&str]) -> PathBuf {
         self.compile(&["clang", "-target", ARM64], name, src, flags)
     }
-    /// Compile C++ for arm64 with `flags`.
     pub fn cxx_with(&self, name: &str, src: &str, flags: &[&str]) -> PathBuf {
         self.compile(&["clang++", "-target", ARM64], name, src, flags)
     }
@@ -198,7 +196,6 @@ impl Md {
     }
 }
 
-/// Can this host run what we link?
 pub fn can_execute_macho() -> bool {
     cfg!(all(target_os = "macos", target_arch = "aarch64")) && have_arm64_clang()
 }
@@ -317,12 +314,10 @@ pub fn native_sdk() -> Option<Sdk> {
     Sdk::find()
 }
 
-/// Run a linked program, capturing its output.
 pub fn run(exe: &Path) -> Output {
     Command::new(exe).output().unwrap_or_else(|e| panic!("cannot run {}: {e}", exe.display()))
 }
 
-/// The exit code of a linked program.
 pub fn exit_code(exe: &Path) -> Option<i32> {
     run(exe).status.code()
 }

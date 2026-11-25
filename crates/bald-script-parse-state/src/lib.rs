@@ -272,8 +272,6 @@ impl Acc {
         }
     }
 
-    /// Number the input specs again in document order, after commands were
-    /// replaced or removed.
     fn renumber_specs(&mut self, spec_flags: &mut Vec<(bool, SortKind, FileSort)>) {
         let old = std::mem::take(spec_flags);
         let mut renumber = |spec: &mut InputSpec| {
@@ -492,7 +490,7 @@ impl<'a> Parser<'a> {
         self.src.get(self.pos).copied()
     }
 
-    /// Consume `s` if it is next. Callers must try longer operators first.
+    /// Callers must try longer operators first.
     pub fn eat(&mut self, s: &str) -> bool {
         self.skip_ws();
         if self.src[self.pos..].starts_with(s.as_bytes()) {

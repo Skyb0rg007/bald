@@ -13,7 +13,6 @@
 //! (in its string set's order), the entry and wrapping references extract
 //! members, then LTO objects follow.
 
-//
 //! The replay does not offer every member's names. The first member to offer
 //! a name is its first provider, so a reference extracts that provider when
 //! it has been offered, and otherwise marks it to check its names when it is.
@@ -222,7 +221,6 @@ struct Replay<'x, const TRACE: bool> {
     pending: Vec<bool>,
     /// Open parses: a file (objects, then bitcode files) and its next symbol.
     stack: Vec<(usize, usize)>,
-    /// Each object's parse.
     progress: Vec<Parse>,
     /// Names in Order::contested.
     contested: Vec<bool>,

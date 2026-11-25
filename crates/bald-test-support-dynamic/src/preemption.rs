@@ -21,7 +21,6 @@ pub struct Target<'a> {
     pub ret: &'a str,
     /// A call to `fn`, which a shared library makes through a PLT entry.
     pub call: &'a str,
-    /// Assemble the source at the path and return the object.
     pub assemble: &'a dyn Fn(&Path) -> PathBuf,
 }
 

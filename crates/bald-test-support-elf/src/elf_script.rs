@@ -170,9 +170,7 @@ SECTIONS
 /// Every relocation `--emit-relocs` keeps must describe the bytes the
 /// linker actually wrote: for an absolute record the stored value is
 /// `symbol + addend`, for a PC-relative one it is that minus the site's own
-/// address. That is the whole contract — a consumer (the kernel's `relocs`
-/// pass, an instrumentation tool) reads the records and expects to find
-/// exactly what they say. Returns (checked, disagreeing).
+/// address. Returns (checked, disagreeing).
 pub fn verify_emitted_relocs(exe: &Path) -> (usize, Vec<String>) {
     let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap_or(0);
     // Allocated sections, to map an address back to a file offset.

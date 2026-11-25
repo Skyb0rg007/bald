@@ -40,7 +40,6 @@ pub fn compile_with(t: &TestDir, compiler: &str, flags: &[&str], name: &str, sou
     obj
 }
 
-/// Run `exe` with `dir` as its `LD_LIBRARY_PATH`.
 pub fn run_with_library_path(exe: &Path, dir: impl AsRef<OsStr>) -> Output {
     Command::new(exe).env("LD_LIBRARY_PATH", dir).output().expect("run linked executable")
 }

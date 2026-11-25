@@ -199,12 +199,10 @@ impl ScanOrder {
             .any(|(rank, start)| rank[1] < rank[0] || (rank[1] == rank[0] && start[1] != start[0]))
     }
 
-    /// How many inputs there are.
     pub fn inputs(&self) -> usize {
         self.rank.len()
     }
 
-    /// The first input of `input`'s archive.
     #[inline]
     pub fn archive_start(&self, input: usize) -> usize {
         self.start[input] as usize

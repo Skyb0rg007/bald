@@ -44,7 +44,6 @@ pub struct Spec<'a> {
 }
 
 impl Spec<'_> {
-    /// Enabled catalog flags.
     pub fn flags<'c>(&self, catalog: &[&'c str]) -> Vec<&'c str> {
         catalog.iter().zip(&self.config.flags).filter(|(_, on)| **on).map(|(flag, _)| *flag).collect()
     }
@@ -408,7 +407,6 @@ impl<'f> Session<'f> {
         files
     }
 
-    /// Apply a session-level or model edit.
     #[expect(clippy::wildcard_enum_match_arm)]
     fn edit(&mut self, edit: Edit) -> Result<String, String> {
         let dialect = self.format.dialect().clone();
@@ -576,7 +574,6 @@ impl<'f> Session<'f> {
         Ok(())
     }
 
-    /// Apply `steps` random edits.
     pub(crate) fn fuzz(&mut self, steps: usize) -> Result<(), String> {
         let link_edits =
             !self.format.link_flags().is_empty() || self.format.has_order() || self.format.script_variants() > 0;

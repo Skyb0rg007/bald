@@ -50,8 +50,7 @@ impl DefinitionSet {
     }
 
     /// Reset only modified bitmap words; a large archive does not make every
-    /// later small visit clear the complete namespace. Sparse mode keeps the
-    /// old fresh-set behavior rather than retaining a large hash allocation.
+    /// later small visit clear the complete namespace.
     pub fn clear(&mut self) {
         match &mut self.0 {
             Mode::Sparse(set) => *set = FxHashSet::default(),

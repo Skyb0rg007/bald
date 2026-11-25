@@ -361,7 +361,6 @@ impl<'tracking> Chosen<'tracking> {
         matches!(self.order, DrainOrder::LldDepthFirst)
     }
 
-    /// Draining breadth first as ld.lld, watching lld's picks.
     pub fn lld_watch(&self) -> bool {
         matches!(self.order, DrainOrder::LldWatched)
     }

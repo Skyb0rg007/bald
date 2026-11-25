@@ -127,7 +127,6 @@ pub fn positions(ranks: Option<Vec<u32>>, files: &mut [usize], dsos: &mut [usize
     }
 }
 
-// Standalone chronology utilities retained for their ordering/validation tests.
 /// The LLD drain already knows which input it is reading. Record just that
 /// chronology; no name lookups, input reads, or recursive scans are needed.
 pub struct Arrival {

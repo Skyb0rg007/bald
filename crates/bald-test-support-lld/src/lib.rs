@@ -22,13 +22,9 @@ const MINIMUM_MAJOR: u32 = 23;
 /// An LLD driver, selected by the executable's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flavor {
-    /// The ELF driver.
     LdLld,
-    /// The COFF driver.
     LldLink,
-    /// The WebAssembly driver.
     WasmLd,
-    /// The Mach-O driver.
     Ld64Lld,
 }
 
@@ -55,7 +51,6 @@ pub fn reference_lld(flavor: Flavor) -> Command {
     Command::new(reference_lld_path(flavor))
 }
 
-/// The reference LLD's executable for `flavor`.
 pub fn reference_lld_path(flavor: Flavor) -> PathBuf {
     reference_lld_dir().join(flavor.file_name())
 }

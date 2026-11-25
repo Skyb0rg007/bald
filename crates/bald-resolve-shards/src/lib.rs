@@ -46,7 +46,6 @@ impl NameSketches {
         })
     }
 }
-/// supplied the normal names' route and keyed identity metadata.
 /// Each file's occurrences are counting-sorted by shard into a single
 /// slice, with `offsets[s]..offsets[s+1]` delimiting shard `s`'s bucket.
 /// Occurrences stay in symbol order within a bucket and shards visit files
@@ -59,11 +58,9 @@ pub fn resolve_phase1<'link>(
     lld: bool,
 ) -> Result<Phase1<'link>> {
     let name_hash_keys = storage.name_hash().keys();
-    // --wrap: redirect *undefined references* only. `sym` -> `__wrap_sym`,
-    // `__real_sym` -> `sym`. Definitions keep their own names, so the
-    // wrapper (`__wrap_sym`) and the real target (`sym`) still resolve
-    // normally. LinkStorage retains the derived names for the symbol-name
-    // lifetime.
+    // --wrap redirects undefined references only: `sym` -> `__wrap_sym`,
+    // `__real_sym` -> `sym`. LinkStorage retains the derived names for the
+    // symbol-name lifetime.
     let wrap_rename = build_wrap_rename_mode(storage, wrap, lld);
     // Sampled candidates only: the exact lookup below confirms the name.
     let renamed = bald_name_routes::Routes::new(wrap_rename.iter().map(|(name, _)| (*name, 0)));
@@ -315,7 +312,6 @@ impl<'a, 'link> Lookahead<'a, 'link> {
         ahead
     }
 
-    /// Move the symbol cursor one occurrence ahead.
     #[inline(always)]
     fn step(&mut self) {
         let cursor = &mut self.symbols;
@@ -355,9 +351,8 @@ fn common_align(value: u64) -> u64 {
 }
 
 /// Phases 1–2 of resolution: every object-file definition decided, the
-/// per-file tables written shard-encoded. The merge and the classify tail
-/// live in `resolve_finish` so a gc mark can run between (and concurrent
-/// with) them.
+/// per-file tables written shard-encoded. `resolve_finish` holds the rest
+/// so a gc mark can run concurrently with it.
 pub struct ResolvePolicy<'a> {
     pub relocatable: bool,
     pub allow_multiple_def: bool,

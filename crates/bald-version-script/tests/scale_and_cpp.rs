@@ -14,8 +14,7 @@ fn cpp_exact_precedence_survives_default_nodes_and_appends() {
 
 #[test]
 fn many_chained_nodes_validate_quickly() {
-    // Each node names the one before it; the checks once scanned every
-    // earlier node, which took seconds at this size.
+    // Each node names the one before it.
     let count = 50_000;
     let mut text = String::from("V0 { global: s0; };\n");
     for i in 1..count {

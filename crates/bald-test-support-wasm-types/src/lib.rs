@@ -1,4 +1,4 @@
-//! Frozen production implementation from e7827561, used only as an oracle.
+//! Frozen production implementation, used only as an oracle.
 pub mod old;
 pub mod structured;
 use bald_wasm_types::types::{InputTypes, Types};

@@ -206,9 +206,8 @@ impl<'link> GrowingPasses<'link> {
                 metadata.get(index).map_or_else(|| name_confirm(keys, name), |m| m.c)
             }
         };
-        // Weak names precede references; definitions follow them, as in the
-        // original tracker. Prune only literal spellings never queried by any
-        // potential input. This is not provider/default-version alias pruning.
+        // Weak names precede references; definitions follow them. Prune only
+        // literal spellings never queried by any potential input.
         for (index, symbol) in symbols.iter().enumerate() {
             if let LazySym::WeakUndef(name) = symbol {
                 let renamed = rename(name);

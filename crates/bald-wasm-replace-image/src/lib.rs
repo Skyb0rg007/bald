@@ -40,7 +40,6 @@ pub struct Image<'a> {
     pub types: bald_wasm_types::types::InputTypes,
     /// Each type's parameter count, for a plain function type.
     pub params: Vec<Option<u32>>,
-    /// Each defined function's type.
     pub function_types: Vec<u32>,
     /// Each defined function's body: where its contents (after its size)
     /// start in the file, and how long they are.
@@ -61,7 +60,6 @@ impl<'a> Image<'a> {
         self.sections.iter().copied().find(|s| s.id == id)
     }
 
-    /// Whether the section at `index` is a room section.
     pub fn is_room(&self, index: usize) -> bool {
         self.sections.get(index).is_some_and(|&s| {
             s.id == 0

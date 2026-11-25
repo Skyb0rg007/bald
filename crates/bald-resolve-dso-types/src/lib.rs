@@ -602,8 +602,6 @@ mod tests {
     fn category_summary_matches_the_original_mask_rule() {
         let types =
             [STT_NOTYPE, STT_OBJECT, STT_FUNC, STT_GNU_IFUNC, STT_TLS, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 15, 16, 255];
-        // This is the former aggregate rule, including its unknown-kind
-        // sentinel and function-category normalization.
         let bit = |kind| match kind {
             STT_NOTYPE => 0u16,
             STT_FUNC | STT_GNU_IFUNC => 1 << STT_FUNC,

@@ -576,7 +576,6 @@ impl<'a> TopParser for Parser<'a> {
         Ok(sec)
     }
 }
-/// Discard input patterns while validating optional section layout clauses.
 /// `ENTRY(symbol)`, after its keyword.
 fn entry_command(p: &mut Parser<'_>) -> Result<()> {
     p.expect("(")?;

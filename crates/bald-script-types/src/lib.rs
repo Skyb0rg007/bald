@@ -66,7 +66,6 @@ pub struct OutputFormatEvent {
     pub format: OutputFormat,
 }
 
-/// A parsed linker script.
 #[derive(Debug, Default)]
 pub struct Script {
     /// `ENTRY(symbol)`.

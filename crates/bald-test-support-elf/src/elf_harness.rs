@@ -22,7 +22,6 @@ pub fn plain_with(extra: &[&'static str]) -> Vec<&'static str> {
     PLAIN.iter().chain(extra).copied().collect()
 }
 
-/// Write `contents` to `name` inside the test directory.
 pub fn write_file(t: &TestDir, name: &str, contents: impl AsRef<[u8]>) -> PathBuf {
     let path = t.path(name);
     std::fs::write(&path, contents).unwrap();

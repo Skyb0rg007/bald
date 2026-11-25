@@ -36,8 +36,7 @@ fn hash_chunks(inputs: &[&[u8]], per: usize, hash: impl Fn(&[u8]) -> u64 + Sync)
             .collect::<Vec<_>>()
     });
     if !failed.is_empty() {
-        // The old join/flatten omitted failed workers entirely. Compact only
-        // on this exceptional path, retaining successful chunks in order.
+        // Compact only on this exceptional path, retaining successful chunks in order.
         let mut failed = failed.into_iter().peekable();
         let mut written = 0;
         for start in (0..hashes.len()).step_by(per) {

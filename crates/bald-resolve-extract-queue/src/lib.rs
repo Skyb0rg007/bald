@@ -10,8 +10,7 @@ use bald_resolve_lazy_table::{Definition, EntryRef, LazyTable};
 pub type Cause<'link> = (&'link [u8], WhyReferrer);
 
 /// A definition or reference's exact point within an eager input. Ordinary
-/// objects publish definitions at zero; DSOs retain dynsym order. The symbol
-/// rank and reference marker occupy the former tuple's padding.
+/// objects publish definitions at zero; DSOs retain dynsym order.
 #[derive(Clone, Copy)]
 pub struct ReadDefinition<'table> {
     pub input: usize,

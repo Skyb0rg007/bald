@@ -185,7 +185,6 @@ impl SectionFeatures {
     }
 }
 
-// Two bytes, holding the call-graph flag ObjectFile once kept beside it.
 const _: [(); 2] = [(); std::mem::size_of::<SectionFeatures>()];
 
 /// Whether this section can define a symbol that the final link drops.
@@ -422,7 +421,6 @@ mod flag_independence {
     }
 }
 
-/// Name-derived facts share the byte that formerly held only the GNU ABI flag.
 #[derive(Clone, Copy, Default)]
 pub struct NameFlags(u8);
 impl NameFlags {
@@ -466,7 +464,6 @@ impl NameFlags {
         self.0 = (self.0 & !8) | (u8::from(warnings) << 3);
         self
     }
-    /// Parsed ordinary nonalloc relocation holders may disappear with GC.
     pub fn memtag(self) -> bool {
         self.0 & 64 != 0
     }

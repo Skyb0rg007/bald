@@ -1,4 +1,3 @@
-// Frozen main 0c57cf86f accumulation and rewriting logic.
 use super::{FDE, Fde, HEADER, Reader, header, merge_relocatable, table};
 
 fn original(bytes: &mut [u8], big_endian: bool, relocations: &mut [u64]) -> bool {

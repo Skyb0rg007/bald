@@ -96,7 +96,6 @@ pub fn is_special(path: &Path) -> bool {
     path.as_os_str() == "-" || follow_links(path).is_ok_and(|(_, special)| special) || is_special_file(path)
 }
 
-/// An existing file that is neither regular nor a directory.
 fn is_special_file(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
 }

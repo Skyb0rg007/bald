@@ -195,7 +195,6 @@ impl Cross {
         String::from_utf8_lossy(&out.stderr).into_owned()
     }
 
-    /// Run bald itself in the directory.
     pub fn bald(&self, args: &[&str]) -> Output {
         Command::new(crate::bald_executable()).current_dir(self.dir.path()).args(args).output().expect("run bald")
     }

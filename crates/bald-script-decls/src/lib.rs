@@ -107,7 +107,6 @@ impl MemoryAttributes {
         Self { accept: self.accept | other.accept, reject: self.reject | other.reject }
     }
 
-    /// Does an output section with these properties satisfy the filter?
     pub(crate) fn matches(self, writable: bool, allocatable: bool, executable: bool, initialized: bool) -> bool {
         // `w` is BFD's SEC_DATA, which every non-code section with contents
         // has, `.rodata` included, and a writable `.bss` too: `r` is

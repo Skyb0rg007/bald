@@ -24,7 +24,6 @@ fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, 
     queue.extend(object.relocs(chunk).iter().filter(|r| !matches!(r.kind, 6 | 9)).map(|r| (oi, r.index())));
 }
 
-/// Queue an object's constructors and mark its retained segments live.
 fn local_no_strip(object: &Object<'_>, s: &Symbol<'_>) -> bool {
     s.kind != 3
         && s.local()

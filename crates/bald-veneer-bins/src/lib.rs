@@ -53,8 +53,7 @@ pub enum Unknown {
     Ppc64Short,
 }
 
-// The unknown kinds fill the never-`u32::MAX` symbol's niche, as the old
-// sentinel symbol did.
+// The unknown kinds fill the never-`u32::MAX` symbol's niche.
 const _: [(); 16] = [(); std::mem::size_of::<Origin>()];
 
 impl Origin {

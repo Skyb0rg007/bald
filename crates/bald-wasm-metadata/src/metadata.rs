@@ -148,8 +148,6 @@ pub fn names<S: AsRef<str> + Sync>(
         return;
     }
     // Encode into the final output, then compact the reserved length fields.
-    // This moves the same bytes as the old scratch-buffer copies without
-    // keeping a subsection, section and output allocation alive together.
     output.push(0);
     let section_start = begin_sized(output);
     name(output, "name");

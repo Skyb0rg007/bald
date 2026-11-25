@@ -54,7 +54,7 @@ pub fn same_name(ec: u64, elen: usize, c: u64, len: usize) -> bool {
     ec == c && elen == len
 }
 
-/// Deterministic route sample of a symbol name, for the handful of by-name entries into the sharded table (lookup, --defsym, linker-defined names). The bulk path — every real symbol — gets the same value from parse-time metadata and never calls this.
+/// Deterministic route sample of a symbol name, for the few by-name entries (lookup, --defsym, linker-defined names); real symbols get it from parse-time metadata.
 #[inline]
 pub fn name_hash(name: &[u8]) -> u64 {
     bald_input_name::name_bytes_hash(name)
@@ -107,7 +107,6 @@ pub enum Definition {
 }
 
 impl Definition {
-    /// The defining input symbol, for a definition in an input section.
     #[inline]
     pub const fn section(&self) -> Option<InputSymbolId> {
         match *self {
@@ -225,7 +224,6 @@ pub enum LostCopy {
     Weak,
 }
 
-/// An STT_TLS reference or definition was seen.
 pub const TLS_REFERENCE: u8 = 1;
 /// A non-TLS reference or a definition competing with TLS was seen.
 pub const TLS_PLAIN_REFERENCE: u8 = 2;
@@ -365,12 +363,10 @@ impl<'link> Global<'link> {
         }
     }
 
-    /// ELF type carried by an unresolved regular-object declaration.
     pub fn unresolved_type(&self) -> u8 {
         self.undef_type & 15
     }
 
-    /// Preserve declaration type independently of cold archive metadata.
     pub fn set_unresolved_type(&mut self, kind: u8) {
         self.undef_type = (self.undef_type & 0xf0) | (kind & 15);
     }
@@ -626,7 +622,6 @@ impl<'link> Resolution<'link> {
         start_stop_section_name(&self.start_stop_renamed, suffix)
     }
 
-    /// Index form of `lookup`, for callers that key side tables by gidx.
     pub fn lookup_idx(&self, name: &[u8]) -> Option<GlobalId> {
         lookup_gidx(&self.shards, self.name_hash_keys, name)
     }
@@ -699,7 +694,6 @@ pub struct ScriptSymbol {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptSection {
-    /// As the script evaluation places it.
     Evaluated,
     Absolute,
     /// The output section of this global's definition (ld.lld's
@@ -707,7 +701,6 @@ pub enum ScriptSection {
     RelativeTo(GlobalId),
 }
 
-/// Look up a name's global index (post-resolution).
 pub fn lookup_gidx(shards: &[Shard], keys: &NameHashKeys, name: &[u8]) -> Option<GlobalId> {
     let h = name_hash(name);
     let c = name_confirm(keys, name);
@@ -811,7 +804,6 @@ pub struct WrapRenames<'link> {
 }
 
 impl<'link> WrapRenames<'link> {
-    /// The renames `names` maps, with the length summary lookups filter by.
     pub fn new(names: FxHashMap<&'link [u8], &'link [u8]>) -> Self {
         let (lengths, max_len) = names
             .keys()
@@ -890,12 +882,10 @@ pub struct Occ {
     identity_or_wrapped: u64,
 }
 
-/// Compact name state for one resolution occurrence.
-///
 /// Input parsing rejects string tables large enough to produce `u32::MAX`,
 /// so that otherwise-unreachable value denotes a --wrap side-table name.
-/// Keeping the encoding private prevents it from escaping as a section or
-/// symbol index, and preserves the benchmarked 16-byte occurrence record.
+/// Keeping the encoding private keeps it from escaping as a section or
+/// symbol index, and keeps the 16-byte occurrence record.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 struct OccNameLength(u32);
@@ -945,11 +935,9 @@ const _: [(); 16] = [(); std::mem::size_of::<Occ>()];
 
 pub type FileOccurrences<'link> = (&'link [Occ], &'link [u32; NSHARDS + 1]);
 
-/// The exceptional phase-1 metadata for a symbol renamed by `--wrap`.
-///
-/// Ordinary occurrences rebuild their name from the input string table and
-/// use its parse-time identity. Wrapped names live in retained storage, so
-/// they carry the replacement slice and its recomputed routing keys here.
+/// Ordinary occurrences rebuild their name from the input string table;
+/// wrapped names live in retained storage, so they carry the slice and
+/// its recomputed routing keys here.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct WrappedOccurrence<'link> {

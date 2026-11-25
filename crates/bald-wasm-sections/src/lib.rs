@@ -44,7 +44,6 @@ impl<'a> Section<'a> {
         self.offset
     }
 
-    /// The complete section payload.
     #[inline]
     pub const fn data(&self) -> &'a [u8] {
         self.data

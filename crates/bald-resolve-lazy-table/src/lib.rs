@@ -225,7 +225,6 @@ impl LazyTable {
     pub fn choose_as_lld(&mut self) {
         self.order.choose_as_lld();
     }
-    /// Let no archive member upgrade a common symbol.
     pub fn keep_commons(&mut self) {
         self.order.keep_commons();
     }

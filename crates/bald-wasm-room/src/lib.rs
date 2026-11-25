@@ -9,7 +9,6 @@
 //! bytes, as LEB128 allows, so that growth never lengthens a header; CODE's
 //! function count is not, as code offsets count from it.
 
-/// The name of a room section.
 pub const NAME: &str = "bald.room";
 
 /// A section of an image: its id, and where it starts, its payload starts

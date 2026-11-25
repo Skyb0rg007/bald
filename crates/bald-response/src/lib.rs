@@ -248,7 +248,6 @@ impl Arguments {
     }
 
     /// Exercise response-token decoding without filesystem I/O.
-    ///
     #[cfg(feature = "fuzzing")]
     #[doc(hidden)]
     pub fn fuzz_tokenize(text: &str) {

@@ -159,7 +159,6 @@ impl Options {
     pub fn keep_metadata(&self, name: &str) -> bool {
         !self.strip_all || self.keep_sections.contains(name)
     }
-    /// `-r`: relocatable output, possibly also `--shared`.
     /// Whether the image keeps room in the file for a re-placing patch
     /// (`bald_wasm_room`): an `--incremental` executable with no map.
     pub fn reserves_room(&self) -> bool {

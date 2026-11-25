@@ -198,7 +198,6 @@ pub fn lld_link(entry: &str, out: &Path) -> Command {
     command
 }
 
-/// Whether `needle` occurs anywhere in `haystack`.
 pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
 }
@@ -458,7 +457,6 @@ pub fn read_at_rva(exe: &Path, rva: u64, n: usize) -> Vec<u8> {
     panic!("rva {rva:#x} not found in any section of {}", exe.display());
 }
 
-/// The little-endian u32 at `bytes[at..]`.
 pub fn read_u32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
@@ -467,7 +465,6 @@ fn le_u32(bytes: &[u8], at: usize) -> usize {
     read_u32(bytes, at) as usize
 }
 
-/// The file offset of the section header named `wanted`.
 fn section_header(file: &[u8], wanted: &[u8]) -> Option<usize> {
     let le_u16 = |at: usize| u16::from_le_bytes(file[at..at + 2].try_into().unwrap()) as usize;
     let coff = le_u32(file, 0x3c) + 4;

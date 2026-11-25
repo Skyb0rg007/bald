@@ -66,7 +66,6 @@ pub struct FileSeed<'link, 'table> {
     /// before archive providers; later demand must come from code generation.
     /// The flag marks a plain default-version alias without a second DSO scan.
     pub codegen_shadows: Vec<(EntryRef<'table>, bool)>,
-    /// The input is a shared library.
     pub dso: bool,
     /// The input is a shared library linked --as-needed: its references
     /// extract members only once something before it needs the library.

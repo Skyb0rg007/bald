@@ -8,7 +8,6 @@ use bald_wasm_replace_image::append::{padded, thunk};
 use bald_wasm_replace_state::State;
 use hashbrown::HashSet;
 
-/// The relocated bytes of `placing`'s code chunk `ci`.
 fn relocated(resolver: &mut Resolver<'_, '_>, oi: usize, placing: &Placing<'_>, ci: usize) -> Result<Vec<u8>, String> {
     let chunk = &placing.object.code[ci];
     let mut bytes = chunk.bytes.to_vec();

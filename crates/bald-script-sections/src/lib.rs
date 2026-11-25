@@ -163,7 +163,6 @@ fn relro_command_range(commands: &[Command]) -> std::ops::Range<usize> {
     0..0
 }
 
-/// A command inside an output section's body.
 #[derive(Clone, Debug)]
 pub enum SecCommand {
     Assign(Assign),
@@ -253,7 +252,6 @@ impl OutputSection {
             _ => None,
         }
     }
-    /// Does the section ask to start at a particular address?
     pub fn has_fixed_addr(&self) -> bool {
         self.addr.is_some() && self.addr_align().is_none()
     }
@@ -756,7 +754,6 @@ impl Sections {
     pub fn has_dropped(&self) -> bool {
         self.dropped.get().is_some_and(|commands| commands.dropped.iter().any(|&dropped| dropped))
     }
-    /// Nondot assignments at every level in document order.
     /// All named assignments in statement order, before PROVIDE selection.
     pub fn symbol_assignments(&self) -> impl Iterator<Item = &Assign> + Clone {
         self.commands
@@ -945,7 +942,6 @@ impl Sections {
         self.spec_flags.get(rank.index()).map(|f| f.1).unwrap_or_default()
     }
 
-    /// How the files this spec rank draws from are ordered.
     pub fn file_sort(&self, rank: InputSpecId) -> FileSort {
         self.spec_flags.get(rank.index()).map(|f| f.2).unwrap_or_default()
     }

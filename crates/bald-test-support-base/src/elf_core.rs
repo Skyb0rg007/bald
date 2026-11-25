@@ -109,7 +109,6 @@ impl TestDir {
         path
     }
 
-    /// Link all compiled objects with bald.
     pub fn link(&self, extra_args: &[&str]) -> (PathBuf, Output) {
         let exe = self.path("out");
         let out = Command::new(crate::bald_executable())

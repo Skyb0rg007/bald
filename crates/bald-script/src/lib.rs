@@ -49,7 +49,6 @@ pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_sc
     bald_script_parse::parse_expression_for(text, lld)
 }
 
-/// See [`bald_script_parse::parse_expression`].
 pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr> {
     bald_script_parse::parse_expression(text)
 }
