@@ -59,7 +59,7 @@ fn a_coarse_record_proves_only_the_bytes_it_digested() {
     // Rewritten at the same size within the tick: the times would match.
     rewrite_last_byte(&path);
     assert!(!matches(recorded, &path, None));
-    // No digest (an older cache, a failed read) proves nothing.
+    // No digest (an unsealed record, a failed read) proves nothing.
     assert!(!matches(identity_at(&path, COARSE), &path, None));
     // Nor does a missing output.
     let resealed = seal(identity_at(&path, COARSE), &path, None, None);

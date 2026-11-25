@@ -220,7 +220,7 @@ pub fn confirm(identity: CacheOutputIdentity, path: &Path, released: Option<Outp
 /// Whether the output at `path` still holds the bytes `recorded` describes:
 /// always, as far as this check goes, where its times are fine-grained; on
 /// coarse ones only if its digest matches. A coarse record without one (an
-/// older cache, a failed read) proves nothing. `digests` keeps the chunks
+/// unsealed record, a failed read) proves nothing. `digests` keeps the chunks
 /// hashed, for a patch to update (see `OutputDigests::note_patched`).
 pub fn matches(recorded: CacheOutputIdentity, path: &Path, digests: Option<&OutputDigests>) -> bool {
     if !recorded.coarse() {

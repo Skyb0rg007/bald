@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(update(&cache, &old, (old.len(), &id), 0..0, &[]).unwrap(), id);
         assert_eq!(update(&cache, &old, (old.len() - 1, &id), 0..0, &[]), None);
         assert_eq!(update(&cache, &old, (old.len(), &[0; 20]), 0..0, &[]), None);
-        std::fs::write(path(&cache), b"BALDBID1 torn").unwrap();
+        std::fs::write(path(&cache), b"BALDBIDL torn").unwrap();
         assert_eq!(update(&cache, &old, (old.len(), &id), 0..0, &[]), None);
     }
 }
