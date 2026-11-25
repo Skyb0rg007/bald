@@ -3,10 +3,15 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
+
+# bald run as `ld` follows LLD unless asked (`ld.lld` follows it regardless);
+# these links are compared with GNU ld, so they ask for its behaviour.
+os.environ["BALD_PERSONALITY"] = "gnu"
 
 
 def run(argv):

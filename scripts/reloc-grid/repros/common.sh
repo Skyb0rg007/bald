@@ -12,6 +12,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 ARCH=${ARCH:-x86_64}
 export BALD_CACHE=0
+# bin/ld follows LLD unless asked; bin/ld.lld follows it regardless.
+export BALD_PERSONALITY=gnu
 WORK=${RELOC_GRID_WORK:-${TMPDIR:-/tmp}/reloc-grid}
 BINUTILS=${RELOC_GRID_BINUTILS:-$WORK/binutils-2.44}
 BALD=${BALD:-$REPO/target/debug/bald}

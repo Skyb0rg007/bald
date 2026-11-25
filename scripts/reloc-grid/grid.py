@@ -38,7 +38,9 @@ RESULTS = os.path.join(config.WORK, "results")
 # Per-process, so that concurrent runs (say, one per architecture) do not
 # share the bald snapshot.
 BIN = os.path.join(config.WORK, f"bin.{os.getpid()}")
-BASE_ENV = dict(os.environ, BALD_CACHE="0", LC_ALL="C")
+# bald as `ld` follows LLD unless asked (`ld.lld` follows it regardless); the
+# `bald_ld` column is compared with GNU ld.
+BASE_ENV = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu", LC_ALL="C")
 
 
 def cells_module(arch):

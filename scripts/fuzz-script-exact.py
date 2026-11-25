@@ -40,6 +40,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fuzz_probes import default_bald, driver_dir, new_case, reference_lld, require_tools, resolve_seed, seeds, shell, time_arguments  # noqa: E402
 
+# bald run as `ld` follows LLD unless asked (`ld.lld` follows it regardless);
+# these links are compared with GNU ld, so they ask for its behaviour.
+os.environ["BALD_PERSONALITY"] = "gnu"
+
 INSECS = [(".text.a", "ax", "progbits"), (".text.b", "ax", "progbits"), (".data.x", "aw", "progbits"), (".data.y", "aw", "progbits"), (".rodata.r", "a", "progbits"), (".bss.z", "aw", "nobits"), (".foo", "aw", "progbits"), (".bar", "a", "progbits")]
 def objects(rng, nobj):
     objs = {}

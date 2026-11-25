@@ -22,6 +22,10 @@ from dataclasses import dataclass
 
 import difftest as native
 
+# bald run as `ld` follows LLD unless asked (`ld.lld` follows it regardless);
+# these links are compared with GNU ld, so they ask for its behaviour.
+os.environ["BALD_PERSONALITY"] = "gnu"
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
