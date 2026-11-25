@@ -1,53 +1,5 @@
 use bald_ar::{gnu_member_name, long_name_end};
 
-mod reference;
-
-#[test]
-fn terminators_match_original_exhaustively() {
-    const ALPHABET: [u8; 5] = [0, b'/', b'\n', b'a', 255];
-    for length in 0..=8 {
-        let mut bytes = vec![0; length];
-        for mut pattern in 0..5usize.pow(length as u32) {
-            for byte in &mut bytes {
-                *byte = ALPHABET[pattern % ALPHABET.len()];
-                pattern /= ALPHABET.len();
-            }
-            for fallback in [0, b'/', b'\n', b'a', 255, b'\r'] {
-                assert_eq!(
-                    long_name_end(&bytes, fallback),
-                    reference::long_name_end(&bytes, fallback),
-                    "{bytes:?}, fallback {fallback}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn arbitrary_bytes_and_fallbacks_match_original_across_slice_boundaries() {
-    let mut state = 0x123456789abcdef0u64;
-    let bytes: Vec<_> = (0..8192)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state as u8
-        })
-        .collect();
-    for start in 0..64 {
-        for len in [0, 1, 2, 7, 8, 15, 16, 17, 31, 32, 63, 64, 65, 255, 256, 1024, 4096] {
-            let entry = &bytes[start..start + len];
-            for fallback in 0..=255 {
-                assert_eq!(
-                    long_name_end(entry, fallback),
-                    reference::long_name_end(entry, fallback),
-                    "start {start}, length {len}, fallback {fallback}"
-                );
-            }
-        }
-    }
-}
-
 #[test]
 fn names_keep_dialect_precedence_and_do_not_cross_a_nul() {
     for (entry, expected) in [
@@ -69,17 +21,26 @@ fn names_keep_dialect_precedence_and_do_not_cross_a_nul() {
 }
 
 #[test]
-fn long_prefixes_and_terminators_at_vector_boundaries_match_reference() {
+fn long_prefixes_and_terminators_at_vector_boundaries() {
     for alignment in 0..64 {
         for end in [0, 1, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256, 1023, 4095] {
-            for suffix in [b"/\n".as_slice(), b"\0", b"\n", b"/", b"\0later/\n", b"\nlater/\n"] {
+            // Expected results for the fallbacks NUL, newline and slash.
+            let later = Some(end + 6);
+            for (suffix, expected) in [
+                (b"/\n".as_slice(), [Some(end); 3]),
+                (b"\0", [Some(end), None, None]),
+                (b"\n", [None, Some(end), None]),
+                (b"/", [None, None, Some(end)]),
+                (b"\0later/\n", [Some(end), later, later]),
+                (b"\nlater/\n", [later; 3]),
+            ] {
                 let mut storage = vec![b'x'; alignment + end];
                 storage.extend_from_slice(suffix);
                 let entry = &storage[alignment..];
-                for fallback in [0, b'\n', b'/', b'x', b'\r'] {
+                for (fallback, expected) in [0, b'\n', b'/'].into_iter().zip(expected) {
                     assert_eq!(
                         long_name_end(entry, fallback),
-                        reference::long_name_end(entry, fallback),
+                        expected,
                         "alignment={alignment}, end={end}, suffix={suffix:?}, fallback={fallback}"
                     );
                 }

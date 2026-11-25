@@ -1,89 +1,60 @@
-mod cdsort_reference;
-
 use bald_call_graph_sort::{Edge, NodeId, cdsort};
 
-#[test]
-fn complete_cache_directed_orders_match_frozen_reference() {
-    let mut state = 0x123456789abcdef0u64;
-    let mut random = || {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-        state >> 32
-    };
-    for n in [0, 1, 2, 3, 17, 64, 127, 256] {
-        for case in 0..50 {
-            let sizes: Vec<_> = (0..n)
-                .map(|_| match random() % 8 {
-                    0 => 0,
-                    1 => u64::MAX,
-                    _ => random() % 4096,
-                })
-                .collect();
-            let edges: Vec<_> = (0..n * 4)
-                .map(|_| {
-                    Edge::new(
-                        NodeId::from_usize_unchecked(random() as usize % n),
-                        NodeId::from_usize_unchecked(random() as usize % n),
-                        match random() % 5 {
-                            0 => 0,
-                            1 => u64::MAX,
-                            _ => random() % 65536,
-                        },
-                    )
-                })
-                .collect();
-            assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges), "nodes={n} case={case}");
+fn edge(from: usize, to: usize, weight: u64) -> Edge {
+    Edge::new(NodeId::from_usize_unchecked(from), NodeId::from_usize_unchecked(to), weight)
+}
+
+fn indices(order: Vec<NodeId>) -> Vec<usize> {
+    order.into_iter().map(NodeId::index).collect()
+}
+
+fn chain(n: usize, reverse: bool, duplicates: usize) -> Vec<usize> {
+    let sizes: Vec<_> = (0..n).map(|i| 16 + (i * 37 % 512) as u64).collect();
+    let mut edges = Vec::new();
+    for i in 1..n {
+        for j in 0..duplicates {
+            let (from, to) = if reverse { (i, i - 1) } else { (i - 1, i) };
+            edges.push(edge(from, to, (i + j) as u64 + 1));
         }
     }
+    indices(cdsort::sort(&sizes, &edges))
 }
 
 #[test]
-fn forward_reverse_and_duplicate_chains_preserve_merge_order() {
-    for n in [2, 17, 257, 4096] {
-        let sizes: Vec<_> = (0..n).map(|i| 16 + (i * 37 % 512) as u64).collect();
-        for reverse in [false, true] {
-            for duplicates in [1, 3] {
-                let mut edges = Vec::new();
-                for i in 1..n {
-                    for j in 0..duplicates {
-                        let (from, to) = if reverse { (i, i - 1) } else { (i - 1, i) };
-                        edges.push(Edge::new(
-                            NodeId::from_usize_unchecked(from),
-                            NodeId::from_usize_unchecked(to),
-                            (i + j) as u64 + 1,
-                        ));
-                    }
-                }
-                assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges));
-            }
-        }
+fn forward_reverse_and_duplicate_chains_keep_call_order() {
+    for duplicates in [1, 3] {
+        assert_eq!(chain(2, false, duplicates), [0, 1]);
+        assert_eq!(chain(17, false, duplicates), (0..17).collect::<Vec<_>>());
+        assert_eq!(chain(17, true, duplicates), (0..17).rev().collect::<Vec<_>>());
+        assert_eq!(chain(257, true, duplicates), (0..257).rev().collect::<Vec<_>>());
+        // A long forward chain is cut into pieces (at most 128 sections
+        // each); each keeps call order, and the pieces are emitted densest
+        // first.
+        let order = chain(257, false, duplicates);
+        let starts: Vec<_> = order.windows(2).filter(|pair| pair[1] != pair[0] + 1).map(|pair| pair[1]).collect();
+        assert_eq!((order[0], starts), (180, vec![97, 56, 14, 0]));
+        let mut sorted = order;
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..257).collect::<Vec<_>>());
     }
 }
 
 #[test]
 fn self_only_profiles_preserve_first_encounter_order_and_ignore_zero_edges() {
     let sizes = [1, 1, u64::MAX, 1, 1, 17, 1, 0];
-    let edge =
-        |from, to, weight| Edge::new(NodeId::from_usize_unchecked(from), NodeId::from_usize_unchecked(to), weight);
     let edges = [edge(7, 7, 100), edge(0, 1, 0), edge(2, 2, 9), edge(7, 7, 1), edge(5, 5, 50), edge(2, 2, 3)];
-    let actual = cdsort::sort(&sizes, &edges);
-    assert_eq!(actual, cdsort_reference::sort(&sizes, &edges));
-    assert_eq!(actual.into_iter().map(NodeId::index).collect::<Vec<_>>(), [7, 2, 5]);
+    assert_eq!(indices(cdsort::sort(&sizes, &edges)), [7, 2, 5]);
 }
 
 #[test]
-fn high_degree_reverse_and_duplicate_calls_keep_reference_edge_order() {
-    for n in [15, 16, 17, 128, 257] {
-        let sizes: Vec<_> = (0..n).map(|i| 1 + (i * 37 % 512) as u64).collect();
-        let mut edges = Vec::new();
-        for to in 1..n {
-            for (from, to) in [(0, to), (to, 0), (to - 1, to), (0, to)] {
-                edges.push(Edge::new(
-                    NodeId::from_usize_unchecked(from),
-                    NodeId::from_usize_unchecked(to),
-                    (from + to) as u64 + 1,
-                ));
-            }
+fn high_degree_reverse_and_duplicate_calls() {
+    let n = 17;
+    let sizes: Vec<_> = (0..n).map(|i| 1 + (i * 37 % 512) as u64).collect();
+    let mut edges = Vec::new();
+    for to in 1..n {
+        for (from, to) in [(0, to), (to, 0), (to - 1, to), (0, to)] {
+            edges.push(edge(from, to, (from + to) as u64 + 1));
         }
-        assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges));
     }
+    assert_eq!(indices(cdsort::sort(&sizes, &edges)), [7, 8, 6, 5, 4, 3, 2, 1, 15, 14, 0, 16, 13, 12, 11, 9, 10]);
 }

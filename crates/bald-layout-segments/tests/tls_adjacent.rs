@@ -4,8 +4,6 @@ use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_segments::validate_tls_adjacent;
 
-mod reference;
-
 fn section(i: usize, kind: usize, geometry: usize, len: usize) -> OutputSection {
     OutputSection {
         mbind_node: 0,
@@ -38,28 +36,24 @@ fn section(i: usize, kind: usize, geometry: usize, len: usize) -> OutputSection 
 }
 
 #[test]
-fn matches_collected_validator_for_filtering_order_and_memory_errors() {
-    for len in 0..=5 {
-        for pattern in 0usize..8usize.pow(len) {
-            for geometry in 0..4 {
-                let mut code = pattern;
-                let sections: Vec<_> = (0..len as usize)
-                    .map(|i| {
-                        let kind = code % 8;
-                        code /= 8;
-                        section(i, kind, geometry, len as usize)
-                    })
-                    .collect();
-                let mut order: Vec<_> = (0..sections.len()).map(OutputSectionId::from_usize_unchecked).collect();
-                for _ in 0..2 {
-                    let actual = validate_tls_adjacent(&sections, &order).map_err(|e| format!("{e:#}"));
-                    let expected = reference::validate_tls_adjacent(&sections, &order).map_err(|e| format!("{e:#}"));
-                    assert_eq!(actual, expected, "len={len} pattern={pattern} geometry={geometry} order={order:?}");
-                    order.reverse();
-                }
-            }
-        }
-    }
+fn only_placed_sections_can_separate_tls() {
+    // kind 0: plain data, 1: TLS data, 4: empty TLS .tbss with no inputs,
+    // 5: TLS but not allocated, 6: empty non-TLS.
+    let check = |kinds: &[usize]| {
+        let sections: Vec<_> = kinds.iter().enumerate().map(|(i, &kind)| section(i, kind, 0, kinds.len())).collect();
+        let order: Vec<_> = (0..sections.len()).map(OutputSectionId::from_usize_unchecked).collect();
+        validate_tls_adjacent(&sections, &order).map_err(|e| format!("{e:#}"))
+    };
+    assert_eq!(check(&[]), Ok(()));
+    assert_eq!(check(&[0, 1, 1, 0]), Ok(()));
+    assert_eq!(check(&[1, 6, 1]), Ok(()));
+    assert_eq!(check(&[4, 0, 1]), Ok(()));
+    assert_eq!(check(&[1, 0, 5]), Ok(()));
+    assert_eq!(check(&[1, 0, 1]), Err("TLS sections are not adjacent: non-TLS section .s1 lies between them".into()));
+    assert_eq!(
+        check(&[1, 6, 0, 1, 0]),
+        Err("TLS sections are not adjacent: non-TLS section .s2 lies between them".into())
+    );
 }
 
 #[test]

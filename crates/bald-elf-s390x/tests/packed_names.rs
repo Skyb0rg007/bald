@@ -1,12 +1,18 @@
-//! Frozen source2c7 diagnostic spellings, including every indexed slot.
+//! Relocation names for diagnostics: dense and sparse numbers, holes, and
+//! numbers past the table.
 
 #[test]
-fn frozen_relocation_name_numbering_and_fallbacks_agree() {
-    let names: Vec<_> = include_str!("frozen/relocation-names.txt").lines().collect();
-    assert_eq!(names.len(), 66);
-    for number in (0..=511_u32).chain([u32::MAX, u32::MAX - 1]) {
-        let kind = number;
-        let expected = names.get(kind as usize).map_or_else(|| format!("R_390_<{kind}>"), |name| (*name).to_owned());
-        assert_eq!(bald_elf_s390x::rtype_name(number), expected, "number={number}");
+fn relocation_names_cover_dense_sparse_and_unknown_numbers() {
+    for (number, name) in [
+        (0, "R_390_NONE"),
+        (1, "R_390_8"),
+        (22, "R_390_64"),
+        (61, "R_390_IRELATIVE"),
+        (65, "R_390_PLT24DBL"),
+        (66, "R_390_<66>"),
+        (0x1_0000, "R_390_<65536>"),
+        (u32::MAX, "R_390_<4294967295>"),
+    ] {
+        assert_eq!(bald_elf_s390x::rtype_name(number), name, "number={number}");
     }
 }

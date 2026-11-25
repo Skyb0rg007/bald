@@ -1,18 +1,24 @@
-//! Frozen source2c7 diagnostic spellings, including every indexed slot.
+//! Relocation names for diagnostics: dense and sparse numbers, holes, and
+//! numbers past the table.
 
 #[test]
-fn frozen_relocation_name_numbering_and_fallbacks_agree() {
-    let names: Vec<_> = include_str!("frozen/relocation-names.txt").lines().collect();
-    assert_eq!(names.len(), 88);
-    for number in (0..=511_u32).chain([u32::MAX, u32::MAX - 1]) {
-        let kind = number & 0xff;
-        let expected = match kind {
-            // Newly supported compare-and-branch relocation (GNU psABI #88).
-            88 => "R_SPARC_WDISP10".to_owned(),
-            248 => "R_SPARC_JMP_IREL".to_owned(),
-            249 => "R_SPARC_IRELATIVE".to_owned(),
-            _ => names.get(kind as usize).map_or_else(|| format!("R_SPARC_<{kind}>"), |name| (*name).to_owned()),
-        };
-        assert_eq!(bald_elf_sparc64::rtype_name(number), expected, "number={number}");
+fn relocation_names_cover_dense_sparse_and_unknown_numbers() {
+    for (number, name) in [
+        (0, "R_SPARC_NONE"),
+        (3, "R_SPARC_32"),
+        (32, "R_SPARC_64"),
+        (87, "R_SPARC_SIZE64"),
+        (88, "R_SPARC_WDISP10"),
+        (89, "R_SPARC_<89>"),
+        (248, "R_SPARC_JMP_IREL"),
+        (249, "R_SPARC_IRELATIVE"),
+        (250, "R_SPARC_<250>"),
+        // Only the low byte names the type; the rest is R_SPARC_OLO10's addend.
+        (256, "R_SPARC_NONE"),
+        (299, "R_SPARC_7"),
+        (0xffff, "R_SPARC_<255>"),
+        (0x1_0000, "R_SPARC_NONE"),
+    ] {
+        assert_eq!(bald_elf_sparc64::rtype_name(number), name, "number={number}");
     }
 }

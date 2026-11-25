@@ -10,3 +10,12 @@ fn sorted_option_table_accepts_every_exact_spelling() {
         assert_eq!(long_option(&format!("-{option}-unknown")), None);
     }
 }
+
+#[test]
+fn only_single_dash_lowercase_spellings_are_long_options() {
+    assert_eq!(long_option("-dll"), Some("--dll".to_owned()));
+    assert_eq!(long_option("-stack=0x1000"), Some("--stack=0x1000".to_owned()));
+    for arg in ["dll", "--dll", "---dll", "-DLL", "-", "-=", "-o", "-unknown-option", "-dll-unknown", "-é"] {
+        assert_eq!(long_option(arg), None, "{arg:?}");
+    }
+}
