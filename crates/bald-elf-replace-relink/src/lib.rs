@@ -472,7 +472,7 @@ fn place(
                 state.as_ref(),
                 &changed,
                 (&shelf, &tables),
-                (name, attempt.gc, &memo),
+                (name, &memo),
             )
         };
         let (hidden, localized) =

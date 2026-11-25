@@ -34,7 +34,7 @@ pub fn stands<'a>(
     state: Option<&State>,
     changed: &[Changed<'_>],
     (shelf, tables): (&'a Shelf<'_, '_, '_>, &std::cell::OnceCell<Tables<'a>>),
-    (name, collects, memo): (&[u8], bool, &Memo),
+    (name, memo): (&[u8], &Memo),
 ) -> Result<bool, String> {
     let hash = bald_input_name::name_bytes_hash(name);
     let placed = |key: &str| state.and_then(|state| state.objects.iter().find(|object| object.key == key));
@@ -75,17 +75,14 @@ pub fn stands<'a>(
     let users = tables.users(&wanted).ok_or("an input that may load an exported name is unreadable")?;
     for (recorded, data) in users {
         let key = stable(&recorded);
-        // Which sections of an object a patch placed are live is not kept:
-        // all of them, where the patch laid the object out whole, as it
-        // is still, in a link that collects none.
-        let whole = |record: &bald_elf_replace_state::Object| {
-            !collects && record.present.is_none() && record.hash == bald_input_fingerprint::probe_hash(data)
-        };
-        // One a patch laid out in part, which loads it from any section,
-        // may load it from one the image has; one it only added sections
-        // to tells which it has.
-        let added = placed(&key).and_then(|record| record.present.as_ref());
-        let unsure = added.is_none() && placed(&key).is_some_and(|record| !whole(record));
+        // An object a patch laid out tells the sections it placed, as it
+        // is still; one it only added sections to, all it has. Of one
+        // that changed since, the record tells nothing.
+        let record = placed(&key);
+        let same = record.is_some_and(|record| record.hash == bald_input_fingerprint::probe_hash(data));
+        let added = record.and_then(|record| record.present.as_ref());
+        let laid = record.filter(|record| same && record.present.is_none()).map(|record| &record.placed);
+        let unsure = record.is_some() && added.is_none() && laid.is_none();
         let loads = |names: &FxHashSet<Vec<u8>>| match names.contains(name) {
             true if unsure => Err(format!("an object a patch laid out may load {}", String::from_utf8_lossy(name))),
             loads => Ok(loads),
@@ -102,6 +99,7 @@ pub fn stands<'a>(
         let object = Object::parse(data)?;
         let present: rustc_hash::FxHashMap<usize, u64> = match placed(&key) {
             Some(_) if let Some(added) = added => added.iter().map(|&(index, at)| (index as usize, at)).collect(),
+            Some(_) if let Some(laid) = laid => laid.iter().map(|&(index, at)| (index as usize, at)).collect(),
             Some(_) => (0..object.elf.sections.len()).filter(|&i| object.allocated(i)).map(|i| (i, 0)).collect(),
             None => from_cache(loaded, image, state, &recorded, Some(&object), data)?.present.unwrap_or_default(),
         };
