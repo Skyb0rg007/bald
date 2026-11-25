@@ -5,16 +5,26 @@ use bald_macho_incr_state::{ObjectNames, StateView};
 
 /// `None` declines without writing: structural edits keep the general placer.
 /// Once publication starts, any error is returned to the driver for a full link.
+/// `declined` receives the snapshot the proof decoded, unchanged, when it
+/// declines before changing it.
 pub fn patch(
     request: &PatchRequest<'_, '_, '_>,
     changes: &ForeignChanges,
     state: &ObjectNames<'_>,
+    declined: &mut Option<Box<bald_macho_patch_snapshot::Snapshot>>,
 ) -> Option<Result<(), String>> {
     if !changes.files.iter().any(|input| input.data.len() >= 1 << 20) {
         return None;
     }
     let cache = request.cache.cache_path()?;
-    let plan = bald_macho_patch_proof::prove(request.context, cache, request.output, changes, true, None).ok()?;
+    let plan =
+        match bald_macho_patch_proof::prove_or_return(request.context, cache, request.output, changes, true, None) {
+            Ok(plan) => plan,
+            Err((_, snapshot)) => {
+                *declined = snapshot;
+                return None;
+            }
+        };
     // Atom coordinates in the state stay identical only when the ordinary
     // proof preserved the complete input and output structure. Objects
     // keep their names but for renames, which keep their lengths: rustc's

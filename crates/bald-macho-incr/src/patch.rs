@@ -91,7 +91,10 @@ pub fn patch(
     if uuid != state.uuid {
         return Err("the incremental state describes another image".into());
     }
-    // The plain-byte proof reads and checks the snapshot itself.
+    // The plain-byte proof reads and checks the snapshot itself, and hands
+    // it on if it declines without changing it.
+    #[cfg_attr(not(unix), expect(unused_mut))]
+    let mut declined: Option<Box<Snapshot>> = None;
     #[cfg(unix)]
     if let Some(result) = bald_macho_patch::incremental::patch(
         &bald_macho_patch::patch::PatchRequest {
@@ -102,15 +105,19 @@ pub fn patch(
         },
         changes,
         &state,
+        &mut declined,
     ) {
         phase("patch-plain");
         return result.map_err(Into::into);
     }
     let state = StateView::parse(&state_map).ok_or("the incremental state is unreadable")?;
-    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
-        .ok()
-        .and_then(|bytes| Snapshot::decode(&bytes))
-        .ok_or("no patch snapshot")?;
+    let mut snapshot = match declined {
+        Some(snapshot) => *snapshot,
+        None => bald_input_cache_io::read_regular(&snapshot_path)
+            .ok()
+            .and_then(|bytes| Snapshot::decode(&bytes))
+            .ok_or("no patch snapshot")?,
+    };
     if snapshot.generation != loaded.generation {
         return Err("the patch snapshot describes another cache generation".into());
     }

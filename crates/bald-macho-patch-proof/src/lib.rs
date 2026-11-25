@@ -45,11 +45,37 @@ pub fn prove<'link>(
     retain_member_hashes: bool,
     early: Option<&EarlyBody<'_>>,
 ) -> Result<Plan<'link>, String> {
-    let snapshot_path = path_beside(cache_path);
-    let mut snapshot = bald_input_cache_io::read_regular(&snapshot_path)
+    prove_or_return(context, cache_path, output, changes, retain_member_hashes, early).map_err(|(reason, _)| reason)
+}
+
+/// As [`prove`], and a refusal returns the snapshot as it was decoded,
+/// which the general placer reads too: but for one the proof refuses past
+/// the changed files, which it may have renamed or signed.
+pub fn prove_or_return<'link>(
+    context: &InputContext<'link>,
+    cache_path: &Path,
+    output: &Path,
+    changes: &ForeignChanges,
+    retain_member_hashes: bool,
+    early: Option<&EarlyBody<'_>>,
+) -> Result<Plan<'link>, (String, Option<Box<Snapshot>>)> {
+    let mut snapshot = bald_input_cache_io::read_regular(&path_beside(cache_path))
         .ok()
         .and_then(|bytes| Snapshot::decode(&bytes))
-        .ok_or_else(|| String::from("no patch snapshot"))?;
+        .ok_or_else(|| (String::from("no patch snapshot"), None))?;
+    let mut saved = bald_macho_patch_saved::Saved::default();
+    let proved = prove_with(context, output, changes, (retain_member_hashes, early), &mut snapshot, &mut saved);
+    proved.map_err(|reason| (reason, saved.restore(&mut snapshot).then(|| Box::new(snapshot))))
+}
+
+fn prove_with<'link>(
+    context: &InputContext<'link>,
+    output: &Path,
+    changes: &ForeignChanges,
+    (retain_member_hashes, early): (bool, Option<&EarlyBody<'_>>),
+    snapshot: &mut Snapshot,
+    saved: &mut bald_macho_patch_saved::Saved,
+) -> Result<Plan<'link>, String> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(!cfg!(target_os = "macos"))
@@ -81,11 +107,14 @@ pub fn prove<'link>(
     let mut member_renames = Vec::new();
     for changed in &changes.files {
         let original = previous.get(changed.path.as_str()).copied().unwrap_or(&changed.path);
-        let record = (snapshot.files.iter_mut())
-            .find(|file| file.path == original)
+        let index = (snapshot.files.iter())
+            .position(|file| file.path == original)
             .ok_or_else(|| String::from("a changed input is not an object or archive the snapshot recorded"))?;
+        let record = &mut snapshot.files[index];
+        saved.save(index, record);
         patch_file(context, record, changed, &mut pages, &mut member_renames, retain_member_hashes)?;
     }
+    saved.pass();
     if !renamed.is_empty() || !member_renames.is_empty() {
         rename_debug_map(&file, &image, &renamed, &member_renames, &mut snapshot.debug_map, &mut pages)?;
         for file in &mut snapshot.files {
@@ -106,7 +135,7 @@ pub fn prove<'link>(
     }
     Ok(Plan {
         source: file,
-        snapshot,
+        snapshot: std::mem::take(snapshot),
         writes,
         uuid,
         code_limit: image.code_limit,

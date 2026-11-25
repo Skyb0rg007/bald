@@ -9967,6 +9967,7 @@ dependencies = [
  "bald-macho-finish-emit",
  "bald-macho-incr-image",
  "bald-macho-input",
+ "bald-macho-patch-saved",
  "bald-macho-patch-snapshot",
  "bald-macho-read",
  "bald-macho-sign",
@@ -9977,6 +9978,13 @@ dependencies = [
  "memmap2",
  "rustc-hash",
  "tempfile",
+]
+
+[[package]]
+name = "bald-macho-patch-saved"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-patch-snapshot",
 ]
 
 [[package]]

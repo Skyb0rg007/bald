@@ -16,6 +16,7 @@ pub mod providers;
 pub mod record;
 
 /// Everything a patch needs to know about the link that wrote the output.
+#[derive(Default)]
 pub struct Snapshot {
     /// The output's `LC_UUID`, which identifies the image this describes.
     pub uuid: [u8; 16],
