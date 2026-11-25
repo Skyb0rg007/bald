@@ -15,18 +15,18 @@ fn setup() -> Option<Cross> {
 }
 
 fn hello() -> String {
-    include_str!("fixtures/glibc/hello_qsort.c").replace("ARCH", "sh4")
+    include_str!("../fixtures/glibc/hello_qsort.c").replace("ARCH", "sh4")
 }
 
 fn lib() -> String {
-    include_str!("fixtures/glibc/unwind_lib.c").replace("LIBNAME", "libsh")
+    include_str!("../fixtures/glibc/unwind_lib.c").replace("LIBNAME", "libsh")
 }
 
 fn main_c() -> String {
-    include_str!("fixtures/glibc/unwind_main.c").replace("LIBNAME", "libsh")
+    include_str!("../fixtures/glibc/unwind_main.c").replace("LIBNAME", "libsh")
 }
 
-const TLS: &str = include_str!("fixtures/glibc/tls_models.c");
+const TLS: &str = include_str!("../fixtures/glibc/tls_models.c");
 
 #[test]
 fn glibc_c_programs_run_static_dynamic_and_pie() {
@@ -169,7 +169,7 @@ fn gc_sections_icf_and_emit_relocs() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("gc.c", include_str!("fixtures/glibc/gc_icf.c"));
+    t.write("gc.c", include_str!("../fixtures/glibc/gc_icf.c"));
     t.cc(&["-O2", "-ffunction-sections", "-static", "-o", "gc", "gc.c", "-Wl,--gc-sections,--icf=all,--emit-relocs"]);
     t.expect("gc", "6 43\n");
     let addr = |name: &str| t.symbol("gc", name);

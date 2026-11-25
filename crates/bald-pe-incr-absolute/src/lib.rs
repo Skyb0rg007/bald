@@ -13,6 +13,7 @@ use bald_pe_incr_state::state::{State, name_key};
 use bald_relink_reason::Decline;
 use bald_relink_reuse::Session;
 use facts::{bindings, definitions, eligible, fixed, key};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 /// Called during a full link in the already-open PE derived session.
 pub fn record(
@@ -68,33 +69,27 @@ fn record_managed(
     let alignments = bald_pe_write_symbols::symbols::common_alignments(objects)
         .ok()
         .map(|map| map.into_iter().map(|(name, value)| (name_key(name), value)).collect::<BTreeMap<_, _>>());
+    // Each object's facts are its own: scan them in parallel, then record
+    // them in object order.
+    let scans = objects
+        .par_iter()
+        .enumerate()
+        .map(|(owner, object)| scan(object, u32::try_from(owner).ok()?, states, managed))
+        .collect::<Option<Vec<_>>>()?;
     let mut alignment_owners = BTreeMap::<u128, Vec<Aligner>>::new();
     let mut owners = Vec::new();
-    for (owner, object) in objects.iter().enumerate() {
-        let owner = u32::try_from(owner).ok()?;
-        let bindings = bindings(object, managed)?;
-        let guard = if bindings.is_empty() && object.directives().len() == 0 {
-            0
-        } else {
-            states.get(owner as usize)?.invariants
-        };
-        let aligned = facts::alignments(object, managed);
-        for row in &aligned {
-            alignment_owners.entry(row.key).or_default().push(Aligner { owner, guard, value: row.value });
+    for (owner, scan) in (0u32..).zip(scans) {
+        for row in &scan.aligned {
+            alignment_owners.entry(row.key).or_default().push(Aligner { owner, guard: scan.guard, value: row.value });
         }
-        if !bindings.is_empty() || object.directives().len() != 0 {
-            for symbol in &object.symbols {
-                let name = object.symbol_name(symbol);
-                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                    && (symbol.section_number == IMAGE_SYM_ABSOLUTE || symbol.common_size().is_some())
-                    && eligible(managed, name)
-                {
-                    session.record(key(generation, b"spelling", name_key(name)), name);
-                }
-            }
-            owners.push((owner, Owner { guard, fixed: fixed(object, managed), bindings, alignments: aligned }));
+        for name in scan.spellings {
+            session.record(key(generation, b"spelling", name_key(name)), name);
         }
-        for (key, row) in definitions(object, owner, managed, guard) {
+        if let Some(fixed) = scan.fixed {
+            let row = Owner { guard: scan.guard, fixed, bindings: scan.bindings, alignments: scan.aligned };
+            owners.push((owner, row));
+        }
+        for (key, row) in scan.definitions {
             definers.get_mut(&key)?.push(row);
         }
     }
@@ -116,6 +111,46 @@ fn record_managed(
     }
     session.record(key(generation, b"policy", 0), &[u8::from(allow_multiple)]);
     Some(())
+}
+/// One object's provider facts. Only an owner (one with bindings or
+/// directives) has a `fixed` digest and spellings.
+struct Scan<'a> {
+    guard: u64,
+    fixed: Option<u64>,
+    bindings: Vec<codec::Binding>,
+    aligned: Vec<codec::Alignment>,
+    spellings: Vec<&'a [u8]>,
+    definitions: BTreeMap<u128, codec::Definer>,
+}
+fn scan<'a>(
+    object: &'a CoffObject<'_>,
+    owner: u32,
+    states: &[bald_pe_incr_model::ObjectState],
+    managed: &BTreeSet<u128>,
+) -> Option<Scan<'a>> {
+    let bindings = bindings(object, managed)?;
+    let owns = !bindings.is_empty() || object.directives().len() != 0;
+    let guard = if owns { states.get(owner as usize)?.invariants } else { 0 };
+    let spellings = if owns {
+        (object.symbols.iter())
+            .filter(|symbol| {
+                symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    && (symbol.section_number == IMAGE_SYM_ABSOLUTE || symbol.common_size().is_some())
+                    && eligible(managed, object.symbol_name(symbol))
+            })
+            .map(|symbol| object.symbol_name(symbol))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(Scan {
+        guard,
+        fixed: owns.then(|| fixed(object, managed)),
+        aligned: facts::alignments(object, managed),
+        definitions: definitions(object, owner, managed, guard),
+        bindings,
+        spellings,
+    })
 }
 #[derive(Default)]
 pub struct Prepared {

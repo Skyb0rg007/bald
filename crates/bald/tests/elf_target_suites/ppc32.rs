@@ -39,7 +39,7 @@ fn dynamic_symbols(t: &Cross, name: &str) -> Vec<String> {
 }
 
 fn hello() -> String {
-    include_str!("fixtures/glibc/hello_tls.c").replace("ARCH", "ppc32")
+    include_str!("../fixtures/glibc/hello_tls.c").replace("ARCH", "ppc32")
 }
 
 #[test]
@@ -72,9 +72,9 @@ fn static_dynamic_and_position_independent_programs_run() {
     assert!(error.contains("-EL does not match"), "{error}");
 }
 
-const LIB: &str = include_str!("fixtures/glibc/dso_lib.c");
+const LIB: &str = include_str!("../fixtures/glibc/dso_lib.c");
 
-const MAIN: &str = include_str!("fixtures/glibc/dso_main.c");
+const MAIN: &str = include_str!("../fixtures/glibc/dso_main.c");
 
 const MAIN_OUT: &str = "113 42 77 100 5 11 1 9\n6 113\n";
 
@@ -137,9 +137,9 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld_and_mold() {
     }
 }
 
-const TLS: &str = include_str!("fixtures/glibc/tls_ext.c");
+const TLS: &str = include_str!("../fixtures/glibc/tls_ext.c");
 
-const TLS_MAIN: &str = include_str!("fixtures/glibc/tls_threads.c");
+const TLS_MAIN: &str = include_str!("../fixtures/glibc/tls_threads.c");
 
 #[test]
 fn every_tls_model_links_statically_dynamically_and_in_a_library() {

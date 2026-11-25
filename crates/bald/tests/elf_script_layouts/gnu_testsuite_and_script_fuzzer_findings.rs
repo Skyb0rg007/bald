@@ -216,7 +216,7 @@ fn lld_script_orphans_follow_rank_and_synthetic_input_order() {
 fn header_size_cycles_converge_without_losing_runtime_metadata() {
     let t = TestDir::new();
     let source = t.path("main.cc");
-    std::fs::write(&source, include_str!("fixtures/gnu_script_cycle.cc")).unwrap();
+    std::fs::write(&source, include_str!("../fixtures/gnu_script_cycle.cc")).unwrap();
     let object = t.path("main.o");
     let out = Command::new("g++").args(["-fPIE", "-O1", "-c"]).arg(source).arg("-o").arg(&object).output().unwrap();
     assert!(out.status.success(), "{out:?}");

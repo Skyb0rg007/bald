@@ -23,6 +23,7 @@ bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-relink-reason = { path = "../bald-relink-reason" }
+rayon.workspace = true
 
 [lints]
 workspace = true

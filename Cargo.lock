@@ -13525,6 +13525,7 @@ dependencies = [
  "bald-pe-incr-tables",
  "bald-pe-write-prepare",
  "bald-pe-write-symbols",
+ "bald-rayon",
  "bald-relink-reason",
  "bald-relink-reuse",
 ]
@@ -14145,6 +14146,7 @@ dependencies = [
  "bald-pe-incr-source-state",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
+ "bald-rayon",
  "bald-relink-reuse",
  "bald-relink-state-map",
  "tempfile",

@@ -8,7 +8,8 @@ fn cold_missing_placement_preserves_the_original_error() {
             .unwrap_err();
         let current = bald_layout_assign_symbols::prep::missing_section(name);
         assert_eq!(current.to_string(), previous.to_string());
-        assert_eq!(format!("{current:?}"), format!("{previous:?}"));
+        // Not `{:?}`: it carries a backtrace when RUST_BACKTRACE is set.
+        assert_eq!(format!("{current:#}"), format!("{previous:#}"));
         assert_eq!(current.downcast_ref::<String>(), previous.downcast_ref::<String>());
         assert_eq!(
             current.chain().map(ToString::to_string).collect::<Vec<_>>(),

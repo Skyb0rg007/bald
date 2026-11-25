@@ -19,7 +19,7 @@ fn relocations(t: &Cross, name: &str) -> Vec<String> {
 }
 
 fn hello() -> String {
-    include_str!("fixtures/glibc/hello_tls.c").replace("ARCH", "s390x")
+    include_str!("../fixtures/glibc/hello_tls.c").replace("ARCH", "s390x")
 }
 
 #[test]
@@ -39,9 +39,9 @@ fn static_dynamic_and_position_independent_programs_run() {
     assert!(t.readelf(&["-l"], "nopie").contains("0x0000000001000000"));
 }
 
-const LIB: &str = include_str!("fixtures/glibc/dso_lib.c");
+const LIB: &str = include_str!("../fixtures/glibc/dso_lib.c");
 
-const MAIN: &str = include_str!("fixtures/glibc/dso_main.c");
+const MAIN: &str = include_str!("../fixtures/glibc/dso_main.c");
 
 const MAIN_OUT: &str = "113 42 77 100 5 11 1 9\n6 113\n";
 
@@ -71,9 +71,9 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld() {
     t.expect("pie", MAIN_OUT);
 }
 
-const TLS: &str = include_str!("fixtures/glibc/tls_ext.c");
+const TLS: &str = include_str!("../fixtures/glibc/tls_ext.c");
 
-const TLS_MAIN: &str = include_str!("fixtures/glibc/tls_threads.c");
+const TLS_MAIN: &str = include_str!("../fixtures/glibc/tls_threads.c");
 
 #[test]
 fn every_tls_model_links_statically_dynamically_and_in_a_library() {
@@ -262,7 +262,7 @@ int main(void) {
     }
 }
 
-const FORCED_UNWIND: &str = include_str!("fixtures/glibc/eh_forced_unwind.c");
+const FORCED_UNWIND: &str = include_str!("../fixtures/glibc/eh_forced_unwind.c");
 
 /// Non-PIC code names its personality routine in the CIE by absolute
 /// address (`R_390_64`). Imported from libstdc++ or libgcc_s, it needs a

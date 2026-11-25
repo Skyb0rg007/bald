@@ -475,7 +475,7 @@ fn eh_frame_out_of_reach_is_a_range_error() {
     );
 }
 
-const IFUNC: &str = include_str!("fixtures/glibc/ifunc.c");
+const IFUNC: &str = include_str!("../fixtures/glibc/ifunc.c");
 
 /// IFUNCs: called directly, through a data pointer and through a local
 /// pointer, in every kind of executable. glibc's ppc64 loader binds JMPREL
@@ -509,7 +509,7 @@ fn register_save_and_restore_routines_are_provided_on_demand() {
 #include <stdio.h>
 extern void maybe_missing(void) __attribute__((weak));
 "#,
-            include_str!("fixtures/glibc/ppc64_churn.c"),
+            include_str!("../fixtures/glibc/ppc64_churn.c"),
             r#"
 int main(void) {
     long v[4] = {1, 2, 3, 4};
@@ -892,7 +892,7 @@ const SPIE: &str = concat!(
     r#"
 /* A freestanding static PIE that relocates itself, as glibc's rcrt1.o would. */
 "#,
-    include_str!("fixtures/glibc/ppc64_pie_syscalls.inc"),
+    include_str!("../fixtures/glibc/ppc64_pie_syscalls.inc"),
     r#"
 
 static int answer(void) { return 42; }
@@ -903,7 +903,7 @@ const char *const text = message;
 
 __attribute__((used)) void _start_c(void) {
 "#,
-    include_str!("fixtures/glibc/ppc64_pie_body.inc"),
+    include_str!("../fixtures/glibc/ppc64_pie_body.inc"),
     r#"
 }
 

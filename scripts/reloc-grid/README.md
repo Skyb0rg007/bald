@@ -303,10 +303,8 @@ the rules that matched nothing, which usually means the item was fixed.
 
 ## Regression tests
 
-A confirmed bug gets a regression test with its fix
-(`crates/bald/tests/elf_relocation_edge_fields.rs`,
-`elf_relocation_i386_arm_fields.rs`,
-`elf_relocation_repro_regressions_{a,b}.rs`), and its `bug` rule is deleted.
+A confirmed bug gets a regression test in `crates/bald/tests` with its fix,
+and its `bug` rule is deleted.
 
 ## Warm mode
 

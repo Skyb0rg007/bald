@@ -12,6 +12,14 @@ fn gnu_ld() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
 }
 
+/// The ar of GNU ld's own binutils when it has one, else the host's. Older
+/// releases index a mixed IR and native object by its IR symbols only, so
+/// GNU ld 2.44 cannot find the object's native definitions in the archive.
+fn gnu_ar() -> PathBuf {
+    let beside = gnu_ld().with_file_name("ar");
+    if beside.is_file() { beside } else { PathBuf::from("ar") }
+}
+
 fn have(tools: &[&str]) -> bool {
     for tool in tools {
         if Command::new(tool).arg("--version").output().is_err() {
@@ -197,7 +205,7 @@ fn mixed_partial_keeps_constructor_ownership_and_native_archive_providers() {
     for linker in ["ref", "bald"] {
         assert_eq!(link_and_run(&dir, linker, &["main.o", "nested.o"]), "6 5 101\n");
     }
-    ok(Command::new("ar").args(["rcs", "combined.a", "combined.o"]).current_dir(&dir), "native archive");
+    ok(Command::new(gnu_ar()).args(["rcs", "combined.a", "combined.o"]).current_dir(&dir), "native archive");
     cc(
         &dir,
         "native_main",

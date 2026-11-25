@@ -57,6 +57,7 @@ REF_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/rust-toolchain.toml"
 TEST_PREFIX=${BALD_TEST_PREFIX:-/opt/bald-test}
 GNU_LD="$TEST_PREFIX/binutils-2.44/bin/ld"
 MINGW_LD="$TEST_PREFIX/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"
+LIBCTF="$TEST_PREFIX/binutils-2.44/lib/libctf.so.0"
 
 JOB_LOGS=$(mktemp -d)
 JOBS=()
@@ -118,6 +119,8 @@ fi
 #   libclang-rt-18-dev  clang's profiling runtime, for the PGO profile tests
 #   mold / binutils-gold  references for cross-options correctness checks
 #   libc6-i386       executes the 32-bit glibc regparm regression
+#   g++-multilib     links 32-bit C and C++ programs (gcc/g++ -m32) for the
+#                    i386 reference links of the EH and IFUNC suites
 #   g++-powerpc64le-linux-gnu  PPC64 C++ exception and relocation tests
 #   flex             GNU ld 2.44's configure needs it (installed first, below)
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 musl-tools valgrind strace
@@ -126,7 +129,7 @@ APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 m
           pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu g++-powerpc64le-linux-gnu qemu-user-static)
 if [ "$(dpkg --print-architecture)" = amd64 ]; then
-    APT_PKGS+=(libc6-i386)
+    APT_PKGS+=(libc6-i386 g++-multilib)
 fi
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
@@ -184,6 +187,11 @@ fi
 clang-22 --version | head -1
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
     && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
+# Wine keeps its server socket under /run/user/<uid>; without that
+# directory (containers that run as root have none) wine aborts at start
+# with "free(): invalid pointer" before running anything.
+uid=$(id -u)
+[ -d "/run/user/$uid" ] || $SUDO install -d -m 700 -o "$uid" "/run/user/$uid"
 command -v wine >/dev/null 2>&1 && wine --version 2>/dev/null | head -1 || true
 for tool in aarch64-linux-gnu-g++ riscv64-linux-gnu-g++ \
             qemu-aarch64-static qemu-riscv64-static; do
@@ -205,10 +213,10 @@ done
 rm -rf "$JOB_LOGS"
 [ -z "$failed" ] || exit 1
 
-# Point cargo at GNU ld 2.44 and its MinGW build
-# Through BALD_REFERENCE_GNU_LD and BALD_REFERENCE_MINGW_LD in the user's
-# cargo config: setup runs once, outside the sessions' shells, so an exported
-# variable would not reach them.
+# Point cargo at GNU ld 2.44, its MinGW build and libctf through
+# BALD_REFERENCE_GNU_LD, BALD_REFERENCE_MINGW_LD and BALD_REFERENCE_LIBCTF in
+# the user's cargo config: setup runs once, outside the sessions' shells, so an
+# exported variable would not reach them.
 "$GNU_LD" --version | head -1
 "$MINGW_LD" --version | head -1
 CARGO_CONFIG="${CARGO_HOME:-$HOME/.cargo}/config.toml"
@@ -226,6 +234,7 @@ cargo_env() { # cargo_env NAME VALUE: set NAME in the cargo config's [env]
 }
 cargo_env BALD_REFERENCE_GNU_LD "$GNU_LD"
 cargo_env BALD_REFERENCE_MINGW_LD "$MINGW_LD"
+cargo_env BALD_REFERENCE_LIBCTF "$LIBCTF"
 
 # The LTO tests build libbald-lto on first use and skip without a shared
 # LLVM SDK.

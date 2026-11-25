@@ -1,3 +1,5 @@
+//! Its own binary: a process keeps the first LLVM backend options it is
+//! given, and these differ from the native_lto_runtime sessions'.
 use bald_llvm_lto::{Session, native::NativeInput};
 use bald_llvm_lto_types::CompileOptions;
 use bald_test_support_lto::{llvm_config_program, llvm_toolchain};

@@ -51,7 +51,7 @@ int main(void);
 static unsigned char tls_area[8192] __attribute__((aligned(64)));
 __attribute__((used)) void rt_start(ulong *sp) {
 "#,
-    include_str!("fixtures/glibc/initial_stack.inc"),
+    include_str!("../fixtures/glibc/initial_stack.inc"),
     r#"  if ((ulong)_DYNAMIC) {
     const Rela *rela = 0;
     const ulong *relr = 0;
@@ -468,7 +468,7 @@ const LIB_C: &str = concat!(
 int lib_data = 5;
 int lib_array[4] = {1, 2, 3, 4};
 "#,
-    include_str!("fixtures/glibc/dso_tls_inputs.c"),
+    include_str!("../fixtures/glibc/dso_tls_inputs.c"),
     r#"
 "#
 );

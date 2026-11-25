@@ -29,6 +29,27 @@ pub fn available(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
+/// Can `compiler -m32` (`gcc` or `g++`) link and run a program? Compiling
+/// alone is not enough: hosts often have the i386 headers without its
+/// startup files or C++ runtime.
+pub fn m32_links(compiler: &str) -> bool {
+    let dir = std::env::temp_dir().join(format!("bald-m32-probe-{compiler}-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let source = dir.join(if compiler.ends_with("++") { "probe.cc" } else { "probe.c" });
+    let image = dir.join("probe");
+    let ok = std::fs::write(&source, "int main(void) { return 0; }\n").is_ok()
+        && Command::new(compiler)
+            .arg("-m32")
+            .arg(&source)
+            .arg("-o")
+            .arg(&image)
+            .output()
+            .is_ok_and(|out| out.status.success())
+        && Command::new(&image).status().is_ok_and(|status| status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+    ok
+}
+
 /// Whether the GNU ld at `linker` is of binutils `since` (major, minor) or
 /// later: a reference row whose expectations came from a newer ld skips.
 pub fn gnu_ld_since(linker: &std::path::Path, since: (u32, u32)) -> bool {

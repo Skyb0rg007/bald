@@ -11,7 +11,6 @@ import argparse
 import copy
 from collections import Counter
 import ctypes as C
-import ctypes.util
 import hashlib
 import importlib.util
 import json
@@ -32,10 +31,7 @@ spec.loader.exec_module(base)
 
 class Api:
     def __init__(self):
-        library = ctypes.util.find_library("ctf")
-        if not library:
-            raise base.Unavailable("GNU libctf is required for the independent constructor oracle")
-        self.lib = C.CDLL(library)
+        self.lib = C.CDLL(base.gnu_libctf())
         self.libc = C.CDLL(None)
         self.libc.free.argtypes = [C.c_void_p]
         ptr, string, word, integer = C.c_void_p, C.c_char_p, C.c_ulong, C.c_int
@@ -774,7 +770,7 @@ def main():
     report = {
         "bald": str(bald), "snapshot": str(snapshot),
         "binary_sha256": hashlib.file_digest(snapshot.open("rb"), "sha256").hexdigest(),
-        "gnu_library": ctypes.util.find_library("ctf"), "seeds": args.seeds, "start_seed": args.start_seed,
+        "gnu_library": base.gnu_libctf(), "seeds": args.seeds, "start_seed": args.start_seed,
         "passed": passed, "failures": failures,
         "source_mutation_guards_checked": source_guards_checked,
         "generator": "GNU public ctf_create/add_*/write_mem APIs, independent GNU ctf_link flags0x10 reference; native ELF linking with libctf dlopen/dlmopen denied",

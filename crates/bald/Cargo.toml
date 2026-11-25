@@ -77,33 +77,12 @@ bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-output-digest = { path = "../bald-output-digest" }
 tempfile.workspace = true
 
-[[test]]
-name = "arm"
-path = "tests/arm.rs"
 
-[[test]]
-name = "s390x"
-path = "tests/s390x.rs"
 
-[[test]]
-name = "m68k"
-path = "tests/m68k.rs"
 
-[[test]]
-name = "ppc32"
-path = "tests/ppc32.rs"
 
-[[test]]
-name = "sh4"
-path = "tests/sh4.rs"
 
-[[test]]
-name = "big_endian_variants"
-path = "tests/big_endian_variants.rs"
 
-[[test]]
-name = "sparc64"
-path = "tests/sparc64.rs"
 
 [[test]]
 name = "aarch64"
@@ -117,13 +96,7 @@ path = "tests/aarch64/branch_protection.rs"
 name = "aarch64_errata"
 path = "tests/aarch64/errata.rs"
 
-[[test]]
-name = "ppc64"
-path = "tests/ppc64.rs"
 
-[[test]]
-name = "ppc64be"
-path = "tests/ppc64be.rs"
 
 [[test]]
 name = "aarch64_features"
@@ -317,13 +290,7 @@ path = "tests/macho/core.rs"
 name = "macho_debug_symbols"
 path = "tests/macho/debug_symbols.rs"
 
-[[test]]
-name = "in_process"
-path = "tests/in_process.rs"
 
-[[test]]
-name = "malformed_inputs"
-path = "tests/malformed_inputs.rs"
 
 [[test]]
 name = "macho_diagnostics"
@@ -476,9 +443,6 @@ path = "tests/elf/file_selectors.rs"
 name = "pe_directory_merge"
 path = "tests/pe/directory_merge.rs"
 
-[[test]]
-name = "ppc64bev2"
-path = "tests/ppc64bev2.rs"
 
 [[test]]
 name = "macho_import_relink"
@@ -499,9 +463,6 @@ bald-lto-build-lib = { path = "../bald-lto-build-lib" }
 name = "elf_plain_cie_reuse"
 path = "tests/elf/plain_cie_reuse.rs"
 
-[[test]]
-name = "embedded"
-path = "tests/embedded.rs"
 
 [[test]]
 name = "elf_wrap_backlog"

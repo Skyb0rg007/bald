@@ -139,7 +139,7 @@ static unsigned char *tls_block;
 typedef ulong (*resolver)(void);
 __attribute__((used)) void rt_start(ulong *sp) {
 "#,
-    include_str!("fixtures/glibc/initial_stack.inc"),
+    include_str!("../fixtures/glibc/initial_stack.inc"),
     r#"  if ((ulong)_DYNAMIC) {
     const unsigned char *rel = 0;
     const ulong *relr = 0;
@@ -325,7 +325,7 @@ const LIB_C: &str = concat!(
     r#"
 int lib_data = 5;
 "#,
-    include_str!("fixtures/glibc/dso_tls_inputs.c"),
+    include_str!("../fixtures/glibc/dso_tls_inputs.c"),
     r#"
 #ifndef __sh__
 static int lib_impl(void) { return 42; }

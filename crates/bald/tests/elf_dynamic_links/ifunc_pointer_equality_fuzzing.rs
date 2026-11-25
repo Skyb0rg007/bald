@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use bald_test_support_base::cross::sysroot_path;
-use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::elf_tools::{available, m32_links};
 
 fn tools(names: &[&str]) -> bool {
     for name in names {
@@ -159,10 +159,8 @@ fn i386_gnu_bsymbolic_functions_data_word_naming_ifunc_stays_symbolic() {
     if !I386.usable() {
         return;
     }
-    let libc = Command::new("gcc").args(["-m32", "-print-file-name=libc.so.6"]).output().expect("find i386 libc");
-    let libc = String::from_utf8_lossy(&libc.stdout);
-    if !Path::new(libc.trim()).exists() {
-        eprintln!("skipping: no i386 multilib");
+    if !m32_links("gcc") {
+        eprintln!("skipping: gcc -m32 cannot link (no i386 multilib)");
         return;
     }
     assert_eq!(
