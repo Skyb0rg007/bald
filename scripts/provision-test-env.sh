@@ -4,10 +4,10 @@
 #
 #   sudo scripts/provision-test-env.sh [PREFIX]
 #
-# Installs, by package: 32-bit GCC (multilib; it conflicts with the cross
-# GCCs the cross CI job uses, so run this on its own host), the clang 18
-# profiling runtime, DejaGnu and the binutils build tools, and clang/LLVM 22
-# from apt.llvm.org. Builds into PREFIX (default /opt/bald-test):
+# Installs, by package: the 32-bit C and C++ libraries gcc -m32 links with
+# (not the multilib metapackages, which conflict with every cross GCC), the
+# clang 18 profiling runtime, DejaGnu and the binutils build tools, and
+# clang/LLVM 22 from apt.llvm.org. Builds into PREFIX (default /opt/bald-test):
 #
 #   PREFIX/binutils-2.44/bin/ld  GNU ld 2.44, the reference the script-layout
 #                                suites follow (BALD_REFERENCE_GNU_LD); Ubuntu
@@ -35,7 +35,7 @@ mkdir -p "$prefix"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-  build-essential gcc-multilib g++-multilib libclang-rt-18-dev \
+  build-essential libc6-dev-i386 lib32stdc++-13-dev libclang-rt-18-dev \
   dejagnu bison flex texinfo curl gnupg ca-certificates xz-utils \
   pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev \
   qemu-user-static g++-aarch64-linux-gnu g++-riscv64-linux-gnu \

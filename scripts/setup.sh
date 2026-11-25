@@ -109,9 +109,11 @@ fi
 #                    separately below, since it needs the i386 architecture)
 #   musl-tools       musl-gcc + libc.a for the static-archive benchmark
 #                    workload (scripts/bench-scorecard.py)
-#   g++-aarch64-linux-gnu / g++-riscv64-linux-gnu
-#                    build the cross-architecture ELF runtime tests
-#   qemu-user-static  executes those AArch64/RISC-V binaries in the suite
+#   g++-<target>     cross compilers for the cross-architecture ELF tests:
+#                    AArch64, RISC-V, PPC64LE/PPC64/PPC, ARM, s390x, SPARC64,
+#                    SH4, m68k and LoongArch (GCC 14, linked to unversioned
+#                    names below)
+#   qemu-user-static  executes those binaries in the suite
 #   valgrind         callgrind instruction/cache profiles — the perf work's
 #                    deterministic judge on noisy containers
 #   strace           records the actual files opened by untimed provenance links
@@ -119,18 +121,23 @@ fi
 #   libclang-rt-18-dev  clang's profiling runtime, for the PGO profile tests
 #   mold / binutils-gold  references for cross-options correctness checks
 #   libc6-i386       executes the 32-bit glibc regparm regression
-#   g++-multilib     links 32-bit C and C++ programs (gcc/g++ -m32) for the
-#                    i386 reference links of the EH and IFUNC suites
-#   g++-powerpc64le-linux-gnu  PPC64 C++ exception and relocation tests
+#   libc6-dev-i386 / lib32stdc++-13-dev
+#                    let gcc/g++ -m32 link 32-bit C and C++ programs for the
+#                    i386 reference links of the EH and IFUNC suites; the
+#                    g++-multilib metapackage would conflict with every
+#                    cross compiler, these libraries do not
 #   flex             GNU ld 2.44's configure needs it (installed first, below)
 #   fuse3            the coarse-time FUSE mount the fast-relink tests use
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 musl-tools valgrind strace
           mold binutils-gold curl gnupg ca-certificates
           flex fuse3
           pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
-          g++-aarch64-linux-gnu g++-riscv64-linux-gnu g++-powerpc64le-linux-gnu qemu-user-static)
+          g++-aarch64-linux-gnu g++-riscv64-linux-gnu g++-powerpc64le-linux-gnu
+          g++-powerpc64-linux-gnu g++-powerpc-linux-gnu g++-arm-linux-gnueabihf
+          g++-s390x-linux-gnu g++-sparc64-linux-gnu g++-sh4-linux-gnu g++-m68k-linux-gnu
+          g++-14-loongarch64-linux-gnu qemu-user-static)
 if [ "$(dpkg --print-architecture)" = amd64 ]; then
-    APT_PKGS+=(libc6-i386 g++-multilib)
+    APT_PKGS+=(libc6-i386 libc6-dev-i386 lib32stdc++-13-dev)
 fi
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
@@ -166,6 +173,14 @@ if [ "${#MISSING_APT[@]}" -gt 0 ] || [ -n "$WINE32" ]; then
 else
     log "apt packages already present: ${APT_PKGS[*]}"
 fi
+# The tests run the LoongArch GCC and the user-mode emulators under their
+# unversioned and unsuffixed names.
+for tool in gcc g++ gcc-ar gcc-nm gcc-ranlib; do
+    $SUDO ln -sf "/usr/bin/loongarch64-linux-gnu-$tool-14" "/usr/local/bin/loongarch64-linux-gnu-$tool"
+done
+for arch in aarch64 aarch64_be arm armeb i386 ppc ppc64 ppc64le riscv32 riscv64 s390x sparc64 sh4 sh4eb m68k loongarch64; do
+    $SUDO ln -sf "/usr/bin/qemu-$arch-static" "/usr/local/bin/qemu-$arch"
+done
 
 # CREL and table64 fixture producers need newer clang without changing the
 # default compiler used with the native LLVM SDK. The feature-specific
@@ -215,6 +230,11 @@ for job in "${JOBS[@]}"; do
 done
 rm -rf "$JOB_LOGS"
 [ -z "$failed" ] || exit 1
+# The CTF oracle links its s390x and PowerPC cases with the cross ld on PATH;
+# Ubuntu's are 2.42, so put the 2.44 builds ahead of them.
+for cross_ld in "$TEST_PREFIX/binutils-2.44-cross/bin/"*-ld; do
+    $SUDO ln -sf "$cross_ld" "/usr/local/bin/$(basename "$cross_ld")"
+done
 
 # Point cargo at GNU ld 2.44, its MinGW build and libctf through
 # BALD_REFERENCE_GNU_LD, BALD_REFERENCE_MINGW_LD and BALD_REFERENCE_LIBCTF,
