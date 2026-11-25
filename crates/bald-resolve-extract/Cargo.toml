@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-wrap-rename = { path = "../bald-wrap-rename" }
 bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
-bald-resolve-group-growing = { path = "../bald-resolve-group-growing" }
 bald-resolve-script-opening = { path = "../bald-resolve-script-opening" }
 bald-error = { path = "../bald-error" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }

@@ -19,7 +19,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-resolve-run = { path = "../bald-resolve-run" }
 bald-resolve-bind-undefined = { path = "../bald-resolve-bind-undefined" }
 bald-input-types = { path = "../bald-input-types" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 
 [lints]

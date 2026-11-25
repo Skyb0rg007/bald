@@ -10,7 +10,6 @@ edition.workspace = true
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
 bald-layout-script-empty = { path = "../bald-layout-script-empty" }
 bald-input-policy = { path = "../bald-input-policy" }
-bald-section-class = { path = "../bald-section-class" }
 bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-script-linker-made = { path = "../bald-script-linker-made" }

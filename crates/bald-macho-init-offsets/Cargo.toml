@@ -14,7 +14,6 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-live-state = { path = "../bald-macho-live-state" }
-bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-types = { path = "../bald-macho-types" }
 

@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-wrap-rename = { path = "../bald-wrap-rename" }
 bald-elf-lto-relink = { path = "../bald-elf-lto-relink" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 bald-lto-rescan = { path = "../bald-lto-rescan" }
 bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
 bald-resolve-extract-worklist = { path = "../bald-resolve-extract-worklist" }
@@ -20,7 +19,6 @@ bald-input-rank = { path = "../bald-input-rank" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-archive = { path = "../bald-input-archive" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-lto-resolution = { path = "../bald-lto-resolution" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-lto-runtime-symbols = { path = "../bald-lto-runtime-symbols" }
 rustc-hash.workspace = true

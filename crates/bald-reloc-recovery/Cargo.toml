@@ -17,7 +17,6 @@ bald-input-types = { path = "../bald-input-types" }
 bald-input-relocations = { path = "../bald-input-relocations" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
-bald-reloc-records = { path = "../bald-reloc-records" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-types = { path = "../bald-elf-types" }

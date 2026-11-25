@@ -24,7 +24,6 @@ bald-input-script = { path = "../bald-input-script" }
 bald-gnu-properties = { path = "../bald-gnu-properties" }
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
 bald-elf-needed = { path = "../bald-elf-needed" }
-rustc-hash.workspace = true
 
 [lints]
 workspace = true

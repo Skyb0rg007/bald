@@ -66,7 +66,6 @@ bald-env = { path = "../bald-env" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-stage = { path = "../bald-output-stage" }

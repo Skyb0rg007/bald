@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-script = { path = "../bald-input-script" }
 bald-elf-replace-index = { path = "../bald-elf-replace-index" }
 bald-input-types = { path = "../bald-input-types" }
 bald-elf-archive-units = { path = "../bald-elf-archive-units" }
@@ -16,14 +15,12 @@ bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
-bald-elf-replace-dso = { path = "../bald-elf-replace-dso" }
 bald-elf-replace-old = { path = "../bald-elf-replace-old" }
 bald-elf-replace-others = { path = "../bald-elf-replace-others" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-load = { path = "../bald-input-load" }
 rayon.workspace = true

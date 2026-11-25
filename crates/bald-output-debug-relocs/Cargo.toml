@@ -14,7 +14,6 @@ bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-elf-sparc64 = { path = "../bald-elf-sparc64" }

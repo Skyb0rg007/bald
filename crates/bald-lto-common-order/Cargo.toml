@@ -10,7 +10,6 @@ edition.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-types = { path = "../bald-input-types" }
 bald-lto-abi = { path = "../bald-lto-abi" }
-bald-lto-comdat = { path = "../bald-lto-comdat" }
 bald-lto-resolution = { path = "../bald-lto-resolution" }
 rustc-hash.workspace = true
 

@@ -8,12 +8,10 @@ edition.workspace = true
 
 [dependencies]
 bald-script-name = { path = "../bald-script-name" }
-bald-dynamic = { path = "../bald-dynamic" }
 bald-resolve-group-queries = { path = "../bald-resolve-group-queries" }
 bald-resolve-group-growing = { path = "../bald-resolve-group-growing" }
 hashbrown.workspace = true
 bald-input-name = { path = "../bald-input-name" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }

@@ -10,7 +10,6 @@ edition.workspace = true
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
 bald-script-empty-policy = { path = "../bald-script-empty-policy" }
-bald-script-relro-types = { path = "../bald-script-relro-types" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }

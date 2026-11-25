@@ -14,7 +14,6 @@ bald-script-name = { path = "../bald-script-name" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }

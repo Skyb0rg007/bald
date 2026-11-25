@@ -17,7 +17,6 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-layout-dyn-loader = { path = "../bald-layout-dyn-loader" }

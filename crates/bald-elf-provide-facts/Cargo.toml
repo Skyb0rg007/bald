@@ -20,7 +20,6 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-driver-state = { path = "../bald-elf-driver-state" }
 bald-input-script = { path = "../bald-input-script" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 bald-script-early = { path = "../bald-script-early" }
 bald-script-sections = { path = "../bald-script-sections" }
 rayon.workspace = true

@@ -10,7 +10,6 @@ edition.workspace = true
 bald-error = { path = "../bald-error" }
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-write-inputs = { path = "../bald-macho-write-inputs" }
-bald-binary-read = { path = "../bald-binary-read" }
 bald-macho-read = { path = "../bald-macho-read" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-execution = { path = "../bald-execution" }
@@ -27,7 +26,6 @@ bald-macho-core = { path = "../bald-macho-core" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-finish-dyld = { path = "../bald-macho-finish-dyld" }
 bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-link-util = { path = "../bald-macho-link-util" }
 bald-macho-linkedit = { path = "../bald-macho-linkedit" }
 bald-macho-map = { path = "../bald-macho-map" }
 bald-macho-names = { path = "../bald-macho-names" }

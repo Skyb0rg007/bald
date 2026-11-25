@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 rayon.workspace = true
 bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 rustc-hash.workspace = true
 

@@ -6,12 +6,9 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-gc-edges = { path = "../bald-gc-edges" }
 anyhow.workspace = true
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
 rayon.workspace = true
 bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }

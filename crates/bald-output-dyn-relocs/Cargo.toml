@@ -8,13 +8,11 @@ edition.workspace = true
 [dependencies]
 bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }
 bald-output-dyn-records = { path = "../bald-output-dyn-records" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
 bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
 bald-aarch64-pauth-got = { path = "../bald-aarch64-pauth-got" }
 bald-pauth-data = { path = "../bald-pauth-data" }
 bald-input-origins = { path = "../bald-input-origins" }
-bald-input-note = { path = "../bald-input-note" }
 bald-got-types = { path = "../bald-got-types" }
 anyhow.workspace = true
 rayon.workspace = true
@@ -23,10 +21,8 @@ bald-error = { path = "../bald-error" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-output-plt = { path = "../bald-output-plt" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-reloc = { path = "../bald-reloc" }
 bald-output-record-copy = { path = "../bald-output-record-copy" }
@@ -36,12 +32,8 @@ bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-elf-incr-loader = { path = "../bald-elf-incr-loader" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-ar = { path = "../bald-ar" }
-rustc-hash.workspace = true
 
 [dev-dependencies]
-bald-input-name = { path = "../bald-input-name" }
 
 [lints]
 workspace = true

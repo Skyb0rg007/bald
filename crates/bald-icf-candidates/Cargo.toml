@@ -13,7 +13,6 @@ bald-icf-unwind = { path = "../bald-icf-unwind" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-icf-prefilter = { path = "../bald-icf-prefilter" }
 bald-icf-merge-targets = { path = "../bald-icf-merge-targets" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-reloc = { path = "../bald-reloc" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-parallel-write = { path = "../bald-parallel-write" }

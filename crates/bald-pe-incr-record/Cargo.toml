@@ -12,7 +12,6 @@ bald-pe-guid-policy = { path = "../bald-pe-guid-policy" }
 bald-pe-incr-selection-order = { path = "../bald-pe-incr-selection-order" }
 bald-pe-incr-weak-state = { path = "../bald-pe-incr-weak-state" }
 bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
-bald-pe-guid = { path = "../bald-pe-guid" }
 bald-pe-incr-root-record = { path = "../bald-pe-incr-root-record" }
 bald-pe-incr-names = { path = "../bald-pe-incr-names" }
 bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }

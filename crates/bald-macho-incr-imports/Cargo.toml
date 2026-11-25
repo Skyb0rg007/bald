@@ -13,7 +13,6 @@ bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
-bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
 bald-input-load = { path = "../bald-input-load" }

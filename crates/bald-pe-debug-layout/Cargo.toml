@@ -9,7 +9,6 @@ edition.workspace = true
 bald-error = { path = "../bald-error" }
 bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }
 anyhow.workspace = true
-bald-arithmetic = { path = "../bald-arithmetic" }
 bald-coff = { path = "../bald-coff" }
 bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 bald-pe-image-relocations = { path = "../bald-pe-image-relocations" }

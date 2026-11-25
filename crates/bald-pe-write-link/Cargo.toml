@@ -11,17 +11,14 @@ bald-pe-script-synthetic = { path = "../bald-pe-script-synthetic" }
 bald-pe-write-image = { path = "../bald-pe-write-image" }
 bald-pe-script-placement = { path = "../bald-pe-script-placement" }
 
-bald-error = { path = "../bald-error" }
 bald-pe-guid-policy = { path = "../bald-pe-guid-policy" }
 bald-pe-debug-layout = { path = "../bald-pe-debug-layout" }
-bald-input-file-name = { path = "../bald-input-file-name" }
 bald-pe-auto-export = { path = "../bald-pe-auto-export" }
 bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
 bald-pe-incr-pseudo-record = { path = "../bald-pe-incr-pseudo-record" }
 bald-execution = { path = "../bald-execution" }
 bald-pe-unresolved = { path = "../bald-pe-unresolved" }
 bald-pe-security = { path = "../bald-pe-security" }
-bald-binary-write = { path = "../bald-binary-write" }
 bald-pe-incr-symbol-policy = { path = "../bald-pe-incr-symbol-policy" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }
@@ -42,7 +39,6 @@ bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 anyhow.workspace = true
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-import = { path = "../bald-pe-import" }
 bald-pe-map = { path = "../bald-pe-map" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }
 bald-pe-write-headers = { path = "../bald-pe-write-headers" }

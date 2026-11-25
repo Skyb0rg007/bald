@@ -40,7 +40,6 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-types = { path = "../bald-args-types" }
 bald-args-values = { path = "../bald-args-values" }
 bald-args-common = { path = "../bald-args-common" }
-bald-chroot = { path = "../bald-chroot" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-load = { path = "../bald-input-load" }

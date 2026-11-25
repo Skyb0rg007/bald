@@ -9,14 +9,10 @@ edition.workspace = true
 [dependencies]
 bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
-bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
-bald-performance-policy = { path = "../bald-performance-policy" }
 bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 rustc-hash.workspace = true
 rayon.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }

@@ -19,7 +19,6 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-join = { path = "../bald-join" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 rayon.workspace = true
-rustc-hash.workspace = true
 anyhow.workspace = true
 bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf-types = { path = "../bald-elf-types" }

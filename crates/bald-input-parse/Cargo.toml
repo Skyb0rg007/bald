@@ -24,7 +24,6 @@ anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-binary-read = { path = "../bald-binary-read" }
 bytemuck.workspace = true
-rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf64-view = { path = "../bald-elf64-view" }

@@ -10,7 +10,6 @@ edition.workspace = true
 bald-pe-option-warnings = { path = "../bald-pe-option-warnings" }
 bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
 bald-pe-driver-extract = { path = "../bald-pe-driver-extract" }
-bald-pe-write-symbols = { path = "../bald-pe-write-symbols" }
 bald-pe-definition-types = { path = "../bald-pe-definition-types" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bstr.workspace = true
@@ -39,7 +38,6 @@ bald-pe-gnu-defaults = { path = "../bald-pe-gnu-defaults" }
 bald-pe-map = { path = "../bald-pe-map" }
 bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
 bald-pe-incr-archive = { path = "../bald-pe-incr-archive" }
-bald-pdb-linker = { path = "../bald-pdb-linker" }
 bald-response = { path = "../bald-response" }
 bald-pe-pdb = { path = "../bald-pe-pdb" }
 bald-pe-resources = { path = "../bald-pe-resources" }

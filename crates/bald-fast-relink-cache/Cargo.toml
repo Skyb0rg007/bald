@@ -15,7 +15,6 @@ bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-output-retain = { path = "../bald-output-retain" }
 memmap2.workspace = true
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }

@@ -11,7 +11,6 @@ bald-layout-script-groups = { path = "../bald-layout-script-groups" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-script-empty-policy = { path = "../bald-script-empty-policy" }
 bald-layout-script-phdr-members = { path = "../bald-layout-script-phdr-members" }
-rustc-hash.workspace = true
 bald-address-domains = { path = "../bald-address-domains" }
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }

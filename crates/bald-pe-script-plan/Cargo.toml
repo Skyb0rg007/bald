@@ -27,4 +27,3 @@ workspace = true
 
 [dev-dependencies]
 bald-script = { path = "../bald-script" }
-bald-input-origin = { path = "../bald-input-origin" }

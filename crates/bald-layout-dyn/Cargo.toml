@@ -23,7 +23,6 @@ bald-pauth-data = { path = "../bald-pauth-data" }
 bald-layout-dynamic-discard = { path = "../bald-layout-dynamic-discard" }
 bald-got-types = { path = "../bald-got-types" }
 bald-android-relocs = { path = "../bald-android-relocs" }
-rayon.workspace = true
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
 bald-resolve-types = { path = "../bald-resolve-types" }
@@ -38,7 +37,6 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-layout-dyn-got = { path = "../bald-layout-dyn-got" }
 bald-layout-dyn-init = { path = "../bald-layout-dyn-init" }
 bald-layout-dyn-plt = { path = "../bald-layout-dyn-plt" }

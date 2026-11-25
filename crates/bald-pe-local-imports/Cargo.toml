@@ -17,7 +17,6 @@ bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-image-layout = { path = "../bald-pe-image-layout" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
-bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 rustc-hash.workspace = true
 

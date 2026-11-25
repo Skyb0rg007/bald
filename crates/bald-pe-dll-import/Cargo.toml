@@ -17,7 +17,6 @@ bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-implib-archive = { path = "../bald-pe-implib-archive" }
 
 [dev-dependencies]
-bald-error = { path = "../bald-error" }
 
 [lints]
 workspace = true

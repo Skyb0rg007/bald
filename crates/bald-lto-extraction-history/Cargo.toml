@@ -7,7 +7,6 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
 bald-lto-abi = { path = "../bald-lto-abi" }
 bald-lto-resolution = { path = "../bald-lto-resolution" }
 bald-input-storage = { path = "../bald-input-storage" }

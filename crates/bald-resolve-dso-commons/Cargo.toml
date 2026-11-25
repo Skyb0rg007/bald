@@ -8,8 +8,6 @@ edition.workspace = true
 
 [dependencies]
 bald-lto-abi = { path = "../bald-lto-abi" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-rayon.workspace = true
 bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
 rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }

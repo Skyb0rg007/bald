@@ -20,7 +20,6 @@ bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
-bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }

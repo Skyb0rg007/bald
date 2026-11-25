@@ -24,7 +24,6 @@ bald-gc-pre = { path = "../bald-gc-pre" }
 bald-gc-start-stop = { path = "../bald-gc-start-stop" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]

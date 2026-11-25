@@ -17,15 +17,12 @@ bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-layout-unwind = { path = "../bald-layout-unwind" }
 bald-script-type-choices = { path = "../bald-script-type-choices" }
 bald-reloc-recovery = { path = "../bald-reloc-recovery" }
-bald-layout-dyn-plt = { path = "../bald-layout-dyn-plt" }
-bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
 bald-layout-script-regions = { path = "../bald-layout-script-regions" }
 bald-gnu-properties = { path = "../bald-gnu-properties" }
 bald-got-types = { path = "../bald-got-types" }
 bald-join = { path = "../bald-join" }
 bald-arm-exidx = { path = "../bald-arm-exidx" }
-bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-veneer-calls = { path = "../bald-veneer-calls" }
 bald-layout-relax-loongarch64 = { path = "../bald-layout-relax-loongarch64" }
 bald-elf-arm = { path = "../bald-elf-arm" }
@@ -36,7 +33,6 @@ anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
-bald-eh-frame = { path = "../bald-eh-frame" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

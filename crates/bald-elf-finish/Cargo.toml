@@ -16,7 +16,6 @@ bald-elf-needed = { path = "../bald-elf-needed" }
 bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
 bald-script-wrap = { path = "../bald-script-wrap" }
 bald-input-script = { path = "../bald-input-script" }
-bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-elf-header-symbols = { path = "../bald-elf-header-symbols" }
 bald-elf-partial-align = { path = "../bald-elf-partial-align" }
 bald-script-object-values = { path = "../bald-script-object-values" }
@@ -26,7 +25,6 @@ bald-elf-prepare = { path = "../bald-elf-prepare" }
 bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
 bald-elf-partial-policy = { path = "../bald-elf-partial-policy" }
 bald-script-page-types = { path = "../bald-script-page-types" }
-bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
@@ -73,8 +71,6 @@ bald-layout = { path = "../bald-layout" }
 bald-layout-build-options = { path = "../bald-layout-build-options" }
 bald-layout-bin = { path = "../bald-layout-bin" }
 bald-layout-options = { path = "../bald-layout-options" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 bald-output = { path = "../bald-output" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }

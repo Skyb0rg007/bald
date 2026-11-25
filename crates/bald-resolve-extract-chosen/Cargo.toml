@@ -13,7 +13,6 @@ bald-script-name = { path = "../bald-script-name" }
 bald-resolve-map-walk = { path = "../bald-resolve-map-walk" }
 bald-resolve-group-passes = { path = "../bald-resolve-group-passes" }
 rustc-hash.workspace = true
-rayon.workspace = true
 bald-input-name = { path = "../bald-input-name" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-input-types = { path = "../bald-input-types" }

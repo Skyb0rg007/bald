@@ -16,7 +16,6 @@ bald-pe-section-icf = { path = "../bald-pe-section-icf" }
 bald-pe-section-order = { path = "../bald-pe-section-order" }
 bald-pe-section-placement = { path = "../bald-pe-section-placement" }
 bald-pe-section-plan = { path = "../bald-pe-section-plan" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

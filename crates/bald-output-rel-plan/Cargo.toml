@@ -16,8 +16,6 @@ bald-layout-common-storage = { path = "../bald-layout-common-storage" }
 bald-elf-partial-reuse = { path = "../bald-elf-partial-reuse" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
-bald-icf-relocations = { path = "../bald-icf-relocations" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }

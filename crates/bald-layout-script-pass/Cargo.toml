@@ -22,7 +22,6 @@ bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-script-defaults = { path = "../bald-layout-script-defaults" }
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }
 bald-arithmetic = { path = "../bald-arithmetic" }
-bald-script-linker-made = { path = "../bald-script-linker-made" }
 bald-script-early = { path = "../bald-script-early" }
 bald-script-relro-types = { path = "../bald-script-relro-types" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

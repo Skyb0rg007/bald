@@ -11,10 +11,8 @@ bald-output-apply-x86-64-errors = { path = "../bald-output-apply-x86-64-errors" 
 bald-x86-got-relax = { path = "../bald-x86-got-relax" }
 bald-got-types = { path = "../bald-got-types" }
 bald-binary-write = { path = "../bald-binary-write" }
-bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }

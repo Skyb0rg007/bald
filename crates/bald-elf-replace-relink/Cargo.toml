@@ -27,8 +27,6 @@ bald-elf-replace-writable = { path = "../bald-elf-replace-writable" }
 bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
-bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-symtab = { path = "../bald-elf-replace-symtab" }
 bald-elf-replace-churn = { path = "../bald-elf-replace-churn" }
@@ -47,11 +45,8 @@ bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-load = { path = "../bald-input-load" }
@@ -60,11 +55,8 @@ bald-version-script = { path = "../bald-version-script" }
 bald-elf-replace-localized = { path = "../bald-elf-replace-localized" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
-bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 bald-timing = { path = "../bald-timing" }
-aho-corasick.workspace = true
 memmap2.workspace = true
-rayon.workspace = true
 rustc-hash.workspace = true
 
 [lints]

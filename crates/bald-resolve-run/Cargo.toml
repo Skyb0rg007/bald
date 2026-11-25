@@ -11,7 +11,6 @@ bald-lto-abi = { path = "../bald-lto-abi" }
 bald-resolve-bind-undefined = { path = "../bald-resolve-bind-undefined" }
 bald-elf-error-policy = { path = "../bald-elf-error-policy" }
 bald-script-gc-roots = { path = "../bald-script-gc-roots" }
-bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-resolve-wrap-metadata = { path = "../bald-resolve-wrap-metadata" }
 bald-resolve-wrappers = { path = "../bald-resolve-wrappers" }
 bald-script-name = { path = "../bald-script-name" }
@@ -28,9 +27,7 @@ bytemuck.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-defsym = { path = "../bald-resolve-defsym" }

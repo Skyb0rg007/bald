@@ -15,7 +15,6 @@ bald-script-object-values = { path = "../bald-script-object-values" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }
-bald-address-domains = { path = "../bald-address-domains" }
 bald-layout-assign-addresses = { path = "../bald-layout-assign-addresses" }
 bald-layout-unloaded = { path = "../bald-layout-unloaded" }
 bald-script-early = { path = "../bald-script-early" }
@@ -25,7 +24,6 @@ bald-layout-builtin-reuse = { path = "../bald-layout-builtin-reuse" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-builtin-segments = { path = "../bald-layout-builtin-segments" }
 bald-arm-exidx = { path = "../bald-arm-exidx" }
 bald-layout-placement = { path = "../bald-layout-placement" }
@@ -36,7 +34,6 @@ bald-layout-gnu-notes = { path = "../bald-layout-gnu-notes" }
 bald-layout-user-placement = { path = "../bald-layout-user-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
 rustc-hash.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-elf = { path = "../bald-args-elf" }

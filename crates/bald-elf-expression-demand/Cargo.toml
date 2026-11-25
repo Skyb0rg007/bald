@@ -11,9 +11,7 @@ bald-input-script = { path = "../bald-input-script" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-script-expr = { path = "../bald-script-expr" }
-bald-script-name = { path = "../bald-script-name" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-anyhow.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]

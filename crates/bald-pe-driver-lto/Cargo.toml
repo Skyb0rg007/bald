@@ -30,7 +30,6 @@ bald-input-load = { path = "../bald-input-load" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
 
 [lints]

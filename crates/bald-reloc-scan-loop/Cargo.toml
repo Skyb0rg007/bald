@@ -13,7 +13,6 @@ bald-reloc-records = { path = "../bald-reloc-records" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
-bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }

@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-lld-common-owners = { path = "../bald-lld-common-owners" }
 bald-lto-assembly = { path = "../bald-lto-assembly" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 bald-link-lto-select = { path = "../bald-link-lto-select" }
 bald-lto-rescan = { path = "../bald-lto-rescan" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
@@ -24,16 +23,13 @@ bald-script-name = { path = "../bald-script-name" }
 bald-lto-comdat = { path = "../bald-lto-comdat" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
 bald-lto-symbols = { path = "../bald-lto-symbols" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-args-common = { path = "../bald-args-common" }
 bald-dynamic = { path = "../bald-dynamic" }
 anyhow.workspace = true
-bald-input = { path = "../bald-input" }
 bald-input-rank = { path = "../bald-input-rank" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-parse = { path = "../bald-input-parse" }
@@ -43,11 +39,8 @@ bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
 bald-lto-abi = { path = "../bald-lto-abi" }
 bald-lto-resolution = { path = "../bald-lto-resolution" }
-bald-lto-wrap = { path = "../bald-lto-wrap" }
-bald-performance-policy = { path = "../bald-performance-policy" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-version-script = { path = "../bald-version-script" }
-rayon.workspace = true
 rustc-hash.workspace = true
 tempfile.workspace = true
 

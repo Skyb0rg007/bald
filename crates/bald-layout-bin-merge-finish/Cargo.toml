@@ -12,14 +12,11 @@ bald-layout-mbind = { path = "../bald-layout-mbind" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-section-init = { path = "../bald-layout-section-init" }
 bald-layout-placement = { path = "../bald-layout-placement" }
-bald-parallel-write = { path = "../bald-parallel-write" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-error = { path = "../bald-error" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 rayon.workspace = true
-rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }

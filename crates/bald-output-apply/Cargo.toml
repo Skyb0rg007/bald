@@ -27,7 +27,6 @@ bald-elf-arm = { path = "../bald-elf-arm" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }

@@ -12,7 +12,6 @@ bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-rustc-hash.workspace = true
 rayon.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-abi = { path = "../bald-elf-abi" }

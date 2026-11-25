@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-wasm-replace-image = { path = "../bald-wasm-replace-image" }
 bald-input-name = { path = "../bald-input-name" }
-bald-wasm-incr-fingerprint = { path = "../bald-wasm-incr-fingerprint" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-options = { path = "../bald-wasm-options" }
 bald-wasm-parse = { path = "../bald-wasm-parse" }

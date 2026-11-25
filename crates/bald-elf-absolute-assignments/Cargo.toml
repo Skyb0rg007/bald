@@ -6,7 +6,6 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-script-operators = { path = "../bald-script-operators" }
 rustc-hash.workspace = true
 bald-script-rejected = { path = "../bald-script-rejected" }
 bald-input-types = { path = "../bald-input-types" }

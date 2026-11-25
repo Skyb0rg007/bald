@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-error = { path = "../bald-error" }
-bald-reloc-records = { path = "../bald-reloc-records" }
 bald-eh-frame-live = { path = "../bald-eh-frame-live" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true

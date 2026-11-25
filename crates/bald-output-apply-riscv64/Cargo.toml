@@ -14,7 +14,6 @@ bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
 bald-riscv-encoding = { path = "../bald-riscv-encoding" }
-bald-binary-read = { path = "../bald-binary-read" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true

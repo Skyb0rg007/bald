@@ -10,7 +10,6 @@ edition.workspace = true
 bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-section-hints = { path = "../bald-section-hints" }
 bald-input-policy = { path = "../bald-input-policy" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-elf-section-contracts = { path = "../bald-elf-section-contracts" }
 bald-layout-input-placement = { path = "../bald-layout-input-placement" }
 bald-merge-eligibility = { path = "../bald-merge-eligibility" }

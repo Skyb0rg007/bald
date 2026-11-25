@@ -6,7 +6,6 @@ license.workspace = true
 description.workspace = true
 [dependencies]
 bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
-bald-args-common = { path = "../bald-args-common" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
