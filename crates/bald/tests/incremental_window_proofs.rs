@@ -78,7 +78,7 @@ fn cached_windows_keep_real_execution_and_full_link_bytes_through_protected_edit
         let mut cache = fs::read(dir.join("cache")).unwrap();
         let magic = cache
             .windows(8)
-            .position(|bytes| bytes == if width == 4 { b"BWIN002\0" } else { b"BWIN001\0" })
+            .position(|bytes| bytes == b"BWINPRF\0")
             .expect("uniform-window proof was recorded");
         cache[magic - 24] ^= 1;
         fs::write(dir.join("cache"), cache).unwrap();
@@ -155,7 +155,7 @@ fn certified_size32_windows_preserve_cross_object_size_dependencies() {
             let expected = fs::read(dir.join("out")).unwrap();
             link(true);
             assert_eq!(expected, fs::read(dir.join("fresh")).unwrap());
-            assert!(fs::read(dir.join("cache")).unwrap().windows(8).any(|w| w == b"BWIN002\0"));
+            assert!(fs::read(dir.join("cache")).unwrap().windows(8).any(|w| w == b"BWINPRF\0"));
         }
     }
 }

@@ -41,28 +41,25 @@ impl Fixture {
 }
 
 #[test]
-fn legacy_eight_byte_encoding_is_stable_and_mixed_widths_require_version_two() {
+fn eight_four_and_mixed_width_proofs_round_trip() {
     let eight = Fixture::with_width(64, 8);
-    let legacy = include_bytes!("data/v1-eight-byte.bin");
-    assert_eq!(eight.encode(2), legacy.as_slice());
-    let (_, proofs) = WindowProofs::split(legacy, 3).unwrap();
+    let encoded = eight.encode(2);
+    assert_eq!(&encoded[encoded.len() - 8..], b"BWINPRF\0");
+    let (_, proofs) = WindowProofs::split(&encoded, 3).unwrap();
     assert!(proofs.probe(2, Arch::X86_64, SHF_ALLOC | SHF_WRITE, &eight.body, &eight.records).is_some());
     let mut four = Fixture::with_width(64, 4);
     four.body.truncate(four.windows.last().unwrap().1);
     let mut encoded = four.encode(0);
-    assert_eq!(&encoded[encoded.len() - 8..], b"BWIN002\0");
+    assert_eq!(&encoded[encoded.len() - 8..], b"BWINPRF\0");
     let (_, proofs) = WindowProofs::split(&encoded, 1).unwrap();
     assert!(proofs.probe(0, Arch::X86_64, SHF_ALLOC | SHF_WRITE, &four.body, &four.records).is_some());
     let tail = encoded.len() - 8;
-    encoded[tail..].copy_from_slice(b"BWIN001\0");
-    assert!(WindowProofs::split(&encoded, 1).is_none());
-    encoded[tail..].copy_from_slice(b"BWIN003\0");
+    encoded[tail..].copy_from_slice(b"BWINPRX\0");
     assert!(WindowProofs::split(&encoded, 1).is_none());
     let mut entries = Vec::new();
     record(&mut entries, eight.input(0));
     record(&mut entries, four.input(1));
     let mixed = finish(entries);
-    assert_eq!(&mixed[mixed.len() - 8..], b"BWIN002\0");
     let (_, proofs) = WindowProofs::split(&mixed, 2).unwrap();
     for (section, fixture) in [(0, &eight), (1, &four)] {
         let result =

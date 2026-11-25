@@ -8,8 +8,7 @@ use bald_input_patch_spans::union::RegularWindows;
 const ENTRY: usize = 64;
 const LIMIT: usize = 64;
 const MIN_WINDOWS: usize = 64;
-const MAGIC: &[u8; 8] = b"BWIN001\0";
-const MAGIC_FOUR: &[u8; 8] = b"BWIN002\0";
+const MAGIC: &[u8; 8] = b"BWINPRF\0";
 const SIZE_FLAG: u32 = 1 << 31;
 const WIDTH4_FLAG: u32 = 1 << 30;
 
@@ -42,12 +41,12 @@ pub struct WindowProofs<'a> {
 
 impl<'a> WindowProofs<'a> {
     /// Split a flagged blob at the proof suffix, validating every descriptor.
-    /// The caller handles the header's presence bit; unflagged legacy bytes
+    /// The caller handles the header's presence bit; unflagged bytes
     /// must never be interpreted as a suffix, even if their tail resembles one.
     pub fn split(blob: &'a [u8], sections: usize) -> Option<(&'a [u8], Self)> {
         let footer = blob.len().checked_sub(16)?;
         let magic = blob.get(footer + 8..)?;
-        if magic != MAGIC && magic != MAGIC_FOUR {
+        if magic != MAGIC {
             return None;
         }
         let len = usize::try_from(u64_at(blob, footer)?).ok()?;
@@ -63,10 +62,7 @@ impl<'a> WindowProofs<'a> {
                 return None;
             }
             previous = Some(section);
-            let descriptor = Descriptor::read(bytes)?;
-            if descriptor.width == 4 && magic != MAGIC_FOUR {
-                return None;
-            }
+            Descriptor::read(bytes)?;
         }
         Some((&blob[..start], Self { entries }))
     }
@@ -183,13 +179,8 @@ fn prefix_matches<const WIDTH: usize>(descriptor: &Descriptor, body: &[u8]) -> b
 /// Finish a bounded sequence of descriptors; empty proof sets have no suffix.
 pub fn finish(mut entries: Vec<u8>) -> Vec<u8> {
     if !entries.is_empty() {
-        let four = entries
-            .as_chunks::<ENTRY>()
-            .0
-            .iter()
-            .any(|bytes| u32_at(bytes, 16).is_some_and(|count| count & WIDTH4_FLAG != 0));
         entries.extend_from_slice(&(entries.len() as u64).to_le_bytes());
-        entries.extend_from_slice(if four { MAGIC_FOUR } else { MAGIC });
+        entries.extend_from_slice(MAGIC);
     }
     entries
 }
