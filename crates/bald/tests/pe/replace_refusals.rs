@@ -1206,3 +1206,34 @@ fn guard_pointer_images_patch_other_objects() {
     assert_full(&link(&t, &objects), "the guard pointers' object", "contributes to .00cfg");
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-guard"), 780);
 }
+
+/// `<cstdio>` adds `/FAILIFMISMATCH:_CRT_STDIO_ISO_WIDE_SPECIFIERS=0` to an
+/// object that had none. A pair the image already agrees on changes nothing
+/// a patch writes; a key the image lacks links in full.
+#[test]
+fn edits_may_add_failifmismatch_pairs_the_image_agrees_on() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let edited = |directives: &str, n: u32| {
+        cc(
+            &t,
+            "a.c",
+            &format!(
+                "{directives}__declspec(noinline) int f(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return k;}}\
+                 int entry(void){{return f(0);}}"
+            ),
+        )
+    };
+    let other = cc(&t, "b.c", "#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\nint unused(void){return 1;}");
+    let a = edited("", 3);
+    let objects: [&Path; 2] = [&a, &other];
+    link(&t, &objects);
+    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n", 40);
+    assert_patched(&link(&t, &objects), "a pair the image agrees on");
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 780);
+    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n#pragma comment(linker, \"/FAILIFMISMATCH:Other=1\")\n", 41);
+    assert_full(&link(&t, &objects), "a key the image lacks", "does not already agree on");
+    assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 820);
+}

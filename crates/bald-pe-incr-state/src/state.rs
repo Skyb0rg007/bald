@@ -43,6 +43,10 @@ pub struct State<'a> {
     pub guard: Option<Box<bald_pe_incr_synthetic::Guard<'a>>>,
     pub tls_alignments: Vec<(u32, u16)>,
     pub dependent_load_flags: Option<u16>,
+    /// Sorted: every `/FAILIFMISMATCH` key and value the full link agreed on.
+    /// A patch admits only these; `None` (a state from before they were
+    /// recorded) admits none.
+    pub fail_if_mismatch: Option<Vec<(Vec<u8>, Vec<u8>)>>,
     /// The image exports every eligible external definition (GNU-style
     /// automatic exports or `--export-all-symbols`): a new name is an export.
     pub exports_all: bool,
@@ -464,6 +468,14 @@ impl<'proof> State<'proof> {
         }
         blob(&mut fixed, self.guard.as_ref().map_or(&[], |guard| guard.proof.bytes()));
         blob(&mut fixed, self.ordered.as_ref().map_or(&[], |g| g.proof.bytes()));
+        // Last in the fixed part: a full link's agreement, which patches keep.
+        if let Some(pairs) = &self.fail_if_mismatch {
+            put(&mut fixed, pairs.len());
+            for (key, value) in pairs {
+                blob(&mut fixed, key);
+                blob(&mut fixed, value);
+            }
+        }
         let prefix = (fixed.len() - 16) as u64;
         fixed[8..16].copy_from_slice(&prefix.to_le_bytes());
         fixed.reserve(bald_pe_incr_model::tail_hint(&self.objects).min(fixed.capacity()));
@@ -664,6 +676,16 @@ impl<'proof> State<'proof> {
         }
         let guard_seed = fixed.blob()?;
         let ordered_seed = fixed.blob()?;
+        // Absent from states recorded before it: they admit no pair.
+        let fail_if_mismatch = if fixed.is_done() {
+            None
+        } else {
+            let mut pairs = Vec::new();
+            for _ in 0..fixed.count(2)? {
+                pairs.push((fixed.blob()?.to_vec(), fixed.blob()?.to_vec()));
+            }
+            Some(pairs).filter(|pairs| pairs.is_sorted())
+        };
         if !fixed.is_done() {
             return None;
         }
@@ -852,6 +874,7 @@ impl<'proof> State<'proof> {
             guard: guard.map(Box::new),
             tls_alignments,
             dependent_load_flags,
+            fail_if_mismatch,
             exports_all,
             names,
             roots,

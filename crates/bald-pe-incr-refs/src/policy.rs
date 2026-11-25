@@ -62,10 +62,21 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
             }
         }
     } else {
-        for (si, header) in object.sections.iter().enumerate() {
-            if object.section_name_at(si) == b".drectve" {
-                bytes.push(0);
-                write_blob(&mut bytes, object.section_data(header));
+        // Every directive of every section, as parsed, except
+        // /FAILIFMISMATCH: it changes nothing in the image, and a patch
+        // admits only pairs the image already agrees on (`place`).
+        for directive in object.directive_sources() {
+            let (name, value) = directive.value();
+            if name.eq_ignore_ascii_case(b"failifmismatch") {
+                continue;
+            }
+            bytes.push(0);
+            bytes.extend_from_slice(&directive.source_section().to_le_bytes());
+            bytes.push(u8::from(directive.gnu_export()));
+            write_blob(&mut bytes, &name.to_ascii_lowercase());
+            bytes.push(u8::from(value.is_some()));
+            if let Some(value) = value {
+                write_blob(&mut bytes, value);
             }
         }
     }

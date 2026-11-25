@@ -236,6 +236,22 @@ pub fn place(
     {
         return Err(format!("{}'s fixed bindings or directives changed", object.name).into());
     }
+    // The invariants leave /FAILIFMISMATCH out: an object may keep, drop or
+    // add one only where the image already agrees on that key and value.
+    for argument in object.directive_values(b"failifmismatch") {
+        let agreed = argument.iter().position(|&byte| byte == b'=').is_some_and(|equal| {
+            let pair = (argument[..equal].to_vec(), argument[equal + 1..].to_vec());
+            state.fail_if_mismatch.as_ref().is_some_and(|pairs| pairs.binary_search(&pair).is_ok())
+        });
+        if !agreed {
+            return Err(format!(
+                "{} requires /FAILIFMISMATCH:{}, which the image does not already agree on",
+                object.name,
+                String::from_utf8_lossy(argument)
+            )
+            .into());
+        }
+    }
     if let Some(name) = (object.symbols.iter()).find_map(|s| {
         let name = object.symbol_name(s);
         let k = key(name);

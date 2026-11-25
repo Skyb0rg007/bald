@@ -337,6 +337,18 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         }),
         tls_alignments: inputs.tls_alignments.to_vec(),
         dependent_load_flags: inputs.options.dependent_load_flags,
+        fail_if_mismatch: Some({
+            let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = (inputs.objects.iter())
+                .flat_map(|object| object.directive_values(b"failifmismatch"))
+                .filter_map(|argument| {
+                    let equal = argument.iter().position(|&byte| byte == b'=')?;
+                    Some((argument[..equal].to_vec(), argument[equal + 1..].to_vec()))
+                })
+                .collect();
+            pairs.sort_unstable();
+            pairs.dedup();
+            pairs
+        }),
         // As the export writer decides it: then every new name is an export.
         exports_all: inputs.options.export_all_symbols
             || (inputs.options.auto_export_all

@@ -87,6 +87,7 @@ fn fixture() -> State<'static> {
         ordered: None,
         tls_alignments: Vec::new(),
         dependent_load_flags: None,
+        fail_if_mismatch: Some(vec![(b"_ITERATOR_DEBUG_LEVEL".to_vec(), b"2".to_vec())]),
         exports_all: true,
         pdata: Some((0, 24)),
         merges: vec![(b".CRT".to_vec(), 1)],
@@ -438,4 +439,26 @@ fn binding_roots_are_atomic_tail_updates_with_checked_optional_records() {
         }
         current = next;
     }
+}
+
+#[test]
+fn fail_if_mismatch_agreement_is_fixed_and_optional_for_older_states() {
+    let mut state = fixture();
+    let pairs = vec![(b"_CRT_STDIO_ISO_WIDE_SPECIFIERS".to_vec(), b"0".to_vec()), (b"_ITERATOR_DEBUG_LEVEL".to_vec(), b"2".to_vec())];
+    state.fail_if_mismatch = Some(pairs.clone());
+    let encoded = state.encode();
+    let decoded = State::decode(&encoded).unwrap();
+    assert_eq!(decoded.fail_if_mismatch, Some(pairs.clone()));
+    // A patch rewrites only the tail, which leaves the agreement in place.
+    let (at, tail) = decoded.tail();
+    let mut patched = encoded[..at].to_vec();
+    patched.extend_from_slice(&tail);
+    assert_eq!(State::decode(&patched).unwrap().fail_if_mismatch, Some(pairs.clone()));
+    assert!(encoded[..at].windows(pairs[1].0.len()).any(|w| w == pairs[1].0.as_slice()));
+    // A state recorded before the field admits no pair.
+    state.fail_if_mismatch = None;
+    assert_eq!(State::decode(&state.encode()).unwrap().fail_if_mismatch, None);
+    // Unsorted pairs are malformed and admit none either.
+    state.fail_if_mismatch = Some(pairs.into_iter().rev().collect());
+    assert_eq!(State::decode(&state.encode()).unwrap().fail_if_mismatch, None);
 }
