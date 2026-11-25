@@ -12,7 +12,7 @@
 use bald_elf_replace_elf::{Elf, Symbol};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::Shelf;
-use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHN_UNDEF, SHT_CREL, SHT_RELA, SHT_SYMTAB, STB_LOCAL};
+use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHN_UNDEF, SHT_CREL, SHT_RELA, SHT_SYMTAB, STB_GLOBAL, STB_LOCAL};
 use bald_input_name::{name_bytes_hash, name_confirm};
 use rustc_hash::FxHashSet;
 
@@ -185,4 +185,42 @@ fn reached((elf, symbols): (&Elf<'_>, &[Symbol]), start: usize, kept: &dyn Fn(us
         }
     }
     sections
+}
+
+/// What a patch asks of an unchanged object whose section's chain on
+/// record does not hold: the names each section defines strongly (a weak
+/// definition may have lost to another's), and the loaded sections that
+/// refer to each.
+pub struct Facts {
+    pub defines: rustc_hash::FxHashMap<usize, Vec<Vec<u8>>>,
+    pub referred: rustc_hash::FxHashMap<usize, Vec<usize>>,
+}
+
+impl Facts {
+    pub fn of(shelf: &Shelf<'_, '_, '_>, key: &str) -> Option<Self> {
+        let elf = bald_elf_replace_elf::Elf::parse(object(shelf, key)?)?;
+        let table = elf.sections.iter().position(|section| section.kind == bald_elf_types::SHT_SYMTAB)?;
+        let symbols = elf.symbols(table)?;
+        let mut defines: rustc_hash::FxHashMap<usize, Vec<Vec<u8>>> = rustc_hash::FxHashMap::default();
+        for symbol in symbols.iter().filter(|symbol| symbol.binding() == STB_GLOBAL && symbol.in_section()) {
+            defines.entry(symbol.shndx as usize).or_default().push(elf.symbol_name(table, *symbol)?.to_vec());
+        }
+        let mut referred: rustc_hash::FxHashMap<usize, Vec<usize>> = rustc_hash::FxHashMap::default();
+        let relocations = (0..elf.sections.len()).filter(|&i| {
+            let section = elf.sections[i];
+            let from = elf.sections.get(section.info as usize);
+            matches!(section.kind, bald_elf_types::SHT_RELA | bald_elf_types::SHT_CREL)
+                && from.is_some_and(|from| from.flags & bald_elf_types::SHF_ALLOC != 0)
+        });
+        for i in relocations {
+            let from = elf.sections[i].info as usize;
+            for rela in elf.relas(i)? {
+                let to = symbols.get(rela.sym as usize).filter(|symbol| symbol.in_section()).map(|s| s.shndx as usize);
+                if let Some(to) = to.filter(|&to| to != from) {
+                    referred.entry(to).or_default().push(from);
+                }
+            }
+        }
+        Some(Self { defines, referred })
+    }
 }

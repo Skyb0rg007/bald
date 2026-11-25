@@ -24,6 +24,11 @@ pub const SECTION: u32 = 2;
 /// Set with the index of a file that keeps a section by itself.
 pub const FILE: u32 = 1 << 31;
 
+/// Whether the object of an owner changes.
+type Changed<'a> = &'a dyn Fn(u32) -> bool;
+/// Whether a section (by its object's owner and index) is kept all the same.
+type Rescued<'a> = &'a dyn Fn(u32, usize) -> bool;
+
 fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-reach")
 }
@@ -141,7 +146,7 @@ impl Reach {
         &self,
         owner: u32,
         section: usize,
-        (changed, rescued): (&dyn Fn(u32) -> bool, &dyn Fn(u32, usize) -> bool),
+        (changed, rescued): (Changed<'_>, Rescued<'_>),
         noted: &mut Vec<u8>,
     ) -> bool {
         if noted.is_empty() {
@@ -160,7 +165,7 @@ impl Reach {
         &self,
         owner: u32,
         section: usize,
-        (changed, rescued): (&dyn Fn(u32) -> bool, Option<&dyn Fn(u32, usize) -> bool>),
+        (changed, rescued): (Changed<'_>, Option<Rescued<'_>>),
         mut noted: Option<&mut Vec<u8>>,
     ) -> bool {
         let file = self.by_owner.get(&owner).copied().filter(|_| owner != u32::MAX);
