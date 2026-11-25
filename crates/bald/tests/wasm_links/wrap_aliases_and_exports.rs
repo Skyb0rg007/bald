@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{function_names, leb, sections, wasm_compile, wasm_link, wasm_name, wasm_setup};
+use crate::support::{compile, function_names, leb, sections, wasm_link, wasm_name, wasm_setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -31,7 +31,7 @@ fn export_names(module: &[u8]) -> Vec<String> {
 fn wrapped_alias_keeps_its_body_name_in_the_name_section() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    let object = wasm_compile(
+    let object = compile(
         dir,
         "alias",
         "int body(int x) { return x * 5 + 1; }\n\
@@ -60,7 +60,7 @@ fn wrapped_alias_keeps_its_body_name_in_the_name_section() {
 fn wrapped_definition_export_keeps_its_first_seen_order() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    let object = wasm_compile(
+    let object = compile(
         dir,
         "api",
         "#define API __attribute__((visibility(\"default\")))\n\

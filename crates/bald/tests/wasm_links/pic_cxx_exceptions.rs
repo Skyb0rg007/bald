@@ -1,23 +1,11 @@
 #![cfg(target_os = "linux")]
-use crate::support::{leb, limits, link, name, names, section};
-use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
+use crate::support::{leb, limits, link, name, names, section, setup_with};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A scratch directory, when clang, clang++ and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "clang++"] {
-        if !available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
+    setup_with(&["clang", "clang++"])
 }
 
 /// Compiles `source` (C, or C++ when `extension` is `cpp`) for wasm32 with

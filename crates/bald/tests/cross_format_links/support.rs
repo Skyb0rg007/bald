@@ -11,6 +11,21 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::process::Output;
 
+/// Compiles C `source` (written to `name`) with clang for `target`.
+pub(crate) fn cc_pe(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let path = t.path(name);
+    std::fs::write(&path, source).unwrap();
+    let object = path.with_extension("o");
+    run(Command::new("clang")
+        .arg(format!("--target={target}"))
+        .args(["-O1", "-c"])
+        .args(flags)
+        .arg(&path)
+        .arg("-o")
+        .arg(&object));
+    object
+}
+
 pub(crate) fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();

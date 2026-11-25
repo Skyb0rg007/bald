@@ -78,38 +78,42 @@ fn versioned_openbsd_triple_extracts_openbsd_stack_protector_providers() {
     );
 }
 
-/// LLVM treats 32-bit ARM Android as an AEABI target, so LLD 23's
-/// runtime-libcall set for `armv7-unknown-linux-android21` has the `__aeabi_*`
-/// helpers (`__aeabi_idiv`, `__aeabi_uldivmod`, `__aeabi_d2f`, `__aeabi_dadd`,
-/// ...) and not the generic `__divsi3`/`__adddf3` names; ld.lld extracts a lazy
-/// bitcode `__aeabi_idiv` for an `int` division the code generator lowers to
-/// that call (armv7-a has no divide instruction). (x86-64/AArch64 Android
-/// likewise get the glibc `*f128` names and lack
-/// `__safestack_pointer_address`.)
+/// LLVM treats 32-bit ARM Android and OpenHarmony as AEABI targets
+/// (`Triple::isTargetAEABI()` includes the `ohos` environment), so LLD 23's
+/// runtime-libcall sets for `armv7-unknown-linux-android21` and
+/// `armv7-unknown-linux-ohos` have the `__aeabi_*` helpers (`__aeabi_idiv`,
+/// `__aeabi_uldivmod`, `__aeabi_d2f`, `__aeabi_dadd`, ...) and not the generic
+/// `__divsi3`/`__adddf3` names; ld.lld extracts a lazy bitcode `__aeabi_idiv`
+/// for an `int` division the code generator lowers to that call (armv7-a has
+/// no divide instruction). (x86-64/AArch64 Android likewise get the glibc
+/// `*f128` names and lack `__safestack_pointer_address`; AArch64/x86-64 OHOS
+/// get glibc `sincos`/`*f128` names LLD 23 does not list.)
 #[test]
-fn android_arm_bitcode_extracts_aeabi_runtime_providers() {
-    let Some(dir) = setup(Flavor::LdLld) else { return };
-    let dir = dir.path();
-    let target = "armv7a-linux-androideabi21";
-    let main = compile(dir, target, "main", "int quot(int a, int b) { return a / b; }\n", &["-fPIC"]);
-    let idiv = compile(
-        dir,
-        target,
-        "idiv",
-        "int __aeabi_idiv(int a, int b) {\n\
-         \x20 int q = 0, s = (a < 0) != (b < 0);\n\
-         \x20 unsigned ua = a < 0 ? -a : a, ub = b < 0 ? -b : b;\n\
-         \x20 while (ua >= ub) { ua -= ub; q++; }\n\
-         \x20 return s ? -q : q;\n}\n",
-        &["-fPIC"],
-    );
-    let archive = llvm_ar(dir, "libidiv.a", &[&idiv]);
-    static_link_matches_reference(
-        dir,
-        &[&main, &archive],
-        "quot",
-        "ld.lld 23 extracts libidiv.a(idiv.o) for the Android AEABI runtime name __aeabi_idiv",
-    );
+fn android_and_ohos_arm_bitcode_extract_aeabi_runtime_providers() {
+    let Some(temp) = setup(Flavor::LdLld) else { return };
+    for (target, abi) in [("armv7a-linux-androideabi21", "Android"), ("armv7-unknown-linux-ohos", "OHOS")] {
+        let dir = temp.path().join(abi);
+        std::fs::create_dir(&dir).unwrap();
+        let main = compile(&dir, target, "main", "int quot(int a, int b) { return a / b; }\n", &["-fPIC"]);
+        let idiv = compile(
+            &dir,
+            target,
+            "idiv",
+            "int __aeabi_idiv(int a, int b) {\n\
+             \x20 int q = 0, s = (a < 0) != (b < 0);\n\
+             \x20 unsigned ua = a < 0 ? -a : a, ub = b < 0 ? -b : b;\n\
+             \x20 while (ua >= ub) { ua -= ub; q++; }\n\
+             \x20 return s ? -q : q;\n}\n",
+            &["-fPIC"],
+        );
+        let archive = llvm_ar(&dir, "libidiv.a", &[&idiv]);
+        static_link_matches_reference(
+            &dir,
+            &[&main, &archive],
+            "quot",
+            &format!("ld.lld 23 extracts libidiv.a(idiv.o) for the {abi} AEABI runtime name __aeabi_idiv"),
+        );
+    }
 }
 
 /// LLVM parses the architecture `sparc64` as SPARCv9, and clang keeps the spelling in the bitcode triple

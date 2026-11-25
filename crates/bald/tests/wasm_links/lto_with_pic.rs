@@ -3,9 +3,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{leb, limits, wasm_name, wasm_setup};
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
+use crate::support::{leb, limits, wasm_linker, wasm_name, wasm_setup};
 
 /// Compiles C `source` at -O2 for `target` with `flags` into `dir/name.o`.
 fn wasm_compile(dir: &Path, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -26,14 +24,7 @@ fn wasm_compile(dir: &Path, target: &str, name: &str, source: &str, flags: &[&st
 }
 
 fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    command.args(args).arg("-o").arg(out).output().unwrap()
+    wasm_linker(reference).args(args).arg("-o").arg(out).output().unwrap()
 }
 
 /// The module's imports as `module.name`, in section order.

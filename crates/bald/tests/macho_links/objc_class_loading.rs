@@ -1,19 +1,11 @@
 #![cfg(target_os = "linux")]
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::objc_sdk;
+use crate::support::{objc_sdk, run_linker};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
-
-fn link(program: &Path, bald: bool, args: &[&str], out: &Path, inputs: &[&Path]) -> Output {
-    let mut command = Command::new(program);
-    if bald {
-        command.env("BALD_CACHE", "0");
-    }
-    command.args(args).arg("-o").arg(out).args(inputs).output().unwrap()
-}
 
 /// Names of the functions `__mod_init_func` lists, in the order dyld runs
 /// them (the image is linked without chained fixups, so each slot holds
@@ -130,7 +122,7 @@ fn objc_flag_loads_class_members_before_category_members() {
         let mut orders = Vec::new();
         for (program, bald) in [(reference_lld_path(Flavor::Ld64Lld), false), (bald_executable(), true)] {
             let out = t.path(&format!("{tag}_{}", if bald { "bald" } else { "lld" }));
-            let linked = link(&program, bald, &args, &out, &[&main, &archive]);
+            let linked = run_linker(&program, bald, &args, &out, &[&main, &archive]);
             assert_success(&linked, &format!("{} {tag}", program.display()));
             orders.push(initializer_order(&out));
         }

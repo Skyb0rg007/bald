@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{bald_as, leb};
+use crate::support::{bald_as, cc_pe, leb};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
@@ -204,21 +204,6 @@ fn wasm_shared_memory_init_flag_export_precedes_section_bounds() {
         ["__wasm_init_memory_flag", "__start_zz_sec", "__stop_zz_sec", "__start_aa_sec", "__stop_aa_sec"]
     );
     assert_eq!(modules[1], modules[0], "export order of the init flag and the section bounds");
-}
-
-/// Compiles C `source` (written to `name`) with clang for `target`.
-fn cc_pe(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("clang")
-        .arg(format!("--target={target}"))
-        .args(["-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
 }
 
 /// MinGW `ld.lld -u zlib_plugin` reaches the COFF driver as

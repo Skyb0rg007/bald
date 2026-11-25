@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
+use crate::support::{setup_with, wasm_linker};
 
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -101,17 +100,7 @@ __attribute__((import_module(\"env\"), import_name(\"pr\"))) void pr(const char 
 
 /// A scratch directory, when clang, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "node"] {
-        if !available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    let temp = tempfile::tempdir().unwrap();
+    let temp = setup_with(&["clang", "node"])?;
     std::fs::write(temp.path().join("load.mjs"), LOADER).unwrap();
     Some(temp)
 }
@@ -150,14 +139,8 @@ fn link_and_run_with(
     shared: bool,
 ) -> String {
     let out = dir.join(if reference { "ref.wasm" } else { "bald.wasm" });
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    let link = command.args(options.iter().map(OsStr::new)).args(inputs).arg("-o").arg(&out).output().unwrap();
+    let link =
+        wasm_linker(reference).args(options.iter().map(OsStr::new)).args(inputs).arg("-o").arg(&out).output().unwrap();
     assert!(
         link.status.success(),
         "{} link failed: {}",

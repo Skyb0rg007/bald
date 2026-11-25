@@ -1,10 +1,7 @@
 #![cfg(target_os = "linux")]
+use crate::support::{setup_with, wasm_linker};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// Runs `run` (or `_start`) of a freestanding module, printing each
 /// `env.print(id, value)` call as `id=value`, then `ret=<value>` or `trap`.
@@ -20,17 +17,7 @@ console.log(out.join(' '));
 
 /// A scratch directory, when clang, clang++, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "clang++", "node"] {
-        if !available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
+    setup_with(&["clang", "clang++", "node"])
 }
 
 /// Compiles `source` (C++ when `name` ends in `.cc`) for wasm32 into `dir/<stem>.o`.
@@ -52,14 +39,7 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
 }
 
 fn link(reference: bool, args: &[&Path], flags: &[&str], out: &Path) -> Result<(), String> {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    let output = command.args(args).args(flags).arg("-o").arg(out).output().unwrap();
+    let output = wasm_linker(reference).args(args).args(flags).arg("-o").arg(out).output().unwrap();
     if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).into_owned()) }
 }
 

@@ -3,24 +3,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{archive, function_names, leb, sections, wasm_compile, wasm_link, wasm_name};
+use crate::support::{archive, compile, function_names, leb, sections, setup_with_ar, wasm_link, wasm_name};
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// A scratch directory, when clang, llvm-ar and the reference wasm-ld exist.
-fn wasm_setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-ar"] {
-        if !available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
 
 /// The function exports of a module as `(name, function index)`, in
 /// export-section order.
@@ -79,10 +63,10 @@ fn table_function_names(module: &[u8]) -> Vec<String> {
 /// `hook first second`.
 #[test]
 fn lld_unextracted_library_member_gives_a_later_definition_its_export_position() {
-    let Some(temp) = wasm_setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let flags = ["-O1", "-fvisibility=default"];
-    let main = wasm_compile(
+    let main = compile(
         dir,
         "m",
         "int first(void) { return 1; }\n\
@@ -90,7 +74,7 @@ fn lld_unextracted_library_member_gives_a_later_definition_its_export_position()
          int second(void) { return 2; }\n",
         &flags,
     );
-    let member = wasm_compile(
+    let member = compile(
         dir,
         "l",
         "__attribute__((weak)) int hook(void) { return 6; }\nint lonly(void) { return 3; }\n",
@@ -121,7 +105,7 @@ fn lld_unextracted_library_member_gives_a_later_definition_its_export_position()
 /// `al` into its aliasee and names the address-taken function `impl`.
 #[test]
 fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
-    let Some(temp) = wasm_setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let pr = "__attribute__((import_module(\"env\"), import_name(\"pr\"))) void pr(const char *);\n";
     for lto in ["-flto", "-flto=thin"] {
@@ -132,7 +116,7 @@ fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
             wasm_link(reference, &args, &dir.join(if reference { "ref.wasm" } else { "bald.wasm" }))
         };
 
-        let main = wasm_compile(
+        let main = compile(
             dir,
             "a",
             &format!(
@@ -142,7 +126,7 @@ fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
             ),
             &flags,
         );
-        let other = wasm_compile(
+        let other = compile(
             dir,
             "b",
             &format!("{pr}extern const char *greeting;\nvoid other(void) {{ pr(greeting); }}\n"),
@@ -152,7 +136,7 @@ fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
         let reference = names(&link(true, &[&main, &other]));
         assert_eq!(reference, ["__wasm_call_ctors", "go"], "{lto}");
         assert_eq!(names(&link(false, &[&main, &other])), reference, "{lto}: side-module exports");
-        let native = wasm_compile(
+        let native = compile(
             dir,
             "native-use",
             &format!("{pr}extern const char *greeting;\nvoid other(void) {{ pr(greeting); }}\n"),
@@ -165,7 +149,7 @@ fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
         );
         assert_eq!(names(&link(false, &[&main, &native])), reference, "{lto}: preserve native-visible data");
 
-        let main = wasm_compile(
+        let main = compile(
             dir,
             "c0",
             &format!(
@@ -179,7 +163,7 @@ fn lld_shared_lto_bitcode_reference_does_not_keep_a_hidden_definition_global() {
             ),
             &flags,
         );
-        let other = wasm_compile(
+        let other = compile(
             dir,
             "c1",
             "extern void al(void);\nvoid ent1(void) { static void (*volatile p)(void) = al; p(); }\n",
@@ -220,7 +204,7 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 /// the member's definition (the program prints `inl@b`).
 #[test]
 fn lld_archive_member_extracted_while_reading_keeps_its_comdat_for_a_later_object() {
-    let Some(temp) = wasm_setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     if !available("clang++") {
         eprintln!("skipping: clang++ not available");
         return;

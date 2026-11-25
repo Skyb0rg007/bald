@@ -1,50 +1,12 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Output;
 
-use crate::support::{leb, wasm_name};
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// A scratch directory, when clang and the reference wasm-ld exist.
-fn setup() -> Option<tempfile::TempDir> {
-    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
-
-/// Compiles C `source` for wasm32 at -O1 into `dir/name.o`.
-fn compile(dir: &Path, name: &str, source: &str) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-O1", "-c"])
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
-}
+use crate::support::{leb, wasm_compile_o1, wasm_linker, wasm_name, wasm_setup};
 
 fn run(reference: bool, args: &[&OsStr], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    command.args(args).arg("-o").arg(out).output().unwrap()
+    wasm_linker(reference).args(args).arg("-o").arg(out).output().unwrap()
 }
 
 /// Links `inputs` with `options` using both linkers and returns the modules.
@@ -99,15 +61,16 @@ fn exports(module: &[u8]) -> Vec<String> {
 /// collected.
 #[test]
 fn export_if_defined_bounds_of_a_collected_section_are_dropped() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = wasm_setup() else { return };
     let dir = temp.path();
-    let main = compile(dir, "main", "int go(void) { return 1; }\n");
-    let em = compile(
+    let main = wasm_compile_o1(dir, "main", "int go(void) { return 1; }\n", &[]);
+    let em = wasm_compile_o1(
         dir,
         "em",
         "__attribute__((section(\"em_asm\"), aligned(1)))\n\
          static const char code0[] = \"{ console.log('hi'); }\";\n\
          int maybe_used(void) { return (int)(__SIZE_TYPE__)code0; }\n",
+        &[],
     );
     let (reference, bald) = link_both(
         dir,
@@ -127,15 +90,16 @@ fn export_if_defined_bounds_of_a_collected_section_are_dropped() {
 /// too.
 #[test]
 fn section_bound_exports_follow_segment_order() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = wasm_setup() else { return };
     let dir = temp.path();
-    let object = compile(
+    let object = wasm_compile_o1(
         dir,
         "sections",
         "__attribute__((section(\"zz_sec\"), used)) int z1 = 1;\n\
          __attribute__((section(\"mm_sec\"), used)) int m1 = 2;\n\
          __attribute__((section(\"aa_sec\"), used)) int a1 = 3;\n\
          int go(void) { return z1 + m1 + a1; }\n",
+        &[],
     );
     let bounds = |names: Vec<String>| -> Vec<String> {
         names.into_iter().filter(|name| name.starts_with("__start_") || name.starts_with("__stop_")).collect()
@@ -166,9 +130,9 @@ fn section_bound_exports_follow_segment_order() {
 /// follows `__tls_base`, before the section bounds).
 #[test]
 fn linker_made_exported_table_follows_optional_linker_symbols() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = wasm_setup() else { return };
     let dir = temp.path();
-    let object = compile(dir, "reactor", "int go(void) { return 1; }\n");
+    let object = wasm_compile_o1(dir, "reactor", "int go(void) { return 1; }\n", &[]);
     let (reference, bald) =
         link_both(dir, &["--no-entry", "--export=go", "--export-table", "--export=__heap_base"], &[&object]);
     let expected = exports(&reference);

@@ -1,24 +1,12 @@
 #![cfg(target_os = "linux")]
-use crate::support::link;
-use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
+use crate::support::{link, setup_with};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A scratch directory, when clang, llvm-objdump and the reference wasm-ld
 /// exist.
 fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-objdump", "llvm-readobj"] {
-        if !available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
+    setup_with(&["clang", "llvm-objdump", "llvm-readobj"])
 }
 
 /// Compiles C `source` into `dir/name.o` with Emscripten's side-module flags

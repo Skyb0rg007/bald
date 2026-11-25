@@ -1,24 +1,11 @@
 #![cfg(target_os = "linux")]
-use crate::support::{compile, leb, name, names};
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
+use crate::support::{compile, leb, link_both, name, names, setup_with};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// A scratch directory and whether the external tools the tests need exist.
 fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-mc"] {
-        if !available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
+    setup_with(&["clang", "llvm-mc"])
 }
 
 /// Assembles wasm32 `source` into `dir/name.o`.
@@ -35,26 +22,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn link_both(dir: &Path, args: &[&str], objects: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
-    let mut modules = Vec::new();
-    for (label, reference) in [("ref", true), ("bald", false)] {
-        let out_dir = dir.join(label);
-        std::fs::create_dir_all(&out_dir).unwrap();
-        let mut command = if reference {
-            Command::new(reference_lld_path(Flavor::WasmLd))
-        } else {
-            let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "0").arg("--wasm");
-            command
-        };
-        let output = command.args(args).args(objects).arg("-o").arg(out_dir.join("out.wasm")).output().unwrap();
-        assert!(output.status.success(), "{label}: {}", String::from_utf8_lossy(&output.stderr));
-        modules.push(std::fs::read(out_dir.join("out.wasm")).unwrap());
-    }
-    let bald = modules.pop().unwrap();
-    (modules.pop().unwrap(), bald)
 }
 
 /// The module's sections as (id, custom name, payload).

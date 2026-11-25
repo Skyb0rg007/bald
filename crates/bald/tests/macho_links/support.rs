@@ -11,6 +11,14 @@ use std::process::Output;
 
 pub(crate) const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 
+pub(crate) fn run_linker(program: &Path, bald: bool, args: &[&str], out: &Path, inputs: &[&Path]) -> Output {
+    let mut command = Command::new(program);
+    if bald {
+        command.env("BALD_CACHE", "0");
+    }
+    command.args(args).arg("-o").arg(out).args(inputs).output().unwrap()
+}
+
 /// Assemble `source` for `triple` with llvm-mc.
 pub(crate) fn assemble(t: &Md, triple: &str, name: &str, source: &str) -> PathBuf {
     let path = t.path(name);

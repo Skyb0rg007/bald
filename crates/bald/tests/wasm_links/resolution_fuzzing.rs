@@ -1,8 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::support::{archive, leb, name};
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
+use crate::support::{archive, leb, name, setup_with, wasm_compile_o1, wasm_linker};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -29,45 +26,11 @@ console.log(out.join('\n'));
 
 /// A scratch directory, when clang, llvm-ar, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-ar", "node"] {
-        if !available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
-
-/// Compiles C `source` for wasm32 at -O1 with `flags` into `dir/name.o`.
-fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-O1", "-c"])
-        .args(flags)
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
+    setup_with(&["clang", "llvm-ar", "node"])
 }
 
 fn link(reference: bool, inputs: &[&std::ffi::OsStr], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    command.args(inputs).arg("-o").arg(out).output().unwrap()
+    wasm_linker(reference).args(inputs).arg("-o").arg(out).output().unwrap()
 }
 
 fn link_both(dir: &Path, inputs: &[&std::ffi::OsStr]) -> (PathBuf, PathBuf) {
@@ -129,7 +92,7 @@ fn exports(module: &Path) -> Vec<String> {
 fn losing_weak_definition_does_not_export_its_export_name() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
-    let main = compile(
+    let main = wasm_compile_o1(
         dir,
         "main",
         &format!(
@@ -138,7 +101,7 @@ fn losing_weak_definition_does_not_export_its_export_name() {
         ),
         &[],
     );
-    let lib = compile(
+    let lib = wasm_compile_o1(
         dir,
         "lib",
         &format!(
@@ -166,7 +129,7 @@ fn losing_weak_definition_does_not_export_its_export_name() {
 fn bitcode_strong_reference_keeps_symbol_strongly_undefined() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
-    let main = compile(
+    let main = wasm_compile_o1(
         dir,
         "main",
         &format!(
@@ -175,7 +138,7 @@ fn bitcode_strong_reference_keeps_symbol_strongly_undefined() {
         ),
         &["-flto"],
     );
-    let use_hook = compile(dir, "use", "int hook(int);\nint probe(void) { return hook(5); }\n", &["-flto"]);
+    let use_hook = wasm_compile_o1(dir, "use", "int hook(int);\nint probe(void) { return hook(5); }\n", &["-flto"]);
     let (reference, bald) = link_both(dir, &[main.as_os_str(), use_hook.as_os_str(), "--allow-undefined".as_ref()]);
     assert_eq!(run(dir, &reference), "1 imp env.hook 5");
     assert_eq!(run(dir, &bald), run(dir, &reference));
@@ -190,8 +153,8 @@ fn bitcode_strong_reference_keeps_symbol_strongly_undefined() {
 fn extracted_bitcode_member_precedes_later_bitcode_object() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
-    let use_f = compile(dir, "use", "int f(int);\nint use_f(int x) { return f(x); }\n", &[]);
-    let def = compile(
+    let use_f = wasm_compile_o1(dir, "use", "int f(int);\nint use_f(int x) { return f(x); }\n", &[]);
+    let def = wasm_compile_o1(
         dir,
         "def",
         &format!(
@@ -201,7 +164,7 @@ fn extracted_bitcode_member_precedes_later_bitcode_object() {
         &["-flto=thin"],
     );
     let lib = archive(dir, "lib.a", &[def]);
-    let main = compile(
+    let main = wasm_compile_o1(
         dir,
         "main",
         &format!(
@@ -224,7 +187,7 @@ fn extracted_bitcode_member_precedes_later_bitcode_object() {
 fn shared_library_exports_weak_export_name_function_once() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
-    let lib = compile(
+    let lib = wasm_compile_o1(
         dir,
         "lib",
         "__attribute__((weak, export_name(\"api\"))) int impl(int x) { return x + 1; }\n\
@@ -248,7 +211,7 @@ fn object_read_before_extracted_bitcode_member_keeps_its_comdat() {
     let dir = dir.path();
     let prefix = "extern \"C\" __attribute__((import_module(\"env\"), import_name(\"print\"))) \
                   void print(int);\n";
-    let a = compile(
+    let a = wasm_compile_o1(
         dir,
         "a",
         &format!(
@@ -258,7 +221,7 @@ fn object_read_before_extracted_bitcode_member_keeps_its_comdat() {
         ),
         &["-x", "c++"],
     );
-    let b = compile(
+    let b = wasm_compile_o1(
         dir,
         "b",
         &format!(
@@ -284,7 +247,7 @@ fn object_read_before_extracted_bitcode_member_keeps_its_comdat() {
 fn wrapped_hidden_function_is_not_exported() {
     let Some(dir) = setup() else { return };
     let dir = dir.path();
-    let lib = compile(
+    let lib = wasm_compile_o1(
         dir,
         "lib",
         "__attribute__((noinline, visibility(\"hidden\"))) int F2(int x) { return x + 2; }\n\

@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::support::{compile, leb, link, name, setup};
+use crate::support::{compile, leb, link, name, wasm_setup};
 
 /// The function imports (`module.field`), in order.
 fn function_imports(module: &[u8]) -> Vec<String> {
@@ -63,7 +63,7 @@ fn function_imports(module: &[u8]) -> Vec<String> {
 /// it as `env.__wrap_X`.
 #[test]
 fn wrapped_explicit_import_reaches_host_wrapper() {
-    let Some(dir) = setup() else {
+    let Some(dir) = wasm_setup() else {
         return;
     };
     let object = compile(
@@ -97,7 +97,7 @@ fn wrapped_explicit_import_reaches_host_wrapper() {
 
 #[test]
 fn wrapped_import_uses_wrapper_attributes_and_preserves_real_alias() {
-    let Some(dir) = setup() else {
+    let Some(dir) = wasm_setup() else {
         return;
     };
     let caller = compile(
@@ -147,7 +147,7 @@ fn wrapped_import_uses_wrapper_attributes_and_preserves_real_alias() {
 
 #[test]
 fn wrapped_import_rejects_conflicting_original_declarations() {
-    let Some(dir) = setup() else {
+    let Some(dir) = wasm_setup() else {
         return;
     };
     let inputs: Vec<_> = ["host_a", "host_b"]

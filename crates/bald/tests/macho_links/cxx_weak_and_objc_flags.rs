@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
+use crate::support::run_linker;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::le32;
@@ -37,14 +38,6 @@ fn cxx_sdk(t: &Md) -> PathBuf {
     )
     .unwrap();
     root
-}
-
-fn run_linker(program: &Path, bald: bool, args: &[&str], out: &Path, inputs: &[&Path]) -> Output {
-    let mut command = Command::new(program);
-    if bald {
-        command.env("BALD_CACHE", "0");
-    }
-    command.args(args).arg("-o").arg(out).args(inputs).output().unwrap()
 }
 
 fn header_flags(path: &Path) -> u32 {

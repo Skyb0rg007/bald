@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::bald_as;
+use crate::support::{bald_as, cc_pe};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::dylib_commands;
@@ -166,21 +166,6 @@ fn ld64_dead_strip_dylibs_keeps_a_dylib_only_a_coalesced_weak_default_used() {
         }
     }
     assert!(wrong.is_empty(), "-dead_strip_dylibs load commands differ:\n{}", wrong.join("\n"));
-}
-
-/// Compile C `source` (written to `name`) with clang for `target`.
-fn cc_pe(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("clang")
-        .arg(format!("--target={target}"))
-        .args(["-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
 }
 
 /// MinGW `ld.lld -u plugin_name` reaches the COFF driver as

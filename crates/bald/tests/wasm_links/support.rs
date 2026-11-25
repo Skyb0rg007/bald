@@ -74,15 +74,18 @@ pub(crate) fn leb(bytes: &[u8], at: &mut usize) -> u64 {
     }
 }
 
-pub(crate) fn link(reference: bool, args: &[&str], inputs: &[PathBuf], out: &Path) -> Output {
-    let mut command = if reference {
+pub(crate) fn wasm_linker(reference: bool) -> Command {
+    if reference {
         Command::new(reference_lld_path(Flavor::WasmLd))
     } else {
         let mut command = Command::new(bald_executable());
         command.env("BALD_CACHE", "0").arg("--wasm");
         command
-    };
-    command.args(args).args(inputs).arg("-o").arg(out).output().unwrap()
+    }
+}
+
+pub(crate) fn link(reference: bool, args: &[&str], inputs: &[PathBuf], out: &Path) -> Output {
+    wasm_linker(reference).args(args).args(inputs).arg("-o").arg(out).output().unwrap()
 }
 
 pub(crate) fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
@@ -90,14 +93,8 @@ pub(crate) fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u
     for (label, reference) in [("ref", true), ("bald", false)] {
         let out_dir = dir.join(label);
         std::fs::create_dir_all(&out_dir).unwrap();
-        let mut command = if reference {
-            Command::new(reference_lld_path(Flavor::WasmLd))
-        } else {
-            let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "0").arg("--wasm");
-            command
-        };
-        let output = command.args(args).args(inputs).arg("-o").arg(out_dir.join("out.wasm")).output().unwrap();
+        let output =
+            wasm_linker(reference).args(args).args(inputs).arg("-o").arg(out_dir.join("out.wasm")).output().unwrap();
         assert!(output.status.success(), "{label}: {}", String::from_utf8_lossy(&output.stderr));
         modules.push(std::fs::read(out_dir.join("out.wasm")).unwrap());
     }
@@ -129,51 +126,8 @@ pub(crate) fn sections(module: &[u8]) -> Vec<(u8, String, &[u8])> {
     out
 }
 
-/// A scratch directory, when clang and the reference wasm-ld exist.
-pub(crate) fn setup() -> Option<tempfile::TempDir> {
-    if !available("clang") {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
-
-/// Compiles C `source` for wasm32 with `flags` into `dir/name.o`.
-pub(crate) fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-c"])
-        .args(flags)
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
-}
-
 pub(crate) fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Vec<u8> {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    let output = command.args(args).arg("-o").arg(out).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{} failed: {}",
-        if reference { "wasm-ld" } else { "bald" },
-        String::from_utf8_lossy(&output.stderr)
-    );
+    wasm_link_output(reference, args, out);
     std::fs::read(out).unwrap()
 }
 
@@ -184,22 +138,9 @@ pub(crate) fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
     name
 }
 
-/// A scratch directory, when clang and the reference wasm-ld exist.
-pub(crate) fn wasm_setup() -> Option<tempfile::TempDir> {
-    if !available("clang") {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
-
-/// A scratch directory, when clang, llvm-ar and the reference wasm-ld exist.
-pub(crate) fn setup_with_ar() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-ar"] {
+/// A scratch directory, when `tools` and the reference wasm-ld exist.
+pub(crate) fn setup_with(tools: &[&str]) -> Option<tempfile::TempDir> {
+    for tool in tools {
         if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
@@ -210,6 +151,16 @@ pub(crate) fn setup_with_ar() -> Option<tempfile::TempDir> {
         return None;
     }
     Some(tempfile::tempdir().unwrap())
+}
+
+/// A scratch directory, when clang and the reference wasm-ld exist.
+pub(crate) fn wasm_setup() -> Option<tempfile::TempDir> {
+    setup_with(&["clang"])
+}
+
+/// A scratch directory, when clang, llvm-ar and the reference wasm-ld exist.
+pub(crate) fn setup_with_ar() -> Option<tempfile::TempDir> {
+    setup_with(&["clang", "llvm-ar"])
 }
 
 /// The payload of the first section with this `id` (and, for custom
@@ -299,14 +250,7 @@ pub(crate) fn wasm_compile_o1(dir: &Path, name: &str, source: &str, flags: &[&st
 }
 
 pub(crate) fn wasm_link_output(reference: bool, args: &[&OsStr], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    let output = command.args(args).arg("-o").arg(out).output().unwrap();
+    let output = wasm_linker(reference).args(args).arg("-o").arg(out).output().unwrap();
     assert!(
         output.status.success(),
         "{} failed: {}",

@@ -1,25 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::bald_as;
+use crate::support::{bald_as, cc_pe};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, contains_bytes, has, run};
-use std::path::PathBuf;
 use std::process::Command;
-
-/// Compile C `source` (written to `name`) with clang for `target`.
-fn cc(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    run(Command::new("clang")
-        .arg(format!("--target={target}"))
-        .args(["-O1", "-c"])
-        .args(flags)
-        .arg(&path)
-        .arg("-o")
-        .arg(&object));
-    object
-}
 
 /// LLD 23: an optional include that names a lazy archive symbol becomes an ordinary
 /// `/include:` (`addUndefined`, a GC root), so the member is loaded AND the function
@@ -39,8 +23,8 @@ fn lld_optional_include_satisfied_by_a_native_comdat_member_keeps_its_definition
             eprintln!("skipping: no reference LLD");
             return;
         }
-        let main = cc(&t, target, &format!("main-{target}.c"), "int mainCRTStartup(void) { return 0; }\n", &[]);
-        let member = cc(
+        let main = cc_pe(&t, target, &format!("main-{target}.c"), "int mainCRTStartup(void) { return 0; }\n", &[]);
+        let member = cc_pe(
             &t,
             target,
             &format!("zp-{target}.c"),
