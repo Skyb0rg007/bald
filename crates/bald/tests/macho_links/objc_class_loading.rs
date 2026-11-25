@@ -1,31 +1,11 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
+use crate::support::objc_sdk;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
-
-/// A stand-in SDK: libSystem and a libobjc stub, enough for a root class.
-fn sdk(t: &Md) -> PathBuf {
-    let root = t.path("sdk");
-    let lib = root.join("usr/lib");
-    std::fs::create_dir_all(&lib).unwrap();
-    let targets = "[ arm64-macos, x86_64-macos ]";
-    let stub = |file: &str, install: &str, symbols: &str| {
-        std::fs::write(
-            lib.join(file),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '{install}'\n\
-                 current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
-    };
-    stub("libSystem.tbd", "/usr/lib/libSystem.B.dylib", "_printf, _puts, dyld_stub_binder");
-    stub("libobjc.tbd", "/usr/lib/libobjc.A.dylib", "_objc_msgSend, __objc_empty_cache");
-    root
-}
 
 fn link(program: &Path, bald: bool, args: &[&str], out: &Path, inputs: &[&Path]) -> Output {
     let mut command = Command::new(program);
@@ -98,7 +78,7 @@ fn objc_flag_loads_class_members_before_category_members() {
         return;
     }
     let t = Md::new();
-    let root = sdk(&t);
+    let root = objc_sdk(&t);
     let root = root.to_str().unwrap();
     let mut failures = Vec::new();
     for (arch, lto) in [("arm64", ""), ("x86_64", ""), ("arm64", "-flto=full"), ("arm64", "-flto=thin")] {

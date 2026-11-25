@@ -3,13 +3,14 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{archive, function_names, leb, sections, tool_available, wasm_compile, wasm_link, wasm_name};
+use crate::support::{archive, function_names, leb, sections, wasm_compile, wasm_link, wasm_name};
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// A scratch directory, when clang, llvm-ar and the reference wasm-ld exist.
 fn wasm_setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "llvm-ar"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }
@@ -220,7 +221,7 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 #[test]
 fn lld_archive_member_extracted_while_reading_keeps_its_comdat_for_a_later_object() {
     let Some(temp) = wasm_setup() else { return };
-    if !tool_available("clang++") {
+    if !available("clang++") {
         eprintln!("skipping: clang++ not available");
         return;
     }

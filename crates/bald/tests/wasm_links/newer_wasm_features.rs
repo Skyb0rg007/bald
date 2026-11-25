@@ -1,13 +1,14 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 
-use crate::support::{leb, sections, tool_available, wasm_compile, wasm_link, wasm_name};
+use crate::support::{leb, sections, wasm_compile, wasm_link, wasm_name};
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// A scratch directory, when clang, llvm-mc and the reference wasm-ld exist.
 fn wasm_setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "llvm-mc"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }

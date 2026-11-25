@@ -3,13 +3,14 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{leb, tool_available};
-use bald_test_support_base::bald_executable;
+use crate::support::leb;
+use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// A scratch directory, when clang and the reference wasm-ld exist.
 fn wasm_setup() -> Option<tempfile::TempDir> {
-    if !tool_available("clang") {
+    if !available("clang") {
         eprintln!("skipping: clang not available");
         return None;
     }
@@ -189,7 +190,7 @@ fn image_symbols(image: &Path) -> Vec<String> {
 #[test]
 fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_defines() {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} missing");
             return;
         }
@@ -219,8 +220,7 @@ fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_defines() {
     let status =
         Command::new("x86_64-w64-mingw32-ar").current_dir(dir).args(["rcs", "libl.a", "a.o", "b.o"]).status().unwrap();
     assert!(status.success());
-    let link = dir.join("x86_64-w64-mingw32-ld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(dir, "x86_64-w64-mingw32-ld");
     let mut failures = Vec::new();
     for extra in [&[][..], &["--allow-multiple-definition"][..]] {
         let mut images = Vec::new();
@@ -271,7 +271,7 @@ fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_defines() {
 #[test]
 fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_references() {
     for tool in ["x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar", "x86_64-w64-mingw32-dlltool", "llvm-nm"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} missing");
             return;
         }
@@ -309,8 +309,7 @@ fn gnu_pe_archive_scan_loads_a_member_for_a_name_a_later_object_references() {
             .unwrap();
         assert!(status.success());
     }
-    let link = dir.join("x86_64-w64-mingw32-ld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(dir, "x86_64-w64-mingw32-ld");
     let mut failures = Vec::new();
     for (index, inputs) in [
         &["-ll1", "o.o"][..],

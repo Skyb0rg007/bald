@@ -1,14 +1,11 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 use bald_test_support_pe::constructors::constructor_order;
 use bald_test_support_pe::pe::{P, has, pe_command, run, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn cc(dir: &Path, name: &str, source: &str, flags: &[&str]) {
     std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
@@ -56,7 +53,7 @@ static inline void say(const char *s, unsigned long n) {
 /// weak `board_init` prevails: "crt0 board_init".
 #[test]
 fn lld_entry_member_precedes_undefined_glob_matches_with_a_bitcode_input() {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang/llvm-ar missing");
         return;
     }
@@ -96,8 +93,7 @@ void driver_uart_probe(void) {}
     cc(dir, "lto", "int lto_helper(int x) { return x + 1; }\n", &["-flto"]);
     ar(dir, "libcrt0.a", &["crt0.o"]);
     ar(dir, "libdrivers.a", &["uart.o"]);
-    let bald_link = dir.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald_link).unwrap();
+    let bald_link = bald_as(dir, "ld.lld");
     let native = ["main.o", "libcrt0.a", "libdrivers.a", "--undefined-glob=driver_*"];
     assert_eq!(link_and_run(dir, &reference, "native_ref", &native), "rc=Some(0) crt0 board_init\n");
     assert_eq!(
@@ -176,10 +172,8 @@ fn pe_optional_include_follows_export_and_alternatename_roots() {
     );
     std::fs::write(t.path("exports.def"), "EXPORTS\n  impl_c\n").unwrap();
     let def = t.path("exports.def");
-    let ld_lld = t.path("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &ld_lld).unwrap();
-    let lld_link = t.path("lld-link");
-    std::os::unix::fs::symlink(bald_executable(), &lld_link).unwrap();
+    let ld_lld = bald_as(t.dir.path(), "ld.lld");
+    let lld_link = bald_as(t.dir.path(), "lld-link");
     let mingw = |extra: &[&Path]| {
         let mut args: Vec<std::ffi::OsString> =
             ["-m", "i386pep", "-e", "mainCRTStartup", "--subsystem", "console", "-u", "impl_g"]
@@ -288,7 +282,7 @@ fn clang_link_and_run(dir: &Path, linker: &Path, out: &str, args: &[&str]) -> St
 }
 
 fn lld_setup() -> Option<(tempfile::TempDir, PathBuf, PathBuf)> {
-    if !have("clang") || !have("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: clang/llvm-ar missing");
         return None;
     }
@@ -298,8 +292,7 @@ fn lld_setup() -> Option<(tempfile::TempDir, PathBuf, PathBuf)> {
         return None;
     }
     let tmp = tempfile::tempdir().unwrap();
-    let bald = tmp.path().join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+    let bald = bald_as(tmp.path(), "ld.lld");
     Some((tmp, reference, bald))
 }
 

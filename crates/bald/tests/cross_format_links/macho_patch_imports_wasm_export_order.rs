@@ -3,8 +3,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{leb, tool_available};
+use crate::support::leb;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// The undefined (imported) symbols of a Mach-O image, as `llvm-nm -m` lists them.
@@ -157,7 +158,7 @@ fn export_names(module: &[u8]) -> Vec<String> {
 /// `fn`.
 #[test]
 fn wrapped_definition_after_its_real_reference_keeps_its_first_seen_export_order() {
-    if !tool_available("clang") || !reference_lld_path(Flavor::WasmLd).exists() {
+    if !available("clang") || !reference_lld_path(Flavor::WasmLd).exists() {
         eprintln!("skipping: clang or the reference wasm-ld not available");
         return;
     }

@@ -1,53 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-use crate::support::{leb, wasm_setup};
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// Compiles C `source` at -O1 for wasm32 with `flags` into `dir/name.o`.
-fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-O1", "-c"])
-        .args(flags)
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
-}
-
-fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    let output = command.args(args).arg("-o").arg(out).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{} failed: {}",
-        if reference { "wasm-ld" } else { "bald" },
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
-fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
-}
+use crate::support::{leb, wasm_compile_o1, wasm_link_output, wasm_name, wasm_setup};
 
 /// The `module.field flags` rows of the `dylink.0` import-info subsection
 /// (`WASM_DYLINK_IMPORT_INFO`, 4), which loaders such as Emscripten's read
@@ -97,8 +52,8 @@ fn weak_reference_defined_by_a_shared_library_input_has_no_weak_import_info() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
     let pic = ["-fPIC", "-fvisibility=default"];
-    let lib = wasm_compile(dir, "lib", "int wd = 5;\nint wf(void) { return 6; }\n", &pic);
-    let main = wasm_compile(
+    let lib = wasm_compile_o1(dir, "lib", "int wd = 5;\nint wf(void) { return 6; }\n", &pic);
+    let main = wasm_compile_o1(
         dir,
         "main",
         "extern void puti(int);\n__attribute__((weak)) extern int wd;\n\
@@ -107,7 +62,7 @@ fn weak_reference_defined_by_a_shared_library_input_has_no_weak_import_info() {
         &pic,
     );
     let library = dir.join("libside.wasm");
-    wasm_link(true, &[OsStr::new("-shared"), lib.as_os_str()], &library);
+    wasm_link_output(true, &[OsStr::new("-shared"), lib.as_os_str()], &library);
     let pie_args = |with_library: bool| {
         let mut args: Vec<&OsStr> = ["-pie", "--experimental-pic", "--import-memory", "--no-entry"]
             .into_iter()
@@ -123,8 +78,8 @@ fn weak_reference_defined_by_a_shared_library_input_has_no_weak_import_info() {
     for with_library in [false, true] {
         let reference = dir.join(format!("ref-{with_library}.wasm"));
         let bald = dir.join(format!("bald-{with_library}.wasm"));
-        wasm_link(true, &pie_args(with_library), &reference);
-        wasm_link(false, &pie_args(with_library), &bald);
+        wasm_link_output(true, &pie_args(with_library), &reference);
+        wasm_link_output(false, &pie_args(with_library), &bald);
         assert_eq!(
             dylink_import_info(&bald),
             dylink_import_info(&reference),

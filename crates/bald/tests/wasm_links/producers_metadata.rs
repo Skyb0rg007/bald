@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::tool_available;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use std::path::Path;
 use std::process::Command;
 
@@ -101,7 +101,7 @@ fn producers(module: &[u8]) -> Vec<(String, Vec<(String, String)>)> {
 /// first name them (LLD's `ProducersSection::addInfo` appends unseen values).
 #[test]
 fn producers_metadata_keeps_input_order() {
-    if !tool_available("llvm-mc") {
+    if !available("llvm-mc") {
         eprintln!("skipping: llvm-mc not available");
         return;
     }

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{bald_ld_lld, exports};
+use crate::support::{bald_as, exports};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, output_with_timeout, pe_command, run};
@@ -51,7 +51,7 @@ fn lld_mingw_lto_wrapped_definitions_are_auto_exported() {
     };
     let want = link(&reference, "ref.dll");
     assert_eq!(want, ["__wrap_f", "f", "other"], "LLD 23 auto-exports the wrapped LTO definitions");
-    let got = link(&bald_ld_lld(&t), "bald.dll");
+    let got = link(&bald_as(&t, "ld.lld"), "bald.dll");
     assert_eq!(got, want, "bald's export table (LLD 23's)");
 }
 
@@ -107,7 +107,7 @@ fn lld_mingw_wrap_extracts_the_real_member_before_the_wrapper_member() {
         return;
     };
     assert_eq!(want, "w member\nf member\n101\n", "LLD 23 extracts the real member first");
-    let got = link(&bald_ld_lld(&t), "bald.exe").unwrap();
+    let got = link(&bald_as(&t, "ld.lld"), "bald.exe").unwrap();
     assert_eq!(got, want, "constructor order of the extracted members (bald vs LLD 23)");
 }
 

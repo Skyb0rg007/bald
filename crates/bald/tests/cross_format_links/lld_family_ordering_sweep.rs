@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
 
 struct Work {
     dir: tempfile::TempDir,
@@ -21,7 +18,7 @@ enum Linker {
 impl Work {
     fn new(tools: &[&str], flavor: Flavor) -> Option<Work> {
         for tool in tools {
-            if !have(tool) {
+            if !available(tool) {
                 eprintln!("skipping: {tool} not found");
                 return None;
             }
@@ -61,12 +58,8 @@ impl Work {
             Linker::Reference => reference_lld_path(flavor),
             Linker::Bald => {
                 let dir = self.path("bald-bin");
-                let program = dir.join(flavor.name());
-                if !program.exists() {
-                    std::fs::create_dir_all(&dir).expect("create bald dir");
-                    std::os::unix::fs::symlink(bald_executable(), &program).expect("symlink bald");
-                }
-                program
+                std::fs::create_dir_all(&dir).expect("create bald dir");
+                bald_as(&dir, flavor.name())
             }
         }
     }

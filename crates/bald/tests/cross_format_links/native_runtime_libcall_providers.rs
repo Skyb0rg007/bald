@@ -1,10 +1,9 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{llvm_ar, setup};
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_in_bin, llvm_ar, run_command, setup};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// Compiles C `source` with clang `flags` into `dir/name.o`.
@@ -15,18 +14,6 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let output = Command::new("clang").args(flags).arg("-c").arg(&c).arg("-o").arg(&object).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn run(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {
-    command.env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(args).arg("-o").arg(out).output().unwrap()
-}
-
-fn bald_ld_lld(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join("ld.lld");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    link
 }
 
 /// ld.lld 23 extracts, before LTO, a lazy bitcode member for every name in LLVM
@@ -67,9 +54,9 @@ fn lld_extracts_bitcode_providers_of_llvm_23_only_runtime_names() {
         use_object.as_os_str(),
         archive.as_os_str(),
     ];
-    let reference = run(&mut Command::new(reference_lld_path(Flavor::LdLld)), &args, &dir.join("ref.out"));
+    let reference = run_command(&mut Command::new(reference_lld_path(Flavor::LdLld)), &args, &dir.join("ref.out"));
     assert!(reference.status.success(), "ld.lld: {}", String::from_utf8_lossy(&reference.stderr));
-    let bald = run(&mut Command::new(bald_ld_lld(dir)), &args, &dir.join("bald.out"));
+    let bald = run_command(&mut Command::new(bald_in_bin(dir, "ld.lld")), &args, &dir.join("bald.out"));
     assert!(
         bald.status.success(),
         "ld.lld 23 extracts libsafestack.a(rt.o) for the runtime name __safestack_unsafe_stack_ptr; bald: {}",

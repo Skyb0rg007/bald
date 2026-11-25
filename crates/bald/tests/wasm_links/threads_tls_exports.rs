@@ -1,26 +1,7 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use crate::support::{leb, wasm_link, wasm_setup};
-
-/// Compiles C `source` at -O1 for wasm32 with `flags` into `dir/name.o`.
-fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-O1", "-c"])
-        .args(flags)
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
-}
+use crate::support::{leb, wasm_compile_o1, wasm_link, wasm_setup};
 
 /// The export names of a module, in export-section order.
 fn export_names(module: &[u8]) -> Vec<String> {
@@ -56,7 +37,7 @@ fn export_names(module: &[u8]) -> Vec<String> {
 fn wrapped_init_tls_export_follows_the_global_exports() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    let object = wasm_compile(
+    let object = wasm_compile_o1(
         dir,
         "m",
         "__attribute__((import_module(\"env\"), import_name(\"host_ready\"))) int host_ready(void);\n\

@@ -2,6 +2,7 @@
 //! malformed image.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;
 
 #[test]
@@ -24,9 +25,8 @@ fn macho_icf_safe_thunks_is_refused_off_arm64() {
 /// refused, as `-segprot __LINKEDIT` already is.
 #[test]
 fn macho_sectcreate_into_linker_segments_is_refused() {
-    let dir = std::env::temp_dir().join(format!("bald-sectcreate-seg-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let t = TestDir::new();
+    let dir = t.dir.path();
     std::fs::write(dir.join("blob"), b"data").unwrap();
     for segment in ["__LINKEDIT", "__PAGEZERO"] {
         let out = Command::new(bald_executable())

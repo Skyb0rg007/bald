@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{compile, leb, name, tool_available};
+use crate::support::{compile, leb, name, names};
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,7 +9,7 @@ use std::process::Command;
 /// A scratch directory and whether the external tools the tests need exist.
 fn setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "llvm-mc"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }
@@ -79,30 +80,6 @@ fn section(module: &[u8], id: u8, custom: &str) -> Vec<u8> {
         .find(|(i, c, _)| *i == id && c == custom)
         .map(|(_, _, payload)| payload.to_vec())
         .unwrap_or_default()
-}
-
-/// The names in one `name` subsection (1: functions, 7: globals), in index
-/// order.
-fn names(module: &[u8], kind: u8) -> Vec<String> {
-    let payload = section(module, 0, "name");
-    let mut at = 0;
-    while at < payload.len() {
-        let id = payload[at];
-        at += 1;
-        let size = leb(&payload, &mut at) as usize;
-        let end = at + size;
-        if id == kind {
-            let count = leb(&payload, &mut at);
-            return (0..count)
-                .map(|_| {
-                    leb(&payload, &mut at);
-                    name(&payload, &mut at)
-                })
-                .collect();
-        }
-        at = end;
-    }
-    Vec::new()
 }
 
 /// The import section as `module.field` strings, in order.

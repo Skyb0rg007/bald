@@ -1,49 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{compile, leb, link_both, name, tool_available};
-use bald_test_support_lld::{Flavor, reference_lld_path};
+use crate::support::{archive, compile, leb, link_both, name, section, setup_with_ar};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-/// A scratch directory, when clang, llvm-ar and the reference wasm-ld exist.
-fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-ar"] {
-        if !tool_available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
-
-/// Archives `members`, in order, into `dir/name`.
-fn archive(dir: &Path, name: &str, members: &[PathBuf]) -> PathBuf {
-    let path = dir.join(name);
-    let output = Command::new("llvm-ar").arg("crs").arg(&path).args(members).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    path
-}
-
-/// The payload of the first section with this `id` (and, for custom
-/// sections, this name).
-fn section(module: &[u8], id: u8, custom: &str) -> Vec<u8> {
-    let mut at = 8;
-    while at < module.len() {
-        let section_id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        let end = at + size;
-        let mut start = at;
-        if section_id == id && (id != 0 || name(module, &mut start) == custom) {
-            return module[start..end].to_vec();
-        }
-        at = end;
-    }
-    Vec::new()
-}
 
 /// The export names, in order.
 fn exports(module: &[u8]) -> Vec<String> {
@@ -171,7 +128,7 @@ fn data_segment_names(module: &[u8]) -> Vec<String> {
 /// _start`, and `--export-all` lists the table among `main.o`'s symbols.
 #[test]
 fn exported_table_follows_legacy_object_symbols() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let main = compile_legacy(
         dir,
@@ -219,7 +176,7 @@ fn compile_legacy(dir: &Path, name: &str, source: &str) -> PathBuf {
 
 #[test]
 fn exported_legacy_table_keeps_archive_replay_position() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let main = compile_legacy(
         dir,
@@ -250,7 +207,7 @@ fn exported_legacy_table_keeps_archive_replay_position() {
 /// `pp`, the `--emit-relocs` symbol table is `_start mymalloc pp slen grow`.
 #[test]
 fn emit_relocs_symbol_table_keeps_archive_read_order() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let (main, library) = lazy_archive_inputs(dir);
     let (reference, bald) = link_both(dir, &["--emit-relocs"], &[main, library]);
@@ -261,7 +218,7 @@ fn emit_relocs_symbol_table_keeps_archive_read_order() {
 
 #[test]
 fn relocatable_symbol_table_keeps_archive_read_order() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let (main, library) = lazy_archive_inputs(dir);
     let (reference, bald) = link_both(dir, &["-r"], &[main, library]);
@@ -303,7 +260,7 @@ fn lazy_archive_inputs(dir: &Path) -> (PathBuf, PathBuf) {
 /// `__wasm_call_ctors __stack_pointer f g buf _start`.
 #[test]
 fn emit_relocs_lists_linker_symbols_first() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let main = compile(
         dir,
@@ -330,7 +287,7 @@ fn emit_relocs_lists_linker_symbols_first() {
 /// `.data`.
 #[test]
 fn pic_single_data_segment_keeps_its_name() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     for bulk_memory in [false, true] {
         let object = compile(
@@ -354,7 +311,7 @@ fn pic_single_data_segment_keeps_its_name() {
 /// adding initialized writable data still combines the active segments.
 #[test]
 fn pic_data_segment_names_follow_stored_segments() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     for (label, source, expected_name) in [
         ("readonly", "const char *greet(void) { return \"hello\"; }", ".rodata"),

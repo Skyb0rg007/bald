@@ -3,12 +3,9 @@
 use std::path::Path;
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 fn nm(image: &Path) -> String {
     let output = Command::new("llvm-nm").arg("-n").arg(image).output().unwrap();
@@ -61,7 +58,7 @@ fn branch_targets(image: &Path, section: &str) -> Vec<u64> {
 /// one thunk.
 #[test]
 fn arm64_range_extension_thunks_get_coff_symbols() {
-    if !have("clang") || !have("llvm-nm") || !have("llvm-objdump") {
+    if !available("clang") || !available("llvm-nm") || !available("llvm-objdump") {
         eprintln!("skipping: clang/llvm-nm/llvm-objdump not available");
         return;
     }
@@ -102,8 +99,7 @@ int mainCRTStartup(void) { return paged(1); }
     let reference_thunks = addresses_of(&nm(&reference), "range_extension_thunk");
     assert_eq!(reference_thunks.len(), 2, "lld-link should need one thunk each way:\n{}", nm(&reference));
 
-    let link = dir.path().join("lld-link");
-    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let link = bald_as(dir.path(), "lld-link");
     let image = dir.path().join("bald.exe");
     let map = dir.path().join("bald.map");
     let output = Command::new(&link)

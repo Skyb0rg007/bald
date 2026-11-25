@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{leb, wasm_setup};
+use crate::support::{leb, limits, wasm_name, wasm_setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -34,22 +34,6 @@ fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Output {
         command
     };
     command.args(args).arg("-o").arg(out).output().unwrap()
-}
-
-fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
-}
-
-fn limits(bytes: &[u8], at: &mut usize) {
-    let flags = bytes[*at];
-    *at += 1;
-    leb(bytes, at);
-    if flags & 1 != 0 {
-        leb(bytes, at);
-    }
 }
 
 /// The module's imports as `module.name`, in section order.

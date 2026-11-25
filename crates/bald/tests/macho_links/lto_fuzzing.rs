@@ -1,54 +1,15 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-use crate::support::binds_of;
+use crate::support::{TARGETS, binds_of, ld64, sdk_with_stubs};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{dylib_commands, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_clangxx, have_tools, llvm_tool};
 
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 const N_EXT: u8 = 0x01;
 const N_PEXT: u8 = 0x10;
 const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
-
-/// A stand-in SDK root with libSystem and the text stubs in `stubs`
-/// (`(library name, exported symbols)`), installed as `/usr/lib/lib<name>`.
-fn sdk(t: &Md, stubs: &[(&str, &str)]) -> PathBuf {
-    let root = t.path("sdk");
-    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
-    let system = [("System", "dyld_stub_binder, __tlv_bootstrap")];
-    for (name, symbols) in system.iter().chain(stubs) {
-        let install = if *name == "System" {
-            "/usr/lib/libSystem.B.dylib".to_owned()
-        } else {
-            format!("/usr/lib/lib{name}.dylib")
-        };
-        std::fs::write(
-            root.join(format!("usr/lib/lib{name}.tbd")),
-            format!(
-                "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '{install}'\n\
-                 current-version: 1\nexports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]\n...\n"
-            ),
-        )
-        .unwrap();
-    }
-    root
-}
-
-/// Run `linker` as ld64 for `arch` against `root`, writing `out`.
-fn ld64(linker: &Path, arch: &str, root: &Path, out: &Path, args: &[&std::ffi::OsStr]) -> Output {
-    Command::new(linker)
-        .env("BALD_CACHE", "0")
-        .args(["-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-syslibroot"])
-        .arg(root)
-        .arg("-o")
-        .arg(out)
-        .args(args)
-        .output()
-        .unwrap()
-}
 
 /// The export-trie lines `llvm-objdump --exports-trie` prints for `image`,
 /// with the addresses dropped.
@@ -81,7 +42,7 @@ fn export_pattern_does_not_reexport_a_name_a_hidden_bitcode_definition_owns() {
         return;
     }
     let t = Md::new();
-    let root = sdk(&t, &[("codec", "_codec_crc32, _codec_open")]);
+    let root = sdk_with_stubs(&t, &[("codec", "_codec_crc32, _codec_open")]);
     let list = t.path("exports.txt");
     std::fs::write(&list, "_codec_app_*\n_codec_c*\n").unwrap();
     let reference = reference_lld_path(Flavor::Ld64Lld);
@@ -141,7 +102,7 @@ fn native_default_visibility_copy_keeps_a_weak_definition_exported_after_a_bitco
         return;
     }
     let t = Md::new();
-    let root = sdk(&t, &[]);
+    let root = sdk_with_stubs(&t, &[]);
     let reference = reference_lld_path(Flavor::Ld64Lld);
     let header = "struct Registry { static inline int count = 0; };\n";
     let mut failures = Vec::new();
@@ -238,7 +199,7 @@ fn lto_references_to_a_weak_framework_are_weak_imports() {
         return;
     }
     let t = Md::new();
-    let root = sdk(&t, &[]);
+    let root = sdk_with_stubs(&t, &[]);
     let framework = root.join("System/Library/Frameworks/Haptics.framework");
     std::fs::create_dir_all(&framework).unwrap();
     std::fs::write(
@@ -300,7 +261,7 @@ fn u_option_makes_a_weak_import_from_bitcode_strong() {
         return;
     }
     let t = Md::new();
-    let root = sdk(&t, &[("opt", "_opt_feature")]);
+    let root = sdk_with_stubs(&t, &[("opt", "_opt_feature")]);
     let reference = reference_lld_path(Flavor::Ld64Lld);
     let source = "extern int opt_feature __attribute__((weak_import));\nint *volatile feat = &opt_feature;\n\
                   int main(void) { return feat ? *feat : 0; }\n";

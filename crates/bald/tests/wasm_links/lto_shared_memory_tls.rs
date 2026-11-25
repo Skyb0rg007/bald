@@ -2,26 +2,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::{tool_available, wasm_setup};
+use crate::support::{wasm_compile_o2, wasm_setup};
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// Compiles C `source` for wasm32 with `flags` into `dir/name.o`.
-fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-O2", "-c"])
-        .args(flags)
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
-}
 
 fn wasm_link(reference: Option<&Path>, args: &[&str], object: &Path, out: &Path) -> Output {
     let mut command = if let Some(reference) = reference {
@@ -53,7 +37,7 @@ fn clang_path(option: &str) -> PathBuf {
 fn lld_partitioned_lto_accepts_an_unused_non_tls_declaration_of_a_tls_variable() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    let object = wasm_compile(
+    let object = wasm_compile_o2(
         dir,
         "counter",
         "_Thread_local int value = 7;\nint bump(void) { return ++value; }\n",
@@ -89,7 +73,7 @@ fn lld_partitioned_lto_accepts_an_unused_non_tls_declaration_of_a_tls_variable()
             images.push(image);
         }
     }
-    if tool_available("node") {
+    if available("node") {
         for image in images {
             let output = Command::new("node")
                 .args([

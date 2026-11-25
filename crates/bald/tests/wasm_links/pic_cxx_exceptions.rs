@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{leb, link, name, tool_available};
+use crate::support::{leb, limits, link, name, names, section};
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,7 +8,7 @@ use std::process::Command;
 /// A scratch directory, when clang, clang++ and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "clang++"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }
@@ -55,34 +56,6 @@ fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>
     (modules.pop().unwrap(), bald)
 }
 
-/// The payload of the first section with this `id` (and, for custom
-/// sections, this name).
-fn section(module: &[u8], id: u8, custom: &str) -> Vec<u8> {
-    let mut at = 8;
-    while at < module.len() {
-        let section_id = module[at];
-        at += 1;
-        let size = leb(module, &mut at) as usize;
-        let end = at + size;
-        let mut body = at;
-        if section_id == id && (id != 0 || name(module, &mut body) == custom) {
-            return module[body..end].to_vec();
-        }
-        at = end;
-    }
-    Vec::new()
-}
-
-/// Skips a table type or memory type's limits.
-fn limits(bytes: &[u8], at: &mut usize) {
-    let flags = bytes[*at];
-    *at += 1;
-    leb(bytes, at);
-    if flags & 1 != 0 {
-        leb(bytes, at);
-    }
-}
-
 /// The import section as `module.field:kind` strings, in order.
 fn imports(module: &[u8]) -> Vec<String> {
     let payload = section(module, 2, "");
@@ -125,29 +98,6 @@ fn imports(module: &[u8]) -> Vec<String> {
         imports.push(format!("{module_name}.{field}:{kind}"));
     }
     imports
-}
-
-/// The names in name subsection `kind` (1 = functions), in index order.
-fn names(module: &[u8], kind: u8) -> Vec<String> {
-    let payload = section(module, 0, "name");
-    let mut at = 0;
-    while at < payload.len() {
-        let id = payload[at];
-        at += 1;
-        let size = leb(&payload, &mut at) as usize;
-        let end = at + size;
-        if id == kind {
-            let count = leb(&payload, &mut at);
-            return (0..count)
-                .map(|_| {
-                    leb(&payload, &mut at);
-                    name(&payload, &mut at)
-                })
-                .collect();
-        }
-        at = end;
-    }
-    Vec::new()
 }
 
 /// wasm-ld 23 writes a PIC module's imports (after the memory and table) in

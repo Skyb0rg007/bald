@@ -1,35 +1,9 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
-use crate::support::{compile, first_line, llvm_ar, setup};
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_in_bin, compile, first_line, llvm_ar, setup, static_link_matches_reference};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_as(dir: &Path, personality: &str) -> PathBuf {
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let link = bin.join(personality);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
-fn run(linker: &Path, args: &[&Path], extra: &[&str]) -> Output {
-    Command::new(linker).env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(extra).args(args).output().unwrap()
-}
-
-fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry: &str, why: &str) {
-    let reference_out = dir.join("ref.out");
-    let bald_out = dir.join("bald.out");
-    let extra = ["-static", "-e", entry, "-o"];
-    let reference =
-        run(&reference_lld_path(Flavor::LdLld), &[&[reference_out.as_path()][..], objects].concat(), &extra);
-    assert!(reference.status.success(), "ld.lld: {}", String::from_utf8_lossy(&reference.stderr));
-    let bald = run(&bald_as(dir, "ld.lld"), &[&[bald_out.as_path()][..], objects].concat(), &extra);
-    assert!(bald.status.success(), "{why}; bald: {}", first_line(&bald));
-}
 
 /// LLVM parses the architecture `arm64` as AArch64, and clang keeps that spelling
 /// in the bitcode triple (`arm64-pc-windows-msvc19.33.0`). lld-link 23 links
@@ -54,7 +28,7 @@ fn lld_link_accepts_arm64_spelled_windows_bitcode() {
     };
     let reference = link(&reference_lld_path(Flavor::LldLink), "ref.dll");
     assert!(reference.status.success(), "lld-link: {}", String::from_utf8_lossy(&reference.stderr));
-    let bald = link(&bald_as(dir, "lld-link"), "bald.dll");
+    let bald = link(&bald_in_bin(dir, "lld-link"), "bald.dll");
     assert!(
         bald.status.success(),
         "lld-link 23 links arm64-pc-windows-msvc bitcode as ARM64; bald: {}",

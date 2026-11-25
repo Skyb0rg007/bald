@@ -4,13 +4,13 @@
 //! it there, and that file's name is no output anyone asked for.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;
 
 #[test]
 fn macho_dependency_info_names_dev_null() {
-    let dir = std::env::temp_dir().join(format!("bald-depinfo-null-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let t = TestDir::new();
+    let dir = t.dir.path();
     std::fs::write(dir.join("a.s"), ".globl _f\n_f: ret\n").unwrap();
     let mc = Command::new("llvm-mc")
         .current_dir(&dir)

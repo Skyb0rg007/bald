@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -98,14 +99,10 @@ console.log(out.join('\n'));
 const HDR: &str = "__attribute__((import_module(\"env\"), import_name(\"pl\"))) void pl(const char *);\n\
 __attribute__((import_module(\"env\"), import_name(\"pr\"))) void pr(const char *, int);\n";
 
-fn has(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
 /// A scratch directory, when clang, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "node"] {
-        if !has(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }

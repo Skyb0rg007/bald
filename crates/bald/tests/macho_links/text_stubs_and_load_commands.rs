@@ -1,13 +1,12 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::TARGETS;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, have_tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 
 /// Writes a TAPI v4 stub for `install` exporting `symbols` at `path`.
 fn stub(path: &Path, install: &str, symbols: &str) {

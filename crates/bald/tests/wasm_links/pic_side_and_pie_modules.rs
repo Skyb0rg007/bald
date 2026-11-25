@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::support::{link, tool_available};
+use crate::support::link;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,7 +9,7 @@ use std::process::Command;
 /// exist.
 fn setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "llvm-objdump", "llvm-readobj"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }

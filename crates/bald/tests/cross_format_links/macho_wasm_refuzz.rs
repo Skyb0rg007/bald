@@ -1,17 +1,18 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::tool_available;
+use crate::support::run_program;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// A scratch directory, when clang, clang++, llvm-ar, llvm-objdump and the
 /// reference `flavor` exist.
 fn setup(flavor: Flavor) -> Option<tempfile::TempDir> {
     for tool in ["clang", "clang++", "llvm-ar", "llvm-objdump"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }
@@ -38,17 +39,6 @@ fn compile(dir: &Path, compiler: &str, target: &str, name: &str, ext: &str, sour
         .unwrap();
     assert!(output.status.success(), "{compiler}: {}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn run(program: &Path, args: &[&OsStr], out: &Path) -> Output {
-    Command::new(program)
-        .env("BALD_CACHE", "0")
-        .env("RUST_BACKTRACE", "0")
-        .args(args)
-        .arg("-o")
-        .arg(out)
-        .output()
-        .unwrap()
 }
 
 fn objdump(args: &[&str], image: &Path) -> String {
@@ -153,13 +143,13 @@ fn strong_override_of_a_reexported_weak_definition_is_announced() {
             OsStr::new("-lSystem"),
         ];
         let reference = dir.join(format!("ref_{arch}"));
-        let output = run(&reference_lld_path(Flavor::Ld64Lld), &args, &reference);
+        let output = run_program(&reference_lld_path(Flavor::Ld64Lld), &args, &reference);
         assert!(output.status.success(), "ld64.lld: {}", String::from_utf8_lossy(&output.stderr));
         let expected = ["__ZdlPv strong", "__Znwm strong"];
         assert_eq!(weak_binds(&reference), expected, "{arch}: reference weak binds");
         assert!(weak_defines(&reference), "{arch}: reference sets MH_WEAK_DEFINES");
         let ours = dir.join(format!("bald_{arch}"));
-        let output = run(&bald_executable(), &args, &ours);
+        let output = run_program(&bald_executable(), &args, &ours);
         assert!(output.status.success(), "bald: {}", String::from_utf8_lossy(&output.stderr));
         let binds = weak_binds(&ours);
         if binds != expected || !weak_defines(&ours) {
@@ -241,11 +231,11 @@ fn thin_lto_keeps_exported_weak_data_coalescible() {
             OsStr::new("-ldefaults"),
         ];
         let reference = dir.join(format!("ref_{arch}"));
-        let output = run(&reference_lld_path(Flavor::Ld64Lld), &args, &reference);
+        let output = run_program(&reference_lld_path(Flavor::Ld64Lld), &args, &reference);
         assert!(output.status.success(), "ld64.lld: {}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(weak_binds(&reference), ["_D0"], "{arch}: reference weak binds");
         let ours = dir.join(format!("bald_{arch}"));
-        let output = run(&bald_executable(), &args, &ours);
+        let output = run_program(&bald_executable(), &args, &ours);
         assert!(output.status.success(), "bald: {}", String::from_utf8_lossy(&output.stderr));
         let exported = objdump(&["--macho", "--exports-trie"], &ours).contains("_D0 [weak_def]");
         let binds = weak_binds(&ours);
@@ -269,7 +259,7 @@ fn thin_lto_keeps_exported_weak_data_coalescible() {
 #[test]
 fn weak_data_reference_to_a_lazy_member_is_not_imported_dynamically() {
     let Some(dir) = setup(Flavor::WasmLd) else { return };
-    if !tool_available("node") {
+    if !available("node") {
         eprintln!("skipping: node not available");
         return;
     }
@@ -291,7 +281,7 @@ fn weak_data_reference_to_a_lazy_member_is_not_imported_dynamically() {
     let archive = dir.join("libcfg.a");
     assert!(Command::new("llvm-ar").arg("rcs").arg(&archive).arg(&member).status().unwrap().success());
     let args = [OsStr::new("--unresolved-symbols=import-dynamic"), main.as_os_str(), archive.as_os_str()];
-    let reference = run(&reference_lld_path(Flavor::WasmLd), &args, &dir.join("ref.wasm"));
+    let reference = run_program(&reference_lld_path(Flavor::WasmLd), &args, &dir.join("ref.wasm"));
     assert!(reference.status.success(), "wasm-ld: {}", String::from_utf8_lossy(&reference.stderr));
     let runner = dir.join("run.js");
     std::fs::write(
@@ -381,9 +371,9 @@ fn native_weak_loser_to_an_lto_definition_does_not_need_its_references() {
             hook.as_os_str(),
             archive.as_os_str(),
         ];
-        let output = run(&reference_lld_path(Flavor::Ld64Lld), &args, &dir.join(format!("ref_{tag}")));
+        let output = run_program(&reference_lld_path(Flavor::Ld64Lld), &args, &dir.join(format!("ref_{tag}")));
         assert!(output.status.success(), "ld64.lld {lto}: {}", String::from_utf8_lossy(&output.stderr));
-        let output = run(&bald_executable(), &args, &dir.join(format!("bald_{tag}")));
+        let output = run_program(&bald_executable(), &args, &dir.join(format!("bald_{tag}")));
         if !output.status.success() {
             failures.push(format!("{lto}: {}", String::from_utf8_lossy(&output.stderr).trim()));
         }

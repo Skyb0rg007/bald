@@ -1,17 +1,18 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::tool_available;
+use crate::support::run_program;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// A scratch directory, when clang, llvm-objdump and the reference `flavor`
 /// exist.
 fn setup(flavor: Flavor) -> Option<tempfile::TempDir> {
     for tool in ["clang", "llvm-objdump"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }
@@ -37,17 +38,6 @@ fn compile(dir: &Path, target: &str, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "clang: {}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn run(program: &Path, args: &[&OsStr], out: &Path) -> Output {
-    Command::new(program)
-        .env("BALD_CACHE", "0")
-        .env("RUST_BACKTRACE", "0")
-        .args(args)
-        .arg("-o")
-        .arg(out)
-        .output()
-        .unwrap()
 }
 
 /// The `[re-export]` lines of the export trie, as llvm-objdump prints them
@@ -124,12 +114,12 @@ fn flat_namespace_reexport_names_its_dylib_ordinal() {
             list.as_os_str(),
         ];
         let reference = dir.join(format!("ref_{arch}.dylib"));
-        let output = run(&reference_lld_path(Flavor::Ld64Lld), &args, &reference);
+        let output = run_program(&reference_lld_path(Flavor::Ld64Lld), &args, &reference);
         assert!(output.status.success(), "ld64.lld: {}", String::from_utf8_lossy(&output.stderr));
         let expected = ["[re-export] _fwd (from libdep)"];
         assert_eq!(reexports(&reference), expected, "{arch}: reference re-exports");
         let ours = dir.join(format!("bald_{arch}.dylib"));
-        let output = run(&bald_executable(), &args, &ours);
+        let output = run_program(&bald_executable(), &args, &ours);
         assert!(output.status.success(), "bald: {}", String::from_utf8_lossy(&output.stderr));
         let got = reexports(&ours);
         if got != expected {

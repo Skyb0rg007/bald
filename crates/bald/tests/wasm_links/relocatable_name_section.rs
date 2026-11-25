@@ -4,6 +4,7 @@
 //! its own object's symbol.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;
 
 fn uleb(bytes: &[u8], at: &mut usize) -> u64 {
@@ -58,9 +59,8 @@ fn function_names(module: &[u8]) -> Vec<(u64, String)> {
 
 #[test]
 fn wasm_relocatable_names_every_function() {
-    let dir = std::env::temp_dir().join(format!("bald-wasm-r-names-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let t = TestDir::new();
+    let dir = t.dir.path();
     std::fs::write(
         dir.join("t.c"),
         "__attribute__((weak)) int wk(void) { return 1; }\nint use(void) { return wk(); }\n",

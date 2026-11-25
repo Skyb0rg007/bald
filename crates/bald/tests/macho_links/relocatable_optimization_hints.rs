@@ -4,13 +4,13 @@
 //! object can then relax the code as a direct link would.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
 use std::process::Command;
 
 #[test]
 fn macho_relocatable_keeps_optimization_hints() {
-    let dir = std::env::temp_dir().join(format!("bald-macho-r-loh-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let t = TestDir::new();
+    let dir = t.dir.path();
     std::fs::write(dir.join("a.s"), ".text\n.globl _first\n.p2align 2\n_first:\n  nop\n  ret\n").unwrap();
     std::fs::write(
         dir.join("b.s"),

@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::process::Output;
 
+pub(crate) const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
+
 /// Assemble `source` for `triple` with llvm-mc.
 pub(crate) fn assemble(t: &Md, triple: &str, name: &str, source: &str) -> PathBuf {
     let path = t.path(name);
@@ -79,4 +81,76 @@ pub(crate) fn write_system_stub(t: &Md) -> PathBuf {
     )
     .unwrap();
     dir
+}
+
+/// A libSystem stub with what the inputs here import.
+pub(crate) fn system_tbd(t: &Md) -> PathBuf {
+    let system = t.path("libSystem.tbd");
+    std::fs::write(
+        &system,
+        format!(
+            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
+             exports:\n  - targets: {TARGETS}\n    symbols: [ dyld_stub_binder, _printf ]\n...\n"
+        ),
+    )
+    .unwrap();
+    system
+}
+
+/// A stand-in SDK: libSystem and a libobjc stub.
+pub(crate) fn objc_sdk(t: &Md) -> PathBuf {
+    let root = t.path("sdk");
+    let lib = root.join("usr/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    let targets = "[ arm64-macos, x86_64-macos ]";
+    let stub = |file: &str, install: &str, symbols: &str| {
+        std::fs::write(
+            lib.join(file),
+            format!(
+                "--- !tapi-tbd\ntbd-version: 4\ntargets: {targets}\ninstall-name: '{install}'\n\
+                 current-version: 1\nexports:\n  - targets: {targets}\n    symbols: [ {symbols} ]\n...\n"
+            ),
+        )
+        .unwrap();
+    };
+    stub("libSystem.tbd", "/usr/lib/libSystem.B.dylib", "_printf, _puts, dyld_stub_binder");
+    stub("libobjc.tbd", "/usr/lib/libobjc.A.dylib", "_objc_msgSend, __objc_empty_cache");
+    root
+}
+
+/// A stand-in SDK root with libSystem and the text stubs in `stubs`
+/// (`(library name, exported symbols)`), installed as `/usr/lib/lib<name>`.
+pub(crate) fn sdk_with_stubs(t: &Md, stubs: &[(&str, &str)]) -> PathBuf {
+    let root = t.path("sdk");
+    std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+    let system = [("System", "dyld_stub_binder, __tlv_bootstrap")];
+    for (name, symbols) in system.iter().chain(stubs) {
+        let install = if *name == "System" {
+            "/usr/lib/libSystem.B.dylib".to_owned()
+        } else {
+            format!("/usr/lib/lib{name}.dylib")
+        };
+        std::fs::write(
+            root.join(format!("usr/lib/lib{name}.tbd")),
+            format!(
+                "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '{install}'\n\
+                 current-version: 1\nexports:\n  - targets: {TARGETS}\n    symbols: [ {symbols} ]\n...\n"
+            ),
+        )
+        .unwrap();
+    }
+    root
+}
+
+/// Run `linker` as ld64 for `arch` against `root`, writing `out`.
+pub(crate) fn ld64(linker: &Path, arch: &str, root: &Path, out: &Path, args: &[&std::ffi::OsStr]) -> Output {
+    Command::new(linker)
+        .env("BALD_CACHE", "0")
+        .args(["-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-syslibroot"])
+        .arg(root)
+        .arg("-o")
+        .arg(out)
+        .args(args)
+        .output()
+        .unwrap()
 }

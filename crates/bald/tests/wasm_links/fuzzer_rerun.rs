@@ -1,53 +1,11 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{leb, tool_available, wasm_setup};
+use crate::support::{leb, wasm_compile_o2, wasm_link_output, wasm_name, wasm_setup};
 use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// Compiles C `source` at -O2 for wasm32 with `flags` into `dir/name.o`.
-fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-O2", "-c"])
-        .args(flags)
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
-}
-
-fn wasm_link(reference: bool, args: &[&OsStr], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    let output = command.args(args).arg("-o").arg(out).output().unwrap();
-    assert!(
-        output.status.success(),
-        "{} failed: {}",
-        if reference { "wasm-ld" } else { "bald" },
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output
-}
-
-fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
-}
+use bald_test_support_base::elf_tools::available;
 
 /// The module's export names, in section order.
 fn exports(module: &Path) -> Vec<String> {
@@ -85,7 +43,7 @@ fn exports(module: &Path) -> Vec<String> {
 fn losing_export_name_definition_is_not_exported_through_a_prevailing_alias() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    let lib = wasm_compile(
+    let lib = wasm_compile_o2(
         dir,
         "lib",
         "__attribute__((weak, export_name(\"wasm_allocate\"))) void *default_allocate(unsigned long n) {\n\
@@ -93,7 +51,7 @@ fn losing_export_name_definition_is_not_exported_through_a_prevailing_alias() {
          void *allocate(unsigned long) __attribute__((alias(\"default_allocate\")));\n",
         &[],
     );
-    let app = wasm_compile(
+    let app = wasm_compile_o2(
         dir,
         "app",
         "static char arena[4096];\n\
@@ -107,8 +65,8 @@ fn losing_export_name_definition_is_not_exported_through_a_prevailing_alias() {
         let args = [OsStr::new("--no-entry"), OsStr::new("--export=run"), inputs[0].as_os_str(), inputs[1].as_os_str()];
         let reference = dir.join("ref.wasm");
         let ours = dir.join("bald.wasm");
-        wasm_link(true, &args, &reference);
-        wasm_link(false, &args, &ours);
+        wasm_link_output(true, &args, &reference);
+        wasm_link_output(false, &args, &ours);
         let ref_exports = exports(&reference);
         assert!(!ref_exports.contains(&"wasm_allocate".to_owned()), "wasm-ld: {ref_exports:?}");
         let bald_exports = exports(&ours);
@@ -134,12 +92,12 @@ fn losing_export_name_definition_is_not_exported_through_a_prevailing_alias() {
 fn runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    if !tool_available("llvm-ar") {
+    if !available("llvm-ar") {
         eprintln!("skipping: llvm-ar not available");
         return;
     }
-    let main = wasm_compile(dir, "main", "int run(int x) { return x * 2; }\n", &["-flto"]);
-    let string = wasm_compile(
+    let main = wasm_compile_o2(dir, "main", "int run(int x) { return x * 2; }\n", &["-flto"]);
+    let string = wasm_compile_o2(
         dir,
         "string",
         "typedef __SIZE_TYPE__ size_t;\n\
@@ -147,7 +105,7 @@ fn runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
          void *memset(void *d, int c, size_t n) { char *a = d; while (n--) *a++ = c; return d; }\n",
         &["-flto"],
     );
-    let fast = wasm_compile(
+    let fast = wasm_compile_o2(
         dir,
         "fastset",
         "typedef __SIZE_TYPE__ size_t;\n\
@@ -161,7 +119,7 @@ fn runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
     let (libfast, libc) = (dir.join("libfast.a"), dir.join("libc.a"));
     let args =
         [OsStr::new("--no-entry"), OsStr::new("--export=run"), main.as_os_str(), libfast.as_os_str(), libc.as_os_str()];
-    wasm_link(true, &args, &dir.join("ref.wasm"));
+    wasm_link_output(true, &args, &dir.join("ref.wasm"));
     let mut command = Command::new(bald_executable());
     let output =
         command.env("BALD_CACHE", "0").arg("--wasm").args(args).arg("-o").arg(dir.join("bald.wasm")).output().unwrap();
@@ -203,12 +161,12 @@ fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
 fn runtime_bitcode_provider_with_native_weak_libcall_does_not_crash() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    if !tool_available("llvm-ar") {
+    if !available("llvm-ar") {
         eprintln!("skipping: llvm-ar not available");
         return;
     }
-    let main = wasm_compile(dir, "main", "int run(int x) { return x * 2; }\n", &["-flto"]);
-    let string = wasm_compile(
+    let main = wasm_compile_o2(dir, "main", "int run(int x) { return x * 2; }\n", &["-flto"]);
+    let string = wasm_compile_o2(
         dir,
         "string",
         "typedef __SIZE_TYPE__ size_t;\n\
@@ -216,7 +174,7 @@ fn runtime_bitcode_provider_with_native_weak_libcall_does_not_crash() {
          void *memset(void *d, int c, size_t n) { char *a = d; while (n--) *a++ = c; return d; }\n",
         &["-flto"],
     );
-    let fallback = wasm_compile(
+    let fallback = wasm_compile_o2(
         dir,
         "fallback",
         "typedef __SIZE_TYPE__ size_t;\n\
@@ -233,7 +191,7 @@ fn runtime_bitcode_provider_with_native_weak_libcall_does_not_crash() {
             inputs[0].as_os_str(),
             inputs[1].as_os_str(),
         ];
-        wasm_link(true, &args, &dir.join("ref.wasm"));
+        wasm_link_output(true, &args, &dir.join("ref.wasm"));
         let (ok, stderr) = bald_link(&args, &dir.join("bald.wasm"));
         if !ok {
             failures.push(stderr.lines().take(2).collect::<Vec<_>>().join(" | "));
@@ -254,11 +212,11 @@ fn runtime_bitcode_provider_with_native_weak_libcall_does_not_crash() {
 fn native_libcall_member_extracted_after_lto_does_not_crash() {
     let Some(dir) = wasm_setup() else { return };
     let dir = dir.path();
-    if !tool_available("llvm-ar") {
+    if !available("llvm-ar") {
         eprintln!("skipping: llvm-ar not available");
         return;
     }
-    let main = wasm_compile(
+    let main = wasm_compile_o2(
         dir,
         "main",
         "int get(int);\n\
@@ -266,8 +224,8 @@ fn native_libcall_member_extracted_after_lto_does_not_crash() {
          int run(int x) { return get(x); }\n",
         &["-flto"],
     );
-    let get = wasm_compile(dir, "get", "int get(int x) { return x * 3; }\n", &["-flto"]);
-    let multi3 = wasm_compile(
+    let get = wasm_compile_o2(dir, "get", "int get(int x) { return x * 3; }\n", &["-flto"]);
+    let multi3 = wasm_compile_o2(
         dir,
         "multi3",
         "__int128 __multi3(__int128 a, __int128 b) {\n\
@@ -286,7 +244,7 @@ fn native_libcall_member_extracted_after_lto_does_not_crash() {
         get.as_os_str(),
         builtins.as_os_str(),
     ];
-    wasm_link(true, &args, &dir.join("ref.wasm"));
+    wasm_link_output(true, &args, &dir.join("ref.wasm"));
     let (ok, stderr) = bald_link(&args, &dir.join("bald.wasm"));
     assert!(ok, "wasm-ld links; bald: {}", stderr.lines().take(2).collect::<Vec<_>>().join(" | "));
 }

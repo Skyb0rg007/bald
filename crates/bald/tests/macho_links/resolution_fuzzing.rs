@@ -2,12 +2,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::TARGETS;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{dylib_commands, read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
-
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 
 /// A TAPI v4 text stub at `<root><install>` (with a `.tbd` suffix).
 fn write_stub(root: &Path, install: &str, symbols: &str, extra: &str) -> PathBuf {

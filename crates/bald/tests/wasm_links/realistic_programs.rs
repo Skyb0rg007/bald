@@ -1,31 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::support::{compile, leb, link_both, name, tool_available};
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-/// A scratch directory, when clang, llvm-ar and the reference wasm-ld exist.
-fn setup() -> Option<tempfile::TempDir> {
-    for tool in ["clang", "llvm-ar"] {
-        if !tool_available(tool) {
-            eprintln!("skipping: {tool} not available");
-            return None;
-        }
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
-
-/// Archives `members`, in order, into `dir/name`.
-fn archive(dir: &Path, name: &str, members: &[PathBuf]) -> PathBuf {
-    let path = dir.join(name);
-    let output = Command::new("llvm-ar").arg("crs").arg(&path).args(members).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    path
-}
+use crate::support::{archive, compile, leb, link_both, name, setup_with_ar};
 
 /// The payload of the first non-custom section with this `id`.
 fn section(module: &[u8], id: u8) -> Vec<u8> {
@@ -103,7 +77,7 @@ fn exports(module: &[u8]) -> Vec<String> {
 /// signature, before imports and function signatures.
 #[test]
 fn type_section_follows_first_type_relocation() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let object = compile(
         dir,
@@ -129,7 +103,7 @@ fn type_section_follows_first_type_relocation() {
 /// called before the undefined `ext` it imports `env.hook` then `env.ext`.
 #[test]
 fn shared_library_function_imports_follow_symbol_order() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let object = compile(
         dir,
@@ -154,7 +128,7 @@ fn shared_library_function_imports_follow_symbol_order() {
 /// order").
 #[test]
 fn bitcode_symbols_keep_their_command_line_position() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let bitcode = compile(
         dir,
@@ -184,7 +158,7 @@ fn bitcode_symbols_keep_their_command_line_position() {
 /// docs/compatibility.md promises wasm-ld's first-seen export order.
 #[test]
 fn archive_member_symbols_take_their_position_when_the_archive_is_read() {
-    let Some(temp) = setup() else { return };
+    let Some(temp) = setup_with_ar() else { return };
     let dir = temp.path();
     let flags = ["-O1", "-fPIC", "-fvisibility=default"];
     let b = compile(dir, "b", "int b1(int x) { return x * 7; }\nint b2(int x) { return x * 8; }\n", &flags);

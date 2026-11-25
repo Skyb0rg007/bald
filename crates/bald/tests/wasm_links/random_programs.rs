@@ -2,8 +2,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::tool_available;
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
 /// Runs `run` (or `_start`) of a freestanding module, printing each
@@ -21,7 +21,7 @@ console.log(out.join(' '));
 /// A scratch directory, when clang, clang++, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "clang++", "node"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }

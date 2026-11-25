@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{llvm_ar, setup};
+use crate::support::{bald_in_bin, llvm_ar, run_command, setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -23,10 +23,6 @@ fn lto_compile(dir: &Path, target: &str, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn run(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {
-    command.env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(args).arg("-o").arg(out).output().unwrap()
 }
 
 /// Before LTO, wasm-ld 23 visits LLVM 23's runtime-libcall names in the order
@@ -63,11 +59,11 @@ fn wasm_runtime_libcall_providers_follow_llvm_23_libcall_order() {
         libfast.as_os_str(),
         libsoft.as_os_str(),
     ];
-    let reference = run(&mut Command::new(reference_lld_path(Flavor::WasmLd)), &args, &dir.join("ref.wasm"));
+    let reference = run_command(&mut Command::new(reference_lld_path(Flavor::WasmLd)), &args, &dir.join("ref.wasm"));
     assert!(reference.status.success(), "wasm-ld: {}", String::from_utf8_lossy(&reference.stderr));
     let mut command = Command::new(bald_executable());
     command.arg("--wasm");
-    let bald = run(&mut command, &args, &dir.join("bald.wasm"));
+    let bald = run_command(&mut command, &args, &dir.join("bald.wasm"));
     assert!(
         bald.status.success(),
         "wasm-ld 23 links (fmod is visited before fmodf and its member defines both); bald: {}",
@@ -107,12 +103,9 @@ fn lld_runtime_libcall_providers_are_extracted_one_libcall_at_a_time() {
     let libfast = llvm_ar(dir, "libfast.a", &[&fast]);
     let libc = llvm_ar(dir, "libc.a", &[&string]);
     let args = [OsStr::new("-shared"), main.as_os_str(), libfast.as_os_str(), libc.as_os_str()];
-    let reference = run(&mut Command::new(reference_lld_path(Flavor::LdLld)), &args, &dir.join("ref.so"));
+    let reference = run_command(&mut Command::new(reference_lld_path(Flavor::LdLld)), &args, &dir.join("ref.so"));
     assert!(reference.status.success(), "ld.lld: {}", String::from_utf8_lossy(&reference.stderr));
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(bald_executable(), bin.join("ld.lld")).unwrap();
-    let bald = run(&mut Command::new(bin.join("ld.lld")), &args, &dir.join("bald.so"));
+    let bald = run_command(&mut Command::new(bald_in_bin(dir, "ld.lld")), &args, &dir.join("bald.so"));
     assert!(
         bald.status.success(),
         "ld.lld 23 links (string.o, extracted for memcpy, already defines memset); bald: {}",
@@ -178,11 +171,11 @@ fn wasm_thin_lto_runtime_member_definitions_bind_generated_libcalls() {
         native.as_os_str(),
         builtins.as_os_str(),
     ];
-    let reference = run(&mut Command::new(reference_lld_path(Flavor::WasmLd)), &args, &dir.join("ref.wasm"));
+    let reference = run_command(&mut Command::new(reference_lld_path(Flavor::WasmLd)), &args, &dir.join("ref.wasm"));
     assert!(reference.status.success(), "wasm-ld: {}", String::from_utf8_lossy(&reference.stderr));
     let mut command = Command::new(bald_executable());
     command.arg("--wasm");
-    let bald = run(&mut command, &args, &dir.join("bald.wasm"));
+    let bald = run_command(&mut command, &args, &dir.join("bald.wasm"));
     assert!(
         bald.status.success(),
         "wasm-ld 23 links (the generated __multi3 call binds to the extracted ThinLTO int128.o); bald: {}",

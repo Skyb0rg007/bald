@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
-use crate::support::{archive, leb, name, tool_available};
+use crate::support::{archive, leb, name};
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -29,7 +30,7 @@ console.log(out.join('\n'));
 /// A scratch directory, when clang, llvm-ar, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
     for tool in ["clang", "llvm-ar", "node"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }

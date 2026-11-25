@@ -1,10 +1,11 @@
 //! Helpers shared by this binary's modules.
 
-use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld_path;
 use bald_test_support_pe::pe::P;
 use bald_test_support_pe::pe::run;
+use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -13,21 +14,7 @@ use std::process::Output;
 pub(crate) fn bald_as(t: &P, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
-pub(crate) fn bald_ld_lld(t: &P) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
+    bald_test_support_base::bald_as(&dir, name)
 }
 
 /// Compiles C `source` for `target` with `-O2 -flto` (plus `flags`) into `dir/name.o`.
@@ -86,7 +73,7 @@ pub(crate) fn llvm_ar(dir: &Path, archive: &str, members: &[&Path]) -> PathBuf {
 /// A scratch directory, when clang, llvm-ar and the reference `flavor` exist.
 pub(crate) fn setup(flavor: Flavor) -> Option<tempfile::TempDir> {
     for tool in ["clang", "llvm-ar"] {
-        if !tool_available(tool) {
+        if !available(tool) {
             eprintln!("skipping: {tool} not available");
             return None;
         }
@@ -98,6 +85,38 @@ pub(crate) fn setup(flavor: Flavor) -> Option<tempfile::TempDir> {
     Some(tempfile::tempdir().unwrap())
 }
 
-pub(crate) fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
+pub(crate) fn bald_in_bin(dir: &Path, personality: &str) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    bald_test_support_base::bald_as(&bin, personality)
+}
+
+fn run_linker(linker: &Path, args: &[&Path], extra: &[&str]) -> Output {
+    Command::new(linker).env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(extra).args(args).output().unwrap()
+}
+
+pub(crate) fn static_link_matches_reference(dir: &Path, objects: &[&Path], entry: &str, why: &str) {
+    let reference_out = dir.join("ref.out");
+    let bald_out = dir.join("bald.out");
+    let extra = ["-static", "-e", entry, "-o"];
+    let reference =
+        run_linker(&reference_lld_path(Flavor::LdLld), &[&[reference_out.as_path()][..], objects].concat(), &extra);
+    assert!(reference.status.success(), "ld.lld: {}", String::from_utf8_lossy(&reference.stderr));
+    let bald = run_linker(&bald_in_bin(dir, "ld.lld"), &[&[bald_out.as_path()][..], objects].concat(), &extra);
+    assert!(bald.status.success(), "{why}; bald: {}", first_line(&bald));
+}
+
+pub(crate) fn run_program(program: &Path, args: &[&OsStr], out: &Path) -> Output {
+    Command::new(program)
+        .env("BALD_CACHE", "0")
+        .env("RUST_BACKTRACE", "0")
+        .args(args)
+        .arg("-o")
+        .arg(out)
+        .output()
+        .unwrap()
+}
+
+pub(crate) fn run_command(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {
+    command.env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(args).arg("-o").arg(out).output().unwrap()
 }

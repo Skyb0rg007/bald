@@ -2,12 +2,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::bald_executable;
+use crate::support::TARGETS;
+use bald_test_support_base::elf_tools::available;
+use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{dylib_commands, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 const LC_LOAD_DYLIB: u32 = 0xc;
 const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
 
@@ -150,13 +151,9 @@ fn dropped_ir_definitions_do_not_turn_internal_references_into_dylib_use() {
     }
 }
 
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
 /// A scratch directory, when clang and the reference wasm-ld exist.
 fn wasm_setup() -> Option<tempfile::TempDir> {
-    if !tool_available("clang") {
+    if !available("clang") {
         eprintln!("skipping: clang not available");
         return None;
     }
@@ -387,10 +384,7 @@ fn clang_macho_common(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 fn ld64_incremental(dir: &Path, cache: &str, out: &Path, inputs: &[&Path]) -> String {
-    let link = dir.join("ld64.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
+    let link = bald_as(dir, "ld64.lld");
     let output = Command::new(&link)
         .env("BALD_CACHE", cache)
         .args(["--stats", "--incremental", "-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", "-dylib"])
@@ -406,7 +400,7 @@ fn ld64_incremental(dir: &Path, cache: &str, out: &Path, inputs: &[&Path]) -> St
 /// Same on arm64 and for executables.
 #[test]
 fn macho_patch_lets_a_new_common_definition_preempt_an_archive_member() {
-    if !tool_available("clang") || !tool_available("llvm-ar") {
+    if !available("clang") || !available("llvm-ar") {
         eprintln!("skipping: needs clang and llvm-ar");
         return;
     }

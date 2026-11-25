@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{TARGETS, system_tbd};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::le32;
@@ -7,22 +8,7 @@ use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 const MH_BINDS_TO_WEAK: u32 = 0x10000;
-
-/// A libSystem stub with what the inputs here import.
-fn system_tbd(t: &Md) -> PathBuf {
-    let system = t.path("libSystem.tbd");
-    std::fs::write(
-        &system,
-        format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: {TARGETS}\ninstall-name: '/usr/lib/libSystem.B.dylib'\n\
-             exports:\n  - targets: {TARGETS}\n    symbols: [ dyld_stub_binder, _printf ]\n...\n"
-        ),
-    )
-    .unwrap();
-    system
-}
 
 /// A one-library TAPI v4 stub exporting `_s`, strongly or as a weak definition.
 fn tbd_exporting_s(t: &Md, name: &str, weak: bool) -> PathBuf {
