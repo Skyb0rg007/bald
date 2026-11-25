@@ -41,6 +41,7 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         auto_import_symbols: _,
         incremental: _,
         incremental_record: _,
+        defer_incremental_record: _,
         incremental_generation: _,
         incremental_inputs: _,
         incremental_archives: _,

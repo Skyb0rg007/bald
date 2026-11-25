@@ -23,6 +23,7 @@ bald-error = { path = "../bald-error" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-pe-section-order = { path = "../bald-pe-section-order" }
 bald-input-name = { path = "../bald-input-name" }
 rustc-hash.workspace = true

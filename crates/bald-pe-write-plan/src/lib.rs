@@ -208,6 +208,9 @@ pub struct PeOptions {
     pub auto_import_symbols: Vec<Vec<u8>>,
     pub incremental: bool,
     pub incremental_record: bool,
+    /// The build is released before the link's deferred jobs run: hand the
+    /// recording of the next patch's state to one ([`LinkOutput::pending_record`]).
+    pub defer_incremental_record: bool,
     pub incremental_generation: [u8; 16],
     /// Objects eligible for changed-object patches, by name: loose inputs
     /// and archive members (`archive(member)`).
@@ -393,6 +396,7 @@ impl Default for PeOptions {
             auto_import_symbols: Vec::new(),
             incremental: false,
             incremental_record: false,
+            defer_incremental_record: false,
             incremental_generation: [0; 16],
             incremental_inputs: None,
             incremental_archives: None,
@@ -768,7 +772,10 @@ pub struct TraditionalImportPlan {
     pub iat_size: u64,
 }
 
-pub struct LinkOutput {
+pub struct LinkOutput<'a> {
+    /// What remains to record for the next patch, when deferred: it takes
+    /// the link's options, imports and image.
+    pub pending_record: Option<PendingRecord<'a>>,
     pub incremental: Option<Vec<u8>>,
     /// The re-placing patch's state (`bald_pe_incr_state`), with `incremental`.
     pub incremental_state: Option<Vec<u8>>,
@@ -785,6 +792,16 @@ pub struct LinkOutput {
     pub base_relocations: Option<Vec<u64>>,
     /// Diagnostics the link survived (`/FORCE`), for the driver to report.
     pub warnings: Vec<String>,
+}
+
+/// Records an /INCREMENTAL link leaves for after the build is released.
+pub type PendingRecord<'a> = Box<dyn FnOnce(&PeOptions, &[ShortImport], &[u8]) -> Recorded + Send + 'a>;
+/// The next patch's records: [`LinkOutput::incremental`] and its state and use counts.
+#[derive(Default)]
+pub struct Recorded {
+    pub incremental: Option<Vec<u8>>,
+    pub state: Option<Vec<u8>>,
+    pub uses: Option<[Vec<u8>; 2]>,
 }
 
 /// Where an input section landed: (out-section index, offset within it).

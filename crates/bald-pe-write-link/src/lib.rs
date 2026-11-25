@@ -12,27 +12,27 @@ use bald_pe_section_plan::attributes as section_attributes;
 use bald_pe_security as security;
 use bald_pe_write_exports::ExportOptions;
 use bald_pe_write_headers::{HeaderInputs, write_headers};
-use bald_pe_write_plan::{ImageWriter, LinkOutput, PeOptions};
+use bald_pe_write_plan::{ImageWriter, LinkOutput, PeOptions, PendingRecord, Recorded};
 use bald_pe_write_prepare::{PrepareOptions, SyntheticOptions, prepare_timed};
 use parallel::alongside_image;
 /// Link without a PDB writer; optionally write bounded images while recording the next patch.
 pub fn link_with_pdb_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
-    opts: &PeOptions,
+    opts: &'a PeOptions,
     timer: &mut bald_timing::Timer,
     image_writer: Option<(&ImageWriter<'_>, usize)>,
-) -> Result<LinkOutput> {
+) -> Result<LinkOutput<'a>> {
     link_output(objects, imports, opts, Some(timer), None, image_writer, 12, 0)
 }
 /// Link while writing the PDB through a caller-owned output transaction.
 pub fn link_with_pdb_output_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
-    opts: &PeOptions,
+    opts: &'a PeOptions,
     timer: &mut bald_timing::Timer,
     writer: &mut bald_pdb_model::OutputWriter<'_>,
-) -> Result<LinkOutput> {
+) -> Result<LinkOutput<'a>> {
     link_output(objects, imports, opts, Some(timer), Some(writer), None, 12, 0)
 }
 /// Write bounded images and PDBs to distinct destinations; the caller writes larger images later.
@@ -40,25 +40,25 @@ pub fn link_with_pdb_output_timed<'a>(
 pub fn link_with_outputs_timed<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
-    opts: &PeOptions,
+    opts: &'a PeOptions,
     timer: &mut bald_timing::Timer,
     pdb_writer: &mut bald_pdb_model::OutputWriter<'_>,
     image_writer: &ImageWriter<'_>,
     max_image_bytes: usize,
-) -> Result<LinkOutput> {
+) -> Result<LinkOutput<'a>> {
     link_output(objects, imports, opts, Some(timer), Some(pdb_writer), Some((image_writer, max_image_bytes)), 12, 0)
 }
 #[expect(clippy::too_many_arguments, reason = "bounded script layout convergence")]
 fn link_output<'a>(
     objects: &'a [CoffObject<'a>],
     imports: &[ShortImport],
-    opts: &PeOptions,
+    opts: &'a PeOptions,
     mut timer: Option<&mut bald_timing::Timer>,
     pdb_writer: Option<&mut bald_pdb_model::OutputWriter<'_>>,
     image_writer: Option<(&ImageWriter<'_>, usize)>,
     reloc_size: u64,
     attempt: usize,
-) -> Result<LinkOutput> {
+) -> Result<LinkOutput<'a>> {
     let mut phase = |name: &str| {
         if let Some(timer) = timer.as_deref_mut() {
             timer.phase(name);
@@ -251,10 +251,15 @@ fn link_output<'a>(
         objects,
     )?;
     refresh_native_imports(objects, &mut prepared);
-    let forced_roots = bald_pe_unresolved::roots(
-        &prepared,
-        (!opts.dll || opts.require_entry).then_some(opts.entry.as_str()),
-        opts.force_unresolved,
+    // Resolved symbols keep borrowing the names, as the next patch's
+    // deferred record may: only /FORCE:UNRESOLVED lists any to keep.
+    let forced_roots: &'a [_] = Box::leak(
+        bald_pe_unresolved::roots(
+            &prepared,
+            (!opts.dll || opts.require_entry).then_some(opts.entry.as_str()),
+            opts.force_unresolved,
+        )
+        .into_boxed_slice(),
     );
     let import_addresses = symbols::import_addresses(&prepared);
     let mut pseudo_owned = None;
@@ -277,7 +282,7 @@ fn link_output<'a>(
         (&import_addresses, imports),
         // `gnu_symbols`: a GNU-style link, which checks only what it keeps.
         (opts.force_unresolved, !opts.gnu_symbols, opts.gnu_ld, !opts.stdcall.msvc || opts.stdcall.mingw),
-        &forced_roots,
+        forced_roots,
         &mut warnings,
     )?;
     if !prepared.merged.is_empty() {
@@ -471,60 +476,22 @@ fn link_output<'a>(
     }
     let image_writer = image_writer.filter(|(_, maximum)| file.len() <= *maximum).map(|(writer, _)| writer);
     let interiors = interiors.map(bald_pe_incr_refs::InteriorTargets::into_targets).unwrap_or_default();
-    let (pdb, recorded) = bald_execution::threads::scope(|scope| -> Result<_> {
+    // A link whose build is released first records the next patch's state
+    // after that (`PendingRecord`); any other records it alongside the PDB.
+    let defer = record && opts.defer_incremental_record;
+    let (mut pdb, recorded) = bald_execution::threads::scope(|scope| -> Result<_> {
         // The re-placing state needs the PDB only for its modules' type
         // states: record the rest while the PDB is written.
-        let recorded = record.then(|| {
+        let recorded = (record && !defer).then(|| {
             scope.spawn(|| {
-                // The archives' record, worked out alongside the link.
-                let archives: bald_pe_write_plan::ArchiveRecord = opts
-                    .incremental_archives
-                    .as_ref()
-                    .and_then(|receiver| receiver.lock().ok()?.recv().ok())
-                    .unwrap_or_default();
-                let digests: Vec<[u8; 16]> = prepared.debug_plan.as_ref().map_or_else(
-                    || {
-                        use rayon::prelude::*;
-                        objects.par_iter().map(bald_pe_write_plan::coff_content_digest).collect()
-                    },
-                    |plan| plan.object_digests.clone(),
-                );
-                let empty = rustc_hash::FxHashSet::default();
-                let state = if sentinels {
-                    None
-                } else {
-                    let state = bald_pe_incr_record::record(&bald_pe_incr_record_types::Inputs {
-                        objects,
-                        options: opts,
-                        symtab_policy: &bald_pe_incr_symbol_policy::encode(opts),
-                        code: &interiors,
-                        tls_alignments: &tls_alignments,
-                        guard: security.snapshot(&prepared, &symbols, &import_addresses),
-                        guard_pending: security.pending(),
-                        prepared: &prepared,
-                        definitions: &symbols.definitions,
-                        absolutes: &symbols.absolutes,
-                        unresolved: &symbols.unresolved,
-                        local_rvas: &symbols.local_rvas,
-                        import_slots: &import_addresses.slots,
-                        import_thunks: &import_addresses.thunks,
-                        hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
-                        archives: &archives.digests,
-                        indexes: &archives.indexes,
-                        importable: &archives.importable,
-                        digests: &digests,
-                        pdb_states: &[],
-                        image: &file,
-                        entry: &opts.entry,
-                        ignore_local_imports: opts.ignore_local_imports,
-                        guid_imports: (prepared.debug_plan.as_ref())
-                            .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
-                            .then_some(imports)
-                            .filter(|_| opts.build_id_guid.is_none()),
-                    });
-                    (prepared.local_weak.is_empty() || state.binding_root != [0; 16]).then_some(state)
-                };
-                (archives, state, digests)
+                record_inputs(
+                    objects,
+                    imports,
+                    opts,
+                    (&prepared, &symbols, &import_addresses),
+                    (&interiors, &tls_alignments, &security, sentinels),
+                    &file,
+                )
             })
         });
         let build_pdb = || {
@@ -557,7 +524,136 @@ fn link_output<'a>(
         let section = &prepared.outsecs[def.out.index()];
         (section.file_off + def.rva - section.rva) as usize
     });
-    let pseudo_state = if recorded.is_some() { pseudo_relocs.snapshot(&prepared, pseudo_owned)? } else { None };
+    let pseudo_state = if record { pseudo_relocs.snapshot(&prepared, pseudo_owned)? } else { None };
+    let (patches, states, crcs) =
+        (std::mem::take(&mut pdb.patches), std::mem::take(&mut pdb.states), std::mem::take(&mut pdb.crcs));
+    let (recorded, pending_record): (Recorded, Option<PendingRecord<'a>>) = if defer {
+        let uses = pdb.uses.take();
+        let pending = move |opts: &PeOptions, imports: &[ShortImport], file: &[u8]| {
+            let inputs = record_inputs(
+                objects,
+                imports,
+                opts,
+                (&prepared, &symbols, &import_addresses),
+                (&interiors, &tls_alignments, &security, sentinels),
+                file,
+            );
+            let pdb = (&patches[..], &states[..], &crcs[..]);
+            let (incremental, state) = snapshot(
+                Some(inputs),
+                (objects, imports, opts),
+                (&prepared, &symbols, &import_addresses),
+                &section_numbers,
+                (file, protected, pseudo_state),
+                pdb,
+            );
+            Recorded { incremental, uses: state.as_ref().and(uses), state }
+        };
+        (Recorded::default(), Some(Box::new(pending)))
+    } else {
+        let (incremental, state) = snapshot(
+            recorded,
+            (objects, imports, opts),
+            (&prepared, &symbols, &import_addresses),
+            &section_numbers,
+            (&file, protected, pseudo_state),
+            (&patches, &states, &crcs),
+        );
+        (Recorded { incremental, uses: state.as_ref().and(pdb.uses.take()), state }, None)
+    };
+    phase("pe-incremental-record");
+    Ok(LinkOutput {
+        pending_record,
+        incremental: recorded.incremental,
+        incremental_uses: recorded.uses,
+        incremental_state: recorded.state,
+        image: file,
+        pdb: pdb.bytes,
+        exports,
+        map,
+        msvc_map,
+        base_relocations: base_file,
+        warnings: [warnings, pdb.warnings].concat(),
+    })
+}
+
+/// The archives' record, the objects' digests and the re-placing state.
+type Inputs = (bald_pe_write_plan::ArchiveRecord, Option<bald_pe_incr_state::state::State<'static>>, Vec<[u8; 16]>);
+/// The PDB's patch records: per object, C13 patches, module states and contribution CRCs.
+type PdbRecords<'r> = (&'r [Vec<bald_pdb_model::C13Patch>], &'r [Vec<u8>], &'r [Vec<(usize, u32, [usize; 2])>]);
+type Link<'l, 'a> = (&'l bald_pe_write_prepare::Prepared<'a>, &'l symbols::Symbols<'a>, &'l symbols::ImportAddresses);
+
+/// What the next patch's state records of the inputs and the link's layout.
+fn record_inputs<'a>(
+    objects: &'a [CoffObject<'a>],
+    imports: &[ShortImport],
+    opts: &PeOptions,
+    (prepared, symbols, import_addresses): Link<'_, 'a>,
+    (interiors, tls_alignments, security, sentinels): (
+        &bald_pe_incr_refs::CodeReferences,
+        &[(u32, u16)],
+        &security::Security,
+        bool,
+    ),
+    file: &[u8],
+) -> Inputs {
+    // The archives' record, worked out alongside the link.
+    let archives: bald_pe_write_plan::ArchiveRecord =
+        opts.incremental_archives.as_ref().and_then(|receiver| receiver.lock().ok()?.recv().ok()).unwrap_or_default();
+    let digests: Vec<[u8; 16]> = prepared.debug_plan.as_ref().map_or_else(
+        || {
+            use rayon::prelude::*;
+            objects.par_iter().map(bald_pe_write_plan::coff_content_digest).collect()
+        },
+        |plan| plan.object_digests.clone(),
+    );
+    let empty = rustc_hash::FxHashSet::default();
+    let state = if sentinels {
+        None
+    } else {
+        let state = bald_pe_incr_record::record(&bald_pe_incr_record_types::Inputs {
+            objects,
+            options: opts,
+            symtab_policy: &bald_pe_incr_symbol_policy::encode(opts),
+            code: interiors,
+            tls_alignments,
+            guard: security.snapshot(prepared, symbols, import_addresses),
+            guard_pending: security.pending(),
+            prepared,
+            definitions: &symbols.definitions,
+            absolutes: &symbols.absolutes,
+            unresolved: &symbols.unresolved,
+            local_rvas: &symbols.local_rvas,
+            import_slots: &import_addresses.slots,
+            import_thunks: &import_addresses.thunks,
+            hot: opts.incremental_inputs.as_ref().unwrap_or(&empty),
+            archives: &archives.digests,
+            indexes: &archives.indexes,
+            importable: &archives.importable,
+            digests: &digests,
+            pdb_states: &[],
+            image: file,
+            entry: &opts.entry,
+            ignore_local_imports: opts.ignore_local_imports,
+            guid_imports: (prepared.debug_plan.as_ref())
+                .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
+                .then_some(imports)
+                .filter(|_| opts.build_id_guid.is_none()),
+        });
+        (prepared.local_weak.is_empty() || state.binding_root != [0; 16]).then_some(state)
+    };
+    (archives, state, digests)
+}
+
+/// The next patch's snapshot of the image and its encoded re-placing state.
+fn snapshot<'a>(
+    recorded: Option<Inputs>,
+    (objects, imports, opts): (&'a [CoffObject<'a>], &[ShortImport], &PeOptions),
+    (prepared, symbols, import_addresses): Link<'_, 'a>,
+    section_numbers: &[u16],
+    (file, protected, pseudo_state): (&[u8], Option<usize>, Option<Vec<u8>>),
+    (patches, states, crcs): PdbRecords<'_>,
+) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
     // A section-backed private weak source gained native admission above.
     // If its election/placement forest cannot publish, retain the previous
     // full-link behavior rather than introducing an unproved in-slot snapshot.
@@ -569,17 +665,17 @@ fn link_output<'a>(
             })
     });
     let incremental = recorded.map(|(archives, state, digests)| {
-        let fallback = bald_pe_incr_record::fallback::inputs(objects, &prepared, opts, state.is_some());
+        let fallback = bald_pe_incr_record::fallback::inputs(objects, prepared, opts, state.is_some());
         let image_digest = state.as_ref().map(|state| state.image_hash);
         rayon::join(
             || {
                 incremental::record(
                     objects,
                     imports,
-                    &prepared,
-                    &file,
+                    prepared,
+                    file,
                     protected,
-                    &pdb.patches,
+                    patches,
                     (
                         if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && file.len() <= 1 << 20 {
                             opts.incremental_inputs.as_ref()
@@ -589,12 +685,12 @@ fn link_output<'a>(
                         fallback.as_ref().or(opts.incremental_inputs.as_ref()),
                     ),
                     &archives.digests,
-                    &symbols,
-                    &import_addresses,
-                    &section_numbers,
+                    symbols,
+                    import_addresses,
+                    section_numbers,
                     opts,
-                    &pdb.states,
-                    &pdb.crcs,
+                    states,
+                    crcs,
                     &digests,
                     image_digest,
                 )
@@ -605,33 +701,20 @@ fn link_output<'a>(
                         bald_pe_incr_pseudo_record::record(
                             &bytes,
                             &archives.auto_imports,
-                            &prepared,
+                            prepared,
                             opts,
                             objects,
                             &state.objects,
                         )
                     });
-                    bald_pe_incr_record::add_pdb_states(&mut state, &pdb.states);
+                    bald_pe_incr_record::add_pdb_states(&mut state, states);
                     state.encode()
                 })
             },
         )
     });
-    let (incremental, incremental_state) = incremental.unzip();
-    let incremental_state = incremental_state.flatten();
-    phase("pe-incremental-record");
-    Ok(LinkOutput {
-        incremental,
-        incremental_uses: incremental_state.as_ref().and(pdb.uses),
-        incremental_state,
-        image: file,
-        pdb: pdb.bytes,
-        exports,
-        map,
-        msvc_map,
-        base_relocations: base_file,
-        warnings: [warnings, pdb.warnings].concat(),
-    })
+    let (incremental, state) = incremental.unzip();
+    (incremental, state.flatten())
 }
 
 // Script layout can move native tables after their provisional discovery.

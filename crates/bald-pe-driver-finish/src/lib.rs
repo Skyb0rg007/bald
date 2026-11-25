@@ -204,7 +204,9 @@ pub fn finish<'link>(
     )?;
     let function_pad_min = lld_options::function_padding(&mut objects, pe_args, machine)?;
     timer.phase("pe-resources");
-    if let Some(data) = &resource_data {
+    // The objects outlive this function (see `defer_incremental_record`), and so do their bytes.
+    let resource_data = resource_data.map(|data| input_context.storage().retain(data));
+    if let Some(data) = resource_data {
         objects.push(coff::CoffObject::parse("<resources>", data)?);
     }
     // Spare initializer-table entries a patch may give a new static
@@ -213,8 +215,8 @@ pub fn finish<'link>(
         && objects
             .iter()
             .any(|object| (0..object.sections.len()).any(|si| object.section_name_at(si).starts_with(b".CRT$XC"))))
-    .then(|| spare_initializers(machine));
-    if let Some(data) = &spare_data {
+    .then(|| input_context.storage().retain(spare_initializers(machine)));
+    if let Some(data) = spare_data {
         objects.push(coff::CoffObject::parse("<incremental>", data)?);
     }
     // lld-link parses ordinary PE header options before `/DEF`, then applies
@@ -538,6 +540,14 @@ pub fn finish<'link>(
         }
     }
     relink_files::forget_state(input_context);
+    // Released first, the build need not wait for the next patch's record:
+    // a job after the release makes it (`LinkOutput::pending_record`), and
+    // it borrows the objects and options until then.
+    opts.defer_incremental_record = opts.incremental_record && bald_input_cache_io::output_digest::forked();
+    // SAFETY: neither drops by reading what it borrows; the inputs outlive
+    // the link's storage, which holds both until the link ends.
+    let (objects, opts): (&'link Vec<coff::CoffObject<'link>>, &'link PeOptions) =
+        unsafe { (input_context.storage().retain_borrowed(objects), input_context.storage().retain_borrowed(opts)) };
     let linked = bald_execution::threads::scope(|scope| -> Result<_> {
         if let Some(sender) = archive_sender {
             let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
@@ -559,26 +569,29 @@ pub fn finish<'link>(
             };
             if overlap_image {
                 link_with_outputs_timed(
-                    &objects,
+                    objects,
                     &imports,
-                    &opts,
+                    opts,
                     timer,
                     &mut write_pdb,
                     &write_image,
                     MAX_PARALLEL_IMAGE_BYTES,
                 )?
             } else {
-                link_with_pdb_output_timed(&objects, &imports, &opts, timer, &mut write_pdb)?
+                link_with_pdb_output_timed(objects, &imports, opts, timer, &mut write_pdb)?
             }
         } else {
             let image: &bald_pe_write_plan::ImageWriter<'_> = &write_image;
             let image = overlap_image.then_some((image, MAX_PARALLEL_IMAGE_BYTES));
-            link_with_pdb_timed(&objects, &imports, &opts, timer, image)?
+            link_with_pdb_timed(objects, &imports, opts, timer, image)?
         })
     })?;
     timer.phase("pe-link");
     if let Some(reuse) = &opts.replan {
-        reuse.save();
+        // The deferred record adds to the store: it saves it once done.
+        if !opts.defer_incremental_record {
+            reuse.save();
+        }
         if stats {
             reuse.report();
         }
@@ -607,7 +620,7 @@ pub fn finish<'link>(
         .flatten()
     });
     if let Some(path) = manifest {
-        let manifest = resources::default_manifest(&objects, pe_args)?;
+        let manifest = resources::default_manifest(objects, pe_args)?;
         bald_output_io::write_artifact(&path, manifest.as_bytes(), output_transaction)
             .with_context(|| format!("cannot create manifest {}", path.display()))?;
     }
@@ -657,7 +670,7 @@ pub fn finish<'link>(
             let mingw = pe_args.stdcall.mingw || ld_lld;
             lld_link_import_library(opts.machine, &import_name, &linked.exports, mingw)?
         } else {
-            let modules = bald_pe_option_files::implib_modules(&objects, &pe_args.excluded_modules);
+            let modules = bald_pe_option_files::implib_modules(objects, &pe_args.excluded_modules);
             let extras = bald_pe_implib::GnuExtras {
                 objects: &modules,
                 compat: pe_args.compat_implib,
@@ -676,21 +689,39 @@ pub fn finish<'link>(
     if let Some(digests) = bald_input_cache_state::output_digests(input_context.cache_read()) {
         digests.note_written(output, &[&linked.image]);
     }
-    if linked.incremental_state.is_some() || linked.incremental.is_some() {
-        input_context.cache_recorder().record_code_root(opts.incremental_generation);
-    }
-    let (state, uses, patch) = (linked.incremental_state, linked.incremental_uses, linked.incremental);
-    let retain = patch.is_some();
+    let recorded = bald_pe_write_plan::Recorded {
+        incremental: linked.incremental,
+        state: linked.incremental_state,
+        uses: linked.incremental_uses,
+    };
+    let pending = linked.pending_record.map(|pending| (pending, linked.image, imports));
+    let retained = (input_context.cache_read().cache_path())
+        .map(|cache| (output.to_path_buf(), pe_args.pdb.clone(), cache.to_path_buf()));
     input_context.defer_before_cache(move |context| {
+        let recorded = match pending {
+            Some((pending, image, imports)) => {
+                let recorded = pending(opts, &imports, &image);
+                if let Some(reuse) = &opts.replan {
+                    reuse.save();
+                }
+                recorded
+            }
+            None => recorded,
+        };
+        let bald_pe_write_plan::Recorded { incremental: patch, state, uses } = recorded;
+        if state.is_some() || patch.is_some() {
+            context.cache_recorder().record_code_root(opts.incremental_generation);
+        }
         let saved = state.as_deref().map(|b| relink_files::save_state(context, b, uses.as_ref(), patch.as_deref()));
         if let (Some(bytes), None | Some(Ok(false) | Err(_))) = (&patch, saved) {
             relink_files::save_patch(context, bytes);
         }
+        if patch.is_some()
+            && let Some((output, pdb, cache)) = retained
+        {
+            context.defer(move |_| bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache));
+        }
     });
-    if retain && let Some(cache) = input_context.cache_read().cache_path() {
-        let (output, pdb, cache) = (output.to_path_buf(), pe_args.pdb.clone(), cache.to_path_buf());
-        input_context.defer(move |_| bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache));
-    }
     timer.phase("pe-write");
     Ok(())
 }
