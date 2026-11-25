@@ -12,6 +12,8 @@
 #   PREFIX/binutils-2.44/bin/ld  GNU ld 2.44, the reference the script-layout
 #                                suites follow (BALD_REFERENCE_GNU_LD); Ubuntu
 #                                24.04's own is 2.42
+#   PREFIX/binutils-2.44/lib     its libctf, the CTF oracles' reference
+#                                (BALD_REFERENCE_LIBCTF)
 #   PREFIX/llvm22/bin            clang and LLVM tools 22 under their plain
 #                                names, for the tests whose relocations or
 #                                CFGuard metadata clang 18 cannot write
@@ -65,6 +67,7 @@ done
 cat > "$prefix/env.sh" <<EOF
 # Written by scripts/provision-test-env.sh.
 export BALD_REFERENCE_GNU_LD=$prefix/binutils-$binutils/bin/ld
+export BALD_REFERENCE_LIBCTF=$prefix/binutils-$binutils/lib/libctf.so.0
 export BALD_TEST_LLVM${llvm}_BIN=$prefix/llvm$llvm/bin
 export BALD_TEST_CROSS_BIN=$prefix/cross/bin
 EOF

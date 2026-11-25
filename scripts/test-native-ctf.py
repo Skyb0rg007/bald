@@ -5,6 +5,9 @@ uv run --script scripts/test-native-ctf.py --bald target/release/bald --work /tm
 --prepare-only --bench-dir DIR generates real GCC 20/100-object performance inputs.
 No Python packages or libctf development headers are needed. Exit 77 means tools
 are unavailable. Artifacts and complete commands are retained in --work.
+The reference is GNU libctf 2.44: BALD_REFERENCE_LIBCTF names it, else the
+system libctf is used (Ubuntu 24.04's 2.42 marks fewer merged types root-visible;
+scripts/build-gnu-ld.sh builds 2.44).
 
 The native linker intentionally retains valid metadata from selected CTF inputs,
 including bindings GNU omits from final outputs. Types and roots must match
@@ -111,6 +114,14 @@ def elf_ctf_model(path):
         raise AssertionError(f"missing CTF section in oracle ELF input {path}")
 
 
+def gnu_libctf():
+    """The GNU libctf the oracles load: BALD_REFERENCE_LIBCTF, else the system's."""
+    name = os.environ.get("BALD_REFERENCE_LIBCTF") or ctypes.util.find_library("ctf")
+    if not name:
+        raise Unavailable("GNU libctf is required for the test oracle")
+    return name
+
+
 class Oracle:
     """Use GNU's public API, including parent imports and hidden types.
 
@@ -121,10 +132,7 @@ class Oracle:
     """
 
     def __init__(self):
-        name = ctypes.util.find_library("ctf")
-        if not name:
-            raise Unavailable("GNU libctf is required for the test oracle")
-        self.lib = C.CDLL(name)
+        self.lib = C.CDLL(gnu_libctf())
         ptr, ulong, integer, string = C.c_void_p, C.c_ulong, C.c_int, C.c_char_p
         nextp, namep = C.POINTER(ptr), C.POINTER(string)
         signatures = {
