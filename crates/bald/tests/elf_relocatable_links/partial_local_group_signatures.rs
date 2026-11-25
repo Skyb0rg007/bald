@@ -21,7 +21,7 @@ fn partial_link_with_many_sections_and_locals() {
     let object = t.compile("many.s", &source, &[]);
     let partial = t.path("partial.o");
     let mut child = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1", "-r"])
         .arg(object)
         .arg("-o")

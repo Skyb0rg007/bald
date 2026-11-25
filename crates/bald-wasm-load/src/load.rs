@@ -49,8 +49,8 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     // Lookup-only maps: input/library order decides winners, not iteration.
     let mut shared_definitions = HashMap::new();
     let mut stubs = HashMap::<String, Vec<String>>::new();
+    bald_env::check()?;
     let environment = bald_env::workers();
-    ensure!(!environment.invalid(), "invalid BALD_THREADS");
     let mut preloaded = crate::heap::preload(context, opts, environment);
     let mut archive_pool = None;
     let mut archive_work = 0usize;

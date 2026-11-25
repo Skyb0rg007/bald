@@ -23,7 +23,7 @@ fn link(t: &TestDir, lld: bool, objects: &[&Path], flags: &[&str]) -> (PathBuf, 
     let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     let image = t.path(if lld { "image.lld" } else { "image" });
     let output = Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1"])
         .args(flags)
         .args(objects)
@@ -138,7 +138,7 @@ fn got_addends_apply_to_the_stored_address_and_dtp_offset() {
                         let input = if partial {
                             let program = if lld { "--personality=lld" } else { "--personality=gnu" };
                             let output = Command::new(bald_executable())
-                                .env("BALD_CACHE", "off")
+                                .env("BALD_CACHE", "0")
                                 .args([program, "-r", "-o"])
                                 .arg(&combined)
                                 .arg(&object)

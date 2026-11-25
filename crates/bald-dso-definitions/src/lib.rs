@@ -454,10 +454,7 @@ impl<'link> Definitions<'link> {
     /// and friends, which an exact library answers without it.
     #[track_caller]
     pub fn map(&self) -> &Map<'link> {
-        if bald_env::get(bald_env::Var::InternalDefsTrace).is_some()
-            && self.source.is_some()
-            && self.cell().get().is_none()
-        {
+        if bald_env::defs_trace() && self.source.is_some() && self.cell().get().is_none() {
             eprintln!("bald: definitions built at {}", std::panic::Location::caller());
         }
         self.cell().get_or_init(|| self.source.as_deref().map(Source::build_map).unwrap_or_default())

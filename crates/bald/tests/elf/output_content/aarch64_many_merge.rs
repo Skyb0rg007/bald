@@ -127,7 +127,7 @@ fn many_fragment_aarch64_absolute_references_preserve_byte_order_and_memo_hits()
             let output = dir.path().join("output");
             std::fs::write(&input, object(be, rtype)).unwrap();
             let result = Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-static", "-e", "_start", "-o"])
                 .arg(&output)
                 .arg(&input)
@@ -154,7 +154,7 @@ fn many_fragment_aarch64_rejects_unknown_codes_that_alias_x86_absolute_relocatio
             let input = dir.path().join("input.o");
             std::fs::write(&input, object(be, rtype)).unwrap();
             let result = Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-static", "-e", "_start", "-o"])
                 .arg(dir.path().join("output"))
                 .arg(input)
@@ -193,7 +193,7 @@ fn absolute_fields_follow_personality_ranges_and_byte_order() {
                     let output = dir.path().join("output");
                     std::fs::write(&input, absolute_input(be, rtype, value)).unwrap();
                     let result = Command::new(bald_executable())
-                        .env("BALD_CACHE", "off")
+                        .env("BALD_CACHE", "0")
                         .arg(format!("--personality={personality}"))
                         .args(["--no-fork", "-static", "-e", "_start", "-o"])
                         .arg(&output)
@@ -236,7 +236,7 @@ fn absolute_fields_reject_values_beyond_both_32_bit_bounds() {
                 let input = dir.path().join("input.o");
                 std::fs::write(&input, absolute_input(be, 258, value)).unwrap();
                 let result = Command::new(bald_executable())
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .arg(format!("--personality={personality}"))
                     .args(["--no-fork", "-static", "-e", "_start", "-o"])
                     .arg(dir.path().join("output"))

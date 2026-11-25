@@ -76,7 +76,7 @@ pub(crate) fn x86_64(t: &TestDir, name: &str, source: &str) -> PathBuf {
 pub(crate) fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
     let program = if lld { bald_test_support_base::bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-o"])
         .arg(t.path("image"))
         .args(flags)

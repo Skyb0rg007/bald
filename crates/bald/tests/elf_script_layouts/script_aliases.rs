@@ -33,7 +33,7 @@ fn loader(t: &TestDir) -> PathBuf {
 fn link(t: &TestDir, linker: &Path, output: &Path, flags: &[&str]) {
     output_ok(
         Command::new(linker)
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["--no-fork", "-shared"])
             .args(flags)
             .arg("-o")

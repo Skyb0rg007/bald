@@ -63,7 +63,7 @@ fn audit_archive_policy(dso_provider: bool, visibility: &str) {
                     std::fs::remove_file(&output).unwrap();
                 }
                 let mut command = Command::new(if lld { bald_lld.clone() } else { bald_executable() });
-                command.env("BALD_CACHE", "off").args(args).arg(&output).args(&inputs);
+                command.env("BALD_CACHE", "0").args(args).arg(&output).args(&inputs);
                 if no_fork {
                     command.arg("--no-fork");
                 }
@@ -150,7 +150,7 @@ fn ld_lld_nested_members_preserve_depth_first_causes() {
         let mut command = Command::new(linker);
         command
             .current_dir(t.path(""))
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["-static", "-e", "_start", "--why-extract=why.txt", "-o", "out"])
             .arg(t.path("main.o"))
             .arg(t.path("nested.a"));

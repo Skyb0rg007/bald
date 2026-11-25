@@ -19,7 +19,7 @@ fn link(t: &TestDir, flavor: &str, inputs: &[&Path], flags: &[&str]) -> PathBuf 
     let program = bald_as(t.dir.path(), flavor);
     let image = t.path("image");
     let out = Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-o"])
         .arg(&image)
         .args(flags)

@@ -37,7 +37,7 @@ fn empty_symbol_strings_keep_local_relocation_targets() {
                 let intermediate = t.path("partial.o");
                 if partial {
                     let mut command = Command::new(bald_executable());
-                    command.env("BALD_CACHE", "off").args(["--no-fork", threads, "-r"]);
+                    command.env("BALD_CACHE", "0").args(["--no-fork", threads, "-r"]);
                     if archive_input {
                         command.arg("--whole-archive");
                     }
@@ -46,7 +46,7 @@ fn empty_symbol_strings_keep_local_relocation_targets() {
                 }
                 let executable = t.path("image");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args(["--no-fork", threads, "--defsym=_start=ADDR(.text)"]);
+                command.env("BALD_CACHE", "0").args(["--no-fork", threads, "--defsym=_start=ADDR(.text)"]);
                 if archive_input && !partial {
                     command.arg("--whole-archive");
                 }

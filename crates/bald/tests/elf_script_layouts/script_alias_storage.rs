@@ -77,7 +77,7 @@ impl Fixture {
         let out = self.t.path(name);
         let _ = std::fs::remove_file(&out);
         let output = Command::new(linker)
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["-dynamic-linker", LOADER, "-rpath"])
             .arg(self.t.dir.path())
             .arg("-o")
@@ -235,7 +235,7 @@ fn icf_keeps_script_output_section_ownership() {
             let out = t.path(&format!("{name}.out"));
             let _ = std::fs::remove_file(&out);
             let output = Command::new(&linker)
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--icf=all", "-e", "_start", "-T"])
                 .arg(&script_path)
                 .arg(object)

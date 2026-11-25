@@ -16,7 +16,7 @@ pub fn merged(files: &[FileRef<'_>], capture_labels: bool) -> Result<Option<Merg
     if !files.iter().any(|file| file.name_flags.ctf()) {
         return Ok(None);
     }
-    let limits = ctf_limits()?;
+    let limits = ctf_limits();
     let mut sections = Vec::new();
     for (fi, file) in files.iter().enumerate().filter(|(_, file)| file.name_flags.ctf()) {
         for (si, header) in file.sections.iter().enumerate() {
@@ -147,7 +147,7 @@ fn symbol_kind(kind: u8) -> SymbolKind {
     }
 }
 
-fn ctf_limits() -> Result<Limits> {
+fn ctf_limits() -> Limits {
     limits::read()
 }
 

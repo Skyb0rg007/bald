@@ -45,7 +45,7 @@ fn defsym_size_relocations_use_the_alias_size_and_preserve_addends() {
                     let image = t.path("sizes");
                     output_ok(
                         Command::new(bald_executable())
-                            .env("BALD_CACHE", "off")
+                            .env("BALD_CACHE", "0")
                             .args(["--no-fork", icf, threads, "--defsym=alias=target", "--defsym=chain=alias"])
                             .args(&t.objects)
                             .arg("-o")
@@ -124,7 +124,7 @@ fn gotoff_imports_get_copy_storage_and_canonical_function_addresses() {
             let image = t.path("consumer");
             output_ok(
                 Command::new(bald_executable())
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", pie, threads])
                     .args(&t.objects)
                     .arg(&library)
@@ -195,7 +195,7 @@ fn unrelated_absolute_symbols_do_not_allow_preemptible_pc_relative_references() 
                     let image = t.path("relative.so");
                     let link = |local| {
                         let mut command = Command::new(bald_executable());
-                        command.env("BALD_CACHE", "off").args(["-flavor", "gnu", "--no-fork", "-shared", threads]);
+                        command.env("BALD_CACHE", "0").args(["-flavor", "gnu", "--no-fork", "-shared", threads]);
                         if local {
                             command.arg("-Bsymbolic");
                         }

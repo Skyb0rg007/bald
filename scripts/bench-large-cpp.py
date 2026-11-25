@@ -400,7 +400,7 @@ def main():
             parser.error("rival names must be unique alphanumeric/hyphen names")
         bins[name] = str(Path(path).absolute())
     env = controlled_environment()
-    env["BALD_CACHE"] = "off"
+    env["BALD_CACHE"] = "0"
     # Bald arms (a rival may be another Bald build) run under the name of the
     # linker each workload was captured for; other linkers run as given.
     bald_arms = {name for name, binary in bins.items()

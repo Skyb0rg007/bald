@@ -71,7 +71,7 @@ int main(void) {
                     for icf in [false, true] {
                         let image = t.path("consumer");
                         let mut cc = Command::new("cc");
-                        cc.env("BALD_CACHE", "off")
+                        cc.env("BALD_CACHE", "0")
                             .arg(format!("-B{}", driver.display()))
                             .arg(format!("-Wl,--threads={threads},--no-fork,--print-icf-sections"))
                             .arg(format!("-Wl,-rpath-link,{}", t.dir.path().display()))
@@ -157,7 +157,7 @@ int main(void) {
     for gc in [false, true] {
         let image = t.path("objects");
         let mut cc = Command::new("cc");
-        cc.env("BALD_CACHE", "off")
+        cc.env("BALD_CACHE", "0")
             .arg(format!("-B{}", driver.display()))
             .args(["-Wl,--icf=all,--no-fork,--no-as-needed"]);
         if gc {

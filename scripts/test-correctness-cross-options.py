@@ -10,7 +10,7 @@ import tempfile
 from reference_lld import reference_lld
 
 BINARY = Path(sys.argv[1]).resolve()
-ENV = {**os.environ, 'BALD_CACHE': 'off'}
+ENV = {**os.environ, 'BALD_CACHE': '0'}
 PAIRS = 0
 FORMAT = os.environ.get('BALD_TEST_FORMAT')
 assert FORMAT in (None, 'elf', 'pe', 'wasm'), FORMAT

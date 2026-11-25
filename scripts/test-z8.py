@@ -26,7 +26,7 @@ class Z8(unittest.TestCase):
         self.root = Path(directory.name)
         for name in ['bald', 'ld.lld']:
             (self.root / name).symlink_to(BINARY)
-        self.env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
+        self.env = dict(os.environ, BALD_CACHE='0', DEBUGINFOD_URLS='')
         self.obj('input', '.text\n.globl _start\n_start: ret\n'
                  '.data\n.globl datum\ndatum: .quad 1\n'
                  '.section .note.GNU-stack,"",@progbits\n')

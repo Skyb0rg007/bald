@@ -46,7 +46,7 @@ _start: mov $7,%edi; mov $60,%eax; syscall
 ''')
         self.assertEqual(self.run_tool(['as', 'entry.s', '-o', 'entry.o']).returncode, 0)
 
-    def run_tool(self, argv, cache='off'):
+    def run_tool(self, argv, cache='0'):
         return subprocess.run(list(map(str, argv)), cwd=self.work, capture_output=True,
                               timeout=60, env={**os.environ, 'BALD_CACHE': cache})
 
@@ -57,7 +57,7 @@ _start: mov $7,%edi; mov $60,%eax; syscall
         ref.unlink(missing_ok=True)
         reference = self.run_tool(['ld' if mode == 'ld' else reference_lld('ld.lld'), *flags, '-o', ref])
         valid = reference.returncode == 0
-        for cache in ('cache', 'cache', 'off'):
+        for cache in ('cache', 'cache', '0'):
             out = self.work / 'candidate'
             old = out.read_bytes() if out.exists() else None
             result = self.run_tool([self.work / mode, '--no-fork', '--threads=1', *flags, '-o', out], cache)

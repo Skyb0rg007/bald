@@ -24,7 +24,7 @@ class Options(unittest.TestCase):
         (self.d / 'a.s').write_text('.text\n.globl _start\n_start: ret\n.globl global\nglobal: ret\nlocal: ret\n.Ltemporary: ret\n.data\n.quad global\n.section .debug_info,"",@progbits\n.byte 1,2,3,4\n')
         self.run_tool(['clang', '-target', 'x86_64-linux-gnu', '-c', '-Wa,-L', 'a.s', '-o', 'a.o'])
 
-    def run_tool(self, args, ok=True, cache="off"):
+    def run_tool(self, args, ok=True, cache="0"):
         if Path(args[0]).parent == self.d and Path(args[0]).name != 'wasm-ld' and args[1:3] != ['-flavor','wasm']:
             args = [args[0], *args[1:3], '--no-fork', *args[3:]] if len(args)>2 and args[1]=='-flavor' else [args[0], '--no-fork', *args[1:]]
         p = subprocess.run(list(map(str, args)), cwd=self.d, capture_output=True,

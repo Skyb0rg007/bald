@@ -39,7 +39,7 @@ fn link_as(
     threads: &str,
 ) -> Output {
     Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", threads, "-o"])
         .arg(t.path("image"))
         .args(flags)

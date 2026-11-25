@@ -31,7 +31,7 @@ class Audit(unittest.TestCase):
                 self.skipTest('legacy zlib-gnu compression requires GNU objcopy (gobjcopy)')
             args = [objcopy or 'llvm-objcopy', *args[1:]]
         return subprocess.run(list(map(str, args)), cwd=self.root,
-                              env=dict(os.environ, BALD_CACHE=str(self.root / 'cache') if cache else 'off'),
+                              env=dict(os.environ, BALD_CACHE=str(self.root / 'cache') if cache else '0'),
                               capture_output=True, timeout=90)
 
     def checked(self, args):

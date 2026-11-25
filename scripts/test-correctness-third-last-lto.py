@@ -24,7 +24,7 @@ class Lto(unittest.TestCase):
     def tool(self,*args,code=0,limit=None):
         def restrict(): resource.setrlimit(resource.RLIMIT_NOFILE,(limit,limit))
         p=subprocess.run(list(map(str,args)),cwd=self.d,capture_output=True,text=True,
-                         timeout=90,env=dict(os.environ,BALD_CACHE='off'),
+                         timeout=90,env=dict(os.environ,BALD_CACHE='0'),
                          preexec_fn=restrict if limit else None)
         if code is not None: self.assertEqual(p.returncode,code,f'{args}\n{p.stderr}')
         return p

@@ -38,7 +38,7 @@ fn dynamic_relocations_use_the_output_sections_write_permission() {
             for text in ["text", "notext"] {
                 let library = t.path("merged.so");
                 let mut command = Command::new(&linker);
-                command.env("BALD_CACHE", "off").arg("-shared");
+                command.env("BALD_CACHE", "0").arg("-shared");
                 if linker == bald_executable() {
                     command.args(["--no-fork", threads]);
                 }
@@ -54,7 +54,7 @@ fn dynamic_relocations_use_the_output_sections_write_permission() {
     }
     // Without the writable merge, this really is a text relocation.
     let output = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-shared", "-z", "text"])
         .arg(&object)
         .arg("-o")

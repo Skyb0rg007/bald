@@ -9,7 +9,7 @@ fn link(t: &TestDir, lld: bool, flags: &[&str]) {
     let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     let out = Command::new(program)
         .current_dir(t.path(""))
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-o", "out"])
         .args(flags)
         .output()

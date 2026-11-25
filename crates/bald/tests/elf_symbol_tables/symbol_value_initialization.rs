@@ -55,7 +55,7 @@ dead_local: .quad 42
             command
                 .args(["--no-fork", "--gc-sections", "--build-id=none", "-e", "_start"])
                 .arg(format!("--threads={threads}"))
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .arg(&object)
                 .arg("-o")
                 .arg(&output);

@@ -42,7 +42,7 @@ fn collected_and_retained_markers_cover_the_64_name_boundary() {
             let image = t.path("image");
             let mut command = Command::new(&linker);
             command
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--gc-sections", "-z", "start-stop-gc"])
                 .args(&t.objects)
                 .arg("-o")
@@ -87,7 +87,7 @@ fn markers_demanded_only_by_a_shared_library_cover_both_search_paths() {
             let image = t.path("image");
             output_ok(
                 Command::new(&linker)
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"])
                     .args(&t.objects)
                     .arg(&library)

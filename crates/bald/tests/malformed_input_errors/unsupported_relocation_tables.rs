@@ -69,7 +69,7 @@ fn unsupported_or_inconsistent_tables_fail_instead_of_losing_relocations() {
                     input.clone()
                 };
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").arg("--no-fork");
+                command.env("BALD_CACHE", "0").arg("--no-fork");
                 if partial {
                     command.arg("-r");
                 }

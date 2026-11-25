@@ -124,15 +124,17 @@ variables:
 
 | Variable | Effect |
 |---|---|
-| `BALD_CACHE` | Unset, empty, `1` or `on`: the per-output cache `<output>.bald-cache`. `0` or `off`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only (see [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking)). |
+| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only (see [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking)). |
 | `BALD_PERSONALITY` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
 | `BALD_THREADS` | Worker-pool size when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | LLVM LTO helper path, like `--lto-adapter=PATH` (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |
-| `BALD_LARGE_PAGES` | `0` or `off` disables large pages on Windows. |
+| `BALD_LARGE_PAGES` | `0` disables large pages on Windows; `1` is the default. |
 
-Switches also accept `true`/`yes` and `false`/`no`, in any case. Variables
-named `BALD_INTERNAL_*` are for Bald's own tests and diagnostics, and may
-change or go in any release.
+Values are exact: a link refuses an empty value, a word in another case,
+`BALD_THREADS=+4`, and `BALD_CACHE=on` (rather than make a cache file named
+`on`), naming the variable. Unset one to take its default. Variables named
+`BALD_INTERNAL_*` are for Bald's own tests and diagnostics, and may change or
+go in any release.
 
 On Windows, Bald uses large pages when the account holds *Lock pages in
 memory* (`SeLockMemoryPrivilege`, granted under Local Security Policy → User

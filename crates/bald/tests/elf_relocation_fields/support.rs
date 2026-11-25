@@ -10,7 +10,7 @@ use std::process::Output;
 
 pub(crate) fn link(input: &Path, output: &Path, flags: &[&str]) -> Output {
     Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1"])
         .args(flags)
         .arg(input)
@@ -47,7 +47,7 @@ pub(crate) fn success(out: Output) {
 pub(crate) fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str]) -> Output {
     let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
         .args(["--no-fork", "--threads=1"])
         .args(flags)

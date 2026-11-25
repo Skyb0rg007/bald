@@ -18,7 +18,7 @@ use std::process::Command;
 
 fn link(tools: &str, fuse: &str, args: &[&str], out: &Path) {
     let output = Command::new("g++")
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args([tools, fuse, "-O1"])
         .args(args)
         .arg("-o")

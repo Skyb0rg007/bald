@@ -20,7 +20,7 @@ fn clang_ready() -> bool {
 
 fn link(image: &Path, objects: &[&Path], flags: &[&str], threads: &str) -> Output {
     Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(flags)
         .args(["--no-fork", "-e", "_start", threads])
         .args(objects)
@@ -558,7 +558,7 @@ fn aarch64_prel_unsigned_positive_values_are_refused_by_both_drivers() {
         for linker in [bald_executable(), lld.clone()] {
             let image = t.path("prel");
             let out = Command::new(linker)
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-T"])
                 .arg(&script)
                 .arg(&object)

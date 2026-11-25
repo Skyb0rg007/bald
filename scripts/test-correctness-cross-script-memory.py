@@ -82,7 +82,7 @@ _start:
                     if which == 'reference' or origin == 0x500000:
                         output.unlink(missing_ok=True)
                     previous = output.read_bytes() if output.exists() else None
-                    env = dict(os.environ, BALD_CACHE=str(directory / f'cache-{program}-{index}') if which == 'candidate' else 'off')
+                    env = dict(os.environ, BALD_CACHE=str(directory / f'cache-{program}-{index}') if which == 'candidate' else '0')
                     result = subprocess.run([linker, 'main.o', *args, '-o', str(output)], cwd=directory, capture_output=True, env=env)
                     if result.returncode:
                         assert (output.read_bytes() if output.exists() else None) == previous, (program, args, which, result.stderr)
@@ -92,7 +92,7 @@ _start:
                         results.append((True, (text_and_symbols(output), runtime)))
                         if which == 'candidate':
                             fresh = output.with_name(output.name + '-fresh')
-                            subprocess.run([linker, 'main.o', *args, '-o', str(fresh)], cwd=directory, check=True, capture_output=True, env=dict(os.environ, BALD_CACHE='off'))
+                            subprocess.run([linker, 'main.o', *args, '-o', str(fresh)], cwd=directory, check=True, capture_output=True, env=dict(os.environ, BALD_CACHE='0'))
                             assert fresh.read_bytes() == output.read_bytes(), (program, args, 'retained/fresh mismatch')
                 assert results[0] == results[1], (program, args, hex(origin), results)
                 pairs += 1

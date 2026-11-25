@@ -21,7 +21,7 @@ fn stack_align(image: &Path) -> String {
 fn link(t: &TestDir, program: &Path, args: &[&str], object: &Path, name: &str) -> PathBuf {
     let image = t.path(name);
     let out =
-        Command::new(program).env("BALD_CACHE", "off").args(args).arg(object).arg("-o").arg(&image).output().unwrap();
+        Command::new(program).env("BALD_CACHE", "0").args(args).arg(object).arg("-o").arg(&image).output().unwrap();
     assert!(out.status.success(), "{program:?} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     image
 }

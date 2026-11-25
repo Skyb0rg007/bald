@@ -7,7 +7,7 @@ use std::process::Command;
 
 fn link(image: &Path, objects: &[&Path], flags: &[&str]) {
     let out = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork"])
         .args(flags)
         .args(objects)

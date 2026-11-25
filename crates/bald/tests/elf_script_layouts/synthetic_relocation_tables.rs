@@ -30,7 +30,7 @@ fn link(script: &str, lld: bool, extra: &[&str]) -> Vec<u8> {
         bald_executable()
     };
     let out = Command::new(linker)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-shared", "-T"])
         .arg(t.path("s.ld"))
         .args(extra)

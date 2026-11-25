@@ -128,7 +128,7 @@ impl Options {
             return Ok(path);
         }
         ensure!(
-            self.helper.is_none() && bald_env::get(bald_env::Var::LtoAdapter).is_none(),
+            self.helper.is_none() && bald_env::lto_adapter().is_none(),
             "selected LTO helper lacks section metadata support; rebuild it"
         );
         if self.build_missing {
@@ -151,7 +151,7 @@ impl Options {
         mut probe: impl FnMut(&Path) -> Result<()>,
     ) -> Result<PathBuf> {
         let version = runtime.version();
-        if let Some(path) = self.helper.clone().or_else(|| bald_env::get(bald_env::Var::LtoAdapter).map(Into::into)) {
+        if let Some(path) = self.helper.clone().or_else(bald_env::lto_adapter) {
             probe(&path)?;
             Compiler::open(&path, runtime)?;
             return Ok(path);

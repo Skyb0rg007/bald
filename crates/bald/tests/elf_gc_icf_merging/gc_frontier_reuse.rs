@@ -42,7 +42,7 @@ fn wide_and_deep_gc_frontiers_keep_cycles_and_discard_unreachable_nodes() {
             let image = t.path("image");
             output_ok(
                 Command::new(&driver)
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", "--gc-sections", "-e", "_start", threads])
                     .arg(&object)
                     .arg("-o")

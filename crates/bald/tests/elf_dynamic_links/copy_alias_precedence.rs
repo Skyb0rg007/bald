@@ -23,7 +23,7 @@ fn link(t: &TestDir, object: &Path, libraries: &[&Path], options: &[&str], refer
     }
     output_ok(
         command
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(options)
             .arg(object)
             .args(libraries)

@@ -277,6 +277,8 @@ pub const INCREMENTAL_ARM64_CODE: u64 = 120 << 20;
 
 /// The room levels code slots take, roomiest first.
 pub const INCREMENTAL_CODE_LEVELS: u8 = 4;
+// bald-env refuses a forced level past the last.
+const _: () = assert!(bald_env::MAX_INCREMENTAL_CODE_LEVEL == INCREMENTAL_CODE_LEVELS - 1);
 
 /// How a Mach-O `--incremental` layout slots atoms: the thousandths its
 /// DWARF frames grow by, and its code's room level.
@@ -302,10 +304,8 @@ pub fn incremental_code_slot(size: u64, level: u8) -> u64 {
 /// targets reach further than any image's size limit); else the tightest.
 /// `BALD_INTERNAL_TEST_INCREMENTAL_CODE_LEVEL` picks one, for tests of small images.
 pub fn incremental_code_level(sizes: &[u64], arm64: bool) -> u8 {
-    let forced = bald_env::get_string(bald_env::Var::InternalTestIncrementalCodeLevel)
-        .and_then(|level| level.parse::<u8>().ok());
-    if let Some(level) = forced {
-        return level.min(INCREMENTAL_CODE_LEVELS - 1);
+    if let Some(level) = bald_env::incremental_code_level() {
+        return level;
     }
     let budget = if arm64 { INCREMENTAL_ARM64_CODE } else { u64::MAX };
     let fits = |level| {

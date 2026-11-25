@@ -36,7 +36,7 @@ fn full_relink_overwrites_poisoned_tail_padding() {
             &[],
         );
         let exe = t.path("out");
-        let link = || link_image(&t, "out", &["--no-fork", "--build-id=sha1"], &[("BALD_CACHE", "off")]);
+        let link = || link_image(&t, "out", &["--no-fork", "--build-id=sha1"], &[("BALD_CACHE", "0")]);
         let fresh = link();
         let inode = std::fs::metadata(&exe).unwrap().ino();
         std::fs::write(&exe, vec![0xa5; fresh.len()]).unwrap();

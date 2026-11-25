@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 fn link(t: &TestDir, object: &Path, script: &str, flags: &[&str]) -> Output {
     std::fs::write(t.path("script.ld"), script).unwrap();
     Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-T"])
         .arg(t.path("script.ld"))
         .args(flags)
@@ -54,7 +54,7 @@ fn lld_short_circuits_literal_and_deferred_arithmetic() {
                 cmd
             };
             let result = command
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .arg("-T")
                 .arg(&script)
                 .arg(&object)
@@ -205,7 +205,7 @@ fn separate_code_places_headers_in_their_own_readonly_load() {
     let object = t.obj("code.s", ".text\n.globl _start\n_start: mov $60,%eax\n xor %edi,%edi\n syscall\n", &[]);
     let image = t.path("image");
     let result = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-z", "separate-code"])
         .arg(&object)
         .arg("-o")
@@ -392,7 +392,7 @@ fn implicit_version_blocks_merge_with_earlier_versions_and_explicit_scripts_appl
         .unwrap();
         let image = t.path("versions.so");
         let mut cmd = Command::new(bald_executable());
-        cmd.env("BALD_CACHE", "off").args(["--no-fork", "-shared", "--version-script"]).arg(t.path("base.ver"));
+        cmd.env("BALD_CACHE", "0").args(["--no-fork", "-shared", "--version-script"]).arg(t.path("base.ver"));
         if explicit {
             cmd.arg("-T");
         }
@@ -420,7 +420,7 @@ fn implicit_startup_precedes_inputs_and_output_selects_the_artifact() {
     let link = |flags: &[&str]| {
         let result = Command::new(bald_executable())
             .current_dir(t.path(""))
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg(&ordinary)
             .args(flags)
@@ -459,7 +459,7 @@ fn implicit_common_allocation_and_no_cross_refs_directives_apply() {
         std::fs::write(t.path("common.ld"), directive).unwrap();
         let image = t.path("common.out");
         let result = Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .args(&flags)
             .arg(&object)
@@ -478,7 +478,7 @@ fn implicit_common_allocation_and_no_cross_refs_directives_apply() {
         t.obj("cross.s", ".text\n.globl _start\n_start: .quad data_target\n.data\ndata_target: .quad 0\n", &[]);
     std::fs::write(t.path("cross.ld"), "NOCROSSREFS(.text .data)").unwrap();
     let result = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .arg("--no-fork")
         .arg(&object)
         .arg(t.path("cross.ld"))
@@ -511,7 +511,7 @@ fn lld_ignores_empty_output_addresses_for_both_symbols_and_sections() {
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
     let image = t.path("lld-empty");
     let result = Command::new(&lld)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-T"])
         .arg(script)
         .arg(object)
@@ -645,7 +645,7 @@ fn absolute_script_expressions_take_no_relative_relocation_in_pie() {
     for (flavor, expected) in [(Vec::new(), 0), (vec!["-flavor", "gnu"], 1)] {
         let image = t.path("pie");
         let result = Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(flavor)
             .args(["--no-fork", "-pie"])
             .arg(&object)

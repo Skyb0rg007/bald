@@ -16,7 +16,7 @@ fn cold_link(image: &Path, objects: &[&Path], options: &[&str]) {
 fn cold_link_as(image: &Path, objects: &[&Path], options: &[&str], personality: &str) -> Output {
     output_ok(
         Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .env("BALD_PERSONALITY", personality)
             .args(["--no-fork", "-e", "get"])
             .args(options)

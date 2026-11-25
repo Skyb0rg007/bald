@@ -74,7 +74,8 @@ fn archive_hints_preserve_environment_controls() {
         }
         return;
     }
-    for value in ["1", "2", "8", "0", "invalid"] {
+    // bald_env::check refuses any other value before a link sizes a pool.
+    for value in ["1", "2", "8"] {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "archive_hints_preserve_environment_controls"])
             .env("BALD_TEST_ARCHIVE_WORKER_CHILD", "1")

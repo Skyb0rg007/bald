@@ -73,7 +73,7 @@ _start:
             .arg(&object)
             .arg("-o")
             .arg(&image)
-            .env("BALD_CACHE", "off");
+            .env("BALD_CACHE", "0");
         if name != "reference" {
             command.arg("--no-fork");
         }

@@ -461,9 +461,7 @@ fn contents(
                 hash.write(target.as_bytes());
             }
             hash.write(&bytes);
-            if bald_env::get(bald_env::Var::InternalEquivExplain)
-                .is_some_and(|name| name.as_encoded_bytes() == table.names[i].as_bytes())
-            {
+            if bald_env::equiv_explain().is_some_and(|name| name.as_encoded_bytes() == table.names[i].as_bytes()) {
                 let relocs: Vec<_> = kept[first..]
                     .iter()
                     .take_while(|k| k.0 < s.st_value + s.st_size)

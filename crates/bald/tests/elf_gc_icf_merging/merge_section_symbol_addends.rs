@@ -61,7 +61,7 @@ fn global_section_symbols_still_remap_merge_addends() {
                 let image = t.path("image");
                 output_ok(
                     Command::new(&driver)
-                        .env("BALD_CACHE", "off")
+                        .env("BALD_CACHE", "0")
                         .args(["--no-fork", threads])
                         .arg(&first)
                         .arg(&object)

@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 fn link(image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
     Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1"])
         .args(flags)
         .args(objects)
@@ -223,7 +223,7 @@ fn link_as(t: &TestDir, lld: bool, image: &Path, objects: &[&Path], flags: &[&st
     }
     let program = bald_as(t.dir.path(), "ld.lld");
     Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1"])
         .args(flags)
         .args(objects)

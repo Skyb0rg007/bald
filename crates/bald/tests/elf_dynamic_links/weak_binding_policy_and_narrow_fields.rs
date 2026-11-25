@@ -17,7 +17,7 @@ fn lld_driver(t: &TestDir) -> PathBuf {
 
 fn link(driver: &Path, image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
     Command::new(driver)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["-e", "_start"])
         .args(flags)
         .args(objects)
@@ -128,7 +128,7 @@ fn explicit_weak_binding_policy_still_overrides_the_lld_default() {
         let image = t.path("image");
         output_ok(
             Command::new(&driver)
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["-pie", "--dynamic-linker=/lib64/ld-linux-x86-64.so.2", "-z", policy])
                 .arg(&object)
                 .arg("-o")

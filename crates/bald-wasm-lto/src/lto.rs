@@ -122,9 +122,8 @@ impl<'a> Lto<'a> {
                     .try_fold(0_u64, |total, (path, _)| std::fs::metadata(path).map(|m| total.saturating_add(m.len())))
                     .is_ok_and(|bytes| bytes >= 256 * 1024)
             });
-            let explicit_override = opts.lto_library.is_some()
-                || opts.lto_adapter.helper.is_some()
-                || bald_env::get(bald_env::Var::LtoAdapter).is_some();
+            let explicit_override =
+                opts.lto_library.is_some() || opts.lto_adapter.helper.is_some() || bald_env::lto_adapter().is_some();
             ensure!(
                 opts.lto_backend.is_none() || !explicit_override,
                 "--lto-backend cannot be combined with --lto-library, --lto-adapter or BALD_LTO_ADAPTER"

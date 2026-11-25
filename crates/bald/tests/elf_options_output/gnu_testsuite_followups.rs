@@ -15,7 +15,7 @@ fn assemble(t: &TestDir, name: &str, source: &str) -> PathBuf {
 }
 
 fn link(linker: &Path, t: &TestDir, args: &[&str]) -> Output {
-    Command::new(linker).current_dir(t.dir.path()).env("BALD_CACHE", "off").args(args).output().unwrap()
+    Command::new(linker).current_dir(t.dir.path()).env("BALD_CACHE", "0").args(args).output().unwrap()
 }
 
 fn linkers() -> [PathBuf; 2] {

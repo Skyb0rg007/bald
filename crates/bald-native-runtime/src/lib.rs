@@ -133,10 +133,8 @@ fn run(
     let follow = !parsed.pe.lld_link && !parsed.elf.linking.ld_lld;
     let redirect = bald_special_output::redirect(&mut parsed.common.output, follow)
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;
+    bald_env::check().map_err(invalid_environment)?;
     let worker_environment = bald_env::workers();
-    if worker_environment.invalid() {
-        return Err(invalid_worker_count());
-    }
     // --verbose: the banner first, then every open the link attempts.
     if parsed.elf.linking.verbose {
         eprintln!("bald {}", env!("CARGO_PKG_VERSION"));
@@ -836,11 +834,8 @@ const LLD_HINT: &str = "this command line looks written for ld.lld; run bald thr
 
 #[cold]
 #[inline(never)]
-fn invalid_worker_count() -> CliFailure {
-    CliFailure::new(bald_error::message(
-        ErrorKind::InvalidInvocation,
-        "invalid BALD_THREADS: expected a positive integer",
-    ))
+fn invalid_environment(error: bald_env::EnvError) -> CliFailure {
+    CliFailure::new(bald_error::message(ErrorKind::InvalidInvocation, error.to_string()))
 }
 
 fn dispatch<'arg: 'link, 'link>(

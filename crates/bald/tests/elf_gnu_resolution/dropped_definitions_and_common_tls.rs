@@ -25,7 +25,7 @@ fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
 fn link_to(t: &TestDir, lld: bool, output: &str, inputs: &[&Path], flags: &[&str]) -> Output {
     let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-o"])
         .arg(t.path(output))
         .args(flags)

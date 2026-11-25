@@ -444,7 +444,10 @@ fn binding_roots_are_atomic_tail_updates_with_checked_optional_records() {
 #[test]
 fn fail_if_mismatch_agreement_is_fixed_and_optional_for_older_states() {
     let mut state = fixture();
-    let pairs = vec![(b"_CRT_STDIO_ISO_WIDE_SPECIFIERS".to_vec(), b"0".to_vec()), (b"_ITERATOR_DEBUG_LEVEL".to_vec(), b"2".to_vec())];
+    let pairs = vec![
+        (b"_CRT_STDIO_ISO_WIDE_SPECIFIERS".to_vec(), b"0".to_vec()),
+        (b"_ITERATOR_DEBUG_LEVEL".to_vec(), b"2".to_vec()),
+    ];
     state.fail_if_mismatch = Some(pairs.clone());
     let encoded = state.encode();
     let decoded = State::decode(&encoded).unwrap();

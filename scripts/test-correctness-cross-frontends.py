@@ -24,7 +24,7 @@ class Frontends(unittest.TestCase):
         for flavor in ('ld', 'ld.lld', 'lld-link', 'x86_64-w64-mingw32-ld'):
             (self.work / flavor).symlink_to(BINARY)
 
-    def run_tool(self, args, cache='off'):
+    def run_tool(self, args, cache='0'):
         return subprocess.run(list(map(str, args)), cwd=self.work, capture_output=True,
                               timeout=60, env={**os.environ, 'BALD_CACHE': cache})
 
@@ -36,7 +36,7 @@ class Frontends(unittest.TestCase):
     def pair(self, flavor, reference, args, decode=None):
         ref = self.run_tool([reference, *args, '-o', 'ref'] if flavor != 'lld-link'
                             else [reference, *args, '/out:ref'])
-        for cache in ('off', 'cache', 'cache'):
+        for cache in ('0', 'cache', 'cache'):
             out = self.work / 'out'
             previous = out.read_bytes() if out.exists() else None
             command = [self.work / flavor, '--no-fork', '--threads=1', *args, '-o', 'out']

@@ -24,7 +24,7 @@ class Regressions(unittest.TestCase):
 
     def run_cmd(self, cmd):
         p = subprocess.run(list(map(str, cmd)), cwd=self.root, capture_output=True,
-                           env={**os.environ, 'BALD_CACHE': 'off'})
+                           env={**os.environ, 'BALD_CACHE': '0'})
         self.assertEqual(p.returncode, 0, (cmd, p.stdout, p.stderr))
         return p.stdout
 

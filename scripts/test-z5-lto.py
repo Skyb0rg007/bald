@@ -19,7 +19,7 @@ class Lto(unittest.TestCase):
         self.root = Path(directory.name)
         for name in ['bald', 'ld.lld']:
             (self.root / name).symlink_to(BINARY)
-        self.env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
+        self.env = dict(os.environ, BALD_CACHE='0', DEBUGINFOD_URLS='')
 
     def tool(self, *args, code=0):
         result = subprocess.run(list(map(str, args)), cwd=self.root, env=self.env,

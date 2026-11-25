@@ -24,7 +24,7 @@ class Arguments(Audit):
         self.environment = {}
 
     def tool(self, args, cache=False):
-        env = dict(os.environ, BALD_CACHE=str(self.root/'cache') if cache else 'off')
+        env = dict(os.environ, BALD_CACHE=str(self.root/'cache') if cache else '0')
         env.pop('LDEMULATION', None)
         env.update(self.environment)
         return subprocess.run(list(map(str, args)), cwd=self.root, env=env,

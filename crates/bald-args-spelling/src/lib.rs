@@ -576,10 +576,8 @@ pub fn requested_personality(program: Option<&std::ffi::OsStr>, argv: &[&str]) -
     if program.is_some_and(names_ld_bfd) {
         return Ok(Some(false));
     }
-    match bald_env::get_string(bald_env::Var::Personality) {
-        Some(text) if !text.is_empty() => value(&text, bald_env::Var::Personality.name()).map(Some),
-        _ => Ok(None),
-    }
+    let personality = bald_env::personality().map_err(|error| error.to_string())?;
+    Ok(personality.map(|personality| personality == bald_env::Personality::Lld))
 }
 
 /// Drop `--personality=` options, which `requested_personality` has read.

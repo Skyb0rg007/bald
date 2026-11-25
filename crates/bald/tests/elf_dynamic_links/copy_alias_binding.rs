@@ -29,7 +29,7 @@ fn check(t: &TestDir, source: &str, libraries: &[&str], expected: &str, other_co
                 for reference in [true, false] {
                     let mut cc = if reference { Command::new("cc") } else { with_bald("cc", t) };
                     cc.current_dir(t.dir.path())
-                        .env("BALD_CACHE", "off")
+                        .env("BALD_CACHE", "0")
                         .args(if pie { ["-fPIE", "-pie"] } else { ["-fno-pie", "-no-pie"] })
                         .arg(format!("-Wl,--hash-style={style}"))
                         .args(["main.c", "-L.", "-Wl,-rpath-link,."])

@@ -133,7 +133,7 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
         let exe = t.path(&format!("cycle-{workers}"));
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .arg(format!("--threads={workers}"))
                 .arg("-o")
@@ -149,7 +149,7 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
         prior = Some(bytes);
     }
     let duplicate = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .arg("--no-fork")
         .arg("-o")
         .arg(t.path("duplicate"))
@@ -3263,7 +3263,7 @@ fn equal_absolute_redefinitions_are_not_duplicates() {
         }
         for (what, mut linker, links, message) in linkers {
             let out = t.path("out");
-            let result = linker.env("BALD_CACHE", "off").args(&inputs).arg("-o").arg(&out).output().unwrap();
+            let result = linker.env("BALD_CACHE", "0").args(&inputs).arg("-o").arg(&out).output().unwrap();
             let stderr = String::from_utf8_lossy(&result.stderr);
             assert_eq!(result.status.success(), links, "{what} {inputs:?}: {stderr}");
             if links {

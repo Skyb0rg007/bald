@@ -149,7 +149,7 @@ def main() -> int:
         print(f"cold-inputs: output root is {fs}, not ext4", file=sys.stderr)
         return 2
     environment = bench_env.controlled_environment()
-    environment["BALD_CACHE"] = "off"
+    environment["BALD_CACHE"] = "0"
     names = list(args.arms)
     report = {
         "schema": "bald.cold-inputs.v2",

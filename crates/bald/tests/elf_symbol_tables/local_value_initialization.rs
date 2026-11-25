@@ -46,7 +46,7 @@ fn check_values(count: usize) {
                     std::fs::remove_file(&image).unwrap();
                 }
                 let mut command = Command::new(&driver);
-                command.env("BALD_CACHE", "off").args(["--no-fork", "--build-id=none", threads]);
+                command.env("BALD_CACHE", "0").args(["--no-fork", "--build-id=none", threads]);
                 if discard {
                     command.arg("--discard-all");
                 }

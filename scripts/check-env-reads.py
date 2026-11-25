@@ -3,7 +3,8 @@
 
 Production code reads the environment through `bald_env` (its `Var` enum
 lists every variable). Tests, benchmarks, build scripts and build tooling
-may read the environment directly. Each `BALD_*` variable in `Var` is either
+may read the environment directly. Outside bald-env, a Bald variable is read
+through its typed reader, not as a raw value. Each `BALD_*` variable in `Var` is either
 in the README's table or named `BALD_INTERNAL_*`, which carries no stability
 promise.
 """
@@ -24,6 +25,14 @@ EXEMPT_CRATES = {
 }
 EXEMPT_PREFIXES = ("bald-test-support-",)
 
+# A Bald variable's raw value, outside bald-env: its typed reader parses it
+# there. Bald's handshakes between its own processes keep their formats with
+# the code that writes them.
+RAW_BALD = re.compile(
+    r"\bbald_env::(?:get|get_string|is_set)\s*\(\s*(?:bald_env::)?Var::"
+    r"(?!InternalGccMakeRoute\b|InternalEarlyExitWorker\b)"
+    r"(?:Cache|Personality|LtoAdapter|LargePages|Threads|Internal\w+)\b"
+)
 ACCESS = re.compile(
     r"\benv::(?:var|var_os|vars|vars_os|set_var|remove_var)\b"
     r"|\b(?:getenv|GetEnvironmentVariable[AW]?|environ)\b"
@@ -71,7 +80,8 @@ def accesses(source: Path) -> tuple[list[int], list[Path]]:
     regions, modules = test_regions(code)
     lines = [
         code.count("\n", 0, match.start()) + 1
-        for match in ACCESS.finditer(code)
+        for pattern in (ACCESS, RAW_BALD)
+        for match in pattern.finditer(code)
         if not any(start <= match.start() < end for start, end in regions)
     ]
     directory = source.parent if source.name in ("lib.rs", "main.rs", "mod.rs") else source.with_suffix("")
@@ -119,7 +129,8 @@ def main(root: Path | None = None) -> int:
     for entry in found:
         print(entry)
     if found:
-        print("env-reads: add the variable to bald_env::Var and read it with bald_env::get")
+        print("env-reads: add the variable to bald_env::Var and read it through bald_env;"
+              " a Bald variable through its typed reader there")
         return 1
     if problems := naming(root):
         for entry in problems:

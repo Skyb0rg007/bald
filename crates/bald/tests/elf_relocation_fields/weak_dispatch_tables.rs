@@ -42,7 +42,7 @@ fn branch_threading_preserves_dispatch_literals_and_their_retained_relocations()
                 for optimized in [false, true] {
                     let image = t.path("chain-table");
                     let mut command = Command::new(&linker);
-                    command.env("BALD_CACHE", "off").arg("--emit-relocs");
+                    command.env("BALD_CACHE", "0").arg("--emit-relocs");
                     if linker == bald_executable() {
                         command.args([
                             "--no-fork",
@@ -136,7 +136,7 @@ fn weak_plt_relative_dispatch_tables_reach_the_loader_bound_function() {
                     for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
                         let image = t.path("dispatch");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "off").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
+                        command.env("BALD_CACHE", "0").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
                         if linker == bald_executable() {
                             command.args(["--no-fork", threads]);
                         }
@@ -201,7 +201,7 @@ fn i386_weak_dispatch_table_entries_name_the_plt_and_keep_rel_addends() {
                 for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
                     let image = t.path("dispatch32");
                     let mut command = Command::new(&linker);
-                    command.env("BALD_CACHE", "off").args(["-m", "elf_i386", pie]);
+                    command.env("BALD_CACHE", "0").args(["-m", "elf_i386", pie]);
                     if linker == bald_executable() {
                         command.args(["--no-fork", threads]);
                     }

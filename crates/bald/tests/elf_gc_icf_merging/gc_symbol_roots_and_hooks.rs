@@ -10,7 +10,7 @@ use std::process::Command;
 fn cold_link(t: &TestDir, output: &Path, options: &[&str]) {
     output_ok(
         Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg("-o")
             .arg(output)

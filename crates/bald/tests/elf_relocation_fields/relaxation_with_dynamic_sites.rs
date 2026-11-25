@@ -53,7 +53,7 @@ fn weak_large_model_calls_use_the_plt_without_acquiring_a_canonical_address() {
                         }
                         let image = t.path("consumer");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "off").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
+                        command.env("BALD_CACHE", "0").args([pie, "--dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
                         if linker == bald_executable() {
                             command.args(["--no-fork", threads]);
                         }
@@ -148,7 +148,7 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
                     for threads in ["--threads=1", "--threads=4"] {
                         let image = t.path("image");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "off").arg(personality).args([mode, "-Bsymbolic", "-z", "notext"]);
+                        command.env("BALD_CACHE", "0").arg(personality).args([mode, "-Bsymbolic", "-z", "notext"]);
                         if linker == bald_executable() {
                             command.args(["--no-fork", threads]);
                         }
@@ -204,7 +204,7 @@ fn symbolic_relocations_in_relaxed_code_follow_their_sites() {
         for threads in ["--threads=1", "--threads=4"] {
             let image = t.path("consumer");
             let mut command = Command::new(&linker);
-            command.env("BALD_CACHE", "off").args([mode, "-z", "notext"]);
+            command.env("BALD_CACHE", "0").args([mode, "-z", "notext"]);
             if linker == bald_executable() {
                 command.args(["--no-fork", threads]);
             }

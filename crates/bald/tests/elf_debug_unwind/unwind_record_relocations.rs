@@ -9,7 +9,7 @@ use std::process::Command;
 
 fn link(linker: &Path, objects: &[PathBuf], image: &Path, threads: &str, relax: bool) {
     let mut command = Command::new(linker);
-    command.env("BALD_CACHE", "off");
+    command.env("BALD_CACHE", "0");
     if linker == bald_executable() {
         command.args(["--no-fork", threads]);
     }

@@ -26,7 +26,7 @@ class CatalogedTen(unittest.TestCase):
         self.root = Path(directory.name)
         for name in ['bald', *REFS]:
             (self.root / name).symlink_to(BINARY)
-        self.env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
+        self.env = dict(os.environ, BALD_CACHE='0', DEBUGINFOD_URLS='')
         self.obj('entry', '.text\n.globl _start\n_start: ret\n'
                  '.section .note.GNU-stack,"",@progbits\n')
 

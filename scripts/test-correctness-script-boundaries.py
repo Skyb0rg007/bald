@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='bald-script-boundaries-') as tmp:
         for explicit in [False, True]:
             flags = (['-flavor', 'gnu'] if lld else []) + ['--no-fork', '--threads=1']
             route = ['-T', 'case.ld'] if explicit else ['case.ld']
-            def run(extra=(), cache='off'):
+            def run(extra=(), cache='0'):
                 return subprocess.run([str(binary), *flags, *route, *extra], cwd=root,
                                       env=dict(os.environ, BALD_CACHE=cache), capture_output=True, timeout=30)
             for size in [1048575, 1048576, 1048577, 2097152]:
@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix='bald-script-boundaries-') as tmp:
         for name in names:
             destination(directory, name).write_bytes(b'preserve')
 
-    def execute(argv, directory, cache='off'):
+    def execute(argv, directory, cache='0'):
         return subprocess.run(list(map(str, argv)), cwd=directory,
                               env=dict(os.environ, BALD_CACHE=cache),
                               capture_output=True, timeout=30)

@@ -23,7 +23,7 @@ class Scripts(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         (self.root / 'ld.lld').symlink_to(BINARY)
-        self.env = dict(os.environ, BALD_CACHE='off', BALD_RELINK_CACHE='off')
+        self.env = dict(os.environ, BALD_CACHE='0', BALD_RELINK_CACHE='off')
         self.obj('start', '.text\n.global _start\n_start: mov $60,%eax; mov $23,%edi; syscall\n')
 
     def run_tool(self, *args):

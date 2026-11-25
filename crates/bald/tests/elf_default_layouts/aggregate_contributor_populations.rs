@@ -14,7 +14,7 @@ fn command(t: &TestDir, lld: bool, reference: bool) -> Option<Command> {
         (true, true) => reference_lld(Flavor::LdLld),
         (false, false) => {
             let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "off").arg("--no-fork");
+            command.env("BALD_CACHE", "0").arg("--no-fork");
             if !reference_default_execstack(t) {
                 command.args(["-z", "execstack-if-needed"]);
             }
@@ -23,7 +23,7 @@ fn command(t: &TestDir, lld: bool, reference: bool) -> Option<Command> {
         (true, false) => {
             let alias = bald_as(t.dir.path(), "ld.lld");
             let mut command = Command::new(alias);
-            command.env("BALD_CACHE", "off");
+            command.env("BALD_CACHE", "0");
             command
         }
     })

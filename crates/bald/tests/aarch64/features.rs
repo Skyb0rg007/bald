@@ -220,7 +220,7 @@ fn lld_memtag_spellings_match_lld() {
             reference_lld(Flavor::LdLld)
         } else {
             let mut command = Command::new(driver.join("ld.lld"));
-            command.env("BALD_CACHE", "off").arg("--no-fork");
+            command.env("BALD_CACHE", "0").arg("--no-fork");
             command
         };
         let out = command.args(["-e", "_start", "-o"]).arg(a.path(out)).args(flags).arg(&obj).output().unwrap();

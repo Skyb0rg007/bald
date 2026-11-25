@@ -59,7 +59,7 @@ class FifthTen(previous.FourthTen):
                             '.globl other\n.type other,@function\nother: ret\n.size other,.-other\n')
             self.run_tool([self.root / 'ld.lld', '--incremental', '--stats', '-o', 'out', grow])
         warm = (self.root / 'out').read_bytes()
-        self.env['BALD_CACHE'] = 'off'
+        self.env['BALD_CACHE'] = '0'
         self.run_tool([self.root / 'ld.lld', '--incremental', '-o', 'out', grow])
         self.assertEqual(warm, (self.root / 'out').read_bytes())
 
@@ -79,7 +79,7 @@ class FifthTen(previous.FourthTen):
             self.run_tool([self.root / 'bald', '--incremental', '-o', 'out', obj, '-T', 's.ld'])
             self.assertEqual(self.dump('.text')[-16:], bytes(16))
         warm, addresses = self.dump('.text'), self.symbols()
-        self.env['BALD_CACHE'] = 'off'
+        self.env['BALD_CACHE'] = '0'
         self.run_tool([self.root / 'bald', '--incremental', '-o', 'out', obj, '-T', 's.ld'])
         self.assertEqual(warm, self.dump('.text'))
         self.assertEqual(addresses, self.symbols())

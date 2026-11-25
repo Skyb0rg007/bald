@@ -62,7 +62,7 @@ fn s390x_weak_plt_literals_and_short_calls_use_the_allocated_entry() {
                         let image = t.path("image");
                         output_ok(
                             Command::new(bald_executable())
-                                .env("BALD_CACHE", "off")
+                                .env("BALD_CACHE", "0")
                                 .args([
                                     "--no-fork",
                                     mode,

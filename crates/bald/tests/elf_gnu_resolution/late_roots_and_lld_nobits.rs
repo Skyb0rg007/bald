@@ -19,7 +19,7 @@ fn late_gnu_roots_follow_transitive_metadata() {
         .unwrap();
         let mut command = Command::new(bald_executable());
         command
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["--no-fork", "--gc-sections"])
             .args(&t.objects)
             .arg("-o")
@@ -54,7 +54,7 @@ fn lld_nobits_never_evaluates_captured_data() {
         std::os::unix::fs::symlink(bald_executable(), &alias).unwrap();
         output_ok(
             Command::new(alias)
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .arg("-T")
                 .arg(script)
                 .args(&t.objects)

@@ -41,7 +41,7 @@ fn check_runtime(loader: &Path, library: &Path, name: &str, expected: i32) {
 fn cold_link(t: &TestDir, linker: &Path, library: &Path, flags: &[&str]) {
     output_ok(
         Command::new(linker)
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["--no-fork", "-shared"])
             .args(flags)
             .arg("-o")

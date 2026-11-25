@@ -30,7 +30,7 @@ class NativeIdentities(unittest.TestCase):
 
     def run_tool(self, args, *, cwd=None, env=None, success=True):
         result = subprocess.run(list(map(os.fspath, args)), cwd=cwd or self.root,
-            env={**os.environ, 'BALD_CACHE': 'off', **(env or {})}, capture_output=True, timeout=90)
+            env={**os.environ, 'BALD_CACHE': '0', **(env or {})}, capture_output=True, timeout=90)
         if success:
             self.assertEqual(result.returncode, 0, (args, result.stderr))
         return result

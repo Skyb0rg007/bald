@@ -17,7 +17,7 @@ fn missing_file_symbols_are_synthesized_without_shifting_relocation_targets() {
         for unique in [false, true] {
             let image = t.path("image");
             let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "off").args(["--no-fork", "--emit-relocs"]);
+            command.env("BALD_CACHE", "0").args(["--no-fork", "--emit-relocs"]);
             if unique {
                 command.args(["-z", "unique-symbol"]);
             }
@@ -65,7 +65,7 @@ fn retained_got_relocations_describe_the_relaxed_instruction_and_addend() {
                         command.arg("--no-fork");
                         command
                     };
-                    command.env("BALD_CACHE", "off").arg("--emit-relocs");
+                    command.env("BALD_CACHE", "0").arg("--emit-relocs");
                     if !relax {
                         command.arg("--no-relax");
                     }

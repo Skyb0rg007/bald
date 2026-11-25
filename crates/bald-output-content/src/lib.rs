@@ -285,18 +285,18 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             // Every cached link records where its erratum fixes went (an in-place
             // patch needs them; Ubuntu's AArch64 GCC asks for them by default).
             let a53 = (copy.inputs.record_a53 && layout.relocation.arch.is_aarch64())
-            .then(|| {
-                copy.inputs.reuse.and_then(|_| {
-                    bald_elf_incr_errata::record::Capture::new(
-                        output,
-                        copy.inputs.files,
-                        copy.inputs.cache,
-                        (layout.relocation.placements, layout.relocation.outsecs, copy.inputs.slots),
-                        layout.stubs.patches,
-                    )
+                .then(|| {
+                    copy.inputs.reuse.and_then(|_| {
+                        bald_elf_incr_errata::record::Capture::new(
+                            output,
+                            copy.inputs.files,
+                            copy.inputs.cache,
+                            (layout.relocation.placements, layout.relocation.outsecs, copy.inputs.slots),
+                            layout.stubs.patches,
+                        )
+                    })
                 })
-            })
-            .flatten();
+                .flatten();
             write_synthetic(
                 output,
                 debug_blobs,

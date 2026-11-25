@@ -332,7 +332,7 @@ pub fn prepare(context: &InputContext<'_>, plan: &mut bald_input_cache_patch::Pa
     if !needed(context, plan)? {
         return Ok(());
     }
-    let limits = crate::ctf_limits()?;
+    let limits = crate::ctf_limits();
     let file = std::fs::File::open(context.cache_read().output_path().context("no CTF output")?)?;
     // SAFETY: the fast proof authenticated this output. Both local handles
     // drop before staging probes the executable's write lease.

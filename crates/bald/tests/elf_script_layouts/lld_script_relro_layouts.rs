@@ -60,13 +60,13 @@ fn link(t: &TestDir, linker: Linker, args: &[&str], out: &str) -> PathBuf {
         Linker::BaldLld => {
             let ld_lld = bald_as(t.dir.path(), "ld.lld");
             let mut command = Command::new(ld_lld);
-            command.env("BALD_CACHE", "off").arg("--no-fork");
+            command.env("BALD_CACHE", "0").arg("--no-fork");
             command
         }
         Linker::Lld => reference_lld(Flavor::LdLld),
         Linker::BaldGnu => {
             let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "off").arg("--no-fork");
+            command.env("BALD_CACHE", "0").arg("--no-fork");
             command
         }
         Linker::Gnu => Command::new(system_ld().unwrap()),

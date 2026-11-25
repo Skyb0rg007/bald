@@ -61,7 +61,7 @@ fn check_legacy_slots(count: u64) {
                     for linker in [Path::new("ld").to_path_buf(), bald_executable()] {
                         let image = t.path("hooks");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "off").args([
+                        command.env("BALD_CACHE", "0").args([
                             "-pie",
                             "--dynamic-linker",
                             "/lib64/ld-linux-x86-64.so.2",
@@ -124,7 +124,7 @@ fn check_subalign(count: u64) {
                 let image = t.path("subalign");
                 let mut command = Command::new(bald_executable());
                 command
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args([
                         "--no-fork",
                         threads,
@@ -212,7 +212,7 @@ fn check_deferred(count: usize) {
                         for threads in ["--threads=1", "--threads=4"] {
                             let image = t.path("relaxed");
                             let mut command = Command::new(bald_executable());
-                            command.env("BALD_CACHE", "off").args([
+                            command.env("BALD_CACHE", "0").args([
                                 "--no-fork",
                                 threads,
                                 mode,

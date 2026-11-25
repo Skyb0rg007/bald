@@ -21,7 +21,7 @@ ARGS = PARSER.parse_args()
 BINARY = ARGS.binary.resolve()
 FORMAT = os.environ.get('BALD_TEST_FORMAT')
 assert FORMAT in (None, 'elf', 'pe'), FORMAT
-ENV = {**os.environ, 'BALD_CACHE': 'off', 'LC_ALL': 'C.UTF-8'}
+ENV = {**os.environ, 'BALD_CACHE': '0', 'LC_ALL': 'C.UTF-8'}
 PAIRS = 0
 
 

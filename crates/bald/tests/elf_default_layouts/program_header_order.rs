@@ -34,7 +34,7 @@ fn common(a: &[String], b: &[String]) -> (Vec<String>, Vec<String>) {
 
 fn gcc(gcc: &str, tools: &str, fuse: &str, args: &[&str], out: &Path) {
     let output =
-        Command::new(gcc).env("BALD_CACHE", "off").args([tools, fuse]).args(args).arg("-o").arg(out).output().unwrap();
+        Command::new(gcc).env("BALD_CACHE", "0").args([tools, fuse]).args(args).arg("-o").arg(out).output().unwrap();
     assert!(output.status.success(), "{tools} {fuse} {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 

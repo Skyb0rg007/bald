@@ -9,7 +9,7 @@ use std::process::Command;
 fn link(t: &TestDir, name: &str, objects: &[&Path], flags: &[&str]) -> std::path::PathBuf {
     let path = t.path(name);
     let out = Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=2"])
         .args(flags)
         .args(objects)

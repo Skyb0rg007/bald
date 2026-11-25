@@ -136,10 +136,10 @@ if [ -n "$LARGE_CPP_ROOT" ]; then
         fi
         cd "$LARGE_CPP_ROOT/$workload"
         echo "pgo-corpus: large-cpp/$workload"
-        BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
+        BALD_CACHE=0 run_bald @rsp -o "$T/large-cpp.out"
         case $workload in
             clang-release|blender-release)
-                BALD_CACHE=off run_bald @rsp -o "$T/large-cpp.out"
+                BALD_CACHE=0 run_bald @rsp -o "$T/large-cpp.out"
                 ;;
         esac
         rm -f "$T/large-cpp.out"

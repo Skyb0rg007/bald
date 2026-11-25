@@ -78,7 +78,7 @@ fn split_stack_objects_link_in_gnu_mode_and_are_rejected_by_lld_final_links() {
                 let image = t.path("split-out");
                 let _ = std::fs::remove_file(&image);
                 let output = Command::new(&linker)
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(&flags)
                     .arg(&ordinary)
                     .args(["-u", "split_function"])
@@ -136,7 +136,7 @@ fn gcc_split_stack_program_runs_when_linked_by_the_gnu_personality() {
     let exe = t.path("deep");
     output_ok(
         Command::new("gcc")
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .arg(format!("-B{}/", bin.display()))
             .args(["-O0", "-fsplit-stack"])
             .arg(&source)

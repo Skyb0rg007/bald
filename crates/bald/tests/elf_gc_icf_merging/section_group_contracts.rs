@@ -96,7 +96,7 @@ fn scripted_partial_links_keep_comdat_members_apart_as_gnu_ld_does() {
         let partial = t.path("partial.o");
         output_ok(
             Command::new(&linker)
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["-r", "-T"])
                 .arg(&script)
                 .args(&t.objects)
@@ -158,12 +158,7 @@ fn linkonce_sections_dedupe_against_single_member_comdat_groups() {
         for (inputs, code) in [([&group, &linkonce], 1), ([&linkonce, &group], 2)] {
             let exe = t.path("thunk");
             output_ok(
-                Command::new(&linker)
-                    .env("BALD_CACHE", "off")
-                    .args(["-m", "elf_i386"])
-                    .args(inputs)
-                    .arg("-o")
-                    .arg(&exe),
+                Command::new(&linker).env("BALD_CACHE", "0").args(["-m", "elf_i386"]).args(inputs).arg("-o").arg(&exe),
                 "linkonce against a group",
             );
             let status = match Command::new(&exe).status() {

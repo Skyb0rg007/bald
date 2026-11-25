@@ -27,7 +27,7 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
         let path = t.path(&name);
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--no-fork", "-shared", "-soname", &name, "-o"])
                 .arg(&path)
                 .arg(if index == 16 { &target } else { &importer })
@@ -41,7 +41,7 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
     for supplied in [false, true] {
         let exe = t.path(if supplied { "audit-good" } else { "audit-bad" });
         let mut link = with_bald("gcc", &t);
-        link.env("BALD_CACHE", "off")
+        link.env("BALD_CACHE", "0")
             .args(["-Wl,--no-fork", "-Wl,--no-as-needed", "-Wl,--no-allow-shlib-undefined", "-Wl,-rpath,$ORIGIN", "-o"])
             .arg(&exe)
             .arg(&main)
@@ -75,7 +75,7 @@ fn repeated_dso_imports_keep_each_error_origin_and_accept_late_providers() {
     }
     for mut link in linkers {
         let linked = link
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args([
                 "-Wl,--no-as-needed",
                 "-Wl,--fatal-warnings",

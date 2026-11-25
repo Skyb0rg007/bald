@@ -15,11 +15,16 @@ pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
 mod verify;
 
 pub fn main(link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>, wasm: Option<WasmLink>) {
+    // Refuse a malformed variable before anything reads one.
+    let checked = bald_env::check()
+        .map_err(|error| CliFailure::new(bald_error::message(ErrorKind::InvalidInvocation, error.to_string())));
     #[cfg(unix)]
-    if let Some(verifier) = bald_env::verify_output() {
+    if checked.is_ok()
+        && let Some(verifier) = bald_env::verify_output()
+    {
         verify::link_then_verify(&verifier);
     }
-    let completion = match run(link, wasm) {
+    let completion = match checked.and_then(|()| run(link, wasm)) {
         Ok(completion) => completion,
         Err(failure) => {
             let program = std::env::args_os().next();

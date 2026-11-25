@@ -102,7 +102,7 @@ pub fn native_relink_hashes(hashes: ArgumentHashes, coff: bool, lib_env: bool, t
     for value in [
         Some(std::ffi::OsString::from(format)),
         bald_env::get(bald_env::Var::Path),
-        bald_env::get(bald_env::Var::LtoAdapter),
+        bald_env::lto_adapter().map(std::path::PathBuf::into_os_string),
         (!coff).then(|| bald_env::get(bald_env::Var::ZeroArDate)).flatten(),
         std::env::current_exe().ok().map(|p| p.into_os_string()),
         (coff && lib_env).then(|| bald_env::get(bald_env::Var::Lib)).flatten(),

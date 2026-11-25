@@ -12,7 +12,7 @@ import subprocess
 
 def run(argv):
     p = subprocess.run(list(map(str, argv)), capture_output=True, timeout=60,
-                       env=dict(os.environ, BALD_CACHE="off"))
+                       env=dict(os.environ, BALD_CACHE="0"))
     return {'argv': list(map(str, argv)), 'status': p.returncode,
             'stdout': p.stdout.decode(errors='backslashreplace'),
             'stderr': p.stderr.decode(errors='backslashreplace')}

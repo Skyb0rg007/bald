@@ -36,7 +36,7 @@ fn pause(refused: u32) -> u32 {
 /// refusals would space anything: so a fuzzer has links that are not
 /// tried, that rest, and that keep what the next one patches.
 fn eager() -> bool {
-    bald_env::get(bald_env::Var::InternalReplaceSpacing).is_some_and(|value| value == "eager")
+    bald_env::replace_spacing() == bald_env::ReplaceSpacing::Eager
 }
 
 /// The refusals in a row from which the links not tried rest: 16 links or
@@ -73,7 +73,7 @@ impl Record {
     /// a link does must not follow from how long another took where links
     /// are compared with one another: a test suite turns this off.
     pub fn of(cache: Option<&Path>) -> Self {
-        let spaced = bald_env::get(bald_env::Var::InternalReplaceSpacing).is_none_or(|value| value != "0");
+        let spaced = bald_env::replace_spacing() != bald_env::ReplaceSpacing::Off;
         Self::at(cache.filter(|_| spaced))
     }
 

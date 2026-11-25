@@ -85,7 +85,7 @@ int main(void) {
                 let image = t.path("executable");
                 output_ok(
                     Command::new("cc")
-                        .env("BALD_CACHE", "off")
+                        .env("BALD_CACHE", "0")
                         .arg(format!("-B{}", driver.display()))
                         .args([pie, "-Wl,--no-fork", "-Wl,-z,dynamic-undefined-weak", &format!("-Wl,{threads}")])
                         .arg(&main)
@@ -143,7 +143,7 @@ int main(int argc, char **argv) {
             for report_all in [false, true] {
                 let consumer = t.path("consumer.so");
                 let mut command = Command::new(&linker);
-                command.env("BALD_CACHE", "off").arg("-shared");
+                command.env("BALD_CACHE", "0").arg("-shared");
                 if linker == bald_executable() {
                     command.args(["--no-fork", "--threads=4"]);
                 }
@@ -198,7 +198,7 @@ fn cross_target_weak_tls_slots_name_the_runtime_symbol() {
         let image = t.path("image");
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args([
                     "--no-fork",
                     "-pie",
@@ -232,7 +232,7 @@ fn locally_resolved_weak_tls_does_not_gain_dynamic_records() {
             for loader in [false, true] {
                 let image = t.path("image");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args(["--no-fork", "-pie", "-e", "get"]);
+                command.env("BALD_CACHE", "0").args(["--no-fork", "-pie", "-e", "get"]);
                 if loader {
                     command.args(["--dynamic-linker=/runtime/loader", "-z", "nodynamic-undefined-weak"]);
                 }
@@ -279,7 +279,7 @@ fn imported_tls_index_without_interpreter_keeps_both_records_and_the_plt() {
         for interpreter in [false, true] {
             let image = t.path("consumer");
             let mut command = Command::new(&linker);
-            command.env("BALD_CACHE", "off").args(["-pie", "-e", "get"]);
+            command.env("BALD_CACHE", "0").args(["-pie", "-e", "get"]);
             if linker == bald_executable() {
                 command.arg("--no-fork");
             }

@@ -90,10 +90,15 @@ fn the_option_overrides_names_and_the_environment() {
 #[test]
 fn unknown_personalities_are_errors() {
     let Some(t) = two_providers() else { return };
-    for (env, args) in [(None, &["--personality=bfd"][..]), (Some("gold"), &[][..])] {
+    for (env, args, expected) in [
+        (None, &["--personality=bfd"][..], "expected 'gnu' or 'lld'"),
+        (Some("gold"), &[][..], r#"invalid BALD_PERSONALITY="gold": expected gnu or lld"#),
+        (Some("GNU"), &[][..], r#"invalid BALD_PERSONALITY="GNU": expected gnu or lld"#),
+        (Some(""), &[][..], "BALD_PERSONALITY is empty"),
+    ] {
         let output = link(&t, &bald_executable(), env, args);
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("expected 'gnu' or 'lld'"), "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
     }
 }

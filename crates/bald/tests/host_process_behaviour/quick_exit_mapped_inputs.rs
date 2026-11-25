@@ -19,7 +19,7 @@ fn large_inputs_produce_the_same_image_across_exit_paths() {
             let image = t.path("image");
             output_ok(
                 Command::new(bald_executable())
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", "--strip-debug", "--build-id=none", threads, exit, "-o"])
                     .arg(&image)
                     .arg(&first)

@@ -47,7 +47,7 @@ fn link(dir: &Path, driver: Driver, reference: bool, inputs: &[&str], whole: boo
             }
         }
     }
-    command.current_dir(dir).env("BALD_CACHE", "off").args(inputs).output().unwrap()
+    command.current_dir(dir).env("BALD_CACHE", "0").args(inputs).output().unwrap()
 }
 
 fn success(output: &Output, driver: Driver, reference: bool, name: &str) {

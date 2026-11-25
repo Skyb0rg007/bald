@@ -38,7 +38,7 @@ fn labels_inside_surviving_unwind_records_keep_their_byte_offsets() {
                     command
                 };
                 output_ok(
-                    command.env("BALD_CACHE", "off").arg(&object).arg("-o").arg(&image),
+                    command.env("BALD_CACHE", "0").arg(&object).arg("-o").arg(&image),
                     "link interior unwind label",
                 );
                 assert_eq!(run(&image).status.code(), Some(0), "{binding}/{reference}");
@@ -97,12 +97,7 @@ int main(int argc, char **argv) {
             command
         };
         output_ok(
-            command
-                .env("BALD_CACHE", "off")
-                .args(["-shared", "--hash-style=both"])
-                .arg(&object)
-                .arg("-o")
-                .arg(&library),
+            command.env("BALD_CACHE", "0").args(["-shared", "--hash-style=both"]).arg(&object).arg("-o").arg(&library),
             "link unwind exports",
         );
         output_ok(Command::new(&consumer).arg(&library), "load unwind exports");

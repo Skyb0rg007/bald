@@ -31,7 +31,7 @@ fn eight_aligned_property_sections_frame_foreign_notes_by_eight() {
     );
     let exe = t.path("image");
     output_ok(
-        Command::new(bald_executable()).env("BALD_CACHE", "off").arg("-o").arg(&exe).arg(&object),
+        Command::new(bald_executable()).env("BALD_CACHE", "0").arg("-o").arg(&exe).arg(&object),
         "link 8-aligned property notes",
     );
     let text = notes(&exe);
@@ -84,7 +84,7 @@ fn lld_section_offset_minus_one_is_compared_in_the_offset_domain() {
             Command::new(bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld))
         } else {
             let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "off").args(["-flavor", "gnu"]);
+            command.env("BALD_CACHE", "0").args(["-flavor", "gnu"]);
             command
         };
         output_ok(command.arg("-T").arg(&script).arg(&object).arg("-o").arg(&exe), "link section-end sentinels");

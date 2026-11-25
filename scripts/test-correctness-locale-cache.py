@@ -18,7 +18,7 @@ class LocaleCache(Audit):
         self.environment = {}
 
     def tool(self, args, cache=False):
-        env = dict(os.environ, BALD_CACHE=str(self.root/'cache') if cache else 'off')
+        env = dict(os.environ, BALD_CACHE=str(self.root/'cache') if cache else '0')
         for name in ['LDEMULATION', 'LC_ALL', 'LC_CTYPE', 'LC_COLLATE', 'LANG', 'LOCPATH']:
             env.pop(name, None)
         if self.locale is not None:

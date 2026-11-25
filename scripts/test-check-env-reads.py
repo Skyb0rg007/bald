@@ -33,6 +33,8 @@ class EnvReadTests(unittest.TestCase):
             'use std::env;\nfn f() { env::var("X").ok(); }',
             "fn f() { unsafe { std::env::remove_var(NAME) } }",
             "fn f() { unsafe { libc::getenv(name) }; }",
+            "fn f() { bald_env::get(bald_env::Var::InternalReplaceSpacing); }",
+            "fn f() { bald_env::get_string(Var::Personality); }",
         ]:
             with self.subTest(source=source):
                 status, output = self.run_tree({"crates/a/Cargo.toml": "", "crates/a/src/lib.rs": source})
@@ -54,6 +56,11 @@ class EnvReadTests(unittest.TestCase):
             "crates/a/src/outside/deeper.rs": 'fn f() { std::env::var_os("X"); }',
             "crates/a/tests/t.rs": 'fn f() { std::env::var_os("X"); }',
             "crates/a/build.rs": 'fn main() { std::env::var("OUT_DIR"); }',
+            "crates/b/Cargo.toml": "",
+            "crates/b/src/lib.rs": (
+                "fn f() { bald_env::get(bald_env::Var::Path); }\n"
+                "fn g() { bald_env::get(bald_env::Var::InternalEarlyExitWorker); }\n"
+            ),
             "crates/bald-env/Cargo.toml": "",
             "crates/bald-env/src/lib.rs": 'fn f() { std::env::var_os("X"); }',
             "crates/bald-test-support-x/Cargo.toml": "",

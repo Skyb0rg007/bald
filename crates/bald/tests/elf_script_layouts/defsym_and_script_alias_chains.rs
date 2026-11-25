@@ -11,7 +11,7 @@ use std::process::Command;
 
 fn link(linker: &Path, output: &Path, inputs: &[PathBuf], flags: &[&str]) {
     output_ok(
-        Command::new(linker).env("BALD_CACHE", "off").arg("--no-fork").args(flags).arg("-o").arg(output).args(inputs),
+        Command::new(linker).env("BALD_CACHE", "0").arg("--no-fork").args(flags).arg("-o").arg(output).args(inputs),
         "cold alias link",
     );
 }
@@ -178,7 +178,7 @@ fn seeded_alias_cycles_keep_gnu_assignment_order_and_unseeded_cycles_fail() {
         );
         assert_eq!(run(&output).status.code(), Some(23));
         let result = Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args([
                 "--no-fork",
                 "--defsym=alias=missing_a",

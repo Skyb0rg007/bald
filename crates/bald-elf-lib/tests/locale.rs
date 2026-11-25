@@ -9,7 +9,7 @@ fn embedded_calls_match_bytes_in_every_environment_locale() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "embedded_calls_match_bytes_in_every_environment_locale", "--test-threads=1"])
             .env(CHILD, "1")
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .env_remove("LDEMULATION")
             .status()
             .unwrap();

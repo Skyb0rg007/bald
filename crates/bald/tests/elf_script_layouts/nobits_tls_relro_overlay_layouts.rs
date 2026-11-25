@@ -16,7 +16,7 @@ fn check(source: &str, script: &str, flags: &[&str]) -> Vec<u8> {
         exe
     };
     let output = Command::new(exe)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-T"])
         .arg(t.path("script.ld"))
         .args([] as [&str; 0])

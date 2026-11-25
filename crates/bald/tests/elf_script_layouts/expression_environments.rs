@@ -12,7 +12,7 @@ fn link(linker: &Path, t: &TestDir, name: &str, script: &str, args: &[&str]) -> 
     std::fs::write(&script_path, script).unwrap();
     let out = t.path(name);
     let output = Command::new(linker)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .arg("-T")
         .arg(&script_path)
         .args(args)
@@ -72,7 +72,7 @@ fn early_division_checks_read_command_line_segment_starts() {
     // Without the option the script's own zero still fails, as in GNU ld.
     std::fs::write(t.path("default.t"), script).unwrap();
     let output = Command::new(&bald)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .arg("-T")
         .arg(t.path("default.t"))
         .args(&t.objects)

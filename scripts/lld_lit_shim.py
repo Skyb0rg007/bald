@@ -82,7 +82,7 @@ def main():
         os.execv(ref, [ref, *args])
     env = dict(os.environ)
     if os.environ.get("BALD_LIT_CACHE") != "on":
-        env["BALD_CACHE"] = "off"
+        env["BALD_CACHE"] = "0"
     if mode == "strict":
         os.execve(bald, [bald, *args], env)
 

@@ -140,7 +140,7 @@ fn check(target: &str) {
                     let image = t.path("image");
                     output_ok(
                         Command::new(bald_executable())
-                            .env("BALD_CACHE", "off")
+                            .env("BALD_CACHE", "0")
                             .env("BALD_PERSONALITY", personality)
                             .args([
                                 "--no-fork",
@@ -182,7 +182,7 @@ fn check(target: &str) {
             for policy in ["-z", "--no-dynamic-linker"] {
                 let image = t.path("local");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").env("BALD_PERSONALITY", personality).args([
+                command.env("BALD_CACHE", "0").env("BALD_PERSONALITY", personality).args([
                     "--no-fork",
                     "-pie",
                     "--no-relax",

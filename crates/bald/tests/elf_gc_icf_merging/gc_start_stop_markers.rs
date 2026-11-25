@@ -43,7 +43,7 @@ fn marker_queries_keep_distinct_lengths_siblings_and_missing_weak_bounds() {
         for threads in ["--threads=1", "--threads=8"] {
             let output = t.path("lengths");
             let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "off").args(["--no-fork", threads, "-o"]).arg(&output).args(&t.objects);
+            command.env("BALD_CACHE", "0").args(["--no-fork", threads, "-o"]).arg(&output).args(&t.objects);
             if gc {
                 command.args(["--gc-sections", "-z", "nostart-stop-gc"]);
             }
@@ -80,7 +80,7 @@ fn renamed_markers_become_undefined_when_their_section_is_collected() {
                 let output = t.path("out");
                 let mut command = Command::new(bald_executable());
                 command
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", "--gc-sections", "--start-stop", "-z", mode, threads])
                     .arg("-o")
                     .arg(&output)
@@ -125,7 +125,7 @@ fn weak_renamed_markers_of_collected_sections_are_zero() {
         let output = t.path("weak");
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--no-fork", "--gc-sections", "--start-stop", threads, "-o"])
                 .arg(&output)
                 .args(&t.objects),
@@ -160,7 +160,7 @@ fn explicit_marker_roots_survive_start_stop_gc() {
                 let output = t.path("root");
                 output_ok(
                     Command::new(bald_executable())
-                        .env("BALD_CACHE", "off")
+                        .env("BALD_CACHE", "0")
                         .args(["--no-fork", "--gc-sections", "-z", "start-stop-gc", threads, root, marker, "-o"])
                         .arg(&output)
                         .args(&t.objects),
@@ -204,7 +204,7 @@ fn private_markers_need_live_references_in_shared_libraries() {
             for threads in ["--threads=1", "--threads=8"] {
                 let library = t.path("private.so");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args(["--no-fork", "-shared", "--gc-sections", "-z", "defs", threads]);
+                command.env("BALD_CACHE", "0").args(["--no-fork", "-shared", "--gc-sections", "-z", "defs", threads]);
                 if visibility == "version-local" {
                     command.arg(format!("--version-script={}", script.display()));
                 }

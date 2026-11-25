@@ -42,7 +42,7 @@ fn icf_drops_the_link_order_metadata_of_folded_functions() {
     source.push_str(".section .note.GNU-stack,\"\",@progbits\n");
     t.compile("pfe.s", &source, &[]);
     for flavor in ["ld", "ld.lld"] {
-        for cache in ["off", "on"] {
+        for cache in ["0", "on"] {
             for _ in 0..2 {
                 let output = t.path(&format!("out-{flavor}"));
                 // "on": a relink cache inside the test directory.
@@ -84,7 +84,7 @@ fn markers_only_a_shared_library_names_are_defined_and_exported() {
     let shared = t.path("libspan.so");
     output_ok(
         Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["-shared", "-soname", "libspan.so", "-o"])
             .arg(&shared)
             .arg(&library),
@@ -103,7 +103,7 @@ fn markers_only_a_shared_library_names_are_defined_and_exported() {
             let output = t.path("out");
             let mut command = Command::new(bald_as(t.dir.path(), flavor));
             command
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["-z", "now", "-rpath"])
                 .arg(t.dir.path())
                 .args(["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-o"])
@@ -157,7 +157,7 @@ fn gc_keeps_jcr() {
         let output = t.path("out");
         output_ok(
             Command::new(bald_as(t.dir.path(), flavor))
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["--gc-sections", "-o"])
                 .arg(&output)
                 .args(&t.objects),
@@ -193,7 +193,7 @@ fn lld_wrap_redirects_references_to_a_files_own_definition() {
     // ld.lld redirects every reference to `foo`; GNU ld only undefined ones.
     for (flavor, status) in [("ld.lld", 13), ("ld", 3)] {
         for (gc, cache) in [false, true].into_iter().flat_map(|gc| {
-            [(gc, "off"), (gc, "on"), (gc, "on")] // cold, then a warm relink
+            [(gc, "0"), (gc, "on"), (gc, "on")] // cold, then a warm relink
         }) {
             let output = t.path(&format!("out-{flavor}-{gc}"));
             let cache = match cache {
@@ -239,7 +239,7 @@ fn icf_on_arm_drops_the_unwind_entries_of_folded_functions() {
         let output = t.path(&format!("out{icf}"));
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .args(["-static", icf, "-o"])
                 .arg(&output)
                 .arg(&object),
@@ -259,7 +259,7 @@ fn icf_on_arm_drops_the_unwind_entries_of_folded_functions() {
 fn meta_records(t: &TestDir, flavor: &str, args: &[&str], objects: &[&Path]) -> Option<i32> {
     let output = t.path(&format!("meta-{flavor}"));
     let result = Command::new(bald_as(t.dir.path(), flavor))
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(args)
         .arg("-o")
         .arg(&output)
@@ -337,7 +337,7 @@ fn link_order_metadata_of_a_losing_comdat_copy_goes_with_it() {
         assert_eq!(meta_records(&t, "ld", &["-z", "notext"], &objects), Some(3));
         let partial = t.path("partial.o");
         let result = Command::new(bald_as(t.dir.path(), "ld"))
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["-r", "-o"])
             .arg(&partial)
             .args(&objects[1..])

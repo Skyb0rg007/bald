@@ -22,7 +22,7 @@ fn inserted_cursor_replays_each_following_default_assignment() {
                 for (linker, path) in [(bald_executable(), &image), ("ld".into(), &reference)] {
                     output_ok(
                         Command::new(linker)
-                            .env("BALD_CACHE", "off")
+                            .env("BALD_CACHE", "0")
                             .arg(&object)
                             .arg("-T")
                             .arg(&script)
@@ -53,7 +53,7 @@ fn plt_payload_in_same_name_insert_host_has_file_storage() {
     let library = t.obj("lib.s", ".globl callee\ncallee: ret\n", &[]);
     let shared = t.path("lib.so");
     output_ok(
-        Command::new(bald_executable()).env("BALD_CACHE", "off").arg("-shared").arg(&library).arg("-o").arg(&shared),
+        Command::new(bald_executable()).env("BALD_CACHE", "0").arg("-shared").arg(&library).arg("-o").arg(&shared),
         "shared",
     );
     let object = t.obj(
@@ -73,7 +73,7 @@ fn plt_payload_in_same_name_insert_host_has_file_storage() {
                 let image = t.path("plt");
                 output_ok(
                     Command::new(bald_executable())
-                        .env("BALD_CACHE", "off")
+                        .env("BALD_CACHE", "0")
                         .arg(mode)
                         .arg("--dynamic-linker=/lib64/ld-linux-x86-64.so.2")
                         .arg(&object)
@@ -126,7 +126,7 @@ fn empty_data_pie_exports_all_default_bounds_with_section_identity() {
                 let image = t.path("empty");
                 output_ok(
                     Command::new(bald_executable())
-                        .env("BALD_CACHE", "off")
+                        .env("BALD_CACHE", "0")
                         .args(["-pie", "-E", "-z", flag])
                         .arg(&object)
                         .arg("-o")

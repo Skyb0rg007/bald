@@ -37,7 +37,7 @@ fn cached_candidates_keep_folding_when_the_prefilter_switches_on_and_off() {
                     if cached {
                         command.env("BALD_CACHE", &cache);
                     } else {
-                        command.env("BALD_CACHE", "off");
+                        command.env("BALD_CACHE", "0");
                     }
                     output_ok(&mut command, "link ICF prefilter cache transition");
                     assert_eq!(run(&image).status.code(), Some(42));

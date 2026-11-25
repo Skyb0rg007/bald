@@ -22,7 +22,7 @@ class FirstY(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix='bald-first-y-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
+        self.env = dict(os.environ, BALD_CACHE='0', DEBUGINFOD_URLS='')
         for mode in ['bald', 'ld.lld', 'ld64.lld']:
             (self.root / mode).symlink_to(BINARY)
 
@@ -203,7 +203,7 @@ class FirstY(unittest.TestCase):
             if add_reference:
                 self.assertIn(struct.pack('<q', 32 - 0x8000), got)
         warm = (self.root / 'out').read_bytes()
-        self.env['BALD_CACHE'] = 'off'
+        self.env['BALD_CACHE'] = '0'
         self.run_tool([*arguments, extra, obj])
         self.assertEqual(warm, (self.root / 'out').read_bytes())
 

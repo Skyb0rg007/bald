@@ -68,7 +68,7 @@ fn relr_split_settles_after_odd_output_bases_and_input_alignment() {
                 let image = t.path("bald.so");
                 let mut command = Command::new(&linker);
                 command
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", "-shared", "-z", "pack-relative-relocs", "-T"])
                     .arg(&script);
                 if deferred {

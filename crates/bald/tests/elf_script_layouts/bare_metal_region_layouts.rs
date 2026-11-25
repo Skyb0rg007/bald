@@ -28,7 +28,7 @@ fn link(t: &TestDir, object: &Path, script: &str, flags: &[&str], lld: bool) -> 
     let image = t.path("image");
     let _ = std::fs::remove_file(&image);
     let out = Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-T"])
         .arg(t.path("script.ld"))
         .args(flags)

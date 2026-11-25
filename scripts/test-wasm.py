@@ -7446,7 +7446,7 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
                                    *inputs, '-o', output, ok=not failure)
                     expected_why = why.read_bytes() if why.exists() else None
                     for threads in (1,4):
-                        for cache in ('off',str(self.dir/'observe.cache')):
+                        for cache in ('0',str(self.dir/'observe.cache')):
                             why.unlink(missing_ok=True)
                             previous = output.read_bytes() if output.exists() else None
                             actual = run(BINARY, '--no-entry', *exports, *flags, '--threads='+str(threads),
@@ -7471,7 +7471,7 @@ console.log(JSON.stringify([i?[i.module,i.name]:null,e?e.name:null]));''',out).s
                 self.assertIn(b'result',saved)
                 report.write_text('corrupt previous report')
                 run(BINARY,*flags,root,archive,'-o',output,
-                    env={**os.environ,'BALD_CACHE':'off'})
+                    env={**os.environ,'BALD_CACHE':'0'})
                 self.assertEqual(saved,report.read_bytes())
 
 

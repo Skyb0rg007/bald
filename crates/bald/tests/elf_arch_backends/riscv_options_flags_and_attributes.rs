@@ -26,7 +26,7 @@ fn compile(dir: &Path, name: &str, march: &str, source: &str) -> Option<PathBuf>
 fn link(dir: &Path, flavor: &str, args: &[&str], inputs: &[&Path], out: &str) -> Output {
     let program = bald_as(dir, flavor);
     Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "--threads=1", "-o"])
         .arg(dir.join(out))
         .args(args)

@@ -44,7 +44,7 @@ fn large_discarded_groups_preserve_debug_twins_without_blocking_the_writer_pool(
             }
             output_ok(
                 Command::new(&driver)
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", threads, "--build-id=none"])
                     .arg(&root)
                     .args(&copies)

@@ -50,7 +50,7 @@ fn link(t: &TestDir, linker: &Path, flags: &[&str]) -> PathBuf {
     let script = t.path("symbols.ld");
     let mut command = Command::new(linker);
     command
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-shared", "-Bsymbolic"])
         .args(flags)
         .arg("-o")
@@ -68,7 +68,7 @@ fn partial_link(t: &TestDir, linker: &Path) -> PathBuf {
     let object = t.path("partial.o");
     output_ok(
         Command::new(linker)
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["--no-fork", "-r", "-o"])
             .arg(&object)
             .args(&t.objects)
@@ -79,7 +79,7 @@ fn partial_link(t: &TestDir, linker: &Path) -> PathBuf {
     let output = t.path("library.so");
     output_ok(
         Command::new(linker)
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["--no-fork", "-shared", "-Bsymbolic", "-o"])
             .arg(&output)
             .arg(&object),
@@ -239,7 +239,7 @@ fn absolute_values_in_section_bodies_do_not_acquire_relative_relocations() {
                     command.arg("--personality=gnu");
                 }
                 command
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", "-shared", "-Bsymbolic", "--strip-all", "-o"])
                     .arg(&library)
                     .args(&t.objects);

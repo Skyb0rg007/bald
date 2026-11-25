@@ -44,7 +44,7 @@ fn small_member_edges_keep_file_ids_across_pipeline_and_cache_paths() {
     for (driver, linker) in [bald_executable(), lld].into_iter().enumerate() {
         for threads in ["--threads=1", "--threads=8"] {
             let cache_path = t.path(&format!("cache-{driver}-{threads}"));
-            for cache in [std::path::Path::new("off"), &cache_path, &cache_path] {
+            for cache in [std::path::Path::new("0"), &cache_path, &cache_path] {
                 let image = t.path("image");
                 output_ok(
                     Command::new(&linker)

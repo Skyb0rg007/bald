@@ -30,7 +30,7 @@ fn retain_symbols_file_matches_complete_local_names() {
             let image = t.path("image");
             output_ok(
                 Command::new(&driver)
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .args(["--no-fork", "-e", "_start", threads, "--retain-symbols-file"])
                     .arg(&keep)
                     .arg(&object)

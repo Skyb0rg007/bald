@@ -48,7 +48,7 @@ def main() -> None:
     binaries = [str(Path(b).resolve()) for b in sys.argv[3:]]
     out_dir.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(AMBIENT)}
-    env["BALD_CACHE"] = "off"
+    env["BALD_CACHE"] = "0"
     scores = [[] for _ in binaries]
     for workload, mode, extra, rounds in WORKLOADS:
         cwd = root / workload

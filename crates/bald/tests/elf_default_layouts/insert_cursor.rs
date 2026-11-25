@@ -120,7 +120,7 @@ bss_value: .zero 3
             let image = t.path(output);
             let mut command = Command::new(program);
             command
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .env("BALD_PERSONALITY", "gnu")
                 .args(["--no-dynamic-linker", "-e", "_start", "-T"])
                 .arg(t.path("insert.ld"))

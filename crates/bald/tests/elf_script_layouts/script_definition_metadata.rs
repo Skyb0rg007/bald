@@ -10,7 +10,7 @@ use std::process::Command;
 
 fn link(linker: &Path, output: &Path, inputs: &[PathBuf], flags: &[&str]) {
     output_ok(
-        Command::new(linker).env("BALD_CACHE", "off").args(flags).arg("-o").arg(output).args(inputs),
+        Command::new(linker).env("BALD_CACHE", "0").args(flags).arg("-o").arg(output).args(inputs),
         "cold definition-metadata link",
     );
 }

@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 fn link(t: &TestDir, objects: &[&Path], script: &str, flags: &[&str]) -> Output {
     std::fs::write(t.path("script.ld"), script).unwrap();
     Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .env("BALD_PERSONALITY", "gnu")
         .args(flags)
         .args(["--no-fork", "-T"])

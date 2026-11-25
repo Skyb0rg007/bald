@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 fn link(t: &TestDir, lld: bool, output: &str, args: &[&str], inputs: &[&Path]) -> Output {
     let program = if lld { bald_as(t.dir.path(), "ld.lld") } else { bald_executable() };
     Command::new(program)
-        .env("BALD_CACHE", "off")
+        .env("BALD_CACHE", "0")
         .args(["--no-fork", "-o"])
         .arg(t.path(output))
         .args(args)

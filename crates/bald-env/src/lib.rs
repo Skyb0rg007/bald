@@ -139,7 +139,8 @@ pub fn get(var: Var) -> Option<OsString> {
     std::env::var_os(var.name())
 }
 
-/// The value as Unicode; a non-Unicode value reads as unset.
+/// The value as Unicode; a non-Unicode value reads as unset. For the
+/// toolchain conventions only: Bald's own variables have parsers below.
 pub fn get_string(var: Var) -> Option<String> {
     std::env::var(var.name()).ok()
 }
@@ -169,46 +170,130 @@ pub fn mimalloc_set(option: &str) -> bool {
     })
 }
 
-/// A switch's spelling, in any case: `0`, `off`, `false` or `no` is off;
-/// `1`, `on`, `true` or `yes` is on. Anything else is neither.
-fn switch(value: &[u8]) -> Option<bool> {
-    let is = |words: [&str; 4]| words.iter().any(|word| value.eq_ignore_ascii_case(word.as_bytes()));
-    if is(["0", "off", "false", "no"]) {
-        Some(false)
-    } else if is(["1", "on", "true", "yes"]) {
-        Some(true)
-    } else {
-        None
+/// A Bald variable's value that its parser refused.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EnvError {
+    var: Var,
+    value: OsString,
+    expected: &'static str,
+}
+
+impl EnvError {
+    pub fn var(&self) -> Var {
+        self.var
     }
 }
 
-/// Windows: `BALD_LARGE_PAGES=0` (or another [`switch`] spelling of off)
-/// disables large pages. Read without allocating, since the allocator asks.
+impl std::fmt::Display for EnvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.var.name();
+        if self.value.is_empty() {
+            write!(f, "{name} is empty: unset it, or set it to {}", self.expected)
+        } else {
+            write!(f, "invalid {name}={:?}: expected {}", self.value.to_string_lossy(), self.expected)
+        }
+    }
+}
+
+impl std::error::Error for EnvError {}
+
+type Parsed<T> = Result<T, EnvError>;
+
+/// Every Bald variable's value, parsed as the link will read it: the first
+/// refused value, if any. Links run this before reading the environment, so
+/// the readers below can trust what they find; Bald's own handshakes between
+/// its processes are left to the code that writes them.
+pub fn check() -> Result<(), EnvError> {
+    cache_mode_value(Var::Cache, get(Var::Cache))?;
+    personality()?;
+    worker_config_value(get(Var::Threads))?;
+    lto_adapter_value(get(Var::LtoAdapter))?;
+    switch(Var::LargePages)?;
+    ctf_limits_value()?;
+    replace_spacing_value()?;
+    defs_trace_value()?;
+    equiv_explain_value()?;
+    incremental_code_level_value()?;
+    branch_range_value(get(Var::InternalTestAarch64BranchRange))?;
+    switch(Var::InternalTestPeReplace)?;
+    switch(Var::InternalTestCommitCrash)?;
+    verify_output_value()?;
+    Ok(())
+}
+
+/// A value [`check`] would have refused, met by a reader after it.
+#[cold]
+fn checked<T>(result: Parsed<T>) -> T {
+    result.unwrap_or_else(|error| panic!("{error} (the environment changed after bald_env::check)"))
+}
+
+fn refuse<T>(var: Var, value: OsString, expected: &'static str) -> Parsed<T> {
+    Err(EnvError { var, value, expected })
+}
+
+/// The value of `var`, which may be unset but not empty.
+fn present(var: Var, value: Option<OsString>, expected: &'static str) -> Parsed<Option<OsString>> {
+    match value {
+        Some(value) if value.is_empty() => refuse(var, value, expected),
+        value => Ok(value),
+    }
+}
+
+/// Which of `allowed` the value of `var` is, spelled exactly.
+fn words(var: Var, allowed: &[&'static str], expected: &'static str) -> Parsed<Option<&'static str>> {
+    words_value(var, get(var), allowed, expected)
+}
+
+fn words_value(
+    var: Var,
+    value: Option<OsString>,
+    allowed: &[&'static str],
+    expected: &'static str,
+) -> Parsed<Option<&'static str>> {
+    let Some(value) = present(var, value, expected)? else {
+        return Ok(None);
+    };
+    match allowed.iter().find(|&&word| value == word) {
+        Some(&word) => Ok(Some(word)),
+        None => refuse(var, value, expected),
+    }
+}
+
+/// An on/off switch: `0` or `1`, or unset.
+fn switch(var: Var) -> Parsed<Option<bool>> {
+    Ok(words(var, &["0", "1"], "0 or 1")?.map(|word| word == "1"))
+}
+
+/// A decimal count in `range`: ASCII digits only, without a sign, spaces or
+/// leading zeros.
+fn count(
+    var: Var,
+    value: Option<OsString>,
+    range: std::ops::RangeInclusive<u64>,
+    expected: &'static str,
+) -> Parsed<Option<u64>> {
+    let Some(value) = present(var, value, expected)? else {
+        return Ok(None);
+    };
+    let digits = value.as_encoded_bytes();
+    let canonical = digits.iter().all(u8::is_ascii_digit) && (digits == b"0" || digits[0] != b'0');
+    match value.to_str().filter(|_| canonical).and_then(|text| text.parse().ok()) {
+        Some(number) if range.contains(&number) => Ok(Some(number)),
+        _ => refuse(var, value, expected),
+    }
+}
+
+/// Windows: `BALD_LARGE_PAGES=0` disables large pages. Read without
+/// allocating, since the allocator asks; [`check`] refuses any other value
+/// but `1`.
 #[cfg(windows)]
 pub fn large_pages_disabled() -> bool {
     use windows_sys::Win32::System::Environment::GetEnvironmentVariableW;
-    let mut setting = [0u16; 6];
+    let mut setting = [0u16; 2];
     // SAFETY: the name is a static NUL-terminated wide string and the buffer
-    // holds the six units passed.
-    let length = unsafe { GetEnvironmentVariableW(windows_sys::core::w!("BALD_LARGE_PAGES"), setting.as_mut_ptr(), 6) };
-    // A value that fits returns its length, below the buffer's; a longer one
-    // returns the size it needs, and no spelling of a switch is that long.
-    large_pages_off(setting.get(..length as usize).unwrap_or_default())
-}
-
-#[cfg(any(windows, test))]
-fn large_pages_off(value: &[u16]) -> bool {
-    let mut bytes = [0u8; 5];
-    if value.len() > bytes.len() {
-        return false;
-    }
-    for (byte, &unit) in bytes.iter_mut().zip(value) {
-        let Ok(ascii) = u8::try_from(unit) else {
-            return false;
-        };
-        *byte = ascii;
-    }
-    switch(&bytes[..value.len()]) == Some(false)
+    // holds the two units passed.
+    let length = unsafe { GetEnvironmentVariableW(windows_sys::core::w!("BALD_LARGE_PAGES"), setting.as_mut_ptr(), 2) };
+    length == 1 && setting[0] == u16::from(b'0')
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -216,10 +301,6 @@ pub enum CacheMode {
     Default,
     Disabled,
     Path(PathBuf),
-}
-
-fn parse<T: std::str::FromStr>(var: Var) -> Option<T> {
-    get_string(var)?.parse().ok()
 }
 
 /// The relink cache mode for a link; `unprovable` turns it off. The cache
@@ -230,20 +311,27 @@ pub fn cache(unprovable: bool) -> CacheMode {
     if unprovable {
         return CacheMode::Disabled;
     }
-    cache_mode_value(get(Var::Cache))
+    checked(cache_mode_value(Var::Cache, get(Var::Cache)))
 }
 
-fn cache_mode_value(value: Option<OsString>) -> CacheMode {
-    match value {
-        None => CacheMode::Default,
-        // An empty value reads as unset; so do spellings of on, which
-        // would otherwise name a cache file `1` or `on`.
-        Some(value) if value.is_empty() => CacheMode::Default,
-        Some(value) if switch(value.as_encoded_bytes()) == Some(true) => CacheMode::Default,
-        Some(value) if switch(value.as_encoded_bytes()) == Some(false) => CacheMode::Disabled,
-        Some(value) if !holds_cache(Path::new(&value)) => CacheMode::Disabled,
-        Some(value) => CacheMode::Path(PathBuf::from(value)),
-    }
+const CACHE_VALUES: &str = "0 or a path";
+
+/// `0` turns the cache off and anything else names it, except a word that
+/// reads as a switch: `BALD_CACHE=on` would otherwise make a cache file
+/// named `on`.
+fn cache_mode_value(var: Var, value: Option<OsString>) -> Parsed<CacheMode> {
+    let Some(value) = present(var, value, CACHE_VALUES)? else {
+        return Ok(CacheMode::Default);
+    };
+    let switch = ["1", "on", "off", "true", "false", "yes", "no"];
+    Ok(match value {
+        value if value == "0" => CacheMode::Disabled,
+        value if switch.iter().any(|word| value.as_encoded_bytes().eq_ignore_ascii_case(word.as_bytes())) => {
+            return refuse(var, value, CACHE_VALUES);
+        }
+        value if !holds_cache(Path::new(&value)) => CacheMode::Disabled,
+        value => CacheMode::Path(PathBuf::from(value)),
+    })
 }
 
 /// Whether a relink cache may live at `path`. A device or FIFO
@@ -263,71 +351,165 @@ pub fn default_cache_path(output: &Path) -> Option<PathBuf> {
     holds_cache(&path).then_some(path)
 }
 
+/// ELF linking behaviour.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Personality {
+    Gnu,
+    Lld,
+}
+
+/// `BALD_PERSONALITY`: `gnu` or `lld`. Read while parsing arguments, so it
+/// answers for itself rather than through [`check`].
+pub fn personality() -> Result<Option<Personality>, EnvError> {
+    Ok(words(Var::Personality, &["gnu", "lld"], "gnu or lld")?.map(|word| match word {
+        "gnu" => Personality::Gnu,
+        _ => Personality::Lld,
+    }))
+}
+
+/// `BALD_LTO_ADAPTER`: the LLVM LTO helper's path.
+pub fn lto_adapter() -> Option<PathBuf> {
+    checked(lto_adapter_value(get(Var::LtoAdapter)))
+}
+
+fn lto_adapter_value(value: Option<OsString>) -> Parsed<Option<PathBuf>> {
+    Ok(present(Var::LtoAdapter, value, "a path")?.map(PathBuf::from))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LayoutConfig {
     pub aarch64_branch_range: i64,
 }
 
 pub fn layout() -> LayoutConfig {
-    LayoutConfig { aarch64_branch_range: aarch64_branch_range() }
+    LayoutConfig { aarch64_branch_range: checked(branch_range_value(get(Var::InternalTestAarch64BranchRange))) }
 }
 
-/// What `BALD_THREADS` asks for.
+/// What `BALD_THREADS` asks for: a worker count, or nothing.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct WorkerConfig(Workers);
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum Workers {
-    #[default]
-    Unset,
-    /// Set, but not to a positive count.
-    Invalid,
-    Threads(usize),
-}
+pub struct WorkerConfig(Option<usize>);
 
 impl WorkerConfig {
     pub fn threads(self) -> Option<usize> {
-        match self.0 {
-            Workers::Threads(threads) => Some(threads),
-            Workers::Unset | Workers::Invalid => None,
-        }
+        self.0
     }
 
     pub fn configured(self) -> bool {
-        self.0 != Workers::Unset
-    }
-
-    pub fn invalid(self) -> bool {
-        self.0 == Workers::Invalid
+        self.0.is_some()
     }
 }
 
 pub fn workers() -> WorkerConfig {
-    worker_config_value(get(Var::Threads))
+    checked(worker_config_value(get(Var::Threads)))
 }
 
-fn worker_config_value(raw: Option<OsString>) -> WorkerConfig {
-    let Some(raw) = raw else {
-        return WorkerConfig(Workers::Unset);
-    };
-    let threads = raw.to_str().and_then(|value| value.parse().ok()).filter(|&threads| threads > 0);
-    WorkerConfig(threads.map_or(Workers::Invalid, Workers::Threads))
+fn worker_config_value(value: Option<OsString>) -> Parsed<WorkerConfig> {
+    let threads = count(Var::Threads, value, 1..=usize::MAX as u64, "a positive integer")?;
+    Ok(WorkerConfig(threads.map(|threads| threads as usize)))
 }
 
 /// The AArch64 `b`/`bl` reach. Tests may narrow it to force veneers and
-/// thunks; widening it would emit branches the hardware cannot take, so
-/// out-of-range values are ignored.
+/// thunks; widening it would emit branches the hardware cannot take.
 const AARCH64_BRANCH_RANGE: i64 = 1 << 27;
 
-fn aarch64_branch_range() -> i64 {
-    branch_range_value(parse(Var::InternalTestAarch64BranchRange))
+fn branch_range_value(value: Option<OsString>) -> Parsed<i64> {
+    let range = count(
+        Var::InternalTestAarch64BranchRange,
+        value,
+        1..=AARCH64_BRANCH_RANGE as u64,
+        "a positive integer up to 134217728",
+    )?;
+    Ok(range.map_or(AARCH64_BRANCH_RANGE, |range| range as i64))
 }
 
-fn branch_range_value(value: Option<i64>) -> i64 {
-    value.filter(|range| (1..=AARCH64_BRANCH_RANGE).contains(range)).unwrap_or(AARCH64_BRANCH_RANGE)
+/// Overrides of the merged-CTF resource limits; `None` keeps a default.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CtfLimits {
+    pub bytes: Option<usize>,
+    pub strings: Option<usize>,
+    pub types: Option<usize>,
+    pub references: Option<usize>,
+    pub dictionaries: Option<usize>,
 }
 
-/// ld64's reproducible debug-map timestamps; only the exact value `0` opts out.
+pub fn ctf_limits() -> CtfLimits {
+    checked(ctf_limits_value())
+}
+
+fn ctf_limits_value() -> Parsed<CtfLimits> {
+    let limit = |var, most| -> Parsed<Option<usize>> {
+        Ok(count(var, get(var), 1..=most, "a positive integer that fits the limit")?.map(|n| n as usize))
+    };
+    let most = usize::MAX as u64;
+    Ok(CtfLimits {
+        bytes: limit(Var::InternalCtfMaxBytes, most)?,
+        strings: limit(Var::InternalCtfMaxStrings, most)?,
+        // A CTF type ID has 31 bits.
+        types: limit(Var::InternalCtfMaxTypes, 0x7fff_ffff)?,
+        references: limit(Var::InternalCtfMaxReferences, most)?,
+        dictionaries: limit(Var::InternalCtfMaxDictionaries, most)?,
+    })
+}
+
+/// How a relink spaces out patch attempts after refusals.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReplaceSpacing {
+    /// Unset: spaced by how recent refusals came.
+    Spaced,
+    /// `eager`: every refusal counts, however soon it came.
+    Eager,
+    /// `0`: no spacing, so no link's choice follows from another's timing.
+    Off,
+}
+
+pub fn replace_spacing() -> ReplaceSpacing {
+    checked(replace_spacing_value())
+}
+
+fn replace_spacing_value() -> Parsed<ReplaceSpacing> {
+    Ok(match words(Var::InternalReplaceSpacing, &["0", "eager"], "0 or eager")? {
+        None => ReplaceSpacing::Spaced,
+        Some("eager") => ReplaceSpacing::Eager,
+        Some(_) => ReplaceSpacing::Off,
+    })
+}
+
+/// `BALD_INTERNAL_DEFS_TRACE=1`: report where shared-library definition maps
+/// are first built.
+pub fn defs_trace() -> bool {
+    checked(defs_trace_value())
+}
+
+fn defs_trace_value() -> Parsed<bool> {
+    Ok(switch(Var::InternalDefsTrace)?.unwrap_or(false))
+}
+
+/// The section whose ICF equivalence hash is explained on stderr.
+pub fn equiv_explain() -> Option<OsString> {
+    checked(equiv_explain_value())
+}
+
+fn equiv_explain_value() -> Parsed<Option<OsString>> {
+    present(Var::InternalEquivExplain, get(Var::InternalEquivExplain), "a section name")
+}
+
+/// The highest incremental code-reserve level; `bald-input-types` has one
+/// level more than this.
+pub const MAX_INCREMENTAL_CODE_LEVEL: u8 = 3;
+
+/// A forced incremental code-reserve level, for tests of small images.
+pub fn incremental_code_level() -> Option<u8> {
+    checked(incremental_code_level_value())
+}
+
+fn incremental_code_level_value() -> Parsed<Option<u8>> {
+    let var = Var::InternalTestIncrementalCodeLevel;
+    let level = count(var, get(var), 0..=u64::from(MAX_INCREMENTAL_CODE_LEVEL), "a level from 0 to 3")?;
+    Ok(level.map(|level| level as u8))
+}
+
+/// ld64's reproducible debug-map timestamps; only the exact value `0` opts
+/// out, as with ld64.lld.
 pub fn macho_zero_ar_date() -> bool {
     get(Var::ZeroArDate).is_none_or(|value| value != "0")
 }
@@ -335,20 +517,24 @@ pub fn macho_zero_ar_date() -> bool {
 /// Whether a PE relink may re-place changed objects. Tests set
 /// `BALD_INTERNAL_TEST_PE_REPLACE=0` to prove the in-place patch alone.
 pub fn pe_replace() -> bool {
-    get(Var::InternalTestPeReplace).is_none_or(|value| value != "0")
+    checked(switch(Var::InternalTestPeReplace)).unwrap_or(true)
 }
 
 /// Whether a patch commit aborts just before its final cache marker. Tests
 /// set `BALD_INTERNAL_TEST_COMMIT_CRASH=1` to prove such a crash fails closed.
 pub fn commit_crash() -> bool {
-    get(Var::InternalTestCommitCrash).is_some_and(|value| value == "1")
+    checked(switch(Var::InternalTestCommitCrash)).unwrap_or(false)
 }
 
 /// The program that checks every output a test link writes, from
 /// `BALD_INTERNAL_VERIFY_OUTPUT`. Test runs set it to make each link run in a
 /// child process and hand its command line to the program afterwards.
-pub fn verify_output() -> Option<std::ffi::OsString> {
-    get(Var::InternalVerifyOutput).filter(|program| !program.is_empty())
+pub fn verify_output() -> Option<OsString> {
+    checked(verify_output_value())
+}
+
+fn verify_output_value() -> Parsed<Option<OsString>> {
+    present(Var::InternalVerifyOutput, get(Var::InternalVerifyOutput), "a program")
 }
 
 /// The variable `verify_output` reads, which the checked child must not see.
@@ -370,31 +556,58 @@ mod tests {
         assert_eq!(names.len(), Var::ALL.len());
     }
 
+    fn os(text: &str) -> Option<OsString> {
+        Some(OsString::from(text))
+    }
+
     #[test]
-    fn cache_mode_distinguishes_disable_from_shared_path() {
-        assert_eq!(cache_mode_value(None), CacheMode::Default);
-        for off in ["0", "off", "OFF", "false", "no"] {
-            assert_eq!(cache_mode_value(Some(OsString::from(off))), CacheMode::Disabled, "{off}");
+    fn cache_takes_zero_or_a_path_and_refuses_switch_words() {
+        let cache = |text: Option<OsString>| cache_mode_value(Var::Cache, text);
+        assert_eq!(cache(None), Ok(CacheMode::Default));
+        assert_eq!(cache(os("0")), Ok(CacheMode::Disabled));
+        assert_eq!(cache(os("/tmp/shared.cache")), Ok(CacheMode::Path(PathBuf::from("/tmp/shared.cache"))));
+        assert_eq!(cache(os("cache-dir")), Ok(CacheMode::Path(PathBuf::from("cache-dir"))));
+        for refused in ["", "1", "on", "OFF", "off", "True", "false", "yes", "no"] {
+            let error = cache(os(refused)).unwrap_err();
+            assert_eq!(error.var(), Var::Cache, "{refused:?}");
         }
-        for on in ["", "1", "on", "True", "yes"] {
-            assert_eq!(cache_mode_value(Some(OsString::from(on))), CacheMode::Default, "{on:?}");
+    }
+
+    #[test]
+    fn errors_name_the_variable_and_what_it_takes() {
+        let error = cache_mode_value(Var::Cache, os("on")).unwrap_err();
+        assert_eq!(error.to_string(), r#"invalid BALD_CACHE="on": expected 0 or a path"#);
+        let error = cache_mode_value(Var::Cache, os("")).unwrap_err();
+        assert_eq!(error.to_string(), "BALD_CACHE is empty: unset it, or set it to 0 or a path");
+    }
+
+    #[test]
+    fn words_must_be_spelled_exactly() {
+        let personality = |text| words_value(Var::Personality, os(text), &["gnu", "lld"], "gnu or lld");
+        assert_eq!(personality("gnu"), Ok(Some("gnu")));
+        assert_eq!(personality("lld"), Ok(Some("lld")));
+        for refused in ["", "GNU", "Lld", " gnu", "gnu ", "bfd"] {
+            assert!(personality(refused).is_err(), "{refused:?}");
         }
-        assert_eq!(
-            cache_mode_value(Some(OsString::from("/tmp/shared.cache"))),
-            CacheMode::Path(PathBuf::from("/tmp/shared.cache"))
-        );
+        let large_pages = |text| words_value(Var::LargePages, os(text), &["0", "1"], "0 or 1");
+        assert_eq!(large_pages("0"), Ok(Some("0")));
+        assert_eq!(large_pages("1"), Ok(Some("1")));
+        for refused in ["", "off", "00", "true", "2"] {
+            assert!(large_pages(refused).is_err(), "{refused:?}");
+        }
+        assert_eq!(words_value(Var::LargePages, None, &["0", "1"], "0 or 1"), Ok(None));
     }
 
     #[cfg(unix)]
     #[test]
     fn a_device_or_fifo_cache_path_disables_the_cache() {
-        assert_eq!(cache_mode_value(Some(OsString::from("/dev/null"))), CacheMode::Disabled);
+        assert_eq!(cache_mode_value(Var::Cache, os("/dev/null")), Ok(CacheMode::Disabled));
         let directory = std::env::temp_dir().join(format!("bald-env-fifo-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let fifo = directory.join("cache");
         let made = std::process::Command::new("mkfifo").arg(&fifo).status().is_ok_and(|status| status.success());
         if made {
-            assert_eq!(cache_mode_value(Some(fifo.clone().into_os_string())), CacheMode::Disabled);
+            assert_eq!(cache_mode_value(Var::Cache, Some(fifo.clone().into_os_string())), Ok(CacheMode::Disabled));
         }
         std::fs::remove_dir_all(&directory).unwrap();
     }
@@ -417,32 +630,41 @@ mod tests {
     }
 
     #[test]
-    fn large_pages_turn_off_with_any_spelling_of_off() {
-        let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
-        for off in ["0", "off", "Off", "false", "no"] {
-            assert!(large_pages_off(&units(off)), "{off}");
-        }
-        for other in ["", "1", "on", "offf", "falsey", "\u{100}"] {
-            assert!(!large_pages_off(&units(other)), "{other:?}");
-        }
-    }
-
-    #[test]
-    fn worker_count_requires_a_valid_positive_integer() {
-        assert_eq!(worker_config_value(None), WorkerConfig::default());
-        assert_eq!(worker_config_value(Some(OsString::from("12"))), WorkerConfig(Workers::Threads(12)));
-        for invalid in ["", "not-a-number", "0", "-4"] {
-            assert!(worker_config_value(Some(OsString::from(invalid))).invalid());
+    fn worker_count_is_a_canonical_positive_integer() {
+        assert_eq!(worker_config_value(None), Ok(WorkerConfig::default()));
+        assert_eq!(worker_config_value(os("12")), Ok(WorkerConfig(Some(12))));
+        for refused in ["", "not-a-number", "0", "-4", "+4", "04", " 4", "4 ", "1e3", "99999999999999999999999"] {
+            assert!(worker_config_value(os(refused)).is_err(), "{refused:?}");
         }
     }
 
     #[test]
     fn branch_range_can_only_narrow() {
-        assert_eq!(branch_range_value(None), 1 << 27);
-        assert_eq!(branch_range_value(Some(1 << 20)), 1 << 20);
-        for ignored in [0, -1, (1 << 27) + 1, 1 << 40] {
-            assert_eq!(branch_range_value(Some(ignored)), 1 << 27);
+        assert_eq!(branch_range_value(None), Ok(1 << 27));
+        assert_eq!(branch_range_value(os("1048576")), Ok(1 << 20));
+        assert_eq!(branch_range_value(os("134217728")), Ok(1 << 27));
+        for refused in ["0", "-1", "134217729", "1099511627776", ""] {
+            assert!(branch_range_value(os(refused)).is_err(), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn counts_respect_their_range() {
+        let types = |text| count(Var::InternalCtfMaxTypes, os(text), 1..=0x7fff_ffff, "a count");
+        assert_eq!(types("2147483647"), Ok(Some(0x7fff_ffff)));
+        assert!(types("2147483648").is_err());
+        let level = |text| count(Var::InternalTestIncrementalCodeLevel, os(text), 0..=3, "a level");
+        assert_eq!(level("0"), Ok(Some(0)));
+        assert_eq!(level("3"), Ok(Some(3)));
+        assert!(level("4").is_err());
+        assert!(level("00").is_err());
+    }
+
+    #[test]
+    fn check_passes_with_no_bald_variables_set() {
+        // Test runs set only toolchain conventions and BALD_PERSONALITY=gnu
+        // (.cargo/config.toml), which is valid.
+        assert_eq!(check(), Ok(()));
     }
 
     #[cfg(unix)]
@@ -450,7 +672,6 @@ mod tests {
     fn non_unicode_worker_count_is_rejected() {
         use std::os::unix::ffi::OsStringExt as _;
 
-        let value = OsString::from_vec(vec![0xff]);
-        assert!(worker_config_value(Some(value)).invalid());
+        assert!(worker_config_value(Some(OsString::from_vec(vec![0xff]))).is_err());
     }
 }

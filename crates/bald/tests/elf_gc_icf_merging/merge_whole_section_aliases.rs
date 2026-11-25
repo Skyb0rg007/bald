@@ -23,7 +23,7 @@ fn whole_section_aliases_respect_string_eligibility() {
         );
         let image = t.path("image");
         let mut link = Command::new(bald_executable());
-        link.env("BALD_CACHE", "off").args(["--no-fork", "--threads=4"]).arg(&main);
+        link.env("BALD_CACHE", "0").args(["--no-fork", "--threads=4"]).arg(&main);
         for _ in 0..2_048 {
             link.arg(&merge);
         }

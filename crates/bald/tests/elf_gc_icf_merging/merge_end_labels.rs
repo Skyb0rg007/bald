@@ -59,7 +59,7 @@ fn merged_end_labels_and_section_addends_keep_their_addresses() {
                             command.arg("--gc-sections");
                         }
                         output_ok(
-                            command.env("BALD_CACHE", "off").arg("--emit-relocs").arg(&object).arg("-o").arg(&image),
+                            command.env("BALD_CACHE", "0").arg("--emit-relocs").arg(&object).arg("-o").arg(&image),
                             "link merge end label",
                         );
                         assert_eq!(
@@ -124,7 +124,7 @@ fn relative_end_pointers_in_shared_libraries_are_relocated() {
                 command
             };
             output_ok(
-                command.env("BALD_CACHE", "off").arg("-shared").arg(&object).arg("-o").arg(&library),
+                command.env("BALD_CACHE", "0").arg("-shared").arg(&object).arg("-o").arg(&library),
                 "link relative merged pointer",
             );
             output_ok(Command::new(&consumer).arg(&library), "load relative merged pointer");

@@ -55,10 +55,12 @@ def main():
     case("other-limit-remains", overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "2000000", "BALD_INTERNAL_CTF_MAX_BYTES": "1"}, error="limit")
     for suffix in ("BYTES", "STRINGS", "TYPES", "REFERENCES", "DICTIONARIES"):
         variable = f"BALD_INTERNAL_CTF_MAX_{suffix}"
-        for index, value in enumerate(("", "0", "-1", "999999999999999999999999")):
+        for index, value in enumerate(("", "0", "-1", "+1", "01", "999999999999999999999999")):
             case(f"invalid-{suffix}-{index}", overrides={variable: value}, error=variable)
-    case("type-id-overflow", overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "2147483648"}, error="type ID")
-    case("ordinary-link-ignores-ctf-config", input_file=plain, overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "invalid"})
+    case("type-id-overflow", overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "2147483648"}, error="BALD_INTERNAL_CTF_MAX_TYPES")
+    # Every link checks every limit, whether or not it merges CTF.
+    case("ordinary-link-refuses-bad-ctf-config", input_file=plain, overrides={"BALD_INTERNAL_CTF_MAX_TYPES": "invalid"},
+         error="BALD_INTERNAL_CTF_MAX_TYPES")
     empty_peer = work / "empty-peer.o"
     base.run(["objcopy", "--rename-section", ".note.GNU-stack=.ctf", obj, empty_peer])
     case("empty-ctf-peer", input_file=empty_peer)

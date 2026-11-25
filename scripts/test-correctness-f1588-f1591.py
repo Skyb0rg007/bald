@@ -26,7 +26,7 @@ class Repairs(unittest.TestCase):
 
     def run_cmd(self, *args, ok=True):
         p = subprocess.run(list(map(str, args)), cwd=self.root, capture_output=True,
-                           env=dict(os.environ, BALD_CACHE='off'), timeout=90)
+                           env=dict(os.environ, BALD_CACHE='0'), timeout=90)
         if ok:
             self.assertEqual(p.returncode, 0, p.stderr.decode(errors='replace'))
         return p

@@ -30,7 +30,7 @@ fn metadata_outside_a_comdat_follows_its_winning_section() {
             for linker in [bald_executable(), lld.clone(), "ld".into()] {
                 let image = t.path("image");
                 let mut command = Command::new(&linker);
-                command.env("BALD_CACHE", "off").args(&t.objects).arg("-o").arg(&image);
+                command.env("BALD_CACHE", "0").args(&t.objects).arg("-o").arg(&image);
                 if gc {
                     command.arg("--gc-sections");
                 }

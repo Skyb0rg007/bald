@@ -26,7 +26,7 @@ fn check(t: &TestDir, source: &Path, library: &Path, model: &[&str], names: &[&s
                     for reference in [true, false] {
                         let image = t.path("consumer");
                         let mut cc = Command::new("cc");
-                        cc.env("BALD_CACHE", "off");
+                        cc.env("BALD_CACHE", "0");
                         if !reference {
                             cc.arg(format!("-B{}", driver.display())).arg(format!("-Wl,--threads={threads},--no-fork"));
                         }
@@ -165,7 +165,7 @@ fn locally_bound_versioned_weak_references_need_no_dropped_provider() {
             for dynamic in [false, true] {
                 let image = t.path("consumer");
                 let mut command = Command::new("cc");
-                command.env("BALD_CACHE", "off");
+                command.env("BALD_CACHE", "0");
                 if !reference {
                     command.arg(format!("-B{}", driver.display())).arg("-Wl,--no-fork,--threads=4");
                 }
@@ -238,7 +238,7 @@ fn undefined_weak_size_is_link_time_zero_without_pie() {
             let image = t.path("sizes");
             output_ok(
                 Command::new("cc")
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .arg(format!("-B{}", driver.display()))
                     .args([fuse, "-no-pie", "-Wl,--no-fork", &format!("-Wl,{threads}")])
                     .arg(&main)
@@ -254,7 +254,7 @@ fn undefined_weak_size_is_link_time_zero_without_pie() {
 
             output_ok(
                 Command::new("cc")
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .arg(format!("-B{}", driver.display()))
                     .args([fuse, "-pie", "-Wl,--no-fork", &format!("-Wl,{threads}")])
                     .arg(&main)

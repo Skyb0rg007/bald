@@ -22,7 +22,7 @@ class Contracts(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         (self.root / 'ld.lld').symlink_to(BINARY)
-        self.env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
+        self.env = dict(os.environ, BALD_CACHE='0', DEBUGINFOD_URLS='')
 
     def run_tool(self, args, success=True):
         result = subprocess.run(list(map(str, args)), cwd=self.root, env=self.env,

@@ -75,7 +75,7 @@ syscall
             for stripped in [false, true] {
                 let image = t.path("sizes");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args(["--no-fork", threads]);
+                command.env("BALD_CACHE", "0").args(["--no-fork", threads]);
                 if optimized {
                     command.arg("--optimize-bb-jumps");
                 }
@@ -150,7 +150,7 @@ gsize: .quad 0
             for threads in ["--threads=1", "--threads=4"] {
                 let image = t.path("records");
                 let mut command = Command::new(bald_executable());
-                command.env("BALD_CACHE", "off").args(["--no-fork", "--emit-relocs", discard, threads]);
+                command.env("BALD_CACHE", "0").args(["--no-fork", "--emit-relocs", discard, threads]);
                 if optimized {
                     command.arg("--optimize-bb-jumps");
                 }

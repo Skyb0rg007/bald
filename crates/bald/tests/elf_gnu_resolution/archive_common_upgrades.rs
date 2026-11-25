@@ -22,7 +22,7 @@ fn only_data_archive_definitions_upgrade_a_common_symbol() {
         output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&object), "ar");
         let image = t.path("image");
         let result = Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg(&main)
             .arg(&archive)
@@ -56,7 +56,7 @@ fn lld_forced_roots_are_read_before_libraries_and_late_entry_roots() {
     for explicit in [false, true] {
         let image = t.path("forced.out");
         let mut cmd = Command::new(&lld);
-        cmd.env("BALD_CACHE", "off").args(["--no-fork", "-e", "forced"]);
+        cmd.env("BALD_CACHE", "0").args(["--no-fork", "-e", "forced"]);
         if explicit {
             cmd.args(["-u", "forced"]);
         }
@@ -86,7 +86,7 @@ fn lld_fortran_common_only_consults_archives_read_after_the_common() {
         for early in [false, true] {
             let image = t.path("common-order.out");
             let mut cmd = Command::new(&lld);
-            cmd.env("BALD_CACHE", "off").args(["--no-fork", "--fortran-common"]);
+            cmd.env("BALD_CACHE", "0").args(["--no-fork", "--fortran-common"]);
             if grouped {
                 cmd.arg("--start-group");
             }
@@ -119,7 +119,7 @@ fn an_unneeded_dso_does_not_shadow_an_archive_definition() {
     for forced in [false, true] {
         let image = t.path("needed.out");
         let mut cmd = Command::new(bald_executable());
-        cmd.env("BALD_CACHE", "off").args(["--no-fork", "--as-needed"]);
+        cmd.env("BALD_CACHE", "0").args(["--no-fork", "--as-needed"]);
         if forced {
             cmd.args(["-u", "value"]);
         }
@@ -165,7 +165,7 @@ fn common_group_upgrades_require_new_undefined_names_and_a_fresh_map_walk() {
             let image = t.path("group.out");
             output_ok(
                 Command::new(bald_executable())
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .arg("--no-fork")
                     .arg(&main)
                     .arg("--start-group")
@@ -224,7 +224,7 @@ fn gnu_common_binding_matches_provider_kind_and_input_order() {
                         candidate.arg("--no-fork");
                         candidate
                     };
-                    cmd.env("BALD_CACHE", "off").args(["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
+                    cmd.env("BALD_CACHE", "0").args(["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2"]);
                     if as_needed {
                         cmd.arg("--as-needed");
                     }
@@ -266,7 +266,7 @@ fn permitted_unresolved_references_do_not_extract_backward_in_gnu_mode() {
         let image = t.path("backward.out");
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .args(&flags)
                 .arg(&archive)
@@ -308,7 +308,7 @@ fn permitted_shlib_references_do_not_extract_backward_in_gnu_mode() {
         let image = t.path("backward.out");
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .arg(flag)
                 .arg(&main)
@@ -383,7 +383,7 @@ fn as_needed_archive_shadow(dense: bool) {
         let image = t.path("shadow.out");
         output_ok(
             Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
+                .env("BALD_CACHE", "0")
                 .arg("--no-fork")
                 .arg(main)
                 .args(before)
@@ -424,7 +424,7 @@ fn a_dropped_as_needed_library_extracts_nothing_backward() {
     let image = t.path("dropped.out");
     output_ok(
         Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg(&main)
             .arg(&archive)
@@ -461,7 +461,7 @@ fn copying_needed_entries_requires_a_kept_parent() {
             &[],
         );
         let result = Command::new(bald_executable())
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .arg("--no-fork")
             .arg(&main)
             .args(["--as-needed", "--copy-dt-needed-entries", "-rpath-link"])
@@ -578,7 +578,7 @@ fn wrapped_references_grow_the_undefined_list_during_group_replay() {
             }
             output_ok(
                 command
-                    .env("BALD_CACHE", "off")
+                    .env("BALD_CACHE", "0")
                     .arg("--wrap=foo")
                     .arg(&main)
                     .arg("--start-group")

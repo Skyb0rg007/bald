@@ -18,7 +18,7 @@ fn link(t: &TestDir, linker: &Path, options: &[&str]) -> PathBuf {
     let library = t.path("library.so");
     output_ok(
         Command::new(linker)
-            .env("BALD_CACHE", "off")
+            .env("BALD_CACHE", "0")
             .args(["--no-fork", "-shared"])
             .args(options)
             .arg("-o")

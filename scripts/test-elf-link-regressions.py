@@ -50,7 +50,7 @@ class Linking(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='bald-elf-regressions-')
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
-        self.env = dict(os.environ, BALD_CACHE='off', DEBUGINFOD_URLS='')
+        self.env = dict(os.environ, BALD_CACHE='0', DEBUGINFOD_URLS='')
 
     def tool(self, args, success=True):
         result = subprocess.run(list(map(str, args)), cwd=self.directory, env=self.env,
