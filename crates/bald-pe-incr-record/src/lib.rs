@@ -757,13 +757,11 @@ fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &
     {
         return false;
     }
-    let mut first = None;
-    let mut joined = false;
-    for (object, placements) in objects.iter().zip(&prepared.placements) {
-        for (si, placement) in placements.iter().enumerate() {
-            if placement.dropped || placement.folded {
-                continue;
-            }
+    // Per object: none outside the registry, its first row's section, and
+    // whether another follows. Debug links have millions of sections.
+    let rows = (objects.par_iter().zip(&prepared.placements)).map(|(object, placements)| {
+        let mut first: Option<(&[u8], bool)> = None;
+        for (si, placement) in placements.iter().enumerate().filter(|(_, p)| !p.dropped && !p.folded) {
             let section = object.section_name_at(si);
             if bald_pe_write_plan::canonical(section) != name {
                 continue;
@@ -776,16 +774,16 @@ fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &
                     bald_pe_incr_refs::policy::group_of(section) != Some(name)
                 }
             {
-                return false;
+                return None;
             }
-            if let Some(previous) = first {
-                joined |= previous != section;
-            } else {
-                first = Some(section);
-            }
+            let row = first.get_or_insert((section, false));
+            row.1 |= row.0 != section;
         }
-    }
-    joined || crt && first.is_some()
+        Some(first)
+    });
+    let Some(rows) = rows.collect::<Option<Vec<_>>>() else { return false };
+    let mut rows = rows.into_iter().flatten();
+    rows.next().is_some_and(|(first, joined)| crt || joined || rows.any(|(other, joined)| joined || other != first))
 }
 
 /// Admit generated directories tracked by image coordinates, native ordered
@@ -828,7 +826,7 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
         }
         // Image-coordinate proofs cover generated tables without input storage.
         if matches!(name, b".idata" | b".didat" | b".edata")
-            && objects.iter().all(|object| {
+            && objects.par_iter().all(|object| {
                 (0..object.sections.len()).all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
             })
         {
@@ -848,7 +846,7 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
         {
             return false;
         }
-        if prepared.placements.iter().enumerate().any(|(owner, placements)| {
+        if prepared.placements.par_iter().enumerate().any(|(owner, placements)| {
             placements.iter().enumerate().any(|(si, placement)| {
                 !placement.dropped
                     && placement.out == merged.target
@@ -874,7 +872,7 @@ fn synthetic_runtime_list(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], s
     {
         return false;
     }
-    objects.iter().all(|object| {
+    objects.par_iter().all(|object| {
         (0..object.sections.len()).all(|section| {
             let input = bald_pe_write_plan::canonical(object.section_name_at(section));
             input != name
