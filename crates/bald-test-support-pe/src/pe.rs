@@ -64,6 +64,23 @@ pub fn has(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok()
 }
 
+/// The x86-64 MinGW GNU ld the PE suites compare with: `BALD_REFERENCE_MINGW_LD`,
+/// else the GNU ld 2.44 build `scripts/build-gnu-ld.sh` installs, else the
+/// host's `x86_64-w64-mingw32-ld` (on Ubuntu 24.04 a 2.42 snapshot, whose
+/// export ordering differs). `None` when none of them runs.
+pub fn reference_mingw_ld() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("BALD_REFERENCE_MINGW_LD") {
+        let path = PathBuf::from(path);
+        assert!(has(&path.to_string_lossy()), "BALD_REFERENCE_MINGW_LD={} does not run", path.display());
+        return Some(path);
+    }
+    let pinned = Path::new("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld");
+    if pinned.is_file() {
+        return Some(pinned.to_owned());
+    }
+    has("x86_64-w64-mingw32-ld").then(|| PathBuf::from("x86_64-w64-mingw32-ld"))
+}
+
 /// The GNU binutils `tool` (`nm`, `objdump`, ...) of the `arch` mingw-w64
 /// toolchain. Cross toolchains install it prefixed; MSYS2 ships only the
 /// unprefixed binary, which the toolchain's gcc locates.

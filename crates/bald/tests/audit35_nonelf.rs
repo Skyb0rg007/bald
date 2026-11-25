@@ -5,7 +5,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_pe::pe::{P, has, pe_command, run};
+use bald_test_support_pe::pe::{P, has, pe_command, reference_mingw_ld, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -144,14 +144,7 @@ fn gnu_mingw_auto_export_skips_gcc_refptr_symbols() {
     .unwrap();
     std::fs::write(t.path("b.c"), "int counter = 3;\n").unwrap();
     run(Command::new("x86_64-w64-mingw32-gcc").current_dir(t.path("")).args(["-O2", "-c", "a.c", "b.c"]));
-    let reference = std::env::var_os("BALD_REFERENCE_MINGW_LD").map(PathBuf::from).unwrap_or_else(|| {
-        let installed = PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld");
-        if installed.is_file() { installed } else { PathBuf::from("x86_64-w64-mingw32-ld") }
-    });
-    assert!(
-        Command::new(&reference).arg("--version").output().is_ok_and(|output| output.status.success()),
-        "GNU MinGW reference linker must be available"
-    );
+    let reference = reference_mingw_ld().expect("GNU MinGW reference linker must be available");
     let bald = bald_as(&t, "x86_64-w64-mingw32-ld");
     for extra in [&[][..], &["--export-all-symbols"][..], &["--export-all-symbols", "--no-default-excludes"][..]] {
         let link = |linker: &Path, out: &str| {

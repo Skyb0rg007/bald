@@ -3,8 +3,8 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assembler, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, read_at_rva, readobj, run,
-    run_err, tools,
+    P, assembler, assert_runs_42, bald_as_lld_link, contains_bytes, has, header_field, hex, read_at_rva, readobj,
+    reference_mingw_ld, run, run_err, tools,
 };
 use std::ffi::OsString;
 use std::fs;
@@ -159,12 +159,9 @@ fn definition_constant_and_description_match_the_references() {
     assert_eq!(export_table(&gnu), ["get@1"]);
     let imports = run(Command::new("llvm-nm").args(["--defined-only", "--format=posix"]).arg(&gnu_implib));
     assert!(imports.lines().any(|line| line.starts_with("get T ")), "{imports}");
-    if has("x86_64-w64-mingw32-ld") {
+    if let Some(reference) = reference_mingw_ld() {
         let ld = t.path("described_ld.dll");
-        run(Command::new("x86_64-w64-mingw32-ld")
-            .args(["-m", "i386pep", "--shared", "-o"])
-            .arg(&ld)
-            .args([&described, &object]));
+        run(Command::new(reference).args(["-m", "i386pep", "--shared", "-o"]).arg(&ld).args([&described, &object]));
         assert_eq!(export_table(&ld), ["get@1"]);
     }
 }
@@ -184,9 +181,9 @@ fn exclude_all_symbols_wins_over_export_all_symbols() {
         let dll = t.path("exclude.dll");
         run(bald_dll(&dll).args(["-m", "i386pep", "-e", "get"]).args(flags).arg(&object));
         assert!(export_table(&dll).is_empty(), "{flags:?}");
-        if has("x86_64-w64-mingw32-ld") {
+        if let Some(reference) = reference_mingw_ld() {
             let ld = t.path("exclude_ld.dll");
-            run(Command::new("x86_64-w64-mingw32-ld")
+            run(Command::new(reference)
                 .args(["-m", "i386pep", "--shared", "-e", "get", "-o"])
                 .arg(&ld)
                 .args(flags)
@@ -1705,12 +1702,10 @@ fn definition_exports(t: &P, name: &str, definition: &str, gnu: bool) -> Option<
     let def = t.path(&format!("{name}.def"));
     fs::write(&def, definition).unwrap();
     let links: [(&str, Command); 2] = if gnu {
-        if !has("x86_64-w64-mingw32-ld") {
-            return None;
-        }
+        let reference = reference_mingw_ld()?;
         let mut bald = Command::new(bald_executable());
         bald.args(["--no-fork", "-m", "i386pep", "--shared"]);
-        let mut ld = Command::new("x86_64-w64-mingw32-ld");
+        let mut ld = Command::new(reference);
         ld.arg("--shared");
         [("bald", bald), ("ld", ld)]
     } else {

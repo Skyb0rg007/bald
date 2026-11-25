@@ -8,8 +8,8 @@ mod lto;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj, run, run_err, stderr,
-    tools,
+    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj, reference_mingw_ld,
+    run, run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -837,10 +837,10 @@ fn pdb_public_function_flags_follow_each_linker() {
     let gnu_pdb = t.path("gnu.pdb");
     let gnu = flags(bald("start", &t.path("gnu.exe")).args(["-m", "i386pep", "--pdb"]).arg(&gnu_pdb), &gnu_pdb);
     assert_eq!(gnu, ["flags = function"; 3], "{gnu:?}");
-    if has("x86_64-w64-mingw32-ld") {
+    if let Some(reference) = reference_mingw_ld() {
         let ld_pdb = t.path("ld.pdb");
         let ld = flags(
-            Command::new("x86_64-w64-mingw32-ld")
+            Command::new(&reference)
                 .args(["-e", "start", "-o"])
                 .arg(t.path("ld.exe"))
                 .arg(format!("--pdb={}", ld_pdb.display())),

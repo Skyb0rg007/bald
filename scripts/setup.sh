@@ -62,6 +62,7 @@ BENCH=${BALD_SETUP_BENCH:-0}
 REF_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/rust-toolchain.toml")
 TEST_PREFIX=${BALD_TEST_PREFIX:-/opt/bald-test}
 GNU_LD="$TEST_PREFIX/binutils-2.44/bin/ld"
+MINGW_LD="$TEST_PREFIX/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"
 
 JOB_LOGS=$(mktemp -d)
 JOBS=()
@@ -231,21 +232,27 @@ done
 rm -rf "$JOB_LOGS"
 [ -z "$failed" ] || exit 1
 
-# --- point cargo at GNU ld 2.44 ---------------------------------------------
-# Through BALD_REFERENCE_GNU_LD in the user's cargo config: setup runs once,
-# outside the sessions' shells, so an exported variable would not reach them.
+# --- point cargo at GNU ld 2.44 and its MinGW build -------------------------
+# Through BALD_REFERENCE_GNU_LD and BALD_REFERENCE_MINGW_LD in the user's
+# cargo config: setup runs once, outside the sessions' shells, so an exported
+# variable would not reach them.
 "$GNU_LD" --version | head -1
+"$MINGW_LD" --version | head -1
 CARGO_CONFIG="${CARGO_HOME:-$HOME/.cargo}/config.toml"
 mkdir -p "$(dirname "$CARGO_CONFIG")"
 touch "$CARGO_CONFIG"
-if grep -q '^BALD_REFERENCE_GNU_LD *=' "$CARGO_CONFIG"; then
-    sed -i "s|^BALD_REFERENCE_GNU_LD *=.*|BALD_REFERENCE_GNU_LD = \"$GNU_LD\"|" "$CARGO_CONFIG"
-elif grep -q '^\[env\]' "$CARGO_CONFIG"; then
-    sed -i "/^\[env\]/a BALD_REFERENCE_GNU_LD = \"$GNU_LD\"" "$CARGO_CONFIG"
-else
-    printf '\n[env]\nBALD_REFERENCE_GNU_LD = "%s"\n' "$GNU_LD" >> "$CARGO_CONFIG"
-fi
-log "BALD_REFERENCE_GNU_LD=$GNU_LD (set in $CARGO_CONFIG)"
+cargo_env() { # cargo_env NAME VALUE: set NAME in the cargo config's [env]
+    if grep -q "^$1 *=" "$CARGO_CONFIG"; then
+        sed -i "s|^$1 *=.*|$1 = \"$2\"|" "$CARGO_CONFIG"
+    elif grep -q '^\[env\]' "$CARGO_CONFIG"; then
+        sed -i "/^\[env\]/a $1 = \"$2\"" "$CARGO_CONFIG"
+    else
+        printf '\n[env]\n%s = "%s"\n' "$1" "$2" >> "$CARGO_CONFIG"
+    fi
+    log "$1=$2 (set in $CARGO_CONFIG)"
+}
+cargo_env BALD_REFERENCE_GNU_LD "$GNU_LD"
+cargo_env BALD_REFERENCE_MINGW_LD "$MINGW_LD"
 
 # --- native LTO helper ----------------------------------------------------
 # Cargo does not build libbald-lto. The LTO tests build it on first use

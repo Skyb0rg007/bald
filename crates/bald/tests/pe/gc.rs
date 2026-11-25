@@ -1,7 +1,8 @@
 //! PE COMDAT reachability and its interaction with debug/import metadata.
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_windows_exit, bald, bald_as_lld_link, bald_msvc, has, lld_link, readobj, run, run_err, stderr, tools,
+    P, assert_windows_exit, bald, bald_as_lld_link, bald_msvc, has, lld_link, readobj, reference_mingw_ld, run,
+    run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -82,14 +83,14 @@ int mainCRTStartup(void) { return live_function(41); }
         .arg(&script)
         .arg(&obj));
     assert_only_live_function(&pdb_symbols(&replacement_pdb));
-    if has("x86_64-w64-mingw32-ld") {
-        run(Command::new("x86_64-w64-mingw32-ld")
+    if let Some(reference) = reference_mingw_ld() {
+        run(Command::new(&reference)
             .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
             .arg(t.path("gnu.exe"))
             .arg(&obj));
         assert_eq!(starts(&t.path("gnu.exe")).len(), kept.len());
         assert!(starts(&t.path("gnu.exe")).iter().all(|&address| address >= 0x1_4000_1000));
-        run(Command::new("x86_64-w64-mingw32-ld")
+        run(Command::new(&reference)
             .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
             .arg(t.path("gnu-replacement.exe"))
             .arg("-T")
@@ -172,15 +173,15 @@ int mainCRTStartup(void) { return 42; }
     // so its unavailable dependency is live even with --gc-sections.
     let error = run_err(bald("mainCRTStartup", &t.path("gnu-gc.exe")).arg("--gc-sections").arg(&obj));
     assert!(error.contains("unavailable"));
-    if has("x86_64-w64-mingw32-ld") {
+    if let Some(reference) = reference_mingw_ld() {
         let error = run_err(
-            Command::new("x86_64-w64-mingw32-ld")
+            Command::new(&reference)
                 .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
                 .arg(t.path("gnu.exe"))
                 .arg(&obj),
         );
         assert!(error.contains("unavailable"));
-        run(Command::new("x86_64-w64-mingw32-ld")
+        run(Command::new(&reference)
             .args(["--gc-sections", "-e", "mainCRTStartup", "-o"])
             .arg(t.path("gnu-no-unwind.exe"))
             .arg(&no_unwind));
