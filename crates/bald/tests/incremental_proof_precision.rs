@@ -1,4 +1,3 @@
-//! Reuse must follow the dependencies of a phase or relocation form.
 use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, hits, link, relocated};
 use std::process::Command;
 

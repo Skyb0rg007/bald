@@ -1,12 +1,5 @@
 #![cfg(target_os = "linux")]
 
-//! Differential checks for script reductions (ff79dcc5d:CORRECTNESS-BACKLOG.md D2):
-//! repeated options, sort composition and OVERLAY group effects must keep
-//! each frontend's meaning until they are lowered. Every case links with the
-//! reference (GNU ld 2.44 or the pinned LLD) and with Bald in the same
-//! personality, then compares acceptance, entry, output format and the
-//! allocated section table, including load addresses.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_elf::elf_script::system_ld;

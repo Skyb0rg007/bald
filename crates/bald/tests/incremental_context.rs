@@ -1,4 +1,3 @@
-//! A manifest is valid only in the invocation and executable that produced it.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_test_support_base::bald_executable;

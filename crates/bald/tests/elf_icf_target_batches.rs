@@ -1,4 +1,3 @@
-//! Cached ICF identities must not depend on current target-buffer coordinates.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_test_support_base::bald_executable;

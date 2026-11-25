@@ -1,4 +1,3 @@
-//! Round-13 audit: version scripts and symbol versioning, from differential fuzzing.
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
@@ -38,17 +37,6 @@ fn verdef_lines(t: &TestDir, output: &str) -> Vec<String> {
     text.lines().filter(|l| l.contains("Flags:") && l.contains("Name:")).map(str::to_owned).collect()
 }
 
-/// Severity: wrong-output. Input: realistic version script (a library that
-/// declares its next release's node ahead of time as an empty placeholder,
-/// `LIBFOO_1.1 { } LIBFOO_1.0;`); found by differential version-script fuzzing.
-/// GNU ld sets `VER_FLG_WEAK` in the `Verdef` of every version node that
-/// has no `global:` and no `local:` patterns and that no `.symver` names
-/// (bfd `bfd_elf_size_dynamic_sections`: `globals.list == NULL &&
-/// locals.list == NULL && !used`); GNU ld 2.44 writes `Flags: WEAK` for
-/// `LIBFOO_1.1`. bald writes flags 0 for it, so `.gnu.version_d` differs
-/// from GNU ld's (readelf/eu-readelf and ABI dumpers that record verdef
-/// flags see a different version table). A node a `.symver` names, or one
-/// with only `local: *;`, stays non-weak, as bald already does.
 #[test]
 fn gnu_empty_version_node_is_marked_ver_flg_weak() {
     let t = TestDir::new();
@@ -87,15 +75,6 @@ fn gnu_empty_version_node_is_marked_ver_flg_weak() {
     assert!(flags(&lines, "LIBFOO_1.1"), "empty, unused LIBFOO_1.1 must carry VER_FLG_WEAK as in GNU ld: {lines:?}");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`.symver` from C) with
-/// a realistic version script; found by differential version-script fuzzing.
-/// A library makes `api` a new default version (`.symver api_v2,
-/// api@@LIB_2`) but its map still lists `api` under `LIB_1`, where no
-/// `api@LIB_1` exists. With `--no-undefined-version`, GNU ld 2.44 refuses
-/// the link (`api: undefined version: LIB_1`) whatever the other nodes say.
-/// bald reports it when `LIB_2` has no `local:` patterns, but accepts the
-/// link once `LIB_2` contains `local: *;`, so the check the user asked for
-/// silently passes and the stale `LIB_1` entry ships.
 #[test]
 fn gnu_no_undefined_version_ignores_local_star_in_the_symver_node() {
     let t = TestDir::new();

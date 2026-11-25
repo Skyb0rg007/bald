@@ -1,5 +1,3 @@
-//! Relocation normalization must retain every opcode and register bit that
-//! can change the relocated instruction's behavior.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf, sym_addr};

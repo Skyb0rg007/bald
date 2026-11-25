@@ -2,10 +2,8 @@
 //! (DYNAMIC, NOTEs, TLS, GNU_PROPERTY, GNU_EH_FRAME, GNU_STACK, GNU_RELRO;
 //! RISCV_ATTRIBUTES after PHDR and INTERP) and LLD 23 run as ld.lld (TLS,
 //! DYNAMIC, GNU_RELRO, GNU_EH_FRAME, GNU_STACK, GNU_PROPERTY, NOTEs, then
-//! RISCV_ATTRIBUTES). bald wrote GNU_RELRO, DYNAMIC, GNU_PROPERTY, NOTEs,
-//! GNU_EH_FRAME, TLS, GNU_STACK in both personalities. The first test
-//! compares only the order of the types both images have; the second which
-//! PT_PHDR and PT_NOTE headers exist.
+//! RISCV_ATTRIBUTES). The first test compares only the order of the types
+//! both images have; the second which PT_PHDR and PT_NOTE headers exist.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -16,7 +14,6 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::Command;
 
-/// The distinct program-header types of `image`, in table order.
 fn order(image: &Path) -> Vec<String> {
     let mut types: Vec<String> = Vec::new();
     for line in readelf_stdout(&["-lW"], image).lines() {
@@ -272,7 +269,6 @@ fn script_places_notes(program: &Path) -> bool {
     String::from_utf8_lossy(&output.stdout).contains(".note.ABI-tag :")
 }
 
-/// The absolute path of `tool`, searched in `PATH` when it has no slash.
 fn which(tool: &str) -> std::path::PathBuf {
     if tool.contains('/') {
         return tool.into();

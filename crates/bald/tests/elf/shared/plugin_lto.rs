@@ -159,8 +159,7 @@ fn relocatable_lto_with_the_llvm_plugin() {
 
 /// The objects GCC's plugin adds during the link (`/tmp/cc*.ltrans0.ltrans.o`)
 /// are not dependencies: no build provides them and they are gone once the
-/// link ends. GNU ld's --dependency-file leaves them out; bald listed them,
-/// and --reproduce warned that it could not read them.
+/// link ends. GNU ld's --dependency-file leaves them out.
 #[test]
 fn plugin_generated_objects_are_not_dependencies() {
     if !elf_x86_64_host() {

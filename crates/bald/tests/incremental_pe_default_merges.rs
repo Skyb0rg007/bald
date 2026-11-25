@@ -1,4 +1,3 @@
-//! Default merges retain native patch ownership for inputs and generated tables.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, assert_ok, export_rva, read_at_rva, stderr, tools};
 use std::process::Command;

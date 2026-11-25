@@ -1,4 +1,3 @@
-//! Check optimization and symbol retention together, using actual machine code.
 use bald_test_support_lto::{helper::native_helper, llvm_toolchain};
 use bald_test_support_pe::pe::read_at_rva;
 use std::{

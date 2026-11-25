@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD's `--target2` default is `got-rel` whatever `-m` names; GNU ld's
-//! bare-metal `armelf` emulation makes it `rel`. bald's LLD personality
-//! applied GNU's bare-metal default under `-m armelf`, so R_ARM_TARGET2
-//! words (C++ typeinfo in .ARM.extab) were PC-relative, with no GOT slot.
+//! bare-metal `armelf` emulation makes it `rel`.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};

@@ -1,4 +1,3 @@
-//! Large mapped candidates retain ordinary patch, repair and fallback proofs.
 use bald_test_support_incremental::{checked, compile_asm};
 use std::path::Path;
 use std::process::Command;

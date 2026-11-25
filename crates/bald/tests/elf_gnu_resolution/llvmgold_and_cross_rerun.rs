@@ -1,12 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-39 GNU-personality resolution audit: the round-38 `cvz38.py`
-//! fuzzer re-run for LLVMgold (`clang -flto -fuse-ld=bfd`), AArch64 and
-//! RISC-V, plus the round-39 `cvz39.py` fuzzer (functions and data with
-//! strong, weak, IFUNC and versioned definitions over objects, plain, thin
-//! and whole archives and shared libraries with version scripts; exe and
-//! shared outputs with `-Bsymbolic`, `--dynamic-list`, `--export-dynamic`,
-//! `--default-symver`, `-z defs`, `-z muldefs`, `--push-state`, groups),
-//! reduced by hand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -115,26 +107,12 @@ fn assert_clean(failures: &[String]) {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: rejection (GCC LTO) and runtime (LLVMgold). Input:
-/// compiler-generated (a weak default `hook` in an `-flto` object and a
-/// strong override in a static library, all inside `--start-group`;
-/// `cvz38.py` x86-64 LLVMgold seed 5156, reduced).
-///
-/// Rule (GNU ld 2.44): `-Wl,--start-group libfa.a fm.o fw.o
-/// -Wl,--end-group` with `fm.o` (native) calling `hook`, `fw.o` an IR
-/// object with a weak `hook` and `libfa.a(fa.o)` a strong `hook`. The first
-/// pass over `libfa.a` comes before any reference; by the group's second
-/// pass the IR object defines `hook` (weakly), so GNU ld extracts nothing
-/// and the program prints `hook weak lto` (with `gcc -flto` and with
-/// `clang -flto`). Without LTO bald does the same.
-///
-/// bald extracts `fa.o` on the rescan: with GCC it then reports `duplicate
-/// symbol: hook` between `libfa.a(fa.o)` and the LTRANS object (the link
-/// is refused), with LLVMgold the program prints `hook strong archive`.
-///
-/// Likely: the group rescan of IR definitions (crates/bald-lto-rescan
-/// groups.rs, crates/bald-resolve-group-passes) counts a weak IR definition
-/// as leaving the name undefined for the archive's next pass.
+/// GNU ld 2.44: `-Wl,--start-group libfa.a fm.o fw.o -Wl,--end-group` with
+/// `fm.o` (native) calling `hook`, `fw.o` an IR object with a weak `hook`
+/// and `libfa.a(fa.o)` a strong `hook`. The first pass over `libfa.a` comes
+/// before any reference; by the group's second pass the IR object defines
+/// `hook` (weakly), so GNU ld extracts nothing and the program prints `hook
+/// weak lto` (with `gcc -flto` and with `clang -flto`).
 #[test]
 fn gnu_lto_weak_ir_definition_in_a_group_stops_the_rescan_extracting_a_strong_member() {
     let Some(case) = Case::new() else { return };
@@ -162,29 +140,13 @@ fn gnu_lto_weak_ir_definition_in_a_group_stops_the_rescan_extracting_a_strong_me
     assert_clean(&failures);
 }
 
-/// Severity: runtime (the program reads its own zeroed COMMON instead of
-/// the library's value; the library is missing from DT_NEEDED). Input:
-/// compiler-generated (`-fcommon` tentative definition in a native object
-/// after a shared library that defines the name, with an unrelated `-flto`
-/// object first; `cvz38.py` x86-64 LLVMgold seed 5062, reduced).
-///
-/// Rule (GNU ld 2.44): `gcc -flto o2.o -ld m2.o` with `o2.o` an IR object
+/// GNU ld 2.44: `gcc -flto o2.o -ld m2.o` with `o2.o` an IR object
 /// (`helper`), `libd.so` defining `long vb[1] = {112}` and native `m2.o`
 /// holding the COMMON `vb`. GNU ld reloads the libraries after the first
-/// claimed file once the plugin has added its objects, so `libd.so` is
-/// read again after `m2.o`, its definition displaces the COMMON (as for
-/// `m2.o -ld` without LTO) and the program prints `vb 112 7`, `libd.so`
-/// needed. The same holds under `--as-needed`, and for LLVMgold.
-///
-/// bald keeps `m2.o`'s COMMON (`vb 0 7`, no `libd.so` in DT_NEEDED) for GCC
-/// (both spellings) and for LLVMgold under `--as-needed` (without it the
-/// LLVMgold link matches). Not audit36's
-/// `gnu_lto_rescan_does_not_revisit_an_as_needed_library_before_the_ir_objects`:
-/// here the library comes after the claimed file.
-///
-/// Likely: crates/bald-resolve-dso-commons replay.rs (the COMMON/shared
-/// replay does not model the post-plugin reload of libraries after the
-/// first claimed file) with crates/bald-lto-rescan.
+/// claimed file once the plugin has added its objects, so `libd.so` is read
+/// again after `m2.o`, its definition displaces the COMMON (as for `m2.o
+/// -ld` without LTO) and the program prints `vb 112 7`, `libd.so` needed.
+/// The same holds under `--as-needed`, and for LLVMgold.
 #[test]
 fn gnu_lto_post_plugin_library_reload_displaces_a_later_native_common() {
     let Some(case) = Case::new() else { return };
@@ -227,28 +189,19 @@ fn gnu_lto_post_plugin_library_reload_displaces_a_later_native_common() {
     assert_clean(&failures);
 }
 
-/// Severity: runtime (an archive member GNU ld leaves out is linked and
-/// its constructor and value are used). Input: compiler-generated
-/// (`-fcommon` tentative definition; `cvz38.py` riscv64 seed 8028, reduced;
-/// the same on x86-64 and AArch64).
-///
-/// Rule (GNU ld 2.44): `gcc -pie libw.a m.o -ld libs.a` with `m.o` holding
-/// the COMMON `vb`, `libd.so` defining `vb` (`114`), `libs.a(s.o)` a strong
+/// GNU ld 2.44: `gcc -pie libw.a m.o -ld libs.a` with `m.o` holding the
+/// COMMON `vb`, `libd.so` defining `vb` (`114`), `libs.a(s.o)` a strong
 /// `vb` (`316`) with a constructor, and `libw.a(w.o)` any definition of
 /// `vb` (weak, strong or COMMON) that is never extracted because nothing
 /// references `vb` when `libw.a` is scanned. The library's definition
 /// displaces the COMMON, so `vb` is defined when `libs.a` is scanned and
 /// nothing is extracted: GNU ld prints `vb 114` (with or without
-/// `--as-needed`, or `libs.a` in a group). bald does the same without
-/// `libw.a`.
+/// `--as-needed`, or `libs.a` in a group).
 ///
 /// With `libw.a` first on the line bald extracts `libs.a(s.o)` and prints
 /// `ctor s`, `vb 316`: the earlier archive that also provides `vb` sends
 /// the name down the GNU scan-order re-drain, which upgrades the COMMON
 /// from `libs.a` without seeing that `libd.so` displaced it.
-///
-/// Likely: crates/bald-resolve-scan-order (re-drain in GNU scan order) with
-/// the COMMON/shared displacement of crates/bald-resolve-dso-commons.
 #[test]
 fn gnu_unextracted_earlier_provider_does_not_let_an_archive_upgrade_a_common_a_library_displaced() {
     let Some(case) = Case::new() else { return };
@@ -289,31 +242,14 @@ fn gnu_unextracted_earlier_provider_does_not_let_an_archive_upgrade_a_common_a_l
     assert_clean(&failures);
 }
 
-/// Severity: runtime (the call reaches the wrong library; the first library
-/// is missing from DT_NEEDED). Input: compiler-generated (an `-flto`
-/// program and two shared libraries built with the same version script
-/// that both define `f1`, the first under `--as-needed`, as in
-/// `-Wl,--as-needed -lfoo -Wl,--no-as-needed -lbar`; `cvz39.py` x86-64 LTO
-/// seed 1048, reduced).
-///
-/// Rule (GNU ld 2.44): `gcc -flto mm.o -Wl,--as-needed -lS1
-/// -Wl,--no-as-needed -lS3` (IR `mm.o` calls `f1`; `libS1.so` and
-/// `libS3.so` both define `f1@@V1` from `V1 { global: *; };`): the
-/// reference binds to the first library defining the name, which makes the
-/// `--as-needed` `libS1.so` needed; GNU ld needs both libraries and the
-/// program prints `f1 S1`, with `gcc -flto` and `clang -flto`. bald does the
-/// same for a native `mm.o`, and for IR when `-lS3` is `--as-needed` too.
-/// (Where only the first library is versioned, or the two use different
-/// version names, GNU ld binds the IR reference to the later library, and
-/// bald matches that.)
-///
-/// With the IR reference and identically versioned libraries bald drops
-/// `libS1.so` and binds `f1` to `libS3.so`: the program prints `f1 S3`.
-///
-/// Likely: the plugin-time `--as-needed` demand (crates/bald-link-lto-plugin
-/// runtime.rs with crates/bald-resolve-extract-demand `demanded`) applies the
-/// "later unversioned library wins over a versioned `--as-needed` one" case
-/// without comparing the later definition's version.
+/// GNU ld 2.44: `gcc -flto mm.o -Wl,--as-needed -lS1 -Wl,--no-as-needed -lS3`
+/// (IR `mm.o` calls `f1`; `libS1.so` and `libS3.so` both define `f1@@V1` from
+/// `V1 { global: *; };`): the reference binds to the first library defining
+/// the name, which makes the `--as-needed` `libS1.so` needed; GNU ld needs
+/// both libraries and the program prints `f1 S1`, with `gcc -flto` and `clang
+/// -flto`. (Where only the first library is versioned, or the two use
+/// different version names, GNU ld binds the IR reference to the later
+/// library, and bald matches that.)
 #[test]
 fn gnu_lto_reference_binds_to_an_as_needed_library_sharing_the_later_librarys_version() {
     let Some(case) = Case::new() else { return };
@@ -342,30 +278,12 @@ fn gnu_lto_reference_binds_to_an_as_needed_library_sharing_the_later_librarys_ve
     assert_clean(&failures);
 }
 
-/// Severity: wrong-output (an extra DT_NEEDED: the loader maps a library
-/// nothing uses, and packaging tools record a dependency GNU ld does not).
-/// Input: compiler-generated (a versioned shared library whose compat
-/// definitions use `.symver f1_v1, f1@V1` / `.symver f1_v2, f1@@V2` and a
-/// version script, built with one `-flto` unit and Ubuntu's default
-/// `--as-needed`; `cvz39.py` x86-64 LTO seed 1275, reduced).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -shared -Wl,--version-script=lib.map e.o
-/// op.o -lD2 -Wl,--as-needed -lD3` with IR `e.o` calling `dfn2`, native
-/// `op.o` defining `f1@V1` and the default `f1@@V2`, `libD2.so` calling
-/// `f1`, and `libD3.so` also defining `f1`. The output's own default
-/// version answers `libD2.so`'s reference, so nothing needs `libD3.so`:
-/// GNU ld's DT_NEEDED is `libD2.so` only, with `gcc -flto` and `clang
-/// -flto`. bald does the same without an IR input, and when `op.o` defines
-/// a plain `f1` instead.
-///
-/// With the IR input bald also records `libD3.so` in DT_NEEDED: the
-/// plugin-time `--as-needed` demand does not count a `.symver` default
-/// version definition (`f1@@V2`) as defining `f1`.
-///
-/// Likely: crates/bald-link-lto-plugin runtime.rs with
-/// crates/bald-resolve-extract-demand (`demanded`) / crates/bald-resolve-symver
-/// (the default-version twin of a native definition is not in the demand
-/// scan's defined set).
+/// GNU ld 2.44: `gcc -flto -shared -Wl,--version-script=lib.map e.o op.o -lD2
+/// -Wl,--as-needed -lD3` with IR `e.o` calling `dfn2`, native `op.o` defining
+/// `f1@V1` and the default `f1@@V2`, `libD2.so` calling `f1`, and `libD3.so`
+/// also defining `f1`. The output's own default version answers `libD2.so`'s
+/// reference, so nothing needs `libD3.so`: GNU ld's DT_NEEDED is `libD2.so`
+/// only, with `gcc -flto` and `clang -flto`.
 #[test]
 fn gnu_lto_symver_default_definition_keeps_an_as_needed_library_unneeded() {
     let Some(case) = Case::new() else { return };
@@ -425,31 +343,12 @@ fn gnu_lto_symver_default_definition_keeps_an_as_needed_library_unneeded() {
     assert_clean(&failures);
 }
 
-/// Severity: runtime (a library GNU ld keeps is dropped: its weakly
-/// referenced function stays null). Input: compiler-generated (an object
-/// whose default-version definition comes from `.symver h0_v2, h0@@V2`,
-/// linked with a version script after an `--as-needed` library, as Ubuntu's
-/// default `--as-needed` does for any `-l` before the object; `cvz39.py`
-/// x86-64 seed 494, reduced).
-///
-/// Rule (GNU ld 2.44): `gcc -pie -Wl,--version-script=out.map m.o
-/// -Wl,--as-needed -lD3 -Wl,--no-as-needed o4.o` with `m.o` calling `h0`
-/// and weakly referencing `dfn3`, `libD3.so` defining both, and `o4.o`
-/// defining `h0@V1` and the default `h0@@V2`. `h0` is still undefined when
+/// GNU ld 2.44: `gcc -pie -Wl,--version-script=out.map m.o -Wl,--as-needed
+/// -lD3 -Wl,--no-as-needed o4.o` with `m.o` calling `h0` and weakly
+/// referencing `dfn3`, `libD3.so` defining both, and `o4.o` defining
+/// `h0@V1` and the default `h0@@V2`. `h0` is still undefined when
 /// `libD3.so` is read, so the library is needed; `o4.o`'s later definition
-/// then wins the binding. GNU ld prints `h0 e4 v2` and `in D3`. With a
-/// plain `h0` in `o4.o` bald does the same; a `-shared` output (`e.o
-/// -lD3 o4.o` with a version script) shows the same missing DT_NEEDED.
-///
-/// bald leaves `libD3.so` out of DT_NEEDED (`h0 e4 v2`, `d3 absent`): the
-/// `.symver` default-version definition is treated as defining `h0`
-/// before the library was read. (The native-demand counterpart of
-/// `gnu_lto_symver_default_definition_keeps_an_as_needed_library_unneeded`,
-/// which is IR-only and goes the other way.)
-///
-/// Likely: crates/bald-resolve-symver (the default-version twin of a
-/// definition) as seen by the `--as-needed` chronology in
-/// crates/bald-resolve-dso-types / crates/bald-resolve-load-order.
+/// then wins the binding. GNU ld prints `h0 e4 v2` and `in D3`.
 #[test]
 fn gnu_as_needed_library_read_before_a_symver_default_definition_stays_needed() {
     let Some(case) = Case::new() else { return };

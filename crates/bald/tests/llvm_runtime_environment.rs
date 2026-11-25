@@ -1,4 +1,3 @@
-//! Runtime cache availability must not disable ordinary Mach-O LTO.
 #![cfg(target_os = "macos")]
 use bald_test_support_lto::audit::Toolchain;
 use std::process::{Command, Output};

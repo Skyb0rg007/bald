@@ -1,9 +1,6 @@
 #![cfg(target_os = "linux")]
 //! GNU ld creates an output section whose body assigns or fills before it
 //! places orphans; empty, it has no flags then, so no orphan follows it.
-//! bald gave an empty `.rodata : { r = .; }` the read-only hold flags and
-//! put an orphan `.bss.a` after it, in the middle of the image, where the
-//! NOBITS section took file space.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

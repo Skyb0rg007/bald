@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-29 audit of COMMON symbols (GNU personality) against GNU ld 2.44:
-//! archive members replacing commons, with GCC LTO IR members in the mix,
-//! and (ld.lld personality) against LLD 23's `--fortran-common`.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -120,26 +117,11 @@ fn gnu_gcc_ir_common_or_weak_probe_contributes_code() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (Fortran-style C: the
-/// program's tentative `int d0[4];` is a COMMON block whose initialized
-/// "BLOCK DATA" definition lives in a static library, next to a shared
-/// library built from the same sources that allocates the block itself;
-/// linked with `clang -fuse-ld=lld -Wl,--fortran-common prog.o libs.so
-/// libblk.a`).
-///
 /// With `--fortran-common`, LLD 23 extracts an archive member that defines
 /// a data symbol the link so far only has as a COMMON from a relocatable
 /// object; a shared library's definition read in between does not change
 /// that (the object's COMMON still prevails over it). LLD loads
-/// `libblk.a(blk.o)`: the program prints `91 5`. bald's ld.lld personality
-/// treats the earlier shared definition as settling the name and leaves the
-/// member lazy: the BLOCK DATA initializer is lost and the program prints
-/// `0 -1`. With the archive before the shared library, or without the
-/// shared library, bald agrees; same with an LTO program object and in a
-/// `--start-group`.
-/// Likely: crates/bald-resolve-extract-shadows/src/lib.rs (`DsoShadows`
-/// counting the shared definition against the lld common upgrade) or
-/// crates/bald-resolve-lazy-table/src/lib.rs.
+/// `libblk.a(blk.o)`: the program prints `91 5`.
 #[test]
 fn lld_fortran_common_upgrades_a_common_after_a_shared_definition() {
     let tmp = tempfile::tempdir().unwrap();

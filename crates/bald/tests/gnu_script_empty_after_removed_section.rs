@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! GNU ld moves `.` to a removed output section's address, and an empty
-//! section it then strips leaves `.` there. bald let the stripped section
-//! resume the counter from before the removed one, so the next section
-//! landed 0xf0 bytes early.
+//! section it then strips leaves `.` there.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

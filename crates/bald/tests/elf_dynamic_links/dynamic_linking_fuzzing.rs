@@ -1,5 +1,3 @@
-//! Round-14 audit: dynamic-linking behaviour across executables and shared
-//! libraries, found by differential fuzzing against GNU ld 2.44 and LLD 23.
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
@@ -83,13 +81,6 @@ fn reference_and_bald(t: &TestDir, main_flags: &[&str]) -> (Option<Run>, Run) {
     (reference, build_and_run(t, "bald", &bdir, main_flags))
 }
 
-/// Severity: runtime. Input: compiler-generated (a program linked the way a
-/// pkg-config `--libs` line links it, `-ll2 -lun` with the transitive
-/// dependency listed after the library that needs it, under Ubuntu/Debian
-/// gcc's default `--as-needed`, plus `--allow-shlib-undefined`; the program
-/// happens to define a global of the same name as the transitive library;
-/// found by the round-14 dynamic-linking fuzzer, x86-64 seed 10023, reduced).
-///
 /// GNU ld 2.44 drops the `--as-needed` `libun.so` (the program references
 /// nothing in it), which removes its definitions from the link. Only when it
 /// checks shared libraries' undefined references (the executable default,
@@ -98,17 +89,13 @@ fn reference_and_bald(t: &TestDir, main_flags: &[&str]) -> (Option<Run>, Run) {
 /// definition of `counter` make the program export its own `counter`. Under
 /// `--allow-shlib-undefined` GNU ld therefore leaves `counter` out of the
 /// program's `.dynsym`, and libun's own reference binds to libun's variable:
-/// the program prints 7. bald treats the dropped `libun.so` as kept for
-/// exports whenever a kept library names it in DT_NEEDED, whatever
-/// `--allow-shlib-undefined` says, so it exports the program's `counter`,
-/// which interposes libun's: the program prints 1. (Without
-/// `--allow-shlib-undefined` both print 1.) The same rule shows in
-/// resolution: with the dropped library's definition counted, bald also
-/// accepts links GNU ld refuses under `--allow-shlib-undefined`, a hidden
-/// program definition a kept library references ("hidden symbol `d' in
-/// main.o is referenced by DSO", seeds i386 70375, s390x 20050) and a weak
-/// program reference made strong by a kept library ("undefined reference",
-/// seed arm 80221).
+/// the program prints 7. (Without `--allow-shlib-undefined` both print 1.)
+/// The same rule shows in resolution: with the dropped library's definition
+/// counted, bald also accepts links GNU ld refuses under
+/// `--allow-shlib-undefined`, a hidden program definition a kept library
+/// references ("hidden symbol `d' in main.o is referenced by DSO", seeds i386
+/// 70375, s390x 20050) and a weak program reference made strong by a kept
+/// library ("undefined reference", seed arm 80221).
 #[test]
 fn gnu_allow_shlib_undefined_dropped_as_needed_library_does_not_export_program_symbol() {
     let t = TestDir::new();
@@ -133,26 +120,13 @@ fn gnu_allow_shlib_undefined_dropped_as_needed_library_does_not_export_program_s
     assert_eq!(out, "7", "libun's reference to its own `counter` is interposed by the program's");
 }
 
-/// Severity: runtime. Input: compiler-generated (a position-dependent
-/// program, `gcc -O2 -fno-pic -no-pie`, that probes an optional feature
-/// with a weak function reference, `if (feature) feature();`, as
-/// libstdc++'s `__gthread_active_p` and plugin hooks do; the feature lives
-/// in a library the program gets only through another library's DT_NEEDED,
-/// linked the legacy way with `--copy-dt-needed-entries` (binutils' pre-2.22
-/// `--add-needed` behaviour) and `--allow-shlib-undefined`; found by the
-/// round-14 dynamic-linking fuzzer, x86-64 seed 50046, reduced).
-///
 /// GNU ld 2.44 loads the libraries that `--copy-dt-needed-entries` copies
-/// whatever `--allow-shlib-undefined` says, and their definitions answer
-/// the program's weak reference: the absolute `R_X86_64_32S` takes a
-/// canonical PLT entry (`.dynsym` has `feature` as a WEAK undefined with the
-/// entry's address; libun gets no DT_NEEDED entry since the reference is
-/// weak, and libl2 loads it at run time), so the program prints `2 5`.
-/// bald answers it the same way without `--allow-shlib-undefined`, but with
-/// it the copied library binds nothing for a weak reference: bald writes 0
-/// for `feature` at link time and leaves it out of `.dynsym`, so the
-/// program prints `2 -1` (the feature is never used). A strong reference,
-/// or a PIE, is unaffected.
+/// whatever `--allow-shlib-undefined` says, and their definitions answer the
+/// program's weak reference: the absolute `R_X86_64_32S` takes a canonical
+/// PLT entry (`.dynsym` has `feature` as a WEAK undefined with the entry's
+/// address; libun gets no DT_NEEDED entry since the reference is weak, and
+/// libl2 loads it at run time), so the program prints `2 5`. A strong
+/// reference, or a PIE, is unaffected.
 #[test]
 fn gnu_copy_dt_needed_library_answers_weak_reference_under_allow_shlib_undefined() {
     let t = TestDir::new();
@@ -213,28 +187,14 @@ fn weak_shared_reference_case(t: &TestDir, sub: &str, bdir: &str) -> String {
     String::from_utf8_lossy(&run.stdout).trim().replace('\n', " ")
 }
 
-/// Severity: runtime. Input: compiler-generated (a program linked with
-/// `-fuse-ld=lld` against two plugin-style shared libraries, the first
-/// probing an optional `hook` with a weak reference, the second calling it
-/// and getting it from its own dependency, plus a static library with a
-/// default `hook`; found by the round-14 dynamic-linking fuzzer, x86-64 lld
-/// seed 50258, reduced).
-///
 /// LLD 23 does not let a shared library's undefined reference change a
 /// symbol's binding (`Symbol::resolve`: "Undefined symbols in a SharedFile
 /// do not change the binding"). With `-lweak -lstrong libhook.a`, the first
 /// reference to `hook` is libweak.so's weak one, libstrong.so's strong one
 /// leaves it weak, and a weak undefined symbol does not extract
 /// `libhook.a(hook.o)`: the member is not linked (its constructor does not
-/// run) and both libraries get libdef.so's `hook` at run time, printing
-/// `3 3`. bald, run as ld.lld, lets libstrong.so's strong reference make the
-/// symbol strong, extracts the member and exports its `hook`, which
-/// interposes libdef.so's: `member linked 2 2`. (With `-lstrong -lweak`
-/// LLD extracts the member too, and bald agrees. Round 13's
-/// `lld_shared_library_reference_does_not_strengthen_weak_ir_reference`
-/// covers a weak reference from a bitcode program, where a native
-/// program's weak reference already works; here no object references
-/// `hook` at all.)
+/// run) and both libraries get libdef.so's `hook` at run time, printing `3
+/// 3`.
 #[test]
 fn lld_shared_library_strong_reference_does_not_strengthen_earlier_shared_weak_reference() {
     let t = TestDir::new();

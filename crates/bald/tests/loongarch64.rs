@@ -1,16 +1,3 @@
-//! LoongArch (LA64, LP64D) ELF backend tests.
-//!
-//! Everything here is checked by running it: real glibc programs are linked
-//! by bald through `loongarch64-linux-gnu-gcc-14 -B<dir with ld -> bald>` and
-//! executed under `qemu-loongarch64-static` — static, dynamic, PIE and static
-//! PIE images, a shared library used from each, every TLS model and both TLS
-//! dialects, IFUNCs, the medium and extreme code models, unwinding across a
-//! DSO, and C++ exceptions when clang can compile for the target. The rest
-//! compares against GNU ld and mold on the same objects: dynamic relocations,
-//! relaxation (the relaxed image must be as small as mold's), and the
-//! refusals. Every test skips cleanly when the cross toolchain or qemu is
-//! missing.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -110,7 +97,6 @@ impl La {
             .unwrap()
     }
 
-    /// Run and require exit status 0 and `expect` in stdout.
     fn check(&self, exe: &Path, expect: &str) {
         let r = self.run(exe);
         let stdout = String::from_utf8_lossy(&r.stdout);
@@ -155,7 +141,6 @@ fn dynamic_symbols(file: &Path) -> Vec<String> {
     v
 }
 
-/// The program header types, in order.
 fn segment_types(file: &Path) -> Vec<String> {
     readelf(&["-lW"], file)
         .lines()

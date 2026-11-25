@@ -1,4 +1,3 @@
-//! The explicit source-install opt-out retains object linking and rejects LTO.
 #![cfg(all(not(feature = "lto"), target_os = "linux"))]
 use std::{path::Path, process::Command};
 

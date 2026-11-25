@@ -1,4 +1,3 @@
-//! Folding must compare relocation values, including symbol metadata and binding.
 #![cfg(not(windows))]
 
 use bald_test_support_base::bald_executable;

@@ -1,4 +1,3 @@
-//! ICF must compare the values produced by relocation expressions.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, sym_addr};

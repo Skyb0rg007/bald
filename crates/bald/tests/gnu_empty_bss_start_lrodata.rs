@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! `-Tbss` with no `.bss` output places the section GNU ld lays out after
-//! `.bss`. bald took the first section at or past `.bss` in GNU's rank,
-//! which was `.lrodata`, placed ahead of the text: the whole image moved
-//! to the `.bss` address, and with `-Tdata` too the link failed.
+//! `.bss`.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

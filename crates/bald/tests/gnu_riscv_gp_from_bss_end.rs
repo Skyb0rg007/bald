@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
-//! GNU's RISC-V script sets `__global_pointer$` to
-//! `MIN(__SDATA_BEGIN__ + 0x800, MAX(__DATA_BEGIN__ + 0x800, __BSS_END__ - 0x800))`,
-//! where `__BSS_END__` is word-aligned. bald measured from the unaligned
-//! image end, so gp moved when the data did not end on a word.
+//! GNU's RISC-V script sets `__global_pointer$` to `MIN(__SDATA_BEGIN__ + 0x800,
+//! MAX(__DATA_BEGIN__ + 0x800, __BSS_END__ - 0x800))`, where `__BSS_END__` is
+//! word-aligned.
 use std::process::Command;
 
 fn symbol(image: &std::path::Path, name: &str) -> u64 {

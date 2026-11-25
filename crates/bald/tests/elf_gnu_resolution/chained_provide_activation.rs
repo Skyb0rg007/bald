@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-35 audit of the GNU PROVIDE repairs (da6cdc742 chained PROVIDE
-//! activation, ff0a147a7 positional readiness, 49d34ae04 LTO rescans) and
-//! 2fced2a5d (LLD init priorities under augmentation scripts).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -107,12 +104,6 @@ fn chain_outputs(statements: &str) -> Option<Vec<(String, String, String)>> {
     Some(results)
 }
 
-/// Severity: runtime. Input: real-script (the implicit-script / INSERT
-/// fragment default chain `PROVIDE(handler = fallback); PROVIDE(fallback =
-/// generic);` ahead of a support archive that also has a `fallback`
-/// member; audit34_r34script::a34_script_03 shape with constructors, found
-/// by re-running round-27 PROVIDE fuzzer shapes in C).
-///
 /// Rule (GNU ld 2.44, x86-64 and aarch64; implicit script and INSERT
 /// fragment; -pie/-no-pie): `handler`'s PROVIDE is active and its
 /// expression references `fallback`, which activates `PROVIDE(fallback =
@@ -123,18 +114,6 @@ fn chain_outputs(statements: &str) -> Option<Vec<(String, String, String)>> {
 /// `generic`: GNU ld prints `ctor generic`, `ctor fallback`, `main`,
 /// `generic`. A direct object reference to `fallback` with only
 /// `PROVIDE(fallback = generic)` behaves the same in both linkers.
-///
-/// bald binds `handler` to `generic` too but never extracts `fallback.o`:
-/// its constructor (and any registration it performs) does not run.
-/// da6cdc742 ("Activate chained PROVIDEs before expression-driven archive
-/// extraction") made an accepted default swallow the expression-only
-/// demand while its RHS waits ("An accepted default owns expression-only
-/// demand even while its RHS waits"; its unit test asserts the archive's
-/// `fallback` is selected only when `generic` is not read), which GNU ld
-/// does not do.
-///
-/// Likely: `crates/bald-resolve-script-opening/src/lib.rs` (the
-/// `entry.expression` early return added by da6cdc742).
 #[test]
 fn gnu_chained_provide_whose_value_waits_still_extracts_the_member_its_expression_references() {
     let Some(results) = chain_outputs("PROVIDE(handler = fallback); PROVIDE(fallback = generic);") else {
@@ -146,10 +125,6 @@ fn gnu_chained_provide_whose_value_waits_still_extracts_the_member_its_expressio
     }
 }
 
-/// Severity: runtime. Input: real-script (the same defaults written in the
-/// other order, `PROVIDE(fallback = generic); PROVIDE(handler =
-/// fallback);`, or split over two implicit scripts in that order).
-///
 /// Rule (GNU ld 2.44, x86-64 and aarch64; implicit script and INSERT
 /// fragment; -pie/-static, with or without -flto): a PROVIDE is opened at
 /// its own statement. When `PROVIDE(fallback = generic)` is reached nothing
@@ -158,16 +133,6 @@ fn gnu_chained_provide_whose_value_waits_still_extracts_the_member_its_expressio
 /// `libsupport.a(fallback.o)` defines it and the earlier PROVIDE never
 /// applies. GNU ld extracts only `fallback.o` and prints `ctor fallback`,
 /// `main`, `fallback`.
-///
-/// bald binds `handler` to `fallback` as well but also extracts `generic.o`
-/// (prints `ctor generic` first): a later PROVIDE's expression activates
-/// the earlier PROVIDE retroactively, and its RHS pulls an archive member
-/// GNU ld leaves out (an extra constructor, extra code and its
-/// dependencies).
-///
-/// Likely: `crates/bald-resolve-extract-expressions/src/lib.rs` `expand`
-/// (da6cdc742 records each active PROVIDE's reads as references without
-/// regard to the later read position).
 #[test]
 fn gnu_provide_referenced_only_by_a_later_provide_stays_inactive_at_its_own_position() {
     let Some(results) = chain_outputs("PROVIDE(fallback = generic); PROVIDE(handler = fallback);") else {
@@ -179,15 +144,6 @@ fn gnu_provide_referenced_only_by_a_later_provide_stays_inactive_at_its_own_posi
     }
 }
 
-/// Severity: wrong-output (layout: the `.stack` section and the value the
-/// program reads differ). Input: real-script (a component `INSERT` fragment
-/// that adds a `.stack` section with an overridable default size, given
-/// before the project's complete `-T` board script, a copy of `ld
-/// --verbose` that sets `__stack_size` itself); sfz29 fuzzer seed 3402
-/// (`PROVIDE(v1 = DEFINED(v3) ? v3 + 1 : 0x20000)` in an INSERT fragment,
-/// `v1 = 0x5;` in the full script), still diverging after the round-34
-/// repairs, reduced.
-///
 /// Rule (GNU ld 2.44, x86-64 and aarch64; PROVIDE or PROVIDE_HIDDEN; the
 /// full script's assignment outside or inside `SECTIONS`): `gcc -no-pie
 /// main.o -Wl,-T,stack.ld -Wl,-T,board.ld`. The fragment's statements are
@@ -199,20 +155,6 @@ fn gnu_provide_referenced_only_by_a_later_provide_stays_inactive_at_its_own_posi
 /// fragment after an implicit `__stack_size = 0x4000;` script or a
 /// `--defsym`, and with the fragment applied to the default script, bald
 /// matches GNU ld.
-///
-/// bald: `__stack_size` = 0x4000 and a 0x4000-byte `.stack`: the INSERT
-/// slice's PROVIDE is decided at its inserted position inside the later
-/// full script, where the name is already defined. The same happens
-/// without a full script when a later statement names the symbol again
-/// (sfz29 seed 3467, reduced): `gcc main.o -Wl,-T,frag.ld o0.o later.ld`
-/// with `frag.ld` = `SECTIONS { PROVIDE(v2 = 0x800000); } INSERT BEFORE
-/// .text;`, `o0.o` defining `char v2[16]` and `later.ld` =
-/// `PROVIDE(v2 = 0x4e);` gives GNU ld `v2` = 0x800000 and bald `o0.o`'s
-/// `v2` (without `later.ld` both give 0x800000).
-///
-/// Likely: `crates/bald-args-defsym-order/src/implicit.rs` /
-/// `crates/bald-elf-provide-facts` (the opening position of an INSERT
-/// slice that precedes a full `-T` script).
 #[test]
 fn gnu_insert_fragment_provide_opened_before_the_full_script_keeps_its_value() {
     if !tools(&["gcc", "readelf"]) {
@@ -275,33 +217,13 @@ fn gnu_insert_fragment_provide_opened_before_the_full_script_keeps_its_value() {
     assert_eq!(outputs[1], outputs[0], "the INSERT fragment's PROVIDE was taken before board.ld assigned __stack_size");
 }
 
-/// Severity: wrong-output. Input: real-script (a component `INSERT`
-/// fragment `stack.ld` that adds a `.stack` section sized by
-/// `__stack_size = 0x800;`, and the project's implicit `defaults.ld`
-/// computing `__stack_reserve = DEFINED(__stack_size) ? __stack_size :
-/// 0x2000;`, the a34_script_06 shape with a second name); sfz29 fuzzer seed
-/// 3464 (`v0 = DEFINED(v3) ? v3 + 1 : 0x80000;` in an INSERT fragment,
-/// `v2 = DEFINED(v0) ? v0 + 1 : 0x30000;` in a later implicit script),
-/// still diverging after the round-34 repairs, reduced.
-///
 /// Rule (GNU ld 2.44, x86-64 and aarch64; `-no-pie`/`-pie`; an implicit
 /// script or `--defsym` of the same expression): `gcc main.o -Wl,-T,stack.ld
 /// defaults.ld`. DEFINED observes the statements executed before it in
 /// layout order; the fragment's assignment runs inside the default script
 /// after `.bss`, behind the top-level `defaults.ld` statement, so
 /// `DEFINED(__stack_size)` is false there: GNU ld 2.44 prints
-/// `reserve=0x2000`. (A plain read `v2 = v0 + 1;` and a PROVIDE in the
-/// fragment match in bald.)
-///
-/// bald prints `reserve=0x800`: the DEFINED test sees the fragment's
-/// assignment from its command-line (source) position. 5e34fdb01 fixed this
-/// only for a self-default (`self.assignment == Some(name)` in
-/// `LayoutEnv`'s DEFINED, so a34_script_06 passes); the same source-order
-/// fact still answers DEFINED for every other name.
-///
-/// Likely: `crates/bald-layout-script-state/src/lib.rs` (`observed_defined`
-/// facts consulted by DEFINED for INSERT assignments that run later in
-/// layout order).
+/// `reserve=0x2000`.
 #[test]
 fn gnu_defined_of_another_name_assigned_by_an_earlier_insert_fragment_follows_layout_order() {
     if !tools(&["gcc"]) {

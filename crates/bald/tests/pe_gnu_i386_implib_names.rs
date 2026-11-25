@@ -1,9 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld's i386 import library names its descriptor `__head_<dll>` (the
 //! leading underscore goes first) and, with `--compat-implib`, the C-level
-//! `___imp_<name>` pointers. bald wrote `_head__<dll>`, which a DLL linking
-//! the library with --export-all-symbols then exported as junk, and
-//! `___imp__<name>` unless --leading-underscore restated i386's default.
+//! `___imp_<name>` pointers.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;

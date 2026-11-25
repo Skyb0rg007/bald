@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Without RELRO, GNU ld places the data segment to save a page
-//! (`lang_size_segment`) whenever `-z norelro` is in effect. bald skipped
-//! that whenever a RELRO-type section (`.got`, `.init_array`, ...) existed,
-//! so the RW LOAD started mid-page at a different address.
+//! (`lang_size_segment`) whenever `-z norelro` is in effect.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

@@ -1,4 +1,3 @@
-//! Cold-link target arithmetic and binding must survive unusual valid inputs.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

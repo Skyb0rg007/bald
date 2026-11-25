@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Linker-script layouts where bald produced wrong output without an error.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -7,9 +6,7 @@ use std::process::Command;
 
 /// GNU ld checks every section's load address against its `AT>` region,
 /// including a section whose LMA starts exactly at (or past) the region's end
-/// because the region is already full. bald only checked sections whose LMA
-/// started inside the region, so a firmware image that does not fit in flash
-/// linked silently.
+/// because the region is already full.
 #[test]
 fn lma_starting_at_full_region_end_reports_overflow() {
     if !elf_x86_64_host() {
@@ -45,9 +42,7 @@ fn lma_starting_at_full_region_end_reports_overflow() {
 
 /// An orphan `.init_array` input joins the script's `.init_array` output
 /// section, as GNU ld does, even when that section holds only data
-/// statements. bald emitted a second `.init_array` section, which
-/// `DT_INIT_ARRAYSZ` and `__init_array_end` do not cover, so the orphan's
-/// constructors (crtbegin's `frame_dummy` included) never ran.
+/// statements.
 #[test]
 fn orphan_init_array_merges_into_data_only_script_section() {
     if !elf_x86_64_host() {

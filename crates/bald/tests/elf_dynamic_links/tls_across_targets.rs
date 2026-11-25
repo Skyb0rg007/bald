@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-11 audit of thread-local storage across bald's ELF targets
-//! (PT_TLS layout, static TLS, TLS descriptors and their relaxations,
-//! weak undefined thread-locals) against GNU ld and LLD.
 
 use bald_test_support_base::cross::Cross;
 
@@ -17,21 +14,6 @@ int main(void) {
 }
 "#;
 
-/// Severity: runtime. Input: compiler-generated (arm-linux-gnueabihf gcc 13
-/// `-fPIC -mtls-dialect=gnu2` object, e.g. from a project's PIC convenience
-/// library, linked into a PIE).
-/// Rule (GNU ld, `elf32_arm_tls_transition`): in an executable a TLS
-/// descriptor sequence (`R_ARM_TLS_GOTDESC` + `R_ARM_THM_TLS_CALL` /
-/// `R_ARM_TLS_CALL`) against an *undefined weak* thread-local is not
-/// relaxed: the descriptor stays with an `R_ARM_TLS_DESC tls_hook` record,
-/// glibc's undefweak resolver makes the computed address NULL, and
-/// `if (&tls_hook)` sees the hook as absent (`hook absent 5`). bald already
-/// keeps such descriptors on AArch64 (`bald-reloc-scan-aarch64`
-/// `tls_descriptor`), but its ARM scan relaxes them to initial-exec with an
-/// `R_ARM_TLS_TPOFF32` slot that the loader leaves 0, so `&tls_hook` is the
-/// thread pointer itself: the program takes the "present" branch and reads
-/// TCB contents as the hook's value (`hook present 1082271760`). Same in
-/// ARM (`-marm`) and Thumb code, PIE and non-PIE.
 #[test]
 fn arm_gnu_tls_descriptor_for_undefined_weak_stays_a_descriptor() {
     let Some(mut c) = Cross::glibc(

@@ -24,7 +24,6 @@ fn link(t: &TestDir, script: &str, object: &Path) -> PathBuf {
     image
 }
 
-/// The allocated sections in section-header order.
 fn order(image: &Path) -> Vec<String> {
     let table = readelf_stdout(&["-SW"], image);
     table

@@ -1,4 +1,3 @@
-//! A growing foreign member moves a selected member inside the same mapping.
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;
 

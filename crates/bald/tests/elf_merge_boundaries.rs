@@ -1,4 +1,3 @@
-//! End labels in SHF_MERGE sections denote the end of their last fragment.
 #![cfg(not(windows))]
 
 use bald_test_support_base::bald_executable;

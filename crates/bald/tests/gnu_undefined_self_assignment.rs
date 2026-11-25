@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld runs an assignment that reads its own name only in its final
 //! phase, and reports the name undefined there unless an input or another
-//! statement defines it. bald read the value the assignment gave itself
-//! in an earlier pass and silently defined the name as 0.
+//! statement defines it.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

@@ -1,4 +1,3 @@
-//! Ordering refusals must retain timestamp repairs and publish a reusable full link.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;

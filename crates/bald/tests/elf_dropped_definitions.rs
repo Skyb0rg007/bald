@@ -1,5 +1,3 @@
-//! References into sections a final link drops, TLS-ness disagreements
-//! between COMMON symbols, and what a shared library may bind to.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

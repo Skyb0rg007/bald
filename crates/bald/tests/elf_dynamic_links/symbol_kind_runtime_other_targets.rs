@@ -1,16 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, SYMRUN2 (round 12, strict criteria): the SYMRUN run-time matrix
-//! (symbol kind x reference form x output kind) extended to the targets
-//! round 10 skipped -- ppc64 big-endian ELFv1 (glibc) and ELFv2
-//! (freestanding), ppc32 secure-PLT, sparc64, m68k, sh4 (glibc) and sh4eb,
-//! riscv32, aarch64_be and armeb BE8 (freestanding, self-relocating start-up)
-//! -- and to new dimensions: COMMON symbols (also `-r -d`), `.symver`
-//! default and non-default versions referenced from an executable and a
-//! second library, copy-relocated arrays referenced with addends from code
-//! and data, protected/hidden function pointers compared across three
-//! modules, `--defsym` aliases of library symbols, and `-z nocopyreloc` /
-//! `-z noextern-protected-data`. Each test here is a minimized divergence
-//! that runs under qemu-user without a sysroot.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -43,7 +31,6 @@ impl Case {
         std::fs::write(self.path(name), text).unwrap();
     }
 
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
     fn asm(&self, triple: &str, name: &str, source: &str) -> String {
         self.write(&format!("{name}.s"), source);
         let obj = format!("{name}.o");
@@ -56,7 +43,6 @@ impl Case {
         obj
     }
 
-    /// Compile freestanding C `source` for `target` with clang into `name`.o.
     fn cc(&self, target: &str, name: &str, source: &str) -> String {
         self.write(&format!("{name}.c"), source);
         let obj = format!("{name}.o");
@@ -146,41 +132,16 @@ static void *resolve(void) { return (void *)impl; }
 int g_ifunc(void) __attribute__((ifunc("resolve")));
 "#;
 
-/// Severity: wrong-output (run time: two addresses for one function).
-/// Category A.
+/// a `--defsym ds=g_ifunc` alias names the same function as the IFUNC, so
+/// `&ds == &g_ifunc` must hold (C requires one address per function, and
+/// the alias is the same symbol definition). GNU ld 2.44 gives the alias
+/// the IFUNC's own value and type (`IFUNC` at the resolver), so in a PIE or
+/// static PIE both GOT slots get the same `R_390_IRELATIVE` and the program
+/// exits 0. The program reads two different addresses for the one function
+/// (exit 1).
 ///
-/// Reference rule: a `--defsym ds=g_ifunc` alias names the same function as
-/// the IFUNC, so `&ds == &g_ifunc` must hold (C requires one address per
-/// function, and the alias is the same symbol definition). GNU ld 2.44
-/// gives the alias the IFUNC's own value and type (`IFUNC` at the
-/// resolver), so in a PIE or static PIE both GOT slots get the same
-/// `R_390_IRELATIVE` and the program exits 0. bald's GNU mode does too --
-/// until any other numeric `--defsym` (here an unrelated, unreferenced
-/// `--defsym abs=0x5678`) or a linker script assignment is present: then
-/// the alias is evaluated as a script symbol, gets an IPLT slot of its own,
-/// and its value becomes that `.iplt` stub (`FUNC` in `.iplt`), while
-/// `g_ifunc`'s GOT slot holds the resolver's result. The program reads two
-/// different addresses for the one function (exit 1).
-///
-/// Seen in the glibc matrix (`refs.c` with `--defsym ds_g_ifunc=g_ifunc`
-/// next to `--defsym abs_ds=0x5678`) as `ds_g_ifunc: code:NE dw:NE ro:NE`
-/// for every GOT and data-word reference on s390x and sparc64 PIEs, ppc32
-/// and LoongArch64 PIEs (where GNU ld itself fails these links, the C rule
-/// decides), and ppc64 ELFv1 static executables (GNU ld 2.44: `eq`).
 /// x86-64, AArch64, ARM, RISC-V and ppc64le PIEs are unaffected because
 /// their GOT slots for both names hold the resolver's result.
-///
-/// Repro: `m.c` + `d.c` below, `ld -pie --no-dynamic-linker m.o d.o
-/// --defsym ds=g_ifunc --defsym abs=0x5678`, run under qemu-s390x.
-///
-/// Offender: `crates/bald-layout-dyn-inputs/src/inputs.rs` (GNU-mode IPLT
-/// slot sharing keys only `Definition::Section` globals, so the
-/// `LinkerDefined` script alias gets `iplt.try_add` of its own) together
-/// with `crates/bald-layout-assign-values/src/lib.rs` (a script symbol with
-/// an IPLT slot takes the stub address as its value);
-/// `crates/bald-script-symbol-types/src/lib.rs` `script_symbols_observed`
-/// is where the presence of any other script assignment turns the plain
-/// `--defsym` alias into a typed `ScriptSymbol`.
 #[test]
 fn a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address() {
     if !have("clang") || !have("qemu-s390x-static") {
@@ -268,27 +229,12 @@ item:
 \t.word\t42
 ";
 
-/// Severity: build break (valid link refused). Category D.
-///
-/// Reference rule: on RV32, `R_RISCV_32` is the pointer-sized absolute
-/// word: in a PIE, static PIE or shared library GNU ld 2.44 (`-m
-/// elf32lriscv`) and LLD 23 turn it into `R_RISCV_RELATIVE` (or a symbolic
-/// `R_RISCV_32` for a preemptible name), exactly as `R_RISCV_64` on RV64.
-/// Both link the repro below (script `alias = target;` and a `.word
-/// __start_items`) and the program exits 0 under qemu-riscv32.
-///
-/// bald, in both personalities, refuses every RV32 position-independent
-/// link with such a word naming a linker-defined symbol -- a script or
-/// `--defsym` assignment, or `__start_`/`__stop_` section bounds: "R_RISCV_32
-/// against `__start_items` cannot be used in a position-independent output;
-/// recompile with -fPIC". The post-evaluation "narrow script field" check
-/// treats `R_RISCV_32` as narrower than a pointer for every RISC-V target.
-/// In the freestanding riscv32 matrix this blocks every `-static -pie`
-/// cell (the `.sdata` pointer words to `ds_g_func`, `__start_symrun`).
-///
-/// Offender: `crates/bald-layout-assign-relocs/src/script_fields.rs`
-/// `validate` (`primary = R_RISCV_32` when `arch.is_riscv()`; it should only
-/// be the narrow field on RV64, i.e. when `arch.word_size() == 8`).
+/// on RV32, `R_RISCV_32` is the pointer-sized absolute word: in a PIE, static
+/// PIE or shared library GNU ld 2.44 (`-m elf32lriscv`) and LLD 23 turn it
+/// into `R_RISCV_RELATIVE` (or a symbolic `R_RISCV_32` for a preemptible
+/// name), exactly as `R_RISCV_64` on RV64. Both link the repro below (script
+/// `alias = target;` and a `.word __start_items`) and the program exits 0
+/// under qemu-riscv32.
 #[test]
 fn a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs() {
     if !have("llvm-mc") {
@@ -340,31 +286,18 @@ target:
 \tblr
 ";
 
-/// Severity: wrong-output (run time: crash). Category A.
-///
-/// Reference rule (ppc64 ELFv1 ABI): a function symbol's value is its
-/// `.opd` descriptor, and `bl` to it must branch to the descriptor's code
-/// address. An alias assigned in a script (`alias = target;`, or
-/// `--defsym alias=target` next to any other script assignment) names the
-/// same descriptor, so `bl alias` enters `target`'s code. GNU ld 2.44 and
-/// bald's GNU mode link the repro below to a program that exits 0. LLD 23
-/// refuses every ELFv1 input ("ABI version 1 is not supported"), so it is
-/// no reference here; bald's ld.lld mode accepts the link but branches to
-/// the descriptor itself (data in `.opd`): SIGSEGV under qemu-ppc64. In
-/// the glibc ppc64 matrix every ld.lld-mode program crashes this way at the
-/// first call to `ds_g_func` (`--defsym ds_g_func=g_func` next to `--defsym
-/// abs_ds=0x5678`), in non-PIE, PIE and static output.
-///
-/// Repro: `ld.lld -static -o v1 v1.o alias.t` with `alias.t` = `alias =
-/// target;` (or `--defsym alias=target --defsym abs=1`), run under
-/// qemu-ppc64.
-///
-/// Offender: `crates/bald-script-symbol-types/src/lib.rs`
-/// `script_symbols_observed` records `ScriptSymbol::alias` only in GNU mode
-/// (`Expr::Sym(target) if !ld_lld`), and
-/// `crates/bald-ppc64-calls/src/lib.rs` `Calls::descriptor_address` finds
-/// the descriptor of a linker-defined symbol only through that alias, so in
-/// ld.lld mode it returns `None` and the call keeps the descriptor address.
+/// a function symbol's value is its `.opd` descriptor, and `bl` to it must
+/// branch to the descriptor's code address. An alias assigned in a script
+/// (`alias = target;`, or `--defsym alias=target` next to any other script
+/// assignment) names the same descriptor, so `bl alias` enters `target`'s
+/// code. GNU ld 2.44 and bald's GNU mode link the repro below to a program
+/// that exits 0. LLD 23 refuses every ELFv1 input ("ABI version 1 is not
+/// supported"), so it is no reference here; bald's ld.lld mode accepts the
+/// link but branches to the descriptor itself (data in `.opd`): SIGSEGV
+/// under qemu-ppc64. In the glibc ppc64 matrix every ld.lld-mode program
+/// crashes this way at the first call to `ds_g_func` (`--defsym
+/// ds_g_func=g_func` next to `--defsym abs_ds=0x5678`), in non-PIE, PIE and
+/// static output.
 #[test]
 fn a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code() {
     if !have("llvm-mc") {
@@ -395,24 +328,15 @@ fn a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code() 
     }
 }
 
-/// Severity: build break (valid link refused). Category D.
-///
-/// Reference rule: GNU ld documents `INHIBIT_COMMON_ALLOCATION` as "omit the
-/// assignment of addresses to common symbols even for a non-relocatable
-/// output file", and GNU ld 2.44 accepts it in a linker script given as an
-/// input file for executables and `-r` alike (only the `--no-define-common`
-/// option, and a `-T` script parsed with the options, get "may not be used
-/// without -shared"). With it, an executable's `.comm cm_y` stays
-/// undefined and binds to a shared library's `cm_y = 7`: the repro PIE
-/// exits 0 natively; without the script it allocates its own zeroed
-/// `cm_y` and exits 7. In `-r` output the common is kept (`C`), as without
-/// the script.
-///
-/// bald's GNU mode refuses both links: "inh.t: INHIBIT_COMMON_ALLOCATION
-/// requires -shared".
-///
-/// Offender: `crates/bald-args-implicit-directives/src/lib.rs` `apply`
-/// (`if elf.linking.no_define_common && !common.shared { bail!(...) }`).
+/// GNU ld documents `INHIBIT_COMMON_ALLOCATION` as "omit the assignment of
+/// addresses to common symbols even for a non-relocatable output file", and
+/// GNU ld 2.44 accepts it in a linker script given as an input file for
+/// executables and `-r` alike (only the `--no-define-common` option, and a
+/// `-T` script parsed with the options, get "may not be used without
+/// -shared"). With it, an executable's `.comm cm_y` stays undefined and
+/// binds to a shared library's `cm_y = 7`: the repro PIE exits 0 natively;
+/// without the script it allocates its own zeroed `cm_y` and exits 7. In
+/// `-r` output the common is kept (`C`), as without the script.
 #[test]
 fn a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r() {
     if !have("llvm-mc") || !cfg!(target_arch = "x86_64") {

@@ -1,4 +1,3 @@
-//! Coalesced COMMON providers own BSS storage and replay only current consumers.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_pseudo_state::View;
 use bald_pe_incr_state::state::State;

@@ -1,15 +1,5 @@
-//! SPARC V9 (sparc64) tests: a big-endian target whose PLT is code the
-//! loader rewrites.
-//!
-//! Where the host has `sparc64-linux-gnu-gcc` and `qemu-sparc64`, these link
-//! real glibc programs with bald (as the compiler driver's `ld`) and run
-//! them: static, dynamic, PIE, lazy and eager binding, a PLT past the 32764
-//! small entries, shared libraries both ways round with GNU ld, every TLS
-//! model and its relaxations, IFUNC, interposition inside a library, and
-//! every relocation form checked at run time. Debian ships no sparc64 C++
-//! compiler, so the C++ test builds with `clang++ --target=sparc64` against
-//! the sysroot's `libstdc++.so.6` when that works. Every test skips cleanly
-//! when the toolchain or the emulator is missing.
+//! Debian ships no sparc64 C++ compiler, so the C++ test builds with
+//! `clang++ --target=sparc64` against the sysroot's `libstdc++.so.6`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -533,8 +523,7 @@ const FORCED_UNWIND: &str = include_str!("fixtures/glibc/eh_forced_unwind.c");
 
 /// Non-PIC code names its personality routine in the CIE by absolute
 /// address (`R_SPARC_UA64`). Imported from libgcc_s, it needs a canonical
-/// PLT entry for that address; the field used to be written as zero, and
-/// the cleanup never ran.
+/// PLT entry for that address.
 #[test]
 fn non_pic_personality_pointers_reach_imported_routines() {
     let Some(t) = setup() else {

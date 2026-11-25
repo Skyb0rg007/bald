@@ -341,8 +341,7 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
 
 /// Wasm, PE and Mach-O bitcode from the newer LLVM `BALD_TEST_NEWER_LLVM`
 /// names, with that LLVM reachable only through `clang-<major>` on PATH.
-/// LLVM reads only bitcode from its own release or an older one: bald used
-/// to hand this to its build SDK's older libLTO, which refused it. That
+/// LLVM reads only bitcode from its own release or an older one. That
 /// libLTO has no helper beside it, so bald builds one into its cache.
 #[cfg(unix)]
 #[test]

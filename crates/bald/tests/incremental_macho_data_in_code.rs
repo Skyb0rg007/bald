@@ -1,4 +1,3 @@
-//! Data-in-code metadata follows changed and replaced atoms on the patch path.
 // Mach-O patch links are recorded on Unix only (bald_macho_driver: record_patch).
 #![cfg(unix)]
 use bald_test_support_incremental::{cache, checked};

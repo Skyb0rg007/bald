@@ -1,11 +1,6 @@
 #![cfg(not(windows))]
 
-//! ELF relink differential fuzzing: generated C programs linked with glibc
-//! through a GCC driver, edited step by step, and linked through the relink
-//! cache and from scratch after every edit; outputs must match byte for
-//! byte and the program must run. x86-64 runs natively; AArch64 and riscv64
-//! run under qemu-user when their cross toolchains are installed. See
-//! `bald-test-support-relink` and the long mode in `scripts/README.md`.
+//! See `bald-test-support-relink` and the long mode in `scripts/README.md`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

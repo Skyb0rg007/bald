@@ -1,4 +1,3 @@
-//! Reuse must follow the dependencies of a phase or relocation form.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
 
 fn input_data_offset(wide: bool, pointer: bool) {

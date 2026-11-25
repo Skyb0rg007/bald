@@ -1,16 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, SYMRUN (round 10, strict criteria): a run-time matrix of
-//! symbol kinds (local, default, protected, hidden, undefined weak, object
-//! and `--defsym`/script absolutes, `--defsym` expressions, IFUNC, TLS in
-//! every model, shared-library and dlopen-only definitions) by reference
-//! form (PC-relative code, GOT load, data words in `.data`, `.data.rel.ro`
-//! and `.rodata`, PLT calls, cross-module pointer comparison, TLS access) by
-//! output kind (non-PIE, PIE, static, static PIE, shared library) on
-//! x86-64, i386, AArch64, ARM, RISC-V 64, ppc64le, s390x and LoongArch64,
-//! linked by GNU ld 2.44, LLD 23.1.1 and bald in both personalities and run
-//! natively or under qemu-user with the glibc 2.39 cross sysroots. Each
-//! test here is a minimized divergence that runs (or links) without a
-//! sysroot.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -39,7 +27,6 @@ impl Case {
         self.dir.join(name)
     }
 
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
     fn asm(&self, triple: &str, name: &str, source: &str) -> String {
         std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
         let obj = format!("{name}.o");
@@ -123,28 +110,12 @@ fn dynamic_relocations(image: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// Severity: wrong-output (run time: wrong value). Category A.
-///
-/// Reference rule: on LoongArch, GNU ld 2.44 (`elfnn-loongarch.c`) and LLD
-/// 23 fill the GOT slot of a non-preemptible absolute symbol with its value
-/// and emit no dynamic relocation for it, whether the symbol comes from an
-/// object, `--defsym abs=0x5678` or a script `abs = 0x5678;`, in `-pie` and
-/// `-static -pie` alike (only GNU's x86, AArch64, RISC-V, ARM and s390x back
-/// ends relocate script/`--defsym` absolutes with the image).
-///
-/// Repro: `pcalau12i/ld.d %got_pc_*(abs_ds)` linked by `ld -static -pie
-/// --no-dynamic-linker --defsym abs_ds=0x5678` (or the script assignment):
-/// bald's GNU mode writes `R_LARCH_RELATIVE 0x5678` on the slot, so after
-/// start-up relocation the program reads load-base + 0x5678. In the full
-/// matrix a glibc static-PIE and a dynamic PIE (qemu-loongarch64, glibc
-/// 2.39) print `abs_ds=<base>+678` for every GOT-based reference (GNU ld
-/// 2.44 and LLD 23: `5678`), and a `--defsym rel=g_data+8` (absolute in GNU
-/// ld) reads `g_data+8` where GNU ld's value is the unrelocated address.
-///
-/// Offender: `crates/bald-elf-absolute-assignments/src/lib.rs`
-/// `AssignmentKinds::moving_absolute` (every GNU-mode absolute assignment
-/// is "moving", for all targets) feeding `GF_BASE_REL` in
-/// `crates/bald-reloc/src/lib.rs` `build_global_flags`.
+/// on LoongArch, GNU ld 2.44 (`elfnn-loongarch.c`) and LLD 23 fill the GOT
+/// slot of a non-preemptible absolute symbol with its value and emit no
+/// dynamic relocation for it, whether the symbol comes from an object,
+/// `--defsym abs=0x5678` or a script `abs = 0x5678;`, in `-pie` and `-static
+/// -pie` alike (only GNU's x86, AArch64, RISC-V, ARM and s390x back ends
+/// relocate script/`--defsym` absolutes with the image).
 #[test]
 fn a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -172,23 +143,10 @@ fn a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_r
     }
 }
 
-/// Severity: wrong-output (run time: wrong value). Category A. Same root
-/// cause as `a34_symrun_01_...` (A34-SYMRUN-01), on the other targets whose
-/// GNU ld 2.44 back ends keep a numeric linker-assigned absolute's GOT slot
-/// unrelocated.
-///
-/// Reference rule: GNU ld 2.44 `-pie --defsym abs_ds=0x5678` writes 0x5678
-/// to the GOT slot with no dynamic relocation for ppc64le `pld 3,
-/// abs_ds@got@pcrel` (`R_PPC64_GOT_PCREL34`, POWER10 PC-relative code) and
-/// for ppc32 `lwz 3, abs_ds@got(30)` (`R_PPC_GOT16`); LLD 23 likewise for
-/// ppc64le. bald's GNU mode writes `R_PPC64_RELATIVE 0x5678` /
-/// `R_PPC_RELATIVE 0x5678`, so the program reads load base + 0x5678 (seen
-/// at run time in the glibc matrix as `abs_ds=<base>+678` for every
-/// `-mcpu=power10` GOT reference in a ppc64le PIE). The same happens on
-/// AArch64 under `-z pack-relative-relocs`, where GNU ld 2.44 also keeps
-/// the slot absolute.
-///
-/// Offender: as for A34-SYMRUN-01.
+/// GNU ld 2.44 `-pie --defsym abs_ds=0x5678` writes 0x5678 to the GOT slot
+/// with no dynamic relocation for ppc64le `pld 3, abs_ds@got@pcrel`
+/// (`R_PPC64_GOT_PCREL34`, POWER10 PC-relative code) and for ppc32 `lwz 3,
+/// abs_ds@got(30)` (`R_PPC_GOT16`); LLD 23 likewise for ppc64le.
 #[test]
 fn a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -209,27 +167,12 @@ fn a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated() {
     }
 }
 
-/// Severity: rejection of a valid link. Category D.
-///
-/// Reference rule: an AArch64 position-dependent executable's data word
-/// (`R_AARCH64_ABS64`) naming a shared library's protected function is
-/// linked by GNU ld 2.44 (canonical PLT entry, `st_value` = PLT; it may warn
-/// "direct reference to protected function ... may break pointer
-/// equality") and by LLD 23 (a symbolic `R_AARCH64_ABS64` dynamic
-/// relocation, which also keeps pointer equality). bald's ld.lld mode links
-/// it as LLD does.
-///
-/// Repro: `lib.o` defines `.protected pf`; `m.o` has `.data; w: .xword pf`
-/// (what clang `-fPIC` emits for `void *w = pf;`); `ld -shared -o libp.so
-/// lib.o; ld -o a.out m.o libp.so`. bald's GNU mode refuses: "cannot preempt
-/// symbol `pf': non-PIC code takes the address of a protected function"
-/// (the referencing code is PIC; only the data word names the function).
-/// Found from a `-fPIC` translation unit in a non-PIE glibc program: GNU ld
-/// 2.44 and LLD 23 link and run it.
-///
-/// Offender: `crates/bald-layout-dyn-imports/src/lib.rs`
-/// `canonical_unless_protected` (AArch64 is neither `Accept` nor `Warn` in
-/// `protected::gnu`, and a writable word is treated as address-taking code).
+/// an AArch64 position-dependent executable's data word (`R_AARCH64_ABS64`)
+/// naming a shared library's protected function is linked by GNU ld 2.44
+/// (canonical PLT entry, `st_value` = PLT; it may warn "direct reference to
+/// protected function ... may break pointer equality") and by LLD 23 (a
+/// symbolic `R_AARCH64_ABS64` dynamic relocation, which also keeps pointer
+/// equality).
 #[test]
 fn a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links() {
     if !have("llvm-mc") {
@@ -245,28 +188,12 @@ fn a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links
     case.link("ld", &["-o", "gnu.out", &main, "libp.so"]);
 }
 
-/// Severity: wrong-output (run time: the loader corrupts code). Category C
-/// (a dynamic relocation glibc's loader applies to the wrong field).
-///
-/// Reference rule: under `-z nocopyreloc`, GNU ld 2.44's s390x back end
-/// keeps an executable's PC-relative reference to a library object as a
-/// dynamic text relocation of the same type: `larl %r1, pv`, `lgrl %r2,
-/// pv` and `lgfrl %r3, pv+4` become `R_390_PC32DBL pv+2` / `pv+6`
-/// (`DT_TEXTREL`), which glibc's s390x `elf_machine_rela` resolves as a
-/// halfword-scaled 32-bit PC-relative immediate. (LLD 23 refuses the link.)
-///
-/// Repro: `l.so` defines object `pv`; `m.o` has the three instructions;
-/// `ld -z nocopyreloc -o m.out m.o l.so`. bald's GNU mode (the A34-
-/// FIXREGRESS-17 repair) writes `R_390_64 pv+2` at each immediate, so the
-/// loader stores an 8-byte absolute address over the 4-byte immediate and
-/// the next instruction's first bytes: a glibc 2.39 program built this way
-/// dies with SIGILL under qemu-s390x before printing anything (`lgfrl` then
-/// a corrupted `larl`).
-///
-/// Offender: `crates/bald-reloc-scan/src/lib.rs` `loader_type_word` has no
-/// s390x arm, so the `NOCOPY` sites `bald-reloc-scan-s390x` passes to
-/// `Demands::loader_word` are written with the target's pointer-sized
-/// record type.
+/// under `-z nocopyreloc`, GNU ld 2.44's s390x back end keeps an
+/// executable's PC-relative reference to a library object as a dynamic text
+/// relocation of the same type: `larl %r1, pv`, `lgrl %r2, pv` and `lgfrl
+/// %r3, pv+4` become `R_390_PC32DBL pv+2` / `pv+6` (`DT_TEXTREL`), which
+/// glibc's s390x `elf_machine_rela` resolves as a halfword-scaled 32-bit
+/// PC-relative immediate. (LLD 23 refuses the link.)
 #[test]
 fn a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -294,32 +221,15 @@ fn a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl() {
     );
 }
 
-/// Severity: wrong-output (run time: wrong thread-local address). Category A.
-/// Regression from 3e375755f9 (the A34-TLSLAYOUT-04 repair).
-///
-/// Reference rule: GNU ld 2.44's x86-64 executable relaxation of a
-/// TLS-descriptor local-dynamic sequence (`leaq
-/// _TLS_MODULE_BASE_@tlsdesc(%rip), %rax; call
+/// GNU ld 2.44's x86-64 executable relaxation of a TLS-descriptor
+/// local-dynamic sequence (`leaq _TLS_MODULE_BASE_@tlsdesc(%rip), %rax; call
 /// *_TLS_MODULE_BASE_@tlscall(%rax)`, then `leaq x@dtpoff(%rax)`, what gcc
 /// `-O2 -fPIC -mtls-dialect=gnu2` emits for two static or hidden
 /// thread-locals in one function) yields `x`'s TP offset: `_TLS_MODULE_BASE_`
-/// is the end of the static block (TP offset 0) and `R_X86_64_DTPOFF32` in
-/// an executable's code resolves to the TP offset (`elf_x86_64_tpoff`). LLD
-/// 23 instead keeps the base at the block start and the field as a DTP
-/// offset; either way the sum is `x@tpoff`.
-///
-/// Repro: the sequence above for `b` (second word of `.tdata`) next to
-/// `movq $b@tpoff, %rcx`, `ld -static` (or `-pie --no-dynamic-linker`):
-/// GNU ld 2.44, LLD 23 and bald's ld.lld mode compute the same value
-/// (exit 0); bald's GNU mode now takes the base at the block end (`mov
-/// $0x0,%rax`) but still writes the DTP offset (`lea 0x4(%rax)`), so it
-/// yields +4 instead of -4. A gcc `-O2 -mtls-dialect=gnu2` glibc program
-/// reading two such variables prints garbage (`32598 99886912` for `25
-/// 23`) in non-PIE, PIE, static and static-PIE executables.
-///
-/// Offender: `crates/bald-layout-assign-symbols/src/prep.rs`
-/// `Prep::module_base` (GNU x86-64 executables: block end) without the
-/// matching `R_X86_64_DTPOFF32`-as-TP-offset rule in the x86-64 apply path.
+/// is the end of the static block (TP offset 0) and `R_X86_64_DTPOFF32` in an
+/// executable's code resolves to the TP offset (`elf_x86_64_tpoff`). LLD 23
+/// instead keeps the base at the block start and the field as a DTP offset;
+/// either way the sum is `x@tpoff`.
 #[test]
 fn a34_symrun_04_x86_64_gnu_tlsdesc_local_dynamic_relaxes_to_the_tp_offset() {
     if !have("llvm-mc") {

@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit of ELF dynamic linking and symbol semantics on x86-64, aarch64 and
-//! riscv64 glibc targets, checked by running programs against GNU ld.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::cross::Cross;
@@ -25,10 +23,7 @@ fn riscv64() -> Option<Cross> {
 /// function's canonical address. GNU ld (and LLD) then fill every GOT slot
 /// for that symbol, including the one a PIC object reaches with
 /// `R_RISCV_GOT_HI20`, with the canonical PLT address, so `&f` is the same
-/// in both objects. bald's riscv64 backend instead shares the PLT's
-/// `R_RISCV_IRELATIVE` slot as the GOT entry, so the PIC object sees the
-/// resolved implementation and function-pointer equality breaks (static and
-/// dynamic non-PIE alike; x86-64 and aarch64 are correct).
+/// in both objects.
 #[test]
 fn riscv64_canonical_plt_ifunc_address_matches_got_reference() {
     let Some(t) = riscv64() else {
@@ -61,12 +56,7 @@ fn riscv64_canonical_plt_ifunc_address_matches_got_reference() {
 /// not name directly and keeps only the listed ones interposable; lld treats
 /// a dynamic list as `-Bsymbolic` restricted to unlisted names, and the
 /// `-Bsymbolic-non-weak[-functions]` policies only add to that (they never
-/// make an unlisted name interposable again). bald's GNU personality lets
-/// `-Bsymbolic-non-weak` / `-Bsymbolic-non-weak-functions` replace the
-/// dynamic list's policy, so unlisted weak definitions (and, for the
-/// `-functions` form, unlisted data) stay preemptible and an executable's
-/// same-named definitions hijack the library's own references. bald's
-/// `ld.lld` personality and LLD get this right.
+/// make an unlisted name interposable again).
 #[test]
 fn dynamic_list_still_binds_unlisted_symbols_under_bsymbolic_non_weak() {
     if !elf_x86_64_host() {
@@ -114,10 +104,7 @@ fn dynamic_list_still_binds_unlisted_symbols_under_bsymbolic_non_weak() {
 /// interpose. GNU ld does this for a shared library's versioned references
 /// (`foo@V2`, `foo@V1`) even when the library that originally provided
 /// those versions is a `DT_NEEDED` entry it cannot find at link time (only
-/// a warning). bald exports the executable's `foo@V1` but drops its default
-/// `foo@@V2` in that situation, so at run time the library's `foo@V2`
-/// reference binds to the original provider instead of the executable's
-/// interposing definition.
+/// a warning).
 #[test]
 fn executable_exports_default_version_referenced_by_dso_with_missing_needed() {
     if !elf_x86_64_host() {

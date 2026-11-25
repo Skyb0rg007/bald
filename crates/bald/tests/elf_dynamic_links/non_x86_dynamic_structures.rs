@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of dynamic-linking structures on the non-x86 ELF targets
-//! (ARM, AArch64, RISC-V, ppc32, ppc64, s390x, SPARC64, LoongArch), checked
-//! against GNU ld 2.42 cross linkers and LLD 23.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -95,19 +92,12 @@ fn dynamic_relocations(image: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Severity: wrong-output (symbol table, low).
-///
 /// GNU ld 2.42 (`_bfd_elf_link_create_dynamic_sections`, every target) and
 /// LLD 23 (`ElfSym`/`addOptionalRegular` with `_DYNAMIC` always added when
 /// `.dynamic` exists) define `_DYNAMIC` in every dynamic output and write it
 /// to `.symtab` as a local symbol (GNU: LOCAL OBJECT; LLD: LOCAL HIDDEN) at
-/// the start of `.dynamic`, whether or not an input references it. bald
-/// defines `_DYNAMIC` only for inputs that name it, so a plain `-shared` /
-/// `-pie` / dynamic executable has none. Repro: `ld -shared f.o`
-/// (x86-64, ARM, s390x, ppc64, LoongArch, ... both personalities) and
-/// `readelf -s` shows no `_DYNAMIC`.
-/// Offending code: `bald-elf-reserved-symbols/src/lib.rs` (`_DYNAMIC` is a
-/// reference-driven reserved symbol, `defines_image`).
+/// the start of `.dynamic`, whether or not an input references it. both
+/// personalities) and `readelf -s` shows no `_DYNAMIC`.
 #[test]
 fn dynamic_outputs_list_dynamic_in_the_symbol_table() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -136,16 +126,10 @@ fn dynamic_outputs_list_dynamic_in_the_symbol_table() {
     }
 }
 
-/// Severity: wrong-output (symbol table, low).
-///
 /// GNU ld 2.42 defines `_GLOBAL_OFFSET_TABLE_` whenever it creates the GOT
 /// on a `want_got_sym` target (`_bfd_elf_create_got_section`: ARM, AArch64,
 /// LoongArch, RISC-V, s390x, SPARC, x86, ...), so `.symtab` lists it (LOCAL
-/// OBJECT at the GOT base) even when no input names it. bald's GNU mode does
-/// that on x86-64 but not on ARM or LoongArch: `arm-linux-gnueabihf-ld
-/// -shared` of a `.word x(GOT_PREL)` object has `_GLOBAL_OFFSET_TABLE_` at
-/// `.got`, bald's has none. Offending code: the reserved-symbol policy in
-/// `bald-elf-reserved-symbols/src/lib.rs` (reference-driven outside x86).
+/// OBJECT at the GOT base) even when no input names it.
 #[test]
 fn gnu_mode_arm_got_lists_the_global_offset_table_symbol() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -170,22 +154,12 @@ fn gnu_mode_arm_got_lists_the_global_offset_table_symbol() {
     );
 }
 
-/// Severity: wrong-output (dynamic relocations / symbol values, low).
-///
 /// GNU ld 2.42 on ARM, AArch64, RISC-V, s390x, SPARC64 and m68k resolves an
 /// absolute data word naming a shared library's function in a non-PIE
 /// executable through a canonical PLT entry: the word holds the PLT address
 /// at link time, there is no symbolic dynamic relocation for it, and the
-/// undefined `.dynsym` entry gets the PLT address as `st_value` (x86, ppc
-/// and LoongArch keep the symbolic relocation). bald's GNU mode always writes
-/// `R_*_ABS64`/`R_ARM_ABS32` etc. for a word in writable data
-/// (`Demands::absolute_word_or_canonical`, whose comment says "as in lld and
-/// GNU ld"; LLD 23 does keep the dynamic relocation). Repro:
-/// `.data; ptr: .xword lib_func` + a DSO defining `lib_func`, `ld m.o l.so`:
-/// GNU gives `R_AARCH64_JUMP_SLOT lib_func` and `st_value` = PLT entry, bald
-/// `R_AARCH64_ABS64 lib_func`, `st_value` 0.
-/// Offending code: `bald-reloc-scan-loop/src/demands.rs`
-/// `absolute_word_or_canonical`.
+/// undefined `.dynsym` entry gets the PLT address as `st_value` (x86, ppc and
+/// LoongArch keep the symbolic relocation).
 #[test]
 fn gnu_mode_data_word_to_a_library_function_uses_a_canonical_plt() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -226,21 +200,14 @@ fn gnu_mode_data_word_to_a_library_function_uses_a_canonical_plt() {
     }
 }
 
-/// Severity: wrong-output (symbol values, low).
-///
 /// SPARC64 `call lib_func` in non-PIC code is `R_SPARC_WDISP30`, a plain
 /// PC-relative reference. In a non-PIE executable against a shared library's
 /// function both GNU ld 2.42 and LLD 23 give it a canonical PLT entry: the
-/// undefined `.dynsym` entry gets the PLT entry's address as `st_value`
-/// (LLD: `R_PC` against a non-preemptible-in-place function needs a canonical
-/// address; GNU: `ref_regular_nonweak` keeps the PLT value). s390x GNU ld
-/// does the same for every PLT-called function in an executable
-/// (`brasl %r14, f@PLT`, `R_390_PLT32DBL`): `st_value` = PLT entry. bald writes
-/// `st_value` 0 in both cases (both personalities on SPARC64). Repro:
-/// `_start: call lib_func; nop` + DSO; `ld m.o l.so`; `readelf --dyn-syms`.
-/// Offending code: the SPARC64 scan (`bald-reloc-scan-sparc64`, WDISP30 →
-/// plain call) and the canonical-PLT `st_value` choice in
-/// `bald-output-dyn-symbols` for s390x GNU mode.
+/// undefined `.dynsym` entry gets the PLT entry's address as `st_value` (LLD:
+/// `R_PC` against a non-preemptible-in-place function needs a canonical
+/// address; GNU: `ref_regular_nonweak` keeps the PLT value). s390x GNU ld does
+/// the same for every PLT-called function in an executable (`brasl %r14,
+/// f@PLT`, `R_390_PLT32DBL`): `st_value` = PLT entry.
 #[test]
 fn sparc64_and_s390x_plt_calls_in_executables_give_a_canonical_address() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -274,19 +241,12 @@ fn sparc64_and_s390x_plt_calls_in_executables_give_a_canonical_address() {
     }
 }
 
-/// Severity: wrong-output (`.dynsym` `st_other`, low).
-///
-/// On ELFv2 ppc64 both GNU ld 2.42 (`ppc64_elf_merge_symbol_attribute`
-/// copies the non-visibility `st_other` bits of a dynamic definition) and
-/// LLD 23 (a `SharedSymbol` keeps the library's `stOther`) write the
-/// library definition's local-entry bits (`STO_PPC64_LOCAL`, 0x60 for an
-/// 8-byte global entry) into the executable's undefined `.dynsym` entry;
-/// glibc uses them with `PPC64_OPT_LOCALENTRY`. bald writes `st_other` 0.
-/// Repro: a DSO with `f: addis 2,12,.TOC.-f@ha; addi ...; .localentry f,.-f`,
-/// an executable calling `f`; `readelf --dyn-syms` shows `[<other: 0x60>]
-/// UND f` for both references, plain `UND f` for bald.
-/// Offending code: `bald-output-dyn-symbols` (undefined entries written with
-/// visibility only).
+/// On ELFv2 ppc64 both GNU ld 2.42 (`ppc64_elf_merge_symbol_attribute` copies
+/// the non-visibility `st_other` bits of a dynamic definition) and LLD 23 (a
+/// `SharedSymbol` keeps the library's `stOther`) write the library
+/// definition's local-entry bits (`STO_PPC64_LOCAL`, 0x60 for an 8-byte
+/// global entry) into the executable's undefined `.dynsym` entry; glibc uses
+/// them with `PPC64_OPT_LOCALENTRY`.
 #[test]
 fn ppc64_undefined_dynamic_symbols_keep_the_library_local_entry_bits() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -312,18 +272,10 @@ fn ppc64_undefined_dynamic_symbols_keep_the_library_local_entry_bits() {
     }
 }
 
-/// Severity: wrong-output (runtime value of a data word).
-///
 /// LLD 23 (`ElfSym` for ppc32: `addOptionalRegular("_SDA_BASE_", nullptr,
-/// 0)`) defines `_SDA_BASE_` as an absolute 0 (LOCAL HIDDEN ABS), so in a
-/// PIE `.long _SDA_BASE_` (glibc's Scrt1.o has one) gets no dynamic
-/// relocation and reads 0 at run time. bald's ld.lld mode gives it `.sdata` +
-/// 0x8000 (or 0 without `.sdata`) and treats it as section-relative: the
-/// word gets `R_PPC_RELATIVE` (addend 0 without `.sdata`), so at run time it
-/// holds the load base, while `.symtab` claims an ABS symbol. Repro:
-/// `.data; .long _SDA_BASE_`, `ld.lld -pie`. Offending code:
-/// `bald-layout-assign-values/src/lib.rs` (`_SDA_BASE_` arm) with the
-/// reserved symbol treated as relocatable.
+/// 0)`) defines `_SDA_BASE_` as an absolute 0 (LOCAL HIDDEN ABS), so in a PIE
+/// `.long _SDA_BASE_` (glibc's Scrt1.o has one) gets no dynamic relocation
+/// and reads 0 at run time.
 #[test]
 fn lld_mode_ppc32_sda_base_is_absolute_zero() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -339,18 +291,10 @@ fn lld_mode_ppc32_sda_base_is_absolute_zero() {
     assert_eq!(u64::from_str_radix(&symbol[1], 16).unwrap(), 0, "{symbol:?}");
 }
 
-/// Severity: rejection (valid link refused).
-///
 /// GNU ld 2.42's ppc32 back end provides both small-data bases,
 /// `_SDA_BASE_` and `_SDA2_BASE_` (`ppc_elf_set_sdata_syms`, the latter
 /// relative to `.sdata2`/`.sbss2` or the GOT region when those are absent),
-/// whenever an input names them. bald's GNU mode defines only `_SDA_BASE_`
-/// and refuses `.long _SDA2_BASE_` with "undefined symbol: _SDA2_BASE_"
-/// (EABI/`-msdata=eabi` objects use it through `R_PPC_EMB_SDA2*`). Repro:
-/// `.data; .long _SDA2_BASE_`, `powerpc-linux-gnu-ld -pie` links (symbol
-/// `_SDA2_BASE_` LOCAL OBJECT), bald fails. Offending code:
-/// `bald-elf-reserved-symbols/src/lib.rs` (`is_linker_defined` lists only
-/// `_SDA_BASE_`).
+/// whenever an input names them.
 #[test]
 fn gnu_mode_ppc32_provides_sda2_base() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -363,22 +307,10 @@ fn gnu_mode_ppc32_provides_sda2_base() {
     assert!(static_symbol(&dir.join("a.out"), "_SDA2_BASE_").is_some());
 }
 
-/// Severity: wrong-output (crash at run time).
-///
 /// In an ELFv1 ppc64 non-PIE dynamic executable, a data word naming a local
 /// IFUNC (`int (*p)(int) = ifunc;`) needs `R_PPC64_IRELATIVE`: the loader
 /// stores the resolver's result (a function-descriptor pointer) in the
-/// 8-byte word. GNU ld 2.42 writes exactly that. bald writes
-/// `R_PPC64_JMP_IREL`, the descriptor-slot relocation, against the word, so
-/// glibc copies a 24-byte descriptor over it and the 16 bytes after it
-/// (here the next data / `.opd` entries): the program from the repro
-/// segfaults under qemu-ppc64 with glibc 2.39 while GNU's runs. bald's PIE
-/// path already picks `R_PPC64_IRELATIVE` for ELFv1 data words; the
-/// non-PIE `abs64_sites` path uses `r_irelative(arch)` (JMP_IREL).
-/// Repro: `int (*m_ifn_p)(int) = m_ifn;` with `m_ifn` an IFUNC,
-/// `clang --target=powerpc64-linux-gnu -fno-pie`, linked against any DSO.
-/// Offending code: `bald-output-dyn-relocs/src/lib.rs` (non-PIE ELFv1
-/// IFUNC word records, `r_irelative(layout.arch)`).
+/// 8-byte word. GNU ld 2.42 writes exactly that.
 #[test]
 fn ppc64_elfv1_non_pie_ifunc_data_word_uses_irelative() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -435,21 +367,11 @@ m_ifn_p:
     assert_eq!(at_word, ["R_PPC64_IRELATIVE"], "GNU ld 2.42 relocates the 8-byte word with IRELATIVE");
 }
 
-/// Severity: wrong-output (dynamic relocations; run-time binding).
-///
 /// GNU ld 2.42 resolves an undefined weak symbol named by a data word of a
 /// non-PIE executable to 0 at link time on ARM, AArch64, RISC-V, s390x,
 /// m68k, SPARC64 and x86 (SPARC64 and x86 also in a PIE): no dynamic
 /// relocation and no `.dynsym` entry, so a library loaded later (or
-/// `LD_PRELOAD`) that defines the name does not change the word. bald's GNU
-/// mode does that on x86 but writes symbolic `R_ARM_ABS32` / `R_390_64` /
-/// `R_68K_32` / `R_SPARC_64` relocations against the weak name on ARM,
-/// s390x, m68k and SPARC64 (and still lists the name in `.dynsym` on
-/// AArch64/RISC-V/LoongArch). Repro: `.weak w; .data; .quad w` + any DSO,
-/// `ld m.o l.so` (no `-pie`): GNU `.rela.dyn` empty, bald
-/// `R_390_64 w`. Offending code: the per-target undefined-weak export
-/// decision in GNU mode (`bald-layout-dyn-common` binding / the targets'
-/// `absolute_word` scan paths).
+/// `LD_PRELOAD`) that defines the name does not change the word.
 #[test]
 fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -499,8 +421,6 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
     }
 }
 
-/// Severity: rejection (valid link refused).
-///
 /// On ppc64 (ELFv1 and ELFv2) GNU ld 2.42 never forces a COPY relocation it
 /// may not make: for an absolute `lis 3,pv@ha; addi 3,3,pv@l` reference
 /// from an executable to a library's protected object (the
@@ -508,12 +428,7 @@ fn gnu_mode_executable_undefined_weak_words_resolve_to_zero() {
 /// relocations are preferable to an incorrect program"), and likewise for
 /// any library object under `-z nocopyreloc`, it keeps the references as
 /// `R_PPC64_ADDR16_HA`/`_LO` dynamic text relocations and sets
-/// `DT_TEXTREL`. bald's GNU mode refuses both ("copy relocation against
-/// non-copyable protected symbol `pv'", "-z nocopyreloc: input requires a
-/// COPY relocation"). Repro: library `.protected pv; pv: .long 5`,
-/// executable `lis 3, pv@ha; addi 3, 3, pv@l`, `powerpc64le-linux-gnu-ld
-/// m.o l.so`. Offending code: the ppc64 GNU-mode copy-relocation
-/// decision (`bald-reloc-scan-ppc64`, protected / nocopyreloc refusal).
+/// `DT_TEXTREL`.
 #[test]
 fn gnu_mode_ppc64_uncopyable_objects_become_text_relocations() {
     if !have("llvm-mc") || !have("llvm-readelf") {

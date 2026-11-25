@@ -1,4 +1,3 @@
-//! Mixed ABS/COMMON selection follows the full resolver and exact live users.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_pseudo_state::View;
 use bald_pe_incr_state::state::State;

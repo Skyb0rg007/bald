@@ -1,5 +1,3 @@
-//! Checked AArch64 fragments must reject values that would change the address.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};

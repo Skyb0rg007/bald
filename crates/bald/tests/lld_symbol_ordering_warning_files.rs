@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! lld's symbol-ordering warnings name the file behind each symbol:
 //! `abs.o: unable to order absolute symbol`, `o.o: unable to order
-//! undefined symbol`, `libsh.so: unable to order shared symbol`. bald left
-//! out the files, and called a shared library's symbol missing.
+//! undefined symbol`, `libsh.so: unable to order shared symbol`.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

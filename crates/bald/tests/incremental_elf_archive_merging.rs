@@ -1,4 +1,3 @@
-//! Retaining archive selection must preserve the merge planner's scan regime.
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, run};
 use bald_test_support_elf::elf_cache::assert_verdict;

@@ -1,4 +1,3 @@
-//! PE driver regressions from the Z10 audit, compared with the pinned LLD.
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, header_field, pe_section, readobj, run, run_err, tools};
 use std::process::Command;

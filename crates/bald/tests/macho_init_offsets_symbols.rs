@@ -1,4 +1,3 @@
-//! Converted constructor tables reject references to their own symbols.
 #![cfg(unix)]
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};

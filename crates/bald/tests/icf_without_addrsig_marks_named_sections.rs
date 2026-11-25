@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! An object without an `.llvm_addrsig` table (GCC's, or assembler output)
 //! makes significant only the sections its symbols name, as lld's
-//! findKeepUniqueSections does. bald marked every section of such a file,
-//! so `--icf=safe` folded none of its symbol-less read-only sections.
+//! findKeepUniqueSections does.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

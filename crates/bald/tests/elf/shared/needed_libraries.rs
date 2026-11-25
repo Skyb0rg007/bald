@@ -3,8 +3,7 @@
 //! reference, and `--no-allow-shlib-undefined` and `--exclude-libs` see
 //! them. They come from -rpath-link, -rpath, LD_RUN_PATH, LD_LIBRARY_PATH,
 //! the needing library's DT_RUNPATH, ld.so.conf and the default
-//! directories, never -L. ld.lld loads none. Each case is checked against
-//! the reference linker when it is installed.
+//! directories, never -L. ld.lld loads none.
 
 use super::*;
 use bald_test_support_lld::fuse_ld_lld;
@@ -87,7 +86,6 @@ fn library(t: &TestDir, dir: &str, name: &str, source: &str, extra: &[&str]) -> 
     out
 }
 
-/// The names `image` defines in its .dynsym.
 fn exported(image: &Path) -> Vec<String> {
     let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], image)
         .lines()
@@ -776,7 +774,6 @@ fn no_warnings_keeps_a_relink_from_repeating_the_missing_library_warning() {
     }
 }
 
-/// The `.dynsym` names of `image` that `keep` accepts.
 fn dynamic_names(image: &Path, keep: impl Fn(&str) -> bool) -> Vec<String> {
     let mut names: Vec<String> = readelf_stdout(&["--dyn-syms", "-W"], image)
         .lines()

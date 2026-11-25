@@ -1,4 +1,3 @@
-//! Moved code must have one address in instructions and pointer fields.
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section, segments, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};

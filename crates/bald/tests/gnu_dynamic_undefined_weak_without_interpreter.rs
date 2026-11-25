@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld says "-z dynamic-undefined-weak ignored" when an executable has
 //! no interpreter (`--no-dynamic-linker`, as `-static-pie` passes): its
-//! undefined weak symbols resolve to zero at link time. bald ignored the
-//! option silently, so `--fatal-warnings` links that GNU ld rejects passed.
+//! undefined weak symbols resolve to zero at link time.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

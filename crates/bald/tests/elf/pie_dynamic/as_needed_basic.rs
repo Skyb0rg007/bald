@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF basic `--as-needed` tests.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_libc::{glibc_static_available, gnu_stack_flags, link_via_gcc};
 use bald_test_support_base::elf_tools::readelf_stdout;

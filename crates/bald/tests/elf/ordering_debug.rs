@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: ordering debug.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{readelf, readelf_stdout};
 use bald_test_support_dynamic::driver::{assert_success, with_bald};
@@ -19,7 +17,6 @@ use std::{
 /// Freestanding debug-info fixture flags.
 const DEBUG_FLAGS: &[&str] = &["-g", "-O0", "-ffreestanding", "-fno-pic", "-fno-asynchronous-unwind-tables"];
 
-/// A `_start` that exits 0 through a call to `helper`.
 const HELPER_START: &str = r#"
 int helper(int x) { return x + 1; }
 void _start(void) {
@@ -1238,7 +1235,6 @@ hot_b: ret
     }
 }
 
-/// Read the serialized section through binutils, independently of bald's reader.
 fn cross_debug_bytes(t: &bald_test_support_base::cross::Cross, image: &str, section: &str) -> Vec<u8> {
     let dump = t.path("section.bytes");
     output_ok(

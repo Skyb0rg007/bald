@@ -1,4 +1,3 @@
-//! Inputs left out of the image still participate in loading and autolinking.
 #![cfg(unix)]
 
 use bald_test_support_macho::image::section;

@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-31 audit: native (non-LTO) weak-symbol semantics across formats.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -38,16 +37,6 @@ fn reference_gnu_ld() -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// Severity: runtime. Input: compiler-generated.
-/// GNU ld 2.44 (x86-64) resolves an undefined weak symbol that a PIE names
-/// only from data words (`int (*hook_ptr)(void) = hook;`, `int *p = &wv;`:
-/// `R_X86_64_64` in `.data.rel`) to 0 at link time even under
-/// `-z dynamic-undefined-weak`: the option puts the names in `.dynsym` but
-/// leaves no dynamic relocation, so the words stay 0 whatever is loaded.
-/// bald's GNU personality turns both words into `R_X86_64_64` loader
-/// relocations under the option, so an `LD_PRELOAD`ed (or any later-loaded)
-/// definition fills them: the same program prints `9 8` with bald and
-/// `-1 -1` with GNU ld.
 #[test]
 fn gnu_pie_dynamic_undefined_weak_still_settles_data_only_references_to_zero() {
     if !tools(&["gcc", "readelf"]) {

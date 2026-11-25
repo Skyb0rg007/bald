@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: rebuilding `.eh_frame` from unusual inputs.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_harness::{assert_success, driver, x86_64_host};
@@ -322,8 +320,7 @@ fn link_with_script(t: &TestDir, script: &Path, exe: &Path, inputs: &[&Path], ex
 }
 
 /// Script symbols and data commands in `.eh_frame` sit around the rebuilt
-/// records, which used to be laid out as if they took no room: `__eh_end`
-/// equalled `__eh_start`, and a LONG overwrote the first CIE.
+/// records.
 #[test]
 fn script_symbols_and_data_take_their_place_around_the_records() {
     if !x86_64_host() {

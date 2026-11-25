@@ -1,4 +1,3 @@
-//! Definition selection and private data must follow current inputs after edits.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::export_rva as export;
 use bald_test_support_pe::pe::{P, assert_ok, read_at_rva, readobj, stderr, tools};

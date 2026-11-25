@@ -1,6 +1,3 @@
-//! PowerPC edge cases built from assembly alone (clang as the assembler),
-//! each checked against what GNU ld and lld produce and, where qemu is
-//! installed, run.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

@@ -2,7 +2,6 @@
 //! reads `-m` (and LDEMULATION) before anything else, so an unknown one
 //! fails even with --version, and it accepts a leading "gld"; ld.lld parses
 //! and checks the whole command line before printing --version or --help.
-//! bald printed and exited 0 in both modes.
 use std::process::Command;
 
 fn status(personality: &str, args: &[&str], emulation: Option<&str>) -> bool {

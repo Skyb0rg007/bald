@@ -1,4 +1,3 @@
-//! Warm import resolution must use the same providers and probes as a full link.
 // Mach-O patch links are recorded on Unix only (bald_macho_driver: record_patch).
 #![cfg(unix)]
 use bald_test_support_incremental::{checked, compile_asm, fixture, link};

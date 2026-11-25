@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-41 GNU-personality resolution audit: the round-40 unreduced leads
-//! of the `cvz38.py` / `cvz39.py` fuzzers (re-run with the current scripts),
-//! the round-38 AArch64/RISC-V and round-36 seed lists, and fresh fuzzing,
-//! reduced by hand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -141,18 +137,9 @@ fn assert_clean(failures: &[String]) {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: runtime (the program reads a static library's or its own
-/// zeroed copy of a variable instead of the shared library's; an archive
-/// member GNU ld never loads runs its constructor; a needed library is
-/// dropped). Input: compiler-generated (`-fcommon` tentative definitions in
-/// a `clang -flto` object, linked through LLVMgold with `clang
-/// -fuse-ld=bfd`, against shared libraries defining the same variable;
-/// round-40 leads `cvz39.py` x86-64 LTO seed 1394, `cvz38.py` x86-64 LTO
-/// seeds 233, 5085 and 5097 (clang), re-run and reduced).
-///
-/// Rule (GNU ld 2.44): a shared library's (strong) definition displaces an
-/// IR COMMON exactly as it displaces a native one, whichever comes first:
-/// (A) `clang -flto m.o -ld c_ir.o libs.a` - `va` is no longer COMMON when
+/// GNU ld 2.44: a shared library's (strong) definition displaces an IR
+/// COMMON exactly as it displaces a native one, whichever comes first: (A)
+/// `clang -flto m.o -ld c_ir.o libs.a` - `va` is no longer COMMON when
 /// `libs.a` is read, so its member `s.o` (`va = 303`, a constructor) is not
 /// loaded: `101 101 -`; (B) `c_ir.o m.o -ldw -Wl,--as-needed -ld`, with
 /// `libdw.so`'s weak `va` (which does not displace a COMMON) - `libd.so`'s
@@ -160,18 +147,7 @@ fn assert_clean(failures: &[String]) {
 /// `libdw.so`, first in load order): `153 153`, `libdw.so libd.so`; (C)
 /// `c_ir.o -Wl,--as-needed -ld -Wl,--no-as-needed m.o -ld6` with `m.o`
 /// holding an unrelated COMMON `vb` - `libd.so` displaced `va`'s COMMON and
-/// stays needed: `101 101 0`. bald matches all three when `c.o` is native
-/// or built with `gcc -flto`.
-///
-/// bald with the LLVMgold IR COMMON: (A) loads `s.o` (`ctor s`, `303 303
-/// s`); (B) drops `libd.so` and keeps the zeroed COMMON (`0 0`); (C) drops
-/// `libd.so` and binds `va` to `libd6.so` (`106 106 0`). (C) only happens
-/// when a native object has a COMMON of its own.
-///
-/// Likely: the GNU-mode COMMON/shared-definition model for LLVMgold IR
-/// symbols - crates/bald-resolve-extract-shadows (archive COMMON upgrade),
-/// crates/bald-resolve-dso-commons replay.rs and the plugin-time
-/// `--as-needed` demand in crates/bald-link-lto-plugin runtime.rs.
+/// stays needed: `101 101 0`.
 #[test]
 fn gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition() {
     let Some(case) = Case::new() else { return };
@@ -234,31 +210,12 @@ fn gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition() {
     ]);
 }
 
-/// Severity: rejection (bald refuses a link GNU ld accepts). Input:
-/// compiler-generated (a `gcc -flto` object declaring a variable with
-/// protected visibility, as `#pragma GCC visibility push(protected)` around
-/// a header does, whose definition comes from a static library while a
-/// shared library also defines it; round-40 lead `cvz38.py` x86-64 LTO
-/// seed 134, "undefined symbol: va (strong reference from claimed IR)",
-/// reduced).
-///
-/// Rule (GNU ld 2.44): a non-default-visibility reference cannot be
-/// satisfied by a shared library, so `gcc -flto r_ir.o -ld libw.a m.o`
-/// (`r_ir.o` reading `extern long va[] __attribute__((visibility(
-/// "protected")))`, `libd.so` defining `va`, `libw.a(w.o)` a weak `va =
-/// 202` with a constructor) still has `va` undefined when `libw.a` is read
-/// and loads `w.o`: `ctor w`, `202`. bald agrees for a hidden declaration,
-/// for clang LLVMgold IR, and for a native `r.o`.
-///
-/// bald with GCC IR fails: "undefined symbol: va (strong reference from
-/// claimed IR)" - the plugin-time archive decision lets `libd.so` satisfy
-/// the protected IR reference, so `w.o` is not loaded, and the code
-/// generated afterwards cannot bind to the library.
-///
-/// Likely: the GCC plugin symbol-table visibility (`LDPV_PROTECTED`) as
-/// read by crates/bald-link-lto-plugin and the GNU-mode extraction in
-/// crates/bald-resolve-extract-shadows (`DsoShadows`), which treat only
-/// hidden/internal IR references as unable to bind to a shared library.
+/// GNU ld 2.44: a non-default-visibility reference cannot be satisfied by a
+/// shared library, so `gcc -flto r_ir.o -ld libw.a m.o` (`r_ir.o` reading
+/// `extern long va[] __attribute__((visibility( "protected")))`, `libd.so`
+/// defining `va`, `libw.a(w.o)` a weak `va = 202` with a constructor) still
+/// has `va` undefined when `libw.a` is read and loads `w.o`: `ctor w`,
+/// `202`.
 #[test]
 fn gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library() {
     let Some(case) = Case::new() else { return };
@@ -290,36 +247,15 @@ fn gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_l
     )]);
 }
 
-/// Severity: runtime (the call reaches the wrong library, and an extra
-/// `DT_NEEDED` library is loaded). Input: compiler-generated (an `-flto`
-/// program whose libraries come before the object that uses them, as with
-/// Ubuntu's default `--as-needed` and `LDLIBS` placed early, where two
-/// shared libraries built with the same version script both define the
-/// function; round-40 leads `cvz39.py` x86-64 LTO seeds 1777 and 1802,
-/// re-run and reduced; GCC 13 and clang 18 LLVMgold behave the same).
-///
-/// Rule (GNU ld 2.44): `gcc -flto u_ir.o -Wl,--as-needed -lS1
-/// -Wl,--no-as-needed m.o -lS4` (`u_ir.o` an unrelated IR object, native
-/// `m.o` calling `h0`, `libS1.so` and `libS4.so` both defining `h0@@V1`):
-/// nothing references `h0` when `libS1.so` is read, so it is not needed;
-/// `m.o`'s call binds to `libS4.so`. The plugin's reload of the libraries
-/// after the first claimed file does not bring `libS1.so` back, because
-/// `libS4.so` already defines `h0` (with the same version, or when either
-/// library alone is versioned): `h0 S4`, only `libS4.so` needed. Only when
-/// both libraries are unversioned does GNU ld bind to `libS1.so`. bald
-/// agrees with a native `u.o`.
-///
-/// bald with the IR object binds `h0` to `libS1.so` and needs both
-/// libraries (`h0 S1`). The inverse of
-/// audit39_gnures::gnu_lto_reference_binds_to_an_as_needed_library_sharing_the_later_librarys_version
-/// (an IR reference read before the libraries, where bald drops the first
-/// library): here the reference is native and comes after the as-needed
-/// library.
-///
-/// Likely: the GNU-mode post-plugin reload in crates/bald-link-lto-plugin
-/// runtime.rs / crates/bald-lto-rescan with crates/bald-resolve-extract-demand
-/// (`demanded` does not check whether a later library's versioned
-/// definition already answered the name).
+/// GNU ld 2.44: `gcc -flto u_ir.o -Wl,--as-needed -lS1 -Wl,--no-as-needed m.o
+/// -lS4` (`u_ir.o` an unrelated IR object, native `m.o` calling `h0`,
+/// `libS1.so` and `libS4.so` both defining `h0@@V1`): nothing references `h0`
+/// when `libS1.so` is read, so it is not needed; `m.o`'s call binds to
+/// `libS4.so`. The plugin's reload of the libraries after the first claimed
+/// file does not bring `libS1.so` back, because `libS4.so` already defines
+/// `h0` (with the same version, or when either library alone is versioned):
+/// `h0 S4`, only `libS4.so` needed. Only when both libraries are unversioned
+/// does GNU ld bind to `libS1.so`.
 #[test]
 fn gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines() {
     let Some(case) = Case::new() else { return };
@@ -358,28 +294,12 @@ fn gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versione
     assert_clean(&failures);
 }
 
-/// Severity: runtime (the program reads its zeroed COMMON instead of the
-/// static library's initialized definition, and the member's constructor
-/// does not run). Input: compiler-generated (a weak default `var1` in an
-/// `-flto` object, a static library with the real definition, and a later
-/// `-fcommon` tentative definition of the same variable in a native
-/// object; found by replaying round-36 `cvz36.py` x86-64 LTO seed 31084
-/// (clang), reduced; GCC 13 `-flto` behaves the same).
-///
-/// Rule (GNU ld 2.44): `gcc -flto m.o w_ir.o libs.a c.o` - after code
-/// generation `w_ir.o`'s weak `var1 = 201` is an ordinary weak definition,
-/// `c.o`'s COMMON overrides it, and the plugin's rescan of the inputs after
-/// the first claimed file finds `var1` COMMON when it reaches `libs.a`, so
-/// it loads `s.o` (`var1 = 302`, a constructor) as a COMMON upgrade: `ctor
-/// s`, `302 302 302 302`. bald does the same when the weak definition is in
-/// a native `w.o` and another, unrelated IR object comes first.
-///
-/// bald with the weak definition in the IR object never loads `s.o`: it
-/// prints `0 0 -1 0` (the COMMON wins, but no upgrade follows).
-///
-/// Likely: crates/bald-lto-rescan / crates/bald-link-lto-plugin runtime.rs
-/// with crates/bald-resolve-extract-shadows (the post-plugin COMMON-upgrade
-/// scan does not see a COMMON that displaced a definition coming from IR).
+/// GNU ld 2.44: `gcc -flto m.o w_ir.o libs.a c.o` - after code generation
+/// `w_ir.o`'s weak `var1 = 201` is an ordinary weak definition, `c.o`'s
+/// COMMON overrides it, and the plugin's rescan of the inputs after the
+/// first claimed file finds `var1` COMMON when it reaches `libs.a`, so it
+/// loads `s.o` (`var1 = 302`, a constructor) as a COMMON upgrade: `ctor s`,
+/// `302 302 302 302`.
 #[test]
 fn gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition() {
     let Some(case) = Case::new() else { return };

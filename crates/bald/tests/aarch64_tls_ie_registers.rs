@@ -1,4 +1,3 @@
-//! TLS relaxation must preserve the load's destination and full value.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object};

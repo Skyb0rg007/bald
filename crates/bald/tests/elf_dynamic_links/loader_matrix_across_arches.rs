@@ -1,21 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, DYNRUNARCH (round 12, strict criteria): the LOADERSEM
-//! multi-library loader matrix (lazy and `-z now` PLT binding with every
-//! import called twice, `LD_BIND_NOW`, RELRO, canonical PLT entries and
-//! function-pointer equality between executable and libraries, copy
-//! relocations with aliases and over-aligned data, protected symbols,
-//! IFUNCs in executables and libraries with and without other PLT entries,
-//! GD/IE/TLS-descriptor thread-locals in `dlopen`ed libraries,
-//! constructor/destructor order across libraries and `dlclose`,
-//! `LD_PRELOAD` interposition and `-Bsymbolic`, weak references resolved by
-//! a later library, `dlvsym`, C++ exceptions thrown from a library) and a
-//! randomized multi-library generator, on ARM (armhf), i386, RISC-V 64,
-//! ppc64le, ppc64 (ELFv1), s390x, LoongArch64, sparc64, m68k and SH-4.
-//! Programs were built by the targets' GCC 13/14 cross compilers, linked by
-//! GNU ld 2.44, LLD 23.1.1 and both bald personalities, and run under
-//! qemu-user with glibc 2.39 cross sysroots. Each test here is a minimized
-//! divergence that needs no sysroot: it shows the dynamic records that
-//! decide what the loader binds.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -49,7 +32,6 @@ impl Case {
         assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
     fn asm(&self, triple: &str, name: &str, source: &str) -> String {
         std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
         let obj = format!("{name}.o");
@@ -57,7 +39,6 @@ impl Case {
         obj
     }
 
-    /// Build `name`.o from an ELF YAML description.
     fn yaml(&self, name: &str, source: &str) -> String {
         std::fs::write(self.path(&format!("{name}.yaml")), source).unwrap();
         let obj = format!("{name}.o");
@@ -141,33 +122,14 @@ Symbols:
 ...
 ";
 
-/// Severity: wrong-output (run time: wrong function bound). Category A.
-///
-/// Reference rule: `-Bsymbolic-functions` (and `--dynamic-list-data`) bind
-/// only `STT_FUNC` symbols locally; an exported `STT_GNU_IFUNC` stays
-/// preemptible. GNU ld 2.44 (`elf64-ppc.c`) gives a ppc64le library's
-/// inline-PLT call (`R_PPC64_PLT16_HA`/`PLT16_LO_DS`, GCC `-fno-plt`) to
-/// its own exported IFUNC a `.plt` slot with a symbolic
-/// `R_PPC64_JMP_SLOT f`, exactly as for an ordinary `bl f` call (which
-/// bald also gets right); LLD 23 cannot link the sequence and keeps IFUNCs
-/// preemptible under `-Bsymbolic-functions` too.
-///
-/// Repro (run under qemu-ppc64le, glibc 2.39): `libla.so` and `liblb.so`
-/// each define `int f(void) __attribute__((ifunc(...)))` returning 1 and
-/// 2; `liblb.so` (GCC 13 `-O1 -fPIC -fno-plt`, linked
-/// `-shared -Bsymbolic-functions`) has `int callf(void) { return f()*10 +
-/// pf(); }` with `int (*volatile pf)(void) = f;`; the executable links
-/// `-lla -llb` and prints `callf()`. GNU ld 2.44: `12` (the call is
-/// interposed by `libla.so`'s `f`, the data word is local). bald's GNU
-/// mode: `22`, because the slot gets a symbol-less `R_PPC64_IRELATIVE`
-/// running the library's own resolver. Without `-fno-plt`, or on ELFv1,
-/// x86-64, AArch64 and RISC-V, bald matches GNU ld 2.44.
-///
-/// Offending code: `crates/bald-layout-dyn-scan/src/ifunc_binding.rs`
-/// `local_ifuncs` (and the `GF_INTERPOSABLE` handling after it in
-/// `crates/bald-layout-dyn-scan/src/lib.rs` `scan_pre`): the IFUNC is
-/// made local, and the inline-PLT relocations then use a local `.iplt`
-/// slot where `R_PPC64_REL24` calls keep the symbolic `JMP_SLOT`.
+/// `-Bsymbolic-functions` (and `--dynamic-list-data`) bind only `STT_FUNC`
+/// symbols locally; an exported `STT_GNU_IFUNC` stays preemptible. GNU ld
+/// 2.44 (`elf64-ppc.c`) gives a ppc64le library's inline-PLT call
+/// (`R_PPC64_PLT16_HA`/`PLT16_LO_DS`, GCC `-fno-plt`) to its own exported
+/// IFUNC a `.plt` slot with a symbolic `R_PPC64_JMP_SLOT f`, exactly as
+/// for an ordinary `bl f` call (which bald also gets right); LLD 23 cannot
+/// link the sequence and keeps IFUNCs preemptible under
+/// `-Bsymbolic-functions` too.
 #[test]
 fn a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible() {
     if !have("yaml2obj") || !have("llvm-readelf") {
@@ -231,27 +193,12 @@ pf:
 \t.quad\tf
 ";
 
-/// Severity: wrong-output (run time: wrong function bound). Category A.
-///
-/// Reference rule: GNU ld 2.44 (`elf64-ppc.c`) links a ppc64 ELFv1 library
-/// with `-Bsymbolic-functions` (or `--dynamic-list-data`) so that a data
-/// word naming the library's exported IFUNC `f` is bound locally
+/// GNU ld 2.44 (`elf64-ppc.c`) links a ppc64 ELFv1 library with
+/// `-Bsymbolic-functions` (or `--dynamic-list-data`) so that a data word
+/// naming the library's exported IFUNC `f` is bound locally
 /// (`R_PPC64_IRELATIVE` running the library's resolver) while calls keep
 /// the symbolic `R_PPC64_JMP_SLOT f`; bald's GNU mode does the same on
 /// ELFv2 (ppc64le). LLD 23 does not support ELFv1.
-///
-/// Repro (run under qemu-ppc64, glibc 2.39): as in A34-DYNRUNARCH-01 but
-/// ELFv1 without `-fno-plt`: `libla.so`'s `f` returns 1, `liblb.so`'s
-/// returns 2, `liblb.so` (`-shared -Bsymbolic-functions`) returns
-/// `f()*10 + pf()` with `int (*volatile pf)(void) = f;`. GNU ld 2.44: `12`.
-/// bald's GNU mode: `11`, because the data word gets `R_PPC64_ADDR64 f`
-/// and the loader binds it to `libla.so`'s `f` (also seen as different
-/// `&f` answers in the randomized multi-library runs).
-///
-/// Offending code: `crates/bald-layout-dyn-scan/src/ifunc_binding.rs`
-/// `local_ifuncs`: any `ImportKind::PltCall` drops the IFUNC from the local
-/// set except on ARM and ELFv2 (`e_flags & 3 == 2`), so on ELFv1 the
-/// call makes every reference, data words included, preemptible.
 #[test]
 fn a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -304,30 +251,12 @@ pf:
 \t.dword\tf
 ";
 
-/// Severity: wrong-output (run time: wrong function bound). Category A.
-///
-/// Reference rule: `-Bsymbolic-functions` / `--dynamic-list-data` bind only
-/// `STT_FUNC` symbols locally. GNU ld 2.44 (`elfnn-loongarch.c`) keeps a
-/// LoongArch64 library's exported IFUNC preemptible for GOT and data-word
-/// references: the GOT slot and the word carry symbolic `R_LARCH_64 f` /
+/// `-Bsymbolic-functions` / `--dynamic-list-data` bind only `STT_FUNC`
+/// symbols locally. GNU ld 2.44 (`elfnn-loongarch.c`) keeps a LoongArch64
+/// library's exported IFUNC preemptible for GOT and data-word references:
+/// the GOT slot and the word carry symbolic `R_LARCH_64 f` /
 /// `R_LARCH_JUMP_SLOT f` records; LLD 23 (and bald's ld.lld mode) keep it
 /// preemptible as well.
-///
-/// Repro (run under qemu-loongarch64, glibc 2.39): `libla.so` and
-/// `liblb.so` each define `int f(void) __attribute__((ifunc(...)))`
-/// returning 1 and 2; `liblb.so` (GCC 14 `-O1 -fPIC -fno-plt`, linked
-/// `-shared -Bsymbolic-functions`) returns `f()*10 + pf()` with
-/// `int (*volatile pf)(void) = f;`; the executable links `-lla -llb`.
-/// GNU ld 2.44 and LLD 23: `11` (both references interposed by `libla.so`).
-/// bald's GNU mode: `22`: the GOT slot and `pf` get `R_LARCH_RELATIVE`
-/// records to a local `.iplt` entry (with an `R_LARCH_IRELATIVE` slot), so
-/// the library never sees the interposing definition. bald's s390x path
-/// already keeps such IFUNCs preemptible.
-///
-/// Offending code: `crates/bald-layout-dyn-common/src/binding.rs`
-/// `preemptible_export_general` (the IFUNC exemption lists only `EM_S390`)
-/// as used by `crates/bald-layout-dyn-scan/src/ifunc_binding.rs`
-/// `local_ifuncs`.
 #[test]
 fn a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -402,38 +331,15 @@ lib_addr:
 \t.size\tlib_addr, .-lib_addr
 ";
 
-/// Severity: wrong-output (run time: crash). Category A.
-///
-/// Reference rule: a GOT slot that holds the address of an IFUNC needs a
-/// dynamic relocation, since the address is only known once the resolver
-/// has run (and a library's link-time addresses move with its load base).
-/// GNU ld 2.44 gives a library's GOT slot of its protected IFUNC `g` a
-/// symbolic record (`R_SPARC_GLOB_DAT g` in `elfxx-sparc.c`,
-/// `R_LARCH_64 g` in `elfnn-loongarch.c`), which glibc resolves by running
-/// the resolver; bald's GNU mode does write records for hidden
-/// (`R_*_RELATIVE` to the `.iplt` entry) and default-visibility IFUNCs, and
-/// bald's ld.lld mode for protected ones too.
-///
-/// Repro (qemu-sparc64 / qemu-loongarch64, glibc 2.39): GCC 13/14
-/// `-O1 -fPIC -shared` library with `static int impl(void){return 7;}`, a
-/// resolver returning it,
-/// `__attribute__((visibility("protected"), ifunc("res"))) int g(void);`
-/// and `int lib_call(void){ int (*volatile p)(void) = g; return p(); }`;
-/// the executable prints `lib_call()`. GNU ld 2.44: `7`, and `&g` is the
-/// same address in the executable and the library. bald's GNU mode: the
-/// slot has no dynamic relocation, so it holds the unrelocated link-time
-/// address of the `.iplt` entry (`0x700` on sparc64 in a library loaded at
-/// `0x40000b04000`, `0x5f0` on LoongArch64): the library's `&g` differs
-/// from the executable's and calling it segfaults (exit 139). ARM, i386,
-/// s390x, ppc64le, AArch64, RISC-V and x86-64 handle the same library.
-///
-/// Offending code: not isolated further; the GNU-mode choice of the
-/// dynamic record for a GOT slot of a non-preemptible exported IFUNC on the
-/// targets whose GOT slots for IFUNCs are symbolic in GNU ld (GOT slots
-/// are planned in `crates/bald-layout-dyn-got`, records written by
-/// `crates/bald-output-dyn-relocs`): a hidden IFUNC, or a default one under
-/// `-Bsymbolic`, gets `R_*_RELATIVE` to its `.iplt` entry, a default one a
-/// symbolic record, a protected one nothing.
+/// a GOT slot that holds the address of an IFUNC needs a dynamic
+/// relocation, since the address is only known once the resolver has run
+/// (and a library's link-time addresses move with its load base). GNU ld
+/// 2.44 gives a library's GOT slot of its protected IFUNC `g` a symbolic
+/// record (`R_SPARC_GLOB_DAT g` in `elfxx-sparc.c`, `R_LARCH_64 g` in
+/// `elfnn-loongarch.c`), which glibc resolves by running the resolver;
+/// bald's GNU mode does write records for hidden (`R_*_RELATIVE` to the
+/// `.iplt` entry) and default-visibility IFUNCs, and bald's ld.lld mode for
+/// protected ones too.
 #[test]
 fn a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -465,28 +371,10 @@ fn a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated() {
     }
 }
 
-/// Severity: crash (panic). Category B.
-///
-/// Reference rule: GNU ld 2.44 links any valid input set; a linker must not
-/// abort on it. Here the input is a ppc64 ELFv1 (big-endian) object with
-/// 40,000 functions (`.opd` descriptors, so its `.rela.opd`/`.symtab`
-/// exceed 1 MiB) and an archive, as in GCC 13's own
-/// `gcc -shared big.o` (which adds `-lgcc`); GNU ld 2.44 links it every time.
-///
-/// Repro: `ld -shared big.o lib.a` (1,000 archive members). bald panics with
-/// `shrink_last: not the latest allocation` (crates/bald-arena-core) in
-/// nearly every link (one in four with 150 members, one in two for the GCC
-/// link), on any output. `bald_input_be64::transcode` (crates/bald-input-be64/src/lib.rs)
-/// allocates the little-endian image from the thread's arena, swaps it, runs
-/// `bald_input_ppc64_opd::prepare_for` and then hands the unused growth room
-/// back with `shrink_last`, assuming "nothing has been allocated from this
-/// thread's arena since `out`". But `swap_image` swaps sections of 1 MiB or
-/// more with rayon `par_chunks_mut` (crates/bald-elf-byteorder
-/// `swap_records`/`swap_words`), and a worker that waits there runs other
-/// queued input-parsing jobs (here: the archive members' transcodes) on the
-/// same thread, which allocate from the same arena. The test links up to 20
-/// times and fails on the first panic (a correct linker never panics; on
-/// a 4-core machine 19 of 20 links hit the race).
+/// GNU ld 2.44 links any valid input set; a linker must not abort on it. Here the input
+/// is a ppc64 ELFv1 (big-endian) object with 40,000 functions (`.opd` descriptors, so its
+/// `.rela.opd`/`.symtab` exceed 1 MiB) and an archive, as in GCC 13's own `gcc -shared
+/// big.o` (which adds `-lgcc`); GNU ld 2.44 links it every time.
 #[test]
 fn a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap() {
     if !have("llvm-mc") || !have("llvm-ar") {

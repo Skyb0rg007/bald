@@ -1,21 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, IFUNCRUN (round 13, strict criteria): a systematic IFUNC
-//! run-time matrix. IFUNC kinds (static, global, hidden, protected, weak,
-//! exported from a library, defined in the executable and referenced from a
-//! library, `__attribute__((alias))`, `--defsym` and script aliases) x
-//! reference forms (direct, PLT and `-fno-plt` calls, GOT loads, `.data` and
-//! `.data.rel.ro` words, PC/TOC-relative addresses, address comparisons
-//! across three modules, calls through pointers stored by another module,
-//! resolvers that call another IFUNC or read relocated data) x options
-//! (`-Bsymbolic[-functions]`, `--dynamic-list[-data]`, `--export-dynamic`,
-//! version-script locals, `-z now`, `-z pack-relative-relocs`,
-//! `--gc-sections`, `--icf=all`) x output kinds (non-PIE, PIE, static,
-//! static PIE, shared) on x86-64, i386, AArch64, ARM/Thumb, RISC-V 64,
-//! ppc64le, ppc64 ELFv1, ppc32, s390x, LoongArch64 and sparc64, compiled by
-//! clang 18 against glibc 2.39 cross sysroots, linked by GNU ld 2.44,
-//! LLD 23.1.1 and both bald personalities and run under qemu-user. Each test
-//! here is a minimized divergence that runs under qemu-user without a
-//! sysroot.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -44,7 +27,6 @@ impl Case {
         self.dir.join(name)
     }
 
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
     fn asm(&self, triple: &str, name: &str, source: &str) -> String {
         std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
         let obj = format!("{name}.o");
@@ -139,30 +121,13 @@ impl: .quad .Limpl, .TOC.@tocbase, 0
  sc
 ";
 
-/// Severity: wrong-output (run time: SIGSEGV at the first call of the IFUNC).
-///
-/// Reference rule: a call to an IFUNC enters its PLT/`.iplt` call stub,
-/// whatever else refers to the symbol. GNU ld 2.44 does so for ppc64 ELFv1
-/// PIEs and libraries (clang-compiled `int f(void) __attribute__((ifunc))`
-/// with `return f();` and `&f`, run under qemu-ppc64 with glibc 2.39: the
-/// call prints 42; for executables, `-shared` with a hidden or protected
-/// IFUNC, all the same); it refuses the static/non-PIE TOC-relative form
-/// (`R_PPC64_TOC16_HA for indirect function unsupported`). bald accepts it.
-///
-/// Repro: ELFv1 object defining IFUNC `f`, taking `&f` with
-/// `addis/addi f@toc` (`R_PPC64_TOC16_HA/LO`) and calling `bl f`. Once
-/// `&f` is taken TOC-relatively, bald (both personalities; PIE, non-PIE,
-/// static and `-shared` with hidden/protected `f`) resolves the `bl f`
-/// (`R_PPC64_REL24`) to the IFUNC's canonical `.iplt` descriptor -- data --
-/// instead of its `.text.iplt` call stub, so the call branches into the
-/// descriptor and faults. Without the address reference the same call
-/// enters the stub and the program exits 42.
-///
-/// Offender: `crates/bald-ppc64-calls/src/lib.rs` `Calls::plan` (and
-/// `local_branch`): canonicalization clears `GF_IFUNC`, and
-/// `address_stub`, which recognizes such a canonical IFUNC by its value,
-/// handles only ELFv2 (`self.v1.is_none()`), not ELFv1's `.iplt`
-/// descriptor slots. Likely a regression from the A34-PPC64-04 repair.
+/// a call to an IFUNC enters its PLT/`.iplt` call stub, whatever else refers
+/// to the symbol. GNU ld 2.44 does so for ppc64 ELFv1 PIEs and libraries
+/// (clang-compiled `int f(void) __attribute__((ifunc))` with `return f();`
+/// and `&f`, run under qemu-ppc64 with glibc 2.39: the call prints 42; for
+/// executables, `-shared` with a hidden or protected IFUNC, all the same); it
+/// refuses the static/non-PIE TOC-relative form (`R_PPC64_TOC16_HA for
+/// indirect function unsupported`).
 #[test]
 fn a34_ifuncrun_01_ppc64_elfv1_call_of_address_taken_ifunc_enters_its_stub() {
     if !have("llvm-mc") || !have("qemu-ppc64-static") {
@@ -247,31 +212,12 @@ int g(void);
 void _start(void) { int r = g(); __asm__ volatile("int $0x80" :: "a"(1), "b"(r)); __builtin_unreachable(); }
 "#;
 
-/// Severity: wrong-output (run time: SIGSEGV calling the library's IFUNC).
-///
-/// Reference rule (LLD 23.1.1): in `-shared` output a non-preemptible
-/// IFUNC's absolute references get `R_386_IRELATIVE` records; the exported
-/// IFUNC stays `STT_GNU_IFUNC` at its resolver in `.dynsym`, so the
-/// executable's `JUMP_SLOT` is bound through the resolver. LLD 23's
-/// library: `g` is `IFUNC` in `.dynsym` and the program exits 42 (with
-/// `-Bsymbolic` and with `--dynamic-list={ g; }`). GNU ld 2.44 and bald's
-/// GNU mode likewise.
-///
-/// Repro: i386 `-fPIC` library defining IFUNC `g` and a data word naming
-/// `ds`, linked `ld.lld -shared --defsym ds=g -Bsymbolic` (or
-/// `--dynamic-list` listing `g`); a non-PIE executable calls `g`. bald's
-/// ld.lld mode makes the alias canonical and propagates that to `g`: `g`
-/// is exported as `FUNC` at its `.iplt` entry. The i386 `.iplt` entry of a
-/// library is PIC (`jmp *slot@GOT(%ebx)`), so the executable's PLT jumps
-/// into it with the executable's `%ebx` and the program segfaults
-/// (natively, glibc's /lib/ld-linux.so.2). Without the alias (or without
-/// `-Bsymbolic`/`--dynamic-list`) bald's library exports `IFUNC` and the
-/// program exits 42.
-///
-/// Offender: crates/bald-layout-ifunc-aliases/src/lib.rs `canonicalize`
-/// (a canonical script alias spreads the canonical `.iplt` address to every
-/// global sharing its definition) with the LLD-mode canonical-IFUNC choice
-/// for the alias in `-shared` output.
+/// in `-shared` output a non-preemptible IFUNC's absolute references get
+/// `R_386_IRELATIVE` records; the exported IFUNC stays `STT_GNU_IFUNC` at
+/// its resolver in `.dynsym`, so the executable's `JUMP_SLOT` is bound
+/// through the resolver. LLD 23's library: `g` is `IFUNC` in `.dynsym` and
+/// the program exits 42 (with `-Bsymbolic` and with `--dynamic-list={ g;
+/// }`). GNU ld 2.44 and bald's GNU mode likewise.
 #[test]
 fn a34_ifuncrun_02_i386_lld_shared_defsym_alias_keeps_exported_ifunc_callable() {
     let loader = std::env::var_os("BALD_TEST_I386_LOADER")
@@ -371,29 +317,12 @@ static void *resolve(void) { return (void *)impl; }
 int g_ifunc(void) __attribute__((ifunc("resolve")));
 "#;
 
-/// Severity: wrong-output (run time: two addresses for one function).
-///
-/// Reference rule (LLD 23.1.1): `--defsym ds=g_ifunc` makes `ds` the same
-/// symbol value as `g_ifunc`; when the IFUNC becomes canonical (its address
-/// is taken by absolute words in a static PIE), both names get the one
-/// `.iplt` entry: LLD 23's static PIE has both `R_390_RELATIVE` GOT slots
-/// and both data words pointing at `0x14f0` and the program exits 0. GNU ld
-/// 2.44 and bald's GNU mode also give one address (exit 0).
-///
-/// Repro: the start-up above plus `g_ifunc`, `ld.lld -pie
-/// --no-dynamic-linker m.o d.o --defsym ds=g_ifunc` (no other assignment),
-/// run under qemu-s390x. bald's ld.lld mode gives `ds` an `.iplt` entry of
-/// its own (`g_ifunc` → 0x1210, `ds` → 0x1220): `&ds != &g_ifunc` through
-/// the GOT and through data words (exit 1). The same link for x86-64,
-/// AArch64, RISC-V 64 and ppc64le unifies the two names; LoongArch64 splits
-/// them like s390x (data words `R_LARCH_RELATIVE 0x10050` / `0x10060`).
-/// Not A34-SYMRUN2-01 (GNU mode, needs a second assignment) and not
-/// A34-SYMRUN2-03 (script aliases): a lone `--defsym` alias, ld.lld mode.
-///
-/// Offender: ld.lld-mode canonical IFUNC slot unification for linker-defined
-/// aliases (crates/bald-layout-ifunc-aliases/src/lib.rs `canonicalize`,
-/// fed by crates/bald-layout-dyn-inputs/src/inputs.rs), which misses the
-/// alias on s390x and LoongArch.
+/// `--defsym ds=g_ifunc` makes `ds` the same symbol value as `g_ifunc`; when
+/// the IFUNC becomes canonical (its address is taken by absolute words in a
+/// static PIE), both names get the one `.iplt` entry: LLD 23's static PIE
+/// has both `R_390_RELATIVE` GOT slots and both data words pointing at
+/// `0x14f0` and the program exits 0. GNU ld 2.44 and bald's GNU mode also
+/// give one address (exit 0).
 #[test]
 fn a34_ifuncrun_03_s390x_lld_static_pie_defsym_alias_shares_the_canonical_ifunc_address() {
     if !have("clang") || !have("qemu-s390x-static") {

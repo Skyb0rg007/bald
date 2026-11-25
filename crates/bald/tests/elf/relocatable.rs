@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: relocatable.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -238,8 +236,7 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
 
 /// A final link past SHN_LORESERVE output sections: `.symtab` names a
 /// symbol in a high section with SHN_XINDEX and its `.symtab_shndx` entry,
-/// where it used to take a clamped index in the reserved range (SHN_ABS,
-/// SHN_COMMON, ...), and `.dynsym`, which has no such table, says
+/// and `.dynsym`, which has no such table, says
 /// SHN_XINDEX in LLD mode, rather than a reserved value the loader read as
 /// absolute. GNU mode rejects that unrepresentable dynamic section index.
 #[test]

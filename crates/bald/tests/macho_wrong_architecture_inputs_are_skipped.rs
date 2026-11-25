@@ -1,7 +1,7 @@
 //! ld64 and ld64.lld skip an input with no code for the target
 //! architecture, warning: a universal file without the target's slice, a
 //! 32-bit object, and (silently, in ld64.lld) a thin dylib for another
-//! CPU. bald refused all three. `-arch_errors_fatal` still refuses them.
+//! CPU. `-arch_errors_fatal` still refuses them.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,7 +17,6 @@ fn clang(dir: &Path, target: &str, name: &str) -> Option<PathBuf> {
     status.success().then_some(out)
 }
 
-/// A universal file holding just `slice`.
 fn universal(dir: &Path, slice: &Path, cputype: u32, subtype: u32) -> PathBuf {
     let body = std::fs::read(slice).unwrap();
     let mut data = Vec::new();

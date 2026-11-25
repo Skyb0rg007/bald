@@ -1,16 +1,8 @@
-//! LoongArch32 (LA32, ELFCLASS32, RELA) ELF backend tests.
-//!
-//! There is no LA32 qemu or C library on this host, but LA32's instructions
-//! are a subset of LA64's, so an LA32 program runs on `qemu-loongarch64`
-//! once its segments are put in an ELF64 container (and it stays below
-//! 2 GiB, where the `.w` arithmetic cannot tell the widths apart). The
-//! programs here are freestanding: a small runtime relocates a static PIE,
-//! copies the TLS image, applies IRELATIVE records and exits through a
-//! system call with the number of the first check that failed. Clang
-//! compiles the C; GNU as (`-mabi=ilp32d -mrelax`) assembles the relaxable
-//! sequences Clang 18 does not emit. What cannot run is compared: a shared
-//! library's dynamic relocations with ld.lld's, its PLT entries decoded back
-//! to the slots their JUMP_SLOTs fill, and relaxed code with mold's.
+//! There is no LA32 qemu or C library, but LA32's instructions are a subset of
+//! LA64's, so an LA32 program runs on `qemu-loongarch64` once its segments are
+//! put in an ELF64 container (below 2 GiB, where the `.w` arithmetic cannot
+//! tell the widths apart). GNU as assembles the relaxable sequences Clang 18
+//! does not emit.
 
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -203,7 +195,6 @@ fn mnemonics(file: &Path, function: &str) -> Vec<String> {
     objdump_mnemonics(OBJDUMP, file, function)
 }
 
-/// A shared object's dynamic relocations as sorted (type, symbol) pairs.
 fn dynamic_relocations(file: &Path) -> Vec<String> {
     let mut v: Vec<String> = readelf(&["-rW"], file)
         .lines()

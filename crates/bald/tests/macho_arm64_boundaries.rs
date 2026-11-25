@@ -1,4 +1,3 @@
-//! ARM64 optimization and branch-range regressions, checked without a macOS SDK.
 use bald_test_support_macho::image::{le32, read_at_vmaddr};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, ld64, sym_addr};
 use std::process::Command;

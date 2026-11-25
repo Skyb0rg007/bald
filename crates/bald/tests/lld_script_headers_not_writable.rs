@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! LLD maps the ELF and program headers in a read-only LOAD, and a first
 //! section whose permissions break from it (here writable `.data`) starts
-//! a LOAD of its own. bald's LLD personality merged the headers into the
-//! writable LOAD, mapping them RW.
+//! a LOAD of its own.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

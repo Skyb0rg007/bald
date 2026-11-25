@@ -1,10 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-38 GNU-personality resolution audit: COMMON / weak / shared /
-//! `--as-needed` / archive / GCC IR and LLVMgold orderings after 330228ec7,
-//! 51e6e0bdf and 98e117083, found by the round-38 `cvz38.py` fuzzer (two
-//! `-fcommon` data names spread over objects, multi-member archives, IR
-//! objects and shared libraries, each unit with a constructor) and by
-//! re-running the round-35..37 seeds, then reduced by hand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -179,27 +173,14 @@ fn gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order() {
     ]);
 }
 
-/// Severity: runtime (a static constructor of a linked library member never
-/// runs). Input: compiler-generated (`-fcommon` C, a static library built
-/// with `clang -flto`, linked with `clang -fuse-ld=bfd` through LLVMgold;
-/// `cvz38.py` x86-64 LTO seeds 124, 180, 199, 208, 288, reduced).
-///
-/// Rule (GNU ld 2.44 with LLVMgold): GNU looks inside an IR archive member
-/// for a definition of a name that is currently COMMON and claims it
-/// through the plugin while doing so, whichever plugin owns it. `main.o`
-/// has the COMMON `va`; `libb.a(b.o)` (clang `-flto`) has another COMMON
-/// (or a weak definition of) `va`, a function `g2` and a constructor. LLVM
-/// keeps the member's `llvm.global_ctors` entry although `g2` and `va` do
-/// not prevail, so GNU ld prints `ctor m, ctor x, ctor b` and `0 -1` (the
-/// weak `g2` stays null). For a GCC `-flto` member bald agrees that the
-/// probe contributes its constructor (audit29_common).
-///
-/// bald never probes LLVM bitcode (53cefd694 "Keep LLVM COMMON probes from
-/// loading optional archive definitions"): the member is not given to
-/// LLVMgold at all and `ctor b` is missing (`ctor m, ctor x`).
-///
-/// Likely: crates/bald-link-lto-select/src/probes.rs (`!is_bitcode`), with
-/// the probed member's definitions answered as non-prevailing.
+/// GNU ld 2.44 with LLVMgold: GNU looks inside an IR archive member for a
+/// definition of a name that is currently COMMON and claims it through the
+/// plugin while doing so, whichever plugin owns it. `main.o` has the COMMON
+/// `va`; `libb.a(b.o)` (clang `-flto`) has another COMMON (or a weak
+/// definition of) `va`, a function `g2` and a constructor. LLVM keeps the
+/// member's `llvm.global_ctors` entry although `g2` and `va` do not
+/// prevail, so GNU ld prints `ctor m, ctor x, ctor b` and `0 -1` (the weak
+/// `g2` stays null).
 #[test]
 fn gnu_clang_lto_common_probe_member_contributes_its_constructor() {
     let Some(case) = Case::new(true) else { return };
@@ -272,31 +253,16 @@ fn gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol() {
     )]);
 }
 
-/// Severity: rejection (bald refuses a link GNU ld accepts), and runtime (a
-/// constructor of an archive member GNU ld never loads runs). Input:
-/// compiler-generated (`-fcommon` C with a variable a shared library also
-/// defines, and a `gcc -flto` static library member with a tentative or
-/// weak definition of it; `cvz38.py` x86-64 LTO seeds 138 and 131,
-/// reduced).
-///
-/// Rule (GNU ld 2.44): GNU looks inside an archive member for a COMMON
-/// upgrade (and so probe-claims a GCC IR member) only while the name is
-/// still COMMON. Once a shared library's definition has taken the name -
-/// before the COMMON (`-ld c.o`) or displacing it afterwards (`c.o -ld`) -
-/// the IR member is not looked at, not claimed and contributes nothing:
-/// (1) `gcc -flto -ld c.o libh.a m.o` prints `5 -1` (no `ctor h`; the weak
-/// `gh` stays null); (2) `gcc -flto c.o -ld libp.a m2.o`, where `p.o` has a
-/// weak `var1` and a function `gp` calling `missing_elsewhere`, which no
-/// input defines, links and prints `102 -1`. Without `libd.so` GNU ld
-/// probes the members (and then itself reports `missing_elsewhere`).
-///
-/// bald probes the members anyway: (1) prints `ctor h` and `5 5`; (2) is
-/// refused, "undefined symbol: missing_elsewhere (strong reference from
-/// claimed IR)". The same holds when a `--start-group` revisits the archive
-/// after the library (seed 131).
-///
-/// Likely: crates/bald-link-lto-select/src/probes.rs (`members`: the
-/// COMMON map ignores `RawInput::Dso` definitions).
+/// GNU ld 2.44: GNU looks inside an archive member for a COMMON upgrade
+/// (and so probe-claims a GCC IR member) only while the name is still
+/// COMMON. Once a shared library's definition has taken the name - before
+/// the COMMON (`-ld c.o`) or displacing it afterwards (`c.o -ld`) - the IR
+/// member is not looked at, not claimed and contributes nothing: (1) `gcc
+/// -flto -ld c.o libh.a m.o` prints `5 -1` (no `ctor h`; the weak `gh`
+/// stays null); (2) `gcc -flto c.o -ld libp.a m2.o`, where `p.o` has a weak
+/// `var1` and a function `gp` calling `missing_elsewhere`, which no input
+/// defines, links and prints `102 -1`. Without `libd.so` GNU ld probes the
+/// members (and then itself reports `missing_elsewhere`).
 #[test]
 fn gnu_gcc_lto_shared_definition_ends_the_common_archive_probe() {
     let Some(case) = Case::new(false) else { return };
@@ -345,35 +311,12 @@ fn gnu_gcc_lto_shared_definition_ends_the_common_archive_probe() {
     ]);
 }
 
-/// Severity: runtime (the program reads the zeroed COMMON instead of the
-/// archive's initialized definition; on aarch64 bald refuses the link).
-/// Input: compiler-generated (`-fcommon` C, a shared library defining the
-/// same variable, a `#pragma GCC visibility push(hidden)`-style hidden
-/// declaration and a static library with a weak default; `cvz38.py` x86-64
-/// native seeds 2157 and 2199, reduced). Incomplete repair of
-/// audit35_gnures::gnu_hidden_reference_after_a_shared_override_of_a_common_extracts_a_weak_archive_definition:
-/// that test links with `--no-as-needed`; the distribution default
-/// `--as-needed` (Ubuntu's gcc passes it) still fails.
-///
-/// Rule (GNU ld 2.44, x86-64, aarch64 and riscv64): `c.o`'s COMMON `var1`
-/// is overridden by `libL.so`'s `var1 = 102` (which makes the
-/// `--as-needed` library needed), a later hidden declaration (`mh.o`)
-/// cannot bind to the shared definition, so the name is undefined again and
-/// `libw.a(w.o)`'s `__attribute__((weak)) int var1 = 200;` is extracted:
-/// `gcc -pie -Wl,--as-needed c.o -lL mh.o libw.a` prints `var1=200`, the
-/// same as with `--no-as-needed`.
-///
-/// bald prints `var1=0` (x86-64 and riscv64; aarch64: "R_AARCH64_ADR_PREL_PG_HI21
-/// against `var1` cannot bind to an undefined symbol"). With
-/// `--no-as-needed` it agrees with GNU ld. A COMMON-only member
-/// (`int var1;`) is not extracted either (seed 2199).
-///
-/// Likely: the `--as-needed` path of the COMMON/shared archive decision
-/// (crates/bald-resolve-extract-shadows/src/commons.rs with
-/// crates/bald-dso-selection-policy `collect_nonpositional_common` /
-/// crates/bald-layout-dyn-select/src/selection.rs from 51e6e0bdf): the
-/// as-needed library's override is not replayed before the hidden reference
-/// reopens the name.
+/// GNU ld 2.44, x86-64, aarch64 and riscv64: `c.o`'s COMMON `var1` is overridden
+/// by `libL.so`'s `var1 = 102` (which makes the `--as-needed` library needed), a
+/// later hidden declaration (`mh.o`) cannot bind to the shared definition, so the
+/// name is undefined again and `libw.a(w.o)`'s `__attribute__((weak)) int var1 =
+/// 200;` is extracted: `gcc -pie -Wl,--as-needed c.o -lL mh.o libw.a` prints
+/// `var1=200`, the same as with `--no-as-needed`.
 #[test]
 fn gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_definition() {
     let Some(case) = Case::new(false) else { return };
@@ -398,29 +341,13 @@ fn gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_d
     )]);
 }
 
-/// Severity: runtime (the program reads the zeroed COMMON instead of the
-/// shared library's initialized variable). Input: compiler-generated
-/// (`-fcommon` C in a `gcc -flto` static library inside `--start-group`, as
-/// circular-dependency builds use, and a shared library with a weak
-/// default; `cvz38.py` x86-64 LTO seed 296, reduced).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -Wl,--start-group libv.a -ld m.o
+/// GNU ld 2.44: `gcc -flto -Wl,--start-group libv.a -ld m.o
 /// -Wl,--end-group`. Nothing needs `libv.a` on its first read; `libd.so`
 /// then defines `vb` weakly (`__attribute__((weak)) long vb[1] = {161};`),
 /// `m.o` references `va` and `vb`, and the group's second pass extracts the
 /// IR member `c.o` (COMMONs `va` and `vb`) for `va`. Its COMMON `vb` comes
 /// after the weak shared definition, which (as in the native link) keeps
-/// supplying the copy-relocated variable: GNU ld prints `0 161`. The same
-/// member compiled natively, or the IR archive placed after `m.o` without a
-/// group, gives `0 161` in bald too.
-///
-/// bald prints `0 0`: the IR member's COMMON is ordered at the archive's
-/// first read, before the library, rather than at its extraction on the
-/// group's rescan.
-///
-/// Likely: crates/bald-lto-common-order / crates/bald-resolve-dso-commons
-/// (IR COMMON chronology for a group-rescan extraction) or
-/// crates/bald-lto-rescan/src/pre_codegen.rs (330228ec7).
+/// supplying the copy-relocated variable: GNU ld prints `0 161`.
 #[test]
 fn gnu_gcc_lto_group_rescan_common_follows_an_earlier_weak_shared_definition() {
     let Some(case) = Case::new(false) else { return };

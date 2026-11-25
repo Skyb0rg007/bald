@@ -1,4 +1,3 @@
-//! Native partial transformations depend on current mappings and corrections.
 use bald_test_support_incremental::{cache, checked, compile_asm as compile, relocated};
 use std::path::Path;
 use std::process::Command;

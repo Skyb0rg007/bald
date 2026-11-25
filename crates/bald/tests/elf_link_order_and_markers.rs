@@ -10,7 +10,6 @@ use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::Path;
 use std::process::Command;
 
-/// The size of section `name` in `image`, if it has one.
 fn section_size(image: &Path, name: &str) -> Option<u64> {
     let sections = readelf_stdout(&["-SW"], image);
     sections.lines().find_map(|line| {

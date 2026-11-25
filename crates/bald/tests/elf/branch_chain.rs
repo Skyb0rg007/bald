@@ -10,12 +10,10 @@ fn dump(path: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// The instruction after the `_start` label.
 fn first_start_instruction(disassembly: &str) -> &str {
     disassembly.split("<_start>:").nth(1).unwrap().lines().nth(1).unwrap()
 }
 
-/// Run a Python check script over `image`.
 fn python_check(script: &str, image: &Path) {
     output_ok(bald_test_support_base::python::command().arg("-c").arg(script).arg(image), "python check");
 }

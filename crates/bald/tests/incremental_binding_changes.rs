@@ -1,4 +1,3 @@
-//! Edits must resolve conditional and versioned bindings as a full link does.
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_elf::elf_harness::driver;

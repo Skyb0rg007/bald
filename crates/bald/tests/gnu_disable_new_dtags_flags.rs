@@ -1,9 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Under `--disable-new-dtags` GNU ld writes DT_FLAGS only when the output
 //! needs DF_STATIC_TLS, and then with every flag; otherwise DT_BIND_NOW and
-//! DT_SYMBOLIC stand alone and the other DF_ flags are dropped. GNU-mode
-//! bald wrote DT_FLAGS ORIGIN or TEXTREL anyway, and split BIND_NOW and
-//! SYMBOLIC out of a static-TLS DT_FLAGS.
+//! DT_SYMBOLIC stand alone and the other DF_ flags are dropped.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

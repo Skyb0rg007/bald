@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld names a veneer `__<target>_veneer` and LLD
 //! `__AArch64AbsLongThunk_<target>` after the branch's target whatever its
-//! type. bald named only function targets, and an untyped or object target
-//! by its address (`__0x20400000_veneer`).
+//! type.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, readelf_stdout};

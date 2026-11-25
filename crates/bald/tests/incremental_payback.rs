@@ -1,4 +1,3 @@
-//! Whole-invocation cold routing must not strand or misassociate a cache.
 // Cold routing defers cache preparation only where the cold null proof is
 // published (Unix; see bald_relink_strategy and bald_relink_null::publish).
 #![cfg(unix)]

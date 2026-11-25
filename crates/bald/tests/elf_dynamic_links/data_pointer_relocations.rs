@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 DATARELRUN (round 16, strict criteria): pointer words in data,
-//! read-only data, TLS images, init arrays and custom sections, linked by bald
-//! in both personalities and by GNU ld 2.44 / LLD 23 and run, each word checked
-//! against the address of its target taken independently at run time.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -48,30 +44,6 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-/// Severity: wrong-output (run time; category A).
-/// Reference: LLD 23 (and GNU ld 2.44, and bald's GNU personality): in a PIE
-/// linked with `-z notext`, an absolute pointer word in a read-only section
-/// (`.rodata`, from a `-fno-pic` object's `void *const tab[] = { l_data,
-/// (void *)l_func }`) that names a shared library's symbol keeps a dynamic
-/// relocation (LLD: symbolic `R_X86_64_64 l_data`) even when the symbol has a
-/// copy relocation (here because `gcc -fPIE` code reads `l_data` PC-relatively)
-/// or a canonical PLT entry (here because of a PC-relative data word
-/// `.8byte l_func - .`). The loader then writes the run-time address into the
-/// word, and `tab[0] == l_data`, `tab[1] == l_func` hold.
-/// Repro: as below; bald as `ld.lld -pie -z notext` writes no dynamic
-/// relocation at all for the two read-only words (the copy-relocated word in
-/// writable `.data` does get `R_X86_64_RELATIVE`), so they keep the
-/// link-time addresses (e.g. `0x4070` instead of `0x55..4070`): the program
-/// prints `BAD BAD`, and calling through `tab[1]` would jump to an unmapped
-/// address. The same happens in ld.lld mode on AArch64, s390x and ARM (seen
-/// under qemu-user); ppc64le, RISC-V, LoongArch and i386 keep the record.
-/// Offending code: `crates/bald-layout-dyn/src/lib.rs` calls
-/// `bald_layout_dyn_inputs::sizes::readonly_imports` (`crates/bald-layout-dyn-inputs/src/sizes.rs`)
-/// for every ld.lld-mode PIE with copies or canonical PLT entries; it drops
-/// the read-only sites naming such symbols ("LLD resolves a PIE's read-only
-/// words ... at link time"), which is LLD's `-z text` behaviour only. Under
-/// `-z notext` LLD keeps the record. Likely fix: also require
-/// `opts.output.text` there. Introduced by 5859016e5e.
 #[test]
 fn lld_pie_notext_readonly_word_naming_a_copied_import_is_relocated() {
     if !have("gcc") || !have("as") {
@@ -142,24 +114,6 @@ fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// Severity: rejection (category D, valid link refused).
-/// Reference: GNU ld 2.44 (`powerpc64le-linux-gnu-ld`, also big-endian ELFv1
-/// `powerpc64-linux-gnu-ld`) links a shared library under `-z notext` whose
-/// read-only section holds a PC-relative word (`.quad g_data - .`,
-/// `R_PPC64_REL64`; `.long g_data - .`, `R_PPC64_REL32`) naming a
-/// preemptible export: it writes dynamic `R_PPC64_REL64`/`R_PPC64_REL32`
-/// records (text relocations), exactly as for the same words in writable
-/// data, and glibc's ppc64 loader applies them (a program using such a
-/// library ran correctly under qemu-ppc64le/qemu-ppc64 with glibc 2.39: every
-/// PC-relative word equalled the target's address minus its own).
-/// Repro: as below. bald as `ld` links the writable-data form (it keeps the
-/// dynamic record there, as GNU ld) but refuses the read-only one with "R_PPC64_REL64
-/// against `g_data` cannot bind to a preemptible symbol in a shared library;
-/// recompile with -fPIC", although `-z notext` permits the text relocation.
-/// Offending code: `crates/bald-reloc-scan-ppc64/src/lib.rs`, the GNU-mode
-/// `R_PPC64_REL32 | R_PPC64_REL64` loader-word arm, gated on `SHF_WRITE`
-/// without considering `-z notext` (`ScanCommonInputs::notext_words`); the
-/// site then falls through to `pc_relative_dso`'s refusal.
 #[test]
 fn gnu_ppc64_shared_notext_readonly_pc_relative_word_to_a_preemptible_symbol_links() {
     if !have("llvm-mc") || !have("readelf") {

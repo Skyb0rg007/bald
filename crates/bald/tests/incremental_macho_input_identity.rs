@@ -1,4 +1,3 @@
-//! Positional null renames must preserve which identical archive was selected.
 #![cfg(unix)]
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, llvm_tool};

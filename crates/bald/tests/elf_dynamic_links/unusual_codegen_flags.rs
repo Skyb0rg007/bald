@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-34 audit (round 10, strict criteria) of objects built by real
-//! compilers with unusual code-generation flags (CCFLAGS): `-fno-plt`,
-//! `-mcmodel=large`, patchable entries, mcount, XRay, sanitizers, coverage,
-//! split DWARF and friends, linked in both personalities and run.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -54,29 +50,11 @@ fn link_and_run(dir: &Path, lld: bool, extra: &[&str], objects: &[&str], out: &s
     String::from_utf8(run.stdout).unwrap()
 }
 
-/// Severity: wrong-output (run time: the program calls the IFUNC resolver
-/// instead of the function it selects, and gets the resolver's return
-/// value — a code address — as the call's result).
-///
-/// Category A. Reference: GNU ld 2.42 (`/usr/bin/ld`) and LLD 23 give a
-/// local IFUNC's GOT slot (or `.igot`/`.iplt` slot) an `R_X86_64_IRELATIVE`
-/// record in `.rela.dyn` when the dynamic executable has no ordinary PLT
-/// entries, so the loader stores the resolver's result there. Both programs
-/// print `201`.
-///
-/// Repro: `gcc -O2 -fno-plt` main calling `f`, an IFUNC defined in another
-/// object (`f` and `printf` both reached through `call *x@GOTPCREL(%rip)`,
-/// so no PLT entry exists), linked `-no-pie`. Same failure with
-/// `clang -mcmodel=large -no-pie` (calls through `R_X86_64_GOT64` slots, no
-/// PLT) and in
-/// ld.lld mode for a data word `int (*p)(int) = f;` in such a program. bald
-/// (both personalities) sizes the record into `.rela.dyn`
-/// (`bald-layout-dyn-got` `IfuncRouting::new`: no PLT -> `in_rela_dyn`) but
-/// never writes it: `bald-output-dyn-relocs` `write_ifunc_records` emits
-/// `.rela.dyn` IRELATIVEs only for `irelative_in_rela_dyn` targets or when
-/// there is no loader (static PIE), and `write_iplt` returns early without
-/// `.rela.plt`. The slot stays an `R_X86_64_NONE` record, the `.igot` keeps
-/// the resolver's address and the program prints e.g. `4198720`.
+/// Reference: GNU ld 2.42 (`/usr/bin/ld`) and LLD 23 give a local IFUNC's
+/// GOT slot (or `.igot`/`.iplt` slot) an `R_X86_64_IRELATIVE` record in
+/// `.rela.dyn` when the dynamic executable has no ordinary PLT entries, so
+/// the loader stores the resolver's result there. Both programs print
+/// `201`.
 #[test]
 fn a34_ccflags_01_no_plt_dynamic_exe_keeps_local_ifunc_irelative() {
     if !have("gcc") {

@@ -1,4 +1,3 @@
-//! Raw stub rows are reused only for the same bytes, target and parse mode.
 #![cfg(unix)]
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::collections::BTreeSet;

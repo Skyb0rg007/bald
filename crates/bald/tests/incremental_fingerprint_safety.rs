@@ -1,4 +1,3 @@
-//! Cache proofs must observe both transformed bytes and linker-read metadata.
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};

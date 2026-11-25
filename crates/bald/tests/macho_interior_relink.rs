@@ -1,4 +1,3 @@
-//! A function-entry thunk cannot preserve an address inside its old body.
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{le32, le64, segments};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, sym_addr};

@@ -1,4 +1,3 @@
-//! Synthetic bytes and slot tails must survive ordinary body patches.
 use bald_test_support_incremental::{cache, checked, compile_asm, fixture};
 use std::{path::Path, process::Command};
 

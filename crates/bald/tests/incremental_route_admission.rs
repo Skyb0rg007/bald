@@ -1,4 +1,3 @@
-//! Early refusals must leave the selected-binding route available to CET proofs.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;

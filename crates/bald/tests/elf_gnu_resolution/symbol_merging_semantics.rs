@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-12 audit of ELF symbol resolution semantics (visibility, binding,
-//! COMMON, type and TLS-ness merging, preemption, versioning) against GNU ld
-//! 2.44 and LLD 23.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
@@ -29,23 +26,6 @@ fn bald_lld_link(dir: &TestDir, args: &[&str], objects: &[&Path], out: &Path) ->
         .unwrap()
 }
 
-/// Severity: wrong-output. Input: compiler-generated (the classic
-/// `extern int errno;` written instead of `#include <errno.h>`, compiled
-/// non-PIC or as a gcc x86-64 PIE, against a library whose variable is
-/// `__thread`).
-/// Rule (LLD 23 `processAux`): an executable's direct (non-GOT, non-TLS)
-/// reference to a shared library's symbol needs a copy relocation (for an
-/// `STT_OBJECT`) or a canonical PLT entry (for an `STT_FUNC`); for an
-/// `STT_TLS` symbol neither applies and LLD refuses the link ("relocation
-/// R_X86_64_PC32 cannot be used against symbol 'tv'; recompile with -fPIC";
-/// the same on AArch64/RISC-V/ARM/i386 with their absolute relocations).
-/// GNU ld refuses it too ("TLS definition ... mismatches non-TLS reference"),
-/// and bald's GNU personality does. Run as ld.lld, bald's
-/// `bald-layout-dyn-imports` `classify_executable` only refuses untyped
-/// (`STT_NOTYPE`) imports and gives the thread-local a canonical PLT entry
-/// with an `R_X86_64_JUMP_SLOT tv`: the link succeeds and the program reads
-/// the PLT stub's code bytes as the variable (with glibc's `errno` the
-/// program silently returns garbage instead of failing to link).
 #[test]
 fn lld_direct_reference_to_shared_thread_local_is_refused() {
     if !elf_x86_64_host() {

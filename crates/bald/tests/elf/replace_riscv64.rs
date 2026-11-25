@@ -1,9 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: the re-placing patch on RISC-V,
-//! cross-compiled with GCC and run under
-//! qemu-user.
-
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_libc::bald_as_ld;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout};

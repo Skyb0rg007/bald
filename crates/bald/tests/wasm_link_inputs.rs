@@ -136,14 +136,12 @@ fn tool(dir: &Path, program: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// Runs the exported `f` of `file`, which imports nothing.
 fn run(dir: &Path, file: &str) -> Option<String> {
     let script = "const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
                   console.log(new WebAssembly.Instance(m,{}).exports.f())";
     tool(dir, "node", &["-e", script, file]).map(|out| out.trim().to_owned())
 }
 
-/// The DW_AT_location of each named variable, in DWARF order.
 fn locations(dir: &Path, file: &str) -> Option<Vec<(String, String)>> {
     let dump = tool(dir, "llvm-dwarfdump", &["--debug-info", file])?;
     let mut name = None;

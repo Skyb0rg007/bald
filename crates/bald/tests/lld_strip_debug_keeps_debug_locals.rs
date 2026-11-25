@@ -48,7 +48,6 @@ impl Dir {
         }
         Self(dir)
     }
-    /// The (value, section index, name) of each non-section, non-file local.
     fn locals(&self, args: &[&str]) -> Vec<(u64, String, String)> {
         let out = Command::new(bald_executable())
             .current_dir(&self.0)

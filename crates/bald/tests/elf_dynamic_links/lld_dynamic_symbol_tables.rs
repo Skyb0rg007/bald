@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-3 audit of bald's `ld.lld` personality against the pinned LLD 23 on
-//! ELF targets (x86-64, aarch64, riscv64): dynamic symbol tables, symbol
-//! versions, IFUNC canonicalization, PLT ranking and link reports.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -27,7 +24,6 @@ fn have(tool: &str) -> bool {
 }
 
 impl Work {
-    /// A scratch directory, or `None` (after explaining) when a tool is missing.
     fn new(tools: &[&str]) -> Option<Work> {
         for tool in tools {
             if !have(tool) {
@@ -136,20 +132,12 @@ impl Work {
     }
 }
 
-/// Severity: runtime.
-///
 /// LLD 23 (`redirectSymbols`) merges a non-default `foo@V1` definition into
 /// the default `foo@@V1` of the same version: the stronger definition wins
 /// the single `foo@@V1` entry (a strong `foo@V1` beats a weak `foo@@V1`; two
 /// strong ones are a duplicate-symbol error), and `foo@V1` disappears from
-/// the symbol table. bald's ld.lld personality now keeps the two
-/// independent (an over-reach of cb9a905a4 "Keep LLD explicit and default
-/// version definitions independent"): it exports both `foo@V1` and a weak
-/// `foo@@V1` at the losing body. glibc binds a `foo@V1` reference to
-/// whichever entry the hash chain reaches first, so the library's own
-/// `foo()` call and a program's `foo()` run the weak body (2) instead of the
-/// strong one LLD chose (1). Two strong definitions are silently accepted
-/// with the same ambiguity.
+/// the symbol table. glibc binds a `foo@V1` reference to whichever entry the
+/// hash chain reaches first, so exporting both would make calls ambiguous.
 #[test]
 fn lld_merges_hidden_and_default_definitions_of_the_same_version() {
     let Some(w) = Work::new(&["clang"]) else {
@@ -188,16 +176,11 @@ fn lld_merges_hidden_and_default_definitions_of_the_same_version() {
     }
 }
 
-/// Severity: wrong-output.
-///
 /// LLD 23 writes `.gnu.version` index 0 (`VER_NDX_LOCAL`) for every
 /// unversioned *undefined* `.dynsym` entry that no shared library defines
 /// (strong `ext`, weak `wext`, crtstuff's `_ITM_*`/`__gmon_start__`), in
 /// executables and shared libraries on every target; only imports bound to
-/// an unversioned shared-library definition get 1 (`VER_NDX_GLOBAL`). bald
-/// writes 1 for all of them, so every bald ld.lld output with a
-/// `.gnu.version` differs from LLD's in those entries (readelf/llvm-readelf
-/// show `*global*` instead of `*local*`).
+/// an unversioned shared-library definition get 1 (`VER_NDX_GLOBAL`).
 #[test]
 fn lld_unversioned_undefined_dynamic_symbols_get_version_index_zero() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {
@@ -223,18 +206,13 @@ fn lld_unversioned_undefined_dynamic_symbols_get_version_index_zero() {
     }
 }
 
-/// Severity: wrong-output.
-///
 /// In a dynamically linked non-PIE executable LLD 23 puts every undefined
 /// symbol a regular object references into `.dynsym` (`includeInDynsym`),
 /// even when the link settles the reference itself: a weak undefined `w1`
 /// used only by an absolute `mov $w1, %eax` (crtbegin's `_ITM_*` hooks in
 /// every gcc-crt executable, glibc's `__gmon_start__` users) or a strong
 /// undefined left by `--unresolved-symbols=ignore-all` /
-/// `--warn-unresolved-symbols`. bald omits those names from `.dynsym` on
-/// x86-64, aarch64 and riscv64 non-PIE executables (PIE and shared outputs
-/// agree), so the dynamic symbol table and `.gnu.hash`/`.gnu.version` differ
-/// from LLD's.
+/// `--warn-unresolved-symbols`.
 #[test]
 fn lld_non_pie_executable_lists_statically_settled_undefined_symbols() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {
@@ -257,20 +235,16 @@ fn lld_non_pie_executable_lists_statically_settled_undefined_symbols() {
     }
 }
 
-/// Severity: runtime.
-///
 /// In a RISC-V position-independent output (`-pie`, `-shared`), when a
 /// non-preemptible IFUNC gets a canonical address (a direct PC-relative
 /// reference such as `lla`/`auipc` to a protected, hidden or executable-local
 /// IFUNC), LLD 23 makes its `.iplt` entry the function's address everywhere:
 /// an absolute data word naming it gets `R_RISCV_RELATIVE` to that entry,
-/// just as on x86-64 and aarch64, where bald's ld.lld personality agrees.
-/// On riscv64 bald writes `R_RISCV_IRELATIVE` (the implementation's
-/// address) into the data word, while code and the exported symbol use the
-/// `.iplt` entry, so `tab[0] == &pf` is false in the library, in a program
-/// using it, and inside a PIE (LLD: true). Over-reach of the F2210 repair,
-/// which applied GNU ld's RISC-V IRELATIVE rule to the ld.lld personality
-/// too.
+/// just as on x86-64 and aarch64, where bald's ld.lld personality agrees. On
+/// riscv64 bald writes `R_RISCV_IRELATIVE` (the implementation's address)
+/// into the data word, while code and the exported symbol use the `.iplt`
+/// entry, so `tab[0] == &pf` is false in the library, in a program using it,
+/// and inside a PIE (LLD: true).
 #[test]
 fn lld_riscv64_pic_data_word_names_canonical_ifunc_plt_entry() {
     let Some(w) = Work::new(&["clang", "llvm-readelf"]) else {
@@ -322,8 +296,6 @@ fn lld_riscv64_pic_data_word_names_canonical_ifunc_plt_entry() {
     }
 }
 
-/// Severity: wrong-output.
-///
 /// LLD 23 (`handleNonPreemptibleIfunc`) gives a non-preemptible IFUNC a
 /// canonical `.iplt` address only when some relocation references it
 /// directly; GOT loads and PLT calls are not direct. So in a `-shared`
@@ -331,10 +303,7 @@ fn lld_riscv64_pic_data_word_names_canonical_ifunc_plt_entry() {
 /// (`adrp`+`ldr :got:` on aarch64, `auipc %got_pcrel_hi` on riscv64, what
 /// `-fPIC` emits for `(void *)&s0` in another translation unit), LLD keeps
 /// `s0` an `STT_GNU_IFUNC` export at its resolver and fills the GOT slot with
-/// `R_*_IRELATIVE`. bald's ld.lld personality on aarch64 and riscv64 makes
-/// it canonical anyway: `.dynsym` exports `s0` as `FUNC` at a `.iplt` stub
-/// and the GOT slot gets `R_*_RELATIVE` to it (x86-64 agrees with LLD), so
-/// the library's dynamic symbol type and value differ from LLD's.
+/// `R_*_IRELATIVE`.
 #[test]
 fn lld_protected_ifunc_reached_only_through_got_stays_ifunc_export() {
     let Some(w) = Work::new(&["clang", "llvm-readelf"]) else {
@@ -380,21 +349,15 @@ fn lld_protected_ifunc_reached_only_through_got_stays_ifunc_export() {
     }
 }
 
-/// Severity: runtime.
-///
 /// LLD 23 numbers PLT slots (and so `.rela.plt` JUMP_SLOTs) in symbol-table
 /// insertion order. An archive member that LLD extracts while parsing the
-/// archive (an earlier object already references it) inserts its
-/// *undefined* references right then — before any later shared library on
-/// the command line. bald's F2010 repair ranks archive armap symbols at the
-/// archive's position but ranks such a member's undefined references (here
-/// `ofn`, defined by the later `libd.so`) only at the shared library's
-/// position. So with `x.o` (extracted, references `ofn`) ahead of `z.o`
-/// (exported IFUNC `gif` whose resolver calls `ofn`) in `libz.a`, LLD
-/// orders `ofn` before `gif`, and bald `gif` before `ofn`: under `-z now`
-/// ld.so runs `gif`'s resolver before `ofn`'s slot is bound and the program
-/// crashes (LLD: prints 11). Incomplete repair of F2010; the same ranks give
-/// `.dynsym` imports a different order on x86-64, aarch64 and riscv64.
+/// archive (an earlier object already references it) inserts its *undefined*
+/// references right then — before any later shared library on the command
+/// line. So with `x.o` (extracted, references `ofn`) ahead of `z.o`
+/// (exported IFUNC `gif` whose resolver calls `ofn`) in `libz.a`, LLD orders
+/// `ofn` before `gif`, and bald `gif` before `ofn`: under `-z now` ld.so
+/// runs `gif`'s resolver before `ofn`'s slot is bound and the program
+/// crashes (LLD: prints 11).
 #[test]
 fn lld_extracted_member_undefined_references_rank_before_later_shared_library() {
     let Some(w) = Work::new(&["clang", "llvm-ar"]) else {
@@ -440,8 +403,6 @@ fn lld_extracted_member_undefined_references_rank_before_later_shared_library() 
     }
 }
 
-/// Severity: wrong-output.
-///
 /// `--why-extract` lists who caused each archive extraction. For a member
 /// extracted to satisfy a `--defsym=zz=a4` expression LLD 23 writes the
 /// reference as `<internal>`; bald writes the extracted member itself
@@ -466,8 +427,6 @@ fn lld_why_extract_attributes_defsym_extraction_to_internal() {
     }
 }
 
-/// Severity: wrong-output.
-///
 /// `--why-extract` names the command-line option that rooted an extraction.
 /// For `--undefined-glob=PATTERN` LLD 23 writes `--undefined-glob` in the
 /// reference column; bald writes `<internal>`, the label LLD reserves for
@@ -491,13 +450,10 @@ fn lld_why_extract_names_undefined_glob_roots() {
     }
 }
 
-/// Severity: wrong-output.
-///
 /// LLD 23 emits `DT_RELAENT` (`DT_RELENT` for REL targets) whenever the
 /// output has a `.rela.dyn`, also when `--pack-dyn-relocs=android` (or
 /// `android+relr`) packs it into `SHT_ANDROID_RELA` with
-/// `DT_ANDROID_RELA`/`DT_ANDROID_RELASZ`. bald leaves `DT_RELAENT` out of
-/// Android-packed outputs, so the dynamic section differs from LLD's.
+/// `DT_ANDROID_RELA`/`DT_ANDROID_RELASZ`.
 #[test]
 fn lld_android_packed_relocations_keep_relaent() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {
@@ -514,16 +470,11 @@ fn lld_android_packed_relocations_keep_relaent() {
     }
 }
 
-/// Severity: wrong-output.
-///
 /// When a non-PIE executable copy-relocates a shared-library object, LLD 23
 /// also defines that object's aliases (other names at the same address,
 /// e.g. glibc's `_environ`/`__environ` for `environ`) and lists them in
 /// `.dynsym` in the library's own dynamic-symbol order, the order in which
-/// the library inserted them into LLD's symbol table. bald lists the
-/// aliases in a different order (`v mm za ab` instead of `v za ab mm`; on
-/// glibc `__environ` before `_environ`), so `.dynsym` (and the hash tables
-/// built from it) differs from LLD's on x86-64, aarch64 and riscv64.
+/// the library inserted them into LLD's symbol table.
 #[test]
 fn lld_copy_relocation_aliases_keep_shared_library_order() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-readelf"]) else {

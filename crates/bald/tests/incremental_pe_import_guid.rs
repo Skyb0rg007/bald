@@ -1,4 +1,3 @@
-//! Reordering live import references changes traversal, not the import set.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, has, run, tools};
 use std::process::Command;

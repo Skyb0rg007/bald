@@ -1,19 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, PREEMPTRUN (round 13, strict criteria): which definition a
-//! reference binds to at run time. Programs made of an executable, two
-//! libraries and an `LD_PRELOAD`ed library that all define the same
-//! functions, weak functions, data, arrays, weak data, COMMON, thread-locals
-//! (GD and IE), weak aliases and `--defsym` aliases, referenced from every
-//! module by calls, `-fno-plt` calls, GOT loads, data words and
-//! same-translation-unit references, linked with `-Bsymbolic`,
-//! `-Bsymbolic-functions`, `-Bsymbolic-non-weak(-functions)`,
-//! `--dynamic-list`, `--dynamic-list-data`, `--export-dynamic-symbol(-list)`,
-//! version scripts, `--exclude-libs`, `-z interpose`, and compiled with
-//! default/protected/hidden visibility, protected or hidden references and
-//! `-fno-semantic-interposition`, on 13 targets under qemu-user (glibc 2.39
-//! cross sysroots), compared with GNU ld 2.44 and LLD 23.1.1. Each test is
-//! a minimized divergence that needs no sysroot: it shows the dynamic
-//! records the loader acts on.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -145,36 +130,15 @@ Symbols:
 ...
 ";
 
-/// Severity: wrong-output (run time: the loader refuses the library).
-/// Category C (a real consumer, glibc 2.39's LoongArch `ld.so`, rejects the
-/// output that GNU ld 2.44 makes loadable).
-///
-/// Reference rule: GNU ld 2.44's LoongArch backend (`elfnn-loongarch.c`,
+/// GNU ld 2.44's LoongArch backend (`elfnn-loongarch.c`,
 /// `loongarch_can_trans_tls` / the GOT_TLS_IE merge in `check_relocs`)
 /// rewrites a relaxable TLS-descriptor sequence (`la.tls.desc`, i.e.
 /// `R_LARCH_TLS_DESC_PC_HI20/PC_LO12/LD/CALL` + `R_LARCH_RELAX`) into an
 /// initial-exec GOT load whenever the same thread-local also has an
-/// initial-exec reference in the output, even with `-shared` (and even
-/// with `--no-relax`): the library carries only `R_LARCH_TLS_TPREL64 t`
-/// and no `R_LARCH_TLS_DESC64`. (RISC-V and LLD 23 keep the descriptor;
-/// this is the LoongArch GNU backend rule.)
-///
-/// bald in GNU mode keeps the descriptor (`R_LARCH_TLS_DESC64 t`) next to
-/// the IE slot's `R_LARCH_TLS_TPREL64 t`. glibc 2.39 (Ubuntu 24.04's
-/// LoongArch cross sysroot; TLS descriptors arrived in glibc 2.40) refuses
-/// to load such a library: in the PREEMPTRUN matrix every program whose
-/// libraries mix GCC 14 `-mtls-dialect=desc` and `-ftls-model=initial-exec`
-/// units runs with GNU ld 2.44 and dies with bald, under qemu-loongarch64:
-/// `error while loading shared libraries: lib2.so: unexpected reloc type
-/// 0x0e`.
-///
-/// Repro: `ld -shared -o x.so t.o` with the object above.
-///
-/// Offender: `crates/bald-reloc-scan-loongarch64/src/lib.rs` `tlsdesc_form`
-/// (`shared` always selects `TlsDescForm::Descriptor`; the decision has no
-/// view of a co-existing IE reference), used by
-/// `crates/bald-layout-relax-loongarch64` and
-/// `crates/bald-output-apply-loongarch64`.
+/// initial-exec reference in the output, even with `-shared` (and even with
+/// `--no-relax`): the library carries only `R_LARCH_TLS_TPREL64 t` and no
+/// `R_LARCH_TLS_DESC64`. (RISC-V and LLD 23 keep the descriptor; this is
+/// the LoongArch GNU backend rule.)
 #[test]
 fn a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie() {
     if !have("yaml2obj") || !have("llvm-readelf") {

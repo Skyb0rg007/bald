@@ -1,4 +1,3 @@
-//! The section-at-a-time appliers must enforce the same discard policy.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

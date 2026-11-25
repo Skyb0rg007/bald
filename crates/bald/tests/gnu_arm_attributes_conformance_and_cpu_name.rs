@@ -1,8 +1,7 @@
 //! GNU ld 2.44's ARM attribute merge keeps `Tag_conformance` only while
 //! every input claims the same version, and fills in an empty
 //! `Tag_CPU_name` from the merged architecture ("ARM v7") once some input
-//! has named a CPU. GNU-mode bald kept any input's conformance claim and
-//! never made up a CPU name.
+//! has named a CPU.
 use std::process::Command;
 
 fn attributes(path: &std::path::Path) -> String {

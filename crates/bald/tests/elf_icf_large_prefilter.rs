@@ -1,4 +1,3 @@
-//! Unique large sections must remain distinct targets of foldable callers.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};

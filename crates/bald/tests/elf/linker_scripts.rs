@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: linker scripts.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -20,7 +18,6 @@ const FIXTURE_FLAGS: &[&str] =
 
 type Section = (String, u64, u64);
 
-/// The `name` row of a section table.
 fn find<'a>(secs: &'a [Section], name: &str) -> &'a Section {
     secs.iter().find(|s| s.0 == name).unwrap_or_else(|| panic!("no {name}:\n{secs:?}"))
 }
@@ -41,7 +38,6 @@ fn link_as_ld_lld(t: &TestDir, args: &[&str]) -> std::path::PathBuf {
     exe
 }
 
-/// The sections with both an address and a size.
 fn allocated(exe: &Path) -> Vec<Section> {
     section_table(exe).into_iter().filter(|s| s.1 != 0 && s.2 != 0).collect()
 }
@@ -460,8 +456,7 @@ fn a_phdrs_load_of_nobits_alone_keeps_its_offset_congruent() {
 
 /// A PHDRS LOAD whose lowest section is NOBITS (`.stack (NOLOAD)` ahead of
 /// `.data`) starts in the file where that section sits, ld holding its
-/// zeros there. bald started the LOAD at `.data`'s offset but at
-/// `.stack`'s address, which the kernel refuses to map.
+/// zeros there.
 #[test]
 fn a_phdrs_load_led_by_nobits_starts_at_its_address() {
     if !x86_64_host() {
@@ -499,14 +494,13 @@ fn a_phdrs_load_led_by_nobits_starts_at_its_address() {
     assert_eq!(layout(&ours), layout(&theirs));
 }
 
-/// The LOADs as readelf prints them, offsets included.
 fn loads(exe: &Path) -> Vec<String> {
     readelf_stdout(&["-lW"], exe).lines().filter(|l| l.trim_start().starts_with("LOAD")).map(str::to_string).collect()
 }
 
 /// A NOLOAD section with no `:phdr` of its own joins no PHDRS segment, as
 /// in ld (`lang_record_phdrs`), so no loader clears a `.noinit` area by the
-/// segment's p_memsz. bald put it in the previous section's LOAD.
+/// segment's p_memsz.
 #[test]
 fn an_unassigned_noload_section_joins_no_phdrs_load() {
     if !x86_64_host() {
@@ -539,8 +533,7 @@ fn an_unassigned_noload_section_joins_no_phdrs_load() {
 }
 
 /// A FILEHDR PHDRS LOAD holding only NOBITS sections puts the headers on
-/// the page below them, as ld does. bald mapped the headers over the start
-/// of the NOBITS section, which then read as the ELF header, not zeros.
+/// the page below them, as ld does.
 #[test]
 fn a_header_load_of_nobits_alone_puts_the_headers_below_it() {
     if !x86_64_host() {
@@ -1218,8 +1211,7 @@ fn input_scripts_asking_nothing_are_accepted() {
 /// address (offset = p_offset + lma - p_paddr), whatever their addresses:
 /// across a gap of more than a page, across one inside a page, for OVERLAY
 /// members at one address, and for an `AT()` that moves one. The segment's
-/// file and memory sizes run the same way. bald placed them by address, so
-/// such a LOAD did not cover its sections.
+/// file and memory sizes run the same way.
 #[test]
 fn a_phdrs_load_lays_its_sections_out_by_load_address() {
     if !x86_64_host() {
@@ -1269,11 +1261,10 @@ fn a_phdrs_load_lays_its_sections_out_by_load_address() {
     }
 }
 
-/// An allocated section PHDRS puts in no LOAD (`:NONE`, or only a
-/// PT_NOTE) still gets bytes in the file: ld places it past the loaded
-/// image at an offset congruent to its address and warns "allocated
-/// section not in segment". bald gave it no file offset and failed with an
-/// internal error.
+/// An allocated section PHDRS puts in no LOAD (`:NONE`, or only a PT_NOTE)
+/// still gets bytes in the file: ld places it past the loaded image at an
+/// offset congruent to its address and warns "allocated section not in
+/// segment".
 #[test]
 fn a_section_phdrs_puts_in_no_load_goes_past_the_loaded_image() {
     if !x86_64_host() {
@@ -1329,7 +1320,7 @@ fn a_section_phdrs_puts_in_no_load_goes_past_the_loaded_image() {
 
 /// ld lays the declared LOADs out in the file by load address (its
 /// `elf_sort_segments`), whatever order PHDRS declares them in; the program
-/// header table keeps the declaration order. bald laid them out as declared.
+/// header table keeps the declaration order.
 #[test]
 fn phdrs_loads_go_in_the_file_by_load_address() {
     if !x86_64_host() {
@@ -1376,7 +1367,7 @@ fn phdrs_loads_go_in_the_file_by_load_address() {
 /// A PT_LOAD declared with FILEHDR or PHDRS after one without is GNU ld's
 /// error ("PHDRS and FILEHDR are not supported when prior PT_LOAD headers
 /// lack them"), whatever type the earlier headers carry; ld.lld lays it
-/// out. bald linked it under either driver.
+/// out.
 #[test]
 fn a_header_load_after_a_bare_load_is_gnu_lds_error() {
     if !x86_64_host() {
@@ -1805,7 +1796,7 @@ fn a_positional_script_with_sections_augments_the_default_layout_like_gnu_ld() {
         return;
     };
     // GNU ld warns and appends a positional script with output sections to
-    // its default script, so the link differs from `-T` (F328).
+    // its default script, so the link differs from `-T`.
     let mut t = TestDir::new();
     let obj = t.compile("pos.s", ".globl _start\n_start: ret\n.section .foo,\"a\"\n.quad 7\n.data\n.quad 1\n", &[]);
     let layout = "SECTIONS { . = 0x500000; .text : { *(.text) } .myfoo : { *(.foo) } \
@@ -2237,8 +2228,8 @@ fn overwrite_sections_redefines_a_description() {
     }
     // lld's OVERWRITE_SECTIONS: with no SECTIONS command the description
     // joins the built-in layout, and the program still runs; with one, it
-    // replaces the description of its name where that stood.
-    // GNU ld rejects the command, so bald runs as ld.lld (F309).
+    // replaces the description of its name where that stood. GNU ld
+    // rejects the command, so bald runs as ld.lld.
     let mut t = TestDir::new();
     t.compile(
         "ow.s",
@@ -2326,7 +2317,6 @@ fn expression_values_and_sections_match_gnu_ld() {
     }
 }
 
-/// An object with one section of every kind an orphan can be.
 const ORPHAN_KINDS: &str = ".globl main\n.text\nmain: .byte 0xc3\n\
     .section .text.hot,\"ax\"\n.byte 0x90\n.section .rodata,\"a\"\n.byte 1\n\
     .section .data,\"aw\"\n.byte 2\n.section .bss,\"aw\",@nobits\n.zero 4\n\

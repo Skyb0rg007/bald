@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD binds a weak reference once: when `--as-needed` then drops the
-//! library it bound to, the reference stays undefined. bald's LLD
-//! personality bound it again to a later library's `foo@@V1`, importing
-//! `foo@V1` and adding a version need on that library.
+//! library it bound to, the reference stays undefined.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;

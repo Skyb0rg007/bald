@@ -1,7 +1,3 @@
-//! ICF and observable addresses: which sections may share an address
-//! (address-significance across files, exports, data) and which unwind
-//! differences keep identical code apart.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::with_bald;

@@ -1,4 +1,3 @@
-//! Versioned COPY definitions must survive replacement binding proofs.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_elf::elf_harness::driver;
 use std::path::{Path, PathBuf};

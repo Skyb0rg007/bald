@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, WEAKRUN (round 15, strict criteria): weak-symbol semantics at
-//! run time (undefined weak references in every reference form and output
-//! kind, resolved later by a library or staying null; weak definitions
-//! overridden by objects, archive members, libraries and `LD_PRELOAD`; weak
-//! aliases, `#pragma weak`, weakrefs, `--gc-sections`, `--as-needed`,
-//! `-z defs`, version scripts, `-Bsymbolic`, `--wrap`, weak COMMON) on 11
-//! targets under qemu-user with glibc 2.39, compared with GNU ld 2.44 and
-//! LLD 23. The tests here are minimized divergences that need no sysroot.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -35,7 +27,6 @@ impl Case {
         self.dir.join(name)
     }
 
-    /// Compile C `source` for `target` with clang (`-O1` plus `flags`) into `name`.o.
     fn cc(&self, target: &str, flags: &[&str], name: &str, source: &str) -> String {
         std::fs::write(self.path(&format!("{name}.c")), source).unwrap();
         let obj = format!("{name}.o");
@@ -73,7 +64,6 @@ impl Case {
         u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap()
     }
 
-    /// The dynamic relocation records that apply at `offset` in `image`.
     fn records_at(&self, image: &str, offset: u64) -> Vec<String> {
         self.readelf(&["-r", "-W", image])
             .lines()
@@ -92,33 +82,14 @@ int (*dp)(void) = wf;
 int main(void) { return wf ? wf() : 0; }
 "#;
 
-/// Severity: wrong-output (run time). Category A.
-///
-/// Reference rule: GNU ld 2.44's ARM, ppc32, s390x and sparc64 back ends
-/// resolve an absolute data word naming an undefined weak symbol in a
-/// position-dependent executable to 0 at link time and emit no dynamic
-/// record for it (only ppc64 keeps a symbolic `R_PPC64_ADDR64`; LLD 23 emits
-/// none anywhere), so the word agrees with the code's own `&wf`, which is a
-/// link-time 0 as well. bald's GNU mode emits a symbolic `R_ARM_ABS32` /
-/// `R_PPC_ADDR32` / `R_390_64` / `R_SPARC_64` record at the word whenever the
-/// symbol is in `.dynsym`, so when a library defining `wf` is present at run
-/// time (`LD_PRELOAD`, or a newer version of a library the program was
-/// linked against) the loader binds the word but not the code: the program
-/// sees `dp != 0` while `&wf == 0` (`dp != wf`), and an `&wa[2]` word holds
-/// the library's address while the code computes 8. Observed under
-/// qemu-user with glibc 2.39 (`-fno-pie` program, `LD_PRELOAD=libw.so`):
-/// GNU ld 2.44 prints `dp=null ... eq dp=1`, bald `dp=set ... eq dp=0` and
-/// calls through `dp`, on all four targets.
-///
-/// Repro: `clang --target=armv7a-linux-gnueabihf -fno-pie -c m.c`;
-/// `ld -shared s.o -o libs.so`; `ld m.o libs.so -e main`; `readelf -r`
-/// shows `R_ARM_ABS32 wf` at `dp` (GNU ld 2.44: none).
-///
-/// Offender: `crates/bald-reloc-scan/src/lib.rs` `nopie_weak_words` (true
-/// for every GNU-mode target except x86, RISC-V, LoongArch and AArch64,
-/// although the GNU rule it copies is ppc64's), consumed by
-/// `crates/bald-output-dyn-relocs/src/lib.rs` and
-/// `crates/bald-layout-dyn-inputs/src/relocations.rs`.
+/// GNU ld 2.44's ARM, ppc32, s390x and sparc64 back ends resolve an absolute
+/// data word naming an undefined weak symbol in a position-dependent
+/// executable to 0 at link time and emit no dynamic record for it (only ppc64
+/// keeps a symbolic `R_PPC64_ADDR64`; LLD 23 emits none anywhere), so the
+/// word agrees with the code's own `&wf`, which is a link-time 0 as well.
+/// Observed under qemu-user with glibc 2.39 (`-fno-pie` program,
+/// `LD_PRELOAD=libw.so`): GNU ld 2.44 prints `dp=null ... eq dp=0` and calls
+/// through `dp`, on all four targets.
 #[test]
 fn a34_weakrun_01_gnu_nopie_data_word_naming_an_undefined_weak_gets_no_dynamic_record() {
     if !have("clang") || !have("llvm-readelf") {

@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! An arm64 GOT load of a symbol the image defines needs no `__got` slot:
 //! ld64.lld relaxes `ldr xN, [xN, sym@GOTPAGEOFF]` to an `add`, and with
-//! linker optimization hints relaxes further. bald kept an unread slot (and
-//! with it `__DATA_CONST`, a page and its rebases).
+//! linker optimization hints relaxes further.
 
 use bald_test_support_base::bald_executable;
 use std::process::Command;

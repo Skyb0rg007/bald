@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! LLD lit cases the 2026-10-20 differential rerun still split on: a script
-//! alias of a symbol in an empty section, a script `.got` whose file pattern
-//! also made it the COMMON home, ARM PLT entries far from `.got.plt`,
-//! `.eh_frame` CIEs whose augmentation has no `z` length, and
-//! `.eh_frame_hdr` pointers beyond sdata4's reach.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
@@ -46,7 +41,6 @@ fn section(image: &Path, name: &str) -> (u32, String, u64, usize, usize) {
     )
 }
 
-/// The section index readelf gives `symbol` in every symbol table.
 fn symbol_sections(image: &Path, symbol: &str) -> Vec<String> {
     readelf_stdout(&["-Ws"], image)
         .lines()
@@ -162,7 +156,6 @@ fn arm_plt_entries_far_from_their_slots_still_reach_them() {
     }
 }
 
-/// A CIE with augmentation `R` (no `z`) giving FDE pointers as `encoding`.
 fn bare_augmentation_cie(encoding: u8, pc_begin: &str, pc_range: &str) -> String {
     // The CIE pointer, then pc_begin and pc_range in the encoding's width.
     let fde_size = 4 + 2 * if pc_begin == ".short" { 2 } else { 4 };

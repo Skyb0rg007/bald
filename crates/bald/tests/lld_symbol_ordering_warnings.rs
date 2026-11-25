@@ -1,10 +1,7 @@
 #![cfg(target_os = "linux")]
 //! LLD reads each `--symbol-ordering-file` name once, warns about a repeat
 //! only under `--warn-symbol-ordering` (the default), and calls a local in
-//! a discarded section discarded. bald warned about repeats even under
-//! `--no-warn-symbol-ordering` (failing a `--fatal-warnings` link LLD
-//! accepts), warned twice for a repeated discarded name, and reported a
-//! discarded local as "no such symbol".
+//! a discarded section discarded.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;

@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: metadata diagnostics.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_libc::{GLIBC_DIR, gcc_dir};
 use bald_test_support_base::elf_tools::readelf_stdout;

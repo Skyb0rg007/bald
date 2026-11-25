@@ -1,5 +1,3 @@
-//! PC-relative addresses of DSO functions must have process-wide identity.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_lld::{Flavor, reference_lld};

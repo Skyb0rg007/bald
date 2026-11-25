@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: gc icf.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
@@ -13,7 +11,6 @@ use bald_test_support_elf::elf_harness::{driver, link_image, plain_with, write_f
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Build a C++ program with g++ and bald under `--icf=all`.
 fn gxx_icf(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let src = write_file(t, name, source);
     let exe = t.path("out");

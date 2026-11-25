@@ -1,4 +1,3 @@
-//! A direct branch does not consume its callee's independently allocated GOT slot.
 use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 fn compile(dir: &Path, arm: bool, name: &str, body: &str) {

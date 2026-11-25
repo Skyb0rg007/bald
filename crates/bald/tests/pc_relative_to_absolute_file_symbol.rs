@@ -10,7 +10,6 @@ fn word(bytes: &[u8], at: usize, len: usize) -> u64 {
     bytes[at..at + len].iter().rev().fold(0u64, |v, &b| v << 8 | u64::from(b))
 }
 
-/// Make local `name` an absolute STT_FILE symbol valued 0x1234.
 fn make_absolute_file_symbol(bytes: &mut [u8], name: &[u8]) {
     let (shoff, shentsize, shnum) =
         (word(bytes, 0x28, 8) as usize, word(bytes, 0x3a, 2) as usize, word(bytes, 0x3c, 2) as usize);

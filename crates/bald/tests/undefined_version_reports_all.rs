@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 //! With --no-undefined-version, GNU ld and lld report every name a version
-//! script assigns but nothing defines. bald stopped at the first.
+//! script assigns but nothing defines.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

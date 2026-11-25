@@ -1,4 +1,3 @@
-//! An unpatchable input can still observe another object's symbol sizes.
 use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link};
 use std::process::Command;
 

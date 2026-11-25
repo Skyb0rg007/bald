@@ -1,8 +1,3 @@
-//! Round-34 audit (round 18, strict criteria): regressions introduced by the
-//! repairs that landed after `34b8c7cdc4` (FIXREGRESS15). Every test below
-//! links a program with bald and runs it; where GNU ld 2.44 is installed at
-//! `/opt/bald-test/binutils-2.44` the same link is run with it first, to
-//! check the expected output.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -52,39 +47,13 @@ fn link_and_run(dir: &Path, bin: &Path, out: &str, inputs: &[&str]) -> String {
     String::from_utf8(run.stdout).unwrap()
 }
 
-/// Severity: wrong-output (category A: the program prints a different value
-/// from the same program linked by GNU ld 2.44, and by LLD 23).
-///
-/// Reference rule: a `PROVIDE(sym = ...)` defines `sym` only while `sym` is
-/// still undefined when ld reaches it. A script assignment or `--defsym`
-/// that already defined `sym` earlier wins; the later PROVIDE does nothing.
-/// GNU ld 2.44 gives `x=1` for every case below; LLD 23.1.1 gives `x=1`
-/// for the first three (it rejects GNU's default script used by the fourth).
-/// `x = DEFINED(x) ? x + 10 : 20; PROVIDE(x = 2);` is the same defect: GNU
-/// gives 20, bald 2.
-///
-/// Repro: `main.o` reads `x` (`extern char x[]; printf("%ld", (long)x)`) and
-/// is linked `gcc -no-pie main.o <script>` with any of
-/// - an implicit script `x = 1; PROVIDE(x = 2);`,
-/// - `-Wl,--defsym=x=1` and an implicit script `PROVIDE(x = 2);`,
-/// - two implicit scripts, `x = 1;` then `PROVIDE(x = 2);`,
-/// - a full `-T` script (`ld --verbose`'s, x86-64) with
-///   `x = 1; PROVIDE(x = 2);` before `SECTIONS`.
-///
-/// bald (GNU personality) prints `x=2`: the later PROVIDE overrides the
-/// definition. The LLD personality prints `x=1`. bald built from the
-/// commit's parent (`cd8dfff10a`) printed `x=1` for all four, so this is a
-/// regression of that commit.
-///
-/// Offending function: `crates/bald-elf-provide-facts/src/lib.rs`
-/// `adjusted`. Since `6649d61f6f` ("Preserve resolution chronology through
-/// GNU LTO and script replay") it turns every PROVIDE whose opening fact
-/// says an earlier input referenced the name into a plain assignment
-/// (`a.provide = false`) unless the PROVIDE is an overlay boundary; before
-/// it, only `effective_assignments()` PROVIDEs were converted. A PROVIDE
-/// after a definition of the same name is not effective (layout would skip
-/// it), but once converted it is an unconditional `x = 2` that runs after
-/// `x = 1`.
+/// a `PROVIDE(sym = ...)` defines `sym` only while `sym` is still undefined
+/// when ld reaches it. A script assignment or `--defsym` that already
+/// defined `sym` earlier wins; the later PROVIDE does nothing. GNU ld 2.44
+/// gives `x=1` for every case below; LLD 23.1.1 gives `x=1` for the first
+/// three (it rejects GNU's default script used by the fourth). `x =
+/// DEFINED(x) ? x + 10 : 20; PROVIDE(x = 2);` is the same defect: GNU gives
+/// 20, bald 2.
 #[test]
 fn a34_fixregress15_01_provide_after_a_definition_of_the_same_name_stays_inactive() {
     if !available("gcc") {

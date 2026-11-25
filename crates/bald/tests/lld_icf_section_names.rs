@@ -1,8 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 //! LLD folds identical sections whatever they are named, but `.init`,
 //! `.fini` and C identifiers, and under `--icf=safe` folds read-only data
-//! no address-significance table names. bald's LLD personality took GNU's
-//! name gates: only `.text*` code, and data only under `--icf=all`.
+//! no address-significance table names.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::{available, clang_object};

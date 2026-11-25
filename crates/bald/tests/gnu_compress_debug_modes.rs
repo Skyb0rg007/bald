@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! GNU ld matches `--compress-debug-sections` modes ignoring case and
-//! accepts `zlib-gnu`. bald refused `ZLIB`, `Zstd` and `zlib-gnu`; it now
-//! takes them, writing zlib-gabi sections for `zlib-gnu` with a warning.
+//! accepts `zlib-gnu`.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

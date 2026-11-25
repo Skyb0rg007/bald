@@ -1,4 +1,3 @@
-//! Exercise loader permissions, not just the presence of ELF headers.
 use super::*;
 use bald_test_support_base::elf_tools::available;
 

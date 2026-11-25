@@ -1,4 +1,3 @@
-//! Raw copies and relocation-free resized contributions agree with cold links.
 use std::process::Command;
 
 #[test]

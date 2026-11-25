@@ -2,8 +2,7 @@
 //! lld's `-y` reports a common as "common definition of", reports again
 //! ("definition of") when it turns commons into `.bss` at the end, skips a
 //! shared definition a common already holds, and traces a shared library's
-//! own undefined references. LLD-mode bald printed "definition of" for
-//! commons and nothing for shared-library references.
+//! own undefined references.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

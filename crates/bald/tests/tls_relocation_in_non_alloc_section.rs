@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! A TLS general/local-dynamic or descriptor relocation in a non-allocated
-//! section has no code sequence to relax: malformed input, reported with
-//! the file and relocation, not an internal error.
 
 use bald_test_support_base::bald_executable;
 use std::process::Command;

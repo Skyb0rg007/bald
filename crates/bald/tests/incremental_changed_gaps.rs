@@ -1,4 +1,3 @@
-//! Sparse ordinary-data edits preserve relocation fields and untouched gaps.
 #![cfg(target_os = "linux")]
 use bald_test_support_incremental::{checked, compile_asm};
 use std::fs;

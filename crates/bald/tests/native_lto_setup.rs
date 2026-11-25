@@ -1,4 +1,3 @@
-//! A selected runtime can build its helper, then reuse it without an SDK.
 #![cfg(target_os = "linux")]
 
 use std::{os::unix::fs::PermissionsExt, process::Command};

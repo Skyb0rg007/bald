@@ -1,7 +1,3 @@
-//! ELF dynamic linking: dynamic symbols and exports, versioning, IFUNC, TLS, preemption, text and packed relocations, loader behaviour.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod batched_repair_neighbours;
 mod cxx_and_rust_libraries;
 mod cxx_linkage_semantics;

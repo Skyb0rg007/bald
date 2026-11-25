@@ -1,7 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! A huge object's allocated relocation tables are range-checked in parallel
-//! after its relocation headers are read. Diagnostics must still name the
-//! first broken table in section order, at any thread count.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
@@ -35,7 +32,6 @@ fn u64_at(bytes: &[u8], at: usize) -> usize {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
 }
 
-/// The section header offset of the section named `wanted`.
 fn header(object: &[u8], wanted: &str) -> usize {
     let (shoff, count, names) = (u64_at(object, 0x28), u16_at(object, 0x3C), u16_at(object, 0x3E));
     let strtab = u64_at(object, shoff + names * 64 + 24);

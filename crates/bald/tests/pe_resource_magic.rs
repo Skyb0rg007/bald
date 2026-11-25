@@ -1,4 +1,3 @@
-//! Resource streams, COFF objects and archives are identified by content.
 #![cfg(unix)]
 
 use bald_test_support_base::bald_executable;
@@ -131,7 +130,6 @@ fn archives_named_res_keep_lazy_extraction_and_whole_archive_modes() {
     }
 }
 
-/// An RCDATA stream's null header, followed by one US-English record.
 fn resource_stream() -> Vec<u8> {
     let mut bytes = vec![0, 0, 0, 0, 32, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0];
     bytes.resize(32, 0);

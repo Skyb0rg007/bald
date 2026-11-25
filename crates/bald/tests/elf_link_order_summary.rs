@@ -1,4 +1,3 @@
-//! A parsed link-order summary must cover both allocated and debug metadata.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_test_support_base::bald_executable;

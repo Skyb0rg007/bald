@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! lld's `--print-archive-stats` counts only the members it can load
 //! (relocatable ELF and bitcode), and its warning about any other member
-//! names the archive and the member separately. bald counted every member
-//! and wrote `archive member 'lib.a(note.txt)'`.
+//! names the archive and the member separately.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;
 

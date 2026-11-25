@@ -1,4 +1,3 @@
-//! The isolated plugin must claim once, keep outputs alive and preserve diagnostics.
 use super::*;
 
 #[test]

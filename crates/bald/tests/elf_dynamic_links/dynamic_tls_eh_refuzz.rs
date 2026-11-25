@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-17 regression re-fuzzing: the round-14 dynamic-linking fuzzer, the
-//! round-15 TLS fuzzer, the round-14 C++ EH/unwind fuzzer and the round-16
-//! `--gc-sections` fuzzer re-run against the repaired binary, across
-//! x86-64, i386, AArch64, ARM, RISC-V, ppc64le and s390x (qemu), in bald's
-//! GNU and ld.lld personalities.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -96,25 +91,13 @@ fn protected_ifunc_got_address(target: &Target) -> (String, bool) {
     target.run(dir.path(), "./prog")
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O1 -fPIC -shared` of
-/// a library defining a GNU `ifunc` with protected visibility and taking its
-/// address in code; found by the round-14 dynamic-linking fuzzer re-run,
-/// s390x seed 80023, reduced).
-///
 /// The library's `&f` is a GOT load (`lgrl` of an `R_390_GOTENT` slot on
 /// s390x, `R_ARM_GOT_BREL` on ARM). s390x-linux-gnu-ld and
 /// arm-linux-gnueabihf-ld 2.42 fill that slot with `R_390_GLOB_DAT f` /
 /// `R_ARM_GLOB_DAT f` (the exported IFUNC symbol, resolved by ld.so to the
-/// implementation), and the program prints `154 154`. bald's GNU personality
-/// leaves the slot with no dynamic relocation at all (it holds the
-/// unrelocated link-time address of the `.iplt` stub), so calling through
-/// the pointer jumps into unmapped memory and the program dies with
-/// SIGSEGV. Default-visibility IFUNCs (also with `-Bsymbolic`/
-/// `-Bsymbolic-functions`), hidden ones, PIEs, and x86-64/i386/AArch64/
-/// RISC-V/ppc64le are fine. Likely over-reach of the IFUNC binding repair
-/// (53461258b): `Demands::got_address` (`crates/bald-reloc-scan-loop/src/
-/// demands.rs`) now drops the symbol binding for a `GF_IFUNC|GF_RELAXABLE`
-/// site, and on ARM/s390x no `IRELATIVE`/`RELATIVE` takes its place.
+/// implementation), and the program prints `154 154`. Default-visibility
+/// IFUNCs (also with `-Bsymbolic`/ `-Bsymbolic-functions`), hidden ones,
+/// PIEs, and x86-64/i386/AArch64/ RISC-V/ppc64le are fine.
 #[test]
 fn gnu_protected_ifunc_got_slot_in_shared_library_is_relocated_on_arm_and_s390x() {
     let mut results = Vec::new();
@@ -134,29 +117,18 @@ fn gnu_protected_ifunc_got_slot_in_shared_library_is_relocated_on_arm_and_s390x(
     }
 }
 
-/// Severity: rejection. Input: compiler-generated (`clang -m32 -static
-/// -flto -fuse-ld=lld` of a hello-world program against Ubuntu's i386
-/// glibc `libc.a`; found by the round-16 `--gc-sections` fuzzer re-run,
-/// i386 ld.lld static seeds 1033/1083/2147, which linked in round 16).
-///
 /// i386 `libc.a` defines `__memmove_chk`/`__memset_chk` twice: in the
 /// multiarch `memmove-ia32.o`/`memset-ia32.o` (which also define `memmove`/
 /// `memset`, listed first in the archive index) and in the generic
 /// `memmove_chk.o`/`memset_chk.o`. LLD 23 extracts the `-ia32` members for
 /// `wfileops.o`'s/`strops.o`'s references and never looks at the generic
 /// ones: a symbol already defined is not lazy any more, and LTO's runtime
-/// libcall handling only extracts lazy *bitcode* members. bald's ld.lld
-/// personality makes the same first extraction but, only when the link has
-/// LTO input, later also extracts `memmove_chk.o` and `memset_chk.o` for
-/// the already-defined names (its `--why-extract` lists `wfileops.o ->
-/// memmove_chk.o __memmove_chk` a second time) and refuses the link with
-/// `duplicate symbol: __memmove_chk`. Without `-flto`, and on x86-64,
-/// bald matches LLD. The same second extraction breaks s390x static LTO
-/// links (`printf_fp.o`'s `__clz_tab`, first taken from `libgcc.a(_clz.o)`,
-/// is extracted again from `libc.a(mp_clz_tab.o)`: `duplicate symbol:
-/// __clz_tab`; also seen in the EH fuzzer, s390x seed 6247). Likely in the
-/// ld.lld post-LTO archive re-selection (`crates/bald-link-lto-plugin`,
-/// `crates/bald-resolve-extract`).
+/// libcall handling only extracts lazy *bitcode* members. Without `-flto`,
+/// and on x86-64, bald matches LLD. The same second extraction breaks s390x
+/// static LTO links (`printf_fp.o`'s `__clz_tab`, first taken from
+/// `libgcc.a(_clz.o)`, is extracted again from `libc.a(mp_clz_tab.o)`:
+/// `duplicate symbol: __clz_tab`; also seen in the EH fuzzer, s390x seed
+/// 6247).
 #[test]
 fn lld_static_i386_lto_does_not_reextract_defined_libc_chk_members() {
     if !available("clang") {
@@ -203,26 +175,9 @@ fn lld_static_i386_lto_does_not_reextract_defined_libc_chk_members() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "hi\n");
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-fPIC` objects in two
-/// static libraries linked into a shared library by ld.lld in the order
-/// `main.o liba.a libb.a`, where `libb.a`'s member needs a hidden helper
-/// from `liba.a`: the shape of `g++ -shared -static-libstdc++
-/// -static-libgcc -fuse-ld=lld`, whose `-lgcc -lgcc_eh` puts libgcc.a's
-/// AArch64 outline atomics before `libgcc_eh.a`'s reference to
-/// `__aarch64_cas8_acq_rel`; found by the round-14 EH fuzzer re-run,
-/// aarch64 seed 6227, reduced).
-///
 /// LLD 23 extracts a lazy archive member whenever a later input references
 /// its symbol, whatever their order, also in `-shared` links: `helper` is
-/// defined in `libt.so` and `dlopen` succeeds (`42`). bald's ld.lld
-/// personality leaves `helper` undefined in the shared library (an `UND`
-/// `.dynsym` entry nothing will ever define, as the definition is hidden),
-/// so `dlopen(RTLD_NOW)` fails with `undefined symbol: helper`. A
-/// regression from c8b9086d0: `ScanOrder::blocks` (`crates/bald-resolve-
-/// scan-order/src/lib.rs`) now calls `common_backward`, which in lld mode is
-/// `provider < referrer`, instead of `backward` (always false in lld mode),
-/// and `skip_backward` is set for every shared output without `-z defs`
-/// (`crates/bald-elf-prepare/src/lib.rs`).
+/// defined in `libt.so` and `dlopen` succeeds (`42`).
 #[test]
 fn lld_shared_library_extracts_earlier_archive_member_for_later_reference() {
     for tool in ["gcc", "ar"] {

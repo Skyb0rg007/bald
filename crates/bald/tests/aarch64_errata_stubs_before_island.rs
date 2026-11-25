@@ -1,9 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Under a linker script whose input sections a gap separates, an erratum
 //! workaround's stubs go after the input section holding the site, and the
-//! veneer island at that section's end must go past them. bald put the
-//! island at the section's end, under the stubs, which then overwrote the
-//! veneer: `bl far` ran the stub and the program looped forever.
+//! veneer island at that section's end must go past them.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;

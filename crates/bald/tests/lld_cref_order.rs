@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! LLD's `--cref` lists symbols in the order the objects name them, each
 //! with its definer first, and leaves out hidden, internal and undefined
-//! names. bald's LLD personality sorted by name, as GNU ld does, and listed
-//! those names too.
+//! names.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;

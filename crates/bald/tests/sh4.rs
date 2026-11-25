@@ -1,14 +1,4 @@
-//! SuperH SH-4 (little-endian, sh4-linux-gnu) tests.
-//!
-//! Where the host has `sh4-linux-gnu-gcc` and `qemu-sh4`, these link real
-//! glibc C programs with bald (as the compiler driver's `ld`) and run them:
-//! static, dynamic, PIE, shared libraries with copy relocations and lazy
-//! binding, every TLS model, and forced unwinding (`pthread_exit`) through a
-//! shared library's and the executable's cleanup frames. The same objects
-//! are linked with GNU ld where a structural comparison says more than the
-//! program's output. Every test skips cleanly when the toolchain or the
-//! emulator is missing. (Debian ships no SH `g++`, so C++ is not linked here;
-//! the unwinding test runs the same `.eh_frame`/LSDA/personality machinery.)
+//! Debian ships no SH `g++`, so C++ is not linked here.
 
 use bald_test_support_base::cross::Cross;
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};

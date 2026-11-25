@@ -1,4 +1,3 @@
-//! A per-name definer proof must not load an unchanged owner's complete facts.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_provider_facts::codec::Owner;
 use bald_pe_incr_state::state::{State, name_key};

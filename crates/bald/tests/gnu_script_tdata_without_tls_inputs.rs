@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! GNU ld builds PT_TLS from thread-local inputs. `.tdata : { QUAD(7) }`
-//! takes SHF_TLS from its name alone and gets no PT_TLS; bald added one,
-//! so SIZEOF_HEADERS grew by a header and every address moved.
+//! takes SHF_TLS from its name alone and gets no PT_TLS.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

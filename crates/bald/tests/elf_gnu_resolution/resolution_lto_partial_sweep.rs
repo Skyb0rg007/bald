@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-17 audit: sweep of the GNU-personality resolution, LTO and
-//! partial-link repairs (expression reads settling on existing definitions,
-//! actual archive arrivals, `.gnu_object_only`), found by re-running the
-//! round-14/15 differential fuzzers against GNU ld 2.44.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -59,7 +55,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Compile `source` with `gcc -O1 <flags> -c` into `dir/<stem>.o`.
 fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
     ok(
@@ -92,27 +87,14 @@ fn gcc_link_and_run(dir: &Path, linker: &str, args: &[&str]) -> Result<String, S
     Ok(String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
-/// Severity: rejection. Input: compiler-generated (an `--defsym` alias, or
-/// the same `hook_alias = hook;` assignment in a linker script, named before
-/// the objects as `LDFLAGS` puts it; a library installed both as an
-/// `--as-needed` shared library and as a static archive later on the line;
-/// found by the round-17 expression-read sweep around 237d57f88).
-///
 /// GNU ld reads `hook` for the expression when it opens the `--defsym`, so
 /// `hook` is undefined when `libhook.so` is loaded; the expression is not a
 /// regular reference, so `--as-needed` drops `libhook.so` again and its
 /// definition goes with it. `hook` is then still undefined at
 /// `libhook_static.a`, which supplies it: GNU ld 2.44 links, prints
 /// `archive` and records no `NEEDED libhook.so` (same for the script
-/// assignment; with the `--defsym` after the libraries, or `-u hook`
-/// before the objects, bald agrees). bald settles the expression read on
-/// the dropped shared library's definition, extracts nothing and refuses the
-/// link: "--defsym target `hook` is undefined" (scripts: "undefined symbol
-/// `hook` in a script expression").
-/// Likely: crates/bald-resolve-extract-expressions /
-/// crates/bald-resolve-extract-queue (`QueueEntry::expression` treats any
-/// definition, including an as-needed DSO's that is later discarded, as
-/// settling the read).
+/// assignment; with the `--defsym` after the libraries, or `-u hook` before
+/// the objects, bald agrees).
 #[test]
 fn expression_read_does_not_settle_on_a_dropped_as_needed_library() {
     if !have(&["gcc", "ar"]) {
@@ -145,21 +127,12 @@ fn expression_read_does_not_settle_on_a_dropped_as_needed_library() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: rejection. Input: compiler-generated (a partial link that
-/// forces members out of a static library with `-u` for each name of a
-/// list, where one member tests an optional hook through a weak
-/// declaration; round-17 `-r` fuzzer seed 5090).
-///
 /// In a relocatable link GNU ld writes an undefined symbol with the binding
 /// of its object references: `-u f2` (or `--undefined`, `EXTERN(f2)`) adds
 /// no strong reference to the output, so `ld -r -u f1 -u f2 libpart.a`,
 /// where the extracted member only references `f2` weakly, keeps `f2` as
 /// `WEAK UND` (GNU ld 2.44, x86-64 and AArch64), and the final link of the
-/// partial object without any `f2` succeeds (the hook is null). bald writes
-/// `f2` as `GLOBAL UND`, so the final link fails with "undefined symbol:
-/// f2" (GNU ld: "undefined reference to `f2'") for the bald-made object.
-/// Likely: crates/bald-output-rel-plan (output binding of an undefined
-/// global taken from the `-u` root instead of the input references).
+/// partial object without any `f2` succeeds (the hook is null).
 #[test]
 fn partial_link_keeps_weak_binding_of_a_forced_undefined() {
     if !have(&["gcc", "ar"]) {
@@ -215,26 +188,15 @@ fn have_gcc_lto() -> bool {
     found
 }
 
-/// Severity: rejection. Input: compiler-generated (`gcc -flto` link of a
-/// static library built with `-flto -ffat-lto-objects`, as distribution
-/// LTO builds ship static libraries, followed by an `-flto` object that
-/// calls into it; round-17 `-r`/LTO fuzzer seed 5131 and GNU resolution
-/// fuzzer seed 5181, where the later caller is a native object).
-///
 /// GNU ld scans an archive that comes after the first plugin-claimed file
 /// again once the plugin has added its objects. On that rescan a fat LTO
 /// member is loaded from its machine code: `gcc -flto main.o libfat.a
 /// use.o`, where only the IR `use.o` (after the archive) calls `f3` and
 /// `libfat.a(fat.o)` defines it with `-ffat-lto-objects`, links with GNU ld
-/// 2.44 and prints `1`. bald refuses the link ("undefined symbol: f3
-/// (strong reference from claimed IR)"); it does extract native members on
-/// that rescan (audit14 seed 719), but not fat ones. With a weak `f3` in the
-/// fat member and a strong one in a later native member of the same
-/// archive, GNU ld 2.44 takes the fat member (`1`) and bald the native one
-/// (`2`). A slim member is refused by both linkers.
-/// Likely: crates/bald-resolve-extract (post-plugin rescan) /
-/// crates/bald-resolve-scan-order (fat GCC IR members treated as slim IR
-/// once the plugin has run).
+/// 2.44 and prints `1`. With a weak `f3` in the fat member and a strong one
+/// in a later native member of the same archive, GNU ld 2.44 takes the fat
+/// member (`1`) and bald the native one (`2`). A slim member is refused by
+/// both linkers.
 #[test]
 fn post_plugin_rescan_loads_a_fat_lto_member() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {
@@ -340,10 +302,6 @@ fn unclaimed_fat_native_export_satisfies_a_forced_root() {
     assert!(retained, "the no-codegen return must retain the native-only forced export");
 }
 
-/// Severity: runtime. Input: compiler-generated (legacy `-fcommon` C built
-/// with `-flto`, linked against a static library mixing GCC IR and native
-/// members; round-17 GNU resolution fuzzer seed 5238).
-///
 /// GNU ld walks an archive's symbol index in order and keeps walking after
 /// it extracts a member, so a name that the extracted member leaves
 /// undefined is satisfied by the next member in index order. With `gcc
@@ -352,12 +310,8 @@ fn unclaimed_fat_native_export_satisfies_a_forced_root() {
 /// v1; common, with a constructor)]`, GNU ld 2.44 extracts `a01.o` for the
 /// common `v0`, then `a02.o` for `v1` later in the same walk, then `a00.o`
 /// (its IR definition upgrades the common): the program prints `ctor a02`
-/// and `2`. bald takes `a00.o` for `v1` and leaves `a02.o` out, so its
-/// constructor never runs. With a native `main.o`, or a native `a00.o`,
-/// bald agrees with GNU ld.
-/// Likely: crates/bald-resolve-extract / crates/bald-resolve-extract-seeds
-/// (an extraction for an IR common is not replayed at its archive-index
-/// position).
+/// and `2`. With a native `main.o`, or a native `a00.o`, bald agrees with
+/// GNU ld.
 #[test]
 fn ir_common_extraction_continues_the_archive_walk() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {
@@ -388,27 +342,17 @@ fn ir_common_extraction_continues_the_archive_walk() {
     assert_eq!(bald.as_deref(), Ok("ctor a02\n2\n"), "lib.a(a02.o) must be extracted for v1 in the same walk");
 }
 
-/// Severity: runtime. Input: compiler-generated (`gcc -flto` link of a
-/// native static library listed before the `-flto` static library whose
-/// member calls into it from a function the program does not use, as with
-/// `-lfoo -lbar` in the wrong order; round-17 GNU resolution fuzzer seed
-/// 5476).
-///
 /// When the first file the plugin claims is an archive member, GNU ld scans
 /// the archives after the last object before it again once the plugin has
 /// added its objects, and on that rescan the claimed IR's own references
 /// still count, even those LTO then removes. With `gcc -flto main.o
-/// libnative.a libir.a`, where `main.o` reads `v0`, the IR
-/// `libir.a(ir.o)` defines `v0` and has an unused `m_ir` calling `m_native`,
-/// and `libnative.a(native.o)` defines `m_native` and has a constructor,
-/// GNU ld 2.44 extracts `native.o` on the rescan: the program prints `ctor
-/// native` and `v0=193`. bald extracts nothing and the constructor never
-/// runs. With `main.o` calling `m_ir` both linkers extract `native.o`; with
-/// `ir.o` given as an object (no rescan of `libnative.a`) neither does
-/// (audit14 `lenient_backward_extraction_ignores_references_lto_removes`).
-/// Likely: crates/bald-resolve-extract-demand (`PluginRescan`: IR
-/// references keep their original, backward position on the rescan) /
-/// crates/bald-resolve-scan-order.
+/// libnative.a libir.a`, where `main.o` reads `v0`, the IR `libir.a(ir.o)`
+/// defines `v0` and has an unused `m_ir` calling `m_native`, and
+/// `libnative.a(native.o)` defines `m_native` and has a constructor, GNU ld
+/// 2.44 extracts `native.o` on the rescan: the program prints `ctor native`
+/// and `v0=193`. With `main.o` calling `m_ir` both linkers extract
+/// `native.o`; with `ir.o` given as an object (no rescan of `libnative.a`)
+/// neither does.
 #[test]
 fn post_plugin_rescan_counts_references_of_a_claimed_member() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {

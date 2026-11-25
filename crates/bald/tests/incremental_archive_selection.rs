@@ -1,4 +1,3 @@
-//! Archive selection after edits must agree with a fresh link.
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::read_at_vmaddr;
 use bald_test_support_macho::macho::{have_tools, sym_addr};

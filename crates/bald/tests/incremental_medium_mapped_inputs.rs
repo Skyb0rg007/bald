@@ -1,4 +1,3 @@
-//! Medium batch reads preserve data patches, timestamp repair and relocation refusals.
 #![cfg(target_os = "linux")]
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;

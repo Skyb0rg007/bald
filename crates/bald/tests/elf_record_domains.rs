@@ -1,6 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Decoders read only from the record that encloses them, framed as the
-//! reference linkers frame it (D11), and coordinates keep their domain (D7).
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};

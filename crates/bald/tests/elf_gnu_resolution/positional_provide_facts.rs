@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-23 audit of the GNU and ld.lld `PROVIDE` demand repairs (positional
-//! PROVIDE facts across IR, shared references and later definitions), found
-//! by a differential fuzzer over x86-64/aarch64/riscv64, static and
-//! static-pie outputs, implicit, `INSERT` and complete `-T` scripts against
-//! GNU ld 2.44 and LLD 23.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -59,7 +54,6 @@ impl Case {
         std::fs::write(self.dir.join(name), text).unwrap();
     }
 
-    /// Write `file` and compile it with `<compiler> -O1 <flags> -c -o <out>`.
     fn compile(&self, compiler: &str, flags: &[&str], file: &str, out: &str, text: &str) {
         self.write(file, text);
         ok(
@@ -98,9 +92,6 @@ impl Case {
         gnu_ld().is_file()
     }
 
-    /// The round-20 `gnu_provide_with_a_later_defined_value_...` inputs:
-    /// `main.c` calls `f0`, `m.c` defines `m_a13`, `a00.c` defines `f0` and
-    /// has a constructor, and `alias.ld` is `PROVIDE(f0 = m_a13);`.
     fn provide_default(&self, main_flags: &[&str]) {
         self.compile(
             "gcc",
@@ -136,29 +127,13 @@ fn full_script(statement: &str) -> String {
     script.replacen("SECTIONS\n{\n", &format!("SECTIONS\n{{\n  {statement}\n"), 1)
 }
 
-/// Severity: runtime. Input: compiler-generated (the round-22 test
-/// `gnu_insert_script_provide_before_an_archive_definition_keeps_its_value`
-/// with a complete `-T` script, GNU ld's own default PIE script plus
-/// `PROVIDE(f0 = m_a13);` at the top of `SECTIONS`, instead of an `INSERT`
-/// script: `gcc main.o -Wl,-T,full.ld m.o libz.a`; round-23 PROVIDE fuzzer
-/// seed 10004 (riscv64, `--as-needed` variant), reduced; aarch64 and
-/// riscv64 GNU ld 2.44 behave the same).
-///
 /// GNU ld parses every `-T` script at its command-line position, so a full
 /// script's `PROVIDE` is folded there just like an implicit or `INSERT`
 /// script's: `f0` is referenced and undefined at that point, the PROVIDE
 /// defines it as `m_a13`, and the later `libz.a(a00.o)` is still extracted
 /// (its constructor runs) but does not supply `f0`. GNU ld 2.44 prints
 /// `ctor a00` and `m_a13`. Likewise a following `--as-needed` library that
-/// defines the PROVIDE'd name satisfies nothing and is dropped. bald's
-/// round-22 repair records positional PROVIDE facts only for `INSERT`
-/// scripts: with the full script it binds `f0` to `a00.o` (prints `a00`),
-/// and in the `--as-needed` form (`gcc main.o o0.o -Wl,-T,full.ld
-/// -Wl,--as-needed libs0.so`, `PROVIDE(p2 = t1)`) it keeps `libs0.so`
-/// NEEDED and runs its constructor.
-/// Likely: crates/bald-elf-provide-facts/src/positional.rs (`explicit`
-/// filters on `script.insert()`, so a non-`INSERT` `-T` script's PROVIDEs
-/// get no command-line position).
+/// defines the PROVIDE'd name satisfies nothing and is dropped.
 #[test]
 fn gnu_full_t_script_provide_is_folded_at_its_command_line_position() {
     if !have(&["gcc", "ar", "readelf"]) {
@@ -222,28 +197,16 @@ fn have_gcc_lto(case: &Case) -> bool {
     false
 }
 
-/// Severity: runtime. Input: compiler-generated (a program calling `p2`,
-/// an implicit script default `PROVIDE(p2 = t0);` whose `t0` lives in a
-/// native board library, and a later `gcc -flto` library that also defines
-/// `p2`: `gcc -flto main.o defaults.ld libbsp.a libfast.a`; clang `-flto`
-/// through LLVMgold behaves the same; round-23 PROVIDE fuzzer seed 10021,
-/// reduced).
-///
 /// GNU ld folds the PROVIDE at its script position: `p2` is referenced and
 /// undefined there, so the script defines it as `t0`, and its read of `t0`
 /// extracts `libbsp.a(bsp.o)`. The later IR member `libfast.a(fast.o)` does
 /// not override that value. GNU ld 2.44 prints `t0@bsp` (as bald does when
-/// `fast.o` is native, or when `t0` is in an object instead of an
-/// archive). bald binds `p2` to the IR definition and prints `p2@fast`.
+/// `fast.o` is native, or when `t0` is in an object instead of an archive).
 /// In the fuzzer's original form (an earlier `liba0.a` also defining `t0`,
 /// a native `p2` definer that needs an IR member, and an unextracted member
 /// with a weak `t0` reference) bald instead reopens `liba0.a` for the
 /// PROVIDE's read and refuses the link with "duplicate symbol: t0", which
 /// GNU ld 2.44 links (`t0@bsp`).
-/// Likely: crates/bald-elf-provide-facts / crates/bald-link-lto (the
-/// positional PROVIDE activation whose read is satisfied by archive
-/// extraction is not carried into the plugin resolution and post-plugin
-/// rescan).
 #[test]
 fn gnu_provide_read_from_an_archive_keeps_its_value_over_a_later_ir_member() {
     if !have(&["gcc", "ar"]) {
@@ -294,25 +257,12 @@ fn gnu_provide_read_from_an_archive_keeps_its_value_over_a_later_ir_member() {
     assert_eq!(case.link_and_run("gcc", "bald", false, &args), original, "the PROVIDE's read does not reopen liba0.a");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (the round-22 test
-/// `gnu_provide_defined_before_an_as_needed_library_leaves_it_unneeded` with
-/// the usual conditional default instead of a plain alias:
-/// `PROVIDE(p2 = DEFINED(t3) ? t3 : t4);`, `gcc main.o a.o defaults.ld
-/// -Wl,--as-needed -ls1` where `libs1.so` also defines `p2`; Ubuntu's GCC
-/// passes `--as-needed` by default).
-///
 /// GNU ld folds the PROVIDE at its script position: `p2` is referenced and
-/// undefined there, and the expression's operands (`DEFINED(t3)`, `t3`,
-/// `t4`) are all evaluable, so the script defines `p2` before `libs1.so` is
-/// opened; the library then satisfies no reference and `--as-needed` drops
-/// it. GNU ld 2.44 binds `p2` to `t3` and writes no `DT_NEEDED libs1.so`,
-/// exactly as for `PROVIDE(p2 = t3);` (which bald now matches). bald's
-/// round-22 repair proves operand readiness only for "plain arithmetic"
-/// (`positional::arithmetic_reads` returns `None` for any `DEFINED()`), so
-/// it keeps `libs1.so` NEEDED: the program gains a runtime dependency on a
-/// library it never uses.
-/// Likely: crates/bald-elf-provide-facts/src/positional.rs
-/// (`arithmetic_reads` rejects `Expr::Defined`, which is layout-independent).
+/// undefined there, and the expression's operands (`DEFINED(t3)`, `t3`, `t4`)
+/// are all evaluable, so the script defines `p2` before `libs1.so` is opened;
+/// the library then satisfies no reference and `--as-needed` drops it. GNU ld
+/// 2.44 binds `p2` to `t3` and writes no `DT_NEEDED libs1.so`, exactly as for
+/// `PROVIDE(p2 = t3);`.
 #[test]
 fn gnu_defined_conditional_provide_before_an_as_needed_library_leaves_it_unneeded() {
     if !have(&["gcc", "readelf"]) {
@@ -357,26 +307,11 @@ fn gnu_defined_conditional_provide_before_an_as_needed_library_leaves_it_unneede
     assert_eq!(link("bald"), reference, "the PROVIDE defines p2 before the --as-needed libs1.so is opened");
 }
 
-/// Severity: runtime. Input: compiler-generated (the round-22 test
-/// `gnu_insert_script_provide_before_an_archive_definition_keeps_its_value`
-/// linked `-static`: `gcc -static main.o -Wl,-T,ins.ld liba0.a` with
-/// `ins.ld` = `SECTIONS { .text.extra : {...} PROVIDE(p0 = t3); } INSERT
-/// AFTER .text;` and `liba0.a` holding `a00.o` (defines `p0`) and `a01.o`
-/// (defines `t3`); round-23 PROVIDE fuzzer seed 30081 (`-static-pie`),
-/// reduced; aarch64 GNU ld 2.44 behaves the same).
-///
 /// GNU ld folds the `INSERT` script's PROVIDE at its command-line position
 /// in every output kind: `p0` is referenced and undefined there, so the
 /// script defines it as `t3`, and the later archive's `p0` does not
 /// override it. GNU ld 2.44 prints `t3@a01` for `-static`, `-static-pie`,
-/// `-pie` and `-no-pie`. bald applies the round-22 rule only when the link
-/// has a shared library (gcc's default dynamic links, where libc.so is
-/// one): with `-static`/`-static-pie`, or a plain `ld st.o -T ins.ld
-/// liba0.a` (even `-pie`/`-shared`), it binds `p0` to `a00.o` and prints
-/// `p0@a00`.
-/// Likely: crates/bald-elf-provide-facts / crates/bald-elf-prepare
-/// (positional INSERT-script PROVIDE facts are only recorded or consulted
-/// on a path that a DSO-free link skips).
+/// `-pie` and `-no-pie`.
 #[test]
 fn gnu_insert_script_provide_keeps_its_value_in_a_static_link() {
     if !have(&["gcc", "ar"]) {
@@ -415,26 +350,12 @@ fn gnu_insert_script_provide_keeps_its_value_in_a_static_link() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (a program calling `p0`,
-/// an implicit script with the usual override-or-default idiom
-/// `PROVIDE(p0 = DEFINED(p0) ? p0 : t3);`, an object defining `t3`, and a
-/// later shared library that also defines `p0`: `gcc main.o b_t3.o
-/// defaults.ld libs1.so`; round-23 PROVIDE fuzzer seed 40090 (aarch64,
-/// illegal instruction), reduced; x86-64 and aarch64 GNU ld 2.44 agree; the
-/// data form `PROVIDE(cfg = DEFINED(cfg) ? cfg : dflt);` reads the ELF
-/// header instead of `dflt`).
-///
 /// GNU ld folds the PROVIDE at its script position, where `p0` is
-/// referenced and still undefined, so `DEFINED(p0)` is false and the
-/// script defines `p0` as `t3`; the later library's `p0` does not override
-/// it. GNU ld 2.44 prints `main` and `t3@b_t3` (with `--as-needed` or
-/// `--no-as-needed`). bald defines `p0` as the absolute value 0 (`nm`: `0
-/// A p0`, also exported in `.dynsym`): `main` calls address 0 and the
-/// program crashes. Without the shared library, or in ld.lld mode, bald
+/// referenced and still undefined, so `DEFINED(p0)` is false and the script
+/// defines `p0` as `t3`; the later library's `p0` does not override it. GNU
+/// ld 2.44 prints `main` and `t3@b_t3` (with `--as-needed` or
+/// `--no-as-needed`). Without the shared library, or in ld.lld mode, bald
 /// binds `t3` like the reference.
-/// Likely: crates/bald-elf-provide-facts / crates/bald-script-early (the
-/// positional activation of a self-referential `DEFINED()` PROVIDE whose
-/// name a later DSO defines: the final value reads its own placeholder).
 #[test]
 fn gnu_self_defined_provide_before_a_defining_library_takes_its_default() {
     if !have(&["gcc"]) {

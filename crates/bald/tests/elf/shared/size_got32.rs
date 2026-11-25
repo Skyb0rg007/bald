@@ -1,8 +1,6 @@
-//! `R_X86_64_GOT32` (a GOT slot's offset from `_GLOBAL_OFFSET_TABLE_`) and
-//! `R_X86_64_SIZE32`/`SIZE64` (a symbol's size), run and compared with GNU
-//! ld and lld. A size the link cannot know — a shared library's symbol, or
-//! a library's preemptible export — becomes a dynamic record of the same
-//! type in both reference linkers, which the loader fills.
+//! A size the link cannot know (a shared library's symbol, or a library's
+//! preemptible export) becomes a dynamic record of the same type in both GNU ld
+//! and lld, which the loader fills.
 
 use super::*;
 use bald_test_support_lld::fuse_ld_lld;

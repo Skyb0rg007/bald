@@ -1,4 +1,3 @@
-//! Incremental metadata must agree with a scratch link after an input edit.
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, run};

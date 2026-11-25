@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-19 audit: GNU-personality resolution, LTO and partial links after
-//! the round-18 repair batch and the demand/liveness cache rewrites, found by
-//! re-running the round-14..18 GNU differential fuzzers against GNU ld 2.44.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -65,7 +62,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Compile `source` with `gcc -O2 <flags> -c` into `dir/<stem>.o`.
 fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
     ok(
@@ -103,26 +99,11 @@ fn driver_link_and_run(dir: &Path, driver: &str, linker: &str, args: &[&str]) ->
     Ok(String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
-/// Severity: rejection. Input: compiler-generated (`gcc -flto` program with
-/// a weak default `log_level`, linked as `main.o -llog app.o` where the
-/// native static library also carries a weak default and the later native
-/// `app.o` overrides both; round-19 re-run of the round-17 GNU resolution
-/// fuzzer, seed 5037, which agreed with GNU ld in round 17).
-///
 /// GNU ld scans `liblog.a` again after the plugin has added its objects, but
 /// it consults the complete symbol table: `log_level` is then defined by the
 /// strong `app.o` (and was defined by the IR when the archive was first
 /// scanned), so nothing is extracted, `liblog.a(log.o)` stays out and GNU ld
-/// 2.44 prints `3`. bald extracts `log.o` on the post-plugin rescan for the
-/// generated object's reference to the preempted IR definition, so its
-/// `log_init` clashes with `app.o`'s: "duplicate symbol: log_init". With a
-/// member that only adds a constructor, bald links but runs it (`ctor a10`);
-/// with clang `-flto`/`-flto=thin` the same happens. Without the later
-/// `app.o`, or with `app.o` before the archive, bald agrees.
-/// Likely: crates/bald-resolve-extract-demand (`PluginRescan` treats a
-/// reference to a preempted IR definition as undefined at the archive's
-/// position, ignoring a later regular definition) — over-reach of the
-/// round-17 `post_plugin_rescan_counts_references_of_a_claimed_member` repair.
+/// 2.44 prints `3`.
 #[test]
 fn post_plugin_rescan_ignores_preempted_ir_definition_overridden_later() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {
@@ -148,24 +129,10 @@ fn post_plugin_rescan_ignores_preempted_ir_definition_overridden_later() {
     assert_eq!(bald.as_deref(), Ok("3\n"), "liblog.a(log.o) must not be extracted on the rescan");
 }
 
-/// Severity: rejection. Input: compiler-generated (an alias script
-/// `hook_alias = hook;` given as an input file after the object that calls
-/// `hook_alias`, as `gcc main.o aliases.ld -lhook libhook_static.a` puts it,
-/// with `libhook.so` linked `--as-needed`, Ubuntu GCC's default).
-///
 /// GNU ld reads `hook` for the assignment when it opens the script; the
 /// expression is not a regular reference, so `--as-needed` drops
-/// `libhook.so` and its definition with it, and `hook` is still undefined
-/// at `libhook_static.a`, which supplies it: GNU ld 2.44 prints `archive`.
-/// bald refuses the link: "the assignment to `hook_alias`: linker script:
-/// undefined symbol `hook` in a script expression". The round-17 repair
-/// (`audit17_gnusweep::expression_read_does_not_settle_on_a_dropped_as_needed_library`,
-/// script before `main.o`) passes, as do `--defsym=hook_alias=hook` after
-/// `main.o` and the script after an object that does not reference
-/// `hook_alias`; only a script whose target is already referenced fails.
-/// Likely: crates/bald-resolve-extract-expressions (a script assignment to
-/// an already-referenced name does not queue its expression read for the
-/// archives after a dropped `--as-needed` library).
+/// `libhook.so` and its definition with it, and `hook` is still undefined at
+/// `libhook_static.a`, which supplies it: GNU ld 2.44 prints `archive`.
 #[test]
 fn script_read_after_its_referrer_extracts_past_a_dropped_as_needed_library() {
     if !have(&["gcc", "ar"]) {
@@ -192,24 +159,10 @@ fn script_read_after_its_referrer_extracts_past_a_dropped_as_needed_library() {
     assert_eq!(bald.as_deref(), Ok("archive\n"), "the dropped libhook.so must not settle `hook`");
 }
 
-/// Severity: rejection. Input: compiler-generated (a `clang -flto` program
-/// linked against a static library built with `gcc -flto -ffat-lto-objects`,
-/// as distributions build their static libraries for LTO; round-19 re-run
-/// of the round-17 GNU resolution fuzzer, seed 5178, which agreed with GNU
-/// ld in round 17).
-///
 /// `clang -flto` hands the linker only LLVMgold, which does not claim GCC
-/// IR, so GNU ld extracts the fat member for the IR's reference and links
-/// it from its machine code: `clang -fuse-ld=bfd -flto main.o libg.a`
-/// prints `g0=fat` with GNU ld 2.44. bald refuses the link ("undefined
-/// symbol: g0 (strong reference from claimed IR)"). With the fat object
-/// given directly (`main.o g.o`), or with a native `main.o`, bald agrees.
-/// When the fat member only holds a tentative definition before an LLVM IR
-/// member defining the same variable, bald silently leaves it out instead
-/// (its constructor does not run; fuzzer seed 200042).
-/// Likely: crates/bald-resolve-extract / crates/bald-link-lto (a fat GCC IR
-/// archive member selected for LLVM IR is treated as slim GCC IR, so neither
-/// LLVMgold nor its machine code supplies it).
+/// IR, so GNU ld extracts the fat member for the IR's reference and links it
+/// from its machine code: `clang -fuse-ld=bfd -flto main.o libg.a` prints
+/// `g0=fat` with GNU ld 2.44.
 #[test]
 fn clang_lto_links_a_gcc_fat_archive_member_from_machine_code() {
     if !have(&["gcc", "clang", "ar"]) || !have_gcc_lto() {
@@ -238,26 +191,11 @@ fn clang_lto_links_a_gcc_fat_archive_member_from_machine_code() {
     assert_eq!(bald.as_deref(), Ok("g0=fat\n"), "libg.a(g.o) must link from its machine code");
 }
 
-/// Severity: runtime. Input: compiler-generated (legacy `-fcommon` C built
-/// with `-flto`, linked against a static library holding a member with
-/// another tentative definition before the member that initializes the
-/// variable; round-19 re-run of the round-17 GNU resolution fuzzer, seed
-/// 5110, which agreed with GNU ld in round 17).
-///
 /// A common symbol only extracts an archive member that really defines it:
 /// GNU ld skips a member whose symbol is itself common. With `gcc -flto
 /// main.o lib.a`, the IR `main.o` holding the common `v0` and `lib.a` being
 /// `[a00.o (int v0; with a constructor), a11.o (int v0 = 195)]`, GNU ld 2.44
-/// extracts only `a11.o` and prints `v0=195`. bald also extracts `a00.o`,
-/// so its constructor runs (`ctor a00`); when that member also defines a
-/// function the program defines, bald refuses the link with "duplicate
-/// symbol" (fuzzer seed 200024). With a native `main.o`, with no
-/// initialized definition after `a00.o`, or with `a11.o` first, bald agrees.
-/// Likely: crates/bald-resolve-extract / crates/bald-resolve-extract-seeds
-/// (the IR-common replay added for
-/// `audit17_gnusweep::ir_common_extraction_continues_the_archive_walk`
-/// treats the IR common as undefined while walking the archive, so a
-/// tentative member satisfies it).
+/// extracts only `a11.o` and prints `v0=195`.
 #[test]
 fn ir_common_does_not_extract_a_tentative_archive_member() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {
@@ -287,24 +225,9 @@ fn ir_common_does_not_extract_a_tentative_archive_member() {
     assert_eq!(bald.as_deref(), Ok("v0=195\n"), "lib.a(a00.o) must not be extracted for the IR common");
 }
 
-/// Severity: rejection. Input: compiler-generated (`gcc -flto` program
-/// whose `main.o` tests an optional `f3` through a weak declaration and
-/// whose later `use.o` calls it, linked as `main.o libfat.a use.o` with the
-/// static library built `-flto -ffat-lto-objects`; round-19 re-run of the
-/// round-17 `-r`/LTO fuzzer, seed 5131, still failing after the repair).
-///
 /// GNU ld scans `libfat.a` again after the plugin has added its objects and
 /// loads the fat member from its machine code for `use.o`'s strong
-/// reference: GNU ld 2.44 prints `7` and `use 7`. bald refuses the link
-/// ("undefined symbol: f3 (strong reference from claimed IR)"). The repaired
-/// `audit17_gnusweep::post_plugin_rescan_loads_a_fat_lto_member` (no earlier
-/// reference) passes; only the earlier weak IR reference makes bald skip
-/// the rescan. With a native `use.o`, or without the weak reference, bald
-/// agrees.
-/// Likely: crates/bald-resolve-extract (post-plugin rescan) /
-/// crates/bald-resolve-extract-demand (the name's weak IR reference before
-/// the archive is taken as its binding, so a later strong IR reference does
-/// not request the fat member).
+/// reference: GNU ld 2.44 prints `7` and `use 7`.
 #[test]
 fn post_plugin_rescan_loads_a_fat_member_after_an_earlier_weak_reference() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {
@@ -335,27 +258,16 @@ fn post_plugin_rescan_loads_a_fat_member_after_an_earlier_weak_reference() {
     assert_eq!(bald.as_deref(), Ok("7\nuse 7\n"), "the rescan must load libfat.a(fat.o)");
 }
 
-/// Severity: runtime. Input: compiler-generated (`-Wl,--defsym=api=impl`
-/// before the objects, as `LDFLAGS` puts it, aliasing a function that an
-/// `--as-needed` shared library also provides; Ubuntu GCC passes
-/// `--as-needed` by default; round-19 GNU fuzzer seed 200242, reduced to
-/// native objects).
-///
 /// GNU ld defines `api` from the `--defsym` before it opens the inputs, so
 /// when the `--as-needed` `libapi.so` is loaded `api` is already defined and
 /// no regular reference is left for it: the library is dropped. GNU ld 2.44
 /// (and 2.42) prints `impl` with no `NEEDED libapi.so`, for a symbolic
 /// (`api=impl`) or numeric `--defsym`, a script assignment before the
-/// library (`main.o alias.ld -lapi`) and plain `ld` alike. bald keeps
-/// `NEEDED libapi.so`, so the library is loaded and its constructor runs
-/// (`ctor shared`), and exports `api`. With the `--defsym` after the library
-/// both linkers keep it. Note that
+/// library (`main.o alias.ld -lapi`) and plain `ld` alike. With the
+/// `--defsym` after the library both linkers keep it. Note that
 /// `elf_backlog_dynamic::script_override_preserves_positional_as_needed_demand`
 /// asserts bald's behaviour for `--as-needed --defsym=foo=2 main.o libA.so`,
 /// which GNU ld 2.44 links without `NEEDED libA.so`.
-/// Likely: crates/bald-resolve-extract-demand (as-needed demand counts the
-/// object's reference to a name an earlier `--defsym`/assignment already
-/// defines).
 #[test]
 fn earlier_defsym_definition_leaves_an_as_needed_library_unneeded() {
     if !have(&["gcc", "readelf"]) {
@@ -393,24 +305,9 @@ fn earlier_defsym_definition_leaves_an_as_needed_library_unneeded() {
     assert!(!bald_needed, "libapi.so must not be NEEDED");
 }
 
-/// Severity: runtime. Input: compiler-generated (legacy `-fcommon` C built
-/// with `-flto`, linked `-Wl,--exclude-libs=ALL` against a static library
-/// member that also holds a tentative `int v1;` and against a shared
-/// library that defines `v1`; round-19 re-run of the round-17 GNU
-/// resolution fuzzer, seed 5415, which agreed with GNU ld in round 17).
-///
 /// The commons merge into the executable's own `v1`, which `--exclude-libs`
 /// keeps out of `.dynsym` (the archive member contributed it): GNU ld 2.44
-/// prints `v1=7 archive`. bald writes `v1` to `.dynsym` as a `GLOBAL HIDDEN
-/// UND` symbol, so the loader resolves the program's accesses to address 0
-/// of the image (reads give `0x464c457f`, the ELF magic) and the store
-/// crashes the program (SIGSEGV). With a native `main.o` bald defines the
-/// symbol (still exported as `HIDDEN`, but the program works); without the
-/// shared library, or without `--exclude-libs`, bald agrees.
-/// Likely: crates/bald-link-lto / crates/bald-elf-dynsym (the IR common
-/// resolved against the shared library's definition after the plugin is
-/// told it prevails, combined with the `--exclude-libs` hiding taken from
-/// the archive's common, leaves an undefined hidden import).
+/// prints `v1=7 archive`.
 #[test]
 fn excluded_archive_common_beside_ir_common_and_dso_definition_stays_defined() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {
@@ -437,21 +334,9 @@ fn excluded_archive_common_beside_ir_common_and_dso_definition_stays_defined() {
     assert_eq!(bald.as_deref(), Ok("v1=7 archive\n"), "v1 must stay the executable's own definition");
 }
 
-/// Severity: runtime. Input: compiler-generated (`gcc -flto libfoo.a main.o
-/// -lfoo`: a static library listed before the objects, as a misordered
-/// `LDFLAGS` puts it, and the shared build of the same library later;
-/// round-19 re-run of the round-17 GNU resolution fuzzer, seed 5415).
-///
 /// Nothing is undefined when GNU ld scans `libfoo.a`, and the post-plugin
-/// rescan only covers archives after the first claimed file, so `f3` binds
-/// to `libfoo.so`, which follows the reference: GNU ld 2.44 prints
-/// `f3=shared`. bald extracts `libfoo.a(a.o)` backwards and prints
-/// `f3=archive` (keeping `NEEDED libfoo.so`). With a native `main.o` bald
-/// agrees; the documented lenient backward extraction applies only when no
-/// later input defines the name.
-/// Likely: crates/bald-resolve-extract-demand / crates/bald-resolve-scan-order
-/// (an IR reference counts as unresolved at archives before the IR file
-/// although a later shared library defines it).
+/// rescan only covers archives after the first claimed file, so `f3` binds to
+/// `libfoo.so`, which follows the reference: GNU ld 2.44 prints `f3=shared`.
 #[test]
 fn ir_reference_binds_a_later_shared_library_not_an_earlier_archive() {
     if !have(&["gcc", "ar"]) || !have_gcc_lto() {

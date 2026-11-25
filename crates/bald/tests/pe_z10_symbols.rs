@@ -1,4 +1,3 @@
-//! Constructor, weak-binding and automatic-export regressions from Z10.
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
     P, bald, bald_as_lld_link, header_field, pe_section, read_at_rva, readobj, run, run_err, tools,

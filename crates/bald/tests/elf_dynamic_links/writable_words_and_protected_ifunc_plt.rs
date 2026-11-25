@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-5 audit of the repairs of the round-3 findings (audit3_*.rs): the
-//! same rules in neighbouring architectures, personalities and inputs, and
-//! cases near a repair that it broke. Expected values are those of GNU ld
-//! 2.44 (2.42 for ARM) and LLD 23, hard-coded.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
@@ -21,7 +17,6 @@ fn tools(names: &[&str]) -> bool {
     missing.is_empty()
 }
 
-/// Assemble `source` for `triple` with llvm-mc.
 fn mc(t: &TestDir, triple: &str, name: &str, source: &str) -> PathBuf {
     let src = t.path(&format!("{name}.s"));
     std::fs::write(&src, source).unwrap();
@@ -100,22 +95,6 @@ fn dyn_relocs(image: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// GNU ld's built-in RISC-V script places a writable orphan (a linker-set
-/// section such as `myset` from `__attribute__((section("myset")))`) right
-/// after `.data`, ahead of the `.sdata` statement that opens with
-/// `__SDATA_BEGIN__ = .`; `__global_pointer$` is then
-/// `MIN(__SDATA_BEGIN__ + 0x800, MAX(.data + 0x800, _end - 0x800))`. GNU ld
-/// 2.44 (exe and `-static`, 0x100-byte `myset`, 8 bytes of `.sdata`, a 64 KiB
-/// `.bss`): `.data` 0x110b4, `myset` 0x110bc, `.sdata` and `__SDATA_BEGIN__`
-/// 0x111bc, `__global_pointer$` 0x119bc. bald puts `myset` after `.sdata`,
-/// so `__SDATA_BEGIN__` is 0x110bc and the gp register value 0x118bc: every
-/// gp-relative relaxation and the startup's `gp` differ from GNU's. Same with
-/// `riscv64-linux-gnu-gcc -fno-pie -no-pie` C (a linker set plus small
-/// globals). Incomplete repair of `riscv_sdata_begin_follows_writable_orphans_without_small_data`
-/// (audit3_gnu_elf), which fixed `__SDATA_BEGIN__` only when no `.sdata`
-/// input exists. Likely `crates/bald-layout-*` built-in orphan placement for
-/// RISC-V (orphan "aw" anchor `.data` vs `.sdata`).
 #[test]
 fn riscv_gnu_writable_orphan_precedes_sdata() {
     if !tools(&["llvm-mc", "llvm-nm", "llvm-readelf"]) {
@@ -148,21 +127,6 @@ fn riscv_gnu_writable_orphan_precedes_sdata() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// In a dynamically linked executable (PIE or not) a general- or
-/// local-dynamic `tls_index` for a thread-local the executable defines names
-/// module 1, so GNU ld (arm-linux-gnueabihf-ld 2.42) and LLD 23 write the
-/// constant 1 into the GOT and emit no dynamic relocation for it; only
-/// imported variables get `R_ARM_TLS_DTPMOD32 sym`. ARM keeps GD/LD
-/// sequences in executables (no relaxation), so `clang
-/// --target=armv7a-linux-gnueabihf -fPIC` code that takes `&own` / `&st`
-/// shows it. bald, in both its GNU and ld.lld personalities, emits a
-/// symbol-less `R_ARM_TLS_DTPMOD32` per such GOT entry, so `.rel.dyn` has
-/// extra TLS relocations the references do not. Incomplete repair of
-/// `riscv_dynamic_executable_writes_own_tls_module_id_statically`
-/// (audit3_gnu_elf), which gated the rule on `arch.is_riscv()` in
-/// `bald-output-content-tables/src/got.rs`, `bald-output-dyn-records/src/tls.rs`
-/// and `bald-layout-dyn/src/sections.rs`.
 #[test]
 fn arm_dynamic_executable_writes_own_tls_module_id_statically() {
     if !tools(&["clang", "llvm-mc", "llvm-readelf"]) {
@@ -207,22 +171,6 @@ fn arm_dynamic_executable_writes_own_tls_module_id_statically() {
     assert!(bad.is_empty(), "GNU ld and LLD write module ID 1 with no TLS dynamic relocation:\n{}", bad.join("\n"));
 }
 
-/// Severity: wrong-output. Input: realistic-asm.
-/// GNU ld's x86 ELIMINATE_COPY_RELOCS: a shared library's variable gets a
-/// copy relocation when some non-GOT reference sits outside a writable
-/// section (here `mov obj(%rip)`, what gcc `-fPIE`/`-fno-pie` emits for an
-/// `extern int obj`); every other reference, writable PC-relative words
-/// (`.long obj - .`, `.quad obj - .`) included, then binds statically to the
-/// copy. GNU ld 2.44 (exe and `-pie`) writes `R_X86_64_COPY obj` and no
-/// other dynamic relocation. bald's GNU personality keeps a dynamic
-/// `R_X86_64_PC32 obj` / `R_X86_64_PC64 obj` for each writable PC-relative
-/// word next to the copy, so `.rela.dyn` carries relocations GNU's does not
-/// (absolute `.quad obj` words are folded into the copy correctly).
-/// Over-reach of the repair of
-/// `x86_64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic`
-/// (audit3_sweep_elf), which decides per relocation site
-/// (`crates/bald-reloc-scan-x86-64/src/lib.rs`, `RK_DIRECT` arm) without
-/// regard to whether the symbol is copy-relocated anyway.
 #[test]
 fn x86_64_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_copy() {
     if !tools(&["llvm-mc", "llvm-readelf"]) {
@@ -268,20 +216,6 @@ fn x86_64_gnu_writable_pc_relative_word_to_copy_relocated_object_binds_to_the_co
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-/// In a RISC-V shared library, a protected (non-preemptible) IFUNC whose
-/// address is taken PC-relatively in another file (`lla`/`PCREL_HI20`, what
-/// gcc `-fPIC` emits for `(void *)f` given a `visibility("protected")`
-/// declaration) and that is also called (`call f`) gets one PLT entry whose
-/// `.got.plt` slot GNU ld 2.44 fills with `R_RISCV_IRELATIVE`: the symbol
-/// binds locally. bald's GNU personality fills that slot with a symbolic
-/// `R_RISCV_JUMP_SLOT f` (and adds an unused `.igot` slot with its own
-/// `R_RISCV_IRELATIVE`), so a protected symbol is looked up by the loader.
-/// With the `lla` in the defining file, or a hidden IFUNC, bald agrees with
-/// GNU. Over-reach of the repair of
-/// `lld_riscv64_pic_data_word_names_canonical_ifunc_plt_entry` (audit3_lld_elf),
-/// which made only `HI20`/`RVC_LUI` canonical for GNU RISC-V
-/// (`crates/bald-reloc-scan-loop/src/lib.rs`, `canonical_ifuncs`).
 #[test]
 fn riscv_gnu_protected_ifunc_plt_slot_is_irelative() {
     if !tools(&["llvm-mc", "llvm-readelf"]) {

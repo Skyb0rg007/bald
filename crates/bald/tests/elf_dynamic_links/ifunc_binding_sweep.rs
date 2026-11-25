@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-17 sweep of the IFUNC binding repair (53461258b) across x86-64,
-//! i386, AArch64, ARM, RISC-V, ppc64le and s390x (qemu), in bald's GNU and
-//! ld.lld personalities, against GNU ld and LLD 23: the round-15 IFUNC
-//! fuzzer re-run with more `-Bsymbolic*`, `-fPIC -no-pie` and `-rdynamic`
-//! cases, plus per-arch probes of exported local IFUNCs, data words, GOT
-//! slots and static/static-pie `IRELATIVE`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -139,24 +133,13 @@ fn arm_pie_ifunc_word_and_got(lld: bool) -> (String, bool) {
     ARM.run(dir.path(), "prog")
 }
 
-/// Severity: runtime. Input: compiler-generated (armhf gcc `-O2 -fPIE -pie`,
-/// Ubuntu's default, of a program with a GNU `ifunc` that it keeps in a
-/// function-pointer variable and compares with `&f`; found by the IFUNC
-/// fuzzer re-run, ARM seeds 30005/30019/40022/..., reduced).
-///
 /// The data word `p = f` is `R_ARM_ABS32 f` and the comparison's `&f` is an
 /// `R_ARM_GOT_BREL` GOT load. arm-linux-gnueabihf-ld (2.42) and LLD 23 both
 /// fill the word and the GOT slot with `R_ARM_IRELATIVE`, so both hold the
-/// implementation and the program prints `42 42 1`. Since 53461258b bald
-/// (both personalities) writes the data word as `R_ARM_IRELATIVE`
-/// (`crates/bald-output-dyn-relocs/src/lib.rs`, `bald-reloc`
-/// `base_relative_site` now include ARM) but still fills the GOT slot with
-/// `R_ARM_RELATIVE` to the `.iplt` stub (`bald_layout_ifunc_aliases::
-/// resolver_got` leaves ARM out of both its GNU and LLD rules), so `p != &f`
-/// and the program prints `42 42 0`. Before the repair both held the stub
-/// and compared equal. The same split shows in an ARM shared library with
-/// a hidden IFUNC (word vs GOT) and in a `-Bsymbolic` library whose exported
-/// IFUNC (now exported at its resolver) is compared with its own GOT load.
+/// implementation and the program prints `42 42 1`. The same split shows in
+/// an ARM shared library with a hidden IFUNC (word vs GOT) and in a
+/// `-Bsymbolic` library whose exported IFUNC (now exported at its resolver)
+/// is compared with its own GOT load.
 #[test]
 fn arm_pie_ifunc_data_word_and_got_slot_hold_the_same_address() {
     if !ARM.usable() {
@@ -173,25 +156,12 @@ fn arm_pie_ifunc_data_word_and_got_slot_hold_the_same_address() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2` x86-64
-/// non-PIE program, `-fno-pic -no-pie` or `-fPIC -no-pie`, that calls its
-/// own GNU `ifunc`, linked against a `-fPIC` library holding a pointer to
-/// it, as a plugin callback table does; found by the IFUNC fuzzer re-run,
-/// x86-64 seed 30100, reduced).
-///
 /// The program only calls `f` (`R_X86_64_PLT32`), and the library's
 /// `lib_ptr = f` makes the program export it. GNU ld 2.44 exports a
 /// non-PIE program's IFUNC that has a PLT entry as a plain `FUNC` at that
 /// canonical PLT entry, so the library's `R_X86_64_64 f` needs no resolver
-/// call and the program prints `1 1`. Since 53461258b bald's GNU
-/// personality exports every x86-64 IFUNC without a direct address
-/// reference (`dynamic.iplt.direct`) as `STT_GNU_IFUNC` at its resolver
-/// (`crates/bald-output-dyn-symbols/src/lib.rs`, `pic_ifunc`), a rule GNU
-/// applies only to GOT-only IFUNCs; ld.so relocates the library first and
-/// refuses to start the program: "IFUNC symbol 'f' referenced in
-/// 'libl.so' is defined in the executable and creates an unsatisfiable
-/// circular dependency". (LLD itself makes the same choice, so the ld.lld
-/// personality is not affected.)
+/// call and the program prints `1 1`. (LLD itself makes the same choice,
+/// so the ld.lld personality is not affected.)
 #[test]
 fn x86_64_gnu_non_pie_called_ifunc_is_exported_at_its_plt_entry() {
     if !X86_64.usable() {
@@ -229,23 +199,10 @@ fn x86_64_gnu_non_pie_called_ifunc_is_exported_at_its_plt_entry() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2 -fPIC` ppc64le
-/// libraries with a GNU `ifunc` that the library binds itself but exports:
-/// a protected one under Ubuntu's default `-Bsymbolic-functions`, and one
-/// exported through a `symver("f@@V1")` alias while its own name is local
-/// in the version script; the ppc64le half of
-/// `audit15_ifuncfuzz::arm_gnu_exported_local_ifunc_data_word_matches_its_export`,
-/// found again by the round-17 fuzzer re-run, seed 30056).
-///
 /// powerpc64le-linux-gnu-ld (2.42) exports `f` as `STT_GNU_IFUNC` at its
 /// resolver and writes the library's data word naming it as
 /// `R_PPC64_IRELATIVE`, so `lib_tab[0] == dlsym(RTLD_DEFAULT, "f")`
-/// (prints `1`). 53461258b taught bald this rule for ARM (s390x already
-/// matched), but on ppc64le (ELFv2) bald still exports the resolver while
-/// writing the word as `R_PPC64_RELATIVE` to the IFUNC's call stub
-/// (`bald-reloc` `base_relative_site` and `bald-output-dyn-relocs`
-/// list only `Arch::Ppc64V1` among the PowerPC ABIs), so the library's
-/// table and every lookup of `f` disagree (prints `0`).
+/// (prints `1`).
 #[test]
 fn ppc64le_gnu_exported_local_ifunc_data_word_matches_its_export() {
     if !PPC64LE.usable() {
@@ -284,24 +241,10 @@ fn ppc64le_gnu_exported_local_ifunc_data_word_matches_its_export() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2 -fPIC` ppc64le
-/// library linked with Ubuntu's default `-Wl,-Bsymbolic-functions`,
-/// defining a GNU `ifunc` that it calls, keeps in a table and loads from
-/// its GOT, used by a program that defines its own `f`; found by the
-/// round-17 fuzzer re-run, ppc64le seeds 30112 and 30252, reduced).
-///
 /// powerpc64le-linux-gnu-ld (2.42) keeps the library's *call* preemptible
 /// (`R_PPC64_JMP_SLOT f`, so the program's `f` runs: `call=7`) but binds
 /// its address references locally under `-Bsymbolic-functions`: the table
 /// word and the GOT slot are `R_PPC64_IRELATIVE`, giving `tab=2 code=2`.
-/// bald's GNU personality makes an IFUNC preemptible for every reference
-/// once the library calls it (`ifunc_binding::local_ifuncs` in
-/// `crates/bald-layout-dyn-scan` drops any symbol with a PLT call from the
-/// locally bound set; 53461258b exempted only ARM, whose GNU backend binds
-/// the call locally too), so the word and GOT slot become
-/// `R_PPC64_ADDR64 f` and the program's `f` is used everywhere
-/// (`call=7 tab=7 code=7`). Without the call bald already matches (`tab=2
-/// code=2`).
 #[test]
 fn ppc64le_gnu_bsymbolic_functions_keeps_called_ifunc_address_local() {
     if !PPC64LE.usable() {
@@ -329,23 +272,11 @@ fn ppc64le_gnu_bsymbolic_functions_keeps_called_ifunc_address_local() {
     );
 }
 
-/// Severity: wrong-output. Input: real-script:GNU ld
-/// `powerpc64le-linux-gnu-ld --verbose -pie -z now` (unmodified) with a C
-/// program that calls a local IFUNC (glibc-style resolver); found by the
-/// round-16 script fuzzer re-run with IFUNC mutations, seed 172728, then
-/// reproduced on the unmodified script.
-///
 /// On PowerPC64 GNU ld's `.iplt` is the array of IFUNC addresses that ld.so
 /// fills (`R_PPC64_IRELATIVE`) and the call stubs load; the default `-z now`
 /// script places `.iplt : { *(.iplt) }` with `.plt` inside PT_GNU_RELRO, so
-/// the slot is read-only once relocation is done. The repair of
-/// `audit16_scriptfuzz::ppc64_iplt_statement_in_the_default_data_segment_gets_no_code`
-/// moved bald's stub code to `.text.iplt`, but bald keeps the address slots
-/// in a linker-made `.igot` section that no statement of GNU's script
-/// claims: it becomes an orphan placed after `.data`, outside RELRO, and
-/// the resolved IFUNC pointer every call jumps through stays writable for
-/// the program's lifetime (without `-T`, bald's own layout keeps `.igot`
-/// inside RELRO). The program still prints `42`.
+/// the slot is read-only once relocation is done. The program still prints
+/// `42`.
 #[test]
 fn ppc64le_gnu_ifunc_slot_stays_in_relro_under_the_default_now_script() {
     if !PPC64LE.usable() || !tools(&["powerpc64le-linux-gnu-ld", "readelf"]) {

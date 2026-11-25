@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld keeps a weak default version (`bar@@V1`) read after an earlier
 //! file's plain `bar` as its own definition, and hides the plain one when
-//! the version script names `bar` in V1. bald let the plain body win the
-//! default: the library exported `bar@@V1` as the plain `bar`.
+//! the version script names `bar` in V1.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;

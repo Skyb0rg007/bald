@@ -1,4 +1,3 @@
-//! Exercise the public APIs as a host application, without Bald's CLI startup.
 use bald_link_api::LinkOptions;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};

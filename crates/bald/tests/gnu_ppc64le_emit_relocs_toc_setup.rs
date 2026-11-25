@@ -1,8 +1,6 @@
-//! A non-PIC ELFv2 global entry's `addis r2,r12,.TOC.-0b@ha` becomes
-//! `lis r2,.TOC.@ha` in GNU ld's output, and GNU's `--emit-relocs` records
-//! follow it: `R_PPC64_ADDR16_HA`/`_LO .TOC.`. bald rewrote the code but
-//! kept PC-relative `R_PPC64_REL16_*` records, which re-applied give the
-//! wrong value.
+//! A non-PIC ELFv2 global entry's `addis r2,r12,.TOC.-0b@ha` becomes `lis
+//! r2,.TOC.@ha` in GNU ld's output, and GNU's `--emit-relocs` records
+//! follow it: `R_PPC64_ADDR16_HA`/`_LO .TOC.`.
 use std::process::Command;
 
 const SOURCE: &str = ".abiversion 2\n.text\n.globl _start\n.type _start,@function\n_start:\n\

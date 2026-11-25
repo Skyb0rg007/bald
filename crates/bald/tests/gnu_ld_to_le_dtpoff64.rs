@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! After GNU's LD -> LE relaxation `%rax` holds the thread pointer, so a
 //! `movabsq $x@dtpoff, %rdx` in the sequence must be TP-relative, as
-//! DTPOFF32 already was. bald left DTPOFF64 DTP-relative and the program
-//! read a wrong address.
+//! DTPOFF32 already was.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_libc::bald_as_ld;
 use std::process::Command;

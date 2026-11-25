@@ -1,4 +1,3 @@
-//! Persist and reopen ordered TLS/callback owner blocks across shape changes.
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, pe_section_bytes, tools};

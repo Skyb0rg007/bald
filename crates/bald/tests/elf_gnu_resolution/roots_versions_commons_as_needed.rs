@@ -1,15 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Audit 36, GNURES: GNU-personality symbol resolution around `-u` roots,
-//! versioned shared definitions, COMMON symbols and `--as-needed`
-//! libraries in LTO links, compared with GNU ld 2.44 (x86-64). Found by a
-//! random resolution fuzzer (`cvz36.py`, an extension of round 35's
-//! `cvz.py` with TLS/function symbols, protected/versioned/IFUNC shared
-//! definitions, `-shared` outputs, `-Bsymbolic`, dynamic lists, version
-//! scripts and `-u` roots). Tests print "skipping: <reason>" when a
-//! compiler or the GCC LTO plugin is missing, and then prove nothing.
-//!
-//! `BALD_A36_GNURES_REFERENCE=1` links with GNU ld 2.44 from
-//! /opt/bald-test instead of bald, to check the expected outputs.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -100,29 +89,11 @@ impl Case {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (found by `cvz36.py`
-/// x86_64 seed 8; the same shape is the usual way to interpose an
-/// allocator: `gcc -Wl,-u,malloc libmymalloc.a main.o`, where the Ubuntu
-/// gcc driver's default `--as-needed` covers the later libc).
-///
-/// Reference: a `-u pick` root is undefined from the start of the link, so
-/// GNU ld extracts `libpa.a`'s `pa.o` (`pick` returns 1) when it scans
-/// that archive; the later `--as-needed` `libpick.so` (`pick` returns 2)
-/// is then not needed. GNU ld 2.44 prints `1` for the links below (and the
-/// `malloc` interposer above prints its own banner). bald agrees with
-/// `--no-as-needed`, without the later reference object `m.o`, or with the
-/// library before the archive.
-///
-/// bald does not extract `pa.o` and binds `pick` to `libpick.so`: it prints
-/// `2` (and links libc's `malloc` instead of the interposer); a
-/// `--require-defined=pick` root and an `-e pick` entry root (in a
-/// `-shared` link) are lost the same way, while `--defsym` works. The GNU
-/// archive seeds record an `--as-needed` library's definition as a
-/// "codegen shadow" that holds the member's extraction until the library's
-/// demand is known (crates/bald-resolve-extract-seeds/src/lib.rs
-/// `collect_dso_definitions`, crates/bald-resolve-extract-worklist/src/held.rs);
-/// the later reference from `m.o` then makes the library look demanded and
-/// the `-u` root's earlier claim on the archive member is lost.
+/// a `-u pick` root is undefined from the start of the link, so GNU ld extracts
+/// `libpa.a`'s `pa.o` (`pick` returns 1) when it scans that archive; the later
+/// `--as-needed` `libpick.so` (`pick` returns 2) is then not needed. GNU ld 2.44
+/// prints `1` for the links below (and the `malloc` interposer above prints its
+/// own banner).
 #[test]
 fn gnu_undefined_root_extracts_an_archive_member_a_later_as_needed_library_also_defines() {
     let Some(case) = Case::new() else { return };
@@ -136,24 +107,14 @@ fn gnu_undefined_root_extracts_an_archive_member_a_later_as_needed_library_also_
     assert_eq!(out, "1\n", "-u pick must extract libpa.a's pa.o (GNU ld 2.44: 1)");
 }
 
-/// Severity: runtime. Input: compiler-generated (found by `cvz36.py`
-/// x86_64 seed 1229).
-///
-/// Reference: `m.o` references `var1`, then `libv.so` defines it as a
-/// *versioned* weak definition (`__attribute__((weak)) int var1[1] = {102};`
-/// linked with `V1 { global: *; };`, so `var1@@V1`), then `c.o` has a
-/// `-fcommon` COMMON `int var1[1];`. GNU ld 2.44 keeps the COMMON: the
-/// program prints `0`, for PIE and non-PIE alike (and on aarch64 and
-/// riscv64 too). With the same library linked without the version script
-/// (`libu.so`) x86-64 GNU ld lets the weak shared definition supply the
-/// copy-relocated variable and prints `102`, and bald agrees there.
-///
-/// bald prints `102` for the versioned library as well: it binds `var1` to
-/// `libv.so`'s `var1@V1` (copy relocation) and drops the COMMON. The
-/// COMMON/shared replay (crates/bald-resolve-dso-commons/src/replay.rs,
-/// the `Event::Common` arm keeping a referenced weak shared definition
-/// when `needs_copy`) does not distinguish a versioned weak definition,
-/// which GNU ld never lets displace a later COMMON.
+/// `m.o` references `var1`, then `libv.so` defines it as a *versioned* weak
+/// definition (`__attribute__((weak)) int var1[1] = {102};` linked with `V1
+/// { global: *; };`, so `var1@@V1`), then `c.o` has a `-fcommon` COMMON `int
+/// var1[1];`. GNU ld 2.44 keeps the COMMON: the program prints `0`, for PIE
+/// and non-PIE alike (and on aarch64 and riscv64 too). With the same library
+/// linked without the version script (`libu.so`) x86-64 GNU ld lets the weak
+/// shared definition supply the copy-relocated variable and prints `102`,
+/// and bald agrees there.
 #[test]
 fn gnu_versioned_weak_shared_definition_does_not_displace_a_later_common() {
     let Some(case) = Case::new() else { return };
@@ -170,28 +131,12 @@ fn gnu_versioned_weak_shared_definition_does_not_displace_a_later_common() {
     assert_eq!(out, "0\n", "c.o's COMMON must stay (GNU ld 2.44: 0)");
 }
 
-/// Severity: runtime. Input: compiler-generated (found by `cvz36.py`
-/// x86_64 LTO seeds 5013 and 5131; GCC 13 `-flto` and clang 18 LLVMgold
-/// behave the same). Libraries placed before the objects (`LDFLAGS=-lfoo`)
-/// with Ubuntu's default `--as-needed` give this order.
-///
-/// Reference: GNU ld reads `--as-needed` `libfirst.so` before anything
-/// references `foo`, so it is not needed and its definitions are dropped;
-/// the LTO plugin's rescan after code generation starts at the first
-/// claimed IR file (`u_ir.o`, unrelated to `foo`), so it never returns to
+/// GNU ld reads `--as-needed` `libfirst.so` before anything references
+/// `foo`, so it is not needed and its definitions are dropped; the LTO
+/// plugin's rescan after code generation starts at the first claimed IR
+/// file (`u_ir.o`, unrelated to `foo`), so it never returns to
 /// `libfirst.so`. `m.o`'s `foo` binds to the later `libsecond.so`: GNU ld
-/// 2.44 prints `2` and `libfirst.so` is not in `DT_NEEDED`. Without the IR
-/// object, or with `m.o` itself compiled `-flto`, bald agrees.
-///
-/// bald binds `foo` to `libfirst.so` and keeps it needed: it prints `1`
-/// (with `m.o` before `u_ir.o` too). In a `-shared` link with only
-/// `libfirst.so` the output gains a `DT_NEEDED` and a versioned
-/// reference GNU ld does not record, and with a protected definition in
-/// `libfirst.so` bald refuses the link ("copy relocation against
-/// non-copyable protected symbol"). The GNU-mode plugin-time `--as-needed`
-/// demand (crates/bald-link-lto-plugin/src/runtime.rs with
-/// crates/bald-resolve-extract-demand `demanded`) counts native references
-/// that follow a library as demanding it.
+/// 2.44 prints `2` and `libfirst.so` is not in `DT_NEEDED`.
 #[test]
 fn gnu_lto_rescan_does_not_revisit_an_as_needed_library_before_the_ir_objects() {
     let Some(case) = Case::new() else { return };
@@ -211,26 +156,12 @@ fn gnu_lto_rescan_does_not_revisit_an_as_needed_library_before_the_ir_objects() 
     assert_eq!(out, "2\n", "foo must bind to libsecond.so (GNU ld 2.44: 2)");
 }
 
-/// Severity: runtime (SIGSEGV). Input: compiler-generated (found
-/// by `cvz36.py` x86_64 seed 3756; aarch64 behaves the same).
-///
-/// Reference: `libi.so` defines `fn` as an IFUNC (`int fn(void)
-/// __attribute__((ifunc("resolve")));`); the later object `w.o` has a
-/// plain weak definition `__attribute__((weak)) int fn(void) { return 2; }`
-/// that takes the name, and `libr.so` calls `fn` through its PLT. GNU ld
-/// 2.44 exports the executable's `fn` as `FUNC WEAK` (in `.symtab` too),
-/// so the loader binds `libr.so`'s call to it and the program prints
-/// `2 2`. With a strong `fn` in `w.o`, or with `w.o` before `libi.so`, bald
-/// agrees.
-///
-/// bald gives the executable's own weak definition the library's type:
-/// `fn` is `IFUNC WEAK` in `.dynsym` and `.symtab`. The loader then treats
-/// the plain function as a resolver, calls it, and jumps to its return
-/// value `2`: the program dies with SIGSEGV. In a `-shared` link the
-/// library's exported weak `fn` is mistyped the same way. The GNU
-/// read-time type history for a regular weak definition that follows a
-/// shared one (crates/bald-resolve-dso-types, `PositionalHistory::
-/// WeakDefinition`) carries the shared IFUNC kind onto the regular symbol.
+/// `libi.so` defines `fn` as an IFUNC (`int fn(void)
+/// __attribute__((ifunc("resolve")));`); the later object `w.o` has a plain
+/// weak definition `__attribute__((weak)) int fn(void) { return 2; }` that
+/// takes the name, and `libr.so` calls `fn` through its PLT. GNU ld 2.44
+/// exports the executable's `fn` as `FUNC WEAK` (in `.symtab` too), so the
+/// loader binds `libr.so`'s call to it and the program prints `2 2`.
 #[test]
 fn gnu_regular_weak_definition_after_a_shared_ifunc_keeps_its_function_type() {
     let Some(case) = Case::new() else { return };
@@ -253,28 +184,13 @@ fn gnu_regular_weak_definition_after_a_shared_ifunc_keeps_its_function_type() {
     assert!(status.success() && out == "2 2\n", "GNU ld 2.44 prints `2 2`; bald's program: {status}, {out:?}");
 }
 
-/// Severity: runtime. Input: compiler-generated (found by `cvz36.py`
-/// aarch64 LTO seed 11011, clang 18 LLVMgold; GCC 13 `-flto` on x86-64
-/// behaves the same; `#pragma GCC visibility push(hidden)` headers give
-/// such declarations).
-///
-/// Reference: `r.o` declares `var1` hidden, so GNU ld ignores the later
-/// `--as-needed` `libd.so`'s definition of it (a dynamic definition cannot
-/// satisfy a non-default-visibility symbol) and nothing else makes the
-/// library needed; `libw.a`'s weak `var1 = 202` is then extracted. GNU ld
-/// 2.44 prints `202 -1` (the weak `d_fn` stays null, `libd.so` is not in
+/// `r.o` declares `var1` hidden, so GNU ld ignores the later `--as-needed`
+/// `libd.so`'s definition of it (a dynamic definition cannot satisfy a
+/// non-default-visibility symbol) and nothing else makes the library
+/// needed; `libw.a`'s weak `var1 = 202` is then extracted. GNU ld 2.44
+/// prints `202 -1` (the weak `d_fn` stays null, `libd.so` is not in
 /// `DT_NEEDED`) with or without an IR object in the link, and bald agrees
 /// without one.
-///
-/// With any GCC `-flto` object on the line (here an unrelated `u_ir.o`)
-/// bald keeps `libd.so` needed and binds `d_fn` to it: it prints `202 7`.
-/// The GNU-mode plugin-time `--as-needed` demand
-/// (crates/bald-link-lto-plugin/src/runtime.rs with
-/// crates/bald-resolve-extract-demand `demanded`) counts `m.o`'s reference
-/// as satisfiable by the library without the merged hidden visibility.
-/// (Not A34-GCCLTORES-02, whose hidden case is a hidden COMMON definition;
-/// here there is no COMMON, only a hidden reference, though both may be
-/// the same missing visibility check.)
 #[test]
 fn gnu_lto_as_needed_library_is_not_needed_for_a_hidden_reference() {
     let Some(case) = Case::new() else { return };
@@ -299,26 +215,13 @@ fn gnu_lto_as_needed_library_is_not_needed_for_a_hidden_reference() {
     assert_eq!(out, "202 -1\n", "libd.so must not be needed (GNU ld 2.44: `202 -1`)");
 }
 
-/// Severity: runtime. Input: compiler-generated (found by `cvz36.py`
-/// aarch64 LTO seed 11001; x86-64 GCC 13 `-flto` behaves the same).
-///
-/// Reference: GNU ld extracts an archive member for a name that is
-/// currently COMMON only if the member has a real (non-COMMON) definition
-/// of it. `c_ir.o` (GCC `-flto`, `-fcommon`) holds the COMMON `var1`;
-/// `libh.a`'s native member `h.o` has only another COMMON `var1` (plus
-/// `g3`), so it is never extracted, and the later `libd.so`'s `var1 = 185`
-/// then displaces the COMMON: GNU ld 2.44 prints `185 0` (`g3`, a weak
-/// reference in `m.o`, stays null), for `h.o`'s COMMON hidden or not. With
-/// `c.o` compiled natively, or without `libd.so`, bald agrees.
-///
-/// bald extracts `h.o` in the LTO link: `g3` is non-null, and with the
-/// member's COMMON declared hidden the merged `var1` becomes a local
-/// COMMON, so the program prints `0 1` (for the default-visibility
-/// member: `185 1`). The plugin rescan's COMMON-upgrade extraction
-/// (crates/bald-resolve-extract-seeds `upgrade_common`,
-/// crates/bald-link-lto-plugin/src/runtime.rs) counts a native member's
-/// COMMON as an upgrade when the existing COMMON came from an IR file and a
-/// later library defines the name.
+/// GNU ld extracts an archive member for a name that is currently COMMON
+/// only if the member has a real (non-COMMON) definition of it. `c_ir.o`
+/// (GCC `-flto`, `-fcommon`) holds the COMMON `var1`; `libh.a`'s native
+/// member `h.o` has only another COMMON `var1` (plus `g3`), so it is never
+/// extracted, and the later `libd.so`'s `var1 = 185` then displaces the
+/// COMMON: GNU ld 2.44 prints `185 0` (`g3`, a weak reference in `m.o`,
+/// stays null), for `h.o`'s COMMON hidden or not.
 #[test]
 fn gnu_lto_ir_common_does_not_extract_a_common_only_archive_member() {
     let Some(case) = Case::new() else { return };

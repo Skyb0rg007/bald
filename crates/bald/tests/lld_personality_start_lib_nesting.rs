@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! `--personality=lld` follows ld.lld, which rejects a nested `--start-lib`,
-//! a stray `--end-lib`, and `--start-lib` inside `--start-group`. bald
-//! reported these only when invoked as `ld.lld`.
+//! a stray `--end-lib`, and `--start-lib` inside `--start-group`.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

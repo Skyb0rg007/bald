@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34 (round 14), FIXREGRESS11: run-time regressions and incomplete
-//! repairs in the source commits landed after FIXREGRESS10's base
-//! (`5a14812f26`), up to `02a73ac90b`. Each test links a minimized program
-//! with bald and runs it (natively, or under qemu-user with the RISC-V
-//! cross sysroot), checking the observed value against GNU ld 2.44 / 2.42.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -30,7 +25,6 @@ impl Case {
         self.dir.join(name)
     }
 
-    /// Assemble `source` for `triple` (with `attrs`) with LLVM MC into `name`.o.
     fn asm(&self, triple: &str, attrs: &[&str], name: &str, source: &str) -> String {
         std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
         let obj = format!("{name}.o");
@@ -86,30 +80,13 @@ _start:
  ecall
 ";
 
-/// Severity: wrong-output (run time: a weak reference that a later-loaded
-/// library defines stays null). Category A. Incomplete A34-LOADERSEM-02
-/// repair.
-///
-/// Reference rule: `-z dynamic-undefined-weak` / `-z
-/// nodynamic-undefined-weak` exist only in GNU ld's x86 and PowerPC
-/// emulations. GNU ld 2.44 for RISC-V (and 2.42, `/usr/bin/riscv64-linux-
-/// gnu-ld`), ARM, s390x, LoongArch64, m68k and SPARC64 print "warning: -z
-/// nodynamic-undefined-weak ignored" and keep the undefined weak `wk`
-/// dynamic, so a library defining it at run time (here `LD_PRELOAD`) binds
-/// it: GNU's program exits 5 under qemu-riscv64 + glibc 2.39, PIE and
-/// non-PIE alike.
-///
-/// Repro: `ld [-pie] -z nodynamic-undefined-weak a.o libo.so` with the
-/// program above, run with `LD_PRELOAD=libp.so` (`wk` returns 5). bald
-/// settles `wk` to 0 (no `.dynsym` entry, GOT slot 0): exit 1. The
-/// A34-LOADERSEM-02 repair made the switch a no-op for AArch64 only; on
-/// every other non-x86, non-PowerPC target bald still applies it (seen in
-/// `.dynsym` for ARM, s390x, LoongArch64, m68k `-pie`/`-shared` and
-/// SPARC64 `-shared`, each of which GNU ld 2.44 keeps dynamic).
-///
-/// Offender: `crates/bald-elf-common-policy/src/lib.rs`
-/// `dynamic_undefined_weak` and `crates/bald-elf-common-policy/src/targets.rs`
-/// `symbol_policy` (`arch.is_aarch64()` instead of "not x86 or PowerPC").
+/// `-z dynamic-undefined-weak` / `-z nodynamic-undefined-weak` exist only in
+/// GNU ld's x86 and PowerPC emulations. GNU ld 2.44 for RISC-V (and 2.42,
+/// `/usr/bin/riscv64-linux- gnu-ld`), ARM, s390x, LoongArch64, m68k and
+/// SPARC64 print "warning: -z nodynamic-undefined-weak ignored" and keep the
+/// undefined weak `wk` dynamic, so a library defining it at run time (here
+/// `LD_PRELOAD`) binds it: GNU's program exits 5 under qemu-riscv64 + glibc
+/// 2.39, PIE and non-PIE alike.
 #[test]
 fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
     let sysroot = std::env::var_os("BALD_TEST_RISCV64_SYSROOT")
@@ -187,32 +164,16 @@ keep:\t.zero 4
 zero:\t.zero 4
 ";
 
-/// Severity: wrong-output (run time: state outside the zero-initialised
-/// range is cleared). Category A. Regression from `70aa8873a0` (the
-/// A34-DEFSCRIPTT-02 repair).
-///
-/// Reference rule: GNU ld's x86-64 default script reads `_edata = .;
-/// PROVIDE (edata = .); . = .; __bss_start = .; .bss : { ... }`, and an
-/// `INSERT BEFORE .bss` fragment lands ahead of `__bss_start`: with
-/// `SECTIONS { .keep (NOLOAD) : { *(.keep) } } INSERT BEFORE .bss;` GNU ld
-/// 2.44 and 2.42 set `__bss_start` to the end of `.keep` (0x402004 for
-/// `.keep` at 0x402000), so a routine clearing `[__bss_start, _end)` leaves
-/// `.keep` alone and the program above exits 0 (`-no-pie`, `-static`,
-/// `-static -pie`). The same holds for AArch64, ARM, i386, m68k, SPARC64
-/// and ppc64le, whose GNU scripts share that tail (only RISC-V, LoongArch,
-/// ppc32 and SH-4 put `__bss_start` ahead of `.sbss` and so of the
-/// inserted section).
-///
-/// Repro: `ld -T keep.ld start.o` (bald, GNU personality): `__bss_start` is
-/// 0x402000, at or below `.keep` (0x402050), so the clear wipes `keep` and
-/// the program exits 1.
-///
-/// Offender: `crates/bald-layout-insert-contract/src/bounds.rs`
-/// `evaluate` / `replay_assignments`: the repair took the `__bss_start`
-/// cut-off from `.sbss`'s default rank on every target (formerly `.bss`
-/// except on RISC-V), and an output inserted before `.bss` ranks after
-/// `.sbss`, so it now falls after `__bss_start` on targets whose script
-/// assigns `__bss_start` directly before `.bss`.
+/// GNU ld's x86-64 default script reads `_edata = .; PROVIDE (edata = .); .
+/// = .; __bss_start = .; .bss : { ... }`, and an `INSERT BEFORE .bss`
+/// fragment lands ahead of `__bss_start`: with `SECTIONS { .keep (NOLOAD) :
+/// { *(.keep) } } INSERT BEFORE .bss;` GNU ld 2.44 and 2.42 set
+/// `__bss_start` to the end of `.keep` (0x402004 for `.keep` at 0x402000),
+/// so a routine clearing `[__bss_start, _end)` leaves `.keep` alone and the
+/// program above exits 0 (`-no-pie`, `-static`, `-static -pie`). The same
+/// holds for AArch64, ARM, i386, m68k, SPARC64 and ppc64le, whose GNU
+/// scripts share that tail (only RISC-V, LoongArch, ppc32 and SH-4 put
+/// `__bss_start` ahead of `.sbss` and so of the inserted section).
 #[test]
 fn a34_fixregress11_02_insert_before_bss_stays_below_bss_start() {
     if !have("llvm-mc") {
@@ -289,30 +250,12 @@ int main(void) {
 }
 "#;
 
-/// Severity: wrong-output (run time: one function, two addresses).
-/// Category A. Incomplete A34-SYMRUN2-03 repair (IFUNCRUN noted this
-/// symptom as that finding's root and did not file it separately).
-///
-/// Reference rule: LLD 23 gives a linker-defined alias of an IFUNC
-/// (`--defsym ds=g_ifunc`, or `ds = g_ifunc;` in a script) the target's
-/// canonical address, whatever other assignments the link has: with
-/// clang-compiled objects, `-pie`, `-no-pie`, `-static` and `-static-pie`
-/// programs above exit 0 under LLD 23.1.1 (x86-64, and likewise AArch64,
-/// RISC-V, ARM, ppc32, ppc64le, s390x and LoongArch64 under qemu).
-///
-/// Repro: `gcc [-pie|-no-pie] prog.c -fuse-ld=lld` with bald as ld.lld and
-/// `-Wl,--defsym=ds=g_ifunc -Wl,--defsym=n2=7`, or with a script holding
-/// `ds = g_ifunc;`: exit 3 (both the data words and the code addresses of
-/// `ds` and `g_ifunc` differ; the calls still reach the implementation). A
-/// lone `--defsym ds=g_ifunc` exits 0. The A34-SYMRUN2-03 repair records
-/// such bare aliases in ld.lld mode (`script_symbols_observed`), but the
-/// ld.lld-mode IFUNC alias unification still gives the alias its own
-/// `.iplt` entry once any other script or `--defsym` assignment is present.
-///
-/// Offender: `crates/bald-layout-ifunc-aliases/src/lib.rs` `canonicalize`
-/// (the script-symbol alias walk) together with
-/// `crates/bald-script-symbol-types/src/lib.rs` `script_symbols_observed`
-/// (ld.lld-mode type/alias data of a bare alias beside other assignments).
+/// LLD 23 gives a linker-defined alias of an IFUNC (`--defsym ds=g_ifunc`,
+/// or `ds = g_ifunc;` in a script) the target's canonical address, whatever
+/// other assignments the link has: with clang-compiled objects, `-pie`,
+/// `-no-pie`, `-static` and `-static-pie` programs above exit 0 under LLD
+/// 23.1.1 (x86-64, and likewise AArch64, RISC-V, ARM, ppc32, ppc64le, s390x
+/// and LoongArch64 under qemu).
 #[test]
 fn a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_address() {
     if !have("gcc") {

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD 23 accepts `--[no-]check-dynamic-relocations` (hidden from its
-//! `--help`); bald rejected it as an unknown flag in LLD mode.
+//! `--help`).
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

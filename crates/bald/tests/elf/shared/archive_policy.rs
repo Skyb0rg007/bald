@@ -1,4 +1,3 @@
-//! Reduced PyTorch/ClickHouse export mismatches from the Mold README corpus.
 use super::*;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 

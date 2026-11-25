@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD gives an orphan the previous section's memory region, so an orphan
-//! after `.text : { ... } > ram` starts no LOAD of its own. bald's LLD
-//! personality counted one, and SIZEOF_HEADERS grew by a header.
+//! after `.text : { ... } > ram` starts no LOAD of its own.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

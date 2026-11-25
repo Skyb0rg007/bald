@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 audit of the repairs landed on main after FIXREGRESS5's base
-//! (source commits after `0d6ae9922b`, checked on `8a565b92a7`): each test is
-//! a case one of those repairs broke, or a neighbour of the repaired rule the
-//! repair does not cover. Each names the commit it comes from. References:
-//! GNU ld 2.44 (Ubuntu cross binutils 2.44) and 2.42 (Ubuntu).
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -38,7 +33,6 @@ impl Case {
         self.tool("as", &[&format!("{name}.s"), "-o", name]);
     }
 
-    /// Assemble `source` for `triple` with llvm-mc into `name`.
     fn assemble_for(&self, triple: &str, name: &str, source: &str) {
         self.write(&format!("{name}.s"), source);
         self.tool("llvm-mc", &["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", name]);
@@ -57,22 +51,11 @@ impl Case {
     }
 }
 
-/// Severity: wrong-diagnostic (spurious warning; a valid link fails under
-/// `--fatal-warnings`).
-///
-/// Reference: GNU ld 2.44 and 2.42 (`elflink.c`) warn "type and size of
-/// dynamic symbol `x' are not defined" only for a shared library's own
-/// untyped zero-sized definition, and not once any object calls it through
-/// the PLT (x86-64 `call nt@PLT`/`jmp nt`, AArch64 `bl`/`b`: no warning, even
-/// beside a GOT load of the same name; a GOT load or data word alone warns).
-/// Repro: (1) `ld -shared u.o` where u.o calls `foo@PLT` and loads
-/// `bar@GOTPCREL` with no library defining either: GNU silent, bald warns for
-/// both (so `-shared --fatal-warnings` fails); (2) `ld m.o libl.so` where m.o
-/// only calls `nt@PLT` and libl.so defines `nt` as a bare label: GNU silent,
-/// bald warns. Over-reach of the A34-DSOIN-08 repair (`bf9c68a376`).
-/// Offending code: `crates/bald-layout-dyn-imports/src/lib.rs` `classify`
-/// (warns for any `is_import`, including `DynamicSource::UNRESOLVED`, and
-/// ignores `RefFlags::PLT_CALL`).
+/// GNU ld 2.44 and 2.42 (`elflink.c`) warn "type and size of dynamic symbol
+/// `x' are not defined" only for a shared library's own untyped zero-sized
+/// definition, and not once any object calls it through the PLT (x86-64 `call
+/// nt@PLT`/`jmp nt`, AArch64 `bl`/`b`: no warning, even beside a GOT load of
+/// the same name; a GOT load or data word alone warns).
 #[test]
 fn gnu_untyped_dynamic_symbol_warning_skips_unresolved_and_called_names() {
     let case = Case::new();
@@ -91,22 +74,11 @@ fn gnu_untyped_dynamic_symbol_warning_skips_unresolved_and_called_names() {
     assert!(stderr.contains("type and size of dynamic symbol `nt' are not defined"), "{stderr}");
 }
 
-/// Severity: wrong-diagnostic (spurious warning; a valid link fails under
-/// `--fatal-warnings`).
-///
-/// Reference: GNU ld 2.44 and 2.42 (`ldelf_after_open`,
-/// `ldelf_stat_needed`) give "NAME.so.X, needed by L, may conflict with
-/// NAME.so.Y" only while loading what the DT_NEEDED search found for an
-/// entry, once per entry name: never for an entry a library on the command
-/// line answers, nor for one the search did not find (that one only gets
-/// "not found"). Repro: libA.so and libB.so need libfoo.so.1;
-/// (1) `ld m.o libA.so libfoo.so.2 libfoo.so.1`: GNU silent, bald warns;
-/// (2) `ld m.o libA.so libfoo.so.2` with libfoo.so.1 nowhere: GNU only "not
-/// found", bald adds "may conflict"; (3) `ld m.o libA.so libB.so libfoo.so.2
-/// -rpath-link d1`: GNU warns once (libA.so), bald twice. Over-reach of the
-/// A34-DSOIN-09 repair (`c21096a366`). Offending code:
-/// `crates/bald-layout-dyn-refs/src/lib.rs` `version_conflicts` (walks every
-/// kept library's every DT_NEEDED name).
+/// GNU ld 2.44 and 2.42 (`ldelf_after_open`, `ldelf_stat_needed`) give
+/// "NAME.so.X, needed by L, may conflict with NAME.so.Y" only while loading
+/// what the DT_NEEDED search found for an entry, once per entry name: never
+/// for an entry a library on the command line answers, nor for one the
+/// search did not find (that one only gets "not found").
 #[test]
 fn gnu_needed_version_conflict_warning_follows_the_search() {
     let case = Case::new();
@@ -140,22 +112,11 @@ fn gnu_needed_version_conflict_warning_follows_the_search() {
     assert!(stderr.contains("libfoo.so.1, needed by libA.so, may conflict with libfoo.so.2"), "{stderr}");
 }
 
-/// Severity: wrong-diagnostic (spurious warning under weak/common
-/// definitions; a missing one for a kept --as-needed library).
-///
-/// Reference: GNU ld 2.44 and 2.42 warn "type of symbol `foo' changed from
-/// 2 to 1 in c.o" when a regular definition replaces a shared one of
-/// another type, but `_bfd_elf_merge_symbol` sets `type_change_ok` when
-/// either definition is weak, and a common takes over a library's function
-/// silently; an --as-needed library counts once the link keeps it (its
-/// symbols stay loaded). Repro (x86-64, library `foo` FUNC, object `foo`
-/// OBJECT): `ld m.o libf.so cw.o` (weak object definition), `ld m.o libf.so
-/// cc.o` (`.comm foo`), `ld m.o libw.so co.o` (the library's `foo` weak):
-/// GNU silent, bald warns; `ld mb.o --as-needed libl2.so co.o` (mb.o needs
-/// libl2.so's `bar`): GNU warns, bald silent. Incomplete A34-DSOIN-11 repair
-/// (`c21096a366`). Offending code: `crates/bald-resolve-dso-types/src/lib.rs`
-/// `apply` (`conflict(kind, symbol.sym_type) && !libraries[provider].as_needed`:
-/// no rank or weakness test, every --as-needed library skipped).
+/// GNU ld 2.44 and 2.42 warn "type of symbol `foo' changed from 2 to 1 in c.o"
+/// when a regular definition replaces a shared one of another type, but
+/// `_bfd_elf_merge_symbol` sets `type_change_ok` when either definition is weak,
+/// and a common takes over a library's function silently; an --as-needed library
+/// counts once the link keeps it (its symbols stay loaded).
 #[test]
 fn gnu_shared_type_change_warning_follows_weakness_and_kept_as_needed_libraries() {
     let case = Case::new();

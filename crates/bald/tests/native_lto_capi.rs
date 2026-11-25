@@ -1,4 +1,3 @@
-//! Check what libLTO's C API can replace without the C++ resolution helper.
 use bald_llvm_lto::{Session, native::NativeInput};
 use bald_llvm_lto_types::CompileOptions;
 use bald_test_support_lto::{helper::native_helper, llvm_config_program, llvm_toolchain};

@@ -64,9 +64,6 @@ fn link(dir: &Path, threads: Option<usize>, out: &str) -> Vec<u8> {
     std::fs::read(dir.join(out)).unwrap()
 }
 
-/// Severity: reproducibility. Without an ifunc, bald ld.lld no longer
-/// replays lld's insertion ranks; its tables follow input order, which
-/// any thread count must reproduce byte for byte.
 #[test]
 fn ld_lld_output_is_identical_at_every_thread_count() {
     if !cfg!(target_arch = "x86_64") || !have("gcc") || !have("ar") {

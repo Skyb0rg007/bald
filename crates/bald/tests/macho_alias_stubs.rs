@@ -22,7 +22,6 @@ fn inner(unsafe_for_extensions: bool) -> String {
     )
 }
 
-/// An SDK whose `libc.tbd` and `libm.tbd` are `libSystem.tbd`, as symlinks or as copies.
 fn sdk(t: &Md, name: &str, symlinks: bool, unsafe_for_extensions: bool) -> PathBuf {
     let lib = t.path(&format!("{name}/usr/lib"));
     std::fs::create_dir_all(lib.join("system")).unwrap();

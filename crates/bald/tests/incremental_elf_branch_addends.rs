@@ -1,4 +1,3 @@
-//! Branch proofs must follow the complete destination, including the addend.
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, run};
 use bald_test_support_elf::elf_cache::assert_verdict;

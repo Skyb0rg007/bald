@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of loader-observed semantics (LOADERSEM): programs with
-//! shared libraries, linked by bald in either personality, run under the
-//! real glibc loader (natively on x86-64, under qemu-aarch64 for AArch64)
-//! and compared with the same objects linked by GNU ld 2.42/2.44 and LLD 23.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::cross::sysroot_path;
@@ -79,25 +75,6 @@ fn run(dir: &Path, image: &str, emulator: Option<(&str, &Path)>) -> Option<i32> 
 
 const X86_IFUNC: &str = ".text\n.type two,@function\ntwo: mov $2, %eax\n ret\n.type rx,@function\nrx: lea two(%rip), %rax\n ret\n.type xf,@gnu_indirect_function\n.set xf, rx\n";
 
-/// Severity: wrong-output (run time: the resolver runs instead of the
-/// function it selects; PIE executables and shared libraries segfault).
-/// Reference: an IFUNC called (or address-taken) in a dynamic output gets
-/// an `.iplt` entry whose `.igot` slot is filled by an `R_*_IRELATIVE`
-/// record. GNU ld 2.42/2.44 and LLD 23 write that record (in `.rela.plt`,
-/// or `.rela.dyn` when nothing else needs `.rela.plt`) whether or not the
-/// output has any `JUMP_SLOT`; the program returns 2.
-/// Repro: an executable `_start: call xf` with `xf` a local or global IFUNC
-/// whose resolver returns `two`, linked against a library it reaches only
-/// through the GOT (`mov other@GOTPCREL(%rip)`, as `-fno-plt` code and
-/// crt1.o do), so no PLT symbol exists: `ld a.o libo.so` (also `-pie`; and
-/// `ld -shared` of a library whose only PLT entry is a local IFUNC). bald's
-/// `.rela.dyn` reserves the slot but writes `R_X86_64_NONE`/`R_AARCH64_NONE`
-/// at offset 0, so the `.igot` slot keeps the resolver address: the non-PIE
-/// program exits with the low byte of `&two`, PIE and the library crash.
-/// The same happens to any gcc `-fno-plt` program with an IFUNC.
-/// Offender: crates/bald-output-dyn-relocs/src/lib.rs `write_ifunc_records`
-/// (since 3e375755f9 it writes the `.rela.dyn` IRELATIVEs only when there
-/// is no loader, while `write_iplt` returns early without `.rela.plt`).
 #[test]
 fn a34_loadersem_01_irelative_written_without_jump_slots() {
     let dir = scratch("irel");
@@ -161,22 +138,6 @@ fn a34_loadersem_01_irelative_written_without_jump_slots() {
     }
 }
 
-/// Severity: wrong-output (run time: a weak reference a later-loaded
-/// library defines stays null).
-/// Reference: `-z dynamic-undefined-weak`/`-z nodynamic-undefined-weak` are
-/// x86 emulation options in GNU ld; GNU ld 2.42 and 2.44 for AArch64 say
-/// "warning: -z nodynamic-undefined-weak ignored" and keep an executable's
-/// undefined weak reference dynamic, so a library that defines it at run
-/// time (`LD_PRELOAD`, or one loaded with `RTLD_GLOBAL` before a lazy use)
-/// binds it. Repro: `aarch64-linux-gnu-ld -z nodynamic-undefined-weak a.o
-/// libo.so` with `a.o` loading `wk@GOT` and returning `wk ? wk() : 1`;
-/// under `LD_PRELOAD=libp.so` (which defines `wk` returning 5) GNU's
-/// program exits 5, bald's (no `wk` in `.dynsym`, slot settled to 0) exits 1.
-/// This is the run-time half of the keyword set A34-GNUOPTS-19 repaired
-/// (`ibt`, `shstk`, `lam-u48`, ...): `nodynamic-undefined-weak` was left out.
-/// Offender: crates/bald-args-values/src/lib.rs `handle_z` (accepts the
-/// keyword on every target) and crates/bald-resolve-bind-undefined, which
-/// then settles the weak reference to zero.
 #[test]
 fn a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak() {
     let Some((qemu, sysroot)) = aarch64_runtime() else { return };

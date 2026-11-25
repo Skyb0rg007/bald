@@ -2,9 +2,7 @@
 //! In `--as-needed --start-group liba.a libb.so libc.a --end-group`, GNU ld
 //! keeps `libb.so` on the group's second pass, once a member of `libc.a`
 //! references it, and a third pass extracts the member of `liba.a` that its
-//! references need. bald replayed the kept library's references at its first
-//! read, so the second pass seemed to add no undefined name, the third pass
-//! was skipped, and the link failed: "libb.so: undefined reference to `g4'".
+//! references need.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;

@@ -1,8 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: the program headers of linker-script layouts,
-//! against GNU ld (bald run as ld) and lld (bald run as ld.lld).
-
 use bald_test_support_base::elf_core::{TestDir, run};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_harness::{write_file, x86_64_host};
@@ -32,7 +29,6 @@ fn hex(field: &str) -> u64 {
     u64::from_str_radix(field.trim_start_matches("0x"), 16).unwrap()
 }
 
-/// The program headers of `image`, in table order.
 fn phdrs(image: &Path) -> Vec<Phdr> {
     let listing = readelf_stdout(&["-lW"], image);
     listing
@@ -59,7 +55,6 @@ fn kinds(image: &Path) -> Vec<String> {
     phdrs(image).into_iter().map(|p| p.kind).collect()
 }
 
-/// The LOADs of `image` as (flags, p_align).
 fn loads(image: &Path) -> Vec<(String, u64)> {
     (phdrs(image).into_iter()).filter(|p| p.kind == "LOAD").map(|p| (p.flags, p.align)).collect()
 }
@@ -74,7 +69,6 @@ enum Linker {
     Lld,
 }
 
-/// Link `inputs` with `linker` into `t`/`name`.
 fn link(t: &TestDir, linker: Linker, args: &[&str], inputs: &[&Path], name: &str) -> Output {
     let program: PathBuf = match linker {
         Linker::Bald => bald_test_support_base::bald_executable(),
@@ -96,11 +90,10 @@ fn link(t: &TestDir, linker: Linker, args: &[&str], inputs: &[&Path], name: &str
 /// A dynamic image whose script leaves no room for the headers below its
 /// first section, and that has no interpreter (a PIE under
 /// `--no-dynamic-linker`, a shared library), gets no PT_PHDR from GNU ld or
-/// lld, and no entry in its place. bald wrote a PT_NULL where the PT_PHDR
-/// would have gone, run as ld and as ld.lld. With an interpreter the
-/// headers get a LOAD of their own below the first section, as in GNU ld
-/// (lld maps them nowhere and keeps PT_INTERP without PT_PHDR, an image
-/// glibc's loader cannot start), so PT_PHDR and PT_INTERP stay.
+/// lld, and no entry in its place. With an interpreter the headers get a
+/// LOAD of their own below the first section, as in GNU ld (lld maps them
+/// nowhere and keeps PT_INTERP without PT_PHDR, an image glibc's loader
+/// cannot start), so PT_PHDR and PT_INTERP stay.
 #[test]
 fn script_without_room_for_headers_writes_no_null_program_header() {
     if !x86_64_host() {
@@ -176,18 +169,17 @@ fn script_without_room_for_headers_writes_no_null_program_header() {
 }
 
 /// `-N` and `-n` turn off demand paging for script layouts too: GNU ld
-/// (`_bfd_elf_map_sections_to_segments` without D_PAGED) ends a segment
-/// only for a load-address break, a skipped page or loaded bytes after
-/// NOBITS ones, so code, read-only data and data a page apart make one RWE
-/// LOAD; lld ends one only where permissions change, and under `-N` every
-/// section is RWX, so one RWE LOAD there and R E, R, RW under `-n`. GNU
-/// ld's `-N` also makes code writable. bald made three page-aligned LOADs
-/// in every case. p_align is the widest
-/// section's alignment, as in both. GNU-mode Bald also preserves Linux page
-/// congruence so these fixed-VMA images execute. LLD mode packs nonpaging
-/// images as LLD does; such scripts need not be loadable by Linux's ELF loader.
-/// A separate SIZEOF_HEADERS control below gives every linker a runnable -N
-/// image without requiring LLD mode to use GNU's file-offset policy.
+/// (`_bfd_elf_map_sections_to_segments` without D_PAGED) ends a segment only
+/// for a load-address break, a skipped page or loaded bytes after NOBITS ones,
+/// so code, read-only data and data a page apart make one RWE LOAD; lld ends
+/// one only where permissions change, and under `-N` every section is RWX, so
+/// one RWE LOAD there and R E, R, RW under `-n`. GNU ld's `-N` also makes code
+/// writable. p_align is the widest section's alignment, as in both. GNU-mode
+/// Bald also preserves Linux page congruence so these fixed-VMA images execute.
+/// LLD mode packs nonpaging images as LLD does; such scripts need not be
+/// loadable by Linux's ELF loader. A separate SIZEOF_HEADERS control below
+/// gives every linker a runnable -N image without requiring LLD mode to use
+/// GNU's file-offset policy.
 #[test]
 fn script_layouts_follow_omagic_and_nmagic_segments() {
     if !x86_64_host() {

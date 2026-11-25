@@ -1,4 +1,3 @@
-//! Cheap data words are rebuilt while structural and patch caches remain usable.
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;
 

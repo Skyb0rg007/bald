@@ -19,7 +19,6 @@ fn uleb(bytes: &[u8], at: &mut usize) -> u64 {
     }
 }
 
-/// The function names of a module's name section, by index.
 fn function_names(module: &[u8]) -> Vec<(u64, String)> {
     let mut at = 8;
     while at < module.len() {

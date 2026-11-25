@@ -1,4 +1,3 @@
-//! Independent native input contracts, including mixed compiler generations.
 #![cfg(unix)]
 
 use bald_test_support_incremental::{compile_asm, fixture};

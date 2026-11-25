@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF `--as-needed` transitive dependency tests.
-
 use bald_test_support_dynamic::pie_as_needed::AsNeeded;
 
 #[test]

@@ -1,4 +1,3 @@
-//! Missing ELF patch records must preserve known-hash null reuse and full output.
 use std::process::Command;
 
 #[test]

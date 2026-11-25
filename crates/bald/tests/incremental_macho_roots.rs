@@ -1,4 +1,3 @@
-//! Localized Mach-O patches obey current roots and command-line requirements.
 #![cfg(unix)]
 use bald_test_support_base::bald_executable;
 use bald_test_support_incremental::checked;

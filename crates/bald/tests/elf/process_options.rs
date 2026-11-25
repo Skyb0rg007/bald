@@ -1,8 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: mold's process and tooling options (`--chroot`,
-//! `--repro`, `--perf`, `--quick-exit`, `--fork`, `--detach`).
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_dynamic::driver::assert_success;
 use std::os::unix::fs::FileTypeExt;
@@ -24,7 +21,6 @@ fn untar(tar: &Path, into: &Path) {
     output_ok(Command::new("tar").arg("xf").arg(tar).arg("-C").arg(into), "tar");
 }
 
-/// A root holding `/src/start.o`, `/libs/libbar.a` and `/src/exports.map`.
 fn chroot_tree(t: &mut TestDir) -> PathBuf {
     let root = t.path("root");
     for dir in ["src", "libs", "out"] {
@@ -132,8 +128,7 @@ fn repro_writes_a_reproducer_beside_the_output() {
 /// A reproduction replays from its tar alone, as ld.lld 23's does: its
 /// response file starts with `--chroot .`, so the absolute paths in a GROUP
 /// script (libc.so's) find their copies in the tar rather than the host's
-/// files, and `-Map` and `-o` keep only their file names. bald kept both
-/// absolute and left the GROUP's paths to the host.
+/// files, and `-Map` and `-o` keep only their file names.
 #[test]
 fn reproduce_replays_absolute_script_paths_from_the_tar() {
     if !elf_x86_64_host() {
@@ -379,12 +374,11 @@ fn a_fifo_beside_the_output_holds_no_relink_cache() {
 
 /// An output that is a symbolic link to `/proc/self/fd/1` (what
 /// `/dev/stdout` names) is written through, as GNU ld does: the bytes reach
-/// the linker's standard output, even when that is a regular file. bald
-/// replaced the link with a regular file, which done to `/dev/stdout`
-/// clobbered the system's. A link to a regular file is replaced by the
-/// output and its target left alone, as ld.bfd 2.42, gold and ld.lld do;
-/// bald wrote through it. A link to no file is written through: it stays,
-/// and the file it names is created, as in ld.bfd and gold.
+/// the linker's standard output, even when that is a regular file. A link
+/// to a regular file is replaced by the output and its target left alone,
+/// as ld.bfd 2.42, gold and ld.lld do. A link to no
+/// file is written through: it stays, and the file it names is created, as
+/// in ld.bfd and gold.
 #[test]
 fn symbolic_link_outputs_are_written_through() {
     if !elf_x86_64_host() {
@@ -463,10 +457,9 @@ fn ld_lld_replaces_a_symbolic_link_output() {
 }
 
 /// Symbolic links that never end are an error, as GNU ld's open reports
-/// them; bald stopped following and replaced the first link with the
-/// output. And `/dev/fd/3` is a link in `/proc` though its own directory is
-/// not: GNU ld writes through the descriptor, keeping the file's inode and
-/// its hard links, where bald followed the link and replaced the file.
+/// them. `/dev/fd/3` is a link in `/proc` though its own directory is not:
+/// GNU ld writes through the descriptor, keeping the file's inode and its
+/// hard links.
 #[test]
 fn symbolic_link_loops_and_descriptor_outputs() {
     if !elf_x86_64_host() {
@@ -516,7 +509,6 @@ fn symbolic_link_loops_and_descriptor_outputs() {
 /// An output reached through a symbolic link is still called by the name
 /// the command line gave: GNU ld (and ld.lld) write `link.out:` as the
 /// `--dependency-file` rule's target, which is what ninja checks for.
-/// bald named the link's target, and kept its relink cache beside it.
 #[test]
 fn symbolic_link_outputs_keep_their_name() {
     if !elf_x86_64_host() {
@@ -542,13 +534,12 @@ fn symbolic_link_outputs_keep_their_name() {
     assert!(!t.path("real/target.out.bald-cache").exists());
 }
 
-/// An input that is the output file itself is refused, as GNU ld refuses it
-/// ("input file 'a.o' is the same as output file"): named directly, through
-/// an output that is a symbolic link to it, through an input's own symbolic
-/// link of any name, from a `-T` linker script, or in a relocatable link
-/// (checked against ld.bfd 2.42). bald overwrote the input with the output. Like GNU ld,
-/// a hard link to an input and a `-l` search are not checked: the output
-/// replaces the name, and the input keeps its bytes.
+/// An input that is the output file itself is refused, as GNU ld refuses it ("input file
+/// 'a.o' is the same as output file"): named directly, through an output that is a
+/// symbolic link to it, through an input's own symbolic link of any name, from a `-T`
+/// linker script, or in a relocatable link (checked against ld.bfd 2.42). Like GNU ld, a
+/// hard link to an input and a `-l` search are not checked: the output replaces the
+/// name, and the input keeps its bytes.
 #[test]
 fn inputs_that_are_the_output_file_are_refused() {
     if !elf_x86_64_host() {

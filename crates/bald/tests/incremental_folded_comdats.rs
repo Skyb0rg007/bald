@@ -1,4 +1,3 @@
-//! Folded COMDATs are transformation inputs even without a copy job.
 use bald_test_support_incremental::{compile_asm, fixture, fresh_equal, link};
 
 #[test]

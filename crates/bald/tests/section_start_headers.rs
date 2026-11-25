@@ -27,9 +27,7 @@ fn gnu_headers_go_below_a_section_start_under_a_placed_text() {
         return;
     }
     let mut t = TestDir::new();
-    // The assembler's empty `.data` and `.bss` follow `.text`: their
-    // segment used to take the headers and run from the image base over
-    // `.far` ("share a page, which one would map over the other").
+    // The assembler's empty `.data` and `.bss` follow `.text`.
     let object = t.obj(
         "far.s",
         ".text\n.globl _start\n_start: call farfn\nret\n\

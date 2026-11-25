@@ -1,7 +1,3 @@
-//! GNU-personality symbol resolution: archives, --as-needed, COMMON, PROVIDE and script replay order.
-//!
-//! Each module holds the regression tests for one subject.
-
 mod as_needed_groups_repeated_archives;
 mod assert_demand_provide_readiness;
 mod assignment_provide_fuzzing;

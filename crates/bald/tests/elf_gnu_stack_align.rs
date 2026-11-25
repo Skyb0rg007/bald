@@ -18,7 +18,6 @@ fn stack_align(image: &Path) -> String {
     line.split_whitespace().last().unwrap().to_owned()
 }
 
-/// Link `object` into `t`/`name` with `program` and `args`.
 fn link(t: &TestDir, program: &Path, args: &[&str], object: &Path, name: &str) -> PathBuf {
     let image = t.path(name);
     let out =
@@ -33,9 +32,7 @@ fn has(program: &str) -> bool {
 
 /// GNU ld gives PT_GNU_STACK BFD's `elf_backend_stack_align`, 16 on every
 /// target bald links but SH (8, not checked here: no SH binutils), and lld
-/// gives 0. bald wrote 16 run as ld only for x86-64, and 0 everywhere else
-/// (i386, AArch64, RISC-V): run as ld it now follows GNU ld, run as ld.lld
-/// lld.
+/// gives 0.
 #[test]
 fn gnu_stack_alignment_follows_each_personality() {
     if !has("clang") {

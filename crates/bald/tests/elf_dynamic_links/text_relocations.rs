@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 TEXTRELRUN (round 17, strict criteria): text relocations in
-//! PIE and shared-library code and read-only data built from non-PIC
-//! objects under `-z notext`, linked by bald in both personalities and by
-//! GNU ld 2.44 / LLD 23 and run, each absolute reference checked at run time
-//! against the address its target has in the loaded image.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -106,27 +101,6 @@ _start:
  .section .note.GNU-stack,"",@progbits
 "#;
 
-/// Severity: wrong-output (category A, the library crashes when called).
-/// Reference: LLD 23.1.1 (`ld.lld -m elf_i386 -shared -z notext`) links
-/// non-PIC initial-exec code `movl x@indntpoff, %eax` (`R_386_TLS_IE`,
-/// the absolute address of `x`'s GOT slot) naming the library's own hidden
-/// or local thread-local with a symbol-less `R_386_TLS_TPOFF` slot and an
-/// `R_386_RELATIVE` text relocation on the instruction's address field
-/// (`DT_TEXTREL`), so the code loads the slot at its run-time address; GNU
-/// ld 2.44 and bald's GNU personality do the same, and the program below
-/// exits 0 with each of them.
-/// Repro: as below. bald as `ld.lld` writes the slot and its TPOFF record
-/// but no `R_386_RELATIVE` for the `movl`'s field, which keeps the slot's
-/// link-time address: the load faults (SIGSEGV) as soon as the library's
-/// getter runs. A preemptible thread-local gets its RELATIVE record; only
-/// non-interposable ones lose it.
-/// Offending code: `crates/bald-reloc-recovery/src/tls.rs::retain`, called
-/// from `crates/bald-layout-dyn-inputs/src/inputs.rs` in ld.lld mode when
-/// the output has TLS: it drops every absolute site whose target is a
-/// non-interposable TLS symbol, assuming the word holds a TLS offset, but
-/// an `R_386_TLS_IE` site (pushed by `bald-reloc-scan-i386` as an absolute
-/// site in PIC output) holds the GOT slot's address and needs its RELATIVE
-/// record.
 #[test]
 fn lld_i386_shared_notext_indntpoff_of_own_thread_local_gets_relative_text_relocation() {
     let loader = std::env::var_os("BALD_A34_I386_LOADER")
@@ -202,32 +176,6 @@ fn nameless_global_dynamic_symbols(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: broken output for a real consumer (category C).
-/// Reference: GNU ld 2.44 (`powerpc64le-linux-gnu-ld`, `sparc64-linux-gnu-ld`,
-/// `powerpc-linux-gnu-ld`) writes the dynamic records that a shared library
-/// needs for an absolute reference to one of its own non-preemptible
-/// symbols in a field a RELATIVE record cannot fill — ppc64 absolute
-/// `@highest/@higher/@high/@l` (or `@ha/@l`) instruction halves under
-/// `-z notext` (`R_PPC64_ADDR16_*`), or a misaligned pointer word
-/// (`R_PPC64_UADDR64`, `R_SPARC_UA64`, `R_PPC_UADDR32`) — against an
-/// `STB_LOCAL` `STT_SECTION` dynamic symbol of the target's output section
-/// (e.g. `.data + 0x20`). Every dynamic symbol past `sh_info` is global, and
-/// GNU ld rejects a global dynamic symbol with an empty name when it reads
-/// the library: "libt.so: corrupt symbol table ... error adding symbols:
-/// bad value".
-/// Repro: as below. bald's GNU personality names a nameless `STB_GLOBAL`
-/// `STV_HIDDEN` dynamic symbol (value 0, `st_shndx` of the first section)
-/// in those records as a load-bias anchor. The library itself loads and
-/// runs (glibc treats the hidden symbol as local), but GNU ld 2.44 refuses
-/// to link any executable or library against it ("corrupt symbol table";
-/// giving the anchor any name makes the same link succeed), so a library
-/// built by bald cannot be consumed by the GNU toolchain on ppc64, ppc32
-/// and sparc64.
-/// Offending code: `crates/bald-output-dyn-symbols/src/lib.rs` (the
-/// `dynamic.unaligned_base` symbol: `st_name: 0`, `STB_GLOBAL`), allocated
-/// after the globals by `crates/bald-layout-dyn/src/sections.rs::configure_dynamic_sections`
-/// whenever `counts.unaligned_relative` is non-zero
-/// (`crates/bald-layout-dyn-inputs/src/relocations.rs`).
 #[test]
 fn gnu_mode_shared_library_has_no_nameless_global_dynamic_symbol() {
     if !have("llvm-mc") || !have("readelf") {

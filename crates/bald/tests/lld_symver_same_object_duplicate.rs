@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Two bodies for `bar@@V3` and `bar@V3` are a duplicate definition in
-//! LLD, as in GNU ld, whether one object or two holds them. bald's LLD
-//! personality accepted the one-object pair and dropped `bar@V3`'s body.
+//! LLD, as in GNU ld, whether one object or two holds them.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;

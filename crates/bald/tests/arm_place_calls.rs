@@ -18,7 +18,6 @@ const CALLEES: &str = ".arch armv7-a\n.syntax unified\n.text\n\
     .arm\n.globl alabel\nalabel:\n\tbx lr\n\
     .thumb\n.globl other\n.type other, %function\n.thumb_func\nother:\n\tbx lr\n";
 
-/// The mnemonics of `_start`'s first four instructions.
 fn start_calls(image: &std::path::Path) -> Vec<String> {
     let out = Command::new("llvm-objdump").args(["-d", "--no-show-raw-insn", "--triple=thumbv7a"]).arg(image).output();
     let Ok(out) = out else {

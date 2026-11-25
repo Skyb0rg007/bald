@@ -1,4 +1,3 @@
-//! Current GC membership and ICF candidates must survive cached edits.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
 
 #[test]

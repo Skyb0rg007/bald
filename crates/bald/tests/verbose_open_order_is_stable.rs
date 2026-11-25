@@ -1,7 +1,5 @@
 #![cfg(target_os = "linux")]
-//! `--verbose` names each file the link tries to open. bald loaded inputs
-//! in parallel and printed the lines as each thread got there, so two
-//! identical links printed them in different orders. A verbose link now
+//! `--verbose` names each file the link tries to open. A verbose link now
 //! loads its inputs in order, as GNU ld does.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 

@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! A source-local reference keeps a native weak copy after an earlier IR definition wins its name.
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;

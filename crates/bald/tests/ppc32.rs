@@ -1,19 +1,4 @@
-//! 32-bit PowerPC (powerpc-linux-gnu: big-endian ELFCLASS32, RELA, the
-//! secure-PLT SysV ABI) tests.
-//!
-//! Where the host has `powerpc-linux-gnu-gcc` and `qemu-ppc`, these link real
-//! glibc C programs with bald (as the compiler driver's `ld`) and run them:
-//! static, dynamic and PIE executables, shared libraries built `-fpic` (GOT
-//! through r30 = `_GLOBAL_OFFSET_TABLE_`) and `-fPIC` (per-object `.got2`
-//! tables), eager and lazy binding, every TLS model, IFUNC, inline PLT
-//! calls (`-mlongcall`, `-fno-plt`), range-extension thunks, and forced
-//! unwinding (`pthread_exit`) through a library's and the executable's
-//! cleanup frames. The same objects go through GNU ld (and mold, when its
-//! reference binary is present) where a structural comparison says more
-//! than a program's output. Every test skips cleanly when the toolchain or
-//! the emulator is missing. (Debian ships no powerpc `g++`, so C++ is not
-//! linked here; the unwinding tests run the same `.eh_frame`/LSDA/
-//! personality machinery.)
+//! Debian ships no powerpc `g++`, so C++ is not linked here.
 
 use bald_test_support_base::cross::{Cross, Ld};
 

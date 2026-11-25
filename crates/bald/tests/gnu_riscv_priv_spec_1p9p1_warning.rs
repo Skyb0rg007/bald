@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld 2.44 warns "privileged spec version 1.9.1 can not be linked with
 //! other spec versions" when the abandoned 1.9.1 privileged spec meets
-//! another version in `.riscv.attributes`. bald merged them silently.
+//! another version in `.riscv.attributes`.
 use std::process::Command;
 
 fn object(dir: &std::path::Path, name: &str, version: (u32, u32, u32)) -> std::path::PathBuf {

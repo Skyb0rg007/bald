@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-9 differential testing with generated multi-file C/C++ programs
-//! (shared libraries, archives, dlopen plugins, symbol versioning, copy
-//! relocations, TLS, IFUNCs, `__start_`/`__stop_` registries) across
-//! x86-64, i386, AArch64 and RISC-V, gcc/clang and the GNU/ld.lld
-//! personalities. Each test is a reduction of a generated program whose
-//! link diverged from GNU ld 2.44 or LLD 23.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
@@ -42,28 +36,17 @@ fn bald_dir(t: &TestDir, name: &str) -> PathBuf {
     dir
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// A generated C++ program built with `g++ -flto -O2` divides two
-/// `unsigned __int128` values; the libcall `__udivti3` first appears in the
-/// LTO ltrans object. g++'s link line is `... -lstdc++ -lm -lgcc_s -lgcc
-/// -lc -lgcc_s -lgcc` under Ubuntu's default `--as-needed`, with the same
-/// libraries handed to the plugin as `-plugin-opt=-pass-through=`. Nothing
-/// needed `libgcc_s.so` before the plugin ran; on the post-LTO rescan of
-/// the pass-through libraries GNU ld 2.44 sees `libgcc_s.so.1`'s
-/// definition and then takes `__udivti3` from `libgcc.a(_udivdi3.o)`
-/// (`-Wl,-y,__udivti3` shows both): the program has a local
-/// `t __udivti3`, no `.dynsym` entry for it and no `GCC_3.0` version need.
-/// The same happens on AArch64 and RISC-V, for `__popcountdi2` at `-O0`,
-/// for `__clzdi2` on RISC-V, for i386 `__udivdi3`, for `g++ -shared -flto`
-/// libraries, and with `gcc -shared-libgcc`. bald binds the LTO reference
-/// to `libgcc_s.so.1` instead (`U __udivti3@GCC_3.0`, a `libgcc_s.so.1` `GCC_3.0` entry in
-/// `.gnu.version_r`), an interposable dynamic import GNU ld never creates.
-/// F1492's repair covers gcc's C order (`-lgcc` before `--as-needed
-/// -lgcc_s`) but not g++'s, where the unneeded as-needed DSO comes first.
-/// GNU also rescans the archives without pass-through options. A preceding
-/// `--no-as-needed` library instead remains the helper's provider. Every
-/// `g++ -flto` program that needs a libgcc helper is affected.
+/// A generated C++ program built with `g++ -flto -O2` divides two `unsigned __int128`
+/// values; the libcall `__udivti3` first appears in the LTO ltrans object. g++'s link line
+/// is `... -lstdc++ -lm -lgcc_s -lgcc -lc -lgcc_s -lgcc` under Ubuntu's default
+/// `--as-needed`, with the same libraries handed to the plugin as
+/// `-plugin-opt=-pass-through=`. Nothing needed `libgcc_s.so` before the plugin ran; on
+/// the post-LTO rescan of the pass-through libraries GNU ld 2.44 sees `libgcc_s.so.1`'s
+/// definition and then takes `__udivti3` from `libgcc.a(_udivdi3.o)` (`-Wl,-y,__udivti3`
+/// shows both): the program has a local `t __udivti3`, no `.dynsym` entry for it and no
+/// `GCC_3.0` version need. GNU also rescans the archives without pass-through options. A
+/// preceding `--no-as-needed` library instead remains the helper's provider. Every `g++
+/// -flto` program that needs a libgcc helper is affected.
 #[test]
 fn gnu_cxx_lto_libcall_prefers_libgcc_archive_over_unneeded_libgcc_s() {
     if !have("g++") {
@@ -135,22 +118,13 @@ fn gnu_cxx_lto_libcall_prefers_libgcc_archive_over_unneeded_libgcc_s() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// A generated AArch64 program (`aarch64-linux-gnu-gcc -O2 -flto
-/// -fno-pic -no-pie`) defines `int fn(int) __attribute__((ifunc("res")))`
-/// in the executable, takes its address (`int (*dp)(int) = fn;`) and links
+/// A generated AArch64 program (`aarch64-linux-gnu-gcc -O2 -flto -fno-pic
+/// -no-pie`) defines `int fn(int) __attribute__((ifunc("res")))` in the
+/// executable, takes its address (`int (*dp)(int) = fn;`) and links
 /// against a shared library that calls `fn`. GNU ld 2.44 exports `fn` as
 /// `STT_GNU_IFUNC` and, as it does for every output with IFUNC or
 /// `STB_GNU_UNIQUE` symbols, sets `EI_OSABI` to `ELFOSABI_GNU` (`file`:
-/// "GNU/Linux"). bald's LTO path exports the pre-canonicalization symbol:
-/// `.dynsym` has `fn` as type 10 at the resolver while `.symtab` has `fn`
-/// as `FUNC` at the canonical PLT entry, and the header stays
-/// `ELFOSABI_NONE` (SYSV), so the dynamic symbol's type is an undefined
-/// OS-specific value (`readelf`: "<OS specific>: 10") and the two symbol
-/// tables disagree about `fn`. Without `-flto` bald exports a consistent
-/// canonical `FUNC` (and SYSV is then right); x86-64 is unaffected and
-/// RISC-V behaves like AArch64.
+/// "GNU/Linux").
 #[test]
 fn gnu_aarch64_lto_exported_ifunc_without_gnu_osabi() {
     let gcc = "aarch64-linux-gnu-gcc";

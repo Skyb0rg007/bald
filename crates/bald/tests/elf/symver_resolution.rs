@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! Cold-link resolution across the spellings of a default-version symbol.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::readelf_stdout;

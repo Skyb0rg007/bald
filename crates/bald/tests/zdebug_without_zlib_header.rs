@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! bfd decompresses a legacy `.zdebug_*` section only when it starts with
 //! its "ZLIB" header, and keeps an empty or raw one as it is (LLD links it
-//! too). bald took every `.zdebug_` name as compressed and failed the link.
+//! too).
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

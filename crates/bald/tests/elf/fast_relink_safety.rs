@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: relinks the cache must not patch or reuse.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_elf::elf_cache::{FAST_A_ASM, FAST_START_ASM, assert_verdict, relink_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};

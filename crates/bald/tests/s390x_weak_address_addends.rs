@@ -1,4 +1,3 @@
-//! An unbound weak symbol's address arithmetic still includes its addend.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf, sym_addr};

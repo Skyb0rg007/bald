@@ -1,4 +1,3 @@
-//! Metadata-only proof refreshes keep their validated checksum, not stale data.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
 use bald_input_cache_format::{CacheEntryRecord, CacheHeader};

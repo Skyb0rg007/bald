@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! A relocation naming a symbol index past the symbol table, in an input
-//! section that is not allocated, is malformed input: reported, not a panic
-//! in an architecture's scan (AArch64's GOT relaxation read the symbol first).
 
 use bald_test_support_base::bald_executable;
 use std::process::Command;

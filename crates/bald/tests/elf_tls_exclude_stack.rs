@@ -33,7 +33,6 @@ fn link(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> Output {
 fn success(out: &Output) {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
-/// The address of `name` in the image's section headers.
 fn section_address(sections: &str, name: &str) -> u64 {
     let line = sections
         .lines()

@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-40 GNU-personality resolution and script-replay audit after the
-//! round-39 repair batch (ASSERT demand, PROVIDE readiness, COMMON owners),
-//! reduced to the inputs a project would ship.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -96,39 +93,15 @@ fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> O
     Some(outputs)
 }
 
-/// Severity: wrong-output (an extra archive member and its constructor;
-/// with a strong member definition, a rejection: `duplicate symbol`).
-/// Input: real-script (a board `vectors.ld` INSERT fragment, given with
-/// `-T` before the BSP archive that carries a weak default `vector_table`,
-/// with the application's own `vector_table` after it; the fragment checks
-/// the table with an `ASSERT` inside its output section or stores its
-/// address with `QUAD(vector_table)`; or a `stack.ld`-style `. = . +
-/// __stack_size;` with a weak absolute default `__stack_size` in the
-/// archive). Incomplete
-/// repair of
-/// audit36_script::gnu_implicit_script_assert_operand_does_not_extract_an_earlier_archive_member.
-///
 /// Rule (GNU ld 2.44, x86-64 and aarch64; -no-pie/-pie/-static/-shared; an
-/// INSERT fragment, a full `-T` script or an implicit script with
-/// SECTIONS): GNU ld's archive-demand pass (`open_input_bfds`) folds only
-/// symbol assignments. An `ASSERT` or `. = ASSERT(...)` inside an output
-/// section, any other assignment to `.` there (`. = . + size;`, `. =
-/// ALIGN(expr);`), a data statement (`QUAD(sym)`, `LONG(sym)`) and an output
-/// section address are not references when the archive is scanned, so
-/// `libbsp.a(bsp.o)` stays out and GNU ld prints `ctor app`, `main` (with no
-/// later definition it reports `undefined symbol `vector_table' referenced
-/// in expression`). A top-level `ASSERT`, which the round-39 repair covers,
-/// and a symbol assignment such as `x = vector_table;` in the section behave
-/// alike in both linkers.
-///
-/// bald counts all of those expressions as archive demand (an in-section
-/// `ASSERT` is parsed as `. = . + 0 * ASSERT(...)`): it extracts
-/// `libbsp.a(bsp.o)` and prints `ctor bsp` before `ctor app` (with a strong
-/// default it fails with `duplicate symbol: vector_table`).
-///
-/// Likely: `crates/bald-elf-expression-demand/src/lib.rs` `plan` (in GNU
-/// mode `SecCommand::Assign` to `.`, `SecCommand::Data` and the output
-/// section `addr`/`align`/`at` expressions feed `plan.reads`).
+/// INSERT fragment, a full `-T` script or an implicit script with SECTIONS):
+/// GNU ld's archive-demand pass (`open_input_bfds`) folds only symbol
+/// assignments. An `ASSERT` or `. = ASSERT(...)` inside an output section,
+/// any other assignment to `.` there (`. = . + size;`, `. = ALIGN(expr);`),
+/// a data statement (`QUAD(sym)`, `LONG(sym)`) and an output section address
+/// are not references when the archive is scanned, so `libbsp.a(bsp.o)`
+/// stays out and GNU ld prints `ctor app`, `main` (with no later definition
+/// it reports `undefined symbol `vector_table' referenced in expression`).
 #[test]
 fn gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand() {
     let table = |weak: &str, owner: &str| {
@@ -185,7 +158,6 @@ fn gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_
     }
 }
 
-/// The `NEEDED` entries of `object`.
 fn needed(object: &Path) -> Vec<String> {
     let out = run_ok(Command::new("readelf").arg("-dW").arg(object), "readelf -d");
     String::from_utf8_lossy(&out.stdout)
@@ -195,35 +167,13 @@ fn needed(object: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output (an extra `DT_NEEDED`: a plugin GNU ld leaves
-/// under-linked gains a dependency, and `ldd`/packaging tools see a library
-/// GNU ld drops). Input: compiler-generated (found by re-running round-39
-/// `cvz39.py` x86-64 LTO seed 1317, reduced; GCC 13 `-flto` and clang 18
-/// LLVMgold, x86-64 and aarch64, behave the same). Libraries placed before
-/// the objects (`LDFLAGS=-lfirst`) with Ubuntu's default `--as-needed`, and
-/// a later shared library that was linked without its own dependency, give
-/// this order. Incomplete repair of
-/// audit36_gnures::gnu_lto_rescan_does_not_revisit_an_as_needed_library_before_the_ir_objects
-/// (the reference there came from a regular object; here it comes from a
-/// later shared library).
-///
-/// Rule (GNU ld 2.44): `gcc -shared -flto -Wl,--as-needed -lfirst m.o
-/// -lplug u_ir.o`. When `libfirst.so` is read nothing references
-/// `first_helper`, so it is not needed; the later `libplug.so`'s undefined
-/// `first_helper` does not bring it back, and the LTO plugin's rescan after
-/// code generation starts at the first claimed IR file (`u_ir.o`, unrelated
-/// to either library), so it never returns to `libfirst.so`. The output's
-/// only `DT_NEEDED` is `libplug.so`. With `u_ir.o` compiled natively bald
-/// agrees.
-///
-/// bald, with any IR object on the line (before or after `m.o`), records
-/// `libfirst.so` in `DT_NEEDED` as well: the GNU-mode plugin-time
-/// `--as-needed` demand counts a later shared library's undefined symbol as
-/// demanding the earlier, already-dropped library.
-///
-/// Likely: `crates/bald-link-lto-plugin/src/runtime.rs` with
-/// `crates/bald-resolve-extract-demand` (`demanded`: DSO references after an
-/// as-needed library).
+/// GNU ld 2.44: `gcc -shared -flto -Wl,--as-needed -lfirst m.o -lplug
+/// u_ir.o`. When `libfirst.so` is read nothing references `first_helper`, so
+/// it is not needed; the later `libplug.so`'s undefined `first_helper` does
+/// not bring it back, and the LTO plugin's rescan after code generation
+/// starts at the first claimed IR file (`u_ir.o`, unrelated to either
+/// library), so it never returns to `libfirst.so`. The output's only
+/// `DT_NEEDED` is `libplug.so`.
 #[test]
 fn gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference() {
     if !tools(&["gcc", "readelf"]) {
@@ -275,34 +225,11 @@ fn gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_libra
     assert_eq!(outputs[1], outputs[0], "libfirst.so stays unneeded after the LTO rescan");
 }
 
-/// Severity: runtime (the program calls the static library's compat
-/// definition instead of the shared library's, and runs the member's
-/// constructor; with no shared definition bald links what GNU ld rejects).
-/// Input: compiler-generated (a static library whose member defines its
-/// function through `.symver f0_v2, f0@@V2`, as versioned libraries'
-/// static builds do, given before the objects as `LDLIBS` often is; found
-/// by re-running round-39 `cvz39.py` x86-64 seed 390 (`undefined symbol:
-/// h0@V1 referenced by libA1.a(e0.o)`), reduced; aarch64 behaves the same,
-/// and so does `f0@@V1` or any other default version).
-///
-/// Rule (GNU ld 2.44): an archive is searched only where it appears on the
+/// GNU ld 2.44: an archive is searched only where it appears on the
 /// command line (outside a group). `gcc -no-pie liba.a m.o -ld x.o`: when
 /// `liba.a` is read nothing is undefined, so `a.o` stays out; `m.o` calls
 /// `lib_init` from `libd.so`, and `x.o`'s later call to `f0` binds to
-/// `libd.so`'s `f0`. GNU ld prints `lib_init`, `f0 lib`. With a plain `f0`
-/// in `a.o`, or a non-default `f0@V2`, bald agrees.
-///
-/// bald goes back to the earlier archive for the default-version
-/// definition: it extracts `liba.a(a.o)`, runs its constructor and binds
-/// `f0` to it, printing `ctor archive`, `lib_init`, `f0 archive`. (Related
-/// to, but not the same path as, the open
-/// audit39_gnures::gnu_as_needed_library_read_before_a_symver_default_definition_stays_needed,
-/// where the default-version twin is counted too early for `--as-needed`;
-/// here it reopens an archive that was already passed.)
-///
-/// Likely: `crates/bald-resolve-symver` (the default-version twin of a
-/// lazy archive definition) as seen by the archive scan in
-/// `crates/bald-resolve-extract-*` / `crates/bald-resolve-scan-order`.
+/// `libd.so`'s `f0`. GNU ld prints `lib_init`, `f0 lib`.
 #[test]
 fn gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition() {
     let Some([reference, bald]) = gnu_and_bald(
@@ -333,34 +260,14 @@ fn gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition() {
     assert_eq!(bald, reference, "liba.a was passed before anything referenced f0");
 }
 
-/// Severity: rejection. Input: real-script (a board's complete `-T` script,
-/// a copy of `ld --verbose` that sets the usual overridable default
-/// `__stack_size = DEFINED(__stack_size) ? __stack_size : 0x800;`, given
-/// after a component's `stack.ld` INSERT fragment that supplies
-/// `PROVIDE(__stack_size = app_stack_size);` from the application's
-/// configuration archive); found by fresh `scrfz36`/`fz37` fuzzing, seed
-/// 600135, reduced (seeds 360014 and 530109 replayed from earlier rounds
-/// fail in the same INSERT-fragment-then-full-script order, with a wrong
-/// archive member and another rejection).
-///
-/// Rule (GNU ld 2.44, x86-64; -no-pie/-pie/-static): `gcc main.o
-/// -Wl,-T,stack.ld -Wl,-T,board.ld libcfg.a` (GNU ld only accepts the
-/// fragment before the full script it inserts into). `__stack_size` is
-/// referenced (by `main.o` and by the board script's own `DEFINED`
-/// default), so the fragment's PROVIDE is taken and its operand
-/// `app_stack_size` is demand when `libcfg.a` is scanned: `cfg.o` is
-/// extracted, and GNU ld prints `ctor cfg`, `stack=0x1000`. With the
-/// PROVIDE in an implicit script instead of the INSERT fragment both
-/// linkers agree.
-///
-/// bald fails with `the assignment to `__stack_size`: linker script:
-/// undefined symbol `app_stack_size` in a script expression`: the
-/// fragment's PROVIDE operand is not archive demand once the later full
-/// script assigns the same name.
-///
-/// Likely: `crates/bald-elf-expression-demand/src/lib.rs` (`definitions`
-/// cursor positions for a name assigned in an INSERT fragment and in the
-/// full script) / `crates/bald-resolve-script-opening/src/lib.rs`.
+/// GNU ld 2.44, x86-64; -no-pie/-pie/-static: `gcc main.o -Wl,-T,stack.ld
+/// -Wl,-T,board.ld libcfg.a` (GNU ld only accepts the fragment before the
+/// full script it inserts into). `__stack_size` is referenced (by `main.o`
+/// and by the board script's own `DEFINED` default), so the fragment's
+/// PROVIDE is taken and its operand `app_stack_size` is demand when
+/// `libcfg.a` is scanned: `cfg.o` is extracted, and GNU ld prints `ctor
+/// cfg`, `stack=0x1000`. With the PROVIDE in an implicit script instead of
+/// the INSERT fragment both linkers agree.
 #[test]
 fn gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand() {
     let Some(reference) = reference_gnu_ld() else {
@@ -407,31 +314,9 @@ fn gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand() 
     assert_eq!(bald, reference, "stack.ld's PROVIDE operand pulls libcfg.a(cfg.o)");
 }
 
-/// Severity: rejection. Input: real-script (a project `INSERT AFTER
-/// .rodata` fragment for a hook table whose end is aligned after the
-/// collected entries, `.hooks : { __hooks_start = .; KEEP(*(.hooks)) . =
-/// ALIGN(16); __hooks_end = .; }`, linked statically while no object
-/// contributes a hook yet); found by fresh `scrfz36`/`fz37` fuzzing, seed
-/// 600084 (`-static-pie`, `.extra1 : { *(.extra1) . = ALIGN(0x10); }`),
-/// reduced.
-///
 /// Rule (GNU ld 2.44, x86-64; `-static` and `-static-pie`; the `ALIGN`
-/// before or after the inputs, `KEEP` or not): the section has no input,
-/// so it is empty and GNU ld links; the program prints `main`. aarch64
-/// and riscv64 static links, x86-64 `-pie`/`-no-pie`, insertion after
-/// `.text`, `.eh_frame`, `.data` or `.bss`, and a body with data after the
-/// `ALIGN` all link in bald too. (Not
-/// audit38_script::gnu_relro_insert_with_an_align_after_its_inputs_settles:
-/// the section here is outside RELRO, the output is static, and the error
-/// differs; `INSERT AFTER .tbss` fails with that test's `INSERT addresses
-/// and program headers do not settle` instead.)
-///
-/// bald refuses the link: `the script's symbols do not settle: their
-/// expressions keep changing each other`.
-///
-/// Likely: `crates/bald-layout-insert-contract/src/lib.rs` (`empty_label` /
-/// `packing_alignment` for an empty description whose body is only an
-/// `ALIGN`) / `crates/bald-layout-script-pass` (the settling loop).
+/// before or after the inputs, `KEEP` or not): the section has no input, so
+/// it is empty and GNU ld links; the program prints `main`.
 #[test]
 fn gnu_static_empty_insert_section_with_an_align_after_rodata_settles() {
     if !Path::new("/usr/lib/x86_64-linux-gnu/libc.a").exists() {

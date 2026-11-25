@@ -1,4 +1,3 @@
-//! Crossing the prefilter threshold must not mix cached hash algorithms.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};

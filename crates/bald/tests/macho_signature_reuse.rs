@@ -1,4 +1,3 @@
-//! Full fallbacks may reuse only unchanged pages from the recorded predecessor.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::os::unix::fs::FileExt as _;

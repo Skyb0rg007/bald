@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: relr debug.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{bald_ok, readelf, readelf_stdout, sym_addr};
 use bald_test_support_base::python;
@@ -17,7 +15,6 @@ fn link(t: &TestDir, driver: &str, flags: &[&str], out: &Path, src: &Path, extra
     output_ok(with_bald(driver, t).args(flags).arg("-o").arg(out).arg(src).args(extra), "link");
 }
 
-/// Link `DEBUG_PROG` (in `src`) with `-g -O0` plus `extra`.
 fn link_debug(t: &TestDir, exe: &Path, src: &Path, extra: &[&str]) {
     link(t, "g++", &["-g", "-O0"], exe, src, extra);
 }

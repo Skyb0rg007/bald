@@ -1,7 +1,4 @@
-//! mold's symbol-policy and diagnostic options: `-z [no]dynamic-undefined-weak`,
-//! `-z start-stop-visibility`, `--start-stop`, `-z execstack-if-needed` and
-//! `--print-dependencies`. Expected outputs were taken from mold 2.42 on the
-//! same inputs.
+//! Expected outputs are mold 2.42's on the same inputs.
 
 use super::*;
 

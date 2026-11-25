@@ -1,4 +1,3 @@
-//! Constructor conversion must preserve ordinary same-shape body patching.
 #![cfg(unix)]
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{read_at_vmaddr, segments};

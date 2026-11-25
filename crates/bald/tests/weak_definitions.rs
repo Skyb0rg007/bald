@@ -1,5 +1,3 @@
-//! Weak declarations must use the definition selected by resolution.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout};
 use bald_test_support_elf_rewrite::retype_relocations;
@@ -200,7 +198,7 @@ fn loongarch_pcadd_pairs_reach_the_right_address_and_tls_slots() {
             let ty = if tls && word == 8 { ".type val,@tls_object" } else { "" };
             // A +4 addend checks that the high relocation adds A. The psABI
             // gives TLS_IE_PCADD_HI20 no A (GOT+IE-PC); `%ie_pcadd_hi20(val)`
-            // emits A = 0 and Bald refuses any other (F336), so IE uses 0.
+            // emits A = 0 and Bald refuses any other, so IE uses 0.
             let bias = if kind == "TLS_IE_" { 0 } else { 4 };
             let text = format!(
                 ".text\n.globl get\n.type get,@function\n{ty}\n.Lanchor:\nnop\nget:\n.reloc ., {PCADD_HI_STANDIN}, val+{bias}\npcaddu12i $a0, 0\nnop\n.reloc ., {PCADD_LO_STANDIN}, .Lanchor+4\naddi.w $a0, $a0, 0\n.size get,.-get\n"

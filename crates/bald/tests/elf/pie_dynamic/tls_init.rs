@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF PIE initializer, TLS, and symbol-versioning tests.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;

@@ -1,4 +1,3 @@
-//! Compact unwind rules remain significant without a personality or LSDA.
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_macho::macho::{Md, have_tools, sym_addr};
 

@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-47 regressions found by re-running the persistent ELF differential
-//! harnesses (scratchpad `harness/gnu`, `harness/lld`, `harness/incr`) with
-//! the current bald: configs whose behaviour matched the reference linker on
-//! the round-44 binary and diverge now.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -95,20 +91,6 @@ impl Case {
     }
 }
 
-/// Severity: runtime (the program reads 0 instead of the shared library's
-/// 12; it read 12 with bald a3b2db9acbb0, round 44). Input:
-/// compiler-generated (legacy `-fcommon` C under `-flto`: an IR main
-/// references `s`, a shared library weakly defines it, and a later IR object
-/// has a tentative definition of `s` that a function of it reads). GNU ld
-/// 2.44 lets the weak dynamic definition stand: the tentative definition
-/// becomes a COPY-relocated reference to the library's `s`, so every reader
-/// sees 12. bald now allocates a fresh zero `s` in the executable (no COPY
-/// relocation). Harness buckets `[gcc-lto pie] VIEW l.C1 bald=s:zero
-/// gnu=s:s.W & VIEW s.W bald=zero gnu=s.W & WINNER s bald=zero gnu=s.W`
-/// (also `n.W`, `l.C2`, and with clang 18 LLVMgold), minimal config
-/// `gcc/pie/-/l.U/s.W l.C1`; previously DYNSYM-only (binding of the
-/// exported `s`). A strong library definition or a native common still
-/// gives 12.
 #[test]
 fn gnu_lto_ir_common_after_a_weak_shared_definition_reads_the_library_value() {
     let Some(case) = Case::new() else { return };
@@ -126,20 +108,6 @@ fn gnu_lto_ir_common_after_a_weak_shared_definition_reads_the_library_value() {
     assert_eq!(bald, "s=12 m2=12\n", "the IR tentative definition must yield to the library's weak definition");
 }
 
-/// Severity: runtime (the program reads 0 instead of the library's 11 and
-/// the library is dropped from DT_NEEDED; bald a3b2db9acbb0 matched GNU ld).
-/// Input: compiler-generated (legacy `-fcommon` C under `-flto`: an IR main
-/// that only weakly references `s`, an `--as-needed` shared library that
-/// defines it, then an IR object with a tentative definition of `s`). GNU ld
-/// 2.44 lets the library's definition stand (the library becomes needed and
-/// the tentative definition a COPY-relocated reference to it). bald now
-/// allocates a fresh zero `s` and drops the library. Harness buckets
-/// `[gcc-lto pie] CTOR bald- n.D & VIEW l.C1 bald=s:zero gnu=s:n.D & WINNER
-/// s bald=zero gnu=n.D & NEEDED bald- n.D & DYNSYM s ...` (also `l.C2`, an IR
-/// weak member `b.W` before the common, `-shared` outputs and clang 18
-/// LLVMgold), minimal config `gcc/pie/-/l.WU/n.D l.C1`; these configs
-/// matched GNU ld before. With a strong reference in main it still links
-/// the library.
 #[test]
 fn gnu_lto_ir_common_after_an_as_needed_definition_a_weak_reference_names_keeps_the_library() {
     let Some(case) = Case::new() else { return };
@@ -158,20 +126,6 @@ fn gnu_lto_ir_common_after_an_as_needed_definition_a_weak_reference_names_keeps_
     assert_eq!(bald, "s=11 m2=11\n", "the IR tentative definition must yield to the as-needed library's definition");
 }
 
-/// Severity: runtime (the relinked program still contains an archive member
-/// nothing selects any more: its code runs and its weak-referenced function
-/// is non-null, unlike in a fresh link or under GNU ld). Input:
-/// compiler-generated (main stops reading a variable whose only provider is
-/// a tentative definition, `-fcommon`, in an archive member; the member also
-/// defines a function main references weakly). The re-placing relink
-/// (`after PatchProofFailed`) keeps the member; with an initialized
-/// definition instead of the COMMON it declines ("d no longer demands its
-/// selected archive member") and the full link drops the member. Harness
-/// (`harness/incr`) bucket `RUN lines p [gnu] path=REPLACE edit=M.U=-`,
-/// minimal config `gnu|pie|-|p=a|M:0----r------z,c:0-----------z,
-/// p:0-----------z|p.D=C;M.U=-`; the sampled config
-/// `gnu|static|-|p=a|...|p.D=C;c.b=1;M.U=-` matched a fresh link on bald
-/// a3b2db9acbb0 (round 44).
 #[test]
 fn incremental_relink_drops_an_archive_member_whose_common_main_no_longer_reads() {
     let Some(case) = Case::new() else { return };

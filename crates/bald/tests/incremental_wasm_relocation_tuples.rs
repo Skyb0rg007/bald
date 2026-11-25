@@ -1,4 +1,3 @@
-//! Independent 64-bit relocation addends cannot cancel in the patch proof.
 use bald_test_support_incremental::{compile_asm, fixture, fresh_equal, link};
 
 #[test]

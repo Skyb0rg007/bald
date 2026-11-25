@@ -1,5 +1,3 @@
-//! `.symver` names against version scripts, checked against GNU ld 2.42.
-
 use super::*;
 
 /// Compile `source` (C, or C++ when `name` ends in `.cc`), link it into a
@@ -474,7 +472,6 @@ fn relocatable_link_keeps_a_reference_beside_its_default_version() {
     }
 }
 
-/// The defined dynamic symbols of `library` as sorted `BIND NAME` lines.
 fn dynsym_defined(library: &Path) -> String {
     let symbols = readelf_stdout(&["--dyn-syms", "-W"], library);
     let mut defined: Vec<String> = symbols

@@ -33,7 +33,6 @@ fn link(t: &TestDir, flavor: &str, inputs: &[&Path], flags: &[&str]) -> PathBuf 
     image
 }
 
-/// The `width`-byte word at `at` in the output section `name`.
 fn section_word(image: &Path, name: &str, at: usize, width: usize, big: bool) -> u64 {
     let rows = readelf_stdout(&["-SW"], image);
     let row = rows

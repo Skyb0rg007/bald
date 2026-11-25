@@ -1,10 +1,8 @@
 #![cfg(target_os = "linux")]
 //! lld reads an `SHT_GROUP` as an array of 4-byte words and rejects other
 //! entry sizes, partial words, an empty group and an unknown flag word.
-//! LLD-mode bald accepted all four in a final link.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
-/// The file offset of the first `SHT_GROUP` section header.
 fn group_header(bytes: &[u8]) -> usize {
     let word = |at: usize, len: usize| bytes[at..at + len].iter().rev().fold(0usize, |v, b| v << 8 | usize::from(*b));
     let (shoff, shentsize, shnum) = (word(0x28, 8), word(0x3a, 2), word(0x3c, 2));

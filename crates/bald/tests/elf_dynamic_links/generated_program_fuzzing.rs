@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-8 differential testing with generated multi-file C/C++ programs:
-//! gcc driving GNU ld 2.44 against gcc driving bald (GNU personality), and
-//! clang driving LLD 23 against clang driving bald (ld.lld personality).
-//! Each test is a reduction of a generated program whose output or link
-//! result diverged from the reference linker.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
@@ -51,8 +46,6 @@ fn compile(compiler: &str, flags: &[&str], source: &Path, object: &Path) {
     ok(Command::new(compiler).args(flags).arg("-c").arg(source).arg("-o").arg(object), compiler);
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
 /// A generated program defined `__thread int t10
 /// __attribute__((tls_model("local-dynamic"))) = 46;` in an executable TU
 /// and was linked with `-Wl,--export-dynamic`. At `-O2` gcc 13 emits the
@@ -61,12 +54,7 @@ fn compile(compiler: &str, flags: &[&str], source: &Path, object: &Path) {
 /// a defined symbol is never preemptible, exported or not, so GNU ld 2.44
 /// relaxes LD to LE and the program prints 93 (LLD 23 and bald's ld.lld
 /// personality do too; without `--export-dynamic`, or with `-O0`'s GD
-/// sequence, bald links it). bald's GNU personality on x86-64 treats the
-/// exported definition as imported and refuses the link: "TLS access form
-/// R_X86_64_TLSLD against imported `tv` is not supported (only GD/IE for
-/// imported thread-locals)". The same happens with `-rdynamic` and with a
-/// `--dynamic-list` naming the variable, for PIE and non-PIE executables
-/// (i386, AArch64 and RISC-V GNU links succeed).
+/// sequence, bald links it).
 #[test]
 fn gnu_x86_64_exported_local_dynamic_tls_in_executable_links() {
     if !have("gcc") {
@@ -108,21 +96,16 @@ fn gnu_x86_64_exported_local_dynamic_tls_in_executable_links() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
 /// A generated program built for AArch64 with `-mcmodel=tiny -fPIE` loads
 /// the address of an IFUNC defined in another TU through the GOT with a
 /// literal load, `ldr x0, :got:ifn` (`R_AARCH64_GOT_LD_PREL19`, the tiny
 /// model's form of `adrp`+`ldr :got_lo12:`). In a PIE (or static PIE) the
 /// GOT slot of an IFUNC holds the resolved address via
 /// `R_AARCH64_IRELATIVE`; GNU ld 2.44 and LLD 23 link it and the program
-/// prints 43. bald refuses the link in both its GNU and ld.lld
-/// personalities with "error[malformed-input]: a GOT relocation in a
-/// non-allocated section, which has no GOT entry" (the relocation is in
-/// `.text`), whether the IFUNC is in the same TU or another. The same IFUNC
-/// reached through `R_AARCH64_ADR_GOT_PAGE` / `LD64_GOT_LO12_NC` (default
-/// code model), the same LD_PREL19 against an ordinary function, shared
-/// libraries and fixed-address `-fPIC` executables all link.
+/// prints 43. The same IFUNC reached through `R_AARCH64_ADR_GOT_PAGE` /
+/// `LD64_GOT_LO12_NC` (default code model), the same LD_PREL19 against an
+/// ordinary function, shared libraries and fixed-address `-fPIC`
+/// executables all link.
 #[test]
 fn aarch64_tiny_model_got_literal_load_of_ifunc_in_pie_links() {
     let gcc = "aarch64-linux-gnu-gcc";

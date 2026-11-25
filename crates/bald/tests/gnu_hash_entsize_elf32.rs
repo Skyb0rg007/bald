@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld gives `.gnu.hash` an sh_entsize of 4 in ELFCLASS32 outputs and 0
 //! in ELFCLASS64 ones (`arch_size == 64 ? 0 : 4` in bfd/elf.c); lld writes 0
-//! for both. GNU-mode bald wrote 0 everywhere.
+//! for both.
 use std::process::Command;
 
 fn entsize(dir: &std::path::Path, personality: &str, emulation: &str, object: &str) -> String {

@@ -1,4 +1,3 @@
-//! Changed inputs obey the full link's visibility, metadata and option policy.
 #![cfg(unix)]
 use bald_test_support_incremental::{cache, checked, compile_asm, fixture, link};
 use bald_test_support_macho::image::{c_str, le32, load_commands, read_at_vmaddr, symbol_table};

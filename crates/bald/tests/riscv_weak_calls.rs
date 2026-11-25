@@ -1,5 +1,3 @@
-//! Zero-target call rewrites depend on resolution, not a weak declaration.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, sym_addr};
 use bald_test_support_base::fs::make_file_link;

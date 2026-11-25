@@ -1,6 +1,3 @@
-//! Round-25 audit of dynamic symbol export controls and symbol versioning in
-//! shared libraries (version scripts, `.symver`, `-Bsymbolic*`, dynamic
-//! lists, `--exclude-libs`), against GNU ld 2.44 and LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
@@ -12,7 +9,6 @@ fn gnu_ld() -> std::path::PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_LD").map_or_else(|| "/opt/bald-test/binutils-2.44/bin/ld".into(), Into::into)
 }
 
-/// Compile C `text` as `name` into `<name>.o` with `-fPIC`.
 fn object(t: &TestDir, name: &str, text: &str) {
     std::fs::write(t.path(name), text).unwrap();
     output_ok(
@@ -49,25 +45,6 @@ fn symtab_bindings(t: &TestDir, output: &str, name: &str) -> Vec<String> {
     bindings
 }
 
-/// Severity: crash. Input: realistic version script plus a `--defsym` alias
-/// (a shared library that publishes an internal function under a public
-/// alias, `-Wl,--defsym=alias_fn=realfn`, and hides everything else with
-/// `V1 { global: alias_fn; local: *; };`; found while probing version
-/// scripts with linker-defined aliases).
-/// GNU ld 2.44 and LLD 23 classify each global by its own name: `alias_fn`
-/// is exported as `alias_fn@@V1` and stays GLOBAL in `.symtab`, while
-/// `realfn` becomes LOCAL; with the opposite script (`global: realfn`)
-/// `alias_fn` is the one made LOCAL. bald panics in both personalities
-/// (`assertion left == right failed: left: None, right: Some(Node(0))` at
-/// `crates/bald-layout-assign-records/src/lib.rs:210`) and writes no
-/// library. `localize_script_records` reads the version-script class that
-/// input parsing cached for the *defining input symbol* (`realfn`'s), but a
-/// `--defsym` alias's definition points at that same input symbol while its
-/// own name classifies differently; a build without debug assertions would
-/// use the cached class and give `alias_fn`/`realfn` the wrong `.symtab`
-/// binding. Introduced by the parse-time name classification of cc026cceb.
-/// A weak `name@@VER` overridden by a strong plain `name` from another object
-/// hits the same assertion in the ld.lld personality (second case below).
 #[test]
 fn defsym_alias_is_classified_by_its_own_name_when_localizing_symtab() {
     if !gnu_ld().exists() || !have("gcc") {
@@ -126,30 +103,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
 }
 
-/// Severity: runtime. Input: compiler-generated (a `clang -flto` shared
-/// library whose bitcode `core.o` keeps a weak fallback `backend_name()`
-/// and calls it, while the native `backend.o` provides the real backend as
-/// the default version, `.symver backend_name_v1,backend_name@@LIB_1.0`;
-/// the version script `LIB_1.0 { global: lib_report; local: *; };` hides
-/// everything else; found by fuzzing duplicate definitions under version
-/// scripts with LTO).
-/// LLD 23 lets the strong default-version definition `backend_name@@LIB_1.0`
-/// define `backend_name` and preempt the bitcode's weak copy, so the LTO
-/// output calls the native backend: the program prints `backend=native`,
-/// with or without LTO. bald's ld.lld personality does so without LTO, but
-/// with the weak definition in bitcode it keeps the IR copy prevailing once
-/// `local: *` hides the plain name (it is internalized and called
-/// directly), printing `backend=fallback`. With `global: *`, or with the
-/// plain name listed under `global:`, bald binds the native backend too;
-/// any other way of keeping the bitcode's plain name out of the exports
-/// fails the same way (`__attribute__((weak, visibility("hidden")))` on the
-/// fallback, or the fallback in a bitcode archive member hidden by
-/// `--exclude-libs=ALL`). The GNU personality with LLVMgold prints
-/// `fallback` too, where GNU ld 2.44 with the same plugin prints `native`.
-/// Likely the LTO symbol resolution handed to the plugin
-/// (`crates/bald-lto-resolution` / `crates/bald-lto-symbols`), which does not
-/// count a `name@@VER` native definition as preempting the IR's weak `name`
-/// when the version script localizes `name`.
 #[test]
 fn lld_strong_default_version_preempts_a_weak_bitcode_definition_under_local_star() {
     if !have("clang") || !have("gcc") {
@@ -204,23 +157,6 @@ fn lld_strong_default_version_preempts_a_weak_bitcode_definition_under_local_sta
     assert_eq!(results[1], results[0], "the weak bitcode fallback must lose to backend_name@@LIB_1.0");
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a shared library
-/// whose native `lib.o` exports `hook@@V4` via
-/// `.symver hook_v4,hook@@V4` and bundles a `clang -flto` static helper
-/// library `libhelper.a`, hidden with `--exclude-libs=ALL` as usual for
-/// bundled static libraries, whose member also carries a weak fallback
-/// `hook()`; found by fuzzing duplicate definitions under `--exclude-libs`
-/// with LTO).
-/// LLD 23 hides only what an excluded member itself provides: the helper's
-/// weak `hook` loses to `hook@@V4`, so `.dynsym` keeps `hook@@V4` (bald does
-/// too when `libhelper.a` is native code). With the helper in bitcode, bald's
-/// ld.lld personality drops `hook@@V4` from `.dynsym` (the program's own
-/// calls still reach `hook_v4`), so programs and libraries that link
-/// against the library and call `hook` fail with an undefined reference.
-/// The excluded member's name seems to hide whichever definition now owns
-/// it, instead of only a definition that member supplied (compare the
-/// native-member check `global.def` in another file `=> continue` in
-/// `crates/bald-elf-common-policy/src/lib.rs` `hide_excluded`).
 #[test]
 fn lld_excluded_bitcode_weak_fallback_does_not_hide_a_winning_default_version() {
     if !have("clang") || !have("llvm-ar") {

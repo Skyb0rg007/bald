@@ -1,13 +1,3 @@
-//! 32-bit ARM (EABI5, armhf) tests.
-//!
-//! Where the host has `arm-linux-gnueabihf-gcc` and `qemu-arm`, these link
-//! real glibc C and C++ programs with bald (as the compiler driver's `ld`)
-//! and run them: static, dynamic, PIE, shared libraries, ARM and Thumb code
-//! calling each other, every TLS model, IFUNC, and exceptions unwinding
-//! through `.ARM.exidx`. The same objects are linked with GNU ld where a
-//! structural comparison says more than the program's output. Every test
-//! skips cleanly when the toolchain or the emulator is missing.
-
 use bald_test_support_base::cross::{Cross, Ld};
 use bald_test_support_base::elf_tools;
 use bald_test_support_base::elf_tools::sym_addr;
@@ -552,7 +542,6 @@ fn arm_emulation_names_are_accepted() {
     }
 }
 
-/// The little-endian word at `addr` in the image `name`, through `.text`.
 fn text_word(t: &Cross, name: &str, addr: u64) -> u32 {
     let headers = t.readelf(&["-SW"], name);
     let (base, offset) = headers
@@ -910,7 +899,6 @@ fn cmse_source(third: bool) -> String {
     source + "\t.globl plain\n\t.type plain, %function\n\t.thumb_func\nplain:\n\tbl foo\n\tbx lr\n"
 }
 
-/// The import library's symbols, sorted: `(name, value, size, section)`.
 fn implib_symbols(t: &Cross, name: &str) -> Vec<String> {
     let mut symbols: Vec<String> = t
         .readelf(&["-sW"], name)
@@ -1106,7 +1094,6 @@ const VFP11_ARM: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.fpu vfpv3-d16\n\
      \tblx tf\n\tmov r7, #1\n\tsvc #0\n\t.ltorg\n\t.data\nfloats:\t.float 2.0, 3.0, 36.0\n";
 const VFP11_THUMB: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\
      \t.globl tf\n\t.type tf, %function\n\t.thumb_func\ntf:\tbx lr\n";
-/// An ARMv4T `bx r0` at `_start + 4`, to Thumb code exiting 42.
 const V4BX: &str = "\t.syntax unified\n\t.arch armv4t\n\t.arm\n\t.globl _start\n_start:\n\
      \tadr r0, tf+1\n\tbx r0\n\t.thumb\n\t.thumb_func\ntf:\tmovs r0, #42\n\tmovs r7, #1\n\
      \tsvc #0\n";
@@ -1117,7 +1104,6 @@ const VLDMDB: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.fpu vfpv3-d16\n\t.t
      \tvmov r2, s15\n\tsub r0, r2, r1\n\tadds r0, r0, #27\n\tmovs r7, #1\n\tsvc #0\n\
      \t.ltorg\n\t.data\nwords:\n\t.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n\
      \t.word \\n\n\t.endr\nwords_end:\n";
-/// A Cortex-A8 erratum branch at `_start + 0xffe` to `_start + 0x800`.
 const A8: &str = "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.text\n\t.balign 4096\n\
      \t.globl _start\n\t.type _start, %function\n\t.thumb_func\n_start:\n\tb.w 1f\n\
      \t.org 0x800\n2:\tmovs r0, #42\n\tmovs r7, #1\n\tsvc #0\n\
@@ -1304,7 +1290,7 @@ fn an_erratum_stub_out_of_branch_range_is_an_error() {
         return;
     };
     // The site's own section is longer than a `b.w` reaches, and the stub
-    // goes after it: GNU ld crashes, and bald used to leave the site alone.
+    // goes after it: GNU ld crashes.
     t.write("far.s", &format!("{A8}\t.space 17 << 20\n"));
     t.tool("as", &["far.s", "-o", "far.o"]);
     let out = t.bald(&["--no-fork", "-o", "far", "far.o"]);
@@ -1948,10 +1934,7 @@ fn a_thunks_unwind_entry_lies_within_the_scripts_bounds() {
 
 /// A range thunk after code no input describes needs no unwind entry of its
 /// own: GNU ld's walk drops its CANTUNWIND after the one that code gets, and
-/// its table holds no more. bald reserved an entry for every thunk group
-/// and filled the room by repeating the last entry, so the table between
-/// `__exidx_start` and `__exidx_end` ran one entry longer than ld.bfd's
-/// and ld.lld's.
+/// its table holds no more.
 #[test]
 fn a_thunk_after_undescribed_code_takes_no_unwind_room() {
     let ld = "arm-linux-gnueabihf-ld";
@@ -2081,8 +2064,7 @@ fn arm_state_calls_reach_thirty_two_megabytes() {
 }
 
 /// A thunk jumps to the symbol plus the branch's addend, so the branch
-/// enters it at its start: `bl far+8` used to land 8 bytes into the thunk
-/// (its literal, from ARM; its ARM half, from Thumb).
+/// enters it at its start.
 #[test]
 fn thunked_branches_with_addends_enter_their_thunks() {
     let dir = tempfile::tempdir().unwrap();

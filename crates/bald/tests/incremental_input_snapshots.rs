@@ -1,4 +1,3 @@
-//! Raw small inputs retain identity/digest checks across full replans and patches.
 #![cfg(target_os = "linux")]
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;

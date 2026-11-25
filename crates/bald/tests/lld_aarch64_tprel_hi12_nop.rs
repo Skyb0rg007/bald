@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD writes a local-exec `add xN, xN, #:tprel_hi12:v` whose high part is
 //! zero as a `nop` (unless --no-relax, or when the registers differ).
-//! bald's LLD personality kept the `add`.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;

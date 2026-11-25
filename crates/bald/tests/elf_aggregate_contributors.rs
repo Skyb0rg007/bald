@@ -1,11 +1,5 @@
 #![cfg(target_os = "linux")]
 
-//! Image-wide aggregates (ff79dcc5d:CORRECTNESS-BACKLOG.md D9): each one is reduced over
-//! the reference's own contributor population. Every case links with GNU ld
-//! 2.44 and the pinned LLD and with Bald in the same personality, then
-//! compares the stack header, the stack note of a partial link and the x86
-//! feature property.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_elf::elf_script::system_ld;

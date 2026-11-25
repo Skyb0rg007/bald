@@ -1,5 +1,3 @@
-//! The additional target paths must patch ordinary edits and agree with a
-//! scratch link, including ordinary PPC64LE and s390x code edits.
 use std::path::Path;
 use std::process::{Command, Output};
 

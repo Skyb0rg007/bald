@@ -3,10 +3,8 @@
 //! `.eh_frame_hdr`, `.eh_frame`, `.sframe`, `.gcc_except_table`,
 //! `.gnu_extab`, `.exception_ranges` and then its notes; LLD 23 keeps input
 //! sections (`.gcc_except_table` among them) in input order and appends its
-//! synthetic `.eh_frame_hdr` and then `.eh_frame`. bald put
-//! `.gcc_except_table` before `.eh_frame` and `.eh_frame` before
-//! `.eh_frame_hdr` in both personalities. Every image must still catch a
-//! C++ exception.
+//! synthetic `.eh_frame_hdr` and then `.eh_frame`. Every image must still
+//! catch a C++ exception.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

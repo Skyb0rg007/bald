@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-27 audit: neighbours of the GNU PROVIDE / DEFINED / root-library repairs (e080c225c, ecd661f83, c715c2e13).
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -72,7 +71,6 @@ impl Case {
         ok
     }
 
-    /// Link with `gcc -B<linker>/` and run the program.
     fn run(&self, linker: &str, args: &[&str]) -> Result<String, String> {
         let exe = self.dir.join(format!("{linker}.out"));
         let result = Command::new("gcc")
@@ -93,29 +91,11 @@ impl Case {
     }
 }
 
-/// Severity: wrong-output. Input: realistic script (the heap-default idiom
-/// of `audit25_native::gnu_defsym_over_an_object_definition_keeps_the_script_provide_inactive` -
-/// a script `PROVIDE(heap_base = small_heap);` and a later
-/// `-Wl,--defsym=heap_base=big_heap` - in a `gcc -flto` build where the
-/// object that defines `heap_base` itself is an IR object; found probing
-/// c715c2e13 with LTO inputs; clang `-flto` (LLVMgold), a plain override
-/// script `heap_base = big_heap;` instead of the `--defsym`, and aarch64
-/// GNU ld 2.44 behave the same).
-///
-/// GNU ld's PROVIDE defines its name only when it is referenced and not
-/// defined by a regular object. The IR object `own.o` defines `heap_base`
-/// (and so does its LTO replacement), so the PROVIDE never fires and the
-/// `--defsym` replaces the object's definition: GNU ld 2.44 prints `big`
-/// for both the `INSERT` script and an implicit script whose PROVIDE
-/// names an undefined symbol (`PROVIDE(heap_base = board_heap);`). c715c2e13
-/// keeps the PROVIDE inactive only when the displaced definition is a
-/// native section, COMMON or absolute one. With the definition in an IR
-/// object bald still activates the PROVIDE: the `INSERT` link prints
-/// `small` and the implicit one is refused "undefined symbol `board_heap`
-/// in a script expression". With a native `own.o` both linkers print `big`.
-/// Likely: crates/bald-resolve-defsym/src/explicit.rs (`inject`: the
-/// displaced-definition check consults `originals`, which holds no
-/// section definition for a name an IR object defines before LTO).
+/// GNU ld's PROVIDE defines its name only when it is referenced and not defined by a regular
+/// object. The IR object `own.o` defines `heap_base` (and so does its LTO replacement), so the
+/// PROVIDE never fires and the `--defsym` replaces the object's definition: GNU ld 2.44 prints
+/// `big` for both the `INSERT` script and an implicit script whose PROVIDE names an undefined
+/// symbol (`PROVIDE(heap_base = board_heap);`). With a native `own.o` both linkers print `big`.
 #[test]
 fn gnu_defsym_over_an_ir_object_definition_keeps_the_script_provide_inactive() {
     let Some(case) = Case::new() else {
@@ -154,31 +134,7 @@ fn gnu_defsym_over_an_ir_object_definition_keeps_the_script_provide_inactive() {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (the override-or-default
-/// idiom `PROVIDE(p0 = DEFINED(p0) ? p0 : t3);` in a script passed ahead
-/// of the objects, as `LDFLAGS` are - `gcc -Wl,-T,defaults.ld main.o b.o
-/// libs1.so` with an `INSERT` script, or `gcc defaults.ld main.o ...` with an
-/// implicit one - and a shared library that also defines `p0`; round-27
-/// PROVIDE fuzzer seed 271363 (x86-64: `p1 = DEFINED(p1) ? p1 : p2;` read
-/// before any reference to `p1`, both names from a shared library, bald
-/// segfault) led here while probing e080c225c; `PROVIDE_HIDDEN`,
-/// `--as-needed`, `-no-pie` and aarch64 GNU ld 2.44 behave the same).
-///
-/// This is the round-23 rule of
-/// `audit23_provide::gnu_self_defined_provide_before_a_defining_library_takes_its_default`
-/// with the script before the first reference: GNU ld's ELF PROVIDE
-/// overrides a definition that only a shared library supplies (the symbol
-/// is referenced by `main.o` and not defined by a regular object), and in
-/// the final pass `DEFINED(p0)` is false because no earlier statement
-/// defined it, so `p0` becomes `t3`. GNU ld 2.44 prints `main`, `t3@b_t3`
-/// wherever the script is placed. bald gets this right with the script
-/// after `main.o`, but with the script first it defines `p0` as the
-/// absolute value 0 (`nm`: `0 A p0`): `main` calls address 0 and crashes.
-/// Likely: crates/bald-layout-script-state/src/lib.rs (`LayoutEnv::defined`:
-/// the positional DEFINED(self) guard requires `provided_at` facts, which a
-/// script read before any reference to its name does not record, so the
-/// later library's definition makes `DEFINED(p0)` true and `p0` reads its
-/// own placeholder).
+/// GNU ld 2.44 prints `main`, `t3@b_t3` wherever the script is placed.
 #[test]
 fn gnu_self_defined_provide_ahead_of_the_objects_takes_its_default_over_a_library() {
     let Some(case) = Case::new() else {
@@ -214,29 +170,13 @@ fn gnu_self_defined_provide_ahead_of_the_objects_takes_its_default_over_a_librar
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` build that
-/// mixes LTO and non-LTO objects - `gcc -flto main.o ir1.o native.o
-/// defaults.ld ir2.o`, with `native.o` defining the hook `p1` and the
-/// implicit script supplying the fallback `PROVIDE(p1 = t2);`; re-running
-/// the round-25 native PROVIDE fuzzer, seed 250017 (riscv64; the native
-/// definer and an IR member come from one archive, the IR member pulled in
-/// the archive's rescan), reduced; an `INSERT` script, `PROVIDE_HIDDEN`, `-static`,
-/// clang `-flto` (LLVMgold) and aarch64 GNU ld 2.44 behave the same).
-///
-/// GNU ld evaluates the PROVIDE at its command-line position: the regular
-/// object `native.o` already defines `p1` there, so the PROVIDE is not
-/// taken and the program prints `p1 native`. bald takes the PROVIDE and
-/// binds `p1` to `t2` (`t2 default`): a strong definition from an ordinary
-/// object is silently replaced. It needs an IR file before the native
-/// definer and an IR file right after the script: without `ir2.o`, or with
-/// `native.o` before `ir1.o`, bald agrees. That points at the LTO position
-/// remapping: the script's position is anchored to the following input
-/// `ir2.o`, which LTO replaces, and is remapped to the start of the
-/// generated LTO objects - the position of the first IR file `ir1.o` -
-/// which moves the PROVIDE ahead of `native.o`.
-/// Likely: crates/bald-elf-prepare/src/positions.rs (`remap`: a position
-/// whose input was an IR file becomes `generated.0`, the first IR file's
-/// slot, instead of staying after the native inputs that preceded it).
+/// GNU ld evaluates the PROVIDE at its command-line position: the regular object
+/// `native.o` already defines `p1` there, so the PROVIDE is not taken and the
+/// program prints `p1 native`. That points at the LTO position remapping: the
+/// script's position is anchored to the following input `ir2.o`, which LTO
+/// replaces, and is remapped to the start of the generated LTO objects - the
+/// position of the first IR file `ir1.o` - which moves the PROVIDE ahead of
+/// `native.o`.
 #[test]
 fn gnu_lto_provide_after_a_native_definition_stays_inactive_when_an_ir_file_follows() {
     let Some(case) = Case::new() else {
@@ -261,29 +201,13 @@ fn gnu_lto_provide_after_a_native_definition_stays_inactive_when_an_ir_file_foll
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` object
-/// whose unused helper calls a hook that an implicit script defaults with
-/// `PROVIDE(p1 = t3);`, followed by a native archive that also implements
-/// the hook beside a constructor: `gcc -flto main.o a01.o defaults.ld
-/// libextra.a`; re-running the round-25 native PROVIDE fuzzer, seed 250517
-/// (aarch64, `PROVIDE_HIDDEN`; the member's own undefined reference made
-/// bald refuse the link "undefined symbol: p0 >>> referenced by
-/// liba1.a(a11.o)"), reduced; clang `-flto` (LLVMgold) behaves the same).
-///
 /// GNU ld evaluates the PROVIDE at its position against the claimed IR
 /// symbols: `a01.o`'s IR references `p1`, which is undefined there, and
 /// `t3` is defined, so the script defines `p1` and `libextra.a(extra.o)` is
 /// never extracted, neither before nor in the post-plugin rescan (where
 /// `p1` is already defined). That the LTO output no longer calls `p1`
 /// (`helper_p1` is dropped as unused) does not matter. GNU ld 2.44 prints
-/// `main` and `t3@a01`. bald extracts `extra.o`: its constructor runs
-/// (`ctor extra`), although `p1` still gets the PROVIDE's value. With a
-/// native `a01.o`, or when the program calls the IR helper, bald agrees.
-/// Likely: crates/bald-elf-provide-facts/src/positional.rs /
-/// crates/bald-resolve-extract-demand (positional PROVIDE facts are taken
-/// from the post-LTO references, where `p1` is no longer referenced, while
-/// the claimed IR reference still seeds archive extraction after the
-/// script).
+/// `main` and `t3@a01`.
 #[test]
 fn gnu_provide_taken_for_an_ir_reference_keeps_a_later_archive_member_out() {
     let Some(case) = Case::new() else {
@@ -318,25 +242,11 @@ fn gnu_provide_taken_for_an_ir_reference_keeps_a_later_archive_member_out() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (a program that pins its
-/// call with `__asm__(".symver f3,f3@L2_1")` to the version a shared
-/// library currently exports as default (`f3@@L2_1`), linked with a script
-/// default `PROVIDE(f3 = mine);`; round-25 native fuzzer seed 2072, which
-/// matched GNU ld 2.44 in round 25 and now diverges, reduced; `PROVIDE_HIDDEN`, an `INSERT` script, a script
-/// ahead of the objects and glibc's default `memcpy@GLIBC_2.14` with
-/// `PROVIDE(memcpy = fast_copy);` behave the same on x86-64).
-///
-/// A reference pinned to a library's default version names the same
-/// symbol as the unversioned name: GNU ld's ELF PROVIDE
-/// takes over the shared library's default-version definition, and the
-/// pinned reference binds to the script's definition. GNU ld 2.44 prints
-/// `local mine` and imports no `f3`. (Only a pin to a non-default version,
-/// `audit25_native::gnu_provide_is_not_activated_by_a_version_pinned_reference`,
-/// stays with the library.) bald keeps the pinned reference as an import
-/// of `f3@L2_1` and calls the library (`L2:f3`), while also defining a
-/// local `f3` nothing uses.
-/// Conditional activation must recognize demand for the provider's default
-/// alias before final version folding; non-default pins stay independent.
+/// A reference pinned to a library's default version names the same symbol as the unversioned name: GNU ld's
+/// ELF PROVIDE takes over the shared library's default-version definition, and the pinned reference binds to
+/// the script's definition. GNU ld 2.44 prints `local mine` and imports no `f3`. Conditional activation must
+/// recognize demand for the provider's default alias before final version folding; non-default pins stay
+/// independent.
 #[test]
 fn gnu_script_definition_answers_a_reference_pinned_to_the_default_version() {
     let Some(case) = Case::new() else { return };

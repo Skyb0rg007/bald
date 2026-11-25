@@ -1,8 +1,6 @@
 //! lld-link's `-output-def:` leaves forwarded exports unmarked: they have no
-//! symbol to classify. bald classified them by their RVA, which points at
-//! the forwarder string in `.edata`, and so wrote them as `DATA`. A `.def`
-//! `SECTIONS` directive in lld-link mode was also reported with a Rust
-//! debug value instead of its name.
+//! symbol to classify. A `.def` `SECTIONS` directive in lld-link mode was
+//! also reported with a Rust debug value instead of its name.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use std::process::Command;

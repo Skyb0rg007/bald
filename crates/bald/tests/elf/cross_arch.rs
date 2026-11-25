@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: cross arch.
-
 use std::process::Command;
 
 use bald_test_support_base::cross::sysroot_path;
@@ -347,9 +345,7 @@ fn local_exec_tls_against_a_library_thread_local_is_refused() {
 
 /// A word in an executable's writable data naming a weak symbol nothing
 /// defines is the loader's to fill, as lld and GNU ld leave it: it reads 0,
-/// or a definition preloaded at run time. Each pointer is the program's only
-/// reference to its symbol, on the targets whose scanners once missed it
-/// (and panicked writing its record).
+/// or a definition preloaded at run time.
 #[test]
 fn weak_undefined_words_follow_target_runtime_binding_defaults() {
     if !x86_64_host() {

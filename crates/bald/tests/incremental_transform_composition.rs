@@ -1,4 +1,3 @@
-//! F168: independently changing folded targets and compression must compose.
 #![cfg(not(windows))]
 use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link};
 use std::process::Command;

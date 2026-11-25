@@ -1,6 +1,3 @@
-//! Malformed inputs found by `scripts/fuzz-link-inputs.py` and the relocation
-//! fuzzer: each must end in a malformed-input error, never a panic or a signal.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

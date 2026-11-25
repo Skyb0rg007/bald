@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-4 neighbourhood sweep: rules that earlier audit tests record as
-//! broken (or that recent commits repaired) in one place, checked against
-//! other architecture backends, personalities and output kinds.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -15,7 +12,6 @@ struct Dir {
 }
 
 impl Dir {
-    /// A scratch directory, or `None` when a required tool is missing.
     fn new(tools: &[&str]) -> Option<Self> {
         for tool in tools {
             if !available(tool) {
@@ -30,7 +26,6 @@ impl Dir {
         self.dir.path().join(name)
     }
 
-    /// Assemble `source` for `triple` with clang's integrated assembler.
     fn asm(&self, triple: &str, name: &str, source: &str) -> PathBuf {
         let src = self.path(&format!("{name}.s"));
         std::fs::write(&src, source).unwrap();
@@ -47,7 +42,6 @@ impl Dir {
         obj
     }
 
-    /// Compile C `source` for `triple` with clang (`-O1 -fPIC`).
     fn cc(&self, triple: &str, name: &str, source: &str) -> PathBuf {
         let src = self.path(&format!("{name}.c"));
         std::fs::write(&src, source).unwrap();
@@ -129,23 +123,6 @@ fn writable_pc_relative_word_stays_dynamic(triple: &str, emulation: &str, words:
     assert!(failures.is_empty(), "{triple}: GNU ld keeps writable PC-relative words dynamic:\n{}", failures.join("\n"));
 }
 
-/// Severity: wrong-output. Input: realistic-asm.
-/// GNU ld's 64-bit PowerPC backend eliminates a copy relocation when every
-/// non-GOT reference to a shared library's variable sits in a writable
-/// section (`ppc64_elf_adjust_dynamic_symbol`, ELIMINATE_COPY_RELOCS): a
-/// PC-relative word in `.data` (`.long obj - .`, `.quad obj - .`) becomes a
-/// dynamic `R_PPC64_REL32`/`R_PPC64_REL64 obj` and `obj` stays undefined in
-/// `.dynsym` (powerpc64le-linux-gnu-ld, `-no-pie` and `-pie`). bald's GNU
-/// personality keeps absolute words dynamic (`.quad obj` →
-/// `R_PPC64_ADDR64`), but sends the PC-relative forms the direct-reference
-/// way: an `R_PPC64_COPY obj`, a `.bss` copy sized from link-time metadata
-/// and `obj` defined in the executable (in a PIE too), so the library's own
-/// data is shadowed. The ppc64 counterpart of the x86-64 finding
-/// `x86_64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic`, in a
-/// separate backend: `crates/bald-reloc-scan-ppc64/src/lib.rs` (`address_form`
-/// lists `R_PPC64_REL32`/`REL64`, whose DSO data targets become
-/// `ImportKind::AbsRef` + `Direct`). Reference: GNU ld 2.42 (no 2.44 ppc64
-/// cross ld is installed; the rule predates both).
 #[test]
 fn ppc64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
     writable_pc_relative_word_stays_dynamic(
@@ -155,18 +132,6 @@ fn ppc64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
     );
 }
 
-/// Severity: wrong-output. Input: realistic-asm.
-/// GNU ld's s390 backend eliminates the copy relocation the same way
-/// (`elf_s390_adjust_dynamic_symbol`: no dynamic relocations in read-only
-/// sections means none is needed): in a non-PIE executable a `.long obj - .`
-/// or `.quad obj - .` in `.data` against a shared library's variable becomes
-/// a dynamic `R_390_PC32`/`R_390_PC64 obj` with `obj` undefined in
-/// `.dynsym` (s390x-linux-gnu-ld). bald's GNU personality writes an
-/// `R_390_COPY obj` instead and defines `obj` in the executable's `.bss`.
-/// Separate backend from the x86-64 and ppc64 cases:
-/// `crates/bald-reloc-scan-s390x/src/lib.rs` (the `R_390_PC32`/`PC64` arm
-/// for imports). Reference: GNU ld 2.42 (no 2.44 s390x cross ld is
-/// installed; the rule predates both).
 #[test]
 fn s390x_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
     writable_pc_relative_word_stays_dynamic(
@@ -181,22 +146,6 @@ const PROTECTED_IFUNC_LIB: &str = "static int impl(void) { return 3; }\n\
      __attribute__((visibility(\"protected\"))) int prot(void) __attribute__((ifunc(\"res\")));\n\
      ";
 
-/// Severity: runtime. Input: compiler-generated.
-/// GNU ld treats a shared library's *protected* IFUNC as address-preemptible
-/// on every target with IFUNC support, not only AArch64 and RISC-V: it
-/// stays an `STT_GNU_IFUNC` export at its resolver and every address word
-/// naming it is symbolic (s390x `R_390_64 prot`, ARM `R_ARM_ABS32 prot`,
-/// ppc64le `R_PPC64_ADDR64 prot`), so the loader binds the library's
-/// `&prot` to the same canonical address a non-PIC executable uses. bald's
-/// GNU personality applies that policy only to `EM_AARCH64`/`EM_RISCV`
-/// (`crates/bald-layout-dyn-common/src/binding.rs`, `protected_address`): on
-/// s390x, ARM and ppc64le it exports `prot` as a plain `FUNC` at its `.iplt`
-/// stub and writes `tab[0]` as an `R_*_RELATIVE` to that stub. A non-PIE
-/// s390x program linked by GNU ld against such a library (its `larl prot`
-/// takes a canonical PLT address) then sees `tab[0] != &prot` (prints `0 3`;
-/// with GNU's library `1 3`). Neighbour of F2224/F1873, whose policy was
-/// keyed to AArch64 and RISC-V. Reference: GNU ld 2.42 cross linkers (no
-/// 2.44 builds for these targets are installed).
 #[test]
 fn gnu_shared_protected_ifunc_address_stays_preemptible_on_other_targets() {
     let Some(t) = Dir::new(&["clang", "llvm-readelf"]) else {

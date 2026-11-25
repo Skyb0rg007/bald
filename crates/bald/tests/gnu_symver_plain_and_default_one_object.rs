@@ -2,7 +2,6 @@
 //! GNU ld splits a plain `foo` from a later `foo@@VA` by symbol order, and
 //! `as` writes `foo@@VA` after an object's plain names, so one object may
 //! define both: `foo@@VA` is the `.symver` body and plain `foo` is its own.
-//! bald compared files only and reported a duplicate `foo@@VA`.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;

@@ -163,8 +163,7 @@ fn large_model_tls_sequences_relax_in_an_executable() {
     // gcc -mcmodel=large -fPIC calls __tls_get_addr as `movabs
     // $__tls_get_addr@PLTOFF,%rax; add %rbx,%rax; call *%rax` after the
     // GD/LD `lea`. GNU ld rewrites the 22 bytes to IE (the variable is in
-    // a shared library) or LE (in the executable); bald used to refuse
-    // the sequence as unrecognized.
+    // a shared library) or LE (in the executable).
     let t = TestDir::new();
     bald_shared_lib(&t, "libev.so", "ev.c", "__thread int ev = 100;\n", &[]);
     let dir = t.dir.path().to_str().unwrap();

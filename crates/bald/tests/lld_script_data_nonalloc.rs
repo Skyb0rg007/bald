@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD takes an output section's flags from its inputs; a `BYTE()` in a
-//! description of non-allocated inputs leaves it non-allocated. bald's
-//! LLD personality made it SHF_ALLOC, with an address and a LOAD of its own.
+//! description of non-allocated inputs leaves it non-allocated.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

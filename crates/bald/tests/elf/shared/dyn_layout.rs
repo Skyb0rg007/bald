@@ -1,6 +1,3 @@
-//! Dynamic-section and dynamic-symbol layout details matched to GNU ld and
-//! lld: copy-relocation slots, dynamic flags, symbolic binding.
-
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 
@@ -8,7 +5,6 @@ fn write(t: &TestDir, name: &str, source: &str) {
     std::fs::write(t.path(name), source).unwrap();
 }
 
-/// The `--dyn-syms` value of the defined symbol `name`.
 fn dynsym_value(image: &Path, name: &str) -> u64 {
     let syms = readelf_stdout(&["--dyn-syms", "-W"], image);
     let line = syms
@@ -21,7 +17,6 @@ fn dynsym_value(image: &Path, name: &str) -> u64 {
     u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap()
 }
 
-/// Run `exe` in the test directory, where its `./lib*.so` needs live.
 fn run_in(t: &TestDir, exe: &Path) -> Output {
     Command::new(exe).current_dir(t.dir.path()).output().unwrap()
 }

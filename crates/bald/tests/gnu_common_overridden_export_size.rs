@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! GNU ld keeps a COMMON's size and object type when a definition that
-//! has neither (`a: .long 42`, no `.type`/`.size`) replaces it. bald
-//! exported such a symbol as a 0-byte NOTYPE, so an executable's copy
-//! relocation of it copied nothing and the program read 0, not 42.
+//! has neither (`a: .long 42`, no `.type`/`.size`) replaces it.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;

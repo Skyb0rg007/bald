@@ -1,4 +1,3 @@
-//! Relinks must follow the dependencies of a phase or relocation form.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link, relocated};
 
 fn moved_site(arm: bool, kind: &str) {

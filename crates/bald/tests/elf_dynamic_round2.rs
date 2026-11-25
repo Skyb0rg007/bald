@@ -1,5 +1,3 @@
-//! Dynamic linking and version scripts on x86-64, checked against GNU ld
-//! 2.42 and LLD 23.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

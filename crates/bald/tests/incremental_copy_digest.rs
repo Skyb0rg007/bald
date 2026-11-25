@@ -1,4 +1,3 @@
-//! Fused copies and unselected/discarded data keep the raw input hash contract.
 use bald_input_cache_format::CacheHeader;
 use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_fingerprint::probe_hash;

@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld adds a region an expression names in `ORIGIN()`/`LENGTH()`
 //! without declaring it, and then requires one for every loadable section
-//! (catching a misspelled region name). bald only warned and linked.
+//! (catching a misspelled region name).
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

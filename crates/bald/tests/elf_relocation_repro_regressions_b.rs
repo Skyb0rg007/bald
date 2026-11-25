@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Regression tests for relocation bugs a differential grid found on m68k,
-//! s390x, SH-4 and SPARC64 (GNU ld 2.44 and LLD 23 as references). Each
-//! links small objects with bald in its GNU personality (`ld`, the tests'
-//! default) and, where the rule differs, as `ld.lld`, and checks link-time
-//! facts: refusals, dynamic records, dynamic symbols and written fields.
 //! Objects come from clang's assemblers; what those cannot spell (m68k TLS
 //! words, SPARC register reservations) is patched in the object, and SH-4
 //! objects, which LLVM cannot assemble, are written directly.
@@ -59,7 +54,6 @@ fn object(t: &TestDir, target: &str, name: &str, source: &str) -> PathBuf {
     clang_object(&t.path(name), source, &["-target", target, "-fno-pic"])
 }
 
-/// The dynamic relocations of `image` whose line mentions `what`.
 fn records(image: &Path, what: &str) -> Vec<String> {
     readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
@@ -72,7 +66,6 @@ fn has_record(image: &Path, kind: &str, symbol: &str) -> bool {
     })
 }
 
-/// The `st_value` of `name` in `image`'s `.dynsym`.
 fn dynamic_value(image: &Path, name: &str) -> u64 {
     readelf_stdout(&["--dyn-syms", "-W"], image)
         .lines()
@@ -85,7 +78,6 @@ fn be64_at(image: &Path, address: u64) -> u64 {
     u64::from_be_bytes(read_at_va(image, address, 8).try_into().unwrap())
 }
 
-/// The address of `image`'s section `name`.
 fn section_address(image: &Path, name: &str) -> u64 {
     readelf_stdout(&["-SW"], image)
         .lines()
@@ -272,7 +264,6 @@ fn sh4_ready() -> bool {
     }
 }
 
-/// An SH-4 library `libd.so` exporting data `d`.
 fn sh4_data_library(t: &TestDir) -> PathBuf {
     let lib = sh4_object(&t.path("lib.o"), &[(".data", SHF_WA, vec![1, 0, 0, 0], vec![])], &[("d", 0x11, 1, 4)]);
     let library = t.path("libd.so");
@@ -454,7 +445,7 @@ fn s390x_notext_text_words_naming_protected_imports_link() {
 /// naming a shared library's variable, function or an undefined weak symbol
 /// holds x - P: GNU ld keeps a dynamic `R_390_PC64` for the variable, LLD
 /// copies it, and both resolve the function to its canonical PLT entry and
-/// the weak symbol to 0. bald wrote 0 with no record.
+/// the weak symbol to 0.
 #[test]
 fn s390x_nopie_pc64_words_naming_imports_hold_their_displacement() {
     if !ready() {
@@ -501,8 +492,7 @@ fn s390x_nopie_pc64_words_naming_imports_hold_their_displacement() {
 
 /// `larl %rN, f@PLT` in a position-dependent executable naming a shared
 /// library's protected function links: GNU ld 2.44 gives it a canonical PLT
-/// entry, LLD 23 the PLT entry's address. bald (both personalities) used to
-/// refuse it as non-PIC code taking a protected function's address.
+/// entry, LLD 23 the PLT entry's address.
 #[test]
 fn s390x_nopie_larl_plt_to_a_protected_library_function_reaches_its_plt() {
     if !ready() {
@@ -691,8 +681,7 @@ fn sparc64_gnu_narrow_absolute_fields_take_bitfield_range() {
 
 /// An `R_SPARC_TLS_DTPOFF64`/`DTPOFF32` word in an allocated section holds
 /// the variable's offset in its module's TLS block, as GNU ld 2.44 writes it
-/// in every output kind (LLD 23 has neither type). bald refused both as
-/// unsupported.
+/// in every output kind (LLD 23 has neither type).
 #[test]
 fn sparc64_dtpoff_words_in_allocated_sections_hold_the_block_offset() {
     if !ready() {

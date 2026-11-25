@@ -1,4 +1,3 @@
-//! Full and warm links must issue the same warnings under the same policy.
 use bald_test_support_incremental::{compile_asm, fixture, link};
 
 fn warning_lines(log: &str) -> Vec<&str> {

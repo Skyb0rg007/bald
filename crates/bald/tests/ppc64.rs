@@ -1,14 +1,3 @@
-//! ppc64le (ELFv2) tests.
-//!
-//! Every test here links real glibc programs with the powerpc64le cross GCC
-//! driving bald as its `ld`, and runs them under qemu-user against the cross
-//! sysroot's loader and libraries: a TOC pointer off by one slot, a call that
-//! enters a function at the wrong entry point or a TLS rewrite that lands one
-//! instruction late is a program that crashes, not merely an odd byte. Where
-//! it is useful the same inputs go through GNU ld too, and the two outputs
-//! are compared. Each test skips cleanly when the cross toolchain or qemu is
-//! missing.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -62,14 +51,12 @@ impl Ppc {
         path
     }
 
-    /// Compile `-O2` C or assembly to the object beside its source.
     fn object(&self, src: &Path, flags: &[&str]) -> PathBuf {
         let obj = src.with_extension("o");
         let output = Command::new(GCC).args(["-O2", "-c", "-o"]).arg(&obj).arg(src).args(flags).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         obj
     }
-    /// Run bald itself.
     fn bald(&self, args: &[&str], output: &Path, inputs: &[&Path]) -> std::process::Output {
         self.bald_as("gnu", args, output, inputs)
     }
@@ -159,7 +146,6 @@ fn section(path: &Path, name: &str) -> Option<(u64, u64)> {
     sections(path).into_iter().find(|(n, _, _)| n == name).map(|(_, addr, size)| (addr, size))
 }
 
-/// The `readelf -S` flag letters of section `name`.
 fn section_flags(path: &Path, name: &str) -> Option<String> {
     tool(readelf(), &["-SW"], path).lines().find_map(|line| {
         let rest = line.trim_start().strip_prefix('[')?.split_once(']')?.1;
@@ -1323,10 +1309,9 @@ fn weak_tls_rewrite_uses_offset_zero_above_two_gib() {
     }
 }
 
-/// GNU ld writes a non-PIC global entry's `addis r2,r12,.TOC.-0b@ha;
-/// addi r2,r2,.TOC.-0b@l` as `lis r2,.TOC.@ha; addi r2,r2,.TOC.@l`, so code
-/// placed more than 2 GiB from the TOC still links. bald kept the
-/// r12-relative form and failed: "R_PPC64_REL16_HA ... out of range".
+/// GNU ld writes a non-PIC global entry's `addis r2,r12,.TOC.-0b@ha; addi
+/// r2,r2,.TOC.-0b@l` as `lis r2,.TOC.@ha; addi r2,r2,.TOC.@l`, so code
+/// placed more than 2 GiB from the TOC still links. out of range".
 #[test]
 fn non_pic_global_entries_set_up_the_toc_absolutely() {
     let Some(p) = setup() else { return };

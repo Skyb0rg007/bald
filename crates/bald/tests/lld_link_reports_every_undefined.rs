@@ -1,5 +1,4 @@
-//! lld-link reports every undefined symbol before failing; bald stopped at
-//! the first, so fixing one only revealed the next.
+//! lld-link reports every undefined symbol before failing.
 use std::process::Command;
 
 #[test]

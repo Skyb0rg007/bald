@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: the re-placing patch.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_elf::elf_harness::{assert_success, driver};
 use bald_test_support_incremental::loader_view::{assert_loads_like, loader_view};
@@ -27,7 +25,6 @@ const FLAGS: &[&str] = &["-O0", "-fPIE", "-fasynchronous-unwind-tables", "-ffunc
 
 const LINK: &[&str] = &["-pie", "-Wl,--incremental", "-Wl,--gc-sections", "-Wl,--stats", "-Wl,--no-fork"];
 
-/// Link the objects (cached, or cold), returning the image and stderr.
 fn link(t: &TestDir, inputs: &[std::path::PathBuf], cold: bool) -> (std::path::PathBuf, String) {
     let image = t.path(if cold { "fresh" } else { "out" });
     let mut command = driver(t, "cc");
@@ -113,9 +110,7 @@ fn assert_runs_like_fresh(t: &TestDir, inputs: &[std::path::PathBuf], log: &str,
 /// that describe them. Another object is where the link put it: an edit of
 /// one that changes a section's bytes and nothing of its size, its symbols
 /// or its relocations is still patched there, as it is before any patch
-/// re-places. One of an object a patch laid out again is re-placed. (Every
-/// edit was re-placed once one had been: a changed constant took a patch
-/// 112 ms that a link in place makes in 14.)
+/// re-places. One of an object a patch laid out again is re-placed.
 #[test]
 fn what_no_patch_moved_is_still_patched_in_place() {
     if !elf_x86_64_host() {
@@ -155,8 +150,7 @@ fn what_no_patch_moved_is_still_patched_in_place() {
 /// only jumps on call where the jump went. A patch lays out the code it is
 /// given and reads no other object's: so an edit that changes an object's
 /// jumps links in full, where the callers are read again, and one that
-/// leaves them is re-placed. (The edited function was laid out again and
-/// its callers still went past it: a program printed 42 for 1042.)
+/// leaves them is re-placed.
 #[test]
 fn an_edit_of_a_jump_other_code_was_sent_through_links_in_full() {
     if !elf_x86_64_host() {
@@ -1411,9 +1405,7 @@ fn a_full_link_writes_over_the_kept_copy_of_a_deleted_output() {
 /// whole when it grows, and each function leaves a jump where it was, by
 /// itself: one that cannot (its address is taken through another, local
 /// name of it) moves with what names it, and the others' callers stay as
-/// they are. Two names of one function share its jump. (One function that
-/// could not, or one such pair, moved every function of the object, and
-/// with them every object that called any.)
+/// they are. Two names of one function share its jump.
 #[test]
 fn each_function_of_a_whole_text_jumps_or_moves_by_itself() {
     if !elf_x86_64_host() {
@@ -1453,9 +1445,7 @@ fn each_function_of_a_whole_text_jumps_or_moves_by_itself() {
 /// An object compiled without a section for each variable has its
 /// zero-filled ones together in `.bss`. The link notes where that section
 /// is, so an edit that leaves it as it was leaves it there, and what names
-/// its variables alone. (The image shows only where each variable is:
-/// such a section moved on every edit, and every object naming a variable
-/// in it was laid out again, 415 MiB of them for a line of DuckDB.)
+/// its variables alone.
 #[test]
 fn a_zero_filled_section_of_several_variables_stays_where_it_was() {
     if !elf_x86_64_host() {
@@ -1532,8 +1522,7 @@ fn a_jump_tables_word_does_not_name_the_function_after_its_target() {
 /// A word of data that holds a function's distance from itself, by a
 /// local label at its entry, is a way to its address that no name goes
 /// through: the function moves with what names it, and leaves no jump for
-/// the two addresses to differ by. (The word was measured from its end,
-/// as an instruction's field is, and named four bytes past the entry.)
+/// the two addresses to differ by.
 #[test]
 fn a_function_a_data_word_finds_by_its_distance_keeps_one_address() {
     if !elf_x86_64_host() {
@@ -1570,8 +1559,7 @@ fn a_function_a_data_word_finds_by_its_distance_keeps_one_address() {
 /// A function that leaves a jump where it was keeps that address for every
 /// name it has, one an edit gives it too: a second name it gains is the
 /// jump's, not where the code went, or the two names of one function would
-/// compare unequal. (The relink fuzz found it once its programs had second
-/// names: the new name's address was where its section went.)
+/// compare unequal.
 #[test]
 fn a_name_an_edit_gives_a_function_that_jumps_has_the_functions_address() {
     if !elf_x86_64_host() {
@@ -1608,8 +1596,7 @@ fn a_name_an_edit_gives_a_function_that_jumps_has_the_functions_address() {
 /// Of two archives that define a name, a link takes the member of the one
 /// first on its command line, and what says which members a full link
 /// would select takes it from there too: not from the one whose path sorts
-/// first, nor from the unchanged one. (DuckDB keeps its bundled libraries
-/// both in its main archive and beside it, and no edit of it was patched.)
+/// first, nor from the unchanged one.
 #[test]
 fn a_name_two_archives_define_is_the_first_archives_on_the_command_line() {
     if !elf_x86_64_host() {
@@ -1697,8 +1684,7 @@ fn each_dialects_choice_between_two_archives_survives_an_edit() {
 /// the first archive's, and with only the second archive's own member
 /// asking, the second's. An edit that starts or stops the object's asking
 /// changes the copy, and is linked in full; LLD takes the first archive's
-/// either way. (A patch kept the copy the image had, for a name the image
-/// already defined: the relink fuzz ran the wrong copy's code.)
+/// either way.
 #[test]
 fn the_copy_of_a_member_two_archives_hold_follows_who_asks_for_it() {
     if !elf_x86_64_host() {
@@ -1750,9 +1736,7 @@ fn the_copy_of_a_member_two_archives_hold_follows_who_asks_for_it() {
 /// name and how many they are: an edit that gives another object a section
 /// an earlier input did not have, so that the link meets its output
 /// sections in another order, leaves the table as it was, and as the patch
-/// leaves it. (The order followed the table's place among the output
-/// sections, and the patched library summed its table otherwise than a
-/// full link's.)
+/// leaves it.
 #[test]
 fn a_shuffled_table_keeps_its_order_when_another_object_changes() {
     if !elf_x86_64_host() {
@@ -2918,8 +2902,7 @@ fn a_thread_locals_alignment_is_the_blocks() {
 /// of its zero-filled part, which takes no room there: a changed object's
 /// relocated constants at such an address are not thread-local data of its
 /// own, and its edit leaves each thread's block, and the objects that have
-/// part in it, alone. (An edit to any of mold's 65 such objects linked in
-/// full.)
+/// part in it, alone.
 #[test]
 fn what_shares_the_zeroed_templates_addresses_is_not_thread_local_data() {
     if !elf_x86_64_host() {
@@ -3346,10 +3329,7 @@ fn thread_locals_come_and_go_with_a_template_laid_out_afresh() {
 
 /// A slot a patch makes for one object is that object's: it goes when the
 /// object changes again. Another object patched in between does not read
-/// it, though it holds the address the object wants: it gets its own. (It
-/// read the first object's, which a later patch of that object took the
-/// relocation of, and loaded a null address. The relink fuzz found it in a
-/// RISC-V library; the slots are every machine's.)
+/// it, though it holds the address the object wants: it gets its own.
 #[test]
 fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     if !elf_x86_64_host() {
@@ -3413,9 +3393,7 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
 
 /// A link that takes one member of a name, and not the first of that name,
 /// reads that member in a patch: one that lays the thread-local template
-/// out again gives the member's function the data's new offset. (It read
-/// the first of the name, which the link does not have, and the function
-/// kept the old offset: the program read another element.)
+/// out again gives the member's function the data's new offset.
 #[test]
 fn a_member_taken_alone_of_its_name_is_the_one_a_patch_reads() {
     if !elf_x86_64_host() {
@@ -3456,8 +3434,7 @@ fn a_member_taken_alone_of_its_name_is_the_one_a_patch_reads() {
 /// A library of objects from several directories holds members of one
 /// name. Each is told from the others by its place among them, and an edit
 /// of any member is patched: of one that shares its name, of the first of
-/// the name, and of one that does not. (Such an archive was unreadable to
-/// a patch, and no edit of a program with one was patched.)
+/// the name, and of one that does not.
 #[test]
 fn members_of_one_name_are_told_apart() {
     if !elf_x86_64_host() {
@@ -3675,9 +3652,7 @@ fn a_function_others_were_folded_into_stays_through_two_patches() {
 
 /// A function of a changed object that another object's identical one was
 /// folded into keeps its name where it is: the patch does not lay it out
-/// again, and the name the image has for it is the only one. (Taken out, a
-/// later patch found no such function, and a shared library's caller went
-/// through a stub to nowhere.)
+/// again, and the name the image has for it is the only one.
 #[test]
 fn a_changed_objects_function_others_were_folded_into_keeps_its_name() {
     if !elf_x86_64_host() {
@@ -5004,8 +4979,6 @@ fn the_address_of_a_protected_export_takes_a_full_link() {
 /// every object that uses a C++ class defines its table of virtual
 /// functions, and none leaves it undefined. An edit of one of them that
 /// does not read the name leaves the others' references, and is re-placed.
-/// (Only objects that left the name undefined were counted: such an edit
-/// was refused, for a binding nothing was seen to use.)
 #[test]
 fn an_object_that_defines_a_name_refers_to_it_too() {
     if !elf_x86_64_host() {
@@ -5043,8 +5016,7 @@ fn an_object_that_defines_a_name_refers_to_it_too() {
 /// object has. An edit that leaves an object's accesses what they were is
 /// re-placed, and its code reads those slots; one that reads another
 /// thread-local so, or stops reading one, has a full link make other
-/// slots. (Any edit of an object that names a thread-local linked in full:
-/// 232 of the 374 objects of RocksDB built as a shared library do.)
+/// slots.
 #[test]
 fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() {
     if !elf_x86_64_host() {
@@ -5205,10 +5177,7 @@ fn a_local_thread_local_no_longer_read_through_the_loader_takes_a_full_link() {
 /// An object compiled without a section for each variable has its
 /// zero-filled thread-locals in one, which the image's symbols show only
 /// the named parts of: the link notes where the whole of it is, so an edit
-/// of the object's code finds its thread-local data where it was. (No
-/// thread's block is laid out again for it: a shared library's cannot be
-/// by a patch, and so the edit linked in full; an executable's was, with
-/// every object that has thread-local data.)
+/// of the object's code finds its thread-local data where it was.
 #[test]
 fn zero_filled_thread_locals_in_one_section_stay_where_they_are() {
     if !elf_x86_64_host() {

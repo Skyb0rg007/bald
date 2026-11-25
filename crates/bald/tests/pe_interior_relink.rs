@@ -1,4 +1,3 @@
-//! A function-entry thunk cannot stand in for an interior code address.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::export_rva as export;
 use bald_test_support_pe::pe::{P, assert_ok, header_field, pe_section_bytes, read_at_rva, stderr, tools};

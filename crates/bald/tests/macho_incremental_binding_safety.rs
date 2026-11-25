@@ -1,4 +1,3 @@
-//! Incremental binding choices must match a fresh link across ordinary edits.
 #![cfg(unix)]
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::read_at_vmaddr;

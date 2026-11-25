@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: core.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use bald_test_support_elf::elf_fixtures::{EXIT_HELPERS, PIC, PLAIN};
@@ -9,7 +7,6 @@ use bald_test_support_elf::elf_harness::{plain_with, readelf_ok, write_file, x86
 use std::path::Path;
 use std::process::Command;
 
-/// The size of `.got`, or 0 when there is none.
 fn got_size(exe: &Path) -> u64 {
     readelf_ok(&["-S", "-W"], exe)
         .lines()
@@ -326,7 +323,7 @@ fn gotpcrel_to_an_absolute_symbol_relaxes_only_at_a_fixed_address() {
 }
 
 /// A relaxed GOT load whose target is out of `lea`'s ±2 GiB keeps the GOT
-/// load, as in lld, where bald used to refuse the link; `--no-relax` keeps
+/// load, as in lld; `--no-relax` keeps
 /// every one, as in GNU ld and lld.
 #[test]
 fn gotpcrel_relaxation_keeps_the_slot_out_of_reach() {

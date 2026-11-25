@@ -1,5 +1,3 @@
-//! Imports under `--gc-sections`.
-
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 

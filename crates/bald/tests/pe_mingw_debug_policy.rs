@@ -1,4 +1,3 @@
-//! F1039/F1041: MinGW build IDs and COFF symbols follow the pinned LLD driver.
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, read_u32, run, tools};

@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Merged strings packed into `.rodata` beside a 16-byte-aligned constant
-//! need no 16-byte holes between them. bald aligned every merge shard's
-//! region to the output section's largest alignment, so `.rodata` grew by
-//! up to 15 bytes per string shard (0x34 bytes where GNU ld needs 0x14).
+//! need no 16-byte holes between them.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

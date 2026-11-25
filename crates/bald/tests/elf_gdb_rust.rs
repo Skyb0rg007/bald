@@ -1,4 +1,3 @@
-//! Mixed and Rust-only indexes must preserve DWARF lookup and string edits.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_elf64_view::Elf64View;

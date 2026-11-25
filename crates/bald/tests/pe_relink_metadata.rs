@@ -1,4 +1,3 @@
-//! Re-placing a contribution must preserve bindings and image permissions.
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, assert_ok, pe_section, pe_section_bytes, read_at_rva, stderr, tools};
 use std::path::Path;

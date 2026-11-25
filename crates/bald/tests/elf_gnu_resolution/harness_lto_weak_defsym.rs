@@ -1,12 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-44 GNU-personality findings of the persistent differential
-//! resolution harness (scratchpad `harness/gnu`: exhaustive small link lines
-//! of native / GCC `-flto` / clang `-flto` (full and ThinLTO) objects,
-//! archive members, shared libraries, linker-script atoms, `--defsym`,
-//! `--wrap`, version scripts and archive variants, compared against GNU ld
-//! 2.44 on run output, DT_NEEDED, .dynsym, the `-Map` extraction table and
-//! the LTO plugin resolution). Each test is the minimal config of one
-//! bucket, written out as C.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -182,7 +174,6 @@ fn assert_clean(failures: &[String]) {
 const MAIN_READS_S: &str = "#include <stdio.h>\nextern long s[];\n\
     int main(void) { printf(\"s=%ld\\n\", s[0]); return 0; }\n";
 
-/// A shared library whose constructor prints the `s` it sees.
 fn library_source(tag: &str, definition: &str) -> String {
     format!(
         "#include <stdio.h>\n{definition}\n\
@@ -190,31 +181,12 @@ fn library_source(tag: &str, definition: &str) -> String {
     )
 }
 
-/// Severity: runtime (the program and every object read a different
-/// variable than under GNU ld: the IR weak definition's 32 instead of the
-/// library's 12). Input: compiler-generated (legacy `-fcommon` C under
-/// `-flto`: a shared library placed early under Ubuntu's default
-/// `--as-needed` with a weak definition, then an IR tentative definition and
-/// an IR weak definition of the same variable; harness bucket `[gcc-lto
-/// pie] VIEW l.C1 bald=s:l.W gnu=s:n.W & ... WINNER s bald=l.W gnu=n.W`,
-/// minimal config `gcc/pie/-/o.U/n.W l.C1 l.W`, also with an IR main and
-/// with clang 18 LLVMgold; the round-43 test
-/// `gnu_lto_shared_output_ir_common_is_not_displaced_by_an_earlier_weak_library_definition`
-/// is the `-shared` sibling, where GNU keeps the COMMON instead).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -pie m.o -Wl,--as-needed libw.so c_ir.o
-/// w_ir.o` (`libw.so`: weak `s` = 12; `c_ir.o`: COMMON `s`, `get`;
-/// `w_ir.o`: weak `s` = 32, `getwk`): the plugin keeps the COMMON
-/// (`c_ir.o` PREVAILING_DEF_IRONLY_EXP, `w_ir.o` PREEMPTED_IR), and the
-/// reloaded weak library definition then supplies `s` (copy relocation):
-/// every reader sees 12, `libw.so` needed.
-///
-/// bald lets the IR weak definition prevail (`w_ir.o`
-/// PREVAILING_DEF_IRONLY_EXP, the COMMON PREEMPTED_IR): every reader sees 32.
-///
-/// Likely: crates/bald-link-lto-plugin resolution of an IR COMMON beside an
-/// IR weak definition / crates/bald-resolve-dso-commons (reloaded weak
-/// shared definition against the surviving COMMON).
+/// GNU ld 2.44: `gcc -flto -pie m.o -Wl,--as-needed libw.so c_ir.o w_ir.o`
+/// (`libw.so`: weak `s` = 12; `c_ir.o`: COMMON `s`, `get`; `w_ir.o`: weak `s`
+/// = 32, `getwk`): the plugin keeps the COMMON (`c_ir.o`
+/// PREVAILING_DEF_IRONLY_EXP, `w_ir.o` PREEMPTED_IR), and the reloaded weak
+/// library definition then supplies `s` (copy relocation): every reader sees
+/// 12, `libw.so` needed.
 #[test]
 fn gnu_lto_ir_common_before_an_ir_weak_definition_yields_to_an_earlier_weak_library_definition() {
     let Some(case) = Case::new() else { return };
@@ -247,29 +219,11 @@ fn gnu_lto_ir_common_before_an_ir_weak_definition_yields_to_an_earlier_weak_libr
     assert_clean(&failures);
 }
 
-/// Severity: runtime (the variable is initialized with a weak object's 32
-/// where GNU ld's program reads 0). Input: compiler-generated (an `-flto`
-/// program, a shared library with a weak definition under Ubuntu's default
-/// `--as-needed`, then an IR `-fcommon` tentative definition and an
-/// ordinary object's weak definition of the same variable; harness bucket
-/// `[gcc-lto pie] VIEW l.C1 bald=s:o.W gnu=s:zero & ... WINNER s bald=o.W
-/// gnu=zero`, minimal config `gcc/pie/-/l.U/n.W l.C1 o.W`, also clang 18
-/// LLVMgold; without the library, with a native COMMON or a native main
-/// bald matches).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -pie m_ir.o -Wl,--as-needed libw.so
-/// c_ir.o w.o` (`libw.so`: weak `s` = 12; `c_ir.o`: COMMON `s`, `get`;
-/// native `w.o`: weak `s` = 32, `getwk`): a COMMON beats a weak definition,
-/// so the plugin's COMMON (PREVAILING_DEF) is the program's `s`; the
-/// library is loaded but binds to the program's copy: every reader sees 0.
-///
-/// bald tells GCC PREEMPTED_REG for the COMMON and binds `s` to `w.o`'s
-/// weak definition (exported WEAK): every reader, the library included,
-/// sees 32.
-///
-/// Likely: crates/bald-link-lto-plugin resolution / crates/bald-lto-rescan
-/// reload (a native weak definition read after the reloaded weak library
-/// definition replaces the IR COMMON).
+/// GNU ld 2.44: `gcc -flto -pie m_ir.o -Wl,--as-needed libw.so c_ir.o w.o`
+/// (`libw.so`: weak `s` = 12; `c_ir.o`: COMMON `s`, `get`; native `w.o`:
+/// weak `s` = 32, `getwk`): a COMMON beats a weak definition, so the
+/// plugin's COMMON (PREVAILING_DEF) is the program's `s`; the library is
+/// loaded but binds to the program's copy: every reader sees 0.
 #[test]
 fn gnu_lto_ir_common_beats_a_later_native_weak_definition_beside_a_weak_library() {
     let Some(case) = Case::new() else { return };
@@ -302,28 +256,11 @@ fn gnu_lto_ir_common_beats_a_later_native_weak_definition_beside_a_weak_library(
     assert_clean(&failures);
 }
 
-/// Severity: runtime (a static-library member GNU ld never loads is linked:
-/// its constructor runs). Input: compiler-generated (legacy `-fcommon` C
-/// under `-flto`: an IR tentative definition, an IR static library whose
-/// member has a weak definition, a shared library defining the variable
-/// under Ubuntu's default `--as-needed`, then a second IR static library
-/// whose member defines it - the usual `-lfoo -lbar` layout; harness bucket
-/// `[gcc-lto pie] CTOR bald+ b.D & LOADED bald+ b.D`, minimal config
-/// `gcc/pie/-/o.U/l.C1 b.W n.D b.D`, also clang 18 LLVMgold; without the
-/// weak member bald matches, which separates it from the round-43
-/// `gnu_lto_common_displaced_by_an_as_needed_library_probes_no_later_ir_member`).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -pie m.o c_ir.o libW.a -Wl,--as-needed
-/// libd.so libD.a` (`c_ir.o`: COMMON `s`; `libW.a` = [`w_ir.o`: weak `s`];
+/// GNU ld 2.44: `gcc -flto -pie m.o c_ir.o libW.a -Wl,--as-needed libd.so
+/// libD.a` (`c_ir.o`: COMMON `s`; `libW.a` = [`w_ir.o`: weak `s`];
 /// `libd.so`: `s` = 11; `libD.a` = [`d_ir.o`: `s` = 41, constructor `ctor
 /// b`]): `libd.so` defines `s` when `libD.a` is read, so nothing extracts
 /// `d_ir.o`: `ctor d s=11`, `s=11`.
-///
-/// bald still treats `s` as wanting a definition and loads `d_ir.o` (its
-/// constructor runs; the plugin is told RESOLVED_DYN for its `s`).
-///
-/// Likely: crates/bald-resolve-extract-shadows (COMMON probe after a weak IR
-/// member and a displacing `--as-needed` definition).
 #[test]
 fn gnu_lto_common_beside_an_ir_weak_member_displaced_by_a_library_extracts_no_later_definition() {
     let Some(case) = Case::new() else { return };
@@ -361,29 +298,11 @@ fn gnu_lto_common_beside_an_ir_weak_member_displaced_by_a_library_extracts_no_la
     assert_clean(&failures);
 }
 
-/// Severity: runtime (a library GNU ld records in DT_NEEDED is dropped: it is
-/// not loaded and its constructor never runs). Input: compiler-generated
-/// (an `-flto` program reading a variable, two shared libraries under
-/// Ubuntu's default `--as-needed` - the first with a weak, the second with a
-/// strong definition - then an IR `-fcommon` tentative definition; harness
-/// bucket `[gcc-lto pie] CTOR bald- n.D & NEEDED bald- n.D & DYNSYM s ...`,
-/// minimal config `gcc/pie/-/l.U/n.W n.D l.C1`, also `-shared` and clang 18
-/// LLVMgold; without the weak library, or with a native COMMON, bald
-/// matches. Not audit42_gnures'
-/// `gnu_lto_reload_needs_an_as_needed_library_defining_a_name_later_native_objects_define_and_use`,
-/// where the later objects are native and nothing references the name on
-/// the first read).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -pie m_ir.o -Wl,--as-needed libw.so
-/// libd.so c_ir.o`: GNU ld's post-plugin reload revisits both libraries
-/// while the IR COMMON is pending, and `libd.so`'s strong definition is
-/// recorded as a use: both libraries are needed (`s` stays bound to
-/// `libw.so`'s 12): `ctor d s=12`, `ctor w s=12`, `s=12`.
-///
-/// bald leaves `libd.so` out (`ctor w s=12`, `s=12`, only `libw.so`).
-///
-/// Likely: crates/bald-lto-rescan/src/reload.rs (`--as-needed` demand of a
-/// strong shared definition after a weak one for an IR COMMON).
+/// GNU ld 2.44: `gcc -flto -pie m_ir.o -Wl,--as-needed libw.so libd.so
+/// c_ir.o`: GNU ld's post-plugin reload revisits both libraries while the IR
+/// COMMON is pending, and `libd.so`'s strong definition is recorded as a use:
+/// both libraries are needed (`s` stays bound to `libw.so`'s 12): `ctor d
+/// s=12`, `ctor w s=12`, `s=12`.
 #[test]
 fn gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common() {
     let Some(case) = Case::new() else { return };
@@ -411,26 +330,11 @@ fn gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common(
     assert_clean(&failures);
 }
 
-/// Severity: runtime (a library GNU ld records in DT_NEEDED is dropped: it is
-/// not loaded and its constructor never runs). Input: compiler-generated
-/// plus a realistic implicit linker script (`PROVIDE(s = s_fb);` given as an
-/// input file, as projects supply default values for optional hooks; an
-/// `-flto -shared` library weakly referencing `s`, a shared library defining
-/// it under Ubuntu's default `--as-needed`, then an IR `-fcommon` tentative
-/// definition; harness bucket `[gcc-lto shared +P] CTOR bald- n.D & NEEDED
-/// bald- n.D`, minimal config `gcc/shared/P/l.WU n.D l.C1`, also clang 18
-/// LLVMgold; without the script bald matches).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -shared e_ir.o -Wl,--as-needed libd.so
-/// c_ir.o prov.ld`: the PROVIDE keeps `s` referenced when GNU ld reloads the
+/// GNU ld 2.44: `gcc -flto -shared e_ir.o -Wl,--as-needed libd.so c_ir.o
+/// prov.ld`: the PROVIDE keeps `s` referenced when GNU ld reloads the
 /// libraries after the plugin, so `libd.so` is needed (the PROVIDE still
 /// defines `s`: everything reads 7777): `ctor d s=7777`, `s=7777 get=7777`,
 /// `libd.so` needed.
-///
-/// bald leaves `libd.so` out (same values, no `ctor d`).
-///
-/// Likely: crates/bald-lto-rescan/src/reload.rs (script PROVIDE references
-/// are not `--as-needed` demand at the reload).
 #[test]
 fn gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_declares() {
     let Some(case) = Case::new() else { return };
@@ -463,32 +367,13 @@ fn gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_de
     assert_clean(&failures);
 }
 
-/// Severity: runtime (an archive member GNU ld loads is left out - its
-/// constructor never runs - and an `--as-needed` library GNU ld records in
-/// DT_NEEDED is dropped). Input: compiler-generated plus a realistic
-/// command-line option (`-Wl,--defsym,s=s_fb`, as projects use to alias an
-/// optional hook to a default, in a program with a legacy `-fcommon`
-/// tentative definition of the same name and a static or shared library
-/// defining it; harness buckets `[native pie +D] CTOR bald- a.D & LOADED
-/// bald- a.D` (minimal `nat/pie/D/o.U/o.C1 a.D`) and `[native pie +D] CTOR
-/// bald- n.D & NEEDED bald- n.D` (`nat/pie/D/o.U/o.C1 n.D`), the same for
-/// `-shared`, and with GCC / clang IR COMMONs or members, ~40 configs).
-///
-/// Rule (GNU ld 2.44): `--defsym` is an assignment evaluated after the
-/// inputs are loaded, so while archives and libraries are read `s` is still
-/// the COMMON of `c.o`: `gcc -pie -Wl,--defsym,s=s_fb m.o c.o libA.a`
-/// extracts `a.o` (`s` = 41, constructor `ctor a`) for the COMMON (map:
-/// `libA.a(a.o)  c.o (s)`), and with `-Wl,--as-needed libd.so` instead the
-/// library's definition makes it needed; the assignment then wins: `s=7777`
+/// GNU ld 2.44: `--defsym` is an assignment evaluated after the inputs are
+/// loaded, so while archives and libraries are read `s` is still the COMMON
+/// of `c.o`: `gcc -pie -Wl,--defsym,s=s_fb m.o c.o libA.a` extracts `a.o`
+/// (`s` = 41, constructor `ctor a`) for the COMMON (map: `libA.a(a.o)  c.o
+/// (s)`), and with `-Wl,--as-needed libd.so` instead the library's
+/// definition makes it needed; the assignment then wins: `s=7777`
 /// everywhere.
-///
-/// bald treats a `--defsym` given before the inputs as defined from the
-/// start: `a.o` is not loaded and `libd.so` is not needed (values agree;
-/// with the option after the inputs bald loads `a.o` but still drops
-/// `libd.so`).
-///
-/// Likely: crates/bald-resolve-extract (command-line `--defsym` symbols are
-/// not definitions while archives and `--as-needed` libraries are scanned).
 #[test]
 fn gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading() {
     let Some(case) = Case::new() else { return };
@@ -528,27 +413,10 @@ fn gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading(
     assert_clean(&failures);
 }
 
-/// Severity: wrong-output (an extra DT_NEEDED: the loader maps a library
-/// nothing uses and runs its constructor, and the program exports `s`).
-/// Input: compiler-generated plus a realistic command-line option (an
-/// `-flto` program whose reference is satisfied by `-Wl,--defsym,s=s_fb`,
-/// linked with Ubuntu's default `--as-needed` against a library that also
-/// defines `s`; harness bucket `[gcc-lto pie +D] CTOR bald+ n.D & NEEDED
-/// bald+ n.D & DYNSYM s ...`, minimal config `gcc/pie/D/l.U/n.D`, 16
-/// configs, also `-shared` and clang 18 LLVMgold; with a native object bald
-/// matches GNU ld).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -pie -Wl,--defsym,s=s_fb m_ir.o
-/// -Wl,--as-needed libd.so`: the `--defsym` (given before the inputs)
-/// defines `s`, so `libd.so` is not needed: `s=7777`, no DT_NEEDED, `s` not
-/// exported. (With the option after the library GNU ld needs it too.)
-///
-/// bald records `libd.so` (its constructor runs) and exports `s`: the
-/// post-plugin `--as-needed` demand counts the IR reference although the
-/// assignment defines the name.
-///
-/// Likely: crates/bald-lto-rescan/src/reload.rs / crates/bald-link-lto-plugin
-/// (`--defsym` names in the reload's `--as-needed` demand).
+/// GNU ld 2.44: `gcc -flto -pie -Wl,--defsym,s=s_fb m_ir.o -Wl,--as-needed
+/// libd.so`: the `--defsym` (given before the inputs) defines `s`, so
+/// `libd.so` is not needed: `s=7777`, no DT_NEEDED, `s` not exported. (With
+/// the option after the library GNU ld needs it too.)
 #[test]
 fn gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library() {
     let Some(case) = Case::new() else { return };
@@ -577,24 +445,9 @@ fn gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library() {
     assert_clean(&failures);
 }
 
-/// Severity: rejection (bald refuses the link: `the assignment to s_q:
-/// linker script: undefined symbol s in a script expression`). Input:
-/// compiler-generated plus a realistic implicit linker script
-/// (`s_q = DEFINED(s) ? s : s_fb;`, the usual "use the hook if present"
-/// idiom, in a `-shared` link whose `s` is a legacy `-fcommon` tentative
-/// definition in an `-flto` object beside a library defining it weakly;
-/// harness bucket `[gcc-lto shared +Q] REJECT bald OTHER`, minimal config
-/// `gcc/shared/Q/o.U/s.W l.C1`, 4 configs, also clang 18 LLVMgold).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -shared e.o libw.so c_ir.o q.ld`: `s` is
+/// GNU ld 2.44: `gcc -flto -shared e.o libw.so c_ir.o q.ld`: `s` is
 /// defined (the IR COMMON, allocated in the output), so `DEFINED(s)` is
 /// true and `s_q` is `s`: the library loads and prints `s=0 q=0`.
-///
-/// bald fails the link: the conditional's `s` is treated as undefined once
-/// the plugin's object replaces the IR COMMON.
-///
-/// Likely: crates/bald-script-eval / crates/bald-link-lto-plugin (script
-/// symbol values of names defined by an IR COMMON).
 #[test]
 fn gnu_lto_script_conditional_reads_a_name_an_ir_common_defines() {
     let Some(case) = Case::new() else { return };
@@ -626,27 +479,8 @@ fn gnu_lto_script_conditional_reads_a_name_an_ir_common_defines() {
     assert_clean(&failures);
 }
 
-/// Severity: rejection (bald stops with `undefined symbol: __wrap_t`).
-/// Input: compiler-generated (clang 18 `-flto` code that calls an optional
-/// hook through a weak declaration - `if (t) t()` - linked with
-/// `-Wl,--wrap=t`, as unit-test mocking (cmocka-style) does, with the
-/// wrapper `__wrap_t` in a static library; `-fuse-ld=bfd`, LLVMgold;
-/// harness bucket `[llvm-lto pie +W] REJECT bald UNDEF:__wrap_t`, 27
-/// configs, minimal `clang/pie/W/l.Z/b.Z.w l.Z.d`; with a strong call
-/// bald links and wraps).
-///
-/// Rule: GNU ld 2.44 links `clang -flto -pie -Wl,--wrap=t m_ir.o libw.a
-/// t_ir.o` (it does not redirect IR-internal calls: `t=7`). bald documents
-/// (docs/compatibility.md, LLVMgold `--wrap`) that it follows lld here, and
-/// LLD 23 links the same objects too, extracting `libw.a`'s wrapper:
-/// `t=107`; bald's own ld.lld personality does the same.
-///
-/// bald's GNU personality does not extract the archive's `__wrap_t` for the
-/// weak wrapped reference, yet the LTO output calls `__wrap_t`, so the link
-/// fails.
-///
-/// Likely: crates/bald-link-lto-plugin (`get_wrap_symbols` / archive demand
-/// of `__wrap_` names for weak IR references in the GNU personality).
+/// GNU ld 2.44 links `clang -flto -pie -Wl,--wrap=t m_ir.o libw.a t_ir.o`
+/// (it does not redirect IR-internal calls: `t=7`).
 #[test]
 fn gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper() {
     let Some(case) = Case::new() else { return };

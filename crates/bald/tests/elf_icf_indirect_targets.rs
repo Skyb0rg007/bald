@@ -1,4 +1,3 @@
-//! Indirection can give aliases of the same input address different values.
 #![cfg(not(windows))]
 
 use bald_test_support_base::bald_executable;

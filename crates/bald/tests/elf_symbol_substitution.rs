@@ -89,7 +89,6 @@ impl Fixture {
         (out, output)
     }
 
-    /// The alias runs and has the substituted symbol's link-time address.
     fn assert_runs(&self, linker: &Path, name: &str, script: &str, extra: &Path) {
         let (out, output) = self.link(linker, name, script, extra);
         assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));

@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: symbols versions.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::{dynamic_list_probe, glibc_static_available};
@@ -1941,10 +1939,7 @@ fn a_name_defined_earlier_in_the_sweep_extracts_nothing() {
 /// The first member to define `x` is pulled in by `u`, which a member
 /// after it needs, so GNU ld's walk extracts it only on its second sweep.
 /// By then the walk has extracted `r`, which needs `x`, and gone on to the
-/// later member defining `x`. bald extracted the first member before it
-/// looked at `r`'s references, found `x` defined, and left the later
-/// member out: the program saw the weak `x`, and two strong ones did not
-/// collide.
+/// later member defining `x`.
 #[test]
 fn a_provider_the_walk_reaches_on_a_later_sweep_does_not_settle_the_name() {
     if !elf_x86_64_host() {
@@ -1996,8 +1991,7 @@ fn a_later_provider_extracted_anyway_settles_the_walk() {
 /// An object inside a group defines `x` and needs `b`, from an archive
 /// before it in the group. GNU ld extracts `b`'s member on the group's
 /// second pass, after reading the object, so the member's `x` is defined
-/// and the archive's member defining `x` stays out. bald extracted it, as
-/// it would on the first pass, and reported a duplicate `x`.
+/// and the archive's member defining `x` stays out.
 #[test]
 fn a_member_on_a_later_group_pass_finds_names_the_group_defined() {
     if !elf_x86_64_host() {
@@ -2017,9 +2011,7 @@ fn a_member_on_a_later_group_pass_finds_names_the_group_defined() {
 /// An object inside a group refers to a name an archive before it in the
 /// group provides, and so does one after the group: GNU ld's second pass
 /// over the group extracts the group's member before it reads the later
-/// archive, whose member needing the name then finds it defined. bald
-/// settled the object's reference last, after that member had taken its
-/// own archive's provider.
+/// archive, whose member needing the name then finds it defined.
 #[test]
 fn a_reference_back_into_its_group_settles_on_the_group_second_pass() {
     if !elf_x86_64_host() {
@@ -2042,8 +2034,7 @@ fn a_reference_back_into_its_group_settles_on_the_group_second_pass() {
 /// libicuuc.a and libicuuc_hidden_visibility.a do. main.o's `y` extracts
 /// the first archive's member, which defines `x` too, so GNU ld extracts
 /// nothing for the later reference to `x` from liba.a, even though the
-/// scan from there reaches the second archive's member first. bald took
-/// both and reported every name they share as a duplicate.
+/// scan from there reaches the second archive's member first.
 #[test]
 fn a_provider_extracted_for_one_name_settles_its_other_names() {
     if !elf_x86_64_host() {
@@ -2647,8 +2638,8 @@ fn archives_after_a_claimed_file_upgrade_a_later_common() {
 }
 
 /// A --defsym alias of a regular or weak definition is a symbol of its own
-/// with size 0 in .symtab, .dynsym and `-r` output, as ld.bfd writes it
-/// (and lld); bald copied its target's size.
+/// with size 0 in .symtab, .dynsym and `-r` output, as ld.bfd (and lld)
+/// writes it.
 #[test]
 fn defsym_aliases_have_size_zero_like_gnu_ld() {
     if !elf_x86_64_host() {
@@ -2691,8 +2682,7 @@ fn defsym_aliases_have_size_zero_like_gnu_ld() {
 /// typed and placed alike in .symtab and .dynsym, as the reference linker
 /// does it: under the GNU driver as ld.bfd (the type of the one symbol the
 /// expression names, absolute for arithmetic), run as ld.lld as ld.lld (a
-/// type only for a bare symbol, `f + 1` in `f`'s section). bald wrote
-/// NOTYPE, and .dynsym put `aln` in `.text` where .symtab had it absolute.
+/// type only for a bare symbol, `f + 1` in `f`'s section).
 #[test]
 fn script_assignments_are_typed_and_placed_like_the_reference_linker() {
     if !elf_x86_64_host() {
@@ -3228,7 +3218,7 @@ fn ld_lld_lto_keeps_the_ir_provider_lld_extracts() {
 /// Two definitions of an absolute symbol with the same value are not a
 /// duplicate: GNU ld ignores the second as harmless, whatever the value, and
 /// lld does so for a non-zero value. Different values stay an error, from an
-/// object or from an extracted archive member. bald refused even equal ones.
+/// object or from an extracted archive member.
 #[test]
 fn equal_absolute_redefinitions_are_not_duplicates() {
     if !elf_x86_64_host() {
@@ -3292,9 +3282,7 @@ fn equal_absolute_redefinitions_are_not_duplicates() {
 /// A script assignment of a thread-local (`st = tv;`) is a thread-local
 /// itself, whose value in .symtab and .dynsym is its offset in the TLS
 /// segment, and one of a COMMON (`sc = c;`) an object, as in ld.bfd and
-/// ld.lld. bald wrote the thread-local's address, which a loader takes as
-/// the offset (a program reading `st` from the library crashed), and gave
-/// the COMMON's alias no type.
+/// ld.lld.
 #[test]
 fn script_assignments_of_thread_locals_and_commons_are_typed_as_them() {
     if !elf_x86_64_host() {

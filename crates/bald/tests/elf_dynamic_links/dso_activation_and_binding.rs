@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! DSO activation, dependency loading, and first-reference binding controls.
 use bald_test_support_base::bald_executable;
 use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::reference_lld_dir;

@@ -1,15 +1,3 @@
-//! riscv64 ELF backend tests.
-//!
-//! Correctness is established two ways. Structurally and semantically, as in
-//! the aarch64 tests: the output is a valid RISC-V ELF the LLVM binutils
-//! parse, and each relocation's resolved result is decoded back out of the
-//! linked image and checked against the target symbol's address (llvm-nm),
-//! so a wrong offset or field encoding fails the test. And, where the host
-//! has a riscv64 cross toolchain and qemu, by running the linked program:
-//! `glibc_programs_run_under_qemu` links real glibc — thousands of relaxed
-//! calls, thread-locals and gp-relative accesses — and checks what it
-//! prints.
-
 use bald_test_support_elf::elf_fixtures::IFUNC_DEF_SRC;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
@@ -58,7 +46,6 @@ impl R {
     fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
     }
-    /// Write `src` and compile it to an object for riscv64 with `flags`.
     fn clang(&self, name: &str, src: &str, flags: &[&str]) -> PathBuf {
         let s = self.path(name);
         std::fs::write(&s, src).unwrap();
@@ -75,7 +62,6 @@ impl R {
         assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
         o
     }
-    /// Compile a rv64gc object. `model` is the code model (medlow/medany).
     fn cc(&self, name: &str, src: &str, model: &str) -> PathBuf {
         let model = format!("-mcmodel={model}");
         self.clang(name, src, &["-march=rv64gc", &model, "-O1", "-fno-pic", FREESTANDING[0], FREESTANDING[1]])
@@ -84,7 +70,6 @@ impl R {
         let (march, abi) = (format!("-march={march}"), format!("-mabi={abi}"));
         self.clang(name, src, &[&march, &abi, FREESTANDING[0], FREESTANDING[1]])
     }
-    /// Run bald with `args` and `objs`, writing `out`.
     fn bald(&self, out: &str, args: &[&str], objs: &[&Path]) -> (PathBuf, Output) {
         let exe = self.path(out);
         let o = Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -380,14 +365,12 @@ fn medany_pcrel_pair_resolves() {
     assert!(dis.lines().any(|l| l.contains("<add3>")), "call did not resolve to add3:\n{dis}");
 }
 
-/// The instruction address at the start of an llvm-objdump line ("  1234: ..").
 fn line_addr(l: &str) -> Option<u64> {
     let t = l.trim_start();
     let colon = t.find(':')?;
     u64::from_str_radix(&t[..colon], 16).ok()
 }
 
-/// Compile with an explicit TLS model.
 fn cc_tls(t: &R, name: &str, src: &str, model: &str, pic: &str) -> PathBuf {
     let model = format!("-ftls-model={model}");
     t.clang(name, src, &["-march=rv64gc", pic, &model, "-O1", FREESTANDING[0], FREESTANDING[1]])
@@ -833,7 +816,6 @@ fn ifunc_iplt_and_irelative() {
     assert!(stub.contains("auipc\tt3") && stub.contains("jalr\tt1"), "malformed .iplt stub:\n{stub}");
 }
 
-/// Compile a -fpic rv64gc object (GOT-relative + CALL_PLT).
 fn cc_pic(t: &R, name: &str, src: &str) -> PathBuf {
     t.clang(name, src, &["-march=rv64gc", "-O1", "-fpic", FREESTANDING[0], FREESTANDING[1]])
 }
@@ -984,7 +966,6 @@ fn dynamic_link_against_shared_library() {
     );
 }
 
-/// The symbol value `readelf -r` shows for the first JUMP_SLOT.
 fn jump_slot_value(rtext: &str) -> u64 {
     rtext
         .lines()
@@ -1917,7 +1898,7 @@ fn branch_displacements_preserve_halfword_alignment() {
 #[test]
 fn thirty_two_bit_fields_refuse_values_that_do_not_fit() {
     // Instruction fields must reach their targets. R_RISCV_32 data words
-    // deliberately truncate in both GNU ld and LLD (F1486).
+    // deliberately truncate in both GNU ld and LLD.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -2033,8 +2014,8 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
         t.link_ok(&format!("{name}.exe"), "f", &[&object, &ext], &[]);
     }
 
-    // GNU binds this direct PC-relative reference locally (F1608);
-    // LLD still requires a non-preemptible definition.
+    // GNU binds this direct PC-relative reference locally; LLD
+    // still requires a non-preemptible definition.
     let object = t.cc(
         "preempt.s",
         ".option norelax\n.text\n.globl f\nf: lla a0,var\nret\n.data\n.globl var\nvar: .long 0\n",

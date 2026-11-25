@@ -1,4 +1,3 @@
-//! Resize preflight must preserve successful proofs and raw input digests.
 use bald_input_cache_format::CacheHeader;
 use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_fingerprint::probe_hash;

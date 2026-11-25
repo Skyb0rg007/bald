@@ -1,4 +1,3 @@
-//! A budgeted full rebuild must leave the next localized relink usable.
 use bald_test_support_incremental::{checked, compile_asm};
 use std::process::Command;
 

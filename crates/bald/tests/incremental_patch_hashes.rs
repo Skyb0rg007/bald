@@ -1,4 +1,3 @@
-//! Output-compared bodies omit only redundant hashes, retaining every other proof.
 use bald_input_fingerprint::{SectionCheck, fingerprint, fingerprint_for_patch};
 use std::path::Path;
 use std::process::Command;

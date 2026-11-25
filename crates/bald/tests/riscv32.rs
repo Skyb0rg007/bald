@@ -1,18 +1,6 @@
-//! riscv32 (ELFCLASS32, RELA) tests.
-//!
-//! There is no riscv32 glibc to link against, so these programs are
-//! freestanding: raw Linux syscalls, and a small start routine that does what
-//! a C library would — apply the image's own RELATIVE, RELR and IRELATIVE
-//! relocations (a static PIE relocates itself), copy PT_TLS into a block and
-//! point `tp` at it, and supply `__tls_get_addr` for the one module. The
-//! program then exercises word relocations in data, every TLS access model
-//! (local-exec near and far, initial-exec, general-dynamic, descriptors),
-//! IFUNC and relaxation, and exits with the number of failed checks. They run
-//! under `qemu-riscv32-static`.
-//!
-//! What cannot run without a loader — shared libraries and the executables
-//! that use them — is compared with ld.lld's output of the same objects:
-//! dynamic symbols, relocation types, dynamic tags and program headers.
+//! There is no riscv32 glibc, so the programs are freestanding: a start
+//! routine applies the image's own relocations and sets up TLS. Shared
+//! libraries, which cannot run without a loader, are compared with ld.lld's.
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
@@ -213,7 +201,6 @@ impl T {
     fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
-    /// Compile `source` for `march`/`abi` with the given extra flags.
     fn cc(&self, name: &str, source: &str, target: (&str, &str), flags: &[&str]) -> PathBuf {
         let src = self.path(&format!("{name}.c"));
         std::fs::write(&src, source).expect("write source");
@@ -232,7 +219,6 @@ impl T {
         assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
         obj
     }
-    /// The test program's objects, position-dependent or PIE.
     fn program(&self, target: (&str, &str), pie: bool) -> Vec<PathBuf> {
         let model = if pie { "-fPIE" } else { "-fno-pic" };
         let tag = if pie { "pie" } else { "nopic" };
@@ -517,8 +503,8 @@ fn dynamic_shape(file: &Path, stack_alignment: &str) -> Vec<String> {
     }
     for fields in bald_test_support_elf::elf_metadata::comparable_program_headers(&readelf_out(&["-l"], file)) {
         if fields[0] == "GNU_STACK" {
-            // F359: GNU's RISC-V psABI default is 16, LLD's is zero.
-            // Assert each frontend before normalizing this deliberate difference.
+            // GNU's RISC-V psABI default is 16, LLD's is zero. Assert each
+            // frontend before normalizing this deliberate difference.
             assert_eq!(fields.last().copied(), Some(stack_alignment), "{}", file.display());
             shape.push("phdr GNU_STACK".into());
         } else {

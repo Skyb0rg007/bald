@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, IFUNCRUN2 (round 14, strict criteria): the IFUNCRUN run-time
-//! matrix (every IFUNC kind x reference form x option x output kind, both
-//! personalities, glibc 2.39 under qemu-user) completed on ARM/Thumb,
-//! ppc64le, ppc64 ELFv1, ppc32, s390x, LoongArch64 and sparc64, plus `-r`
-//! links crossed between bald and the reference linkers, `--wrap` of an
-//! IFUNC, executable `--defsym` aliases of a library's IFUNC and
-//! `--hash-style` / `-z pack-relative-relocs` variants. The tests here are
-//! minimized divergences that need no sysroot.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -35,7 +27,6 @@ impl Case {
         self.dir.join(name)
     }
 
-    /// Compile C `source` for `target` with clang (`-O1 -fPIC`) into `name`.o.
     fn cc(&self, target: &str, name: &str, source: &str) -> String {
         self.cc_pic(target, name, source, "-fPIC")
     }
@@ -124,7 +115,6 @@ impl Case {
         true
     }
 
-    /// The dynamic relocation record that applies at `offset` in `image`.
     fn record_at(&self, image: &str, offset: u64) -> String {
         let records = self.readelf(&["-r", "-W", image]);
         records

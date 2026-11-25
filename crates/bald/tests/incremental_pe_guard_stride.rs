@@ -1,4 +1,3 @@
-//! Extended GFIDS rows retain their metadata while target tables grow/shrink.
 use bald_test_support_incremental::{cache, checked};
 use bald_test_support_pe::pe::read_at_rva;
 use std::path::Path;

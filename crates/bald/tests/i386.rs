@@ -1,10 +1,3 @@
-//! i386 (ELFCLASS32) tests.
-//!
-//! Unlike the aarch64 and riscv suites, these RUN: an x86-64 Linux host
-//! executes 32-bit binaries, so every test here links a program with bald and
-//! checks what it does, not only what it looks like. Where it is useful the
-//! same objects are linked with `ld -m elf_i386` and the two are compared.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -1929,8 +1922,7 @@ fn i386_non_pic_calls_into_a_shared_library_are_text_relocations_in_a_pie() {
 }
 
 /// No dynamic relocation fills a 16- or 8-bit absolute field, so a PIC image
-/// cannot point one at its own data: refused, as by lld. bald used to write
-/// the link-time address, wrong once the image is loaded elsewhere.
+/// cannot point one at its own data: refused, as by lld.
 #[test]
 fn i386_narrow_absolute_fields_are_refused_in_pic_output() {
     if !tools() {
@@ -2153,7 +2145,6 @@ fn asm_link_ok(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) {
     assert!(linked.status.success(), "{args:?}: {}", String::from_utf8_lossy(&linked.stderr));
 }
 
-/// Run `exe` with the test directory on the library path; its exit code.
 fn run_in(t: &T, exe: &Path) -> Option<i32> {
     i386::output(exe, |command| {
         command.env("LD_LIBRARY_PATH", t.dir.path());
@@ -2167,7 +2158,7 @@ fn run_in(t: &T, exe: &Path) -> Option<i32> {
 /// another module never points at this one's GOT: a library's protected or
 /// -Bsymbolic IFUNC, and a PIE's, are exported as STT_GNU_IFUNC at the
 /// resolver, as GNU ld exports them, so the other module's loader runs the
-/// resolver itself. bald exported the stub as STT_FUNC, and callers crashed.
+/// resolver itself.
 #[test]
 fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
     if !tools() || !i386::loader().exists() {
@@ -2318,8 +2309,7 @@ fn i386_executables_relax_imported_general_dynamic_tls_to_initial_exec() {
 /// A shared library's R_386_PC32 to a symbol the loader may bind elsewhere
 /// is a dynamic R_386_PC32, as GNU ld and lld write it: here bound to the
 /// executable's interposing `dat`. In read-only bytes it is a text
-/// relocation, refused under `-z text` (lld's default). bald refused it
-/// outright.
+/// relocation, refused under `-z text` (lld's default).
 #[test]
 fn i386_shared_library_pc32_to_a_preemptible_symbol_is_a_dynamic_record() {
     if !tools() || !i386::loader().exists() {

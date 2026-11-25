@@ -1,5 +1,3 @@
-//! How IR definitions compete with native ones and each other, `--wrap`
-//! across LTO, ThinLTO archive members and plugin diagnostics.
 use super::*;
 use bald_test_support_base::elf_tools::compiler_archiver;
 use bald_test_support_lld::fuse_ld_lld;

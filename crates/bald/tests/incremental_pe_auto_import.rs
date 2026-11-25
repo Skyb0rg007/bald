@@ -1,4 +1,3 @@
-//! The native auto-import record must describe the emitted MinGW v2 table.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_pseudo_state::{View, runtime_table};
 use bald_pe_incr_state::state::{State, name_key};

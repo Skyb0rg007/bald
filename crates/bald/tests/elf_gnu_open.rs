@@ -1,5 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Remaining GNU testsuite/script-fuzzer findings, checked against GNU ld.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr};

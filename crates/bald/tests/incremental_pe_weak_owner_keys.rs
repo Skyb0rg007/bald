@@ -1,4 +1,3 @@
-//! Object-local section identities are shared by all private weak defaults.
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section_bytes, read_at_rva, tools};

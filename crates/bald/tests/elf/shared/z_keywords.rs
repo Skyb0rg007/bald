@@ -1,5 +1,3 @@
-//! GNU ld's `-z` keywords, each checked against what ld writes.
-
 use super::*;
 
 fn write(t: &TestDir, name: &str, source: &str) {
@@ -180,7 +178,7 @@ fn noreloc_overflow_makes_a_pic_r_x86_64_32_relative() {
     assert!(relocations.contains("R_X86_64_RELATIVE"), "{relocations}");
     assert!(readelf_stdout(&["-dW"], &t.path("r.so")).contains("TEXTREL"));
     let both = ["-shared", "-z", "noreloc-overflow", "-z", "notext", "-z", "pack-relative-relocs", "r.o"];
-    // F569: unencodable 32-bit relatives stay in RELA alongside RELR.
+    // Unencodable 32-bit relatives stay in RELA alongside RELR.
     bald_ok(&t, &both);
     let relocs = readelf_stdout(&["-rW"], &t.path("a.out"));
     assert!(relocs.contains("R_X86_64_RELATIVE"), "{relocs}");

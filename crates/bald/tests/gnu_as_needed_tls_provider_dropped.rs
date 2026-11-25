@@ -2,7 +2,7 @@
 //! GNU ld keeps an --as-needed library only if something read before it
 //! refers to it. A TLS `x` in such a library ahead of every reference is
 //! no provider, so a later library's plain `x` binds without a TLS
-//! mismatch. bald reported the mismatch against the dropped library.
+//! mismatch.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use std::process::Command;

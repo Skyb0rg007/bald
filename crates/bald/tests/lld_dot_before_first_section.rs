@@ -2,9 +2,7 @@
 //! In ld.lld mode a dot assignment before the first output section reads
 //! `.` relative to that section, whose end the evaluator marks with its
 //! start minus one. A sum that only lands on that value (`. = . + 7` with
-//! the section at 8) is an address, not the marker: it used to be read as
-//! the section's end, and the layout alternated until it gave up ("the
-//! script's layout does not settle").
+//! the section at 8) is an address, not the marker.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::sym_addr;

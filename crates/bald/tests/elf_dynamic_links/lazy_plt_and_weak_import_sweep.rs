@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-6 sweep of the round-5 repairs: the same rule in sibling paths
-//! (other architectures, archive shapes) the repairs did not reach.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
@@ -13,7 +11,6 @@ fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
-/// A directory holding bald under `name`, for compiler drivers.
 fn driver_dir(t: &TestDir, name: &str) -> PathBuf {
     let dir = t.path("bald-bin");
     std::fs::create_dir_all(&dir).unwrap();
@@ -30,24 +27,13 @@ fn run_ok(command: &mut Command, what: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// Severity: runtime. Input: compiler-generated (MinGW gcc program linked
-/// against an umbrella short-format import library: Windows SDK
-/// `WindowsApp.lib`/`OneCore.lib`-style `.lib` files that cover several
-/// DLLs, here built with `llvm-lib` from two `llvm-dlltool` libraries).
-///
 /// GNU ld's default PE script collects `.idata$N` with `SORT(*)`, whose
 /// file-name sort for archive members compares the archive name and then the
 /// member name (ldlang.c: "files will be sorted by the name of the archive
 /// and then the name of the file within the archive"). In an umbrella
 /// library the members are named after their DLL, so GNU ld 2.44 writes
 /// `alpha.dll` before `zeta.dll` whatever the member order and whatever the
-/// order the program uses them in. The round-5 repair
-/// (`gnu_short_import_descriptors_follow_archive_name_order`) sorts short
-/// imports by archive name and then by member *index*
-/// (crates/bald-pe-write-symbols/src/imports.rs, `then_with(a.member.cmp)`),
-/// so with an archive whose `zeta.dll` members come first bald imports,
-/// loads and initialises zeta.dll first: a different DLL load/DllMain order
-/// and import directory from GNU ld's.
+/// order the program uses them in.
 #[test]
 fn gnu_short_import_descriptors_in_one_archive_follow_member_names() {
     if !has("llvm-mc") || !has("llvm-readobj") || !has("llvm-dlltool") || !has("llvm-lib") || !has("llvm-ar") {
@@ -100,26 +86,17 @@ fn gnu_short_import_descriptors_in_one_archive_follow_member_names() {
     }
 }
 
-/// Severity: runtime. Input: real-script:`ld --verbose` output (the
-/// `$(LD) --verbose | sed` script generation projects use to start a custom
-/// layout from the default one), compiler-generated objects.
-///
-/// The round-5 repair of `gnu_verbose_script_keeps_the_default_note_layout`
-/// made bald's `--verbose` script reproduce its default x86-64 layout, and
-/// docs say programs linked with it run. The script is one generic text for
-/// every architecture: `.got : { *(.got .igot) }` before
-/// `DATA_SEGMENT_RELRO_END`, `.got.plt` after it. On 32-bit ARM the PLT's
-/// GOT slots are part of `.got` (GNU's `armelf_linux_eabi` script puts
-/// `.got : { *(.got.plt) *(.igot.plt) *(.got) *(.igot) }` *after*
-/// `DATA_SEGMENT_RELRO_END`, and bald's default link likewise starts `.got`
-/// at the RELRO end). Linking a `-no-pie` hello world for
-/// arm-linux-gnueabihf with bald's own `-no-pie --verbose` script puts the
-/// whole `.got`, lazy PLT slots included, inside PT_GNU_RELRO; the loader
-/// write-protects it and the first lazy `puts` call faults (SIGSEGV under
-/// qemu-arm; it runs with `LD_BIND_NOW=1` or `-z now`). The same program
-/// linked by bald with GNU ld's own ARM `--verbose` script runs.
-/// Likely: crates/bald-args-gnu-defaults/src/default.ld (arch-generic GOT
-/// placement around DATA_SEGMENT_RELRO_END).
+/// The script is one generic text for every architecture: `.got : { *(.got
+/// .igot) }` before `DATA_SEGMENT_RELRO_END`, `.got.plt` after it. On
+/// 32-bit ARM the PLT's GOT slots are part of `.got` (GNU's
+/// `armelf_linux_eabi` script puts `.got : { *(.got.plt) *(.igot.plt)
+/// *(.got) *(.igot) }` *after* `DATA_SEGMENT_RELRO_END`, and bald's default
+/// link likewise starts `.got` at the RELRO end). Linking a `-no-pie` hello
+/// world for arm-linux-gnueabihf with bald's own `-no-pie --verbose` script
+/// puts the whole `.got`, lazy PLT slots included, inside PT_GNU_RELRO; the
+/// loader write-protects it and the first lazy `puts` call faults (SIGSEGV
+/// under qemu-arm; it runs with `LD_BIND_NOW=1` or `-z now`). The same
+/// program linked by bald with GNU ld's own ARM `--verbose` script runs.
 #[test]
 fn gnu_arm_verbose_script_keeps_lazy_plt_slots_writable() {
     if !have("arm-linux-gnueabihf-gcc") || !have("qemu-arm-static") || !Path::new("/usr/arm-linux-gnueabihf").is_dir() {
@@ -163,26 +140,14 @@ fn gnu_arm_verbose_script_keeps_lazy_plt_slots_writable() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (`if (hook) hook();`
-/// and `&weak_var ? weak_var : -1` for weak declarations, non-PIC, built
-/// with `-ffunction-sections` and linked `--gc-sections`; s390x gcc's
-/// crtbegin.o `_ITM_*`/`__gmon_start__` references take the same path, so
-/// every `s390x-linux-gnu-gcc -no-pie -fuse-ld=lld -Wl,--gc-sections`
-/// program differs).
-///
 /// LLD 23 writes an undefined weak symbol that live code references to
 /// `.dynsym` of an executable linked against a shared library, also under
-/// `--gc-sections`. The round-5 repair
-/// (`lld_gc_drops_weak_references_made_only_by_discarded_sections`) stopped
-/// publishing every weak declaration under `--gc-sections` and instead
-/// relies on the scanners reporting live weak uses that settle statically
-/// (`relaxed_imports`); only the x86-64 scanner was taught to
-/// (crates/bald-reloc-scan-x86-64). The i386 (`R_386_32`/`R_386_PC32`) and
-/// s390x (`R_390_PC32DBL` `larl`, `R_390_64`) scanners do not, so bald's
-/// ld.lld personality now drops the live `hook`/`weak_var` entries LLD 23
-/// keeps (without `--gc-sections` bald still matches LLD), changing the
-/// dynamic symbol table that symbol-policy tools and `LD_PRELOAD`
-/// interposition checks read.
+/// `--gc-sections`. The i386 (`R_386_32`/`R_386_PC32`) and s390x
+/// (`R_390_PC32DBL` `larl`, `R_390_64`) scanners do not, so bald's ld.lld
+/// personality now drops the live `hook`/`weak_var` entries LLD 23 keeps
+/// (without `--gc-sections` bald still matches LLD), changing the dynamic
+/// symbol table that symbol-policy tools and `LD_PRELOAD` interposition
+/// checks read.
 #[test]
 fn lld_gc_keeps_live_weak_imports_on_i386_and_s390x() {
     if !have("clang") || !have("llvm-readelf") {

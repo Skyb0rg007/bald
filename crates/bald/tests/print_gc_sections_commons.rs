@@ -2,8 +2,7 @@
 //! `--print-gc-sections` with collected commons. GNU ld writes its report
 //! to stderr, naming a file's `COMMON` after that file's sections; lld
 //! writes to stdout, naming each collected common as `file:(COMMON)`
-//! before every section. bald wrote GNU's lines to stdout with every
-//! `COMMON` last, and appended GNU-format `COMMON` lines in LLD mode.
+//! before every section.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 fn report(t: &TestDir, personality: &str) -> (String, String) {

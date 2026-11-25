@@ -1,14 +1,3 @@
-//! s390x tests: bald's first big-endian target.
-//!
-//! Where the host has `s390x-linux-gnu-gcc` and `qemu-s390x`, these link real
-//! glibc C and C++ programs with bald (as the compiler driver's `ld`) and run
-//! them: static, static PIE, dynamic, PIE, lazy and eager binding, shared
-//! libraries both ways round with GNU ld, every TLS model and its
-//! relaxations, IFUNC, and C++ exceptions unwinding across a library. Beside
-//! running, the images are read back with the cross binutils — which reject
-//! a table in the wrong byte order — and compared with GNU ld's. Every test
-//! skips cleanly when the toolchain or the emulator is missing.
-
 use bald_test_support_base::cross::{Cross, Ld};
 
 fn setup() -> Option<Cross> {
@@ -277,8 +266,7 @@ const FORCED_UNWIND: &str = include_str!("fixtures/glibc/eh_forced_unwind.c");
 
 /// Non-PIC code names its personality routine in the CIE by absolute
 /// address (`R_390_64`). Imported from libstdc++ or libgcc_s, it needs a
-/// canonical PLT entry for that address; the field used to be written as
-/// zero, and every throw terminated.
+/// canonical PLT entry for that address.
 #[test]
 fn non_pic_personality_pointers_reach_imported_routines() {
     let Some(t) = setup() else {

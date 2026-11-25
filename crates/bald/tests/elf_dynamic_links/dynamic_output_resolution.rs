@@ -1,5 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of ELF dynamic output and symbol resolution.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -78,25 +77,12 @@ fn dynsym_address(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("missing {name}"))
 }
 
-/// Severity: wrong-output (missing export), ld.lld mode.
-///
-/// Reference: LLD 23 keeps a plain definition `foo` and its
-/// `.symver foo,foo@V1` spelling apart when the version script assigns
-/// plain `foo` to a *different* version: it exports both `foo@V1` and
-/// `foo@@V2` (it merges the two only when the script gives `foo` the same
-/// version `V1`, or none). GNU ld 2.42 instead folds `foo` into `foo@V1`
-/// whatever the script says, which bald's GNU mode matches.
-///
-/// Repro: `.globl foo; foo: ret; .symver foo,foo@V1` with the script
-/// `V1 {}; V2 { global: foo; };`, `ld.lld -shared`: LLD 23 `.dynsym` =
-/// `foo@@V2 foo@V1`; bald as `ld.lld` = `foo@V1` only, so a program that
-/// links against the library and calls plain `foo` (which LLD's library
-/// resolves to `foo@@V2`) gets "undefined symbol: foo".
-///
-/// Offending code: `crates/bald-resolve-symver/src/lib.rs` `fold_versions`,
-/// the `compat` loop ("`.symver foo,foo@V` defines foo too. As in GNU ld,
-/// a foo that is foo@V's own definition becomes foo@V, whatever the version
-/// script says"), which is applied in ld.lld mode too.
+/// LLD 23 keeps a plain definition `foo` and its `.symver foo,foo@V1`
+/// spelling apart when the version script assigns plain `foo` to a
+/// *different* version: it exports both `foo@V1` and `foo@@V2` (it merges
+/// the two only when the script gives `foo` the same version `V1`, or
+/// none). GNU ld 2.42 instead folds `foo` into `foo@V1` whatever the script
+/// says, which bald's GNU mode matches.
 #[test]
 fn lld_keeps_plain_symver_twin_assigned_to_another_version() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -113,24 +99,10 @@ fn lld_keeps_plain_symver_twin_assigned_to_another_version() {
     assert!(!dynsym_names(&dir.join("gnu.so")).iter().any(|name| name == "foo@@V2"));
 }
 
-/// Severity: wrong-output (extra export), ld.lld mode. Same root cause as
-/// `lld_keeps_plain_symver_twin_assigned_to_another_version` (A34-ELFDYN-01):
-/// bald applies GNU's "foo is foo@V's own definition" fold instead of LLD's
-/// `combineVersionedSymbol`, which keys on the *version* the script gives
-/// plain `foo`, not on whether the two are the same body.
-///
-/// Reference: LLD 23, for `foo` (weak or strong, its own body) beside
-/// `f1` spelled `foo@V1` with the script `V1 { global: *; };`: plain `foo`
-/// becomes `foo@@V1`, which LLD merges with `foo@V1` and drops, exporting
-/// `f1@@V1 foo@V1` only.
-///
-/// Repro: `.weak foo; foo: ret; .globl f1; f1: ret; .symver f1,foo@V1`,
-/// `ld.lld -shared --version-script` (`V1 { global: *; };`): LLD 23
-/// `.dynsym` = `f1@@V1 foo@V1`; bald as `ld.lld` also exports `foo@@V1`
-/// (WEAK, plain foo's body), a second spelling LLD never produces.
-///
-/// Offending code: `crates/bald-resolve-symver/src/lib.rs` `fold_versions`,
-/// the `compat` loop (folds only when `same_symbol`).
+/// LLD 23, for `foo` (weak or strong, its own body) beside `f1` spelled
+/// `foo@V1` with the script `V1 { global: *; };`: plain `foo` becomes
+/// `foo@@V1`, which LLD merges with `foo@V1` and drops, exporting `f1@@V1
+/// foo@V1` only.
 #[test]
 fn lld_merges_plain_foo_given_the_symver_version_into_it() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -144,22 +116,11 @@ fn lld_merges_plain_foo_given_the_symver_version_into_it() {
     assert_eq!(dynsym_address(&dir.join("lld.so"), "f1@@V1"), dynsym_address(&dir.join("lld.so"), "foo@V1"));
 }
 
-/// Severity: rejection (valid input refused), ld.lld mode.
-///
-/// Reference: LLD 23 accepts a plain strong `foo` beside a different
-/// strong body `f1` spelled `foo@@V2` (`.symver f1,foo@@V2`) without a
-/// duplicate-symbol diagnostic, and exports `foo@@V2` at plain `foo`'s
-/// address (GNU ld 2.42 refuses with a multiple-definition error, which
-/// bald's GNU mode matches).
-///
-/// Repro: `.globl foo,f1; foo: ret; f1: nop; ret; .symver f1,foo@@V2`,
-/// script `V1 {}; V2 {} V1;`, `ld.lld -shared`: LLD 23 rc 0, `.dynsym`
-/// `foo@@V2` (= foo) and `f1`; bald as `ld.lld`: "duplicate symbol:
-/// foo@@V2 defined in both a.o and a.o".
-///
-/// Offending code: `crates/bald-resolve-symver/src/lib.rs` `fold_versions`,
-/// the default-version loop (`lld_duplicates` → `merge_definition` reports
-/// the pair as a duplicate).
+/// LLD 23 accepts a plain strong `foo` beside a different strong body `f1`
+/// spelled `foo@@V2` (`.symver f1,foo@@V2`) without a duplicate-symbol
+/// diagnostic, and exports `foo@@V2` at plain `foo`'s address (GNU ld 2.42
+/// refuses with a multiple-definition error, which bald's GNU mode
+/// matches).
 #[test]
 fn lld_accepts_plain_foo_beside_a_different_default_version_body() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -173,22 +134,11 @@ fn lld_accepts_plain_foo_beside_a_different_default_version_body() {
     assert_eq!(dynsym_address(&dir.join("lld.so"), "foo@@V2") + 1, dynsym_address(&dir.join("lld.so"), "f1"));
 }
 
-/// Severity: rejection (valid input refused), ld.lld mode.
-///
-/// Reference: LLD 23 gives every symbol of an archive member named by
+/// LLD 23 gives every symbol of an archive member named by
 /// `--exclude-libs` `VER_NDX_LOCAL` before it parses `name@VER` suffixes,
 /// so a `.symver` to a version no script defines is not an error there
 /// (it still is for a plain object, or a hidden symbol, as in bald). GNU
 /// ld 2.42 refuses both, which bald's GNU mode matches.
-///
-/// Repro: `.globl ver_alt; ver_alt: ret; .symver ver_alt,ver@@V1` in
-/// `libs.a`, `ld.lld -shared libs.a --exclude-libs=ALL -u ver_alt`:
-/// LLD 23 rc 0 (nothing exported); bald as `ld.lld`: "libs.a(s.o):
-/// version node not found for symbol ver@@V1".
-///
-/// Offending code: `crates/bald-layout-dyn-scan/src/lib.rs`
-/// (`remember_nonexported` records excluded members' versions, then the
-/// `shared` "version node not found" check refuses them).
 #[test]
 fn lld_exclude_libs_members_skip_the_undefined_version_check() {
     if !have("llvm-mc") || !have("ar") {
@@ -216,27 +166,13 @@ fn dyn_relocs(image: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Severity: wrong-output (dynamic relocations / missed GOT relaxation),
-/// GNU mode, x86-64 and i386.
-///
-/// Reference: GNU ld 2.42's x86 back ends treat a shared library's own
-/// protected function as local for GOT references (only absolute data
-/// words naming it stay symbolic, the F1404 rule): `mov f@GOTPCREL(%rip)`
+/// GNU ld 2.42's x86 back ends treat a shared library's own protected
+/// function as local for GOT references: `mov f@GOTPCREL(%rip)`
 /// (`R_X86_64_REX_GOTPCRELX`) is relaxed to `lea f(%rip)`, `call/jmp
 /// *f@GOTPCREL(%rip)` to direct branches, and a non-relaxable `add
 /// f@GOTPCREL(%rip)` gets a GOT slot with `R_X86_64_RELATIVE`; i386 `mov
 /// f@GOT(%ebx)` becomes `lea f@GOTOFF`. No `GLOB_DAT f` is emitted. (On
 /// AArch64 GNU ld does keep `R_AARCH64_GLOB_DAT f`, which bald matches.)
-///
-/// Repro: `.globl f; .protected f; .type f,@function; f: ret; g: mov
-/// f@GOTPCREL(%rip),%rax; add f@GOTPCREL(%rip),%rax`, `ld -shared`: GNU
-/// ld 2.42 `.rela.dyn` = one `R_X86_64_RELATIVE`, `g` starts with `lea`;
-/// bald as `ld`: `R_X86_64_GLOB_DAT f`, every access left as a GOT load.
-///
-/// Offending code: `crates/bald-layout-dyn-common/src/binding.rs`
-/// `preemptible_export_general` (GNU mode reports a protected
-/// FUNC/OBJECT preemptible on every target, so the x86-64/i386 GOT scan
-/// keeps the slot symbolic and skips GOTPCRELX relaxation).
 #[test]
 fn gnu_x86_got_references_to_a_protected_function_bind_locally() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -266,23 +202,11 @@ fn gnu_x86_got_references_to_a_protected_function_bind_locally() {
     assert!(dyn_relocs(&dir.join("q.so")).is_empty(), "GNU ld 2.42 relaxes the i386 GOT load to GOTOFF");
 }
 
-/// Severity: accepts-invalid (missing diagnostic), ld.lld mode.
-///
-/// Reference: LLD 23 (default `--no-undefined-version`) accepts a version
-/// script name that only an unextracted archive member defines (the
-/// symbol is still lazy), but once a shared library defines the name the
-/// symbol is `Shared`, and `version script assignment of 'global' to
-/// symbol 'c' failed: symbol not defined` is an error, whatever the
-/// archive holds.
-///
-/// Repro: `libd.so` defining `c`; `liblz.a(lz.o)` defining `c`; `u.o`
-/// calling `c@PLT`; script `{ global: c; };`. `ld.lld -shared u.o libd.so
-/// liblz.a --version-script=g.map`: LLD 23 rc 1 (error above); bald as
-/// `ld.lld` rc 0. Without `liblz.a` bald refuses as LLD does.
-///
-/// Offending code: `crates/bald-layout-version-checks/src/lib.rs` `check`
-/// (`has`/`plain` accept any `lazy_definition` hit, even when the live
-/// global resolved to `Definition::Dynamic`).
+/// LLD 23 (default `--no-undefined-version`) accepts a version script
+/// name that only an unextracted archive member defines (the symbol is
+/// still lazy), but once a shared library defines the name the symbol is
+/// `Shared`, and `version script assignment of 'global' to symbol 'c'
+/// failed: symbol not defined` is an error, whatever the archive holds.
 #[test]
 fn lld_version_script_name_bound_to_a_shared_library_is_undefined_despite_an_archive() {
     if !have("llvm-mc") || !have("ar") {
@@ -302,30 +226,18 @@ fn lld_version_script_name_bound_to_a_shared_library_is_undefined_despite_an_arc
     assert!(!with.status.success(), "LLD 23 still refuses: `c` is a shared-library symbol");
 }
 
-/// Severity: rejection (valid input refused), GNU mode, i386.
-///
-/// Reference: GNU ld 2.42 (`elf_i386_relocate_section`) refuses
-/// `R_386_GOTOFF` in a shared library only against an *undefined* symbol
-/// or a protected function; against the library's own default-visibility
-/// definition (preemptible, exported) it links and binds the reference to
-/// that definition, `sym - GOT`, with no dynamic record. LLD 23 refuses
+/// GNU ld 2.42 (`elf_i386_relocate_section`) refuses `R_386_GOTOFF` in a
+/// shared library only against an *undefined* symbol or a protected
+/// function; against the library's own default-visibility definition
+/// (preemptible, exported) it links and binds the reference to that
+/// definition, `sym - GOT`, with no dynamic record. LLD 23 refuses
 /// ("relocation R_386_GOTOFF cannot be used against symbol 'd'"), which
 /// bald's ld.lld mode matches.
 ///
-/// Repro: `.globl d; .data; d: .long 1; .text; f: leal d@GOTOFF(%ebx),%eax`,
-/// `ld -m elf_i386 -shared`: GNU ld 2.42 rc 0 (`lea 0x0(%ebx)`, `d`
-/// exported); bald as `ld`: "R_386_GOTOFF against `d` cannot bind to a
-/// preemptible symbol in a shared library". Hand-written PIC assembly
-/// addressing its own (exported) tables `@GOTOFF` is common on i386.
-///
-/// The same arm also refuses `e@GOTOFF` against an undefined weak `e` in
-/// a `-pie` link that has any shared library ("cannot bind directly to a
+/// The same arm also refuses `e@GOTOFF` against an undefined weak `e` in a
+/// `-pie` link that has any shared library ("cannot bind directly to a
 /// loader-bound weak symbol"), which GNU ld 2.42 links: one rule (GNU's
 /// GOTOFF is always the link-time value) covers both.
-///
-/// Offending code: `crates/bald-reloc-scan-i386/src/lib.rs` (`R_386_PC16 |
-/// R_386_PC8 | R_386_GOTOFF => out.pc_relative(..)`, whose preemptible
-/// check is `crates/bald-reloc-scan-loop/src/lib.rs` `pic_error`).
 #[test]
 fn gnu_i386_gotoff_to_an_exported_definition_links_in_a_shared_library() {
     if !have("llvm-mc") {
@@ -366,27 +278,10 @@ fn dynsym_entry(image: &Path, name: &str) -> Option<(String, String, String)> {
     })
 }
 
-/// Severity: wrong-output (exported symbol type/size), GNU mode.
-///
-/// Reference: GNU ld 2.42 (`elf_link_add_object_symbols` /
-/// `_bfd_elf_merge_symbol`): when a regular definition overrides a shared
-/// library's definition read *earlier*, a size-0 regular definition keeps
-/// the library's `st_size`, and a *weak* regular definition keeps the
-/// library's symbol type. bald exports the regular definition's own type
-/// and size.
-///
-/// Repro: `libdb.so` defining `b` as an 8-byte `OBJECT`; `rb.o` with
-/// `.weak b; .type b,@function; .size b,0; b: ret`. `ld -shared libdb.so
-/// rb.o`: GNU ld 2.42 exports `b` as `8 OBJECT WEAK` (with `.globl b`:
-/// `8 FUNC GLOBAL`); bald as `ld`: `0 FUNC WEAK` (`0 FUNC GLOBAL`). An
-/// executable that copy-relocates `b` against the library copies 8 bytes
-/// for GNU's and none for bald's. With the library *after* the object the
-/// two agree.
-///
-/// Offending code: `crates/bald-output-dyn-symbols/src/lib.rs` (the
-/// `Definition::Section` arm takes `st_size`/`st_info` from the winning
-/// object symbol only; resolution keeps no record of the overridden
-/// library definition's type and size).
+/// GNU ld 2.42 (`elf_link_add_object_symbols` / `_bfd_elf_merge_symbol`):
+/// when a regular definition overrides a shared library's definition read
+/// *earlier*, a size-0 regular definition keeps the library's `st_size`,
+/// and a *weak* regular definition keeps the library's symbol type.
 #[test]
 fn gnu_regular_definition_over_an_earlier_library_keeps_its_type_and_size() {
     if !have("llvm-mc") || !have("llvm-readelf") {

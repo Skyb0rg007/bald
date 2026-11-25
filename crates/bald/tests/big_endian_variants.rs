@@ -1,26 +1,10 @@
-//! The big-endian forms of bald's little-endian targets: aarch64_be, armeb
-//! (BE8), big-endian RV64 and RV32, and sh4eb.
-//!
-//! There is no big-endian glibc on the host, so the programs are
-//! freestanding: raw Linux syscalls, and a start routine that does what a C
-//! library would — apply the image's own RELATIVE, RELR and IRELATIVE
-//! relocations (a static PIE relocates itself), copy PT_TLS into a block and
-//! point the thread pointer at its TCB, and supply `__tls_get_addr` for the
-//! one module. The program exercises data words of every width, function
-//! pointers, every TLS access model, IFUNC (not on SH-4, which has none),
-//! ARM/Thumb interworking and thunks, and exits with the number of failed
-//! checks.
-//!
-//! Every program is linked twice: from big-endian objects, and from its
-//! little-endian twin — the same sources compiled for the little-endian
-//! target. The twins run under qemu (big-endian RISC-V has no qemu, so there
-//! only the little-endian one runs), and the two images must be the same
-//! image in two byte orders: equal sections, segments, symbols, relocation
-//! records and disassembly, and equal values in every data word. That is how
-//! the big-endian RISC-V images are checked, beside GNU ld's and mold's.
-//! Shared libraries and the executables that use them cannot run without a
-//! loader; their dynamic tables are compared with mold's (GNU ld's for ARM
-//! big-endian, which mold does not support), and with the little-endian twin's.
+//! There is no big-endian glibc on the host, so the programs are freestanding,
+//! with a start routine that applies their own relocations and sets up TLS.
+//! Each is also linked from its little-endian twin (the same sources compiled
+//! for the little-endian target), and the two images must be the same image in
+//! two byte orders. Big-endian RISC-V has no qemu, so there only the
+//! little-endian twin runs. Shared libraries are compared with mold's (GNU
+//! ld's for ARM big-endian, which mold does not support).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -470,7 +454,6 @@ impl Variant {
         }
         ok
     }
-    /// The emulator that runs the big-endian image, if the host has it.
     fn qemu(&self) -> Option<&'static str> {
         self.qemu.filter(|qemu| available(qemu))
     }
@@ -494,7 +477,6 @@ impl T {
     fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
-    /// Compile `source` into `<name>-be.o` or `<name>-le.o`.
     fn cc(&self, big: bool, name: &str, source: &str, flags: &[&str]) -> PathBuf {
         let compiler = if big { self.v.cc } else { self.v.cc_le };
         self.compile(compiler, big, name, source, flags)
@@ -719,7 +701,6 @@ impl Elf {
         }
         value
     }
-    /// The `width` bytes at `addr`, if a file-backed section holds them.
     fn bytes(&self, addr: u64, width: usize) -> Option<&[u8]> {
         self.sections.iter().find(|s| s.2 & 2 != 0 && s.1 != 8 && addr >= s.3 && addr + width as u64 <= s.3 + s.5).map(
             |s| {
@@ -728,7 +709,6 @@ impl Elf {
             },
         )
     }
-    /// The `width`-byte value at `addr`, in the image's byte order.
     fn at(&self, addr: u64, width: usize) -> Option<u64> {
         self.bytes(addr, width).map(|bytes| {
             let at = bytes.as_ptr() as usize - self.data.as_ptr() as usize;

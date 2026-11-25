@@ -1,4 +1,3 @@
-//! Local labels can address another literal atom through a relocation addend.
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{le32, le64, read_at_vmaddr, section, segments};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, sym_addr};

@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-23 audit of the native GNU fast paths (skipped IR/lazy-name scans,
-//! weak-referrer history, late COMDAT probing, positional `PROVIDE`
-//! bookkeeping): ordinary non-LTO GNU links with `--as-needed` libraries,
-//! command-line roots and implicit linker scripts, compared against GNU ld
-//! 2.44.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -59,13 +54,11 @@ impl Case {
         std::fs::write(self.dir.join(name), text).unwrap();
     }
 
-    /// Write `file` and run `gcc <flags> <file> -o <out>`.
     fn gcc(&self, flags: &[&str], file: &str, out: &str, text: &str) {
         self.write(file, text);
         ok(Command::new("gcc").args(flags).args([file, "-o", out]).current_dir(&self.dir), "gcc");
     }
 
-    /// Link `out` with `gcc -B<linker>/ <args>`.
     fn link(&self, linker: &str, out: &str, args: &[&str]) {
         ok(
             Command::new("gcc")
@@ -91,29 +84,12 @@ impl Case {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated (C program calling `p2`, an
-/// object defining `t3`, then an `--as-needed` shared library defining `p2`
-/// with a constructor, directly followed by an implicit linker script
-/// `PROVIDE(p2 = t3);`: `gcc main.o a00.o -Wl,--as-needed -ls0 defaults.ld`;
-/// Ubuntu's GCC passes `--as-needed` by default; found probing the
-/// positional PROVIDE bookkeeping fast path, 12eff9de0; an over-reach of the
-/// round-22 repair for
-/// `audit22_provide::gnu_provide_defined_before_an_as_needed_library_leaves_it_unneeded`).
-///
 /// GNU ld reads `libs0.so` while `p2` is still undefined (the script comes
 /// later on the line), so `--as-needed` keeps the library; the PROVIDE then
-/// overrides the shared definition at the end. GNU ld 2.44 writes
-/// `NEEDED libs0.so`, runs its constructor and prints `ctor s0`, `main`,
-/// `t3@a00`. bald's GNU personality treats the script's definition as
-/// visible before the library that immediately precedes it, drops
-/// `libs0.so` and the constructor never runs (`main`, `t3@a00`). With any
-/// other input between the library and the script (`-ls0 -lm defaults.ld`,
+/// overrides the shared definition at the end. GNU ld 2.44 writes `NEEDED
+/// libs0.so`, runs its constructor and prints `ctor s0`, `main`, `t3@a00`. With
+/// any other input between the library and the script (`-ls0 -lm defaults.ld`,
 /// `-ls0 b.o defaults.ld`), or with the script first, both linkers agree.
-/// The same happens with a constant RHS (`PROVIDE(p2 = 0x10);`).
-/// Likely: crates/bald-elf-provide-facts/src/lib.rs (the `FactKind::Assignment`
-/// boundary of a script read right after a library) /
-/// crates/bald-layout-dyn-select/src/selection.rs (`apply_regular_before`
-/// applies a `ScriptDefinition` at the library's own boundary before it).
 #[test]
 fn gnu_provide_read_right_after_an_as_needed_library_keeps_it_needed() {
     if !have(&["gcc", "readelf"]) {
@@ -152,25 +128,10 @@ fn gnu_provide_read_right_after_an_as_needed_library_keeps_it_needed() {
     );
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a shared library
-/// linked with a command-line root `-Wl,-u,f5` that nothing defines, beside
-/// an unused `--as-needed` shared library whose code calls `f5`:
-/// `gcc -shared a.o -Wl,-u,f5 -Wl,--as-needed -lL3`; Ubuntu's GCC passes
-/// `--as-needed` by default; round-23 native demand fuzzer seed 230032
-/// (`-shared`, no LTO), reduced; also AArch64 and `--undefined=f5`).
-///
 /// GNU ld forgets the references of an `--as-needed` library it does not
 /// keep, so `f5` is left only as the unreferenced `-u` root: it stays in
 /// `.symtab` but is not entered in `.dynsym` (as when no library mentions
-/// it; without `--as-needed` both linkers export it). bald's GNU
-/// personality drops `libL3.so` from `DT_NEEDED` but still exports `f5` as
-/// an undefined dynamic symbol, so the library now demands a definition no
-/// one provides: linking a program against it with GNU ld fails with
-/// "libout.so: undefined reference to `f5'" (and dpkg-shlibdeps-style
-/// checks report an unresolved import).
-/// Likely: crates/bald-layout-dyn-select / the GNU dynamic-symbol export
-/// pass (a forced root's `ref_dynamic` from a dropped as-needed library is
-/// not undone with the library).
+/// it; without `--as-needed` both linkers export it).
 #[test]
 fn gnu_undefined_root_referenced_only_by_a_dropped_library_is_not_exported() {
     if !have(&["gcc", "readelf"]) {

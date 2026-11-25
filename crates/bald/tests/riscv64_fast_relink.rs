@@ -45,7 +45,6 @@ struct Relink {
 }
 
 impl Relink {
-    /// Compile `sources` (name, text, clang flags) and link them once.
     fn new(sources: &[(&str, &str, &[&str])], flags: &[&'static str]) -> Self {
         let mut relink = Relink { dir: tempfile::tempdir().unwrap(), objects: Vec::new(), flags: flags.to_vec() };
         for &(name, source, cflags) in sources {

@@ -1,4 +1,3 @@
-//! Raw ELF fixtures force the many-fragment loop without a cross compiler.
 use bald_test_support_base::bald_executable;
 use std::process::Command;
 

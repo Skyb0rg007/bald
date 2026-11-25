@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! i386, LoongArch and 32-bit PowerPC relocation fields the relocation
-//! grid once got wrong, in the exact situations no other test pins: each
-//! checked against what GNU ld 2.44 and LLD 23 do.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
@@ -57,11 +54,9 @@ fn library(t: &TestDir, target: &str, name: &str, source: &str) -> PathBuf {
     success(link_as(t, false, &library, &[&input], &["-shared", "-soname", &format!("{name}.so")]));
     library
 }
-/// The dynamic relocations of `image` whose line mentions `what`.
 fn records(image: &Path, what: &str) -> Vec<String> {
     readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
-/// A record's offset and symbol name (`readelf -rW` columns 1 and 5).
 fn place_and_symbol(record: &str) -> (u64, &str) {
     let fields: Vec<&str> = record.split_whitespace().collect();
     (u64::from_str_radix(fields[0], 16).unwrap(), fields[4])

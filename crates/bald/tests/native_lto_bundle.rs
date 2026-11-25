@@ -1,4 +1,3 @@
-//! Offline release helpers serve installed runtimes without development files.
 #![cfg(target_os = "linux")]
 use bald_test_support_lto::{llvm_toolchain, newer::NewerLlvm};
 use std::{

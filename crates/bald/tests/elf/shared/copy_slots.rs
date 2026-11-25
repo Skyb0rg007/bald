@@ -1,11 +1,9 @@
-//! How an executable's copy relocations take a library's data.
-
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 
 /// LLD groups strong aliases by address and copies their largest extent.
-/// GNU gives distinct strong names separate COPY slots (F1691). In either
-/// mode the library's GOT must see the executable's writes to the array.
+/// GNU gives distinct strong names separate COPY slots. In either mode
+/// the library's GOT must see the executable's writes to the array.
 #[test]
 fn a_copy_slot_holds_the_largest_object_at_its_address() {
     if !elf_x86_64_host() {

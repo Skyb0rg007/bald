@@ -1,10 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-14 differential tests around the shared-library symbol-table,
-//! extraction/resolution and GNU scan-order drain rewrites: generated sets
-//! of objects, archives, `--as-needed` shared libraries, `--start-group` and
-//! script `GROUP`/`INPUT` runs linked by gcc through bald (GNU personality)
-//! and GNU ld 2.44; constructors print their member and functions return
-//! which definition they are, so extraction and resolution are observable.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -77,24 +71,12 @@ impl Case {
     }
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// GNU ld scans an archive only at its position. `a.o libearly.a main.o
 /// --as-needed -ld late.o`: `a.o` pulls `libearly.a(m0.o)` for `g0`, while
 /// nothing references `f3` or `f1` yet, so `m1.o` (defining both) stays out.
 /// `main.o` then calls `f3`, which makes `libd.so` (defining `f3` and `f1`)
 /// needed, and `late.o`'s reference to `f1` finds it defined by `libd.so`.
-/// GNU ld 2.44 prints `2 2`. bald's backward fallback ("take lld's choice
-/// only where GNU would report the symbol undefined") does not count the
-/// needed `--as-needed` library's definition for a reference read after it
-/// and extracts `libearly.a(m1.o)`, whose constructor runs and whose `f3`
-/// and `f1` interpose the library's: bald prints `m1 linked` / `1 1` and
-/// drops `libd.so` from DT_NEEDED. With `--no-as-needed` bald agrees. The
-/// same happens when the later reference comes from an archive member that
-/// the library's own undefined reference extracted (fuzzer seed 3: `liba0.a
-/// main.o -ld0 liba1.a`), and from a script `INPUT(libd1.so libd0.so)`
-/// (seeds 6822, 7280). Related to F2233 (a shared library's own reference),
-/// a separate path. Found by round-14 GNU archive/DSO resolution fuzzing.
+/// GNU ld 2.44 prints `2 2`.
 #[test]
 fn needed_as_needed_definition_settles_a_later_reference_without_an_earlier_archive() {
     if !have("gcc") || !have("ar") {
@@ -121,28 +103,19 @@ fn needed_as_needed_definition_settles_a_later_reference_without_an_earlier_arch
     assert_eq!(output, "2 2\n", "GNU ld 2.44 binds f3 and f1 to libd.so and never extracts libearly.a(m1.o)");
 }
 
-/// Severity: rejection. Input: compiler-generated.
-///
 /// GNU ld drops an `--as-needed` library that nothing needs at its position
-/// together with its symbols and references, and rescans a group only when
-/// a pass added new undefined symbols. `--as-needed -learly main.o
+/// together with its symbols and references, and rescans a group only when a
+/// pass added new undefined symbols. `--as-needed -learly main.o
 /// --start-group libgrp.a -luser --end-group`: `libearly.so` defines `f1`
 /// but nothing references it yet, so it is dropped; `main.o` calls `f3`,
 /// which makes `libuser.so` needed; `libuser.so`'s `f1` (and `puts`) are new
 /// undefined symbols, so GNU's next pass over the group extracts
 /// `libgrp.a(m3.o)`, which defines `f1`. GNU ld 2.44 links (`user: f1 from
-/// m3`, `m3 linked`, `f3=103`; no DT_NEEDED `libearly.so`). bald refuses the
-/// link: "libuser.so: undefined reference to `f1'" — its group-pass check
-/// counts the dropped library's definition of `f1` and its reference to
-/// `puts` as already known, finds nothing new and never rescans. With a
-/// name in `libuser.so` that nothing earlier mentions, with `libuser.so`
-/// before `libgrp.a`, without the group, or with `libearly.so`
-/// `--no-as-needed`, bald agrees. The same root shows with an object as the
-/// referrer (`-ld main.o --start-group libg.a x.o --end-group`, `x.o`
-/// calling `f4` that the dropped `libd.so` and `libg.a` define plus a name
-/// `main.o` also calls: "undefined reference to `f4'", seed 7154) and with
-/// a script `GROUP(libgrp.a libuser.so)`. Found by round-14 GNU archive/DSO
-/// resolution fuzzing (seed 6080).
+/// m3`, `m3 linked`, `f3=103`; no DT_NEEDED `libearly.so`). The same root
+/// shows with an object as the referrer (`-ld main.o --start-group libg.a
+/// x.o --end-group`, `x.o` calling `f4` that the dropped `libd.so` and
+/// `libg.a` define plus a name `main.o` also calls: "undefined reference to
+/// `f4'", seed 7154) and with a script `GROUP(libgrp.a libuser.so)`.
 #[test]
 fn dropped_as_needed_library_does_not_stop_a_group_rescan_for_a_shared_reference() {
     if !have("gcc") || !have("ar") {
@@ -185,8 +158,6 @@ fn dropped_as_needed_library_does_not_stop_a_group_rescan_for_a_shared_reference
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
 /// GNU ld decides an `--as-needed` library when it reads it, also inside a
 /// group, and rescans a group's archives (and not-yet-needed libraries) in
 /// order. `--as-needed --start-group libg.a -ld main.o --end-group`: on the
@@ -194,11 +165,7 @@ fn dropped_as_needed_library_does_not_stop_a_group_rescan_for_a_shared_reference
 /// needed and `main.o`'s `f2` stays undefined; the second pass extracts
 /// `libg.a(m3.o)`, which defines `f2` and calls `f1`, and only then does
 /// `libd.so` become needed, for `f1`. GNU ld 2.44 prints `m3 linked f1=2` and
-/// `1` (the regular `f2`). bald binds `main.o`'s `f2` to `libd.so` and never
-/// extracts `m3.o`: it prints `2`. With `--no-as-needed`, or without `m3.o`'s
-/// reference to `f1` (the library then stays unneeded), bald agrees; the
-/// script form `GROUP(libg.a libd.so main.o)` diverges the same way. Found by
-/// round-14 GNU archive/DSO resolution fuzzing (seed 6954).
+/// `1` (the regular `f2`).
 #[test]
 fn group_rescan_member_beats_an_as_needed_library_needed_only_later() {
     if !have("gcc") || !have("ar") {

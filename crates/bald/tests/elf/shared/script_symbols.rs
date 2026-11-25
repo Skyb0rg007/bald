@@ -1,5 +1,3 @@
-//! Script symbols in dynamic output: where they are, and who relocates them.
-
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 

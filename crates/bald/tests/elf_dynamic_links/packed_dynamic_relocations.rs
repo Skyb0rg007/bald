@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of dynamic-relocation encodings and their options: RELR,
-//! Android APS2 packing, `-z pack-relative-relocs`, IRELATIVE placement and
-//! `--emit-relocs` against ld.lld 23 and GNU ld 2.42/2.44.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -96,18 +93,6 @@ p: .quad p
 .quad f
 ";
 
-/// Severity: wrong-output (option semantics).
-/// Reference: in LLD 23 `-z pack-relative-relocs` takes precedence over
-/// `--pack-dyn-relocs` wherever either appears (`Driver.cpp`: the z flag sets
-/// `relrPackDynRelocs`, and only without it is `--pack-dyn-relocs` consulted);
-/// `-z nopack-relative-relocs` merely leaves `--pack-dyn-relocs` in charge.
-/// So `-z pack-relative-relocs --pack-dyn-relocs=none` still writes
-/// `.relr.dyn`, `--pack-dyn-relocs=relr -z nopack-relative-relocs` too, and
-/// `-z pack-relative-relocs --pack-dyn-relocs=android` packs RELR only.
-/// Repro: `ld.lld -shared -z pack-relative-relocs --pack-dyn-relocs=none t.o`
-/// → bald writes no DT_RELR.
-/// Offender: `bald-args-parse-b/src/core.rs` `pack_dyn_relocs` and
-/// `bald-args-values` `-z [no]pack-relative-relocs` share one last-wins flag.
 #[test]
 fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
     let dir = scratch("precedence");
@@ -133,15 +118,6 @@ fn lld_mode_pack_relative_relocs_outranks_pack_dyn_relocs() {
     }
 }
 
-/// Severity: wrong-output (adds a loader requirement).
-/// Reference: LLD 23 adds the `GLIBC_ABI_DT_RELR` version need only for
-/// `-z pack-relative-relocs` (`relrGlibc`); `--pack-dyn-relocs=relr` packs
-/// RELR without it, so the output still loads on a glibc older than 2.36 or
-/// on a libc that lacks the version.
-/// Repro: `ld.lld -shared --pack-dyn-relocs=relr t.o libc.so.6` (libc.so.6
-/// defining GLIBC_2.2.5 and GLIBC_ABI_DT_RELR) → bald needs GLIBC_ABI_DT_RELR.
-/// Offender: `bald-layout-dyn/src/lib.rs` `RelrPolicy::determine` (one flag
-/// for both spellings).
 #[test]
 fn lld_mode_pack_dyn_relocs_relr_does_not_need_glibc_abi_dt_relr() {
     let dir = scratch("relrver");
@@ -168,17 +144,6 @@ fn lld_mode_pack_dyn_relocs_relr_does_not_need_glibc_abi_dt_relr() {
     );
 }
 
-/// Severity: wrong-output (resolver ordering at load time).
-/// Reference: with `--pack-dyn-relocs=android[+relr]` LLD 23 puts the
-/// IRELATIVE records in `.rela.plt` (`relaIplt` takes `.rela.plt`'s name),
-/// so bionic, which applies the APS2 table, then RELR, then DT_RELA, then
-/// DT_JMPREL, runs IFUNC resolvers after every other relocation.
-/// Repro: x86-64 `-pie --pack-dyn-relocs=android` with a non-preemptible
-/// IFUNC called through its PLT → bald packs `R_X86_64_IRELATIVE` into the
-/// APS2 `.rela.dyn`, which bionic applies first (before RELR in
-/// `android+relr`).
-/// Offender: IRELATIVE routing to the packed `.rela.dyn`
-/// (`bald-output-dyn-relocs`; `bald-android-relocs` packs whatever it gets).
 #[test]
 fn lld_mode_android_packing_keeps_irelative_in_rela_plt() {
     let dir = scratch("iplt");
@@ -198,17 +163,6 @@ fn lld_mode_android_packing_keeps_irelative_in_rela_plt() {
     }
 }
 
-/// Severity: wrong-output (GNU emulation compatibility).
-/// Reference: GNU ld 2.42 and 2.44 support DT_RELR only in some back ends
-/// (x86, AArch64 (2.44), PowerPC64, LoongArch (2.44)); for arm, RISC-V,
-/// 32-bit PowerPC, s390x, SPARC and m68k they print
-/// "warning: -z pack-relative-relocs ignored" and write ordinary relative
-/// relocations (no `.relr.dyn`, no GLIBC_ABI_DT_RELR need), so the output
-/// keeps loading on a pre-2.36 glibc.
-/// Repro: `ld -m armelf_linux_eabi -shared -z pack-relative-relocs t.o` →
-/// bald writes `.relr.dyn`/DT_RELR.
-/// Offender: `bald-layout-dyn/src/lib.rs` `RelrPolicy::determine` (no
-/// per-emulation gate in the GNU personality).
 #[test]
 fn gnu_mode_pack_relative_relocs_is_ignored_where_gnu_ld_lacks_relr() {
     let dir = scratch("gnuarch");
@@ -224,16 +178,6 @@ fn gnu_mode_pack_relative_relocs_is_ignored_where_gnu_ld_lacks_relr() {
     }
 }
 
-/// Severity: wrong-output (low: larger `.rela.dyn`, different DT_RELACOUNT).
-/// Reference: LLD 23 (`addRelativeReloc`: `isec.addralign >= 2 &&
-/// offsetInSec % 2 == 0`) and GNU ld 2.42 (x86) put every even-addressed
-/// relative relocation in `.relr.dyn`; RELR only needs even addresses (an
-/// address entry may start at any even offset). Only odd addresses stay in
-/// `.rela.dyn`.
-/// Repro: x86-64 `-shared -z pack-relative-relocs` with `.quad sym` at
-/// `.data+10` → bald keeps an `R_X86_64_RELATIVE` in `.rela.dyn`.
-/// Offender: relative-relocation routing (word-aligned test before
-/// `bald-elf-relr` `encode_relr_words`, which asserts word alignment).
 #[test]
 fn even_unaligned_relative_relocations_are_packed_as_relr() {
     let dir = scratch("even");
@@ -247,17 +191,6 @@ fn even_unaligned_relative_relocations_are_packed_as_relr() {
     }
 }
 
-/// Severity: wrong-output (`--emit-relocs` metadata vs LLD).
-/// Reference: LLD 23 copies `--emit-relocs` records with their input types
-/// even where it relaxed the instruction (`movq foo@GOTPCREL(%rip)` → `lea`
-/// keeps `R_X86_64_REX_GOTPCRELX`; AArch64 TLS IE→LE keeps
-/// `R_AARCH64_TLSIE_*`); GNU ld rewrites them, and bald does so in both
-/// personalities.
-/// Repro: `ld.lld --emit-relocs` of `movq foo@GOTPCREL(%rip), %rax` → bald
-/// emits `R_X86_64_PC32`.
-/// Offender: `bald-layout-assign-relocs/src/lib.rs` (`x86_relax` GOTPCREL
-/// retyping is not gated on `!lld`; the AArch64 TLSIE retyping is
-/// `lld || x86_relax`).
 #[test]
 fn lld_mode_emit_relocs_keeps_input_types_of_relaxed_sites() {
     let dir = scratch("emit");
@@ -300,20 +233,6 @@ fn dynamic_types(image: &Path, wide: bool) -> Vec<(u64, u64)> {
         .collect()
 }
 
-/// Severity: crash (SIGBUS in ld.so on SPARC) / wrong-output (PowerPC).
-/// Reference: GNU ld 2.42 writes a dynamic relocation whose target word is
-/// not naturally aligned with the target's unaligned type, which ld.so
-/// stores bytewise: `R_SPARC_UA64` (sparc64), `R_PPC64_UADDR64`, and
-/// `R_PPC_UADDR32` — for relative and symbolic words alike (against a
-/// section symbol for the relative case). glibc applies `R_SPARC_RELATIVE`
-/// and `R_SPARC_64` with a full-word store, so bald's output dies with a bus
-/// error before `main` (reproduced under qemu-sparc64 with glibc 2.39: a PIE
-/// with `struct __attribute__((packed)) { char c; int *p; } s = {1, &x};`).
-/// Repro: `ld -shared` of `.data; .p2align 3; x: .zero 8; .byte 0; .quad x;
-/// .quad gf` for sparc64 → bald `R_SPARC_RELATIVE`, `R_SPARC_64` at
-/// `.data+9`/`+0x11`.
-/// Offender: GNU-mode dynamic relocation typing (`bald-output-dyn-relocs`
-/// `r_relative`/`r_abs64` for every site; no unaligned variant).
 #[test]
 fn gnu_mode_misaligned_dynamic_words_use_unaligned_relocation_types() {
     let dir = scratch("unaligned");
@@ -338,19 +257,6 @@ fn gnu_mode_misaligned_dynamic_words_use_unaligned_relocation_types() {
 const PROTECTED_WORDS: &str = ".text\n.globl pf\n.protected pf\n.type pf,@function\npf: nop\n\
 .data\n.globl pd\n.protected pd\n.type pd,@object\n.size pd,8\npd: .zero 8\n.p2align 3\nWORD pd\nWORD pf\n";
 
-/// Severity: wrong-output (address identity of protected symbols).
-/// Reference: GNU ld 2.42 and 2.44 on x86-64 and i386 (whose back ends
-/// default to `-z extern-protected-data`) keep a symbolic `R_X86_64_64` /
-/// `R_386_32` for a data word naming a library's own protected object or
-/// function, so the word follows a copy relocation or canonical PLT entry
-/// in the executable. bald writes `R_*_RELATIVE` (bound to the library's
-/// own definition). Only GOT loads of protected functions bind locally
-/// (A34-ELFDYN-04).
-/// Repro: `ld -shared` of `.protected pd; pd: ...; .quad pd; .quad pf` →
-/// GNU `R_X86_64_64 pd`, `R_X86_64_64 pf`; bald two `R_X86_64_RELATIVE`.
-/// Offender: `bald-layout-dyn-common/src/binding.rs`
-/// `preemptible_export_general` (x86 protected FUNC/OBJECT are always
-/// non-preemptible, for data words as well as GOT slots).
 #[test]
 fn gnu_mode_x86_data_words_naming_protected_symbols_stay_symbolic() {
     let dir = scratch("protx86");
@@ -365,17 +271,6 @@ fn gnu_mode_x86_data_words_naming_protected_symbols_stay_symbolic() {
     }
 }
 
-/// Severity: wrong-output (protected data address goes through the loader).
-/// Reference: GNU ld 2.42's PowerPC back ends (`elf64lppc`, `elf32ppclinux`)
-/// bind a data word naming a library's own protected *object* locally
-/// (`R_PPC64_RELATIVE` / `R_PPC_RELATIVE`), while one naming a protected
-/// function stays symbolic (`R_PPC64_ADDR64` / `R_PPC_ADDR32`). bald keeps
-/// both symbolic.
-/// Repro: `ld -m elf64lppc -shared` of `.protected pd; .quad pd; .quad pf`
-/// → GNU `RELATIVE`, `ADDR64 pf`; bald `ADDR64 pd`, `ADDR64 pf`.
-/// Offender: `bald-layout-dyn-common/src/binding.rs`
-/// `preemptible_export_general` (protected objects preemptible on every
-/// non-x86 GNU target).
 #[test]
 fn gnu_mode_ppc_data_words_bind_protected_objects_locally() {
     let dir = scratch("protppc");
@@ -472,14 +367,6 @@ fn elf32_rela_to_crel(object: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Severity: rejection (valid input).
-/// Reference: CREL is defined for both ELF classes, LLVM 19+ writes it for
-/// 32-bit targets (`-Wa,--crel`), and LLD 23 links an ELF32 CREL object
-/// exactly as the equivalent RELA one (checked byte-for-byte on riscv32 and
-/// ppc32 `-shared`, `-r` and `--emit-relocs` links of randomized inputs).
-/// Repro: riscv32 object whose `.rela.data` is re-encoded as `SHT_CREL` →
-/// bald: "ELF32 CREL relocations are not supported".
-/// Offender: `bald-input-elf32/src/lib.rs` (`SHT_CREL => bail!`).
 #[test]
 fn elf32_crel_input_links_like_rela() {
     let dir = scratch("crel32");
@@ -499,18 +386,6 @@ fn elf32_crel_input_links_like_rela() {
     );
 }
 
-/// Severity: rejection (internal invariant) / wrong-output (header fields).
-/// Reference: LLD 23 treats an input section whose type happens to be
-/// `SHT_ANDROID_RELA` (0x60000002) like any other allocated section: it is
-/// copied with its own `sh_link`/`sh_entsize`, and `--pack-dyn-relocs=android`
-/// packs only the synthesized `.rela.dyn`.
-/// Repro: `.section .foo,"a",@0x60000002; .quad 1,2,3` plus one relative
-/// word, `ld.lld -shared --pack-dyn-relocs=android` → bald:
-/// "error[internal-invariant]: missing APS2 header"; without packing bald
-/// rewrites `.foo`'s `sh_link` to `.dynsym` and `sh_entsize` to 1.
-/// Offender: `bald-android-relocs/src/lib.rs` `finalize_headers` (every
-/// section of that type is parsed as APS2) and `bald-output-tail` (header
-/// fields by `sh_type`).
 #[test]
 fn lld_mode_android_typed_input_section_is_not_taken_for_the_packed_table() {
     let dir = scratch("aps2type");

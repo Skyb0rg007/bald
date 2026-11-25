@@ -1,4 +1,3 @@
-//! An edited CU must not re-decode all unchanged CUs' ranges and public names.
 use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;

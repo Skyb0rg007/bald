@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
-//! LLD rejects a malformed glob in every option that takes one. bald
-//! validated only symbol patterns and took the rest literally, so a typo
-//! such as `--why-live=[` linked silently. A non-numeric
-//! `--compress-sections` level is an error in LLD too, not a warning.
+//! LLD rejects a malformed glob in every option that takes one. A
+//! non-numeric `--compress-sections` level is an error in LLD too, not a
+//! warning.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

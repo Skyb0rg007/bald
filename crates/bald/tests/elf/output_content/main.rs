@@ -1,9 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: mold's output-content options — `--zero-to-bss`,
-//! `-z rodynamic`, `--[no-]apply-dynamic-relocs`,
-//! `--relocatable-merge-sections` and `--[no-]discard-section`.
-
 use bald_test_support_base::cross::gnu_and_qemu;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -203,7 +199,6 @@ fn rodynamic_makes_dynamic_read_only_and_drops_debug() {
     assert_eq!(stdout_of(&exe, Some(t.dir.path())), "84\n");
 }
 
-/// The 8-byte words at every non-JUMP_SLOT dynamic relocation's place.
 fn dynamic_places(file: &Path) -> Vec<(String, u64)> {
     let image = std::fs::read(file).unwrap();
     // (address, offset, size) of each file-backed section.

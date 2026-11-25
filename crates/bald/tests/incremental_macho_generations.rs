@@ -1,4 +1,3 @@
-//! Patch inputs must belong to the current image and filesystem namespace.
 #![cfg(unix)]
 use bald_test_support_macho::image::{read_at_vmaddr, symbol_table};
 use bald_test_support_macho::macho::have_arm64_clang;

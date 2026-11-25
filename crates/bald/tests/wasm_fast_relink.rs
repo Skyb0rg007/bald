@@ -1,6 +1,3 @@
-//! WebAssembly relinks: an unchanged relink leaves the output alone, and
-//! whatever a relink reuses must be the image a scratch link writes.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -46,7 +43,6 @@ impl Relink {
         self.dir.path().join(name)
     }
 
-    /// Compile C `source` to `name` (an object beside it).
     fn compile(&self, name: &str, source: &str, cflags: &[&str]) -> PathBuf {
         let path = self.path(name);
         std::fs::write(&path, source).unwrap();
@@ -806,7 +802,6 @@ fn structural_replans_reuse_bindings_and_rebuild_current_metadata() {
     }
 }
 
-/// Read one section payload, excluding the section id and encoded length.
 fn wasm_section(bytes: &[u8], id: u8) -> &[u8] {
     let mut input = bald_wasm_binary::binary::Reader::new(&bytes[8..]);
     while !input.done() {
@@ -820,7 +815,6 @@ fn wasm_section(bytes: &[u8], id: u8) -> &[u8] {
     panic!("missing Wasm section {id}")
 }
 
-/// Locate the named fixture function independently of linker-made CODE bodies.
 fn named_function_offset(bytes: &[u8], name: &str) -> usize {
     use bald_wasm_binary::binary::Reader;
     let mut input = Reader::new(&bytes[8..]);

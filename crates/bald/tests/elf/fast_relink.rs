@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: fast relink.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
@@ -1451,7 +1449,6 @@ fn aarch64_relink(value: &str, flags: &[&str], base: &str, edit: &str, main: &st
     aarch64_relink_with(&[], value, flags, (base, edit), main, verdict);
 }
 
-/// The same, with `extra` link arguments.
 fn aarch64_relink_with(
     extra: &[&str],
     value: &str,

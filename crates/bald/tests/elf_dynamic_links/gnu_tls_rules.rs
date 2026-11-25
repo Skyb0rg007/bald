@@ -1,19 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, TLSRULES (round 14, strict criteria): GNU ld 2.44's
-//! per-back-end thread-local rules. A run-time matrix links one program
-//! (an executable and a shared library whose thread-locals — exported,
-//! interposed by the executable, hidden, protected, static, `.tbss`, an
-//! array element, and one the executable defines — are reached from
-//! units compiled for GD, LD, IE, LE and TLS descriptors, alone and in
-//! every combination for the same symbol) with each of default,
-//! `-Bsymbolic`, `-Bsymbolic-functions`, `--dynamic-list`, a `local: *`
-//! version script, `-z now` and `--no-relax`, as PIE and non-PIE, on
-//! x86-64, i386, AArch64, ARM, RISC-V 64, ppc64le, ppc64, ppc32, s390x,
-//! sparc64, LoongArch64 and m68k. Four threads check every value and
-//! `&var` identity under qemu-user with glibc 2.39 sysroots, against GNU
-//! ld 2.44 (bald as `ld`) and LLD 23.1.1 (bald as `ld.lld`). Each test is
-//! a minimized divergence that needs no sysroot: it shows the dynamic
-//! records the loader acts on.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -97,10 +82,7 @@ I:
 \t.size I, 4
 ";
 
-/// Severity: wrong-output (run time: the library reads the executable's
-/// thread-local instead of its own). Category A.
-///
-/// Reference rule: GNU ld 2.44's ARM back end (`elf32-arm.c`,
+/// GNU ld 2.44's ARM back end (`elf32-arm.c`,
 /// `elf32_arm_final_link_relocate`, `R_ARM_TLS_GD32`/`IE32`/`GOTDESC`)
 /// writes the GOT's TLS records against the symbol only when
 /// `!SYMBOL_REFERENCES_LOCAL (info, h)`. With `--dynamic-list` that does
@@ -108,29 +90,7 @@ I:
 /// STT_OBJECT/STT_COMMON dynamic) and with `-Bsymbolic-functions`,
 /// `SYMBOLIC_BIND` holds for an exported STT_TLS symbol, so GNU ld binds
 /// the library's references locally: one symbol-less `R_ARM_TLS_DTPMOD32`
-/// and the offset in the GOT, no `R_ARM_TLS_DTPOFF32 I`. (bald's own
-/// documentation, docs/compatibility.md "Dynamic lists", also says it
-/// binds unlisted thread-locals directly "in both modes".)
-///
-/// bald in GNU mode keeps `R_ARM_TLS_DTPMOD32 I` + `R_ARM_TLS_DTPOFF32 I`
-/// (IE: `R_ARM_TLS_TPOFF32 I`), so an executable that defines its own `I`
-/// interposes it. In the TLSRULES matrix (armhf, qemu-arm, glibc 2.39,
-/// clang 18; the library defines `I = 6`, the executable `I = 100`), every
-/// GD, IE and mixed configuration under `--dynamic-list`/`-Bsymbolic-
-/// functions` runs with the library reading its own `I` (`6`, a distinct
-/// address per thread from the executable's) when linked by GNU ld 2.44,
-/// and reading the executable's `I` (`100`, same address) when linked by
-/// bald; writes through the library's code clobber the executable's
-/// variable. (A34-TLSRUN noted the `-Bsymbolic-functions` case as a
-/// GNU-only ARM choice and did not file it; the `--dynamic-list` forms are
-/// the same back-end rule.)
-///
-/// Repro: `ld -shared --dynamic-list=dl -o x.so t.o` with `dl` =
-/// `{ get; };`, and likewise `--dynamic-list-data`.
-///
-/// Offender: `crates/bald-layout-dyn-common/src/binding.rs`
-/// `preemptible_export_general` (the GNU STT_TLS branch: `local_tls` lists
-/// PPC, PPC64, m68k and LoongArch-with-a-list, not `EM_ARM`).
+/// and the offset in the GOT, no `R_ARM_TLS_DTPOFF32 I`.
 #[test]
 fn a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally() {
     if !have("llvm-mc") || !have("llvm-readelf") {
@@ -252,37 +212,14 @@ Symbols:
 ...
 ";
 
-/// Severity: wrong-output (run time: SIGSEGV). Category A.
-///
-/// Reference rule: an executable's TLS-descriptor access to a thread-local
-/// the loader binds (here an undefined weak one in a dynamic link, which
-/// the executable exports so a library loaded at run time can define it)
-/// relaxes to the initial-exec GOT load `pcalau12i $a0,
-/// %ie_pc_hi20(U); ld.d $a0, $a0, %ie_pc_lo12(U)` with a
-/// `R_LARCH_TLS_TPREL64 U` slot (LLD 23; GNU ld 2.44 keeps the descriptor
-/// for an undefined weak, `loongarch_can_trans_tls`). Either way the
-/// address of the GOT slot must be formed before the load.
-///
-/// bald (both personalities) plans the relaxation as local-exec — the
-/// relaxation planner's `interposable` (`Definition::Dynamic` or the
-/// preemptible set) is false for the undefined weak symbol — and deletes
-/// the `pcalau12i` and `addi.d`, while the scan and the writer
-/// (`tls_loader_bound`, `GF_INTERPOSABLE`) emit the initial-exec form:
-/// the output is `ld.d $a0, $a0, <lo12 of the GOT slot>` with no
-/// `pcalau12i`, a load through whatever `$a0` held. Under qemu-loongarch64
-/// with glibc 2.39, an executable whose `get()` does this and that is
-/// linked against a `libd.so` without `U` but run against one defining
-/// `__thread int U = 42` prints `U=42` when linked by LLD 23 and dies with
-/// SIGSEGV when linked by bald as `ld.lld` or as `ld` (GNU ld 2.44's
-/// program needs a loader with LoongArch TLS descriptors).
-///
-/// Repro: `ld -pie -e get -o a.out g.o libd.so` with the objects above.
-///
-/// Offender: `crates/bald-layout-relax-loongarch64/src/lib.rs`
-/// `Section::interposable` (used for `R_LARCH_TLS_DESC_PC_HI20/PC_LO12/LD`
-/// via `tlsdesc_form`) disagreeing with
-/// `crates/bald-output-apply-loongarch64/src/lib.rs` (`interposable` =
-/// `Layout::tls_loader_bound`) and the scan.
+/// an executable's TLS-descriptor access to a thread-local the loader
+/// binds (here an undefined weak one in a dynamic link, which the
+/// executable exports so a library loaded at run time can define it)
+/// relaxes to the initial-exec GOT load `pcalau12i $a0, %ie_pc_hi20(U);
+/// ld.d $a0, $a0, %ie_pc_lo12(U)` with a `R_LARCH_TLS_TPREL64 U` slot (LLD
+/// 23; GNU ld 2.44 keeps the descriptor for an undefined weak,
+/// `loongarch_can_trans_tls`). Either way the address of the GOT slot must
+/// be formed before the load.
 #[test]
 fn a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address() {
     if !have("yaml2obj") || !have("llvm-objdump") {

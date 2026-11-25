@@ -1,4 +1,3 @@
-//! Whole GC closures survive edits outside their ordered reachability graph.
 use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;

@@ -313,10 +313,10 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
         eprintln!("skipping: clang + LLVMgold.so not available");
         return;
     }
-    // Codegen lowers division to __divti3. LLD uses the as-needed DSO;
-    // GNU's F1492 rollback instead extracts the earlier archive. Its COMDAT
-    // bump()::cnt loses to the internalized IR copy, leaving an undefined
-    // reference, as GNU ld 2.44 does with this fixture.
+    // Codegen lowers division to __divti3. LLD uses the as-needed DSO; GNU
+    // extracts the earlier archive. Its COMDAT bump()::cnt loses to
+    // the internalized IR copy, leaving an undefined reference, as GNU ld
+    // 2.44 does with this fixture.
     let t = TestDir::new();
     std::fs::write(t.path("uniq.h"), "inline int bump() { static int cnt; return ++cnt; }\n").unwrap();
     let include = format!("-I{}", t.dir.path().display());
@@ -401,7 +401,6 @@ fn lto_objects_take_the_first_ir_files_place_in_constructor_order() {
     }
 }
 
-/// Compile `source` with clang `flags` to an object named after `name`.
 fn clang_object(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = t.path(&format!("{name}.c"));
     let obj = t.path(&format!("{name}.o"));
@@ -562,9 +561,8 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
         return;
     };
     // LLVM reads bitcode from its own release or an older one. As GNU ld,
-    // clang hands bald its own LLVMgold; as ld.lld it hands none, and bald
-    // used to pick the system clang's, which refused the newer bitcode. Now
-    // the producer's release is found through clang-<major> on PATH.
+    // clang hands bald its own LLVMgold; as ld.lld it hands none, so the
+    // producer's release is found through clang-<major> on PATH.
     let t = TestDir::new();
     let gnu = bald_as_ld(&t);
     let lld = t.path("lld-bin");

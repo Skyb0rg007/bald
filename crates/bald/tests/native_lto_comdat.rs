@@ -1,4 +1,3 @@
-//! Exercise LTO COMDATs through the same emitted-COFF selector as native inputs.
 use bald_llvm_lto::Session;
 use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto_types::CompileOptions;

@@ -1,5 +1,3 @@
-//! Dynamic-linking rules glibc's test suite checks, matched to GNU ld.
-
 use super::*;
 use bald_test_support_dynamic::driver::with_bald_in_dir;
 

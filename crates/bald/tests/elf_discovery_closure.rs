@@ -1,10 +1,5 @@
 #![cfg(target_os = "linux")]
 
-//! Discovery closure (ff79dcc5d:CORRECTNESS-BACKLOG.md D8): demand introduced while the
-//! inputs are read reaches the inputs after it. Every case links with the
-//! reference (GNU ld 2.44 or the pinned LLD) and with Bald in the same
-//! personality, then compares acceptance and the defined text symbols.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::clang_object;

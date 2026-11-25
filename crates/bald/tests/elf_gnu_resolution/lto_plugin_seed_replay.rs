@@ -1,8 +1,4 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-//! Round-42 GNU-personality LTO plugin audit: replay of the round-36..41
-//! `cvz36.py` / `cvz38.py` / `cvz39.py` seed lists against the repairs
-//! a0a2d1be2, 4567dbb03, 9fe259cd5, 08831d85c and f08cf545a, and fresh
-//! fuzzing (`cvz42.py`), reduced by hand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -142,35 +138,12 @@ fn assert_clean(failures: &[String]) {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: runtime (the program reads the shared library's copy of a
-/// variable instead of the weak definition GNU ld links; the exported
-/// symbol's size and binding change). Input: compiler-generated (an
-/// `-fcommon` tentative definition and a later `__attribute__((weak))`
-/// initialized definition in native objects, a shared library defining the
-/// same variable between them, and any `-flto` object on the line; round-40
-/// `cvz38.py` x86-64 LLVMgold seed 5059, which matched GNU ld in round 40,
-/// re-run and reduced; GCC 13 `-flto`, `-pie`/`-no-pie` and `--as-needed`
-/// behave the same, as does AArch64).
-///
-/// Rule (GNU ld 2.44): `gcc -flto a.o i_ir.o m.o -ld w.o` (`a.o`: COMMON
-/// `long va[2]`; `i_ir.o`: an unrelated IR object; `libd.so`: `long va[4] =
-/// {102}`; `w.o`: weak `long va[1] = {203}`; `m.o` prints `va[0]`). The
-/// weak definition in `w.o` replaces the COMMON when `w.o` is read, so `va`
-/// is an ordinary regular definition by the time the plugin's post-LTO
-/// reload of the libraries re-reads `libd.so`, and a shared definition does
-/// not displace it: `va 203`, `.dynsym` `va` is `WEAK` with size 8. Without
-/// `w.o` the reload does let `libd.so` displace the COMMON (`va 102`, as
-/// audit39_gnures' `gnu_lto_post_plugin_library_reload_displaces_a_later_native_common`
-/// requires), and bald matches that, a strong `w.o`, an IR weak `w.o`, and
-/// the same link without any IR object.
-///
-/// bald lets the reloaded library displace the symbol anyway: `va 102`,
-/// `.dynsym` `va` is `GLOBAL` with the library's size 32 (copy relocation).
-///
-/// Likely: crates/bald-lto-rescan/src/reload.rs and the GNU COMMON/shared
-/// replay in crates/bald-resolve-dso-commons (the post-plugin reload treats
-/// the original COMMON as still COMMON although a later native weak
-/// definition replaced it).
+/// GNU ld 2.44: `gcc -flto a.o i_ir.o m.o -ld w.o` (`a.o`: COMMON `long va[2]`;
+/// `i_ir.o`: an unrelated IR object; `libd.so`: `long va[4] = {102}`; `w.o`: weak `long
+/// va[1] = {203}`; `m.o` prints `va[0]`). The weak definition in `w.o` replaces the
+/// COMMON when `w.o` is read, so `va` is an ordinary regular definition by the time the
+/// plugin's post-LTO reload of the libraries re-reads `libd.so`, and a shared
+/// definition does not displace it: `va 203`, `.dynsym` `va` is `WEAK` with size 8.
 #[test]
 fn gnu_lto_reloaded_library_does_not_displace_a_common_a_later_native_weak_definition_replaced() {
     let Some(case) = Case::new() else { return };
@@ -203,33 +176,14 @@ fn gnu_lto_reloaded_library_does_not_displace_a_common_a_later_native_weak_defin
     assert_clean(&failures);
 }
 
-/// Severity: runtime (static constructors run in a different order).
-/// Input: compiler-generated (a `-flto` static library inside
-/// `--start-group`/`--end-group`, as circular-dependency builds and
-/// autotools/CMake `LINK_GROUP` use, whose member is only needed by an
-/// object after it; found while probing the a0a2d1be2 group-revisit repair,
-/// which these sorted-constructor fuzzers cannot see; GCC 13 and clang 18
-/// LLVMgold behave the same).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -Wl,--start-group libf.a m.o
-/// -Wl,--end-group x.o` (`libf.a(f.o)`: IR `fnf` and `ctor f`; native `m.o`
-/// calling `fnf` with `ctor m`; native `x.o` with `ctor x`). Nothing needs
-/// `libf.a` on its first read; the group's second pass extracts `f.o`, so
-/// it is claimed after `m.o`, and the plugin's output takes the place of
-/// that first claimed file: `.init_array` runs `ctor m, ctor f, ctor x`
-/// (docs/compatibility.md: "The plugin's objects take the place of the first
-/// claimed IR file ... so `.init_array` ... follow GNU ld's order"). The
-/// same member compiled natively gives that order in bald too, and a member
-/// probed only for a COMMON on the group's second pass (the a0a2d1be2 repair)
-/// is placed correctly.
-///
-/// bald places the LTO output at the archive's first read, before `m.o`:
-/// `ctor f, ctor m, ctor x`. The same happens for a member the second pass
-/// extracts to upgrade a COMMON.
-///
-/// Likely: crates/bald-link-lto-generated/src/index_order.rs (`ranks`: the
-/// group-revisit load position recorded for probed members is not applied
-/// to members extracted on the revisit) with crates/bald-link-lto-select.
+/// GNU ld 2.44: `gcc -flto -Wl,--start-group libf.a m.o -Wl,--end-group x.o`
+/// (`libf.a(f.o)`: IR `fnf` and `ctor f`; native `m.o` calling `fnf` with
+/// `ctor m`; native `x.o` with `ctor x`). Nothing needs `libf.a` on its first
+/// read; the group's second pass extracts `f.o`, so it is claimed after
+/// `m.o`, and the plugin's output takes the place of that first claimed file:
+/// `.init_array` runs `ctor m, ctor f, ctor x` (docs/compatibility.md: "The
+/// plugin's objects take the place of the first claimed IR file ... so
+/// `.init_array` ... follow GNU ld's order").
 #[test]
 fn gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_before_it() {
     let Some(case) = Case::new() else { return };
@@ -266,29 +220,19 @@ fn gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_befo
     assert_clean(&failures);
 }
 
-/// Severity: runtime (a static-library member GNU ld links is left out:
-/// its constructor does not run, and with GCC its function stays null).
-/// Input: compiler-generated (`-fcommon` tentative definition in the
-/// program, a `-flto` static library inside `--start-group` whose member
-/// defines the variable weakly, and a later `-flto` static library with the
-/// real definition; found while probing the a0a2d1be2 group-revisit repair;
-/// GCC 13 and clang 18 LLVMgold, also with the second library inside the
-/// group or an IR COMMON-only member in place of the weak one).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -Wl,--start-group libw.a m.o
-/// -Wl,--end-group libs.a` (`m.o`: COMMON `long va[2]`, weak references to
-/// `gs`/`gw`, `ctor m`; `libw.a(w.o)`: IR weak `va = 404`, `gw`, `ctor w`;
-/// `libs.a(s.o)`: IR `va = 303`, `gs`, `ctor s`). On the group's second
-/// pass `va` is COMMON, so GNU ld looks inside `w.o` for a definition and
-/// the plugin claims it (the COMMON probe of audit29_common); only
-/// afterwards does `libs.a` upgrade the COMMON with `s.o`. A legacy GCC
-/// claim hook keeps `w.o`: `ctor w`, `303 3 4`. GCC's claim-file-v2 hook
-/// receives `known_used = false` and discards the probe: no `ctor w`,
+/// GNU ld 2.44: `gcc -flto -Wl,--start-group libw.a m.o -Wl,--end-group
+/// libs.a` (`m.o`: COMMON `long va[2]`, weak references to `gs`/`gw`, `ctor
+/// m`; `libw.a(w.o)`: IR weak `va = 404`, `gw`, `ctor w`; `libs.a(s.o)`: IR
+/// `va = 303`, `gs`, `ctor s`). On the group's second pass `va` is COMMON,
+/// so GNU ld looks inside `w.o` for a definition and the plugin claims it;
+/// only afterwards does `libs.a` upgrade the COMMON with `s.o`. A legacy
+/// GCC claim hook keeps `w.o`: `ctor w`, `303 3 4`. GCC's claim-file-v2
+/// hook receives `known_used = false` and discards the probe: no `ctor w`,
 /// `303 3 -1`. LLVMgold keeps the constructor: `ctor w`, `303 3 -1`.
 /// Compare with the installed plugin's GNU reference so both GCC hook
-/// generations retain exact constructor, value and weak-binding checks.
-/// In particular, LLVMgold must see the group-end probe before `s.o`
-/// upgrades the COMMON; probing against final definitions loses `ctor w`.
+/// generations retain exact constructor, value and weak-binding checks. In
+/// particular, LLVMgold must see the group-end probe before `s.o` upgrades
+/// the COMMON; probing against final definitions loses `ctor w`.
 #[test]
 fn gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_common() {
     let Some(linker) = bald_test_support_elf::elf_script::system_ld() else {
@@ -344,37 +288,17 @@ fn gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_
     assert_clean(&failures);
 }
 
-/// Severity: runtime (a library GNU ld records in `DT_NEEDED` is dropped: it
-/// is not loaded, its weakly referenced function stays null, and the
-/// program does not export the variable the library defines). Input:
-/// compiler-generated (one `-flto` object first, then a shared library under
-/// Ubuntu's default `--as-needed`, then ordinary objects that define and
-/// use a name the library also defines - libraries placed before the
-/// objects, as `LDLIBS` early on the line gives; found by `cvz42.py` x86-64
-/// LTO seed 106 (`-shared`), reduced; GCC 13 `-flto` and clang 18 LLVMgold,
-/// `-pie` and `-shared` outputs behave the same).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -pie u_ir.o -Wl,--as-needed -ld s.o m.o`
+/// GNU ld 2.44: `gcc -flto -pie u_ir.o -Wl,--as-needed -ld s.o m.o`
 /// (`u_ir.o`: an unrelated IR object; `libd.so`: `long va[4] = {104}` and
 /// `dfn4`; native `s.o`: `long va[1] = {206}`; native `m.o` prints `va[0]`
-/// and whether the weak `dfn4` is set). On the first read nothing
-/// references `va`, so `libd.so` is not needed; once the plugin has added
-/// its objects GNU ld reloads the libraries after the first claimed file
-/// (`u_ir.o`), and by then the regular `m.o` references `va`, which
-/// `libd.so` defines, so the library becomes needed (the binding stays with
-/// `s.o`, and `va` is exported): `206 d4`, `libd.so` needed. Without
-/// `u_ir.o`, with the IR object after the objects, or with `s.o` before the
-/// library, GNU ld leaves `libd.so` out, and bald matches all of those.
-/// (Not audit40_projects'
-/// `gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default`,
-/// whose reference comes from a ThinLTO generated object to a weak IR
-/// default: here every reference and definition is native.)
-///
-/// bald leaves `libd.so` out: `206 -`, no `DT_NEEDED`, `va` not exported.
-///
-/// Likely: crates/bald-lto-rescan/src/reload.rs (`preserve`: the reload's
-/// `--as-needed` demand probes only original IR references, never regular
-/// objects' references to a name a later regular object defines).
+/// and whether the weak `dfn4` is set). On the first read nothing references
+/// `va`, so `libd.so` is not needed; once the plugin has added its objects
+/// GNU ld reloads the libraries after the first claimed file (`u_ir.o`), and
+/// by then the regular `m.o` references `va`, which `libd.so` defines, so
+/// the library becomes needed (the binding stays with `s.o`, and `va` is
+/// exported): `206 d4`, `libd.so` needed. Without `u_ir.o`, with the IR
+/// object after the objects, or with `s.o` before the library, GNU ld leaves
+/// `libd.so` out, and bald matches all of those.
 #[test]
 fn gnu_lto_reload_needs_an_as_needed_library_defining_a_name_later_native_objects_define_and_use() {
     let Some(case) = Case::new() else { return };
@@ -443,33 +367,13 @@ fn gnu_gcc_lto_common_probe_member_weak_definition_yields_to_a_shared_library() 
     )]);
 }
 
-/// Severity: wrong-output (an extra `DT_NEEDED`: the loader maps a library
-/// GNU ld drops, its weakly referenced function becomes non-null, and
-/// packaging tools record a dependency). Input: compiler-generated (an
-/// `-flto` static library inside `--start-group`/`--end-group` whose member
-/// calls a function both the program and an `--as-needed` shared library
-/// in the group define; found by `cvz42.py` x86-64 LTO seed 224, reduced;
-/// GCC 13 `-flto` and clang 18 LLVMgold behave the same).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -no-pie -Wl,--as-needed
-/// -Wl,--start-group liba.a -ld2 m.o -Wl,--end-group` (`liba.a(a.o)`: IR
-/// `va` and `g0` calling `fn`; `libd2.so`: a weak `fn` and `dfn1`; native
-/// `m.o` defining `fn`, using `va` and weakly referencing `dfn1`). Nothing
-/// references `fn` when `libd2.so` is read, so it is not needed; `a.o` is
-/// extracted only on the group's second pass, after `m.o` has defined
-/// `fn`, and a group revisits archives, not shared libraries: `fn m`, `300
-/// 1 -`, no `libd2.so`. With `a.o` compiled natively bald agrees.
-///
-/// bald records `libd2.so` in `DT_NEEDED` (`300 1 d1`): the IR member's
-/// reference to `fn` is counted as if it were read at the archive's first
-/// position, before the library. (Same group-revisit chronology as
-/// `gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_before_it`,
-/// here in the plugin-time `--as-needed` demand rather than the output
-/// order.)
-///
-/// Likely: crates/bald-link-lto-plugin runtime.rs / crates/bald-lto-rescan
-/// with crates/bald-resolve-extract-demand (`demanded` places an IR member
-/// extracted on a group's second pass at the archive's first read).
+/// GNU ld 2.44: `gcc -flto -no-pie -Wl,--as-needed -Wl,--start-group liba.a
+/// -ld2 m.o -Wl,--end-group` (`liba.a(a.o)`: IR `va` and `g0` calling `fn`;
+/// `libd2.so`: a weak `fn` and `dfn1`; native `m.o` defining `fn`, using
+/// `va` and weakly referencing `dfn1`). Nothing references `fn` when
+/// `libd2.so` is read, so it is not needed; `a.o` is extracted only on the
+/// group's second pass, after `m.o` has defined `fn`, and a group revisits
+/// archives, not shared libraries: `fn m`, `300 1 -`, no `libd2.so`.
 #[test]
 fn gnu_lto_group_rescan_member_reference_does_not_need_an_earlier_as_needed_library() {
     let Some(case) = Case::new() else { return };

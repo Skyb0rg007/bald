@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: gc inputs.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
@@ -574,7 +572,6 @@ fn malformed_objects_are_rejected_without_crashing() {
     }
 }
 
-/// The section-header offset of the section named `name`.
 fn section_header_at(data: &[u8], name: &str) -> usize {
     let shoff = u64_at(data, 0x28) as usize;
     let shentsize = u16_at(data, 0x3a) as usize;

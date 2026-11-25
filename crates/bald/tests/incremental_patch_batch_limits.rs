@@ -1,4 +1,3 @@
-//! Increasing the file allowance must preserve the independent byte budget.
 use bald_performance_policy::fast_relink::PRODUCTION;
 use bald_test_support_incremental::{checked, compile_asm};
 use std::fs;

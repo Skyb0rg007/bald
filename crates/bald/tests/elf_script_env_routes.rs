@@ -1,5 +1,3 @@
-//! Script expressions evaluated through different environments observe the
-//! same command-line facts as the layout environment does.
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use bald_test_support_base::elf_core::TestDir;

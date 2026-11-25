@@ -1,17 +1,4 @@
-//! Motorola 68000 family (m68k-linux-gnu: big-endian ELFCLASS32, RELA) tests.
-//!
-//! Where the host has `m68k-linux-gnu-gcc` and `qemu-m68k`, these link real
-//! glibc C programs with bald (as the compiler driver's `ld`) and run them:
-//! static, dynamic, PIE, shared libraries with copy relocations, canonical
-//! PLT entries and lazy binding, every TLS model with 32- and 16-bit GOT
-//! offsets, interposition of a library's call to its own export, and forced
-//! unwinding (`pthread_exit`) through a shared library's and the
-//! executable's cleanup frames. The same objects are linked with GNU ld (and
-//! mold, when its reference binary is present) where a structural
-//! comparison says more than the program's output. Every test skips cleanly
-//! when the toolchain or the emulator is missing. (Debian ships no m68k
-//! `g++`, so C++ is not linked here; the unwinding tests run the same
-//! `.eh_frame`/LSDA/personality machinery.)
+//! Debian ships no m68k `g++`, so C++ is not linked here.
 
 use bald_test_support_base::cross::{Cross, Ld};
 
@@ -40,7 +27,6 @@ fn dynamic_symbols(t: &Cross, name: &str) -> Vec<String> {
     bald_test_support_elf::elf_metadata::dynamic_symbols(&t.readelf(&["--dyn-syms"], name), str::to_string)
 }
 
-/// The program header types, in order, and PT_TLS's sizes and alignment.
 fn segments(t: &Cross, name: &str) -> (Vec<String>, Option<String>) {
     let text = t.readelf(&["-l"], name);
     let rows: Vec<Vec<&str>> = text

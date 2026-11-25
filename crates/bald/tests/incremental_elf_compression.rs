@@ -1,4 +1,3 @@
-//! Compressed ELF outputs reuse unchanged shards without changing their streams.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
 use std::process::Command;
 

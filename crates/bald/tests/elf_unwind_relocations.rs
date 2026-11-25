@@ -1,4 +1,3 @@
-//! Rebuilt unwind records must preserve relocation operations and input coordinates.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

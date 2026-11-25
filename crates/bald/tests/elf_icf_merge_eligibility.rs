@@ -1,4 +1,3 @@
-//! SHF_MERGE is only a request: ICF must follow the layout's actual eligibility.
 #![cfg(not(windows))]
 
 use bald_test_support_base::bald_executable;

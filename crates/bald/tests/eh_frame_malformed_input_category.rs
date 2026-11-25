@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! An FDE whose CIE says its pc_begin is omitted (pointer encoding 0xff) is
-//! a malformed input. bald reported it as `error[internal-invariant]`,
-//! blaming itself rather than the object.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

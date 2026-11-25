@@ -1,4 +1,3 @@
-//! Synthetic relocation tables retain their own spans in scripted hosts.
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};

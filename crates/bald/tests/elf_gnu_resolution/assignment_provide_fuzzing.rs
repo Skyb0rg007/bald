@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-36 GNU linker-script assignment / PROVIDE fuzzing (implicit scripts,
-//! INSERT fragments, a full `-T` script and `--defsym` in every command-line
-//! permutation; PROVIDE chains, DEFINED, ASSERT; archive and DSO operands),
-//! reduced to the scripts a project would ship.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -99,27 +95,10 @@ fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> O
     Some(outputs)
 }
 
-/// Severity: rejection. Input: real-script (a project's implicit
-/// `defaults.ld` with an overridable `PROVIDE(__stack_size = 0x800);`, a
-/// second implicit `heap.ld` with `PROVIDE(__heap_size = 0x400);` and an
-/// `ASSERT` on it, and the usual `-Wl,--defsym=__stack_size=0x1000`
-/// override); fuzzer seed 360029 (scrfz36), reduced.
-///
 /// Rule (GNU ld 2.44, x86-64, aarch64 and riscv64; -no-pie/-pie/-static;
 /// the `--defsym` before, between or after the scripts; with or without an
 /// INSERT script): the link succeeds; the `--defsym` overrides
 /// `__stack_size` and the program prints `stack=0x1000 heap=0x400`.
-///
-/// bald refuses the link: `error[malformed-input]: positional provider
-/// missing from final script`. It needs a PROVIDE in an earlier implicit
-/// script, a later implicit script holding both a PROVIDE and an `ASSERT`
-/// (in either order), and any `--defsym`; without the `--defsym`, or with
-/// the `ASSERT` in a script of its own, bald links.
-///
-/// Likely: `crates/bald-input-script/src/provide.rs` `Capture::finish` /
-/// `Capture::pending` (the pending implicit script's PROVIDE ordinals are
-/// counted with its `ASSERT` statement and no longer line up with the
-/// final script's assignments once a CLI assignment is inserted).
 #[test]
 fn gnu_implicit_scripts_with_provide_and_assert_link_next_to_a_defsym() {
     let Some([reference, bald]) = gnu_and_bald(
@@ -142,30 +121,14 @@ fn gnu_implicit_scripts_with_provide_and_assert_link_next_to_a_defsym() {
     assert_eq!(bald, reference, "bald must link the two implicit scripts next to a --defsym");
 }
 
-/// Severity: rejection (and an extra archive member when that member's
-/// definition is weak). Input: real-script (an implicit `checks.ld` holding
-/// `ASSERT(heap_size != 0, ...)` given after the objects, with a support
-/// archive earlier on the command line that also carries a default
-/// `heap_size`); fuzzer seed 360132 (scrfz36), reduced.
-///
-/// Rule (GNU ld 2.44, x86-64 and aarch64; -no-pie/-pie/-static): an
-/// `ASSERT` expression's names are not archive demand. `gcc main.o
-/// libdefaults.a app.o -Wl,checks.ld`: nothing references `heap_size` when
-/// `libdefaults.a` is scanned, `app.o` defines it, and the member stays out:
-/// GNU ld prints `ctor app`, `main`. (With `checks.ld` before the archive
-/// and no other definition GNU ld reports the name undefined in the
-/// expression; an `INSERT` script's `ASSERT` and a plain `x = heap_size;`
-/// behave alike in both linkers.)
-///
-/// bald treats the implicit script's `ASSERT` operand as a reference that
-/// reaches back to the earlier archive: it extracts
-/// `libdefaults.a(defaults.o)` and fails with `duplicate symbol: heap_size`
-/// (with a weak member definition it links and runs the member's
-/// constructor first).
-///
-/// Likely: the implicit-script demand collection in
-/// `crates/bald-input-script` / `crates/bald-resolve-extract-expressions`
-/// (ASSERT expressions counted as archive demand).
+/// GNU ld 2.44, x86-64 and aarch64; -no-pie/-pie/-static: an `ASSERT`
+/// expression's names are not archive demand. `gcc main.o libdefaults.a
+/// app.o -Wl,checks.ld`: nothing references `heap_size` when `libdefaults.a`
+/// is scanned, `app.o` defines it, and the member stays out: GNU ld prints
+/// `ctor app`, `main`. (With `checks.ld` before the archive and no other
+/// definition GNU ld reports the name undefined in the expression; an
+/// `INSERT` script's `ASSERT` and a plain `x = heap_size;` behave alike in
+/// both linkers.)
 #[test]
 fn gnu_implicit_script_assert_operand_does_not_extract_an_earlier_archive_member() {
     let Some([reference, bald]) = gnu_and_bald(
@@ -192,12 +155,6 @@ fn gnu_implicit_script_assert_operand_does_not_extract_an_earlier_archive_member
     assert_eq!(bald, reference, "an ASSERT operand must not pull libdefaults.a(defaults.o)");
 }
 
-/// Severity: rejection. Input: real-script (an implicit script of chained
-/// defaults, `PROVIDE(default_handler = board_handler); PROVIDE(irq_handler
-/// = default_handler);`, in a link whose shared library happens to define
-/// `irq_handler` and whose board code is not present); fuzzer seed 360174
-/// (scrfz36), reduced.
-///
 /// Rule (GNU ld 2.44, x86-64; implicit script or INSERT fragment; chain in
 /// either order; with or without --as-needed): nothing in the link
 /// references `irq_handler`, so its PROVIDE is not taken, `default_handler`
@@ -205,17 +162,6 @@ fn gnu_implicit_script_assert_operand_does_not_extract_an_earlier_archive_member
 /// the program prints `main` (when an object does reference `irq_handler`,
 /// GNU ld takes the PROVIDE over the library's definition and reports
 /// `board_handler` undefined, as bald does).
-///
-/// bald fails with `the assignment to default_handler: linker script:
-/// undefined symbol board_handler in a script expression`: the shared
-/// library's definition of the chain head is enough for bald to activate
-/// the next link of the chain (with a defined RHS, bald's output carries a
-/// `default_handler` symbol GNU ld does not emit). A single unchained
-/// `PROVIDE(irq_handler = board_handler);` links in both.
-///
-/// Likely: `crates/bald-resolve-script-opening/src/lib.rs` /
-/// `crates/bald-resolve-extract-expressions/src/lib.rs` (chained PROVIDE
-/// activation counting a DSO definition of the head as a reference).
 #[test]
 fn gnu_provide_chain_whose_head_only_a_shared_library_defines_stays_inactive() {
     let Some([reference, bald]) = gnu_and_bald(
@@ -233,27 +179,13 @@ fn gnu_provide_chain_whose_head_only_a_shared_library_defines_stays_inactive() {
     assert_eq!(bald, reference, "an unreferenced chain head defined by libirq.so leaves the chain inactive");
 }
 
-/// Severity: rejection. Input: real-script (a component `stack.ld` INSERT
-/// fragment given after the project's implicit `checks.ld`, which asserts
-/// `DEFINED(__stack_size)`, and a `--defsym=__stack_size=...` or an
-/// implicit `__stack_size = ...;` before both); fuzzer seed 360093
-/// (scrfz36), reduced.
-///
-/// Rule (GNU ld 2.44, x86-64 and aarch64): `gcc main.o
+/// GNU ld 2.44, x86-64 and aarch64: `gcc main.o
 /// -Wl,--defsym=__stack_size=0x1000 -Wl,checks.ld -Wl,-T,stack.ld`. The
 /// INSERT moves the statements before it, in their order, behind `.bss`;
 /// `__stack_size` is assigned before the `ASSERT` runs, so
 /// `DEFINED(__stack_size)` is true and GNU ld links (the program prints
 /// `stack=0x1000`). The same `DEFINED` in an assignment (`x =
-/// DEFINED(__stack_size) ? 1 : 2;`), both statements in one implicit
-/// script, and the order without the INSERT fragment match in bald.
-///
-/// bald fails with `linker script assertion failed: __stack_size must be
-/// set`: an `ASSERT` moved by an INSERT does not see an assignment that
-/// came from an earlier, separate command-line statement.
-///
-/// Likely: `crates/bald-layout-script-state/src/lib.rs` (the DEFINED facts
-/// an `ASSERT` relocated by INSERT is evaluated against).
+/// DEFINED(__stack_size) ?
 #[test]
 fn gnu_assert_moved_by_an_insert_sees_an_earlier_defsym_as_defined() {
     let Some([reference, bald]) = gnu_and_bald(
@@ -278,29 +210,12 @@ fn gnu_assert_moved_by_an_insert_sees_an_earlier_defsym_as_defined() {
     assert_eq!(bald, reference, "DEFINED in the moved ASSERT sees the earlier --defsym");
 }
 
-/// Severity: rejection. Input: real-script (a board's complete `-T` script,
-/// a copy of `ld --verbose` that also sets `__vectors = vector_table;`,
-/// followed by the project's implicit `checks.ld` holding only `ASSERT`s,
-/// with the BSP archive that defines `vector_table` last); fuzzer seed
-/// 380078 (scrfz36), reduced.
-///
-/// Rule (GNU ld 2.44, x86-64; -no-pie/-static; also with an INSERT
-/// fragment `SECTIONS { .extra : { *(.extra) v0 = sym; } } INSERT AFTER
-/// .text;` in place of the full script): `gcc main.o -Wl,-T,board.ld
-/// -Wl,checks.ld libbsp.a`. The full script's expression references
-/// `vector_table`, so `libbsp.a(bsp.o)` is extracted when the archive is
-/// scanned; GNU ld links and prints `ctor bsp`, `main`.
-///
-/// bald fails with `the assignment to __vectors: linker script: undefined
-/// symbol vector_table in a script expression`: an implicit script that
-/// holds nothing but `ASSERT`s, read after the `-T` script, drops the
-/// earlier script's expression demand. Without `checks.ld`, with it before
-/// `-T`, or with an assignment-only implicit script between the two, bald
-/// extracts the member and links.
-///
-/// Likely: `crates/bald-input-script/src/provide.rs` `Capture::layout`
-/// (an ASSERT-only implicit script is captured as a layout whose openings
-/// replace the previous script's) / `crates/bald-elf-provide-facts`.
+/// Rule (GNU ld 2.44, x86-64; -no-pie/-static; also with an INSERT fragment
+/// `SECTIONS { .extra : { *(.extra) v0 = sym; } } INSERT AFTER .text;` in
+/// place of the full script): `gcc main.o -Wl,-T,board.ld -Wl,checks.ld
+/// libbsp.a`. The full script's expression references `vector_table`, so
+/// `libbsp.a(bsp.o)` is extracted when the archive is scanned; GNU ld links
+/// and prints `ctor bsp`, `main`.
 #[test]
 fn gnu_assert_only_implicit_script_after_a_full_script_keeps_its_archive_demand() {
     let Some(reference) = reference_gnu_ld() else {
@@ -335,14 +250,6 @@ fn gnu_assert_only_implicit_script_after_a_full_script_keeps_its_archive_demand(
     assert_eq!(bald, reference, "checks.ld must not drop board.ld's reference to vector_table");
 }
 
-/// Severity: wrong-output (runtime: the program uses the SDK's default
-/// heap instead of the board's). Input: real-script (a board's implicit
-/// `board.ld` with `__heap_start = board_heap;` given before the SDK's
-/// implicit `sdk.ld` default `PROVIDE(__heap_start = default_heap);`, with
-/// `board_heap` defined by an object after both scripts); fuzzer seeds
-/// 380002 and 370004 (scrfz36), reduced. Incomplete repair of
-/// audit25_provide::gnu_assignment_with_a_later_operand_does_not_preempt_an_archive_override.
-///
 /// Rule (GNU ld 2.44, x86-64 and aarch64; implicit script, full `-T` script
 /// or `--defsym=__heap_start=board_heap`; the definer an object or archive
 /// member after the scripts): a plain assignment is folded at its
@@ -352,11 +259,6 @@ fn gnu_assert_only_implicit_script_after_a_full_script_keeps_its_archive_demand(
 /// taken, and as the later statement it gives the final value. GNU ld
 /// prints `heap=default`. (With `board.o` before `board.ld` both linkers
 /// print `heap=board`.)
-///
-/// bald prints `heap=board`: the round-25 repair stopped the assignment
-/// from preempting archive extraction, but PROVIDE activation still treats
-/// the plain assignment (or `--defsym`) as defining its name at its
-/// position regardless of operand readiness.
 ///
 /// Regression: final PROVIDE activation must preserve ordered extraction
 /// proofs even when an earlier same-name assignment could not fold yet.

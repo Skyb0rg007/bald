@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-31 GNU IFUNC re-sweep: exe/PIE/static/static-PIE/shared outputs on
-//! x86-64, i386, AArch64, RISC-V, ARM, ppc64le and s390x (qemu), in bald's
-//! GNU and ld.lld personalities against GNU ld and LLD 23, after the
-//! round-19 IFUNC address-equality repairs (f87bc6614).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -96,7 +92,6 @@ const PIE_PROGRAM: &str = "#include <stdio.h>\n\
      __attribute__((noinline)) fn_t addr(void) { return f; }\n\
      int main(void) { printf(\"eq=%d %d\\n\", addr() == tab[0], tab[0]()); return 0; }\n";
 
-/// The same shape in a shared library, with a hidden (non-preemptible) IFUNC.
 const LIBRARY: &str = "typedef int (*fn_t)(void);\n\
      static int impl(void) { return 42; }\n\
      static fn_t res(void) { return impl; }\n\
@@ -205,32 +200,19 @@ fn assert_pie_and_library_canonical(target: &Target, dir: &Path, bin: &Path) {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (clang 18 / gcc armhf
-/// `-O1 -fPIE -ffunction-sections` program linked `-fuse-ld=lld -pie`, the
-/// same IFUNC hidden in a `-fPIC -shared` library, and `-fno-pie` code taking
-/// an IFUNC's address next to `-fPIC` code loading it from the GOT, linked
-/// `-no-pie`; found by the round-31 IFUNC matrix, clang PIE recipes, reduced).
-///
 /// ARM code addresses a `dso_local` IFUNC directly: clang's PIC code with an
 /// `R_ARM_REL32` literal, non-PIC code (gcc's and clang's) with
 /// `R_ARM_MOVW_ABS_NC`/`R_ARM_MOVT_ABS` (or the Thumb forms). LLD 23 treats
-/// any such non-GOT, non-PLT reference to a non-preemptible IFUNC as a
-/// direct reference (`HAS_DIRECT_RELOC`) and makes the IFUNC canonical in
-/// every output kind: the code, the `tab[]` word (`R_ARM_RELATIVE`) and the
-/// GOT slot all hold its `.iplt` entry, so the programs print `eq=1 42` (and
-/// `142` from the library). bald's ld.lld personality makes an ARM IFUNC
-/// canonical only for a fixed image's `R_ARM_ABS32` word (the round-19
-/// addition in `bald-reloc-scan-loop`'s canonical-IFUNC condition;
-/// `bald_reloc_scan::canonical_ifunc_address` lists no ARM kinds): the
-/// code gets the `.iplt` stub while the data word and the GOT slot get
-/// `R_ARM_IRELATIVE` (the implementation), so the function has two
-/// addresses (`eq=0 42`, `42`). The PIC `R_ARM_ABS32` word alone (gcc's
-/// `-fPIE` code, which loads the address from the GOT) is direct for LLD
-/// too: its `-rdynamic` PIE exports `f` as `STT_FUNC` at the `.iplt` entry
-/// with one `R_ARM_IRELATIVE`, where bald exports `STT_GNU_IFUNC` at the
-/// resolver and resolves every word separately, so resolvers that call
-/// another IFUNC run before its slot is ready (the round-31 chained-resolver
-/// PIE crashes). bald's GNU personality agrees with GNU ld.
+/// any such non-GOT, non-PLT reference to a non-preemptible IFUNC as a direct
+/// reference (`HAS_DIRECT_RELOC`) and makes the IFUNC canonical in every
+/// output kind: the code, the `tab[]` word (`R_ARM_RELATIVE`) and the GOT slot
+/// all hold its `.iplt` entry, so the programs print `eq=1 42` (and `142` from
+/// the library). The PIC `R_ARM_ABS32` word alone (gcc's `-fPIE` code, which
+/// loads the address from the GOT) is direct for LLD too: its `-rdynamic` PIE
+/// exports `f` as `STT_FUNC` at the `.iplt` entry with one `R_ARM_IRELATIVE`,
+/// where bald exports `STT_GNU_IFUNC` at the resolver and resolves every word
+/// separately, so resolvers that call another IFUNC run before its slot is
+/// ready.
 #[test]
 fn lld_arm_direct_ifunc_address_is_canonical() {
     if !ARM.usable() {
@@ -256,24 +238,15 @@ fn lld_arm_direct_ifunc_address_is_canonical() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (clang 18 ppc64le `-O1
-/// -fPIE` program linked `-fuse-ld=lld -pie`, and the same IFUNC hidden in
-/// a `-fPIC -shared` library; found by the round-31 IFUNC matrix, clang PIE
-/// recipe on ppc64le, reduced).
-///
 /// clang addresses a `dso_local` ppc64le IFUNC TOC-relatively
 /// (`addis`/`addi` with `R_PPC64_TOC16_HA`/`R_PPC64_TOC16_LO` against the
 /// IFUNC itself). LLD 23 treats that non-GOT reference as direct and makes
 /// the IFUNC canonical: code and the `tab[]` word (`R_PPC64_RELATIVE`) both
-/// hold its PLT stub, so the programs print `eq=1 42` and `142`. bald's
-/// ld.lld personality only knows the round-19 `R_PPC64_GOT_PCREL34` case
-/// (`bald-reloc-scan-loop`'s canonical-IFUNC condition;
-/// `bald_reloc_scan::canonical_ifunc_address` lists no PPC64 kinds): the
-/// code gets the stub and the word an `R_PPC64_IRELATIVE` holding the
-/// implementation (`eq=0 42`, `42`). gcc's PIC `R_PPC64_ADDR64` word is
-/// direct for LLD too: its `-rdynamic` PIE exports `f` as `STT_FUNC` at the
-/// stub, bald as `STT_GNU_IFUNC` at the resolver. `-no-pie` and static links
-/// agree with LLD; GNU ld refuses the TOC16 relocation outright.
+/// hold its PLT stub, so the programs print `eq=1 42` and `142`. gcc's PIC
+/// `R_PPC64_ADDR64` word is direct for LLD too: its `-rdynamic` PIE exports
+/// `f` as `STT_FUNC` at the stub, bald as `STT_GNU_IFUNC` at the resolver.
+/// `-no-pie` and static links agree with LLD; GNU ld refuses the TOC16
+/// relocation outright.
 #[test]
 fn lld_ppc64le_toc_relative_ifunc_address_is_canonical() {
     if !PPC64LE.usable() {

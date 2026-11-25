@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-5 audit of bald's `ld.lld` personality against the pinned LLD 23:
-//! `.dynsym` membership rules, `-N`/`-n` layouts and LTO side outputs, with
-//! compiler-generated inputs.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -25,7 +22,6 @@ enum Linker {
 const BOTH: [Linker; 2] = [Linker::Reference, Linker::Bald];
 
 impl Work {
-    /// A scratch directory, or `None` (after explaining) when a tool is missing.
     fn new(tools: &[&str]) -> Option<Work> {
         for tool in tools {
             if !have(tool) {
@@ -108,20 +104,15 @@ impl Work {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// LLD computes a symbol's output binding first: a global whose visibility
 /// is not `STV_DEFAULT` becomes `STB_LOCAL` (`computeBinding`), and a local
 /// is never exported, so an *undefined weak* reference declared hidden or
 /// protected (`extern int hook(void) __attribute__((weak,
-/// visibility("hidden")))`, the usual way to probe for an optional
-/// in-module hook or a linker-defined symbol) never enters `.dynsym`. bald's
-/// ld.lld personality lists every such reference as a `WEAK HIDDEN UND` /
-/// `WEAK PROTECTED UND` dynamic symbol, in `-shared` libraries and in
-/// executables linked against a DSO, on x86-64, aarch64, riscv64, armhf,
-/// ppc64le and s390x alike. The library's dynamic symbol table, `.gnu.hash`
-/// and `.gnu.version` gain imports that can never be bound (ABI checkers and
-/// `nm -D` report them as undefined dependencies of the library).
+/// visibility("hidden")))`, the usual way to probe for an optional in-module
+/// hook or a linker-defined symbol) never enters `.dynsym`. The library's
+/// dynamic symbol table, `.gnu.hash` and `.gnu.version` gain imports that
+/// can never be bound (ABI checkers and `nm -D` report them as undefined
+/// dependencies of the library).
 #[test]
 fn lld_non_default_visibility_undefined_weak_is_not_exported() {
     let Some(w) = Work::new(&["clang", "llvm-readelf"]) else {
@@ -152,20 +143,13 @@ fn lld_non_default_visibility_undefined_weak_is_not_exported() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// In an executable LLD makes an undefined symbol preemptible, and so a
 /// `.dynsym` entry, only when the link has a shared-object input (or is
 /// `-shared`): with no DSO nothing at run time can define it. A PIE linked
 /// without DSOs (`clang -static-pie`, i.e. `-pie --no-dynamic-linker`, or a
 /// freestanding `-pie`) therefore exports no weak undefined symbols; it
-/// still has a `.dynsym` for its relative relocations. bald's ld.lld
-/// personality exports every weak undefined it saw: a plain `clang
-/// -static-pie hello.c` against glibc's libc.a gets 53 extra `WEAK UND`
-/// entries (`__gmon_start__`, `_ITM_*`, `__pthread_key_create`,
-/// `_nl_current_LC_*_used`, ...), visible to `nm -D`/`readelf --dyn-syms`
-/// and changing `.gnu.hash`/`.dynstr`. Non-PIE links and links with a DSO
-/// agree with LLD.
+/// still has a `.dynsym` for its relative relocations. Non-PIE links and
+/// links with a DSO agree with LLD.
 #[test]
 fn lld_pie_without_shared_inputs_exports_no_weak_undefined() {
     let Some(w) = Work::new(&["clang", "llvm-readelf"]) else {
@@ -193,19 +177,14 @@ fn lld_pie_without_shared_inputs_exports_no_weak_undefined() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// Under `-N`/`--omagic` (and `-n`) LLD maps no headers: the single LOAD of
 /// a static image starts at its first section, so with `-Ttext=0x100000
 /// --image-base=0` (the command line LLD's "specify --image-base" error
 /// leads xv6-style `-N -e start -Ttext <addr>` boot/kernel links to) the
-/// LOAD is `0x100000`, a few bytes long. bald's ld.lld personality, which
-/// documents the same rule, starts the LOAD at the image base instead
-/// whenever the text is placed above it: one LOAD from 0 to 0x100040 with a
-/// 1 MiB zero-filled file. A multiboot loader or ELF boot loader that copies
-/// PT_LOADs writes a megabyte of zeros over low memory (IVT, BIOS data,
-/// the loader itself); with `-Ttext=0x500000` and the default base the
-/// image gains 1 MiB of padding mapped at 0x400000.
+/// LOAD is `0x100000`, a few bytes long. A multiboot loader or ELF boot
+/// loader that copies PT_LOADs writes a megabyte of zeros over low memory
+/// (IVT, BIOS data, the loader itself); with `-Ttext=0x500000` and the
+/// default base the image gains 1 MiB of padding mapped at 0x400000.
 #[test]
 fn lld_omagic_load_starts_at_text_above_image_base() {
     let Some(w) = Work::new(&["clang", "llvm-readelf"]) else {
@@ -234,16 +213,11 @@ fn lld_omagic_load_starts_at_text_above_image_base() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
 /// LLD 23's `--save-temps` names each native object it compiles after the
 /// output and the module: ThinLTO backends write `<out>.lto.<module stem>.o`
 /// (`x.lto.a.o`, `x.lto.b.o` for `a.o b.o`), and full LTO split with
 /// `--lto-partitions=2` writes `x.lto.o` and `x.lto.1.o`; the same naming
-/// `--lto-emit-asm` uses (`x.lto.a.s`), which bald already follows. bald's
-/// ld.lld personality writes LLVMgold's names `x.lto.o1`, `x.lto.o2`, so
-/// scripts and developers looking for the per-module codegen of a ThinLTO
-/// or partitioned link find nothing.
+/// `--lto-emit-asm` uses (`x.lto.a.s`), which bald already follows.
 #[test]
 fn lld_save_temps_names_native_lto_objects_like_lld() {
     let Some(w) = Work::new(&["clang"]) else {

@@ -1,16 +1,6 @@
-//! Big-endian ppc64 (ELFv1) tests.
-//!
-//! These link real glibc programs with the powerpc64 cross GCC driving bald
-//! as its `ld`, and run them under qemu-ppc64 against the cross sysroot. In
-//! ELFv1 a function's address is its descriptor in `.opd`, so a call that
-//! lands on a descriptor instead of the code, a descriptor that keeps a
-//! link-time TOC, or a PLT slot that is not a descriptor copy is a program
-//! that crashes, not an odd byte. There is no big-endian C++ compiler in the
-//! cross toolchain; C++ is compiled by clang against the little-endian
-//! libstdc++ headers (the library's interface is the same) and linked
-//! against the sysroot's libstdc++.so.6. Where it is useful the same inputs
-//! go through GNU ld too and the outputs are compared. Every test skips
-//! cleanly when the toolchain, the sysroot or the emulator is missing.
+//! The cross toolchain has no big-endian C++ compiler: C++ is compiled by
+//! clang against the little-endian libstdc++ headers (the interface is the
+//! same) and linked against the sysroot's libstdc++.so.6.
 
 use bald_test_support_dynamic::elf_cross_dynamic::{DSO_LIB_CPP, DSO_MAIN_CPP};
 use std::path::{Path, PathBuf};
@@ -47,7 +37,6 @@ fn cxx_headers() -> Option<(PathBuf, PathBuf)> {
     (clang && so.exists()).then_some((root, arch))
 }
 
-/// Compile C++ to an object with clang for ELFv1.
 fn cxx_object(t: &Cross, (include, arch): &(PathBuf, PathBuf), args: &[&str]) {
     let out = Command::new("clang++")
         .current_dir(t.dir.path())
@@ -64,7 +53,6 @@ fn cxx_object(t: &Cross, (include, arch): &(PathBuf, PathBuf), args: &[&str]) {
     assert!(out.status.success(), "clang++ {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// The big-endian doubleword at a virtual address.
 fn read_u64(t: &Cross, name: &str, addr: u64) -> u64 {
     let bytes = read_at_va(&t.path(name), addr, 8);
     u64::from_be_bytes(bytes.try_into().unwrap())

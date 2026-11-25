@@ -72,7 +72,6 @@ fn address(image: &Path, name: &str) -> u64 {
     rows.iter().find(|row| row.0 == name).unwrap_or_else(|| panic!("no {name}: {rows:?}")).2
 }
 
-/// The section index column of `symbol` in the `-s` or `--dyn-syms` table.
 fn symbol_ndx(image: &Path, table: &str, symbol: &str) -> String {
     let listing = readelf_stdout(&[table, "-W"], image);
     let row = listing
@@ -82,7 +81,6 @@ fn symbol_ndx(image: &Path, table: &str, symbol: &str) -> String {
     row.split_whitespace().nth(6).unwrap().to_string()
 }
 
-/// The value of `symbol` in the `-s` or `--dyn-syms` table.
 fn symbol_value(image: &Path, table: &str, symbol: &str) -> u64 {
     let listing = readelf_stdout(&[table, "-W"], image);
     let row = listing

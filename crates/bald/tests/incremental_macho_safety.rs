@@ -1,4 +1,3 @@
-//! Inputs without a direct placement can still affect generated output.
 #![cfg(unix)]
 
 use bald_test_support_macho::image::{le32, section};

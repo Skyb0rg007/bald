@@ -1,12 +1,6 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: layout controls on the command line — Mold's
-//! `--section-order`, `--section-align`, `--physical-image-base`, `--filler`,
-//! `-z keep-text-section-prefix` and `-z separate-*`, and GNU ld's
-//! `-Trodata-segment`/`-Tldata-segment`.
-//!
-//! The expected layouts are the ones Mold 2.42 (and GNU ld, for its options)
-//! produce for the same inputs and options.
+//! Expected layouts are what Mold 2.42 (and GNU ld, for its options) produce.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, run};
@@ -786,9 +780,8 @@ fn text_placed_with_nothing_ahead_maps_the_headers_below_it() {
 
 /// The headers below such a `-Ttext` follow GNU ld in each mode: under
 /// `-z separate-code` (x86's default) a read-only LOAD of their own on the
-/// page below the code, which they used to share with it; with
-/// `-z noseparate-code`, the code's; under -N/-n (multiboot kernels, boot
-/// sectors) none at all, where a LOAD at 0xff000 used to map them.
+/// page below the code; with `-z noseparate-code`, the code's; under -N/-n
+/// (multiboot kernels, boot sectors) none at all.
 #[test]
 fn headers_below_a_placed_text_follow_the_separation_mode() {
     if !x86_64_host() {

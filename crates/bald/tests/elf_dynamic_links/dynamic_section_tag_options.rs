@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-10 audit: dynamic-section options (DT_AUDIT/DT_DEPAUDIT and
-//! friends) where bald's GNU personality differs from GNU ld 2.44.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -43,21 +41,6 @@ fn dynamic_entry(file: &Path, tag: &str) -> Option<String> {
         .and_then(|line| line.rsplit_once('[').map(|(_, rest)| rest.trim_end_matches(']').to_string()))
 }
 
-/// Severity: runtime. Input: compiler-generated.
-/// GNU ld copies the `DT_AUDIT` lists of the shared libraries named on
-/// the command line into the output's `DT_DEPAUDIT`, but not those of
-/// libraries it only loaded to resolve another library's `DT_NEEDED`
-/// (found through `-rpath-link`/`DT_RUNPATH`): GNU ld 2.44 (x86-64 and
-/// aarch64 alike) links `main.o liba.so -rpath-link sub`, where `liba.so`
-/// was linked `--audit libaudA.so` and needs `sub/libb.so` linked
-/// `--audit libaudB.so`, with `DT_DEPAUDIT [libaudA.so]`. bald merges
-/// every loaded library's `DT_AUDIT`, including the indirect one, and
-/// writes `DT_DEPAUDIT [libaudA.so:libaudB.so]`. glibc's ld.so loads the
-/// main program's `DT_DEPAUDIT` entries as audit modules, so bald's
-/// program activates `libaudB.so` (or prints "cannot be loaded as audit
-/// interface" when it is absent) where GNU ld's program does not.
-/// Likely: crates/bald-layout-dyn-strings/src/strings.rs (the
-/// `inherited` audit list iterates all DSOs, ignoring `dso.indirect`).
 #[test]
 fn depaudit_inherits_only_command_line_libraries_audits() {
     if !have(&["gcc", "readelf"]) {

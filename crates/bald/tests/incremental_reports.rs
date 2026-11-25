@@ -1,4 +1,3 @@
-//! Requested reports must survive unchanged and patched links.
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::TestDir;

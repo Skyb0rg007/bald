@@ -1,6 +1,3 @@
-//! Native filename bytes keep their identity in reports, dependency output
-//! and retained relink probes. Each case pairs an invalid-UTF-8 name with a
-//! distinct U+FFFD decoy whose lossy spelling is identical.
 #![cfg(target_os = "linux")]
 use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::{Flavor, reference_lld};

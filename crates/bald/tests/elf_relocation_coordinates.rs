@@ -1,4 +1,3 @@
-//! Dynamic records and in-place addends must follow the final byte locations.
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;

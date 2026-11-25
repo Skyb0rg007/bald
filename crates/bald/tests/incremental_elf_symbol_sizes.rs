@@ -1,4 +1,3 @@
-//! Size repairs follow emitted definitions and relaxed coordinates.
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
 
 fn assert_sizes(dir: &std::path::Path, expected: &[(&str, u64)]) {

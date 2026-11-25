@@ -1,4 +1,3 @@
-//! Size repairs must resolve SHN_XINDEX before choosing relaxation coordinates.
 use bald_elf_types::SHT_SYMTAB;
 use bald_test_support_incremental::{compile, fixture, fresh_equal, link};
 

@@ -1,4 +1,3 @@
-//! Option spellings used as operands must remain part of the cache identity.
 #![cfg(not(windows))]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, run};

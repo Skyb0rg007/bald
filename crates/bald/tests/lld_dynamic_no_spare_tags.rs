@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD writes `.dynamic` with no spare DT_NULL entries; GNU ld adds five.
-//! bald added GNU's five in both personalities, so everything after an
-//! LLD-mode `.dynamic` moved. `--spare-dynamic-tags` still sets the count.
+//! `--spare-dynamic-tags` still sets the count.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

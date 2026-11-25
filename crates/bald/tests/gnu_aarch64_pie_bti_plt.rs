@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld gives AArch64 PLT entries a `bti c` only in position-dependent
 //! executables (`bfd_link_pde`); a BTI PIE, like a shared library, keeps
-//! 16-byte entries and only PLT0 starts with `bti c`. GNU-mode bald padded
-//! PIE entries too, which moved every PLT address.
+//! 16-byte entries and only PLT0 starts with `bti c`.
 use std::process::Command;
 
 const PROGRAM: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.word 4, 16, 5\n.asciz \"GNU\"\n\

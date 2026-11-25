@@ -1,8 +1,7 @@
 //! clang's `powerpc64-linux-gnu` objects leave the ABI bits of e_flags at 0
 //! but call through ELFv1 `.opd` descriptors. ld.lld links them as ELFv2,
 //! so every call and the entry point land in descriptor data and the
-//! program crashes. LLD-mode bald did the same; it now refuses them as it
-//! refuses declared ELFv1, while GNU mode infers ELFv1 as GNU ld does.
+//! program crashes.
 use std::process::Command;
 
 #[test]

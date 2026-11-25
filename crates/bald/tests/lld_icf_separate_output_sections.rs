@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! Without a linker script, LLD folds identical code only within one
-//! output section. LLD-mode bald folded code across them, so a function in
-//! its own `.ramfunc` section merged into an identical `.text` one: the
-//! section vanished and the two functions' addresses compared equal.
+//! output section.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

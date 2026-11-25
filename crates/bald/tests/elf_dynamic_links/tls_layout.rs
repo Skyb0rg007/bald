@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of thread-local storage layout (TLSLAYOUT): PT_TLS
-//! extent and alignment, TP-relative offsets and TLS dynamic structures,
-//! against GNU ld 2.44 (cross builds; the host's 2.42 agrees on the x86-64
-//! cases here) and LLD 23.1.1 (`target/reference-lld/*/ld.lld`).
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -81,19 +77,6 @@ fn symbol_value(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("no {name} in {text}"))
 }
 
-/// Severity: wrong-output (low; PT_TLS extent).
-/// Reference: GNU ld removes an output section whose inputs are all empty
-/// (`strip_excluded_output_sections`) before mapping segments, so an empty
-/// `.tbss` (or `.tdata`) contributes nothing to PT_TLS: with a 4-byte
-/// `.tdata` and an empty 64-aligned `.tbss`, GNU ld 2.44 (and 2.42) write
-/// `p_memsz` 4, and with only an empty `.tdata` no PT_TLS at all.
-/// Repro: `.section .tbss,"awT",@nobits; .balign 64; bx:` beside a 4-byte
-/// `.tdata`, `ld`: bald drops the `.tbss` section header as GNU does but
-/// still sizes PT_TLS to the empty section's aligned address (`p_memsz`
-/// 0x40); with just an empty `.tdata` it writes a zero-sized PT_TLS.
-/// Offending function: crates/bald-layout-segments/src/lib.rs
-/// `tls_layout_in` and `has_tls_sections` (count a TLS output section with
-/// `section.inputs.any()` even when GNU mode strips it as empty).
 #[test]
 fn a34_tlslayout_01_gnu_empty_tls_sections_do_not_shape_pt_tls() {
     let t = scratch("01");
@@ -114,20 +97,6 @@ fn a34_tlslayout_01_gnu_empty_tls_sections_do_not_shape_pt_tls() {
     assert_eq!(pt_tls(&t.join("b.out")), None, "GNU ld writes no PT_TLS for an empty .tdata");
 }
 
-/// Severity: wrong-output (low; loader-visible dynamic structures).
-/// Reference: GNU ld puts a shared library's `R_X86_64_TLSDESC` records in
-/// `.rela.plt` (DT_JMPREL) and, under lazy binding, reserves a TLSDESC PLT
-/// entry and GOT slot named by `DT_TLSDESC_PLT`/`DT_TLSDESC_GOT`
-/// (`elf_x86_64_late_size_sections`; AArch64 and ARM do the same with
-/// `R_AARCH64_TLSDESC`/`R_ARM_TLS_DESC` in `.rela.plt`/`.rel.plt`). GNU ld
-/// 2.44 and 2.42 both do this for the input below.
-/// Repro: `leaq ext@tlsdesc(%rip), %rax; call *ext@tlscall(%rax)` with `ext`
-/// undefined, `ld -shared`: bald writes the TLSDESC record in `.rela.dyn`
-/// with no `DT_JMPREL` entry and no `DT_TLSDESC_PLT`/`DT_TLSDESC_GOT` (the
-/// ld.lld layout).
-/// Offending function: GNU-mode TLSDESC dynamic relocation placement
-/// (TLSDESC slots are planned with the eager `.rela.dyn` records; nothing
-/// in the tree emits DT_TLSDESC_PLT/GOT).
 #[test]
 fn a34_tlslayout_02_gnu_shared_tlsdesc_records_are_lazy_plt_relocations() {
     let t = scratch("02");
@@ -144,22 +113,6 @@ fn a34_tlslayout_02_gnu_shared_tlsdesc_records_are_lazy_plt_relocations() {
     );
 }
 
-/// Severity: wrong-output (low; TLS symbol values, PT_TLS start and
-/// local-exec offsets; runtime-equivalent under glibc's dynamic loader).
-/// Reference: LLD 23 leaves the first TLS output section at its own
-/// alignment: PT_TLS takes the largest TLS section alignment in `p_align`,
-/// but `p_vaddr` is wherever `.tdata` falls, and the TP offsets account for
-/// the misalignment. With `-N`, a 1-byte `.tdata` (align 1) and a 64-aligned
-/// `.tbss`, LLD puts `.tdata` right after `.text` (`sh_addralign` 1, here
-/// 0x2000f6), `.tbss`'s symbol `b` gets `st_value` 0xa and `a@tpoff` is -74.
-/// The same holds without `-N` once the TLS alignment exceeds the page
-/// size (`.tbss` aligned to 65536: `.tdata` stays at 0x212000).
-/// Repro: as above, `ld.lld -N`: bald raises `.tdata` to `sh_addralign` 64,
-/// moves it to 0x200100 and so gives `b` `st_value` 0x40 and `a@tpoff`
-/// -128.
-/// Offending function: crates/bald-layout-assign-sections/src/lib.rs
-/// `order_sections` (raises the first TLS section's alignment to the
-/// largest TLS alignment in ld.lld mode unless a script is given).
 #[test]
 fn a34_tlslayout_03_lld_first_tls_section_keeps_its_own_alignment() {
     let t = scratch("03");
@@ -181,19 +134,6 @@ fn a34_tlslayout_03_lld_first_tls_section_keeps_its_own_alignment() {
     assert_eq!(symbol_value(&image, "b"), (tdata + 1).next_multiple_of(64) - tdata, "b's TLS offset");
 }
 
-/// Severity: wrong-output (low; symbol value and the address it names).
-/// Reference: GNU ld (bfd/elfxx-x86.c) defines `_TLS_MODULE_BASE_` in an
-/// x86-64 executable at the end of the static TLS block, so its TP offset
-/// is 0: with PT_TLS `p_memsz` 0xc and `p_align` 0x20, GNU ld 2.44 and 2.42
-/// give it `st_value` 0x20 (`.tdata` relative) and a `.quad
-/// _TLS_MODULE_BASE_` holds the PT_TLS start + 0x20; in a shared library it
-/// stays at offset 0.
-/// Repro: a GNU2 local-dynamic sequence (`leaq _TLS_MODULE_BASE_@tlsdesc
-/// (%rip), %rax; call *_TLS_MODULE_BASE_@tlscall(%rax); leaq x@dtpoff
-/// (%rax), %rcx`) and `.quad _TLS_MODULE_BASE_`, `ld` (static executable):
-/// bald gives `_TLS_MODULE_BASE_` `st_value` 0 and stores the PT_TLS start.
-/// Offending function: GNU-mode definition of `_TLS_MODULE_BASE_`
-/// (bald-layout-assign-symbols, TLS-relative synthetic values).
 #[test]
 fn a34_tlslayout_04_gnu_tls_module_base_is_the_static_block_end_in_executables() {
     let t = scratch("04");
@@ -228,22 +168,6 @@ fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     obj
 }
 
-/// Severity: wrong-output (low; a dead `.got` and its slot).
-/// Reference: an executable's initial-exec access to its own thread-local
-/// that the linker rewrites to local-exec needs no GOT slot: for
-/// `adrp x0, :gottprel:v; ldr x0, [x0, :gottprel_lo12:v]` GNU ld 2.44 and
-/// LLD 23 write `movz`/`movk` and create no `.got` at all; LLD 23 likewise
-/// for LoongArch's `pcalau12i %ie_pc_hi20` + `ld.d %ie_pc_lo12` (rewritten
-/// to `nop; li.w`).
-/// Repro: the sequences above against a local `.tdata` variable, static
-/// link: bald rewrites the instructions to local-exec too but still
-/// allocates the TP-offset slot, so the image carries a 16-byte AArch64
-/// `.got` (both personalities) and an 8-byte LoongArch `.got` (ld.lld).
-/// Offending function: crates/bald-reloc-scan-aarch64/src/lib.rs (the
-/// `R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19`
-/// arm demands `out.tp_offset(s)` even for the relaxable ADR_GOTTPREL_PAGE21
-/// / LD64_GOTTPREL_LO12_NC pair) and the LoongArch IE scan arm
-/// (crates/bald-reloc-scan-loongarch64/src/lib.rs).
 #[test]
 fn a34_tlslayout_05_relaxed_initial_exec_keeps_no_got_slot() {
     let t = scratch("05");
@@ -271,19 +195,6 @@ fn a34_tlslayout_05_relaxed_initial_exec_keeps_no_got_slot() {
     assert!(!has_got(&t.join("l.out")), "ld.lld: LoongArch relaxed IE leaves a .got (LLD 23: none)");
 }
 
-/// Severity: wrong-output (low; TLS symbol offsets and PT_TLS size).
-/// Reference: GNU ld's `--sort-common` (`lang_common`) orders every common
-/// symbol by alignment, thread-local ones (`.tls_common`, allocated in
-/// `.tbss`) included: for `t1` (4, align 4), `t2` (100, 64), `t3` (8, 8),
-/// `t4` (1, 1), GNU ld 2.44 and 2.42 give `--sort-common` (descending)
-/// `t2`=0, `t3`=0x68, `t1`=0x70, `t4`=0x74 (`p_memsz` 0x75) and
-/// `--sort-common=ascending` `t4`=0, `t1`=4, `t3`=8, `t2`=0x40.
-/// Repro: as above, `ld --sort-common[=ascending]`: bald sorts ordinary
-/// commons but leaves the TLS ones in resolution order under both options
-/// (`t2`=0, `t4`=0x64, `t3`=0x68, `t1`=0x70).
-/// Offending function: crates/bald-layout-bin/src/lib.rs (the
-/// `opts.sort_common` match sorts `commons` only; `tls_commons` is laid out
-/// unsorted). Applying the same sort to `tls_commons` fixes it.
 #[test]
 fn a34_tlslayout_06_gnu_sort_common_orders_tls_commons() {
     let t = scratch("06");

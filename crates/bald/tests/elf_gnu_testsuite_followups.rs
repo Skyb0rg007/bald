@@ -1,6 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Splits from running GNU ld's own testsuite against bald
-//! (`scripts/difftest-gnu-ld-testsuite.py`), each checked against GNU ld.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};

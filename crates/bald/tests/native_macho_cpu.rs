@@ -1,4 +1,3 @@
-//! CPU defaults reach both libLTO C API generators without a C++ helper.
 use bald_llvm_lto::{Session, native::NativeInput};
 use bald_llvm_lto_types::CompileOptions;
 use bald_test_support_lto::{llvm_config_program, llvm_toolchain};

@@ -1,8 +1,6 @@
 #![cfg(target_os = "linux")]
 //! `--print-gc-sections` names collected sections, not the relocation
 //! sections that go with them: neither GNU ld nor lld lists `.rela.*`.
-//! bald listed the relocations of every collected COMDAT member, which in
-//! a static C++ link meant hundreds of extra lines.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

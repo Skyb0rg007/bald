@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-34 audit of the large batched repair commits (3c817515d, 70aa8873a,
-//! 5859016e5, 34cff9161, 7a6525f6b and the merge ce9bcb713): neighbouring
-//! cases of the repaired rules on other architectures and output kinds.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -39,24 +36,15 @@ fn run_ok(command: &mut Command, what: &str) {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated.
-///
-/// Rule: GNU ld implements `-z dynamic-undefined-weak` /
-/// `-z nodynamic-undefined-weak` only for x86 and PowerPC emulations; every
-/// other target (RISC-V GNU ld 2.44, ARM and s390x 2.42 checked) warns
-/// "-z nodynamic-undefined-weak ignored" and keeps the PIE's undefined weak
-/// references loader-bound, so a library supplying them at run time
-/// (`LD_PRELOAD`) binds them.
-///
-/// bald: the A34-LOADERSEM-02 repair (and the merge's
-/// `bald-elf-common-policy` `targets::symbol_policy` /
-/// `dynamic_undefined_weak`) drop the keyword on AArch64 only. On RISC-V
-/// (and ARM, s390x) bald applies it: `wf`/`wv` are settled to 0 and left out
-/// of `.dynsym`.
+/// GNU ld implements `-z dynamic-undefined-weak` / `-z nodynamic-undefined-weak`
+/// only for x86 and PowerPC emulations; every other target (RISC-V GNU ld 2.44,
+/// ARM and s390x 2.42 checked) warns "-z nodynamic-undefined-weak ignored" and
+/// keeps the PIE's undefined weak references loader-bound, so a library supplying
+/// them at run time (`LD_PRELOAD`) binds them.
 ///
 /// Consequence: `riscv64-linux-gnu-gcc -fpie -pie -Wl,-z,nodynamic-undefined-weak`
-/// of `if (wf) wf(); printf("%d", &wv ? wv : -1)` prints `wf 7` with GNU ld
-/// 2.44 under `LD_PRELOAD=libp.so` and `nowf -1` with bald.
+/// of `if (wf) wf(); printf("%d", &wv ? wv : -1)` prints `wf 7` with GNU ld 2.44
+/// under `LD_PRELOAD=libp.so` and `nowf -1` with bald.
 #[test]
 fn gnu_riscv64_ignores_nodynamic_undefined_weak() {
     let sysroot = std::env::var_os("BALD_A34_RISCV_SYSROOT")

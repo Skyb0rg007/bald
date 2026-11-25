@@ -1,12 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-15 differential fuzzing of IFUNC, canonical PLT and function-pointer
-//! equality across x86-64, i386, AArch64, ARM, RISC-V, ppc64le and s390x
-//! (qemu), in bald's GNU and ld.lld personalities, against GNU ld and LLD 23.
-//! The generator built executables and shared libraries whose functions are
-//! GNU `ifunc`s, `target_clones` or plain, referenced by calls, `-fno-plt`
-//! GOT loads, code and data address-taking and `.init_array`, and compared
-//! the output of every program including which implementation ran and which
-//! modules saw the same function address.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -157,21 +149,11 @@ fn bsymbolic_functions_ifunc(target: &Target, call: bool) -> String {
     target.run(dir.path(), "prog")
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2 -fPIC` library
-/// with a GNU `ifunc`, linked with `-Bsymbolic-functions`, Ubuntu's
-/// `dpkg-buildflags` default; found by the fuzzer on RISC-V and i386).
-///
 /// GNU ld 2.44's i386 and RISC-V backends, like its x86-64 one, keep a
 /// shared library's *data word* naming its own exported IFUNC symbolic under
-/// `-Bsymbolic-functions` (`R_386_32 f`, `R_RISCV_64 f`), while its GOT
-/// slot binds locally (`IRELATIVE`): the program's definition of `f`
-/// interposes on `lib_tab[0]` and the program prints
-/// `call=0 tab=7 code=2`. bald copies that rule only for x86-64
-/// (`crates/bald-layout-dyn-scan/src/lib.rs` keeps `GF_INTERPOSABLE` on
-/// locally bound IFUNCs only when `opts.arch == Arch::X86_64`); on i386 and
-/// RISC-V it writes `R_*_IRELATIVE` for the data word too, so the table
-/// calls the library's implementation (`tab=2`), and pointer comparisons
-/// between the table and the program's `&f` change.
+/// `-Bsymbolic-functions` (`R_386_32 f`, `R_RISCV_64 f`), while its GOT slot
+/// binds locally (`IRELATIVE`): the program's definition of `f` interposes
+/// on `lib_tab[0]` and the program prints `call=0 tab=7 code=2`.
 #[test]
 fn i386_gnu_bsymbolic_functions_data_word_naming_ifunc_stays_symbolic() {
     if !I386.usable() {
@@ -200,20 +182,11 @@ fn riscv64_gnu_bsymbolic_functions_data_word_and_got_keep_distinct_bindings() {
     assert_eq!(bsymbolic_functions_ifunc(&RISCV64, false), "call=0 tab=7 code=2\n");
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2 -fPIC` armhf
-/// library with a GNU `ifunc` that it also calls, linked with
-/// `-Bsymbolic-functions`; found by the fuzzer).
-///
 /// arm-linux-gnueabihf-ld (2.42) treats an `STT_GNU_IFUNC` as a function
 /// for `-Bsymbolic-functions` even when the library calls it: the call goes
 /// through the library's own `.iplt` slot (`R_ARM_IRELATIVE`), and the data
 /// word and GOT slot are `R_ARM_IRELATIVE` too, so a program that defines
 /// its own `f` does not interpose on any of them (`call=2 tab=2 code=2`).
-/// bald's GNU personality makes any IFUNC with a PLT call preemptible
-/// (`BindingPolicy::preemptible_export_general` returns true for
-/// `STT_GNU_IFUNC` with `has_plt`, a rule GNU ld's x86 and RISC-V backends
-/// follow), so on ARM the library's call, table and GOT all bind to the
-/// program's `f` (`call=7 tab=7 code=7`).
 #[test]
 fn arm_gnu_bsymbolic_functions_binds_called_ifunc_locally() {
     if !ARM.usable() {
@@ -253,22 +226,10 @@ fn arm_library_word_vs_dlsym(lib: &str, flags: &[&str], map: Option<&str>) -> St
     ARM.run(dir.path(), "prog")
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2 -fPIC` armhf
-/// libraries with a GNU `ifunc` that the library binds itself but exports:
-/// a protected one under Ubuntu's default `-Bsymbolic-functions`, and one
-/// exported through a `symver("f@@V1")` alias while its own name is local
-/// in the version script, the usual compat-symbol layout; found by the
-/// fuzzer).
-///
 /// arm-linux-gnueabihf-ld (2.42) exports `f` as `STT_GNU_IFUNC` at its
 /// resolver and writes a data word naming the IFUNC as `R_ARM_IRELATIVE`, so
 /// the library's own `lib_tab[0] == dlsym(RTLD_DEFAULT, "f")` (prints `1`;
-/// ppc64le and s390x `ld` 2.42 do the same). bald's GNU personality also
-/// exports the resolver (`crates/bald-output-dyn-symbols/src/lib.rs`,
-/// `pic_ifunc`), but on ARM, ppc64le and s390x writes the word as
-/// `R_*_RELATIVE` to the `.iplt` stub, as for an IFUNC that is not
-/// exported, so the library's table and every lookup of `f` — `dlsym`, or a
-/// PIE's `GLOB_DAT` — disagree (prints `0`). x86-64, AArch64 and RISC-V
+/// ppc64le and s390x `ld` 2.42 do the same). x86-64, AArch64 and RISC-V
 /// agree with GNU ld.
 #[test]
 fn arm_gnu_exported_local_ifunc_data_word_matches_its_export() {
@@ -332,21 +293,11 @@ fn x86_64_pic_executable_ifunc(lld: bool) -> String {
     X86_64.run(dir.path(), "prog")
 }
 
-/// Severity: runtime. Input: compiler-generated (gcc `-O2 -fPIC` objects
-/// linked `-no-pie -rdynamic`, as when PIC static libraries go into a
-/// position-dependent program that exports symbols for its plugins; found
-/// by the fuzzer).
-///
 /// The program's only references to its own IFUNC `f` are GOT loads
 /// (`R_X86_64_REX_GOTPCRELX`). GNU ld 2.44 fills the GOT slot with
-/// `R_X86_64_IRELATIVE` and exports `f` as `STT_GNU_IFUNC` at its
-/// resolver, so `dlsym` (and any library's `GLOB_DAT`) yields the same
-/// implementation address as the program's own `&f`: `1 1`. bald's GNU
-/// personality also writes `IRELATIVE` into the GOT, but exports `f` as a
-/// plain `FUNC` at its `.iplt` stub
-/// (`crates/bald-output-dyn-symbols/src/lib.rs`, `pic_ifunc` is false for a
-/// non-PIC x86-64 output even though no canonical entry was made), so other
-/// modules see a different address: `1 0`.
+/// `R_X86_64_IRELATIVE` and exports `f` as `STT_GNU_IFUNC` at its resolver,
+/// so `dlsym` (and any library's `GLOB_DAT`) yields the same implementation
+/// address as the program's own `&f`: `1 1`.
 #[test]
 fn x86_64_gnu_pic_non_pie_exported_ifunc_keeps_one_address() {
     if !X86_64.usable() {
@@ -360,17 +311,10 @@ fn x86_64_gnu_pic_non_pie_exported_ifunc_keeps_one_address() {
     );
 }
 
-/// Severity: runtime. Input: compiler-generated (same program as
-/// `x86_64_gnu_pic_non_pie_exported_ifunc_keeps_one_address`, linked by
-/// clang/gcc with `-fuse-ld=lld`; found by the fuzzer).
-///
 /// LLD 23 keeps a non-PIE executable's IFUNC that is reached only through
 /// the GOT non-canonical: the GOT slot is `R_X86_64_IRELATIVE` and `.dynsym`
-/// exports `f` as `STT_GNU_IFUNC` at its resolver, so `dlsym` and `&f`
-/// agree (`1 1`). bald's ld.lld personality exports the same IFUNC symbol
-/// but fills the program's GOT slot statically with the `.iplt` stub's
-/// address (no relocation), so the program's `&f` is the stub while every
-/// other module gets the resolved implementation: `1 0`.
+/// exports `f` as `STT_GNU_IFUNC` at its resolver, so `dlsym` and `&f` agree
+/// (`1 1`).
 #[test]
 fn x86_64_lld_pic_non_pie_exported_ifunc_got_slot_is_irelative() {
     if !X86_64.usable() {

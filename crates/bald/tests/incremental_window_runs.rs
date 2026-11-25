@@ -1,4 +1,3 @@
-//! Coalesced relocation proofs preserve gaps and detect compensated field edits.
 use bald_input_fingerprint::fingerprint;
 use bald_test_support_incremental::{checked, compile_asm};
 use std::fs;

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-3 incomplete-repair sweep over recent ELF relocation, dynamic-linking,
-//! IFUNC, symbol-version and TLS repairs: each test checks a rule a recent
-//! commit repaired in one place against a neighbouring personality,
-//! architecture, output kind or relocation form.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -16,7 +12,6 @@ struct Dir {
 }
 
 impl Dir {
-    /// A scratch directory, or `None` when a required tool is missing.
     fn new(tools: &[&str]) -> Option<Self> {
         for tool in tools {
             if !available(tool) {
@@ -31,7 +26,6 @@ impl Dir {
         self.dir.path().join(name)
     }
 
-    /// Assemble `source` for `triple` with clang's integrated assembler.
     fn asm(&self, triple: &str, name: &str, source: &str) -> PathBuf {
         let src = self.path(&format!("{name}.s"));
         std::fs::write(&src, source).unwrap();
@@ -68,7 +62,6 @@ impl Dir {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// The first little-endian 64-bit word of `section`.
     fn first_word(&self, file: &str, section: &str) -> u64 {
         let dump = self.tool("llvm-objdump", &["-s", "-j", section], file);
         let line = dump.lines().find(|line| line.starts_with(' ')).expect("section contents");
@@ -86,22 +79,6 @@ fn s(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// Severity: wrong-output.
-/// GNU ld's x86 backends avoid a copy relocation when every non-GOT
-/// reference to a shared library's variable sits in a writable section: the
-/// references then become dynamic relocations of their own
-/// (ELIMINATE_COPY_RELOCS). For a PC-relative word in `.data`
-/// (`.long obj - .`, `.quad obj - .`) GNU ld 2.44 writes a dynamic
-/// `R_X86_64_PC32`/`R_X86_64_PC64 obj` and leaves `obj` undefined in
-/// `.dynsym`, in executables and PIEs alike. bald's GNU personality does this
-/// for absolute words (`.quad obj` → `R_X86_64_64`) and for i386's
-/// `R_386_PC32`, but an x86-64 PC-relative word against an import goes the
-/// direct-reference way: a `R_X86_64_COPY obj`, a `.bss` copy and `obj`
-/// defined in the executable, so the library's own data is shadowed by a copy
-/// sized from link-time metadata. Incomplete repair of F2031/F2032 (writable
-/// PC-relative words become dynamic PC records only for undefined weak and
-/// shared-library targets). Likely `crates/bald-reloc-scan-x86-64/src/lib.rs`
-/// (`RK_DIRECT` arm for imports in writable holders).
 #[test]
 fn x86_64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
     let Some(t) = Dir::new(&["clang", "llvm-readelf"]) else {
@@ -132,18 +109,6 @@ fn x86_64_gnu_writable_pc_relative_word_to_dso_object_stays_dynamic() {
     }
 }
 
-/// Severity: rejection.
-/// GNU ld's RISC-V backend routes an `R_RISCV_JAL` to a loader-bound undefined
-/// weak function through the function's PLT entry when another reference
-/// (`call w` = `R_RISCV_CALL_PLT`) already gives it one, in a PIE as in a
-/// shared library: GNU ld 2.44 links `call w; jal w` with `-pie` and both
-/// instructions reach `.plt` (`R_RISCV_JUMP_SLOT w`). It refuses the `jal` only
-/// when nothing creates a PLT entry. bald's GNU personality links the same
-/// object with `-shared`, but refuses it in a PIE ("R_RISCV_JAL against `w`
-/// cannot bind directly to a loader-bound weak symbol in a position-independent
-/// output"). Incomplete repair of 98570f024 (which routed LoongArch's
-/// loader-bound weak branches through their PLT entries). Likely
-/// `crates/bald-reloc-scan-riscv64/src/lib.rs` (`check_direct_binding`).
 #[test]
 fn riscv64_gnu_pie_jal_to_loader_bound_weak_uses_its_plt_entry() {
     let Some(t) = Dir::new(&["clang", "llvm-readelf", "llvm-objdump"]) else {
@@ -189,17 +154,6 @@ fn riscv64_gnu_pie_jal_to_loader_bound_weak_uses_its_plt_entry() {
     );
 }
 
-/// Severity: rejection.
-/// LLD 23 refuses GOT-generating and TLS-model relocations in a
-/// non-allocated section (no GOT entry or code sequence exists there; it
-/// reports "unknown relocation"), in every output kind. bald's ld.lld
-/// personality refuses AArch64's initial-exec GOT forms there since
-/// 3a0e6e54d, but still links `.debug_info` words carrying
-/// `R_AARCH64_TLSDESC_ADR_PAGE21`, `R_AARCH64_TLSGD_ADR_PAGE21` or
-/// `R_AARCH64_ADR_GOT_PAGE` into static executables and PIEs, writing
-/// relaxed or page-address bits into the debug data. Incomplete repair of
-/// 3a0e6e54d. Likely `crates/bald-output-apply-aarch64-site/src/lib.rs`
-/// (the check covers only `TLSIE_*`).
 #[test]
 fn aarch64_lld_got_and_tls_relocations_in_debug_sections_are_refused() {
     let Some(t) = Dir::new(&["clang"]) else {
@@ -228,18 +182,6 @@ fn aarch64_lld_got_and_tls_relocations_in_debug_sections_are_refused() {
     }
 }
 
-/// Severity: rejection.
-/// GNU ld reports a symbol that only a shared library reached through
-/// another library's DT_NEEDED defines ("undefined reference to symbol `f'
-/// … DSO missing from command line") as a hard error whatever the
-/// unresolved-symbol policy: GNU ld 2.44 refuses the link under
-/// `--warn-unresolved-symbols` and `-z undefs` too. bald's GNU personality
-/// reports it by default (b68ae9ac1), but under those options it downgrades
-/// the reference to an undefined weak, links, and resolves `call f@PLT` to
-/// address 0 with no dynamic symbol, so the PIE jumps into its own ELF header
-/// at run time although libA (which defines `f`) is loaded. Incomplete repair
-/// of b68ae9ac1. Likely `crates/bald-layout-dyn-select/src/selection.rs`
-/// (`check_unresolved`).
 #[test]
 fn gnu_indirect_only_dso_provider_is_refused_under_relaxed_unresolved_policies() {
     let Some(t) = Dir::new(&["clang"]) else {
@@ -263,17 +205,6 @@ fn gnu_indirect_only_dso_provider_is_refused_under_relaxed_unresolved_policies()
     }
 }
 
-/// Severity: rejection.
-/// GNU ld's RISC-V backend refuses label-arithmetic relocations
-/// (`R_RISCV_ADD*`/`SUB*`/`SET*`) against an STT_GNU_IFUNC symbol in every
-/// output kind ("relocation R_RISCV_ADD32 against STT_GNU_IFUNC symbol `f'
-/// isn't supported"): static, non-PIE, PIE and shared, and for hidden as well
-/// as default-visibility IFUNCs. 6781e1763 taught bald's GNU personality the
-/// rule for a `-shared -Bsymbolic` library, but a static or non-PIE
-/// executable (and a library's hidden IFUNC) still links, writing arithmetic
-/// on the resolver's address. Incomplete repair of 6781e1763. Likely
-/// `crates/bald-reloc-scan-riscv64/src/lib.rs` (IFUNC field check keyed on
-/// preemption/`-Bsymbolic`).
 #[test]
 fn riscv64_gnu_arithmetic_ifunc_fields_are_refused_in_executables() {
     let Some(t) = Dir::new(&["clang"]) else {
@@ -292,16 +223,6 @@ fn riscv64_gnu_arithmetic_ifunc_fields_are_refused_in_executables() {
     }
 }
 
-/// Severity: rejection.
-/// LLD 23 treats a defined non-default `foo@V1` and a defined default
-/// `foo@@V1` of the same version as the same symbol, so two different
-/// definitions are "duplicate symbol: foo@@V1" (GNU ld 2.44 refuses them too).
-/// Since cb9a905a4 bald's ld.lld personality keeps the two definitions
-/// independent and links a library whose `.dynsym` carries both `foo@V1` and
-/// `foo@@V1` at different addresses, two definitions of one version of
-/// `foo` for the loader to choose between. Over-reach of cb9a905a4. Likely
-/// `crates/bald-resolve-symver/src/lib.rs` (`fold_versions`, LLD branch of
-/// `merged_explicit`).
 #[test]
 fn lld_explicit_and_default_definitions_of_one_version_are_duplicates() {
     let Some(t) = Dir::new(&["clang"]) else {
@@ -315,16 +236,6 @@ fn lld_explicit_and_default_definitions_of_one_version_are_duplicates() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("duplicate symbol"), "{out:?}");
 }
 
-/// Severity: wrong-output.
-/// LLD 23 resolves an absolute relocation against an STT_TLS symbol to the
-/// symbol's offset in the TLS segment, in allocated sections as in debug
-/// info: `.quad t0` with `t0` 4 bytes into `.tdata` holds 4 in a static,
-/// non-PIE or PIE executable (and needs no dynamic relocation in a PIE).
-/// bald's ld.lld personality writes the offset only in non-allocated
-/// sections (backlog X15-2); in `.data` it writes the template's virtual
-/// address (and an `R_*_RELATIVE` in a PIE), GNU ld's choice, on x86-64,
-/// AArch64 and RISC-V alike. Incomplete repair of X15-2. Likely the per-arch
-/// absolute-relocation apply paths (`crates/bald-output-apply-*`).
 #[test]
 fn lld_absolute_word_against_tls_symbol_is_its_tls_offset() {
     let Some(t) = Dir::new(&["clang", "llvm-objdump"]) else {

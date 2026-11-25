@@ -262,8 +262,7 @@ fn script_alignment_past_the_address_space_wraps_like_gnu_ld() {
     t.compile("start.s", ".text\n.globl _start\n_start: ret\n", &[]);
     let script = t.path("wrap.ld");
     std::fs::write(&script, "SECTIONS { .text 0xffffffffffffffff : ALIGN(16) { *(.text) } }").unwrap();
-    // GNU ld moves the start to 0 with a warning (lld rejects the script);
-    // aligning past the top used to underflow the padding in debug builds.
+    // GNU ld moves the start to 0 with a warning (lld rejects the script).
     let script = script.to_str().unwrap();
     let exe = t.link_ok(&["-T", script]);
     let sections = readelf_stdout(&["-SW"], &exe);

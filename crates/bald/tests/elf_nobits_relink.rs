@@ -1,4 +1,3 @@
-//! Zero-filled sections have a memory size even though they have no file body.
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, run};

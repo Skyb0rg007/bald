@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF `--as-needed` dynamic-symbol metadata tests.
-
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_dynamic::pie_as_needed::{AsNeeded, dynamic_row};
 use std::path::Path;

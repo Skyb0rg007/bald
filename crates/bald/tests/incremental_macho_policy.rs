@@ -1,4 +1,3 @@
-//! An image UUID does not identify the input plan or its folding policy.
 #![cfg(unix)]
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::macho::{Md, assert_success, have_arm64_clang};

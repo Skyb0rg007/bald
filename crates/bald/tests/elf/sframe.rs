@@ -1,8 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: `.sframe` (SFrame v2, `as --gsframe`) tables merged
-//! into one sorted table with `PT_GNU_SFRAME`, as GNU ld builds it.
-
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr, sym_addr_opt};
 use bald_test_support_dynamic::driver::{assert_success, with_bald};
@@ -28,7 +25,6 @@ fn compile(t: &mut TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf
     t.obj(name, source, &all)
 }
 
-/// Link `objects` through `cc` with bald as its linker.
 fn link(t: &TestDir, name: &str, objects: &[&Path], flags: &[&str]) -> (PathBuf, String) {
     let exe = t.path(name);
     let out = with_bald("cc", t).arg("-o").arg(&exe).args(objects).args(flags).output().unwrap();
@@ -38,7 +34,6 @@ fn link(t: &TestDir, name: &str, objects: &[&Path], flags: &[&str]) -> (PathBuf,
     (exe, String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The `.sframe` section: address, file offset and size.
 fn sframe_section(image: &Path) -> Option<(u64, usize, usize)> {
     let text = readelf_stdout(&["-SW"], image);
     let row = text.lines().find(|line| line.contains(" .sframe "))?;
@@ -47,7 +42,6 @@ fn sframe_section(image: &Path) -> Option<(u64, usize, usize)> {
     Some((hex(2), hex(3) as usize, hex(4) as usize))
 }
 
-/// The merged table's flags and its FDEs' function start addresses.
 fn fde_starts(image: &Path) -> (u8, Vec<u64>) {
     let (address, offset, size) = sframe_section(image).expect("no .sframe");
     let file = std::fs::read(image).unwrap();

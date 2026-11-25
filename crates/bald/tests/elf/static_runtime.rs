@@ -1,7 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: static runtime.
-
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::{
     MUSL_DIR, bald_as_ld, compile_musl, fde_count, gcc_dir, glibc_static_available, link_glibc_static, link_with_musl,

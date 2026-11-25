@@ -1,5 +1,3 @@
-//! RELA immediates replace their old bits and preserve the rest of the word.
-
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};

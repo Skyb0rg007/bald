@@ -1,4 +1,3 @@
-//! Retained relocation windows must produce the same complete patch proofs.
 use bald_test_support_incremental::{checked, compile_asm};
 use std::fs;
 use std::process::Command;

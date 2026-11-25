@@ -1,7 +1,5 @@
 //! lld-link prints its help for `/?`, `-?`, `/help` and `-help` in any case,
-//! and takes `/mapinfo:` with any value, acting only on `exports`. bald
-//! rejected the help switches as unknown options and refused other
-//! `/mapinfo` values.
+//! and takes `/mapinfo:` with any value, acting only on `exports`.
 use std::process::Command;
 
 fn bald(args: &[&str]) -> std::process::Output {

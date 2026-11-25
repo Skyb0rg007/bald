@@ -1,8 +1,5 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: what a linker script's expressions, alignments and
-//! symbols mean, checked against GNU ld's answers.
-
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_elf::elf_harness::{assert_success, driver, readelf_ok, write_file, x86_64_host};
 use bald_test_support_elf::elf_script::{section_table, symbol_value, system_ld};
@@ -13,7 +10,6 @@ use std::process::Output;
 const OBJECT: &str = ".text\n.globl _start\n_start: ret\n\
     .section .rodata,\"a\"\n.quad 1\n.data\n.quad 2\n.bss\n.zero 8\n";
 
-/// Link `t`'s objects with `script` as `-T`, plus `args`.
 fn link(t: &TestDir, name: &str, script: &str, args: &[&str]) -> (PathBuf, Output) {
     let script = write_file(t, &format!("{name}.ld"), script);
     let mut all = vec!["-T", script.to_str().unwrap()];
@@ -42,7 +38,6 @@ fn sym(exe: &Path, name: &str) -> u64 {
     symbol_value(exe, name).unwrap_or_else(|| panic!("no symbol {name}"))
 }
 
-/// A section's raw contents.
 fn contents(exe: &Path, section: &str) -> Vec<u8> {
     let out = std::process::Command::new("objcopy")
         .args(["-O", "binary", "--only-section", section])
@@ -165,7 +160,6 @@ fn memory_regions_may_reach_the_top_of_the_address_space() {
     assert!(error.contains("will not fit in region"), "{error}");
 }
 
-/// The allocated sections of an image, in address order, with addresses.
 fn layout(exe: &Path) -> Vec<(String, u64)> {
     let mut secs: Vec<(String, u64)> = section_table(exe)
         .into_iter()
@@ -650,7 +644,6 @@ fn undefined_sections_and_wrapping_dots_are_errors() {
     assert!(error.contains("undefined section `.gone'"), "{error}");
 }
 
-/// A symbol's value and whether it is absolute (`st_shndx` ABS).
 fn sym_entry(exe: &Path, name: &str) -> (u64, bool) {
     let symtab = readelf_ok(&["-sW"], exe);
     let line = symtab
@@ -758,8 +751,7 @@ fn defsym_expressions_in_pie_relocate_what_moves_with_the_image() {
         assert_eq!(relocs.contains("R_X86_64_RELATIVE"), relocated, "{defsym}: {relocs}");
         assert_eq!(contents(&exe, ".data")[..8], value.to_le_bytes(), "{defsym}");
     }
-    // A script's own constant is fixed the same way; it used to be relocated
-    // like an address.
+    // A script's own constant is fixed the same way.
     let exe = link_ok(&t, "abs", "x = 0x5000;\nSECTIONS { } INSERT AFTER .text;\n", &["-pie"]);
     assert!(!readelf_ok(&["-rW"], &exe).contains("R_X86_64_RELATIVE"));
     // A segment's start and a region's origin are addresses in the image:
@@ -7477,7 +7469,6 @@ fn section_hex_words(path: &Path, selector: &str) -> Vec<String> {
         .collect()
 }
 
-/// The flags column `readelf -SW` prints for `section`.
 fn section_flags(exe: &Path, section: &str) -> String {
     let table = readelf_ok(&["-SW"], exe);
     let line = (table.lines())

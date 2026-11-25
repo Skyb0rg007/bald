@@ -1,8 +1,7 @@
 #![cfg(target_os = "linux")]
 //! `--orphan-handling=discard` discards what the script does not name, as
 //! `/DISCARD/` does, so a reference into such a section is an error in GNU
-//! ld. bald skipped the discarded-reference check unless the script had a
-//! `/DISCARD/` description, and wrote code pointing at nothing.
+//! ld.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

@@ -1,21 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Audit 34, TLSRUN (round 11, strict criteria): a thread-local run-time
-//! matrix. Models GD, LD, IE, LE and TLS descriptors (gnu2/desc, trad on
-//! AArch64, local-dynamic through descriptors) by codegen (gcc and clang,
-//! `-O0`/`-O2`, `-fPIC`/`-fPIE`/`-fno-pic`, `-ftls-model=*`, `-mcmodel=*`,
-//! `-mtls-size=*`, `-fno-plt`, power10 PC-relative, Thumb, long calls) by
-//! variable kind (`.tdata`, `.tbss`, 64- and 4096-byte alignment, large
-//! arrays, a static archive member, a shared library's variable, an
-//! executable's variable read by a library through IE, a dlopened
-//! library's variables incl. static-TLS ones, TP/DTP offsets as data words,
-//! interposition of a library's thread-local by the executable, C++
-//! `thread_local` with dynamic initialisation and destructors) by output
-//! (non-PIE, PIE, static, static PIE, shared, dlopen, `-r` then a final
-//! link by each linker) on x86-64, i386, AArch64, ARM, RISC-V 64, ppc64le,
-//! ppc64 (ELFv1), s390x, LoongArch64 and sparc64. Programs run four
-//! threads under qemu-user with glibc 2.39 cross sysroots and compare with
-//! GNU ld 2.44 and LLD 23.1.1. Each test here is a minimized divergence that
-//! needs no sysroot.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -44,7 +27,6 @@ impl Case {
         self.dir.join(name)
     }
 
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
     fn asm(&self, triple: &str, name: &str, source: &str) -> String {
         std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
         let obj = format!("{name}.o");
@@ -98,28 +80,12 @@ get_ie:
 lt:\t.word\t100
 ";
 
-/// Severity: wrong-output (run time: wrong thread-local bound). Category A.
-///
-/// Reference rule: `-Bsymbolic-functions` binds only function symbols
-/// within the library; an exported thread-local stays preemptible, so its
-/// `tls_index` and TP-offset GOT slots carry symbolic
-/// `R_LARCH_TLS_DTPMOD64`/`DTPREL64`/`TPREL64` records naming it. GNU ld 2.44
-/// (`elfnn-loongarch.c`) and LLD 23.1.1 both do this on LoongArch64 (bald's
-/// own ld.lld mode too); only GNU ld 2.42 bound them locally, and 2.44 no
-/// longer does.
-///
-/// Repro: `ld -shared -Bsymbolic-functions` of a library defining
-/// `__thread int lt = 100` and reading it through GD and IE, with an
-/// executable that defines its own `__thread int lt = 5` (C, clang -O2,
-/// glibc 2.39, qemu-loongarch64): with GNU ld 2.44 or LLD 23 the library
-/// reads the executable's `lt` (`lt=6/6/6`, `&lt` equal across modules,
-/// in every thread); with bald's GNU mode the records are symbol-less, so
-/// the library reads its own never-interposed copy (`lt=6/100/100`, two
-/// different `&lt` in one thread). This test shows the symbol-less records.
-///
-/// Offending code: `crates/bald-layout-dyn-common/src/binding.rs`
-/// `preemptible_export_general` (`local_tls` lists `EM_LOONGARCH` with
-/// PPC/PPC64/68K, the GNU ld 2.42 behaviour).
+/// `-Bsymbolic-functions` binds only function symbols within the library; an
+/// exported thread-local stays preemptible, so its `tls_index` and TP-offset
+/// GOT slots carry symbolic `R_LARCH_TLS_DTPMOD64`/`DTPREL64`/`TPREL64`
+/// records naming it. GNU ld 2.44 (`elfnn-loongarch.c`) and LLD 23.1.1 both
+/// do this on LoongArch64 (bald's own ld.lld mode too); only GNU ld 2.42
+/// bound them locally, and 2.44 no longer does.
 #[test]
 fn a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible() {
     if !have("llvm-mc") || !have("llvm-readelf") {

@@ -1,4 +1,3 @@
-//! Extended section indices are symbol metadata, even in a small object.
 #![cfg(not(windows))]
 use bald_elf_types::{SHN_XINDEX, SHT_SYMTAB, SHT_SYMTAB_SHNDX};
 use bald_test_support_incremental::{checked, compile, fixture, fresh_equal, link};

@@ -389,7 +389,6 @@ fn x86_64_lld_notext_absolute_text_word_stays_dynamic() {
 fn cross_object(t: &TestDir, target: &str, name: &str, source: &str) -> std::path::PathBuf {
     clang_object(&t.path(name), source, &["-target", target])
 }
-/// A shared library for `target` exporting data `d` and protected data `pd`.
 fn cross_library(t: &TestDir, target: &str) -> std::path::PathBuf {
     let object = cross_object(
         t,
@@ -402,7 +401,6 @@ fn cross_library(t: &TestDir, target: &str) -> std::path::PathBuf {
     success(link(&library, &[&object], &["-shared", "-soname", "libdef.so"]));
     library
 }
-/// The dynamic relocations of `image` whose line mentions `what`.
 fn records(image: &Path, what: &str) -> Vec<String> {
     readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
@@ -1009,7 +1007,6 @@ fn riscv64_dtprel_in_allocated_data_is_gnu_only() {
     assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 8), value);
     assert!(!link_as(&t, true, &image, &[&object], &["-static"]).status.success());
 }
-/// The words of `image`'s symbol `name`, little-endian.
 fn le_words(image: &Path, name: &str, count: usize) -> Vec<u64> {
     read_at_va(image, sym_addr(image, name), count * 8)
         .chunks(8)
@@ -1184,7 +1181,6 @@ fn loongarch64_label_difference_against_import_is_unresolvable() {
         success(link_as(&t, lld, &t.path("lib.so"), &[&weak], &["-shared"]));
     }
 }
-/// The address range of `image`'s section `name`.
 fn section_range(image: &Path, name: &str) -> std::ops::Range<u64> {
     readelf_stdout(&["-SW"], image)
         .lines()

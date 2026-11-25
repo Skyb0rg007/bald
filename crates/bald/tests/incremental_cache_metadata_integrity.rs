@@ -1,4 +1,3 @@
-//! Corrupt cache descriptors must never redirect a valid patch to other bytes.
 use bald_test_support_incremental::{compile_asm, fixture, fresh_equal, link};
 use std::path::Path;
 

@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! i386 and 32-bit ARM relocation fields the relocation grid found wrong
-//! (Y30): each checked against what GNU ld 2.44 and LLD 23 do. The i386
-//! programs run natively or through the configured i386 runner against real 32-bit glibc.
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_base::{bald_executable, i386};
@@ -44,7 +41,6 @@ fn refused(out: Output, what: &str) {
     assert!(!out.status.success(), "linked; expected a refusal ({what})");
     assert!(stderr.contains(what), "{stderr}");
 }
-/// The dynamic relocations of `image` whose line mentions `what`.
 fn records(image: &Path, what: &str) -> Vec<String> {
     readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
@@ -78,7 +74,6 @@ fn i386_object(t: &TestDir, name: &str, source: &str) -> PathBuf {
     success(out);
     obj
 }
-/// A bald-linked i386 shared library from `source`.
 fn i386_library(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let object = i386_object(t, &format!("{name}.s"), source);
     let library = t.path(&format!("{name}.so"));

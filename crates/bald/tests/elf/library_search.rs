@@ -282,9 +282,8 @@ fn compile_pic(root: &Path, name: &str, source: &str) -> std::path::PathBuf {
 }
 
 /// Run as GNU ld, `LD_RUN_PATH` is the run path of an output with no
-/// `-rpath`, as written (checked against ld.bfd 2.42);
-/// ld.lld ignores it. A cached relink under another value sees the change.
-/// bald wrote no run path.
+/// `-rpath`, as written (checked against ld.bfd 2.42); ld.lld ignores it.
+/// A cached relink under another value sees the change.
 #[test]
 fn ld_run_path_is_the_run_path_without_rpath() {
     if !["clang", readelf()].into_iter().all(available) {

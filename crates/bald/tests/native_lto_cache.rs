@@ -1,6 +1,3 @@
-//! An `--incremental` PE, Mach-O or WebAssembly ThinLTO link that names no cache keeps
-//! one beside its relink cache; a named cache, or no `--incremental`, keeps
-//! the link as it was.
 use bald_test_support_lto::{helper::native_helper, llvm_toolchain};
 use std::{path::Path, process::Command};
 

@@ -1,7 +1,6 @@
 #![cfg(target_os = "linux")]
 //! LLD warns that it cannot find `_start` in any executable link, a
-//! SECTIONS script or not. bald's LLD personality applied GNU ld's rule,
-//! which skips the default entry under a replacing script.
+//! SECTIONS script or not.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 
 #[test]

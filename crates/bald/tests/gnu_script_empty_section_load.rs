@@ -1,9 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld maps every allocated section its section table keeps to a
 //! segment, empty ones too: an empty `.bss` a script keeps on a page of
-//! its own gets a LOAD, which counts in `SIZEOF_HEADERS`. bald left empty
-//! sections out, so the image had one header fewer and every address
-//! after the headers moved by 0x38 (one header).
+//! its own gets a LOAD, which counts in `SIZEOF_HEADERS`.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 

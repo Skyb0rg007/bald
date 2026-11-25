@@ -1,9 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-7 audit of the repairs landed on main after round 6's FIXREGRESS3
-//! review (source commits after `0ab308bbc7`): each test is a case one of
-//! those repairs broke, or a neighbour of the repaired rule the repair does
-//! not cover. Each names the commit it comes from. References: GNU ld 2.44
-//! (cross binutils 2.44) and 2.42 (Ubuntu), LLD 23.
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
@@ -49,7 +44,6 @@ impl Case {
         assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// The section names of each program header, in order.
     fn segment_sections(&self, file: &str) -> Vec<String> {
         let text = self.tool("readelf", &["-lW", file]);
         let mapping = text.split("Section to Segment mapping:").nth(1).unwrap_or_default();
@@ -80,21 +74,6 @@ impl Case {
     }
 }
 
-/// Severity: rejection (low) / wrong-output (low, segment membership).
-/// Rule (GNU ld 2.44 and 2.42, `lang_record_phdrs`): every output statement
-/// in `lang_os_list`, `/DISCARD/` included, passes its `:phdr` list on to the
-/// allocated sections after it that name none, and "no sections assigned to
-/// phdrs" is reported only when no statement names one.
-/// Repro (x86-64, GNU mode): `PHDRS { text PT_LOAD; } SECTIONS { /DISCARD/ :
-/// { *(.a) } :text .text : { *(.text) } }`: GNU links with `.text` in
-/// `text`; bald refuses "no sections assigned to phdrs" since `2bab23994e`
-/// moved the check to "some output section has phdrs" (before, any output
-/// statement passed it, and the link put `.text` in no segment). With
-/// `.text : {..} :text /DISCARD/ : {..} :data .b : {..}`, GNU puts `.b` in
-/// `data`; bald keeps it in `text`.
-/// Offender: `bald-script-sections` `Command::Discard` keeps no phdr list
-/// (`Command::output` is `None` for it), read by `bald-elf-prepare`
-/// `prepare_link_expanded` (the phdrs check) and the phdr inheritance walk.
 #[test]
 fn gnu_discard_statement_phdrs_are_inherited() {
     let case = Case::new();
@@ -118,20 +97,6 @@ fn gnu_discard_statement_phdrs_are_inherited() {
     assert_eq!(case.segment_sections("p6"), [".text", ".b"], "GNU ld 2.44: .b inherits /DISCARD/'s :data");
 }
 
-/// Severity: wrong-output (low, `.symtab` binding/visibility).
-/// Rule (GNU ld 2.44 and 2.42): a hidden or internal definition that would
-/// otherwise be dynamic is forced local (`_bfd_elf_link_hash_hide_symbol`)
-/// and written `LOCAL DEFAULT` in `.symtab`; the others stay `GLOBAL
-/// HIDDEN`/`INTERNAL` in executables (A34-ELFIN-04). Besides `-shared` and
-/// `-E`, `--dynamic-list` and `--export-dynamic-symbol` make the names they
-/// list dynamic, so GNU localizes those hidden definitions.
-/// Repro (x86-64): `ld -pie --dynamic-list=dl a.o` (dl = `{ h; i; };`, h
-/// hidden, i internal): GNU `h`, `i` `LOCAL DEFAULT`; bald `GLOBAL HIDDEN`,
-/// `GLOBAL INTERNAL`. `--export-dynamic-symbol=h`: GNU `h` `LOCAL DEFAULT`,
-/// `i` `GLOBAL INTERNAL`; bald keeps `h` `GLOBAL HIDDEN`.
-/// Offender: `bald-layout-assign/src/lib.rs` `assign_addresses`
-/// (`localize_hidden` = `-shared` or `-E` with dynamic sections, a link-wide
-/// flag; `2bab23994e`), passed to `bald-layout-assign-records` `symtab_local`.
 #[test]
 fn gnu_dynamic_list_localizes_the_hidden_definitions_it_names() {
     let case = Case::new();
@@ -157,22 +122,6 @@ fn have(tools: &[&str]) -> bool {
     tools.iter().all(|tool| Command::new(tool).arg("--version").output().is_ok())
 }
 
-/// Severity: wrong-output (low, image symbol table).
-/// Rule (LLD 23, MinGW mode): an auto-imported data reference read through
-/// `.refptr.dv` makes that pointer the import's address-table slot; the
-/// image symbol table names the slot `.refptr.dv` and has no `__imp_dv`,
-/// which LLD writes only for slots an input names or for imports with a live
-/// jump thunk (a `DATA` import has none). Passed in rounds 4 and 5 as
-/// `audit8_sweep_formats::lld_mingw_auto_imported_slot_keeps_the_refptr_name`,
-/// which fails again.
-/// Repro: `llvm-dlltool -d foo.def` (`dv DATA`), clang
-/// `--target=x86_64-w64-mingw32` `extern int dv; int start(void) { return dv;
-/// }`, `ld.lld -m i386pep -e start e.o libfoo.a`: LLD `nm` = `.refptr.dv
-/// start`; bald adds `R __imp_dv` (i686: `__imp__dv` beside `.refptr._dv`).
-/// Offender: `bald-pe-coff-symtab/src/lib.rs` `lld_inputs` (the LLD
-/// first-occurrence walk added by `428de16e36` for A34-COFFIN-09 visits the
-/// linker's `<auto-import refptr>` object and names its `__imp_` reference
-/// from `import_slots`).
 #[test]
 fn lld_mingw_auto_import_names_no_imp_symbol_for_a_data_import() {
     if !have(&["clang", "llvm-nm", "llvm-dlltool"]) {
@@ -197,23 +146,6 @@ fn lld_mingw_auto_import_names_no_imp_symbol_for_a_data_import() {
     }
 }
 
-/// Severity: wrong-output (low, `.symtab`).
-/// Rule (GNU ld 2.44 and 2.42): in a static non-PIE executable a `-u` name
-/// that is also weakly referenced, or whose only definition lies in a
-/// discarded (losing) COMDAT copy, is not written to `.symtab`; only a `-u`
-/// name nothing else mentions stays `GLOBAL UND` (A34-SCRIPT3-06), and PIE
-/// or `-shared` outputs list them all as `GLOBAL UND`.
-/// Repro (x86-64; AArch64 the same): `ld -u wref
-/// --unresolved-symbols=ignore-all m.o wr.o` with wr.o `.weak wref; .quad
-/// wref`: GNU has no `wref`; bald writes `NOTYPE GLOBAL UND wref`. Likewise
-/// `--gc-sections -u wref`, and `-u losing_strong` where losing_strong is
-/// defined only in the losing copy of a COMDAT group. Also fails
-/// `elf_wild_backlog::losing_comdat_weak_names_survive_only_with_live_references`
-/// (passed in rounds 4 and 5).
-/// Offender: `bald-layout-assign-values/src/lib.rs` `resolve_general`,
-/// `Definition::WeakUndef` arm: `8950d6fb80` (the A34-SCRIPT3-06 repair)
-/// exempts `StrongReference::Forced` from the GNU drop rule and makes it
-/// `GLOBAL`, without the static-executable condition.
 #[test]
 fn gnu_static_forced_undefined_names_of_weak_or_discarded_symbols_stay_out_of_symtab() {
     let case = Case::new();

@@ -1,4 +1,3 @@
-//! Closed SDK rows reuse policy and symbol selection, with live external searches.
 #![cfg(unix)]
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::os::unix::fs::MetadataExt as _;

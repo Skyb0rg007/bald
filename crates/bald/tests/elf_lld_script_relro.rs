@@ -154,7 +154,6 @@ fn dynamic_sections(base: &str) -> String {
     )
 }
 
-/// The allocated sections with bytes, in address order.
 fn allocated(image: &Path) -> Vec<String> {
     let mut rows: Vec<(u64, String)> = readelf_stdout(&["-SW"], image)
         .lines()
@@ -173,8 +172,6 @@ fn allocated(image: &Path) -> Vec<String> {
 /// Run as ld.lld, orphans rank as RELRO as lld's `isRelroSection` says:
 /// not at all under `-z norelro` (an orphan `.data.rel.ro` follows `.data`
 /// there), `.got.plt` too under `-z now`, and `.got` ahead of `.got.plt`.
-/// bald ranked by name alone, whatever `-z` said, and kept `.got.plt`
-/// ahead of `.got`.
 #[test]
 fn lld_orphans_rank_as_relro_by_z_flags() {
     if !elf_x86_64_host() {
@@ -214,8 +211,7 @@ fn lld_orphans_rank_as_relro_by_z_flags() {
 
 /// Run as ld.lld, a script's RELRO sections — named in it or orphans — get
 /// lld's PT_GNU_RELRO, exactly their extent, and the section past them a
-/// LOAD of its own; `-z norelro` gives neither. bald made one RW LOAD and no
-/// PT_GNU_RELRO unless the script had DATA_SEGMENT_RELRO_END.
+/// LOAD of its own; `-z norelro` gives neither.
 #[test]
 fn lld_script_relro_sections_end_a_load_and_make_a_gnu_relro() {
     if !elf_x86_64_host() {
@@ -332,8 +328,7 @@ fn lld_script_relro_sections_end_a_load_and_make_a_gnu_relro() {
 /// aligned up to the page, DATA_SEGMENT_RELRO_END the next page, and the
 /// RELRO region runs (as lld's `.relro_padding`) to that page, where
 /// `.got.plt` starts a LOAD; under `-z now` `.got.plt` is RELRO too and the
-/// region ends with it. bald laid such a script out as GNU ld does, the
-/// RELRO sections moved up to end on the page and one RW LOAD for all.
+/// region ends with it.
 #[test]
 fn lld_data_segment_scripts_pad_relro_to_the_page() {
     if !elf_x86_64_host() {

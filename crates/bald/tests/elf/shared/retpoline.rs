@@ -1,6 +1,3 @@
-//! lld's `-z retpolineplt`: PLT entries and `.iplt` stubs that branch
-//! through a retpoline instead of an indirect `jmp`.
-
 use super::*;
 use bald_test_support_base::i386;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
@@ -18,7 +15,6 @@ const PINNED: &str = "SECTIONS {\n . = 0x1000;\n .interp : { *(.interp) }\n \
     .plt : { *(.plt) }\n .text : { *(.text) }\n . = 0x30000;\n .got.plt : { *(.got.plt) }\n \
     .dynamic : { *(.dynamic) }\n .got : { *(.got) }\n}\n";
 
-/// The bytes of section `name` of `image`, located by `readelf -SW`.
 fn section_bytes(image: &Path, name: &str) -> Option<Vec<u8>> {
     let table = readelf_ok(&["-SW"], image);
     let row = table.lines().find(|line| line.contains(&format!(" {name} ")))?;

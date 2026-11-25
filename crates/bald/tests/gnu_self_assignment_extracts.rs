@@ -1,10 +1,7 @@
 #![cfg(target_os = "linux")]
 //! GNU ld extracts no archive member for a name a script or `--defsym`
-//! assigns, except for an assignment that reads the name it assigns
-//! (`fc = fc + 0`, `--defsym=fc=fc`): that read is of the definition it
-//! replaces. bald dropped that read, so nothing defined `fc`; the alias form
-//! failed ("undefined or cyclic") and the expression forms silently bound
-//! `fc`, and every alias of it, to address zero.
+//! assigns, except for an assignment that reads the name it assigns (`fc =
+//! fc + 0`, `--defsym=fc=fc`): that read is of the definition it replaces.
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, run};
 
 #[test]

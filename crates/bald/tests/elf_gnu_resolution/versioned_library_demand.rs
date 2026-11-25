@@ -1,7 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-21 audit: GNU-personality library demand and symbol versioning
-//! after the round-20 repairs (versioned DSO demand, versioned IR demand,
-//! archive order around conditional providers), against GNU ld 2.44.
 
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
@@ -44,7 +41,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Write `dir/<stem>.c` and compile it with `gcc -O1 <flags> -c`.
 fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
     ok(
@@ -57,7 +53,6 @@ fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
     );
 }
 
-/// Link `args` with `gcc -B<dir>/<linker>` into `<linker>.out`.
 fn gcc_link(dir: &Path, linker: &str, args: &[&str]) {
     ok(
         Command::new("gcc")
@@ -69,14 +64,12 @@ fn gcc_link(dir: &Path, linker: &str, args: &[&str]) {
     );
 }
 
-/// Run `<linker>.out` with `LD_LIBRARY_PATH=<dir>`; return stdout.
 fn run(dir: &Path, linker: &str) -> String {
     let run = Command::new(dir.join(format!("{linker}.out"))).env("LD_LIBRARY_PATH", dir).output().unwrap();
     assert!(run.status.success(), "{linker} program failed: {}", String::from_utf8_lossy(&run.stderr));
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
-/// The `.dynsym` names (with `@version`) of `file` whose base is `base`.
 fn dynsym(dir: &Path, file: &str, base: &str) -> Vec<String> {
     let out = ok(Command::new("readelf").args(["--dyn-syms", "-W", file]).current_dir(dir), "readelf --dyn-syms");
     String::from_utf8_lossy(&out.stdout)
@@ -87,30 +80,14 @@ fn dynsym(dir: &Path, file: &str, base: &str) -> Vec<String> {
         .collect()
 }
 
-/// Severity: runtime. Input: compiler-generated (a program in which one
-/// translation unit pins a library function to its current default version
-/// with `__asm__(".symver f,f@V1")`, as glibc "version pinning" headers do
-/// for every symbol, e.g. `exp@GLIBC_2.29`, while another translation unit
-/// calls the plain name; found with `exp`/`exp@GLIBC_2.29` against the
-/// system libm, reduced to a private library).
-///
 /// GNU ld binds a plain reference and an explicit `name@VER` reference that
 /// resolve to the same shared-library definition (`f@@V1`) to one dynamic
 /// symbol. With `libL.so` defining `f@@V1`, `a.o` calling `f` and taking
-/// its address, and `b.o` returning the address of `f@V1`, linked
-/// `-no-pie` from `-fno-pic` objects: GNU ld 2.44 writes one `f@V1` import
-/// with one canonical PLT address and the program prints `L same`. bald's
-/// GNU personality writes two `f@V1` imports, each with its own canonical
-/// PLT entry, so the two spellings of the same function compare unequal and
-/// the program prints `L different` (PIE links also carry the duplicate
-/// import and its extra relocations). LLD keeps the spellings apart too, so
-/// bald's ld.lld personality matches LLD here; the GNU personality does
-/// not. A regression of d6b994b5e "Keep versioned DSO demand distinct until
-/// its provider is selected", which stopped folding an unresolved plain
-/// spelling into `name@VER`; with only one spelling bald matches GNU ld.
-/// Likely: crates/bald-resolve-symver/src/lib.rs (`fold_versions`: the new
-/// `continue` for a plain target that is not a regular definition also
-/// skips a plain `f` that the same library's default `f@@V1` answers).
+/// its address, and `b.o` returning the address of `f@V1`, linked `-no-pie`
+/// from `-fno-pic` objects: GNU ld 2.44 writes one `f@V1` import with one
+/// canonical PLT address and the program prints `L same`. LLD keeps the
+/// spellings apart too, so bald's ld.lld personality matches LLD here; the
+/// GNU personality does not.
 #[test]
 fn plain_and_pinned_default_version_references_share_one_import() {
     if !have(&["gcc", "readelf"]) {
@@ -152,29 +129,14 @@ fn plain_and_pinned_default_version_references_share_one_import() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: wrong-output. Input: compiler-generated (a program linked with
-/// `--copy-dt-needed-entries`, as legacy link lines relying on indirect
-/// linking pass, naming `libxml2` but calling `lzma_version_number` from
-/// its dependency liblzma (`@XZ_5.0`) and `sqrt` from libm; reduced to two
-/// private libraries).
-///
 /// GNU ld adds the libraries a `--copy-dt-needed-entries` DSO needs to the
 /// output's DT_NEEDED, but `_bfd_elf_link_find_version_dependencies` and
 /// `elf_link_output_extsym` skip definitions from libraries of class
-/// `DYN_DT_NEEDED`, so imports from them stay unversioned. With
-/// `libB.so` (`NEEDED libC.so`), `libC.so` defining `opt@@VC1` and `m.o`
-/// calling `opt` and `libB.so`'s `bf`, linked `--copy-dt-needed-entries
-/// -lB`: GNU ld 2.44 writes `NEEDED libB.so, libC.so`, imports plain `opt`
-/// and has no version requirement on `libC.so`. bald's GNU personality
-/// imports `opt@VC1` and adds a `.gnu.version_r` entry for `libC.so`, so
-/// the program aborts at start-up (or binds the old body) when libC later
-/// moves or drops `VC1`, where GNU ld's binds whatever `opt` libC
-/// exports. F2070's repair (`indirect_providers_do_not_impose_version_
-/// requirements`) covers indirectly loaded libraries without the option;
-/// the backlog entry names this copied-library form too, and it still
-/// fails (also with `--as-needed`).
-/// Likely: the GNU verneed collection for imports (version requirements
-/// from libraries that `--copy-dt-needed-entries` copied into DT_NEEDED).
+/// `DYN_DT_NEEDED`, so imports from them stay unversioned. With `libB.so`
+/// (`NEEDED libC.so`), `libC.so` defining `opt@@VC1` and `m.o` calling
+/// `opt` and `libB.so`'s `bf`, linked `--copy-dt-needed-entries -lB`: GNU
+/// ld 2.44 writes `NEEDED libB.so, libC.so`, imports plain `opt` and has no
+/// version requirement on `libC.so`.
 #[test]
 fn copy_dt_needed_library_imports_stay_unversioned() {
     if !have(&["gcc", "readelf"]) {
@@ -221,13 +183,6 @@ fn copy_dt_needed_library_imports_stay_unversioned() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Severity: runtime. Input: compiler-generated (a `gcc -flto` program
-/// calling a function that both an `--as-needed` shared library (at a
-/// default version, as glibc/libstdc++ symbols are) and a later static
-/// library provide, round-21 demand fuzzer seed 30034 on x86-64, reduced;
-/// also a `gcc -flto` program with an unused external function calling
-/// `cbrt`, linked `-lm` under Ubuntu's default `--as-needed`).
-///
 /// GNU ld keeps an `--as-needed` library for an IR object's non-weak
 /// reference only through the symbol's own `ref_ir_nonweak` flag, which
 /// the indirect alias a default-version definition (`f@@V1`) creates never
@@ -235,18 +190,11 @@ fn copy_dt_needed_library_imports_stay_unversioned() {
 /// needed. With the IR `g.o` calling `f`, `libLv.so` defining `f@@V1` and
 /// `libA.a(ar.o)` defining `f`, `gcc -flto g.o --as-needed -lLv -lA`: GNU
 /// ld 2.44 extracts `ar.o`, drops `libLv.so` and the program prints `A`.
-/// bald's GNU personality keeps `libLv.so` (`NEEDED libLv.so`) and the
-/// program prints `L`. With an unused `maybe()` as the only caller of `f`
-/// and no archive, GNU ld writes no `NEEDED libLv.so` (no `libm.so.6` for
-/// the `cbrt` program) while bald keeps it. With an unversioned `libLu.so`
-/// GNU ld keeps the library and prints `L`, and bald agrees; without
-/// `-flto` both keep `libLv.so`. A regression of f85d79cb0 "Retain
-/// versioned IR demand and the first kept DSO listing", which removed the
-/// rule (added in 8c836cba8) that a plain IR reference to a
-/// default-version definition does not count as first-pass IR demand.
-/// Likely: crates/bald-resolve-demand-state/src/lib.rs (`FirstSeen::
-/// reference`) and src/candidates.rs (`plugin_reference` now counts for
-/// default-version definitions whatever the reference's spelling).
+/// With an unused `maybe()` as the only caller of `f` and no archive, GNU
+/// ld writes no `NEEDED libLv.so` (no `libm.so.6` for the `cbrt` program)
+/// while bald keeps it. With an unversioned `libLu.so` GNU ld keeps the
+/// library and prints `L`, and bald agrees; without `-flto` both keep
+/// `libLv.so`.
 #[test]
 fn ir_reference_to_a_default_version_is_not_first_pass_as_needed_demand() {
     if !have(&["gcc", "readelf", "ar"]) {

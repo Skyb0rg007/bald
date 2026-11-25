@@ -1,4 +1,3 @@
-//! Independent edits must retain transformations that cannot observe them.
 use bald_test_support_incremental::compile_asm as compile;
 use std::path::Path;
 use std::process::Command;

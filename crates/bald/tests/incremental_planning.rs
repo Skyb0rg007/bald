@@ -1,4 +1,3 @@
-//! Persistent planning must agree with fresh linking after metadata and body edits.
 use std::path::Path;
 use std::process::{Command, Output};
 fn checked(output: Output) -> String {

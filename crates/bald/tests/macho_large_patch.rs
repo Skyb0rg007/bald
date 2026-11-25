@@ -1,4 +1,3 @@
-//! Dense and sparse signed patches must match a full link across generations.
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::process::Command;
 

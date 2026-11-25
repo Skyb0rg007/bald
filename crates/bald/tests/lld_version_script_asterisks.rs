@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 //! LLD warns, once, when a version script uses `*` for both `global` and
 //! `local`, or as a global of two nodes; `--fatal-warnings` then fails the
-//! link. bald's LLD personality said nothing.
+//! link.
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use std::process::Command;

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-4 audit: realistic multi-file C programs and libraries on x86-64
-//! Linux (plugin hosts exporting symbols, IFUNC CPU dispatch, distro
-//! hardening flags) linked by bald's `ld.lld` personality and compared with
-//! the pinned LLD 23.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -28,7 +24,6 @@ fn have(tool: &str) -> bool {
 }
 
 impl Work {
-    /// A scratch directory, or `None` (after explaining) when a tool is missing.
     fn new(tools: &[&str]) -> Option<Work> {
         if !cfg!(target_arch = "x86_64") {
             eprintln!("skipping: needs an x86-64 host");
@@ -94,7 +89,6 @@ impl Work {
         self.ok("llvm-readelf", &all)
     }
 
-    /// The type column of `.dynsym`'s defined entry named `name`.
     fn dynsym_type(&self, file: &str, name: &str) -> Option<String> {
         self.readelf(&["--dyn-syms"], file).lines().find_map(|line| {
             let fields: Vec<&str> = line.split_whitespace().collect();
@@ -107,22 +101,11 @@ impl Work {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Real-project shape: a plugin host built `-no-pie -rdynamic` (so plugins
-/// can call back into it) that does IFUNC CPU dispatch the way glibc,
-/// zlib-ng and simdjson do, or uses `__attribute__((target_clones))`, which
-/// clang lowers to an IFUNC. The executable only *calls* the IFUNC
-/// (`R_X86_64_PLT32`), never takes its address.
-///
 /// LLD 23 (`handleNonPreemptibleIfunc`) makes a non-preemptible IFUNC's
-/// `.iplt` entry canonical only when a relocation references it directly;
-/// a PLT call does not, so `.dynsym` exports `f` as `STT_GNU_IFUNC` at its
+/// `.iplt` entry canonical only when a relocation references it directly; a
+/// PLT call does not, so `.dynsym` exports `f` as `STT_GNU_IFUNC` at its
 /// resolver and a plugin binding to `f` gets the resolved implementation.
-/// bald's ld.lld personality canonicalizes anyway (GNU ld's rule for an
-/// exported IFUNC in a position-dependent executable): `f` is exported as
-/// `FUNC` at the `.iplt` stub, so the executable's dynamic symbol type and
-/// value differ from LLD's. (A PIE gets LLD's answer.)
+/// (A PIE gets LLD's answer.)
 #[test]
 fn lld_non_pie_exported_call_only_ifunc_stays_ifunc_export() {
     let Some(w) = Work::new(&["clang", "llvm-readelf"]) else {
@@ -154,20 +137,10 @@ fn lld_non_pie_exported_call_only_ifunc_stays_ifunc_export() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated.
-///
-/// Real-project shape: a distribution building every program with
-/// `-Wl,-z,pack-relative-relocs` (Fedora/ChromeOS-style hardening flags);
-/// a `-no-pie` program such as a static-PIE-incapable legacy tool.
-///
 /// LLD 23 adds the `GLIBC_ABI_DT_RELR` version requirement on libc.so.6
 /// whenever `-z pack-relative-relocs` is in effect and the output needs a
 /// GLIBC_2.* version, position-dependent executables included (even though
-/// such an executable ends up without a `.relr.dyn`). bald's ld.lld
-/// personality enables RELR (and so the requirement) only for PIC outputs,
-/// as GNU ld does, so the executable's `.gnu.version_r` lacks
-/// `GLIBC_ABI_DT_RELR`: the version-requirement table differs from LLD's
-/// and glibc older than 2.36 runs bald's binary where it refuses LLD's.
+/// such an executable ends up without a `.relr.dyn`).
 #[test]
 fn lld_non_pie_pack_relative_relocs_requires_glibc_abi_dt_relr() {
     let Some(w) = Work::new(&["clang", "llvm-readelf"]) else {

@@ -1,8 +1,4 @@
 #![cfg(target_os = "linux")]
-//! Round-6 audit of bald's GNU-ld personality on x86-64 ELF (dynamic
-//! linking options, symbol versioning, -z options, TLS, IFUNC), driven the
-//! way gcc drives it (`gcc -B<dir with an ld symlink>`). Expected behaviour
-//! is GNU ld 2.44's.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
@@ -61,7 +57,6 @@ fn section(image: &Path, name: &str) -> Option<(u64, u64)> {
     })
 }
 
-/// The value of a dynamic tag, e.g. `JMPREL` or `PLTRELSZ`.
 fn dynamic_tag(image: &Path, tag: &str) -> u64 {
     let out = readelf(&["-dW"], image);
     let line = out
@@ -91,29 +86,16 @@ const PACKAGE_NOTES: &str = r#"SECTIONS
 INSERT AFTER .note.gnu.build-id;
 "#;
 
-/// Severity: wrong-output. Input: real-script:Fedora redhat-rpm-config
-/// package-notes (`-Wl,-dT,…`; any `INSERT` fragment, e.g. `INSERT AFTER
-/// .text`, does the same) with compiler-generated objects.
-///
 /// GNU ld 2.44 keeps the default script's separate `.rela.plt` output
 /// section when an INSERT script is added: the JUMP_SLOT relocations sit in
 /// a `.rela.plt` section (SHF_INFO_LINK to `.got.plt`) that starts at
-/// DT_JMPREL and spans DT_PLTRELSZ, and `.rela.dyn` spans DT_RELASZ. Bald
-/// does this without a script, but with any INSERT script it drops the
-/// `.rela.plt` section header and widens `.rela.dyn` over the JUMP_SLOTs
-/// (dynamic tags stay right, so ld.so is unaffected). Tools that find the
-/// PLT relocations by section then misname every PLT stub: llvm-objdump
-/// (LLVM 18 and 23) prints `call <.plt+0x10>` and no `<printf@plt>`
-/// labels, perf's PLT symbol synthesis (which looks up `.rela.plt` by
-/// name) finds nothing, and LLDB places every PLT trampoline symbol
-/// (`printf`, `__cxa_finalize`) at the same wrong address, so stepping into
-/// or breaking on PLT stubs fails. This looks like an over-reach of the
-/// F1737/F2139 rule (a *full* script that does not describe `.rela.plt`
-/// gets GNU's combreloc merge into `.rela.dyn`): an INSERT script augments
-/// the default script, which does describe `.rela.plt`, so GNU keeps it
-/// separate. Likely: the GNU default-script/INSERT
-/// path that assigns the synthesized `.rela.plt` payload to an output
-/// section (crates/bald-layout-script* / bald-output-dyn-tables).
+/// DT_JMPREL and spans DT_PLTRELSZ, and `.rela.dyn` spans DT_RELASZ. Tools
+/// that find the PLT relocations by section then misname every PLT stub:
+/// llvm-objdump (LLVM 18 and 23) prints `call <.plt+0x10>` and no
+/// `<printf@plt>` labels, perf's PLT symbol synthesis (which looks up
+/// `.rela.plt` by name) finds nothing, and LLDB places every PLT trampoline
+/// symbol (`printf`, `__cxa_finalize`) at the same wrong address, so
+/// stepping into or breaking on PLT stubs fails.
 #[test]
 fn gnu_insert_script_keeps_a_separate_rela_plt_section() {
     if !x86_64_tools() {
@@ -175,24 +157,9 @@ fn gnu_insert_script_keeps_a_separate_rela_plt_section() {
     );
 }
 
-/// Severity: rejection (internal error). Input: compiler-generated (the
-/// `-ffunction-sections` output of a large program; found linking any
-/// static-libstdc++ C++ program — `g++ -static` or `-static-libstdc++`, e.g.
-/// `std::ostringstream o; o << 42;` — with Fedora's package-notes
-/// `-Wl,-dT` script, since libstdc++.a's COMDAT `.text.*` sections push the
-/// link past the threshold).
-///
 /// GNU ld 2.44 links any number of input sections with an INSERT script
-/// added to the default script, as it does without one. Bald switches to
-/// its parallel section-binning route once a link has more than 8192 input
-/// sections (F186), and on that route an INSERT script (Fedora's
-/// package-notes fragment, `INSERT AFTER .text`, …) leaves the output
-/// sections sized short of the inputs placed in them: the link aborts
-/// "internal error: copy job extends outside its output section" (or
-/// "fresh copy job …"). Without the script, or with a full `-T` copy of the
-/// default script, the same inputs link. Likely: the INSERT merge of the
-/// default script in the parallel binning/sizing route
-/// (crates/bald-layout-bin-script, bald-layout-insert-contract).
+/// added to the default script, as it does without one. Without the script,
+/// or with a full `-T` copy of the default script, the same inputs link.
 #[test]
 fn gnu_insert_script_links_more_than_8192_input_sections() {
     if !x86_64_tools() {
