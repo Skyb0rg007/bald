@@ -132,12 +132,6 @@ class MoldReadmeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "aa_rounds changed"):
             load_runner().resume_report(dict(report, aa_rounds=8), report)
 
-    def test_legacy_implicit_eight_round_control_can_resume(self):
-        _, report, _ = self.run_matrix()
-        legacy = dict(report)
-        del legacy["aa_rounds"]
-        self.assertEqual(load_runner().resume_report(legacy, report)["aa_rounds"], 8)
-
     def test_fixed_rounds_run_every_pair_and_cannot_extend_on_resume(self):
         code, report, seen = self.run_matrix(extra=("--fixed-rounds", "24"))
         self.assertEqual(code, 0)
@@ -235,15 +229,6 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["input_inventory_workloads"], ["clang-release"])
         self.assertEqual(report["expected_cells"], 4)
         self.assertEqual(report["minimum_output_free_gib"], 2)
-
-    def test_fresh_only_diagnostic_discards_outputs_between_arms(self):
-        code, report, _ = self.run_matrix(extra=("--workload", "clang-release",
-            "--case", "fresh.fork", "--discard-fresh-outputs"))
-        self.assertEqual(code, 0)
-        self.assertEqual(report["expected_cells"], 1)
-        self.assertEqual(report["cases"], ["fresh.fork"])
-        self.assertTrue(report["discard_fresh_outputs"])
-        self.assertTrue(report["cells"][0]["key"].endswith(".fresh.fork"))
 
     def test_default_fresh_looks_and_controls_never_retain_a_rival_image(self):
         code, report, _ = self.run_matrix(
@@ -500,9 +485,6 @@ class MoldReadmeTests(unittest.TestCase):
                 nonlocal measuring_aa
                 output = Path(command[command.index("-o") + 1])
                 measuring_aa = any(part.startswith("aa-") for part in output.parts)
-                if "--discard-fresh-outputs" in extra and output.stem in ("bald", "mold"):
-                    other = "mold.out" if output.stem == "bald" else "bald.out"
-                    self.assertFalse(output.with_name(other).exists())
                 seen.append((kwargs["cwd"].name, tuple(command)))
                 if (late_failure_arm == output.stem and kwargs["cwd"].name == failing
                         and output.suffix == ".out" and not measuring_aa):

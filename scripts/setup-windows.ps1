@@ -18,7 +18,6 @@ param(
     [switch]$SkipSsh,
     [switch]$InitializeAzureNvme,
     [switch]$ExcludeBenchmarkFromDefender,
-    [switch]$GrantLargePagePrivilege, # now the default; kept for existing command lines
     [switch]$SkipLargePagePrivilege,
     [switch]$ResetBaseline,
     [switch]$SkipMainBuild,
@@ -80,7 +79,7 @@ function Test-Administrator {
 
 function Grant-CurrentUserLargePagePrivilege {
     if (-not (Test-Administrator)) {
-        throw '-GrantLargePagePrivilege requires an elevated PowerShell session'
+        throw 'Granting the large-page privilege requires an elevated PowerShell session (or pass -SkipLargePagePrivilege)'
     }
     if (-not ('Bald.WindowsAccountRights' -as [type])) {
         Add-Type -TypeDefinition @'

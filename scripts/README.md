@@ -362,7 +362,7 @@ Visual Studio bootstrapper is checked by its Authenticode signature.
 | `-BenchmarkRoot D:\bald-bench` | Use an existing formatted data disk. Without it, a volume labelled `BALD_BENCH` or `DATA` is used. Setup never guesses which generic disk is safe to erase. |
 | `-InitializeAzureNvme` | Stripe and format only unused devices whose Azure model name contains `NVMe Direct Disk`, label the volume `BALD_BENCH`, and record it in `BALD_BENCH_ROOT`. |
 | `-ExcludeBenchmarkFromDefender` | Exclude only the generated-data directory from Defender, recorded in benchmark provenance. Needs elevation; for disposable VMs only. |
-| `-SkipLargePagePrivilege` | Do not grant the current user the large-page (lock pages in memory) privilege. Setup grants it by default: Bald links large applications about 30% faster with it, and `bench-pe.ps1 -RadLargePages` needs it. It changes local security policy and takes effect after signing out and back in. `-GrantLargePagePrivilege` is still accepted. |
+| `-SkipLargePagePrivilege` | Do not grant the current user the large-page (lock pages in memory) privilege. Setup grants it by default: Bald links large applications about 30% faster with it, and `bench-pe.ps1 -RadLargePages` needs it. It changes local security policy and takes effect after signing out and back in. |
 | `-ResetBaseline` | Replace the preserved `BALD_BASELINE` and `BALD_MAIN` on rerun. |
 | `-SkipLtoSdk` | Skip the PE LTO runtime; PE LTO tests then fail under `BALD_REQUIRE_PE_LTO`. |
 | `-SkipTestLlvm` | Skip the all-target test clang and tools; tests for targets the installer's clang lacks, and those needing zlib, zstd or dsymutil, then fail. |

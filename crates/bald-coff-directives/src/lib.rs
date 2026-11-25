@@ -291,13 +291,13 @@ mod tests {
             b"\0\0",
             b"/export:\"a\\\"b\" -x:",
         ] {
-            let mut legacy = Vec::new();
-            append(data, &mut legacy);
+            let mut plain = Vec::new();
+            append(data, &mut plain);
             let mut sources = Vec::new();
             append_sources(data, &mut sources);
-            assert_eq!(legacy.len(), sources.len());
-            for (old, new) in legacy.iter().zip(&sources) {
-                assert_eq!(old, &new.value);
+            assert_eq!(plain.len(), sources.len());
+            for (plain, source) in plain.iter().zip(&sources) {
+                assert_eq!(plain, &source.value);
             }
         }
         let mut sources = Vec::new();

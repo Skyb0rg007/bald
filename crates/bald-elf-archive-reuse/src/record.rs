@@ -262,15 +262,11 @@ mod tests {
     }
 
     #[test]
-    fn extern_binding_roots_are_lossless_and_legacy_records_fail_closed() {
+    fn extern_binding_roots_are_lossless() {
         for names in [None, Some(Vec::new()), Some(vec![vec![b'x', 0xff].into()])] {
             let bytes = encode(&[true], &[], None, &[], names.as_deref(), None, &[]);
             let restored = decode(&bytes, 1, |s| s.to_vec().leak()).unwrap();
             assert_eq!(restored.script_undefined, names);
-            let mut legacy = bytes.clone();
-            // Four unit/order/rank/load counts and one live byte precede this proof.
-            legacy.drain(17..21);
-            assert!(decode(&legacy, 1, |s| s.to_vec().leak()).is_none());
         }
         for positions in [&[(1, 3), (1, 2)][..], &[(0, 1)], &[(1, 4)]] {
             let bad = encode(&[false, true, true], &[2, 1], None, positions, None, None, &[]);

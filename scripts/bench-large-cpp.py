@@ -93,17 +93,11 @@ def resume_report(previous, current):
     for key in ("schema", "suite", "workloads", "expected_cells", "reference",
                 "input_manifest_sha256", "inputs", "host", "rounds", "interim_alpha",
                 "final_alpha", "practical_margin", "settle_s", "settle_rule", "filesystem",
-                "cache", "binaries", "bald_flavor", "aa_rounds", "icf_capability"):
-        default = AA_ROUNDS if key == "aa_rounds" else None
-        if previous.get(key, default) != current.get(key, default):
-            raise RuntimeError(f"cannot resume: {key} changed")
-    for key in ("input_inventory_workloads", "minimum_output_free_gib", "cases",
-                "discard_fresh_outputs"):
+                "cache", "binaries", "bald_flavor", "aa_rounds", "icf_capability",
+                "input_inventory_workloads", "minimum_output_free_gib", "cases",
+                "isolate_rival_failures"):
         if previous.get(key) != current.get(key):
             raise RuntimeError(f"cannot resume: {key} changed")
-    if previous.get("isolate_rival_failures", False) != current.get("isolate_rival_failures", False):
-        raise RuntimeError("cannot resume: isolate_rival_failures changed")
-    previous.setdefault("aa_rounds", AA_ROUNDS)
     arms = set(current["binaries"])
     rivals = arms - {"bald"}
     complete = []
@@ -206,7 +200,7 @@ def preflight_rivals(executables, cwd, root, env, runtime_env, arm64_runtime, id
 
 
 def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
-               flavor_override="auto", discard_outputs=False, rounds=AA_ROUNDS):
+               flavor_override="auto", rounds=AA_ROUNDS):
     """The run's own false-verdict check: Bald against a byte-identical copy
     of itself, fresh and without fork, on a few workloads spread through the
     suite. Its verdicts should be parity; anything else flags the run."""
@@ -329,9 +323,6 @@ def main():
                              "the 10%% free-space guard also always applies (default: 20)")
     parser.add_argument("--case", action="append", choices=CASES,
                         help="select output/fork cases (repeatable; default: all four)")
-    parser.add_argument("--discard-fresh-outputs", action="store_true",
-                        help="legacy fresh-only flag; fresh outputs are always validated "
-                             "then deleted before linking the other arm")
 
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--settle", type=float, default=0.0, metavar="SECONDS",
@@ -373,8 +364,6 @@ def main():
     if not 0 <= args.minimum_output_free_gib < float("inf"):
         parser.error("minimum output free space must be finite and nonnegative")
     cases = [case for case in CASES if args.case is None or case in args.case]
-    if args.discard_fresh_outputs and any(case.startswith("reuse.") for case in cases):
-        parser.error("discarding outputs requires selecting fresh cases only")
     if args.aa_rounds < AA_ROUNDS or args.aa_rounds % 2:
         parser.error("--aa-rounds must be even and at least 8")
     if args.fixed_rounds is not None and (args.fixed_rounds < ROUNDS or args.fixed_rounds % 2):
@@ -443,7 +432,6 @@ def main():
         "excluded_workloads": sorted(args.exclude_workload),
         "expected_cells": len(workloads) * len(cases),
         "cases": cases,
-        "discard_fresh_outputs": args.discard_fresh_outputs,
         "isolate_rival_failures": args.isolate_rival_failures,
         "fresh_output_lifecycle": "unlink after each validated arm; reuse seeded untimed",
         "failures": {},
@@ -917,7 +905,7 @@ def main():
                 # remaining workloads run. This directory contains only our outputs.
                 shutil.rmtree(suite_root / workload, ignore_errors=True)
         aa_control(report, workloads, bins["bald"], inputs, env, suite_root, args.settle, save,
-                   args.bald_flavor, discard_outputs=args.discard_fresh_outputs,
+                   args.bald_flavor,
                    rounds=args.aa_rounds)
     family_verdicts(report)
     started = time.monotonic()

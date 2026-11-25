@@ -844,11 +844,8 @@ description rather than being presented as the default host qualification.
 
 `--case fresh.fork` selects the README's fresh-link comparison; repeat `--case`
 to select other output/fork modes. A report records its selected cases and counts
-only those toward completion. The legacy `--discard-fresh-outputs` flag remains
-accepted for fresh-only diagnostics; removing fresh outputs before the next arm
-is now unconditional. It cannot be combined with reused-output cases. The
-default remains the full 84-case matrix. Older reports retain their original
-lifecycle and must not be pooled with v3 samples.
+only those toward completion. Fresh outputs are always validated and removed
+before the next arm links. The default is the full 84-case matrix.
 
 `scripts/bench-article.py` is the same-output candidate/control
 microbenchmark for individual changes. It defaults to `--no-fork` for both
