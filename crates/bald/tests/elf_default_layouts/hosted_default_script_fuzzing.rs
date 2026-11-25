@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
+use crate::support::{driver_dir, have};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::PathBuf;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn x86_64_tools() -> bool {
     let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| have(t));
@@ -14,15 +11,6 @@ fn x86_64_tools() -> bool {
         eprintln!("skipping: needs an x86-64 host with gcc and readelf");
     }
     ok
-}
-
-fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
-    }
-    dir
 }
 
 fn gcc_ok(t: &TestDir, bald: bool, args: &[&str]) {

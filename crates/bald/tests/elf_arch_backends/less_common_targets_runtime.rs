@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::ppc32_gcc;
 use bald_test_support_base::elf_tools::available;
 
 fn run_ok(command: &mut Command, what: &str) -> Output {
@@ -13,18 +14,6 @@ fn run_ok(command: &mut Command, what: &str) -> Output {
         String::from_utf8_lossy(&out.stderr)
     );
     out
-}
-
-/// A GCC that emits 32-bit PowerPC secure-PLT code: Debian/Ubuntu's
-/// `powerpc-linux-gnu-gcc`, or the biarch powerpc64 compiler with `-m32`.
-fn ppc32_gcc() -> Option<(&'static str, &'static [&'static str])> {
-    if available("powerpc-linux-gnu-gcc") {
-        return Some(("powerpc-linux-gnu-gcc", &[]));
-    }
-    ["powerpc64-linux-gnu-gcc", "powerpc64-linux-gnu-gcc-13"]
-        .into_iter()
-        .find(|gcc| available(gcc))
-        .map(|gcc| (gcc, &["-m32"][..]))
 }
 
 fn qemu(candidates: &[&'static str]) -> Option<&'static str> {

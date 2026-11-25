@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use crate::support::s;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::cross::{Cross, Ld};
 use bald_test_support_base::elf_tools::available;
@@ -73,10 +74,6 @@ impl Dir {
 
 fn ok(out: &Output, what: &str) {
     assert!(out.status.success(), "{what}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn s(path: &Path) -> &str {
-    path.to_str().unwrap()
 }
 
 /// Links an executable whose only reference to a shared library's variable

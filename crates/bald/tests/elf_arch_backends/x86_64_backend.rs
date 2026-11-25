@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::{function_bytes, tool};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -36,36 +37,6 @@ fn linked_as(dir: &Path, personality: &str, args: &[&str]) -> Output {
     let out = link_as(dir, personality, args);
     assert!(out.status.success(), "bald as {personality} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     out
-}
-
-fn tool(name: &str, args: &[&str], image: &Path) -> String {
-    let out = Command::new(name).args(args).arg(image).output().unwrap();
-    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).unwrap()
-}
-
-/// `objdump -d` of one function: its instructions' raw bytes, one string
-/// (space-separated hex) per instruction.
-fn function_bytes(image: &Path, function: &str) -> Vec<String> {
-    let dump = tool("objdump", &["-d", "-w"], image);
-    let header = format!("<{function}>:");
-    let mut inside = false;
-    let mut bytes = Vec::new();
-    for line in dump.lines() {
-        if line.ends_with(&header) {
-            inside = true;
-            continue;
-        }
-        if inside {
-            let mut fields = line.split('\t');
-            let (Some(addr), Some(raw)) = (fields.next(), fields.next()) else { break };
-            if !addr.trim().trim_end_matches(':').bytes().all(|b| b.is_ascii_hexdigit()) {
-                break;
-            }
-            bytes.push(raw.trim().to_owned());
-        }
-    }
-    bytes
 }
 
 /// GNU ld 2.44 (`elf_x86_64_convert_load_reloc`) and LLD 23

@@ -2,10 +2,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::binds_of;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::dylib_commands;
-use bald_test_support_macho::macho::{Md, assert_success, have_tools, llvm_tool};
+use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 
 const TARGETS: &str = "[ arm64-macos, x86_64-macos ]";
 const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
@@ -45,25 +46,6 @@ fn ld64(linker: &Path, arch: &str, root: &Path, out: &Path, args: &[&std::ffi::O
         .args(args)
         .output()
         .unwrap()
-}
-
-/// The dyld-info binding lines (`llvm-objdump --bind` for classic opcodes,
-/// `--dyld-info` for chained fixups) that name `symbol` in `image`.
-fn binds_of(image: &Path, symbol: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-    for flags in [&["--macho", "--bind"][..], &["--macho", "--dyld-info"][..]] {
-        let out = llvm_tool("llvm-objdump").args(flags).arg(image).output().unwrap();
-        if !out.status.success() {
-            continue;
-        }
-        lines.extend(
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter(|l| l.split_whitespace().any(|w| w == symbol))
-                .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")),
-        );
-    }
-    lines
 }
 
 fn weak_loads(image: &Path, install: &str) -> bool {

@@ -1,30 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{gnu_ld, have, ok};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::PathBuf;
-use std::process::{Command, Output};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
-    assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    out
-}
+use std::process::Command;
 
 /// A scratch directory with `bald/` (bald as `ld`, `ld.bfd` and `ld.lld`)
 /// and `ref/` (GNU ld 2.44 as `ld`/`ld.bfd` when installed, LLD 23 as

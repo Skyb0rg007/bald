@@ -10,6 +10,7 @@ mod pc_relative_to_absolute_file_symbol;
 mod record_domains;
 mod script_address_overflow_errors;
 mod script_location_counter_overflow;
+mod support;
 mod symtab_bindings_must_respect_sh_info;
 mod tls_relocation_in_non_alloc_section;
 mod unsupported_relocation_tables;

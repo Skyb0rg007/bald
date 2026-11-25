@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::tool;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -45,12 +46,6 @@ fn link(dir: &Path, args: &[&str]) -> Output {
 fn linked(dir: &Path, args: &[&str]) {
     let out = link(dir, args);
     assert!(out.status.success(), "bald as ld.lld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn tool(name: &str, args: &[&str], image: &Path) -> String {
-    let out = Command::new(name).args(args).arg(image).output().unwrap();
-    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).unwrap()
 }
 
 /// Allocated section names in address order, with their addresses.

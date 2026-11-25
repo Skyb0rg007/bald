@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::target;
 use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{LC_SEGMENT_64, LC_SYMTAB, c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, have_tools};
@@ -81,10 +82,6 @@ fn link_ok(t: &Md, out: &str, arch: &str, objs: &[&Path], extra: &[&str]) -> Vec
         String::from_utf8_lossy(&output.stderr)
     );
     std::fs::read(path).unwrap()
-}
-
-fn target(arch: &str) -> String {
-    format!("{arch}-apple-macos13")
 }
 
 /// An undefined symbol that resolves to a weak definition in a linked dylib

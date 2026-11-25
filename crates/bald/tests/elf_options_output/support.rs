@@ -1,0 +1,69 @@
+//! Helpers shared by this binary's modules.
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::clang_object;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Command;
+use std::process::Output;
+
+pub(crate) fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n")).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", "x86_64-linux-gnu"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+pub(crate) fn bald_as(dir: &Path, name: &str) -> Command {
+    let link = dir.join(name);
+    if !link.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    }
+    let mut command = Command::new(link);
+    command.env("BALD_CACHE", "0").current_dir(dir);
+    command
+}
+
+pub(crate) fn have(tool: &str) -> bool {
+    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
+}
+
+pub(crate) fn ok(command: &mut Command, what: &str) -> Output {
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{what} failed: {}", String::from_utf8_lossy(&output.stderr));
+    output
+}
+
+pub(crate) fn run(cmd: &mut Command) -> Output {
+    cmd.env("BALD_CACHE", "0").output().expect("spawn")
+}
+
+pub(crate) fn show(out: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+}
+
+pub(crate) fn tool(name: &str, args: &[&str], image: &Path) -> String {
+    let out = Command::new(name).args(args).arg(image).output().unwrap();
+    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+pub(crate) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+pub(crate) fn x86_64(t: &TestDir, name: &str, source: &str) -> PathBuf {
+    clang_object(&t.path(name), source, &["-target", "x86_64-linux-gnu"])
+}

@@ -1,18 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::{gnu_ld, ok};
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
-use std::process::{Command, Output};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
-    assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    out
-}
+use std::process::Command;
 
 /// A scratch directory with `bald/ld.bfd` and `ref/ld.bfd` (GNU ld 2.44),
 /// for `clang++ -fuse-ld=bfd -B<dir>/`.

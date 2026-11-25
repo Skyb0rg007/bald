@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 struct Case {
     _tmp: tempfile::TempDir,

@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -59,10 +60,6 @@ impl Case {
     fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
 }
 
 fn tools() -> bool {

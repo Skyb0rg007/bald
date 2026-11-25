@@ -1,10 +1,6 @@
+use crate::support::success;
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn success(output: Output) -> String {
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stderr).unwrap()
-}
+use std::process::Command;
 
 fn compile(dir: &Path, triple: &str, data: i32, constant: i32) {
     let source = format!(

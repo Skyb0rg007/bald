@@ -1,36 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{have, have_gcc_lto};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::compiler_archiver;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-/// GCC's LTO plugin, which `gcc -flto` hands to the linker.
-fn have_gcc_lto() -> bool {
-    let output = Command::new("gcc").arg("-print-prog-name=liblto_plugin.so").output();
-    let found = output.is_ok_and(|output| {
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        Path::new(&path).is_file()
-            || Command::new("gcc")
-                .arg("-print-file-name=liblto_plugin.so")
-                .output()
-                .is_ok_and(|o| Path::new(String::from_utf8_lossy(&o.stdout).trim()).is_file())
-    });
-    if !found {
-        eprintln!("skipping: GCC LTO plugin missing");
-    }
-    found
-}
 
 fn ok(command: &mut Command, what: &str) -> Output {
     let output = command.output().unwrap();

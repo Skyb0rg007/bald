@@ -1,21 +1,12 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{bald_ld_lld, exports};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, output_with_timeout, pe_command, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-
-fn bald_ld_lld(t: &P) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// `clang --target=x86_64-w64-mingw32` driving `linker` (MinGW ld.lld).
 fn mingw_clang(t: &P, linker: &Path, args: &[&str]) -> String {
@@ -26,15 +17,6 @@ fn mingw_clang(t: &P, linker: &Path, args: &[&str]) -> String {
         .arg(format!("--ld-path={}", linker.display()))
         .args(args)
         .env("BALD_CACHE", "0"))
-}
-
-/// The names in a DLL's export table, sorted.
-fn exports(dll: &Path) -> Vec<String> {
-    let text = run(Command::new("llvm-readobj").arg("--coff-exports").arg(dll));
-    let mut names: Vec<String> =
-        text.lines().filter_map(|line| line.trim().strip_prefix("Name: ")).map(str::to_owned).collect();
-    names.sort();
-    names
 }
 
 /// A MinGW DLL built with `clang -flto` and linked by ld.lld with `--wrap=f`,

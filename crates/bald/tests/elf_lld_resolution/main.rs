@@ -12,6 +12,7 @@ mod post_gnu_repair_fuzzing;
 mod resolution_and_lto_sweep;
 mod resolution_lto_option_rerun;
 mod speculative_root_preparse;
+mod support;
 mod symtab_insertion_order;
 mod tls_ifunc_protected_fuzzing;
 mod visibility_resolution_fuzzing;

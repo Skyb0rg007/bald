@@ -1,20 +1,7 @@
-use bald_test_support_base::bald_executable;
+use crate::support::link;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf, sym_addr};
-use std::path::Path;
-use std::process::{Command, Output};
-
-fn link(input: &Path, output: &Path, flags: &[&str]) -> Output {
-    Command::new(bald_executable())
-        .env("BALD_CACHE", "off")
-        .args(["--no-fork", "--threads=1"])
-        .args(flags)
-        .arg(input)
-        .arg("-o")
-        .arg(output)
-        .output()
-        .unwrap()
-}
+use std::process::Command;
 
 #[test]
 fn weak_larl_retains_positive_and_negative_addends() {

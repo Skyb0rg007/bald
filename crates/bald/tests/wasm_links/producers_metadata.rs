@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::tool_available;
 use bald_test_support_base::bald_executable;
 use std::path::Path;
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// Assembles a module defining `name` whose `producers` section lists one
 /// language and one `processed-by` tool, both with the given versions.

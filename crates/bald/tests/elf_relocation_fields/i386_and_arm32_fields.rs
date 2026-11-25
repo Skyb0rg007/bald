@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::{records, refused, success};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_base::{bald_executable, i386};
@@ -33,18 +34,6 @@ fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str
         .output()
         .unwrap()
 }
-fn success(out: Output) {
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-}
-fn refused(out: Output, what: &str) {
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "linked; expected a refusal ({what})");
-    assert!(stderr.contains(what), "{stderr}");
-}
-fn records(image: &Path, what: &str) -> Vec<String> {
-    readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
-}
-
 /// Can this host assemble, link against and run 32-bit glibc programs?
 fn i386_ready() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

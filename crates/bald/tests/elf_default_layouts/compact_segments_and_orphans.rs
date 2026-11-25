@@ -1,20 +1,13 @@
 #![cfg(target_os = "linux")]
+use crate::support::bald;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn bald(t: &TestDir, args: &[&str]) -> Output {
-    let linker = t.path("ld");
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
-    Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().expect("run bald")
-}
 
 /// Run `linker` in `t` with `args` and require success.
 fn link_ok(t: &TestDir, linker: &str, args: &[&str]) {

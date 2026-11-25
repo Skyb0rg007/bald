@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
+use crate::support::write;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 fn have(tool: &str) -> bool {
@@ -24,12 +25,6 @@ fn run_ok(cmd: &mut Command, what: &str) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, text).unwrap();
-    path
 }
 
 /// The `brasl` call lines of `s390x-linux-gnu-objdump -d`.

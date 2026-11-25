@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_as, gcc, imported, link};
 use bald_test_support_pe::pe::{P, has, run};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 const REFERENCE: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
@@ -15,28 +15,9 @@ fn mingw() -> bool {
     true
 }
 
-fn bald_as(t: &P, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
 fn reference() -> Option<&'static Path> {
     let path = Path::new(REFERENCE);
     path.is_file().then_some(path)
-}
-
-fn gcc(t: &P, name: &str, source: &str) {
-    std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
-    run(Command::new("x86_64-w64-mingw32-gcc").current_dir(t.path("")).args(["-O1", "-c", &format!("{name}.c")]));
-}
-
-fn link(t: &P, linker: &Path, args: &[&str]) {
-    run(Command::new(linker).current_dir(t.path("")).args(args).env("BALD_CACHE", "0"));
 }
 
 /// (name, RVA, size, characteristics) of each section header.
@@ -122,21 +103,6 @@ fn gnu_singleton_import_address_table_lies_in_a_writable_section() {
         check(reference, "ref.exe");
     }
     check(&bald, "bald.exe");
-}
-
-/// The `Symbol:` names of each import descriptor, as (DLL, name) pairs.
-fn imported(image: &Path) -> Vec<(String, String)> {
-    let text = run(Command::new("llvm-readobj").arg("--coff-imports").arg(image));
-    let mut out = Vec::new();
-    let mut dll = String::new();
-    for line in text.lines().map(str::trim) {
-        if let Some(rest) = line.strip_prefix("Name: ") {
-            dll = rest.to_owned();
-        } else if let Some(rest) = line.strip_prefix("Symbol: ") {
-            out.push((dll.clone(), rest.split(' ').next().unwrap_or("").to_owned()));
-        }
-    }
-    out
 }
 
 /// GNU ld scans the import library at its position, while `s` is still

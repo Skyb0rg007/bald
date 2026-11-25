@@ -1,11 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bald-audit34-fixregress8-{name}-{}", std::process::id()));

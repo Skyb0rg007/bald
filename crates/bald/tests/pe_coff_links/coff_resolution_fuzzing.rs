@@ -1,25 +1,12 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{GNU_LD, exit_code, have, link_both};
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, readobj, run, tools};
+use bald_test_support_pe::pe::{P, has, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const TARGET: &str = "x86_64-pc-windows-msvc";
-
-fn have(extra: &[&str]) -> bool {
-    if !tools() {
-        eprintln!("skipping: clang or llvm-readobj missing");
-        return false;
-    }
-    for tool in extra {
-        if !has(tool) {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
 
 /// Write `source` as `name` and compile it with clang for x86-64 MSVC
 /// (`flags` may add `-flto`/`-flto=thin`).
@@ -36,21 +23,6 @@ fn cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
         .arg("-o")
         .arg(&object));
     object
-}
-
-fn link_both(t: &P, stem: &str, ext: &str, args: &[&Path]) -> [(PathBuf, Output); 2] {
-    let mut bald = bald_as_lld_link(t.dir.path());
-    bald.env("BALD_CACHE", "0");
-    [(reference_lld(Flavor::LldLink), "ref"), (bald, "bald")].map(|(mut command, who)| {
-        let out = t.path(&format!("{stem}.{who}.{ext}"));
-        let output = command.current_dir(t.dir.path()).arg(format!("/out:{}", out.display())).args(args).output();
-        (out, output.unwrap())
-    })
-}
-
-/// Exit status of `image` under Wine (or natively), if a runner exists.
-fn exit_code(image: &Path) -> Option<i32> {
-    pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
 }
 
 fn exports(image: &Path) -> Vec<String> {
@@ -418,9 +390,6 @@ fn bitcode_comdat_definition_prevails_over_a_later_bitcode_weak_one() {
         assert_eq!(actual, expected, "which f1 runs");
     }
 }
-
-/// GNU ld 2.44 for x86_64 MinGW, the GNU personality's reference.
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
 fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map(PathBuf::from).unwrap_or_else(|| GNU_LD.into())

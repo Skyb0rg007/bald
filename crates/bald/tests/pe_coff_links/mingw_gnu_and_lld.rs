@@ -1,12 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::GNU_LD;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, has, readobj};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-/// GNU ld 2.44 for x86_64 MinGW, the GNU personality's reference.
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
 fn gnu_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_LD), PathBuf::from)

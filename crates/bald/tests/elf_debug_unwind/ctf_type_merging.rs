@@ -1,29 +1,13 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
-use bald_test_support_base::bald_executable;
+use crate::support::{gnu_ld, have, parent_part, show};
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
-fn have(tool: &str, probe: &str) -> bool {
-    Command::new(tool).arg(probe).output().is_ok_and(|o| o.status.success())
-}
-
-fn gnu_ld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
 fn run(cmd: &mut Command) -> Output {
     cmd.env("BALD_CACHE", "0").output().expect("spawn")
-}
-
-fn show(out: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
 /// Compile each `(name, source)` with `gcc -gctf -c`; false when unsupported.
@@ -50,11 +34,6 @@ fn ctf_dump(dir: &Path, file: &str) -> Option<String> {
     let out = run(Command::new("objdump").args(["--ctf=.ctf", file]).current_dir(dir));
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.contains("Types:").then_some(text)
-}
-
-/// The shared parent dictionary's part of an `objdump --ctf` dump.
-fn parent_part(dump: &str) -> &str {
-    dump.split("CTF archive member:").next().unwrap_or("")
 }
 
 fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {

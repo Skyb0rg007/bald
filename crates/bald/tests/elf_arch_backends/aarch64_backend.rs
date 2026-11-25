@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::tool;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -50,12 +51,6 @@ fn linked(dir: &Path, flavor: &str, args: &[&str]) -> PathBuf {
     assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     let at = args.iter().position(|a| *a == "-o").expect("-o");
     dir.join(args[at + 1])
-}
-
-fn tool(name: &str, args: &[&str], image: &Path) -> String {
-    let out = Command::new(name).args(args).arg(image).output().unwrap();
-    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).unwrap()
 }
 
 fn readelf(args: &[&str], image: &Path) -> String {

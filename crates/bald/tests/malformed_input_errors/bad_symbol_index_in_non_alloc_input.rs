@@ -1,11 +1,8 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::word;
 use bald_test_support_base::bald_executable;
 use std::process::Command;
-
-fn word(bytes: &[u8], at: usize, len: usize) -> u64 {
-    bytes[at..at + len].iter().rev().fold(0u64, |v, &b| v << 8 | u64::from(b))
-}
 
 #[test]
 fn bad_symbol_index_in_non_alloc_input_is_reported() {

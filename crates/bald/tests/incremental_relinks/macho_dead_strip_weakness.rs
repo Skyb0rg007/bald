@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::libp_weak;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
@@ -25,24 +26,6 @@ fn sdk(t: &Md) -> PathBuf {
         .unwrap();
     }
     root
-}
-
-/// Whether the image's load command for `libp.dylib` is `LC_LOAD_WEAK_DYLIB`.
-fn libp_weak(image: &Path) -> bool {
-    let data = std::fs::read(image).unwrap();
-    let u32_at = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
-    let mut at = 32;
-    for _ in 0..u32_at(16) {
-        let (cmd, size) = (u32_at(at), u32_at(at + 4) as usize);
-        if cmd == 0xc || cmd == 0x8000_0018 {
-            let name = &data[at + u32_at(at + 8) as usize..at + size];
-            if name.split(|&b| b == 0).next().unwrap().ends_with(b"libp.dylib") {
-                return cmd != 0xc;
-            }
-        }
-        at += size;
-    }
-    panic!("no load command for libp.dylib in {}", image.display());
 }
 
 /// Link `main.c`, `u0.c` (`first`, then `second`) and `u1.c` with

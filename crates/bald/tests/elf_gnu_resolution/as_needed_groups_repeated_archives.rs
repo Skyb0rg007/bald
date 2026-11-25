@@ -1,18 +1,9 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
 
 fn ok(command: &mut Command, what: &str) -> Output {
     let output = command.output().unwrap();

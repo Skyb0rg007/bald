@@ -1,39 +1,15 @@
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Command;
 
+use crate::support::{linker_dir, run_ok, tools};
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.env("BALD_CACHE", "0").output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
 
 fn reference_gnu_ld() -> Option<PathBuf> {
     let path = std::env::var_os("BALD_REFERENCE_GNU_LD")
         .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from);
     path.exists().then_some(path)
-}
-
-/// A directory holding `ld`, for `gcc -B<dir>`.
-fn linker_dir(root: &Path, name: &str, target: &Path) -> PathBuf {
-    let dir = root.join(name);
-    std::fs::create_dir_all(&dir).expect("linker dir");
-    std::os::unix::fs::symlink(target, dir.join("ld")).expect("symlink ld");
-    dir
 }
 
 /// Builds `main.o` (calls `handler`) and `libsupport.a` holding `generic.o`

@@ -1,20 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use crate::support::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, readobj};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
-
-fn bald_as(t: &P, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// Link with `linker` (lld-link) as a console program entered at `mainCRTStartup`.
 fn lld_link(linker: &Path, out: &Path, args: &[&str], inputs: &[&Path]) -> Output {

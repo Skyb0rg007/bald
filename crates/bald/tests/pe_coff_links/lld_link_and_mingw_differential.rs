@@ -1,12 +1,8 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::x64;
 use bald_test_support_pe::pe::{P, bald, bald_as_lld_link, readobj, tools};
 use std::path::{Path, PathBuf};
-
-/// Assemble `source` for `x86_64-pc-windows-msvc` into `<name>.obj`.
-fn x64(t: &P, name: &str, source: &str) -> PathBuf {
-    t.assemble(name, "x86_64-pc-windows-msvc", source)
-}
 
 fn link(t: &P, out: &str, inputs: &[&Path], extra: &[&str]) -> PathBuf {
     let image = t.path(out);

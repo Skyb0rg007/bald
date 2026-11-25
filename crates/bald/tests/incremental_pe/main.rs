@@ -18,4 +18,5 @@ mod provider_index;
 mod provider_proof;
 mod replaced_contribution_metadata;
 mod selection_order;
+mod support;
 mod weak_owner_keys;

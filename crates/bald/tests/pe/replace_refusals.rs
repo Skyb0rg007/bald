@@ -1152,7 +1152,8 @@ fn every_moved_function_brings_its_callers_in_one_replay() {
         t.path("m.obj")
     };
     let edited = body(1);
-    let a = t.cc_flags(X64, "a.c", "int one(int);int two(int);int fb(void);int entry(void){return one(1)+fb()-6;}", &flags);
+    let a =
+        t.cc_flags(X64, "a.c", "int one(int);int two(int);int fb(void);int entry(void){return one(1)+fb()-6;}", &flags);
     let b = t.cc_flags(X64, "b.c", "int two(int);int fb(void){return two(2);}", &flags);
     let objects: [&Path; 3] = [&a, &b, &edited];
     link(&t, &objects);
@@ -1188,7 +1189,9 @@ fn guard_pointer_images_patch_other_objects() {
         cc(
             &t,
             "a.c",
-            &format!("int guard(void);__declspec(noinline) int f(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return k;}}int entry(void){{return guard()+f(0);}}"),
+            &format!(
+                "int guard(void);__declspec(noinline) int f(int x){{volatile int k=x;for(int i=0;i<{n};i++)k+=i;return k;}}int entry(void){{return guard()+f(0);}}"
+            ),
         )
     };
     let crt = runtime(7);
@@ -1225,7 +1228,8 @@ fn edits_may_add_failifmismatch_pairs_the_image_agrees_on() {
             ),
         )
     };
-    let other = cc(&t, "b.c", "#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\nint unused(void){return 1;}");
+    let other =
+        cc(&t, "b.c", "#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\nint unused(void){return 1;}");
     let a = edited("", 3);
     let objects: [&Path; 2] = [&a, &other];
     link(&t, &objects);
@@ -1235,7 +1239,10 @@ fn edits_may_add_failifmismatch_pairs_the_image_agrees_on() {
     edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n__declspec(selectany) int extra=1;\n", 20);
     assert_patched(&link(&t, &objects), "a pair the image agrees on");
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 190);
-    edited("#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n#pragma comment(linker, \"/FAILIFMISMATCH:Other=1\")\n", 21);
+    edited(
+        "#pragma comment(linker, \"/FAILIFMISMATCH:Runtime=Debug\")\n#pragma comment(linker, \"/FAILIFMISMATCH:Other=1\")\n",
+        21,
+    );
     assert_full(&link(&t, &objects), "a key the image lacks", "does not already agree on");
     assert_exit_in_prefix(&t.path("app.exe"), &t.path("wine-mismatch"), 210);
 }

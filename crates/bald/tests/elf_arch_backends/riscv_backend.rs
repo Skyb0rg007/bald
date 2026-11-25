@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::tool;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{available, read_at_va};
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -51,12 +52,6 @@ fn link(dir: &Path, flavor: &str, args: &[&str]) -> Output {
 fn linked(dir: &Path, flavor: &str, args: &[&str]) {
     let out = link(dir, flavor, args);
     assert!(out.status.success(), "bald as {flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-}
-
-fn tool(name: &str, args: &[&str], image: &Path) -> String {
-    let out = Command::new(name).args(args).arg(image).output().unwrap();
-    assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).unwrap()
 }
 
 /// A section's `(address, size)` from `readelf -S`.

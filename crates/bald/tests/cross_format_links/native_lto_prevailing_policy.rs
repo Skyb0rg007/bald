@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{bald_as, leb};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
@@ -113,20 +114,6 @@ fn wasm_link(reference: bool, options: &[&str], inputs: &[&Path], out: &Path) ->
     command.args(options.iter().map(OsStr::new)).args(inputs).arg("-o").arg(out).output().unwrap()
 }
 
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
 /// Export names in export-section order.
 fn exports(module: &[u8]) -> Vec<String> {
     let mut at = 8;
@@ -217,16 +204,6 @@ fn wasm_shared_memory_init_flag_export_precedes_section_bounds() {
         ["__wasm_init_memory_flag", "__start_zz_sec", "__stop_zz_sec", "__start_aa_sec", "__stop_aa_sec"]
     );
     assert_eq!(modules[1], modules[0], "export order of the init flag and the section bounds");
-}
-
-fn bald_as(t: &P, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
 }
 
 /// Compiles C `source` (written to `name`) with clang for `target`.

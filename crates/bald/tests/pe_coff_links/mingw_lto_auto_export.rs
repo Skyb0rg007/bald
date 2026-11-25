@@ -1,29 +1,11 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{bald_as, exports};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, pe_command, reference_mingw_ld, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn bald_as(t: &P, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
-
-/// The names in a DLL's export table, sorted.
-fn exports(dll: &Path) -> Vec<String> {
-    let text = run(Command::new("llvm-readobj").arg("--coff-exports").arg(dll));
-    let mut names: Vec<String> =
-        text.lines().filter_map(|line| line.trim().strip_prefix("Name: ")).map(str::to_owned).collect();
-    names.sort();
-    names
-}
 
 fn mingw_clang(t: &P, linker: &Path, args: &[&str]) {
     let mut command = Command::new("clang");

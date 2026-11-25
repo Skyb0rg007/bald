@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::fmt::Write as _;
@@ -50,10 +51,6 @@ fn driver(dir: &Path, name: &str) -> PathBuf {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
     link
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
 }
 
 fn run(dir: &Path, program: &str, args: &[&str]) -> Output {

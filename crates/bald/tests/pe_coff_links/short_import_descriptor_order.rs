@@ -1,18 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::imported_dlls;
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{P, has, readobj, run};
-use std::path::{Path, PathBuf};
+use bald_test_support_pe::pe::{P, has, run};
+use std::path::PathBuf;
 use std::process::Command;
-
-/// DLL names of an image's import descriptors, in directory order.
-fn imported_dlls(image: &Path) -> Vec<String> {
-    readobj(&["--coff-imports"], image)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("Name: "))
-        .map(str::to_string)
-        .collect()
-}
 
 /// A short-format (LLVM / MSVC `lib.exe`) import library for `dll`.
 fn short_import_library(t: &P, dll: &str, export: &str, archive: &str) -> PathBuf {

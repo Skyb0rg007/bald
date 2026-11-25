@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
+use crate::support::{compile, leb, name, tool_available};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// A scratch directory and whether the external tools the tests need exist.
 fn setup() -> Option<tempfile::TempDir> {
@@ -21,23 +18,6 @@ fn setup() -> Option<tempfile::TempDir> {
         return None;
     }
     Some(tempfile::tempdir().unwrap())
-}
-
-/// Compiles C `source` for wasm32 with `flags` into `dir/name.o`.
-fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let c = dir.join(format!("{name}.c"));
-    std::fs::write(&c, source).unwrap();
-    let object = dir.join(format!("{name}.o"));
-    let output = Command::new("clang")
-        .args(["--target=wasm32-unknown-unknown", "-c"])
-        .args(flags)
-        .arg(&c)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    object
 }
 
 /// Assembles wasm32 `source` into `dir/name.o`.
@@ -74,27 +54,6 @@ fn link_both(dir: &Path, args: &[&str], objects: &[PathBuf]) -> (Vec<u8>, Vec<u8
     }
     let bald = modules.pop().unwrap();
     (modules.pop().unwrap(), bald)
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
-fn name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
 }
 
 /// The module's sections as (id, custom name, payload).

@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
+use crate::support::run_ok;
 use bald_test_support_base::elf_core::TestDir;
 
 fn have(tool: &str) -> bool {
@@ -10,12 +11,6 @@ fn have(tool: &str) -> bool {
 
 fn x86_64_tools() -> bool {
     cfg!(target_arch = "x86_64") && have("gcc") && have("readelf") && have("nm")
-}
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
 }
 
 fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {

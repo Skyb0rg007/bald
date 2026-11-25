@@ -1,33 +1,9 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use crate::support::{bald_as, have, link, nm_values, write};
 use bald_test_support_base::elf_core::TestDir;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn bald_as(t: &TestDir, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
-
-fn write(t: &TestDir, name: &str, text: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, text).unwrap();
-    path
-}
-
-fn link(t: &TestDir, linker: &Path, args: &[&str]) -> Output {
-    Command::new(linker).env("BALD_CACHE", "0").current_dir(t.path("")).args(args).output().expect("run bald")
-}
 
 fn gcc(t: &TestDir, flags: &[&str], source: &str, text: &str) -> PathBuf {
     let src = write(t, source, text);
@@ -35,19 +11,6 @@ fn gcc(t: &TestDir, flags: &[&str], source: &str, text: &str) -> PathBuf {
     let out = Command::new("gcc").args(flags).arg("-c").arg(&src).arg("-o").arg(&object).output().expect("gcc");
     assert!(out.status.success(), "gcc: {}", String::from_utf8_lossy(&out.stderr));
     object
-}
-
-fn nm_values(image: &Path) -> Vec<(String, u64)> {
-    let out = Command::new("nm").arg(image).output().expect("run nm");
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let value = u64::from_str_radix(fields.next()?, 16).ok()?;
-            let _kind = fields.next()?;
-            Some((fields.next()?.to_string(), value))
-        })
-        .collect()
 }
 
 /// GNU ld evaluates `__data_start__ = _sdata` inside the empty output section

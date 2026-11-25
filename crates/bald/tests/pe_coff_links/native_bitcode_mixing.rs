@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::exit_code;
 use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_command, run, tools};
+use bald_test_support_pe::pe::{P, bald_as_lld_link, run, tools};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -80,11 +81,6 @@ fn link_both(t: &P, tag: &str, inputs: &[&Path], extra: &[&str]) -> [(std::proce
             .unwrap();
         (output, image)
     })
-}
-
-/// Exit status of `image` under Wine (or natively), if a runner exists.
-fn exit_code(image: &Path) -> Option<i32> {
-    pe_command(image).map(|mut command| command.output().unwrap().status.code().unwrap_or(-1))
 }
 
 /// clang emits the TLS initializer pointer `??__Ecounter@@YAXXZ$initializer$`

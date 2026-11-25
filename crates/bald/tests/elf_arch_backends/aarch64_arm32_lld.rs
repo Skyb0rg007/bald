@@ -1,31 +1,9 @@
 #![cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use bald_test_support_base::elf_tools::available;
+use crate::support::{run_ok, tools, write};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, text).expect("write input");
-    path
-}
 
 fn bald_as(dir: &Path, name: &str) -> PathBuf {
     let link = dir.join(name);

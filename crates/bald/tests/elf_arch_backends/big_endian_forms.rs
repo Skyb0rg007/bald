@@ -2,17 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::elf_tools::available;
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
+use crate::support::tools;
 
 fn run(command: &mut Command) -> Output {
     command.output().expect("spawn a tool")

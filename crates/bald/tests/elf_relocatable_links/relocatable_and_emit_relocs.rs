@@ -1,31 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use crate::support::{gnu_ld, have, run_ok, write};
+use std::path::Path;
 use std::process::Command;
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-fn run_ok(command: &mut Command, what: &str) -> String {
-    let out = command.env("BALD_CACHE", "0").output().unwrap_or_else(|e| panic!("{what}: {e}"));
-    assert!(out.status.success(), "{what}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, text).unwrap();
-    path
-}
-
-fn gnu_ld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// The 64-bit little-endian words of `section` in `image`.
 fn section_words(image: &Path, section: &str) -> Vec<u64> {

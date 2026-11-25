@@ -24,5 +24,6 @@ mod s390x_long_displacements;
 mod s390x_weak_address_addends;
 mod size_gotoff_and_pc_relative_binding;
 mod sparc_rela_immediates;
+mod support;
 mod weak_dispatch_tables;
 mod weak_tls_instruction_forms;

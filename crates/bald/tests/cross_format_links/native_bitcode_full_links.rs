@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::bald_as;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::dylib_commands;
@@ -261,14 +262,4 @@ fn lld_optional_include_already_defined_by_a_bitcode_member_loads_nothing() {
     }
     assert!(linked > 0, "LLD 23 linked none of the programs");
     assert!(wrong.is_empty(), "LLD 23 links these, bald refuses:\n{}", wrong.join("\n"));
-}
-
-fn bald_as(t: &P, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
 }

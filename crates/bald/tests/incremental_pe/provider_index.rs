@@ -1,28 +1,11 @@
+use crate::support::derived_store;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_provider_facts::codec::Owner;
 use bald_pe_incr_state::state::{State, name_key};
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, has, read_at_rva, run, tools};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-fn derived_store(dir: &Path) -> PathBuf {
-    let mut pending = vec![dir.to_owned()];
-    let mut found = Vec::new();
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if path.file_name().unwrap().to_string_lossy().ends_with(".pe-reuse")
-                && !path.components().any(|part| part.as_os_str().to_string_lossy().starts_with("fresh-"))
-            {
-                found.push(path);
-            }
-        }
-    }
-    assert_eq!(found.len(), 1);
-    found.pop().unwrap()
-}
 fn corrupt_unneeded_owner(path: &Path) {
     let mut bytes = std::fs::read(path).unwrap();
     let word = |b: &[u8]| usize::try_from(u64::from_le_bytes(b.try_into().unwrap())).unwrap();

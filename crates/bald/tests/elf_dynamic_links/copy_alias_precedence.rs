@@ -1,19 +1,11 @@
 #![cfg(not(windows))]
 
-use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
-use bald_test_support_base::elf_libc::{bald_as_ld, glibc_static_available};
+use crate::support::host;
+use bald_test_support_base::elf_core::{TestDir, output_ok};
+use bald_test_support_base::elf_libc::bald_as_ld;
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn host() -> bool {
-    if elf_x86_64_host() && glibc_static_available() {
-        true
-    } else {
-        eprintln!("skipping: x86-64 ELF compiler and glibc required");
-        false
-    }
-}
 
 fn library(t: &TestDir, name: &str, source: &str) -> PathBuf {
     let src = t.path(&format!("{name}.c"));

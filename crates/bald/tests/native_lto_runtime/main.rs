@@ -8,5 +8,6 @@ mod optimization_and_retention;
 mod runtime_cache_environment;
 mod runtime_setup;
 mod source_install_without_lto;
+mod support;
 mod thinlto_cache_placement;
 mod worker_adapter;

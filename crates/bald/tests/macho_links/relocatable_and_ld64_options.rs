@@ -2,6 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::assemble;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
@@ -19,21 +20,6 @@ fn system_stub(t: &Md) -> PathBuf {
     )
     .unwrap();
     path
-}
-
-/// Assemble `source` for `triple` with llvm-mc.
-fn assemble(t: &Md, triple: &str, name: &str, source: &str) -> PathBuf {
-    let path = t.path(name);
-    std::fs::write(&path, source).unwrap();
-    let object = path.with_extension("o");
-    let out = Command::new("llvm-mc")
-        .args([&format!("-triple={triple}"), "-filetype=obj", "-o"])
-        .arg(&object)
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert_success(&out, "llvm-mc");
-    object
 }
 
 fn link(program: &Path, arch: &str, platform: &str, inputs: &[&Path], out: &Path) -> Output {

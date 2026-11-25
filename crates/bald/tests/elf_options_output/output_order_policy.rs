@@ -2,12 +2,9 @@
 //! insertion order where nothing observes it, and must stay deterministic.
 #![cfg(target_os = "linux")]
 
+use crate::support::have;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-}
 
 fn run(command: &mut Command) -> Output {
     let out = command.output().unwrap_or_else(|err| panic!("spawn {command:?}: {err}"));

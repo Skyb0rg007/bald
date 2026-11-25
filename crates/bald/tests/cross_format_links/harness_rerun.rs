@@ -1,20 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
+use crate::support::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, contains_bytes, has, run};
 use std::path::PathBuf;
 use std::process::Command;
-
-fn bald_as(t: &P, name: &str) -> PathBuf {
-    let dir = t.path("bald-bin");
-    std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join(name);
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
-    }
-    link
-}
 
 /// Compile C `source` (written to `name`) with clang for `target`.
 fn cc(t: &P, target: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {

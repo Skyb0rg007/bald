@@ -3,13 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::works;
 use bald_test_support_base::bald_executable;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-fn works(program: &str, args: &[&str]) -> bool {
-    Command::new(program).args(args).output().is_ok_and(|out| out.status.success())
-}
 
 struct Case {
     _tmp: tempfile::TempDir,

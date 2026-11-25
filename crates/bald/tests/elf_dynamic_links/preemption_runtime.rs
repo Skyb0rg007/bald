@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::Command;
@@ -46,10 +47,6 @@ impl Case {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     }
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 /// GNU as 2.42 output for `la.tls.desc $a0, t` (in `get_desc`) and

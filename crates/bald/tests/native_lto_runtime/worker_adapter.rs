@@ -1,17 +1,9 @@
 //! Native LTO worker tests. Supply a worker built against llvm-config.
-use std::{
-    path::Path,
-    process::{Command, Output},
-};
+use std::{path::Path, process::Command};
 
+use crate::support::success;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_lto::{HELPER_FILE_NAME, helper::native_helper, llvm_toolchain};
-
-fn success(command: &mut Command) -> Output {
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{command:?}: {output:?}");
-    output
-}
 
 #[test]
 fn mixed_native_resolution_keeps_winners_and_restores_optimization() {

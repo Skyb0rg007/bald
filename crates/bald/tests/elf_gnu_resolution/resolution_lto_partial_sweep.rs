@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{gcc_link_and_run, have, have_gcc_lto};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -22,16 +23,6 @@ fn gnu_ld() -> &'static Path {
             pinned
         }
     })
-}
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
 }
 
 fn ok(command: &mut Command, what: &str) -> Output {
@@ -65,26 +56,6 @@ fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
             .current_dir(dir),
         "gcc -c",
     );
-}
-
-/// Link `args` with `gcc -B<dir>/<linker>` into `<linker>.out`; on success
-/// return the program's output.
-fn gcc_link_and_run(dir: &Path, linker: &str, args: &[&str]) -> Result<String, String> {
-    let out = format!("{linker}.out");
-    let link = Command::new("gcc")
-        .arg(format!("-B{}", dir.join(linker).display()))
-        .args(args)
-        .args(["-o", &out])
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    if !link.status.success() {
-        return Err(String::from_utf8_lossy(&link.stderr).into_owned());
-    }
-    let run = Command::new(dir.join(&out)).env("LD_LIBRARY_PATH", dir).output().unwrap();
-    assert!(run.status.success(), "{linker} program failed: {}", String::from_utf8_lossy(&run.stderr));
-    Ok(String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
 /// GNU ld reads `hook` for the expression when it opens the `--defsym`, so
@@ -169,23 +140,6 @@ fn partial_link_keeps_weak_binding_of_a_forced_undefined() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(bound, "WEAK", "-u must not strengthen the weak reference in the partial object");
     assert_eq!(linked.as_deref(), Ok("41\n"));
-}
-
-/// GCC's LTO plugin, which `gcc -flto` hands to the linker.
-fn have_gcc_lto() -> bool {
-    let output = Command::new("gcc").arg("-print-prog-name=liblto_plugin.so").output();
-    let found = output.is_ok_and(|output| {
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        Path::new(&path).is_file()
-            || Command::new("gcc")
-                .arg("-print-file-name=liblto_plugin.so")
-                .output()
-                .is_ok_and(|o| Path::new(String::from_utf8_lossy(&o.stdout).trim()).is_file())
-    });
-    if !found {
-        eprintln!("skipping: GCC LTO plugin missing");
-    }
-    found
 }
 
 /// GNU ld scans an archive that comes after the first plugin-claimed file

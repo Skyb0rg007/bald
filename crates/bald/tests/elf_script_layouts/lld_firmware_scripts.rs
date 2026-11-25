@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::have;
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,10 +20,6 @@ fn bald_lld(dir: &Path) -> PathBuf {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
     link
-}
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 /// Compiles freestanding C `source` for `target` with clang into `dir/name.o`.

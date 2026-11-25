@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::imported_dlls;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, header_field, readobj, run};
@@ -162,15 +163,6 @@ fn gnu_import_library_is_identified_by_dlltool() {
             assert!(imports.contains(expected), "{imports}");
         }
     }
-}
-
-/// DLL names of an image's import descriptors, in directory order.
-fn imported_dlls(image: &Path) -> Vec<String> {
-    readobj(&["--coff-imports"], image)
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("Name: "))
-        .map(str::to_string)
-        .collect()
 }
 
 /// dlltool-style import members are grouped `.idata$2`..`$7` sections. GNU ld's

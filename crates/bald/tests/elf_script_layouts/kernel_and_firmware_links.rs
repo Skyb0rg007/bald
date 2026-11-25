@@ -1,17 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::bald;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn bald(t: &TestDir, args: &[&str]) -> Output {
-    let linker = t.path("ld");
-    if !linker.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
-    }
-    Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args(args).output().expect("run bald")
-}
+use std::process::Command;
 
 /// The `Flg` column of output section `name` in `image`.
 fn section_flags(image: &Path, name: &str) -> String {

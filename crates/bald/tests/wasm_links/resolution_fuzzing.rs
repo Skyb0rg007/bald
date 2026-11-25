@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::{archive, leb, name, tool_available};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -24,10 +25,6 @@ const inst = new WebAssembly.Instance(mod, imports);
 try { inst.exports._start(); } catch (e) { out.push('trap'); }
 console.log(out.join('\n'));
 "#;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
 
 /// A scratch directory, when clang, llvm-ar, node and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
@@ -59,14 +56,6 @@ fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-/// Archives `members` into `dir/name`.
-fn archive(dir: &Path, name: &str, members: &[PathBuf]) -> PathBuf {
-    let path = dir.join(name);
-    let output = Command::new("llvm-ar").arg("rcs").arg(&path).args(members).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    path
 }
 
 fn link(reference: bool, inputs: &[&std::ffi::OsStr], out: &Path) -> Output {
@@ -104,27 +93,6 @@ fn run(dir: &Path, module: &Path) -> String {
     let output = Command::new("node").arg(&runner).arg(module).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).trim().replace('\n', " ")
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
-fn name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
 }
 
 /// The export names, in order.

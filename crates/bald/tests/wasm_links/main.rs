@@ -18,6 +18,7 @@ mod realistic_programs;
 mod relocatable_name_section;
 mod resolution_fuzzing;
 mod shared_pie_threads;
+mod support;
 mod symbol_order_neighbours;
 mod threads_exceptions_pic;
 mod threads_tls_exports;

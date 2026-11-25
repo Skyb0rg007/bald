@@ -1,29 +1,13 @@
 #![cfg(target_os = "linux")]
+use crate::support::{run, symbol};
 use bald_test_support_base::bald_executable;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
 fn have(tool: &str) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
-fn run(command: &mut Command, context: &str) -> Output {
-    let output = command.env("BALD_CACHE", "0").output().expect("spawn tool");
-    assert!(output.status.success(), "{context}: {}", String::from_utf8_lossy(&output.stderr));
-    output
-}
-
-fn symbol(dir: &Path, image: &str, name: &str) -> u64 {
-    let output = run(Command::new("nm").current_dir(dir).arg(image), "nm");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .find_map(|line| {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            (fields.len() == 3 && fields[2] == name).then(|| u64::from_str_radix(fields[0], 16).unwrap())
-        })
-        .unwrap_or_else(|| panic!("{name} missing from {image}"))
 }
 
 /// `(p_vaddr, p_memsz, writable, executable)` of each `PT_LOAD`.

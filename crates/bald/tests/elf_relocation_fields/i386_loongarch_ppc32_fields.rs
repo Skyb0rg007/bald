@@ -1,18 +1,11 @@
 #![cfg(target_os = "linux")]
+use crate::support::{ready, records, refused, success};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
-use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_base::elf_tools::{clang_object, read_at_va, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn ready() -> bool {
-    if available("clang") {
-        true
-    } else {
-        eprintln!("skipping: clang required for cross ELF relocation tests");
-        false
-    }
-}
 /// Link in ld.lld's dialect (through an `ld.lld` name) or GNU ld's, selected
 /// explicitly rather than inherited from the environment.
 fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str]) -> Output {
@@ -36,14 +29,6 @@ fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str
         .output()
         .unwrap()
 }
-fn success(out: Output) {
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-}
-fn refused(out: Output, what: &str) {
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "linked; expected a refusal ({what})");
-    assert!(stderr.contains(what), "{stderr}");
-}
 fn object(t: &TestDir, target: &str, name: &str, source: &str) -> PathBuf {
     clang_object(&t.path(name), source, &["-target", target])
 }
@@ -53,9 +38,6 @@ fn library(t: &TestDir, target: &str, name: &str, source: &str) -> PathBuf {
     let library = t.path(&format!("{name}.so"));
     success(link_as(t, false, &library, &[&input], &["-shared", "-soname", &format!("{name}.so")]));
     library
-}
-fn records(image: &Path, what: &str) -> Vec<String> {
-    readelf_stdout(&["-rW"], image).lines().filter(|line| line.contains(what)).map(str::to_owned).collect()
 }
 fn place_and_symbol(record: &str) -> (u64, &str) {
     let fields: Vec<&str> = record.split_whitespace().collect();

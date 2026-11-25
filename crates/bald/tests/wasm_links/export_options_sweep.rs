@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::{leb, wasm_name};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 
@@ -65,27 +66,6 @@ fn link_both(dir: &Path, options: &[&str], inputs: &[&Path]) -> (Vec<u8>, Vec<u8
     }
     let bald = modules.pop().unwrap();
     (modules.pop().unwrap(), bald)
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
-fn wasm_name(bytes: &[u8], at: &mut usize) -> String {
-    let len = leb(bytes, at) as usize;
-    let name = String::from_utf8_lossy(&bytes[*at..*at + len]).into_owned();
-    *at += len;
-    name
 }
 
 /// Export names in export-section order (what `WebAssembly.Module.exports`

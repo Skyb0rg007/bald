@@ -2,18 +2,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bald_test_support_base::bald_executable;
+use crate::support::driver_dir;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout, sym_addr};
-
-fn driver_dir(t: &TestDir) -> PathBuf {
-    let dir = t.path("bald-bin");
-    if !dir.exists() {
-        std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).expect("symlink bald");
-    }
-    dir
-}
 
 fn gnu_ld(t: &TestDir, args: &[&str]) -> std::process::Output {
     Command::new(driver_dir(t).join("ld"))

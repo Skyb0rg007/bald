@@ -1,12 +1,9 @@
 #![cfg(target_os = "linux")]
+use crate::support::{have, hex};
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
 
 fn x86_64_tools() -> bool {
     let ok = cfg!(target_arch = "x86_64") && ["gcc", "readelf"].iter().all(|t| have(t));
@@ -44,10 +41,6 @@ fn must_link(t: &TestDir, args: &[&str]) {
 fn readelf(args: &[&str], image: &Path) -> String {
     let out = Command::new("readelf").args(args).arg(image).output().expect("run readelf");
     String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-fn hex(s: &str) -> u64 {
-    u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap()
 }
 
 /// `[start, end)` of PT_GNU_RELRO.

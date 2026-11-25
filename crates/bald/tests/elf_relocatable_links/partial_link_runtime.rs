@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::run;
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -21,18 +22,6 @@ fn gnu_driver(dir: &Path) -> PathBuf {
         std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
     }
     link
-}
-
-fn run(dir: &Path, program: &Path, args: &[&str]) -> String {
-    let out = Command::new(program).current_dir(dir).env("BALD_CACHE", "0").args(args).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{} {}: {}",
-        program.display(),
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr).lines().take(6).collect::<Vec<_>>().join("\n")
-    );
-    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 /// `llvm-readelf -u` entries of an executable's `.ARM.exidx`: (function

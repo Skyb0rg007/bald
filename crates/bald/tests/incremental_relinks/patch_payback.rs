@@ -1,6 +1,7 @@
 // Cold routing defers cache preparation only where the cold null proof is
 // published (Unix; see bald_relink_strategy and bald_relink_null::publish).
 #![cfg(unix)]
+use crate::support::history;
 use bald_relink_cost::{Cost, History};
 use bald_test_support_incremental::{checked, compile_asm};
 use std::path::Path;
@@ -33,12 +34,6 @@ fn link_mode(dir: &Path, cold: bool, fork: bool) -> String {
                 .filter(|arg| !fork || *arg != "--no-fork"),
             ),
     )
-}
-
-fn history(dir: &Path) -> History {
-    let bytes = std::fs::read(dir.join("cache.relink-policy")).unwrap();
-    let word = |i: usize| u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
-    History::decode(&bytes, word(1), word(2)).unwrap()
 }
 
 fn stage(dir: &Path, variant: &str) {

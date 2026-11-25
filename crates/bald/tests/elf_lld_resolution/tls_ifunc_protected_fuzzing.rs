@@ -1,80 +1,15 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
+use crate::support::{archive, bald_lld, compile, run_ok, shared, tools};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn tools(names: &[&str]) -> bool {
-    for name in names {
-        if !available(name) {
-            eprintln!("skipping: {name} is not available");
-            return false;
-        }
-    }
-    true
-}
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().expect("spawn tool");
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out
-}
-
-fn bald_lld(dir: &Path) -> PathBuf {
-    let link = dir.join("ld.lld");
-    if !link.exists() {
-        std::os::unix::fs::symlink(bald_executable(), &link).expect("symlink bald");
-    }
-    link
-}
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bald-audit37-lldres-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-/// Write `source` to `<stem>.c` and compile it with `clang -c -O1 -fPIE`
-/// plus `flags`.
-fn compile(dir: &Path, stem: &str, source: &str, flags: &[&str]) {
-    let file = format!("{stem}.c");
-    std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
-        Command::new("clang")
-            .current_dir(dir)
-            .args(["-c", "-O1", "-fPIE"])
-            .args(flags)
-            .arg(&file)
-            .arg("-o")
-            .arg(format!("{stem}.o")),
-        &file,
-    );
-}
-
-fn archive(dir: &Path, name: &str, members: &[&str]) {
-    let _ = std::fs::remove_file(dir.join(name));
-    run_ok(Command::new("llvm-ar").current_dir(dir).arg("rcs").arg(name).args(members), "llvm-ar");
-}
-
-/// Build `lib<stem>.so` (soname `lib<stem>.so`) from `source` with the
-/// reference LLD.
-fn shared(dir: &Path, stem: &str, source: &str) {
-    let file = format!("{stem}.c");
-    std::fs::write(dir.join(&file), source).unwrap();
-    run_ok(
-        Command::new("clang")
-            .current_dir(dir)
-            .args(["-O1", "-fPIC", "-shared", "-fuse-ld=lld"])
-            .arg(format!("--ld-path={}", reference_lld_path(Flavor::LdLld).display()))
-            .arg(format!("-Wl,-soname,lib{stem}.so"))
-            .arg(&file)
-            .arg("-o")
-            .arg(format!("lib{stem}.so")),
-        &file,
-    );
 }
 
 /// Link a PIE with clang through `linker` and run it: `Ok((stdout,

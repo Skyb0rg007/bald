@@ -1,25 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld_path};
+use crate::support::{leb, link_both, name, setup};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
-
-/// A scratch directory, when clang and the reference wasm-ld exist.
-fn setup() -> Option<tempfile::TempDir> {
-    if !tool_available("clang") {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
 
 /// Compiles C `source` for wasm32 at `-O2` into `dir/name.o`.
 fn compile(dir: &Path, name: &str, source: &str) -> PathBuf {
@@ -35,47 +17,6 @@ fn compile(dir: &Path, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
-    let mut modules = Vec::new();
-    for (label, reference) in [("ref", true), ("bald", false)] {
-        let out_dir = dir.join(label);
-        std::fs::create_dir_all(&out_dir).unwrap();
-        let mut command = if reference {
-            Command::new(reference_lld_path(Flavor::WasmLd))
-        } else {
-            let mut command = Command::new(bald_executable());
-            command.env("BALD_CACHE", "0").arg("--wasm");
-            command
-        };
-        let output = command.args(args).args(inputs).arg("-o").arg(out_dir.join("out.wasm")).output().unwrap();
-        assert!(output.status.success(), "{label}: {}", String::from_utf8_lossy(&output.stderr));
-        modules.push(std::fs::read(out_dir.join("out.wasm")).unwrap());
-    }
-    let bald = modules.pop().unwrap();
-    (modules.pop().unwrap(), bald)
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
-fn name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
 }
 
 /// The payload of the custom section called `custom`.

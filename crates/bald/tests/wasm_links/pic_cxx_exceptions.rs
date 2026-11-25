@@ -1,12 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
+use crate::support::{leb, link, name, tool_available};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn tool_available(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|output| output.status.success())
-}
+use std::process::Command;
 
 /// A scratch directory, when clang, clang++ and the reference wasm-ld exist.
 fn setup() -> Option<tempfile::TempDir> {
@@ -42,17 +38,6 @@ fn compile(dir: &Path, name: &str, extension: &str, source: &str, flags: &[&str]
     object
 }
 
-fn link(reference: bool, args: &[&str], inputs: &[PathBuf], out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
-    } else {
-        let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
-        command
-    };
-    command.args(args).args(inputs).arg("-o").arg(out).output().unwrap()
-}
-
 fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>) {
     let mut modules = Vec::new();
     for (reference, out) in [(true, "reference.wasm"), (false, "bald.wasm")] {
@@ -68,27 +53,6 @@ fn link_both(dir: &Path, args: &[&str], inputs: &[PathBuf]) -> (Vec<u8>, Vec<u8>
     }
     let bald = modules.pop().unwrap();
     (modules.pop().unwrap(), bald)
-}
-
-fn leb(bytes: &[u8], at: &mut usize) -> u64 {
-    let mut value = 0u64;
-    let mut shift = 0;
-    loop {
-        let byte = bytes[*at];
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return value;
-        }
-        shift += 7;
-    }
-}
-
-fn name(bytes: &[u8], at: &mut usize) -> String {
-    let length = leb(bytes, at) as usize;
-    let text = String::from_utf8_lossy(&bytes[*at..*at + length]).into_owned();
-    *at += length;
-    text
 }
 
 /// The payload of the first section with this `id` (and, for custom

@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::{assemble, exit_code, have};
 use bald_test_support_base::bald_executable;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,20 +24,6 @@ fn bald_bin(dir: &Path) -> PathBuf {
     bin
 }
 
-fn have(tool: &str) -> bool {
-    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
-}
-
-/// Assembles x86-64 `source` with the host `as`.
-fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = dir.join(format!("{name}.o"));
-    let out = Command::new("as").arg(&src).arg("-o").arg(&obj).output().unwrap();
-    assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
-    obj
-}
-
 /// Links with bald run under the personality `name` (`ld` or `ld.lld`).
 fn link(dir: &Path, name: &str, args: &[&str]) -> Result<PathBuf, String> {
     let exe = dir.join(format!("{name}-{}.out", args.len()));
@@ -49,10 +36,6 @@ fn link(dir: &Path, name: &str, args: &[&str]) -> Result<PathBuf, String> {
         .output()
         .unwrap();
     if out.status.success() { Ok(exe) } else { Err(String::from_utf8_lossy(&out.stderr).into_owned()) }
-}
-
-fn exit_code(exe: &Path) -> Option<i32> {
-    Command::new(exe).output().unwrap().status.code()
 }
 
 /// In LLD an output section's alignment is the maximum of

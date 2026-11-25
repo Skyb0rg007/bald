@@ -1,12 +1,10 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::GNU_LD;
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, has, readobj, run};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-/// GNU ld 2.44 for x86_64 MinGW, the GNU personality's reference.
-const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
 fn tools(extra: &[&str]) -> bool {
     for tool in ["llvm-mc", "llvm-readobj"].iter().chain(extra) {

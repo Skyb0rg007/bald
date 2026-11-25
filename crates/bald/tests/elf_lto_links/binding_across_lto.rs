@@ -1,29 +1,9 @@
 #![cfg(target_os = "linux")]
+use crate::support::{gnu_ld, have, have_gcc_lto, ok};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
-}
-
-fn have(tools: &[&str]) -> bool {
-    for tool in tools {
-        if Command::new(tool).arg("--version").output().is_err() {
-            eprintln!("skipping: {tool} missing");
-            return false;
-        }
-    }
-    true
-}
-
-fn ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
-    assert!(out.status.success(), "{what} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    out
-}
+use std::process::Command;
 
 /// A scratch directory with `bald/` (bald as `ld`, `ld.bfd` and `ld.lld`)
 /// and, when the references are installed, `ref/` (GNU ld 2.44 as `ld` and
@@ -100,19 +80,6 @@ fn have_llvmgold() -> bool {
         });
     if !ok {
         eprintln!("skipping: LLVMgold unavailable");
-    }
-    ok
-}
-
-fn have_gcc_lto(dir: &Path) -> bool {
-    std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
-    let ok = Command::new("gcc")
-        .args(["-flto", "-c", "probe.c", "-o", "probe.o"])
-        .current_dir(dir)
-        .output()
-        .is_ok_and(|out| out.status.success());
-    if !ok {
-        eprintln!("skipping: gcc -flto unavailable");
     }
     ok
 }
