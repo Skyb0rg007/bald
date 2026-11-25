@@ -18,7 +18,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const WORKER: &str = "--bald-lto-index-worker";
-const MAGIC: &[u8] = b"bald-lto-index-v1\0";
+const MAGIC: &[u8] = b"bald-lto-index\0";
 
 pub struct Plan<'link> {
     plugin: String,

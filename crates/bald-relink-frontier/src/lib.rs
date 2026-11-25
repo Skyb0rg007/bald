@@ -11,7 +11,7 @@ type Id = [u8; 16];
 const PAGE: usize = 64 << 10;
 fn id(bytes: &[u8]) -> Id {
     let mut key = Key::default();
-    key.bytes(b"bald-ordered-frontier-v1");
+    key.bytes(b"bald-ordered-frontier");
     key.bytes(bytes);
     key.finish()
 }

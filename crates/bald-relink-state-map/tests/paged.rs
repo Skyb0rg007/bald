@@ -151,7 +151,7 @@ fn compact_directory_wire_identity_is_unchanged() {
     ];
     let root = initial(&s, vec![(10, vec![4]), (3, vec![7, 8])]).unwrap();
     let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"bald-sparse-state-v1");
+    key.bytes(b"bald-sparse-state");
     key.bytes(&wire);
     assert_eq!(root, key.finish());
 }
@@ -226,7 +226,7 @@ fn existing_binary_page_directories_keep_point_range_and_seek_proofs() {
 
 fn id(bytes: &[u8]) -> [u8; 16] {
     let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"bald-sparse-state-v1");
+    key.bytes(b"bald-sparse-state");
     key.bytes(bytes);
     key.finish()
 }
@@ -280,7 +280,7 @@ fn freshly_staged_directories_can_be_opened_without_publishing_or_claiming_hits(
 }
 
 #[test]
-fn variable_sized_pages_keep_their_legacy_roots_and_values() {
+fn variable_sized_pages_keep_their_pinned_roots_and_values() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
     let expected: BTreeMap<_, _> = (0u128..513)
@@ -296,8 +296,8 @@ fn variable_sized_pages_keep_their_legacy_roots_and_values() {
         .collect();
     let shared = initial(&s, expected.clone().into_iter().collect()).unwrap();
     let local = initial_local(&s, expected.clone().into_iter().collect()).unwrap();
-    assert_eq!(shared, [31, 182, 193, 17, 86, 28, 136, 53, 221, 78, 218, 244, 9, 114, 10, 58]);
-    assert_eq!(local, [183, 75, 192, 244, 198, 134, 40, 49, 141, 29, 17, 170, 66, 232, 43, 217]);
+    assert_eq!(shared, [139, 45, 221, 3, 197, 65, 190, 153, 166, 198, 2, 178, 174, 49, 230, 250]);
+    assert_eq!(local, [80, 147, 224, 42, 93, 204, 165, 178, 135, 46, 128, 69, 207, 69, 126, 134]);
     s.save();
     let reopened = session(dir.path());
     for root in [shared, local] {

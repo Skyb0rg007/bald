@@ -15,7 +15,7 @@ pub fn seed(
         return build();
     };
     let mut key = Key::default();
-    key.bytes(b"macho-icf-candidate-v1");
+    key.bytes(b"macho-icf-candidate");
     key.word(section.size);
     key.bytes(object.section_bytes(section));
     for (relocation, target) in section.relocs.iter().zip(targets) {

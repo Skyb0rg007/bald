@@ -108,18 +108,18 @@ fn main() {
             (
                 b"entry\xff\0".as_slice(),
                 vec![],
-                vec!["--bald-internal-native-argv-v1", "--bald-internal-native-file=656e747279ff"],
+                vec!["--bald-internal-native-argv", "--bald-internal-native-file=656e747279ff"],
             ),
             (
                 b"/out:bad entry\0\xff".as_slice(),
                 vec![],
-                vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
+                vec!["--bald-internal-native-argv", "/out:bad", "entry", "--bald-internal-native-file=ff"],
             ),
-            (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"], vec!["--bald-internal-native-argv-v1", "entry"]),
+            (b"entry\0\xff".as_slice(), vec!["-flavor", "gnu"], vec!["--bald-internal-native-argv", "entry"]),
             (
                 b"entry\0\xff".as_slice(),
                 vec!["/out:bad"],
-                vec!["--bald-internal-native-argv-v1", "/out:bad", "entry", "--bald-internal-native-file=ff"],
+                vec!["--bald-internal-native-argv", "/out:bad", "entry", "--bald-internal-native-file=ff"],
             ),
         ] {
             std::fs::write(&inner, payload).unwrap();

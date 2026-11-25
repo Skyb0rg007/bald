@@ -82,7 +82,7 @@ pub fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
 }
 fn finish(object: &CoffObject<'_>, strong: Vec<u128>, common: Vec<u128>) -> Namespace {
     let mut guard = Key::with_capacity(64 + strong.len().min(1024) * 24);
-    guard.bytes(b"pe-commutative-namespace-v4");
+    guard.bytes(b"pe-commutative-namespace");
     guard.word(u64::from(object.name == "<command line>"));
     guard.word(strong.len() as u64);
     // The command-line directive carrier keeps a fixed position. Freeze its
@@ -100,7 +100,7 @@ fn finish(object: &CoffObject<'_>, strong: Vec<u128>, common: Vec<u128>) -> Name
 /// numeric values or COMMON sizes. ALIGNCOMM changes coalesced storage only.
 pub fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
     let mut key = Key::with_capacity(64 + object.symbols.len().min(1024) * 32);
-    key.bytes(b"pe-selection-dependencies-v2");
+    key.bytes(b"pe-selection-dependencies");
     key.word(object.header.machine as u64);
     key.word(
         object

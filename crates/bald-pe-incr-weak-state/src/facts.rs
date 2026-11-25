@@ -30,7 +30,7 @@ impl Owner {
     }
     pub fn parse(object: &CoffObject<'_>, owner: u32, rank: u64) -> Option<Self> {
         let mut fixed = Key::default();
-        fixed.bytes(b"pe-fixed-public-weak-owner-v1");
+        fixed.bytes(b"pe-fixed-public-weak-owner");
         let keys = std::cell::OnceCell::new();
         let mut declarations = Vec::new();
         let mut public = BTreeMap::<u128, Key>::new();

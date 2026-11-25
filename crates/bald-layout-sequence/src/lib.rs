@@ -6,7 +6,7 @@ pub fn place(session: Option<&Session>, domain: &[u8], start: u64, shape: &[(u64
     // Only retained plans need a dependency key.
     let reuse = session.map(|session| {
         let mut key = Key::with_capacity(64 + shape.len() * 16);
-        key.bytes(b"layout-sequence-v1");
+        key.bytes(b"layout-sequence");
         key.bytes(domain);
         key.word(start);
         key.word(shape.len() as u64);

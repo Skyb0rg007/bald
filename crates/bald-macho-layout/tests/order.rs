@@ -190,7 +190,7 @@ fn reference_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
         platform_version: (1, 0x000b_0000, 0),
     };
     let mut key = Key::default();
-    key.bytes(b"macho-layout-v4");
+    key.bytes(b"macho-layout");
     key.bytes(format!("{options:?}").as_bytes());
     key.bytes(b"out");
     for word in [

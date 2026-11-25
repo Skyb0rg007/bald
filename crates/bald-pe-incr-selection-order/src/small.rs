@@ -13,7 +13,7 @@ const MAGIC_SMALL: &[u8; 8] = b"PEORDI01";
 const OWNERS: usize = 16;
 fn check(bytes: &[u8]) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"PE-inline-order-v1");
+    key.bytes(b"PE-inline-order");
     key.bytes(bytes);
     key.finish()
 }

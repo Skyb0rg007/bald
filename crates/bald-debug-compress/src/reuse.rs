@@ -59,7 +59,7 @@ impl<'link> Cache<'link> {
             .map(|(i, shard)| {
                 let finish = i + 1 == shards.len();
                 let mut key = Key::default();
-                key.bytes(b"zlib-shard-v3");
+                key.bytes(b"zlib-shard");
                 key.word(u64::from(level));
                 key.word(u64::from(finish));
                 key.bytes(shard);
@@ -113,13 +113,13 @@ impl<'link> Cache<'link> {
     }
     fn zstd_key(shard: &[u8]) -> [u8; 16] {
         let mut key = Key::default();
-        key.bytes(b"zstd-shard-v3");
+        key.bytes(b"zstd-shard");
         key.bytes(shard);
         key.finish()
     }
     fn reference_key(key: [u8; 16]) -> [u8; 16] {
         let mut reference = Key::with_capacity(64);
-        reference.bytes(b"compression-input-references-v1");
+        reference.bytes(b"compression-input-references");
         reference.bytes(&key);
         reference.finish()
     }

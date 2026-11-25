@@ -1,7 +1,7 @@
 //! Canonical seven-field selected import records and optional current overrides.
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use bald_coff_archive::ShortImport;
-const POLICY: &[u8] = b"bald-image-pdb-guid-policy-v1";
+const POLICY: &[u8] = b"bald-image-pdb-guid-policy";
 
 pub fn with_policy(mut imports: Vec<Vec<u8>>, policy: [u8; 16]) -> Vec<Vec<u8>> {
     imports.extend([POLICY.to_vec(), policy.to_vec(), vec![], vec![], vec![], vec![], vec![]]);

@@ -23,7 +23,7 @@ pub struct Source<'a> {
 }
 fn key(generation: [u8; 16], placement: [u8; 16], hash: u64) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"elf-endbr-target-proof-v11");
+    key.bytes(b"elf-endbr-target-proof");
     key.bytes(&generation);
     key.bytes(&placement);
     key.word(hash);

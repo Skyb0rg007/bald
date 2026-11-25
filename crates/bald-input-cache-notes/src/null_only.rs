@@ -7,10 +7,10 @@ use rustc_hash::FxHashSet;
 
 /// The raw name the recorder is given. `note_miss` stores a name starting
 /// with NUL hex-encoded, as [`RECORD`].
-pub const RAW: &[u8] = b"\0bald-null-only-v1";
+pub const RAW: &[u8] = b"\0bald-null-only";
 pub(crate) const RECORD: &str = "\x000062616c642d6e756c6c2d6f6e6c792d7631";
 /// A tool record's raw name is this prefix, then the path.
-pub const TOOL_RAW: &[u8] = b"\0bald-tool-v1\0";
+pub const TOOL_RAW: &[u8] = b"\0bald-tool\0";
 const TOOL_RECORD: &str = "\x000062616c642d746f6f6c2d763100";
 
 pub fn is_marker(path: &str) -> bool {

@@ -90,7 +90,7 @@ pub fn allocate(
 }
 pub fn key(generation: [u8; 16], name: u128) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"pe-owned-common-storage-v1");
+    key.bytes(b"pe-owned-common-storage");
     key.bytes(&generation);
     key.bytes(&name.to_le_bytes());
     key.finish()

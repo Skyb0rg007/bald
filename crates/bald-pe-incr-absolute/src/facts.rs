@@ -7,7 +7,7 @@ use bald_relink_reuse::Key;
 use std::collections::{BTreeMap, BTreeSet};
 pub(crate) fn key(generation: [u8; 16], kind: &[u8], id: u128) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"pe-auto-import-absolute-v1");
+    key.bytes(b"pe-auto-import-absolute");
     key.bytes(&generation);
     key.bytes(kind);
     key.bytes(&id.to_le_bytes());

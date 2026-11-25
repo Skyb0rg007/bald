@@ -55,7 +55,7 @@ pub fn prepare<'a>(
         return Ok(bald_output_gdb_index::prepare(sections, pubs, hint)?.map(Payload::Fresh));
     };
     let mut key = Key::default();
-    key.bytes(b"gdb-index-v4");
+    key.bytes(b"gdb-index");
     for marker in std::iter::once(&sections.range_tombstone).chain(&sections.address_tombstones) {
         key.word(u64::from(marker.is_some()));
         key.word(marker.unwrap_or(0));

@@ -300,7 +300,7 @@ fn binary_snapshot_reuses_nodes_after_reopening_and_rejects_bad_payloads() {
     drop(session);
     let session = open();
     let mut key = Key::default();
-    key.bytes(b"incremental-graph-v2");
+    key.bytes(b"incremental-graph");
     key.bytes(b"test");
     session.record(key.finish(), b"truncated or unknown snapshot");
     session.save_current();

@@ -11,7 +11,7 @@ fn object(jobs: impl Iterator<Item = (usize, u64)>) -> [u8; 16] {
     let mut jobs: Vec<_> = jobs.collect();
     jobs.sort_unstable_by_key(|&(section, _)| section);
     let mut key = Key::with_capacity(32 + jobs.len() * 16);
-    key.bytes(b"elf-endbr-placements-v1");
+    key.bytes(b"elf-endbr-placements");
     for (section, offset) in jobs {
         key.word(section as u64);
         key.word(offset);
@@ -21,7 +21,7 @@ fn object(jobs: impl Iterator<Item = (usize, u64)>) -> [u8; 16] {
 fn group(mut members: Vec<(&str, [u8; 16])>) -> [u8; 16] {
     members.sort_unstable();
     let mut key = Key::default();
-    key.bytes(b"elf-endbr-member-placements-v1");
+    key.bytes(b"elf-endbr-member-placements");
     for (name, geometry) in members {
         key.bytes(name.as_bytes());
         key.bytes(&geometry);

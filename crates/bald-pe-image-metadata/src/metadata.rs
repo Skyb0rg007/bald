@@ -84,7 +84,7 @@ pub fn write_exports(
     let section = &prepared.outsecs[section_index.index()];
     let bytes = if let Some(session) = reuse {
         let mut key = bald_relink_reuse::Key::default();
-        key.bytes(b"pe-exports-v1");
+        key.bytes(b"pe-exports");
         key.bytes(format!("{plan:?}").as_bytes());
         key.word(section.rva + prepared.edata_offset);
         let mut ordered: Vec<_> = rvas.iter().collect();
@@ -165,7 +165,7 @@ pub fn exception_directory(
     let records = &mut file[base..end.unwrap()];
     let key = reuse.map(|_| {
         let mut key = bald_relink_reuse::Key::default();
-        key.bytes(b"pe-exception-order-v1");
+        key.bytes(b"pe-exception-order");
         key.word(record_size as u64);
         key.bytes(records);
         key.finish()

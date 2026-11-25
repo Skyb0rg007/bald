@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-pub const HEADER: &str = "--bald-internal-native-argv-v1";
+pub const HEADER: &str = "--bald-internal-native-argv";
 const FILE: &str = "--bald-internal-native-file=";
 const LITERAL: &str = "--bald-internal-literal-file=";
 const RPATH: &str = "--bald-internal-native-rpath=";

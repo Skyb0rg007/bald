@@ -156,7 +156,7 @@ pub fn fingerprint(opts: &PeOptions) -> [u8; 16] {
         "command-absolute-values".hash(&mut hash);
         command_absolute_values.hash(&mut hash);
     }
-    "pe-image-pdb-policy-v1".hash(&mut hash);
+    "pe-image-pdb-policy".hash(&mut hash);
     macro_rules! fields {
         ($($field:ident),* $(,)?) => { $(stringify!($field).hash(&mut hash); $field.hash(&mut hash);)* };
     }

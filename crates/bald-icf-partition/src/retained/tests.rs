@@ -70,7 +70,7 @@ fn component_positions_keep_legacy_keys_and_reuse_classes() {
         )
     };
     let mut key = Key::default();
-    key.bytes(b"icf-component-v1");
+    key.bytes(b"icf-component");
     key.bytes(b"components");
     // Both components have the same canonical local graph. These are the
     // exact words the former per-component BTreeMap indexes emitted.

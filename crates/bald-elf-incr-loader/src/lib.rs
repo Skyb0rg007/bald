@@ -16,7 +16,7 @@ fn number(bytes: &[u8]) -> u64 {
 }
 fn key(generation: [u8; 16], path: &str, member: &str) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"elf-cet-loader-source-v1");
+    key.bytes(b"elf-cet-loader-source");
     key.bytes(&generation);
     key.bytes(path.as_bytes());
     key.bytes(member.as_bytes());

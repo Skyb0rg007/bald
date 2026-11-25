@@ -15,7 +15,7 @@ type Id = [u8; 16];
 fn id(bytes: &[u8]) -> Id {
     // Two length-delimited hashes always encode 48 bytes.
     let mut key = Key::with_capacity(48);
-    key.bytes(b"bald-sparse-state-v1");
+    key.bytes(b"bald-sparse-state");
     key.bytes(bytes);
     key.finish()
 }

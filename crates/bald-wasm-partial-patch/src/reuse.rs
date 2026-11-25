@@ -13,7 +13,7 @@ impl Patcher<'_, '_> {
         edits: &[(Reloc, usize)],
     ) -> [u8; 16] {
         let mut key = Key::default();
-        key.bytes(b"wasm-partial-transform-v4");
+        key.bytes(b"wasm-partial-transform");
         key.bytes(chunk.bytes);
         key.word(u64::from(debug));
         for (rel, width) in edits {

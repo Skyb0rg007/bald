@@ -66,7 +66,7 @@ fn main() {
     .unwrap();
     let read = CacheHandles::new(Some(&cache)).recorder().read();
     let mut key = Key::default();
-    key.bytes(b"incremental-graph-v2");
+    key.bytes(b"incremental-graph");
     key.bytes(b"persistence");
     let key = key.finish();
     let mut elapsed = 0;

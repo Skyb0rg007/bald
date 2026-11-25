@@ -56,7 +56,7 @@ fn correction(target: u64, source: u64, subtract: bool, pcrel: bool) -> u64 {
 }
 fn field_key(bytes: &[u8], correction: u64, record: RelocationInfo) -> [u8; 16] {
     let mut key = Key::with_capacity(80);
-    key.bytes(b"macho-partial-field-v2");
+    key.bytes(b"macho-partial-field");
     key.compact_bytes(bytes);
     key.compact_bytes(bytemuck::bytes_of(&record));
     // Plain integer fields observe the net correction modulo their width.
@@ -66,7 +66,7 @@ fn field_key(bytes: &[u8], correction: u64, record: RelocationInfo) -> [u8; 16] 
 }
 fn external_key(source: RelocationInfo, symbol: u32, address: i32) -> [u8; 16] {
     let mut key = Key::with_capacity(48);
-    key.bytes(b"macho-partial-extern-v2");
+    key.bytes(b"macho-partial-extern");
     // Only the high-byte shape survives remapping of input coordinates.
     key.word(u64::from(source.r_info & 0xff00_0000));
     key.word(u64::from(symbol));

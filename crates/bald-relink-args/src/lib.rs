@@ -100,7 +100,7 @@ pub fn exe_identity() -> Option<[u64; 3]> {
 /// second, so those links are in effect always full).
 pub fn native_relink_hashes(hashes: ArgumentHashes, coff: bool, lib_env: bool, timestamp: u32) -> [u64; 3] {
     let mut keys = [hashes.strict, if coff { hashes.stable } else { hashes.rename }, hashes.churn];
-    let format = if coff { "PE-relink-v1" } else { "MachO-relink-v1" };
+    let format = if coff { "PE-relink" } else { "MachO-relink" };
     for value in [
         Some(std::ffi::OsString::from(format)),
         std::env::var_os("PATH"),

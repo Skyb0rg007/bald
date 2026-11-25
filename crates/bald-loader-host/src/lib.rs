@@ -17,7 +17,7 @@ static OPTIONAL: AtomicBool = AtomicBool::new(false);
 static ELIGIBLE: AtomicBool = AtomicBool::new(false);
 static SERIAL_LTO: AtomicBool = AtomicBool::new(false);
 const REPLAY_OPTION: &str = "--bald-internal-expanded-arguments-fd=";
-const MAGIC: &[u8] = b"bald-expanded-arguments-v1\0";
+const MAGIC: &[u8] = b"bald-expanded-arguments\0";
 
 /// Configure before argument retention, libraries or worker threads exist.
 pub fn configure(companion: &'static str) {

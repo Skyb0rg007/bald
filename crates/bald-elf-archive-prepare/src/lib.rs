@@ -267,13 +267,13 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         expression_key
     );
     if options.pipelines.gc_backrefs {
-        policy.push_str("|gc-backrefs-v1");
+        policy.push_str("|gc-backrefs");
     }
     if options.roots.cross_ref_frontiers {
-        policy.push_str("|cross-ref-frontiers-v1");
+        policy.push_str("|cross-ref-frontiers");
     }
     if options.roots.ld_lld && !options.roots.undefined_glob.is_empty() {
-        policy.push_str(&format!("|glob-read-phases-v1:{:?}", options.roots.undefined_glob));
+        policy.push_str(&format!("|glob-read-phases:{:?}", options.roots.undefined_glob));
     }
     // Only a link that reports extraction causes pays for them: ranking them
     // is serial work (a fifth of a Rust debug link's extraction), and a

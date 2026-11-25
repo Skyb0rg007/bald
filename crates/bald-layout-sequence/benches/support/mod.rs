@@ -15,7 +15,7 @@ fn session(path: &Path) -> Arc<Session> {
 }
 fn legacy_key(domain: &[u8], start: u64, shape: &[(u64, u64)]) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"layout-sequence-v1");
+    key.bytes(b"layout-sequence");
     key.bytes(domain);
     key.word(start);
     key.word(shape.len() as u64);

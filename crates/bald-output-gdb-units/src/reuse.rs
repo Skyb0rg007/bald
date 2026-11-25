@@ -72,7 +72,7 @@ pub fn ranges(s: &DebugSections<'_>, unit: &Unit, reuse: Option<&Session>) -> Re
         return Ok(coalesce(super::unit_ranges(s, unit)?, s.zero_is_mapped, unit.addr_size));
     };
     let mut key = Key::default();
-    key.bytes(b"gdb-cu-ranges-v5");
+    key.bytes(b"gdb-cu-ranges");
     for marker in std::iter::once(&s.range_tombstone).chain(&s.address_tombstones) {
         key.word(u64::from(marker.is_some()));
         key.word(marker.unwrap_or(0));

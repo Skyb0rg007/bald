@@ -4,7 +4,7 @@ use crate::load_order::{Input, Order};
 use bald_relink_reuse::{Key, Session};
 fn proof(input: &Input<'_>) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"wasm-archive-order-v7");
+    key.bytes(b"wasm-archive-order");
     key.word(input.eager as u64);
     key.word(input.names as u64);
     for bytes in [

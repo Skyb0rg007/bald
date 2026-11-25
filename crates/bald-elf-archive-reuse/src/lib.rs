@@ -31,7 +31,7 @@ impl Plan {
         }
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
-        key.bytes(b"elf-archive-closure-v14");
+        key.bytes(b"elf-archive-closure");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         // Root expressions, option files and shared libraries are inputs too.

@@ -13,7 +13,7 @@ pub fn bind(path: &Path, arguments: ArgumentIdentity) -> Option<ArgumentIdentity
     let mut namespace = 0xCBF2_9CE4_8422_2325;
     // The integrated patch blobs add note hashes and definition metadata;
     // reject prior input records and output proofs before decoding them.
-    hash_bytes(&mut namespace, b"bald-cache-namespace-v8\0");
+    hash_bytes(&mut namespace, b"bald-cache-namespace\0");
     #[cfg(unix)]
     {
         let (metadata, identity) = crate::stat_path(parent)?;

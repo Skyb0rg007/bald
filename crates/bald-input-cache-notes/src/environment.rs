@@ -1,5 +1,5 @@
 //! Optional environment dependencies in reserved-NUL path records.
-const PREFIX: &str = "\0bald-environment-v1\0";
+const PREFIX: &str = "\0bald-environment\0";
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 pub fn is_probe(path: &str) -> bool {

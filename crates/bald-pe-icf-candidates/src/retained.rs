@@ -7,7 +7,7 @@ pub fn seed(session: Option<&Session>, object: &CoffObject<'_>, si: usize, build
     };
     let header = &object.sections[si];
     let mut key = Key::default();
-    key.bytes(b"pe-icf-candidate-v2");
+    key.bytes(b"pe-icf-candidate");
     key.word(object.header.machine as u64);
     key.bytes(object.section_name_at(si));
     key.word(header.characteristics as u64);

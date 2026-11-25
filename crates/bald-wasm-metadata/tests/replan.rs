@@ -90,7 +90,7 @@ fn old_debug_text_key_cannot_replay_a_stale_payload() {
     let objects = objects();
     let features: BTreeMap<String, u8> = [("feature".into(), b'+')].into();
     let mut key = Key::default();
-    key.bytes(b"wasm-metadata-v1");
+    key.bytes(b"wasm-metadata");
     key.word(1);
     key.word(1);
     key.bytes(format!("{features:?}").as_bytes());

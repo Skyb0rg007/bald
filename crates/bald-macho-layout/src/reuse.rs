@@ -109,7 +109,7 @@ struct Plan<S = String> {
 }
 fn proof(r: &LayoutRequest<'_>) -> Option<[u8; 16]> {
     let mut k = Key::default();
-    k.bytes(b"macho-layout-v4");
+    k.bytes(b"macho-layout");
     k.bytes(format!("{:?}", r.options).as_bytes());
     k.bytes(r.output.to_str()?.as_bytes());
     k.word(r.arch.cputype() as u64);

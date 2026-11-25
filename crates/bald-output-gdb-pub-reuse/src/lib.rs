@@ -30,7 +30,7 @@ impl<'a> Units<'a> for ReusingUnits<'_, '_, 'a> {
         };
         let (source, relocated) = self.encoded.units[unit];
         let mut key = Key::default();
-        key.bytes(b"gdb-cu-symbols-v1");
+        key.bytes(b"gdb-cu-symbols");
         key.bytes(source);
         key.word(match self.encoded.endian {
             Endian::Little => 0,

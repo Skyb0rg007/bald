@@ -57,7 +57,7 @@ pub fn refine<D: Iterator<Item = usize>>(
     let mut reused = 0;
     for members in groups.values() {
         let mut key = Key::default();
-        key.bytes(b"icf-component-v1");
+        key.bytes(b"icf-component");
         key.bytes(phase.as_bytes());
         key.word(members.len() as u64);
         for &i in members {

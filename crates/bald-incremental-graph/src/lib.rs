@@ -66,7 +66,7 @@ pub fn solve(
     // Duplicate identities must never inherit an unrelated node's state.
     let unique = indices.len() == ids.len();
     let mut key = Key::default();
-    key.bytes(b"incremental-graph-v2");
+    key.bytes(b"incremental-graph");
     key.bytes(phase.as_bytes());
     let key = key.finish();
     let previous =

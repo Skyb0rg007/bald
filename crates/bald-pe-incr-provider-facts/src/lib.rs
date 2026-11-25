@@ -34,20 +34,20 @@ impl Fact {
 }
 fn head_key(generation: [u8; 16], owner: u32) -> [u8; 16] {
     let mut key = Key::with_capacity(56);
-    key.bytes(b"pe-provider-index-owner-v1");
+    key.bytes(b"pe-provider-index-owner");
     key.bytes(&generation);
     key.word(u64::from(owner));
     key.finish()
 }
 fn node_key(bytes: &[u8]) -> [u8; 16] {
     let mut key = Key::with_capacity(48);
-    key.bytes(b"pe-provider-index-node-v1");
+    key.bytes(b"pe-provider-index-node");
     key.bytes(bytes);
     key.finish()
 }
 fn page_key(generation: [u8; 16], owner: u32, page: u64) -> [u8; 16] {
     let mut key = Key::with_capacity(64);
-    key.bytes(b"pe-provider-index-page-v1");
+    key.bytes(b"pe-provider-index-page");
     key.bytes(&generation);
     key.word(u64::from(owner));
     key.word(page);

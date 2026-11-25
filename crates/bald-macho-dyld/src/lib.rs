@@ -258,7 +258,7 @@ pub fn encode_exports_reusing(exports: Vec<Export<'_>>, reuse: Option<&bald_reli
         return encode_exports(exports);
     };
     let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"macho-export-trie-v1");
+    key.bytes(b"macho-export-trie");
     key.word(exports.len() as u64);
     for export in &exports {
         key.bytes(export.name);

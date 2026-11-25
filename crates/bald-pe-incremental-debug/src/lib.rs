@@ -162,7 +162,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
         return Err("its symbol count changed");
     }
     let known: FxHashSet<_> = c.sections.iter().flat_map(|s| &s.relocs).map(|r| (r.symbol, r.kind)).collect();
-    let mut head = Vec::from(b"pe-debug-bindings-v2".as_slice());
+    let mut head = Vec::from(b"pe-debug-bindings".as_slice());
     prove_header(&mut head, o);
     let mut proofs = Vec::with_capacity(o.sections.len());
     let mut out = Vec::new();

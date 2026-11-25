@@ -89,7 +89,7 @@ impl GuidImports {
     #[inline]
     pub fn mix_into(self, hash: &mut GuidHash) {
         if self.count != 0 {
-            hash.mix(b"coff-import-multiset-v1");
+            hash.mix(b"coff-import-multiset");
             hash.mix(&self.count.to_le_bytes());
             hash.mix(&self.sum.to_le_bytes());
             hash.mix(&self.xor.to_le_bytes());

@@ -13,7 +13,7 @@ fn session(path: &Path) -> Arc<Session> {
 }
 fn id(bytes: &[u8]) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"bald-sparse-state-v1");
+    key.bytes(b"bald-sparse-state");
     key.bytes(bytes);
     key.finish()
 }

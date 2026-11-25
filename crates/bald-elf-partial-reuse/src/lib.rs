@@ -43,7 +43,7 @@ fn adjustment(target: Option<(u32, i64)>, got2: i64) -> Result<Option<(u32, i64)
 }
 fn dependencies(source: Rela, offset: u64, target: Option<(u32, i64)>) -> [u8; 16] {
     let mut key = Key::with_capacity(80);
-    key.bytes(b"elf-partial-rela-v2");
+    key.bytes(b"elf-partial-rela");
     key.word(offset);
     key.optional(target.map(|v| u64::from(v.0)));
     if let Some((_, extra)) = target {

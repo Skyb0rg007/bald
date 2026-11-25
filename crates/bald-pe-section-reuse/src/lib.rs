@@ -14,7 +14,7 @@ pub fn key(
     contents: bool,
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"pe-section-plan-v4");
+    key.bytes(b"pe-section-plan");
     key.bytes(policy);
     key.word(u64::from(contents));
     key.bytes(&serde_json::to_vec(kept).unwrap());
