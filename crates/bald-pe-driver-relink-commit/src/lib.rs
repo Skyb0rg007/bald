@@ -1,4 +1,3 @@
-//! Transactional publication of prepared PE patches and their cache proofs.
 use bald_fast_relink_commit::patched_identity;
 use bald_fast_relink_commit::transaction::Transaction;
 use bald_input_cache_state::CacheCommit;

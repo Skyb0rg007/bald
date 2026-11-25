@@ -1,7 +1,4 @@
-//! A type stream's records indexed in parallel, from the block offsets its
-//! hash stream keeps (an entry at every 8 KiB of records): a big PDB's type
-//! stream holds millions of records, which one serial walk takes hundreds
-//! of milliseconds over.
+//! Type-stream records indexed in parallel from the hash stream's block offsets (one per 8 KiB).
 use anyhow::Result;
 use bald_codeview_types::{FIRST, Records, record_iter, u32_at};
 use rayon::prelude::*;

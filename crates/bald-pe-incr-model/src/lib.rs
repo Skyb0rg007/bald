@@ -1,4 +1,3 @@
-//! Contribution and binding records shared by PE incremental-link proofs.
 pub mod keys;
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -101,17 +100,14 @@ impl ObjectState {
     /// The digest of a codegen unit a patch adds, until it is recorded.
     pub const UNRECORDED: [u8; 16] = [0; 16];
 
-    /// Whether a patch removed this slot's object.
     pub fn is_removed(&self) -> bool {
         self.name == Self::REMOVED
     }
 
-    /// Mark this slot's object removed.
     pub fn remove(&mut self) {
         self.name = Self::REMOVED.into();
     }
 
-    /// Whether this slot is a codegen unit the patch added.
     pub fn is_unrecorded(&self) -> bool {
         self.digest == Self::UNRECORDED
     }

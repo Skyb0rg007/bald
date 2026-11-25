@@ -8,7 +8,6 @@ use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, Pa
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 mod retained;
-/// Whether this selected contribution can participate in ICF candidate analysis.
 pub fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -> bool {
     let chars = object.sections[si].characteristics;
     !(role.is_none() || object.is_droppable_section(si) || chars & IMAGE_SCN_MEM_WRITE != 0)
@@ -80,7 +79,6 @@ pub fn build_reusing<'a>(
         let input = nodes[i].input;
         objects[input.object().index()].relocs(input.section().index()).map(|r| (r.virtual_address, r.rtype))
     };
-    // Hashed in parallel, as partition hashed them before the retained seeds.
     let seeds: Vec<u64> = nodes
         .par_iter()
         .map(|node| {

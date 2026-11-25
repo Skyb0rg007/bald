@@ -1,4 +1,3 @@
-//! Canonical LLD section characteristics and its directory normalizations.
 use bald_coff_types::{IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_MEM_READ, OUTPUT_CHARACTERISTICS_MASK};
 
 use bald_pe_section_plan::attributes::standard_characteristics as standard;

@@ -1,4 +1,3 @@
-//! Record concrete image fields and selection obligations behind external roots.
 use bstr::BString;
 mod aliases;
 pub mod observations;

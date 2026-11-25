@@ -1,4 +1,3 @@
-//! Direct-mapped duplicate import suppression.
 use std::mem::MaybeUninit;
 /// A direct-mapped table of recent `(global, kind)` imports. The 1 KiB table
 /// stays uninitialized unless enabled: most scans never use it.

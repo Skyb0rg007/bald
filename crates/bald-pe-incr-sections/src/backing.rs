@@ -1,4 +1,3 @@
-//! Claim file storage without moving an output section's virtual addresses.
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::OutputState;
 use bald_pe_incr_tables::headers::{Headers, SectionHeader};

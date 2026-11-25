@@ -1,4 +1,3 @@
-//! Complete DLL-to-import-library conversion; fixture setup/checks are untimed.
 use bald_pe_dll_import::import_library;
 use std::{hint::black_box, time::Instant};
 

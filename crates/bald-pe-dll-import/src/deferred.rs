@@ -1,4 +1,3 @@
-//! GNU's shared definition table for deferred DLL and DEF import providers.
 use anyhow::{Context, Result};
 use bald_coff_archive::{Archive, IMPORT_NAME_ORDINAL, Member, ShortImport, parse_short_import};
 use bald_pe_definition_types::DefImport;

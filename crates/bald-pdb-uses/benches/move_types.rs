@@ -1,4 +1,3 @@
-//! Decode, update type-use counts and destroy the patch state and retirement set.
 use bald_codeview_types::{FIRST, Index, Map, Space};
 use bald_pdb_uses::uses::{Uses, encode};
 use std::{hint::black_box, time::Instant};

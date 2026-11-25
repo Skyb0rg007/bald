@@ -1,4 +1,3 @@
-//! Roots needed by native COFF objects and PE output policy.
 use super::{ParsedCoff, Result};
 use anyhow::Context as _;
 use bald_pe_auto_export::filter::AutoExportFilter;

@@ -1,4 +1,3 @@
-//! Exact owner/name edges for generated imports, including references with no sites.
 #![forbid(unsafe_code)]
 use std::collections::BTreeMap;
 const OWNER: usize = 28;

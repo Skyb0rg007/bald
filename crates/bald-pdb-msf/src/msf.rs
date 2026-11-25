@@ -1,4 +1,3 @@
-//! MSF page allocation, including large PDBs and reserved free-page maps.
 use super::{push32, put32};
 use crate::types::u32_at;
 use anyhow::{Context, Result, ensure};
@@ -64,7 +63,6 @@ pub enum Rewrite {
 }
 
 impl Rewrite {
-    /// Whether the whole file was rewritten.
     pub fn repacked(self) -> bool {
         self == Self::Repack
     }
@@ -413,7 +411,6 @@ impl<'a> Reader<'a> {
         Ok(Self { bytes, block_size, streams })
     }
 
-    /// How many streams the file has.
     pub fn stream_count(&self) -> usize {
         self.streams.len()
     }

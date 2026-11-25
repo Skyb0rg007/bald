@@ -8,7 +8,6 @@ type Member = (usize, u64);
 pub struct Providers {
     candidates: FxHashMap<usize, Vec<Member>>,
     auto_imports: FxHashMap<usize, usize>,
-    // Scan events retain the existing eight bytes per referenced name.
     references: RefCell<Vec<u64>>,
     ranks: Vec<usize>,
     group_ends: Option<Vec<usize>>,

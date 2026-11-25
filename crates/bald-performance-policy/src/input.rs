@@ -1,5 +1,3 @@
-//! Input read-versus-mmap routing.
-
 #[derive(Clone, Copy)]
 pub struct InputPolicy {
     optimistic_read_max_bytes: usize,

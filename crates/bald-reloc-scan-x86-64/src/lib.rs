@@ -1,4 +1,3 @@
-//! x86-64 relocation demand scanning.
 pub mod tls_models;
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;

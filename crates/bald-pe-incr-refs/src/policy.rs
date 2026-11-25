@@ -1,4 +1,3 @@
-//! State which a local contribution rewrite cannot regenerate.
 use bald_cache_codec::{Cursor, write_blob};
 use bald_coff::CoffObject;
 use bald_coff_types::{

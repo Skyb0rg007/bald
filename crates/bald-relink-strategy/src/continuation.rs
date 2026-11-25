@@ -1,4 +1,3 @@
-//! Keep measured cold routing ahead of compact recovery for broad edits.
 use super::{Snapshot, broad_edit, inputs, loaded_work, read_history};
 use bald_args_types::Args;
 use bald_cache_path_policy::{CachePaths, opened::Inputs as OpenedInputs};

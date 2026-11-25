@@ -1,4 +1,3 @@
-//! Final PE output-section ordering.
 use bald_coff_types::{IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;

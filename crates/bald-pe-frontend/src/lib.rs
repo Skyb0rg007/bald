@@ -1,5 +1,3 @@
-//! PE/COFF format frontend and standalone linker.
-
 use bald_args_elf::BuildId;
 use bald_error::ErrorKind;
 use bald_input_format::InputFormat;
@@ -7,7 +5,6 @@ use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeB
 use bald_pe_driver_types::GnuBuildId;
 use bald_pool as pool;
 
-/// Link PE/COFF inputs through the shared invocation runtime.
 pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFailure> {
     bald_native_runtime::link(argv, invocation, Some(InputFormat::Coff), &Backend)
 }

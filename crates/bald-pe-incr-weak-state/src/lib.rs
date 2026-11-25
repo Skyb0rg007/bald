@@ -1,4 +1,3 @@
-//! Optional weak elections authenticated by current owners and committed roots.
 #![forbid(unsafe_code)]
 mod facts;
 pub mod native;

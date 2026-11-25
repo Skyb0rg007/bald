@@ -95,7 +95,6 @@ fn type_records(stream: &[u8]) -> Result<Vec<Vec<u8>>> {
 }
 
 impl Server {
-    /// Read the type-server PDB at `path`.
     pub fn load(path: &Path) -> Result<Self> {
         let context = || format!("reading type-server `{}`", path.display());
         Self::read(&std::fs::read(path).with_context(context)?).with_context(context)

@@ -65,7 +65,6 @@ pub struct CachedArchive<'a> {
 }
 
 impl<'a> CachedArchive<'a> {
-    /// The member at `offset`.
     pub fn member(&self, offset: u64) -> Option<&coff_archive::Member<'a>> {
         let index = self.members.binary_search_by_key(&offset, |(at, _)| *at).ok()?;
         Some(&self.members[index].1)

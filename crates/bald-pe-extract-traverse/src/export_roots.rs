@@ -1,4 +1,3 @@
-//! Export lookup and ordered activation after ordinary input selection.
 use anyhow::Result;
 use bald_archive_extract::IdState;
 use bald_pe_extract_types::{ArchiveSymbols, ExportRoots, ParsedCoff, names::ArchiveNames};

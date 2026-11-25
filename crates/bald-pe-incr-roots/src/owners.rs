@@ -1,4 +1,3 @@
-//! Exact, borrowed reverse directories for private targets and boundary sources.
 use crate::{Root, root};
 use bald_cache_codec::Cursor;
 

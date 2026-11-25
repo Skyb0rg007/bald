@@ -1,4 +1,3 @@
-//! Complete default-manifest generation or in-process manifest-to-COFF conversion.
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRecorder;

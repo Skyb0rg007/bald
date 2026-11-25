@@ -1,4 +1,3 @@
-//! Memory attributes requested by /SECTION, including compiler .drectve data.
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{

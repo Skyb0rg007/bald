@@ -1,4 +1,3 @@
-//! Time indexing separately from input construction, cloning and destruction.
 use bald_codeview_types::Records;
 use bald_pdb_type_index::records;
 use rayon::ThreadPoolBuilder;

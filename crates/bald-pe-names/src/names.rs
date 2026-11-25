@@ -1,4 +1,3 @@
-//! Ordered construction of read-only PE name tables across independent shards.
 use bald_name_table::hash_slice as hash;
 use hashbrown::HashTable;
 use rayon::prelude::*;

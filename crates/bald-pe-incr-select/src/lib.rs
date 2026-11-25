@@ -1,4 +1,3 @@
-//! Prove that an object edit preserves COMDAT selection.
 use bald_coff::CoffObject;
 use bald_pe_comdat::Comdat;
 use bald_pe_incr_model::SectionState;

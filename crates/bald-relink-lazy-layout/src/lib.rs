@@ -1,4 +1,3 @@
-//! Bounded cold-link data placements with a structural generation fingerprint.
 use bald_input_cache_types::SectionCopyRecord;
 use std::sync::{Mutex, OnceLock};
 pub mod codec;

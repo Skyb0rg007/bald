@@ -1,5 +1,3 @@
-//! Mach-O input-analysis routes.
-
 #[derive(Clone, Copy)]
 pub struct MachoPolicy {
     definition_filter_min_stub_bytes: usize,

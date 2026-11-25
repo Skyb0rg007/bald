@@ -1,4 +1,3 @@
-//! Current linker-owned PE metadata, independent of user load-config fields.
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use bald_pe_guard_proof::{Bytes, Proof, Rows};
 use std::collections::BTreeMap;
@@ -85,7 +84,6 @@ impl Policies {
         self.0 == 0
     }
 
-    /// Whether the link forced SafeSEH off.
     pub fn no_seh(self) -> bool {
         self.0 & Self::NO_SEH != 0
     }
@@ -97,7 +95,6 @@ impl Policies {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guard<'a> {
-    /// Enabled policies.
     pub active: Policies,
     /// Table/count globals owned by the linker, plus GuardFlags bit 10.
     pub owned: u16,

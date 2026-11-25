@@ -1,4 +1,3 @@
-//! Complete public resource merging; object parsing and result validation are untimed.
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRecorder;

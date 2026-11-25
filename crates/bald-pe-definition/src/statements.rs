@@ -1,4 +1,3 @@
-//! Logical DEF statements retain token locations across physical lines.
 use crate::{STATEMENTS, Token, is_keyword, lex_line};
 use anyhow::Result;
 use bstr::ByteSlice;
@@ -18,7 +17,6 @@ pub(crate) enum Block {
 }
 
 impl Block {
-    /// The block a statement keyword opens.
     pub(crate) fn opened_by(token: &Token) -> Self {
         if is_keyword(token, "EXPORTS") {
             Self::Exports

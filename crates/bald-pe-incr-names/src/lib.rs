@@ -1,4 +1,3 @@
-//! Borrow immutable PE name records, including exact full-record owners.
 pub mod dynamic;
 use bald_cache_codec::{Cursor, write_usize};
 use bald_pe_incr_model::Resolved;

@@ -1,5 +1,3 @@
-//! RISC-V (RV64 and RV32) relocation demand scan.
-
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
@@ -288,14 +286,9 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                     }
                 }
             }
-            // GOT-relative address load: the code reads the symbol's
-            // address from a GOT slot (auipc to the slot's page, then a
-            // load). A locally defined non-preemptible target → the writer
-            // stores the address (or a RELATIVE reloc in a PIE); an import
-            // *or a preemptible export of this shared library* (e.g. a
-            // vague-linkage vtable) → a GLOB_DAT slot the loader fills, so
-            // interposition works and the address stays process-wide
-            // consistent. Keyed on interposable_gidx, not just DSO imports.
+            // Keyed on interposable_gidx, not just DSO imports: a shared
+            // library's preemptible export (a vague-linkage vtable) needs a
+            // GLOB_DAT slot too.
             R_RISCV_GOT_HI20 | R_RISCV_GOT32_PCREL if alloc => {
                 // GNU PIC IFUNC loads use the existing local resolver slot;
                 // the retained interposable flag applies to data words only.
@@ -306,12 +299,8 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                     out.got_address(s);
                 }
             }
-            // A call to an imported function — or, in a shared library, to
-            // a preemptible export of this library — routes through a PLT
-            // entry (JUMP_SLOT) so the loader can bind and interpose it; a
-            // call to a non-preemptible local target stays direct. Keyed on
-            // interposable_gidx so intra-DSO calls to exported functions
-            // stay interposable (LD_PRELOAD, operator-new replacement).
+            // Keyed on interposable_gidx so intra-DSO calls to exported
+            // functions stay interposable (LD_PRELOAD, operator-new).
             // PLT32 (a 32-bit `f@plt - .` word) and GOT32_PCREL (`s@gotpcrel`)
             // are the data forms of a call and of a GOT load.
             R_RISCV_CALL_PLT | R_RISCV_CALL | R_RISCV_PLT32 if alloc => {

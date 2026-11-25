@@ -1,4 +1,3 @@
-//! Parse whole export requests; fixture generation and output fingerprinting are untimed.
 use bald_pe_export_request::{ExportRequest, parse_export};
 use std::{hint::black_box, time::Instant};
 

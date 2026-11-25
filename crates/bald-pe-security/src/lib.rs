@@ -1,4 +1,3 @@
-//! Control-flow guard tables: reserve space before layout, resolve RVAs afterwards.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, SymbolId};

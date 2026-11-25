@@ -1,4 +1,3 @@
-//! Complete public codecs and authenticated index construction; fixtures untimed.
 use bald_pe_incr_provider_facts::{
     Fact,
     codec::{Aligner, Alignment, Binding, Definer, Owner, Selection, decode_selection, encode_selection},

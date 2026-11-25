@@ -1,4 +1,3 @@
-//! Read linker-made export chunks; image construction and fingerprinting untimed.
 use bald_pe_pdb_chunks::{Bytes, Image};
 use std::{borrow::Cow, hint::black_box, time::Instant};
 

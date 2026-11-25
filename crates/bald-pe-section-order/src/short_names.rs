@@ -1,4 +1,3 @@
-//! Precompute numeric import-group order for fixed-width section names.
 use bald_coff::CoffObject;
 use bald_pe_section_plan::Contribution;
 

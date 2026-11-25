@@ -1,5 +1,3 @@
-//! Post-LTO materialization routing.
-
 #[derive(Clone, Copy)]
 pub struct LtoPolicy {
     parallel_generated_objects: usize,

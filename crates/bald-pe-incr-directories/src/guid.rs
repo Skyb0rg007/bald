@@ -1,4 +1,3 @@
-//! The image's CodeView GUID, which a patch keeps what a full link writes.
 use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::{DIRECTORY_DEBUG, Headers};
 

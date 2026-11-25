@@ -1,4 +1,3 @@
-//! Repair all PDB type references after one module acquires new local types.
 //! Keep a fixed baseline permutation so later edits can remove those additions.
 use super::{
     BTreeMap, Context, FIRST, History, Index, Map, Result, Space, State, ensure, position, serialize_state, state,

@@ -1,4 +1,3 @@
-//! Rayon job-local root observations, flushed once per nonempty job.
 use bald_coff::CoffObject;
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::Def;

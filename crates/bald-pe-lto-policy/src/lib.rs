@@ -1,4 +1,3 @@
-//! Definition-order and pre-codegen unresolved checks for PE bitcode.
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};

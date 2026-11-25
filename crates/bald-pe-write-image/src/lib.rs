@@ -1,4 +1,3 @@
-//! PE image storage and input copying.
 #![forbid(clippy::pub_use)]
 use anyhow::{Context, Result};
 use bald_binary_write::write_u32_le as write_u32;

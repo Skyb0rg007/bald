@@ -1,4 +1,3 @@
-//! lld-link option diagnostics.
 use bald_args_pe::PeArgs;
 
 /// lld-link (`parsePDBAltPath`) matches `%_PDB%`/`%_EXT%` case-insensitively.

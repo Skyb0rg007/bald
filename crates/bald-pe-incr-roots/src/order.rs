@@ -27,7 +27,6 @@ impl Order {
         }
     }
 
-    /// The inline form's facts.
     pub fn inline(&self) -> Option<&[u8]> {
         match &self.form {
             Form::Inline(bytes) => Some(bytes),

@@ -1,4 +1,3 @@
-//! Cold, allocation-free payload inside the optional boxed PLT CFI plan.
 use bald_layout_merge_types::OutputSectionId;
 
 /// Address-dependent choices only grow during layout settlement.

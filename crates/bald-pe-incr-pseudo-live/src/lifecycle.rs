@@ -1,4 +1,3 @@
-//! Exact scope changes activate or retire generated bindings and their IAT cells.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_pseudo_state::View;
 use bald_pe_incr_roots::Action;

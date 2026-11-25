@@ -1,4 +1,3 @@
-//! Time stream gathering, including allocation and destruction; setup is untimed.
 use bald_pdb_msf::msf::Reader;
 use bald_pdb_msf_write::write::build_msf_with_block_size;
 use std::{hint::black_box, time::Instant};

@@ -1,4 +1,3 @@
-//! Retained external-member bytes and exact prior source provenance.
 use bald_pe_incr_state::state::State;
 use std::cell::{LazyCell, RefCell};
 use std::collections::BTreeSet;

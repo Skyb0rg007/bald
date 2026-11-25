@@ -1,4 +1,3 @@
-//! Persisted options and linker-defined exceptions for COFF symbol updates.
 use bald_cache_codec::{Cursor, write_blob};
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;

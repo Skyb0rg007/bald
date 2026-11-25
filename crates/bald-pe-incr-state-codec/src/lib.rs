@@ -1,4 +1,3 @@
-//! Checked variable-width PE state records shared by full and native links.
 #![forbid(unsafe_code)]
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 pub fn put_indexes<'a>(

@@ -1,4 +1,3 @@
-//! Retire proven data IAT cells while preserving every surviving slot address.
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::Headers;

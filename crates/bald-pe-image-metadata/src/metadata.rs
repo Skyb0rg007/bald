@@ -248,7 +248,6 @@ pub struct PdbOutput {
     pub crcs: Vec<Vec<(usize, u32, [usize; 2])>>,
 }
 
-// Timing and mapped-output callbacks accompany the prepared image metadata.
 #[expect(clippy::too_many_arguments)]
 pub fn pdb(
     objects: &[CoffObject<'_>],
@@ -742,7 +741,6 @@ pub(crate) fn set_tls_alignment(
     let Some(_) = prepared.out_index.get(b".tls".as_slice()) else {
         return providers;
     };
-    // Each object's sections in parallel, in order.
     let alignments: Vec<_> = (prepared.placements.par_iter().zip(objects))
         .map(|(placements, object)| {
             placements

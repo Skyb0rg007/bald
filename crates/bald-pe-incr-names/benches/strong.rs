@@ -1,4 +1,3 @@
-//! Mark sorted namespace subsets; construction and byte fingerprinting are untimed.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_names::{Entry, Names};
 use std::{hint::black_box, time::Instant};

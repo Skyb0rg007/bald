@@ -1,4 +1,3 @@
-//! Delayed imports and resolver thunks for x64, ARM64 and i386 PE images.
 use bald_error::implementation::integer_context as int_context;
 use bstr::{BString, ByteSlice};
 mod arm64;

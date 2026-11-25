@@ -1,4 +1,3 @@
-//! Merge eager input reads with the ordered archive-map member frontier.
 use crate::events::Reads;
 use anyhow::Result;
 use bald_archive_extract::{Frontier, IdState, SymbolIds};

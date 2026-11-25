@@ -1,4 +1,3 @@
-//! Byte-preserving PE module-definition data and image naming.
 use bald_pe_export_request::ExportRequest;
 use bstr::{BStr, BString, ByteSlice};
 

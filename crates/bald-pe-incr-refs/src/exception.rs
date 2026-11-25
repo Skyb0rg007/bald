@@ -1,4 +1,3 @@
-//! Exception-table replacement removes records by their owning code ranges.
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_ARM64_ADDR32NB, IMAGE_SCN_CNT_CODE,

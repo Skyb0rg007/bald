@@ -1,4 +1,3 @@
-//! Cold x86 relocation diagnostics and inspection policy.
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_abi::Rela;
 use bald_elf_x86_64::rtype_name;

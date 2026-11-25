@@ -1,4 +1,3 @@
-//! Complete GSI/PSI hash stream; name construction, checks and drops untimed.
 use bald_pdb_index::index::{Entry, hash_stream};
 use std::{
     hint::black_box,

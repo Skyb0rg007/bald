@@ -1,4 +1,3 @@
-//! PE section-relative and ARM64 call destination routing.
 #![forbid(clippy::pub_use)]
 pub mod discarded;
 

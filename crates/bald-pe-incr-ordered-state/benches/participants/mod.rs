@@ -1,4 +1,3 @@
-//! Full participant selection; fixture construction and the map oracle are untimed.
 use bald_pe_incr_ordered_state::{Groups, Owner, Proof};
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 fn owner(id: u32, groups: u8) -> Owner {

@@ -1,4 +1,3 @@
-//! Complete borrowed symbol lookup, including prefix construction and teardown.
 use bald_pe_write_types::find_mangle;
 use std::{hint::black_box, time::Instant};
 

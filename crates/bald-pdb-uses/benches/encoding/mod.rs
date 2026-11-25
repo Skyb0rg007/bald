@@ -1,4 +1,3 @@
-//! Encode both complete use-count files and destroy them inside the timer.
 use bald_pdb_uses::uses::encode;
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 

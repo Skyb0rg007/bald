@@ -1,5 +1,4 @@
 #![forbid(clippy::pub_use)]
-//! Insert generated contributions through the same input rules as COFF sections.
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_pe_write_plan::{DebugPlan, OutSec, PeOptions};

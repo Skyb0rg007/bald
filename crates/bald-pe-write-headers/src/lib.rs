@@ -1,5 +1,3 @@
-//! PE image and section header emission.
-
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_error::{Diagnostic, ErrorKind};
 use bald_pe_write_plan::OutSec;

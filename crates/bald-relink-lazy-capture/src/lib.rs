@@ -1,4 +1,3 @@
-//! Capture final static data placements and their structural fingerprint.
 use bald_input_cache_state::CacheRecorder;
 use bald_input_cache_types::SectionCopyRecord;
 use bald_input_types::{FileRef, InputSectionId, SectionId};

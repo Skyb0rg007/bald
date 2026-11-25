@@ -1,5 +1,3 @@
-//! The base relocation table a re-placing patch rebuilds around the
-//! objects it lays out again.
 use bald_pe_incr_image::image;
 use bald_pe_incr_tables::headers::{DIRECTORY_BASERELOC, Headers};
 use bald_pe_incr_tables::tables;

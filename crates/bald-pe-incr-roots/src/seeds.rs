@@ -1,4 +1,3 @@
-//! Borrowed immutable defaults keep the rewritten root tail proportional to edits.
 use crate::{Bytes, Roots, key};
 use bald_cache_codec::Cursor;
 

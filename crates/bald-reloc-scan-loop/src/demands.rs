@@ -1,5 +1,3 @@
-//! What a file's relocations need from the link, as the scan collects it,
-//! and the shapes of demand most targets share.
 use crate::Site;
 use anyhow::Result;
 use bald_elf_types::{self as elf, SHF_WRITE};

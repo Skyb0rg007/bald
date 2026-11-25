@@ -1,4 +1,3 @@
-//! PE incremental metadata paths, publication and bounded reads.
 use bald_input_load::InputContext;
 use bald_output_side::{read_bounded, save_bytes};
 use std::path::{Path, PathBuf};

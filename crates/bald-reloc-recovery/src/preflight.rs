@@ -1,4 +1,3 @@
-//! Diagnose recoverable discarded references once, before writing or chaining.
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::{SHF_ALLOC, SHF_COMPRESSED, SHT_NOBITS};

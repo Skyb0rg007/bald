@@ -1,4 +1,3 @@
-//! Populate the spare final section header when an image gains its first fixup.
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_tables::headers::{DIRECTORY_BASERELOC, Headers};
 use bald_pe_incr_tables::tables;

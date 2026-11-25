@@ -144,9 +144,7 @@ mod packed_tests {
     }
 
     /// Every rule and its boundaries: each excluded name as is, decorated,
-    /// extended and embedded, in every object and archive spelling. The
-    /// fingerprint was taken from the original `&[&str]` table implementation,
-    /// which the packed table replaced.
+    /// extended and embedded, in every object and archive spelling.
     #[test]
     fn immutable_exclusion_packing_preserves_every_rule_and_boundary() {
         let mut symbols = vec![b"user".to_vec(), vec![b'x', 0xff]];

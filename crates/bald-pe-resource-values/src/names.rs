@@ -1,4 +1,3 @@
-//! Resource directory identities and encounter order.
 use std::collections::BTreeMap;
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]

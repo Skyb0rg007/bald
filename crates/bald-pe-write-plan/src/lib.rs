@@ -1,5 +1,3 @@
-//! Shared PE32/PE32+ writer options, layouts, symbol roots and import plans.
-
 use bald_error::implementation::{integer_context as int_context, integer_context_message as int_context_message};
 use bald_pe_guid::{GuidHash, GuidImports};
 use bstr::BString;

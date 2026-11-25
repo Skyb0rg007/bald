@@ -1,4 +1,3 @@
-//! Record ordered-group blueprints alongside existing contribution runs.
 mod ordinary;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};

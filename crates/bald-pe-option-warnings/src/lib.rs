@@ -1,4 +1,3 @@
-//! LLD option diagnostics shared by native and MinGW PE drivers.
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;
 /// Diagnostics lld-link emits even when the output otherwise links.

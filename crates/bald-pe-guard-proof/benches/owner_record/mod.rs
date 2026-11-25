@@ -1,4 +1,3 @@
-//! Whole proof recording; fixture construction and decoded checks are untimed.
 use bald_pe_guard_proof::Proof;
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 type Tables = [Vec<(u32, u32)>; 5];

@@ -1,5 +1,3 @@
-//! Explicit ownership for resources reclaimed by process exit.
-
 use std::mem::ManuallyDrop;
 
 /// Owns a value whose destructor must not run before process exit: tearing

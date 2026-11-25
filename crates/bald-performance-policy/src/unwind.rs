@@ -1,5 +1,3 @@
-//! Rebuilt `.eh_frame` fragment-list construction routes.
-
 #[derive(Clone, Copy)]
 pub struct UnwindPolicy {
     parallel_min_records: usize,

@@ -1,4 +1,3 @@
-//! Coordinates for object-qualified weak defaults; no unrelated source reopens.
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;
 use bald_pe_incr_model::Resolved;

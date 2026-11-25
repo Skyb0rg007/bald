@@ -10,7 +10,6 @@ use bald_coff::CoffObject;
 use super::coff::Resource;
 use bald_pe_resource_values::names::Name;
 
-/// Whether `object` carries a resource tree.
 pub(super) fn has_resources(object: &CoffObject<'_>) -> bool {
     root(object).is_some()
 }

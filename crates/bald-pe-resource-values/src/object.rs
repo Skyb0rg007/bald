@@ -1,4 +1,3 @@
-//! Wrap a serialized resource directory in a COFF input.
 fn put16(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
 }

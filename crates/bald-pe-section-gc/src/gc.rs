@@ -1,4 +1,3 @@
-//! Relocation reachability after COMDAT selection, with GNU script roots.
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;

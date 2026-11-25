@@ -1,4 +1,3 @@
-//! Refresh content classifications only for the coordinated ordered outputs.
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_state::state::State;

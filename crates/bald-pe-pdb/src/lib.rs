@@ -1,9 +1,3 @@
-//! A deterministic MSF 7.0/PDB writer.
-//!
-//! Embedded CodeView types are merged into TPI/IPI and all retained module
-//! symbols are remapped into those shared index spaces. The writer also emits
-//! C13 lines/checksums, DBI modules, and the global `/names` table.
-
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_index::index;
 use bald_pdb_model::{

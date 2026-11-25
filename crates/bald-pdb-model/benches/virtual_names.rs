@@ -1,4 +1,3 @@
-//! String normalization, including output allocation/destruction, excluding setup.
 mod support;
 use bald_pdb_model::injected::virtual_name;
 use std::{hint::black_box, time::Instant};

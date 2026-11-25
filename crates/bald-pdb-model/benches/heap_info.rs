@@ -1,4 +1,3 @@
-//! Count complete info-stream allocation requests without timing instrumentation.
 mod support;
 use bald_pdb_model::{info_stream, injected::add};
 use rustc_hash::FxHashMap;
@@ -68,8 +67,6 @@ fn main() {
             (name, (i + 7) as u32)
         })
         .collect();
-    // Only the public writer is counted. Fixture construction, fingerprinting,
-    // output printing and final destruction are outside the measurement.
     ACTIVE.store(true, Relaxed);
     let output = info_stream([0x5a; 16], &named).unwrap();
     ACTIVE.store(false, Relaxed);

@@ -1,4 +1,3 @@
-//! Bind a zero-sized boundary to the exact positive contribution it addresses.
 use crate::Inputs;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_roots::{Action, Root};

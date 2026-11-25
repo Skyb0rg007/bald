@@ -1,5 +1,3 @@
-//! Rebuild changed modules while retaining type and public/global identities.
-//! Type indices may be repaired globally; MSF allocation follows the normal writer.
 pub mod reindex;
 use bald_error::implementation::integer_context as int_context;
 use reindex::Reindex;
@@ -102,7 +100,6 @@ fn prepare_checked(
         .collect::<Result<Vec<_>>>()?;
     phase("pe-patch-type-state");
     let types_changed = changes.iter().zip(&states).any(|(c, s)| !same_types(s.types, c.input.types));
-    // Each type stream's hash stream, and its record count before the patch.
     let mut hash_streams = [0; 2];
     // Each type stream's hash stream, read once: its block offsets index the
     // records in parallel, and appended records keep its old hashes.

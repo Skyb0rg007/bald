@@ -1,4 +1,3 @@
-//! Checked PE image dimensions.
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context_message as int_context_message;
 pub fn checked_align_up(value: u64, alignment: u64) -> Result<u64> {

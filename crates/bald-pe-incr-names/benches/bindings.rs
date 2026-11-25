@@ -1,4 +1,3 @@
-//! Binding decode and cleanup; wire construction and fingerprinting are untimed.
 use bald_cache_codec::Cursor;
 use bald_pe_incr_names::dynamic::read_names;
 use std::{hint::black_box, time::Instant};

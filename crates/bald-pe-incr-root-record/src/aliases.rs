@@ -1,4 +1,3 @@
-//! Preserve the resolver's actual global provider before walking alias edges.
 use crate::{Inputs, name_key};
 use bald_pe_incr_roots::Action;
 enum Direct {

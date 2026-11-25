@@ -1,4 +1,3 @@
-//! Complete definition-file generation and teardown, input setup untimed.
 use bald_pe_implib::{definition_file, lld_link_definition_file};
 use bald_pe_write_types::{ExportRenames, ExportSymbol};
 use std::{hint::black_box, time::Instant};

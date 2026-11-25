@@ -96,7 +96,6 @@ pub fn finish<'link>(
             .extend(definition.excluded_symbols.iter().map(|name| bald_input_file_name::encode(name).into_owned()));
     }
     if pe_args.lld_link || ld_lld {
-        // Every section of every object: in parallel.
         objects.par_iter_mut().for_each(|object| {
             for section in 0..object.sections.len() {
                 if object.sections[section].characteristics & bald_coff_types::IMAGE_SCN_LNK_INFO != 0 {

@@ -1,5 +1,3 @@
-//! Fast-relink inspection and persistence routing.
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InspectionRoute {
     Serial,

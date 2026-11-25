@@ -1,4 +1,3 @@
-//! Replaying only authenticated, unchanged private weak-duplicate diagnostics.
 use crate::{GroupInfo, Roots, facts::Owner};
 use bald_input_cache_state::CacheRead;
 use bald_pe_incr_state::state::{State, name_key};

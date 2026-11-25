@@ -1,5 +1,3 @@
-//! The exception table a re-placing patch rebuilds around the objects it
-//! lays out again.
 use bald_pe_incr_image::image;
 use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::{DIRECTORY_EXCEPTION, Headers};

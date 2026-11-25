@@ -1,4 +1,3 @@
-//! Canonical IAT spellings retained for requests through derived source names.
 use std::collections::BTreeMap;
 const ROW: usize = 24;
 #[derive(Clone, Copy)]

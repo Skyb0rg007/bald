@@ -123,7 +123,6 @@ impl<'a> FileCx<'a> {
     pub fn with_flag(&self, global: Option<GlobalId>, flag: u8) -> Option<GlobalId> {
         global.filter(|g| self.global_flags[g.index()] & flag != 0)
     }
-    /// Symbol `si`'s name, for diagnostics.
     #[cold]
     fn symbol_name(&self, si: usize) -> String {
         self.obj.sym_display_name(si).into_owned()
@@ -157,7 +156,6 @@ impl Site<'_> {
     pub fn rtype(&self) -> u32 {
         self.rela.rtype()
     }
-    /// The symbol's index in the object.
     #[inline(always)]
     pub fn si(&self) -> usize {
         SymbolId::from_u32(self.rela.sym()).index()
@@ -233,13 +231,11 @@ impl Site<'_> {
         target_moves(self.cx.obj, self.cx.global_flags, self.gidx(), self.si())
     }
 
-    /// The symbol's name, for diagnostics.
     #[inline(always)]
     pub fn symbol_name(&self) -> String {
         self.cx.symbol_name(self.si())
     }
 
-    /// The section's contents.
     #[inline(always)]
     pub fn section_bytes(&self) -> Result<&[u8]> {
         self.cx.obj.section_bytes(self.shndx)

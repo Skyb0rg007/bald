@@ -1,4 +1,3 @@
-//! Refresh loader directory roots after the owning contributions are relocated.
 pub mod fixed;
 pub mod guard;
 pub mod template;

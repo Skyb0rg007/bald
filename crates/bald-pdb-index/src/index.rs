@@ -1,5 +1,4 @@
-//! Global/public name indexes and the public address map. The on-disk GSI
-//! buckets use 12-byte inflated hash-record offsets, but 8-byte wire records.
+//! On-disk GSI buckets use 12-byte inflated hash-record offsets, but 8-byte wire records.
 use crate::types::{cstring_end, numeric_end, record_iter, u16_at, u32_at};
 use anyhow::{Context, Result, ensure};
 use bald_parallel_write::SharedMut;
@@ -159,7 +158,6 @@ pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
     finish_hash_stream(out, bitmap, buckets)
 }
 
-/// Seal GSI hash records with their common header, bucket bitmap and offsets.
 pub fn finish_hash_stream(mut out: Vec<u8>, bitmap: [u32; 129], buckets: Vec<u8>) -> Result<Vec<u8>> {
     put32(&mut out, 0, u32::MAX);
     put32(&mut out, 4, 0xeffe0000u32 + 19990810);

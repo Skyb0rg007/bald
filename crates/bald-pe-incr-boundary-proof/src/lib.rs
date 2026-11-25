@@ -1,4 +1,3 @@
-//! Sparse-owner proofs of the relative order and alignment of private boundaries.
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_comdat::Comdat;

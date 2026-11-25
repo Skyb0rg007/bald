@@ -1,4 +1,3 @@
-//! Absolute words aimed at thread-local storage that need no dynamic record.
 use bald_input_types::{FileRef, SectionRelocationId};
 use bald_resolve_types::{Definition, Resolution};
 

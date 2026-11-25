@@ -1,4 +1,3 @@
-//! Normalize one injected-source path; fixture creation and fingerprints are untimed.
 use bald_pdb_model::injected::virtual_name;
 use std::{hint::black_box, time::Instant};
 

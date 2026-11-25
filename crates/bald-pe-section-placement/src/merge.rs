@@ -1,4 +1,3 @@
-//! Merge ordinary output sections while retaining input symbol/relocation sites.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA};

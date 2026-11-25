@@ -1,4 +1,3 @@
-//! Module-definition parsing as lld-link 23 and GNU ld read it.
 mod common;
 
 use bald_pe_definition::parse_module_definition;

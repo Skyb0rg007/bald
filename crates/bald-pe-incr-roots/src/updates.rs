@@ -1,4 +1,3 @@
-//! Sparse current source policies; immutable root directories remain borrowed.
 use crate::{Action, Roots};
 use bald_cache_codec::{Cursor, write_usize};
 impl Roots<'_> {

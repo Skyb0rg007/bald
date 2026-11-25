@@ -1,4 +1,3 @@
-//! The lld-link options the PE driver applies to its inputs and settings.
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;
 use bald_coff::CoffObject;

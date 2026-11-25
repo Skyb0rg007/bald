@@ -1,4 +1,3 @@
-//! A movable binding may request targeted replay before declining the patch.
 use bald_relink_reason::Decline;
 
 pub struct Refusal {

@@ -1,4 +1,3 @@
-//! Retire generated auto-import ownership before a real definition is placed.
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_incr_model::Resolved;

@@ -1,4 +1,3 @@
-//! Build PE relocation blocks; construction and output fingerprint are untimed.
 use bald_pe_write_reloc::build_reloc;
 use std::{hint::black_box, time::Instant};
 

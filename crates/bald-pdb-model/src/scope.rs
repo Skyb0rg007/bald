@@ -1,5 +1,3 @@
-//! How CodeView symbol records nest.
-
 /// What closes a CodeView symbol scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nesting {

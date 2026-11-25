@@ -1,4 +1,3 @@
-//! Relocation kinds that require one canonical IFUNC address.
 /// Direct addresses of locally bound IFUNCs use a canonical IPLT in LLD.
 pub fn is_direct(machine: u16, kind: u32) -> bool {
     use bald_elf_types::{

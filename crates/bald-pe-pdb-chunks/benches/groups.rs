@@ -1,4 +1,3 @@
-//! Group construction and destruction, with borrowed inputs prepared untimed.
 use bald_pe_pdb_chunks::{Member, groups};
 use std::{hint::black_box, time::Instant};
 

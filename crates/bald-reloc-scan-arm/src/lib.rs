@@ -1,7 +1,4 @@
-//! 32-bit ARM relocation scan: what each relocation needs from the link — a
-//! GOT slot, a PLT entry, a dynamic relocation — and a refusal, by name, for
-//! every type the ARM writer does not carry out. The classification follows
-//! mold's `arch-arm32.cc`.
+//! The classification follows mold's `arch-arm32.cc`.
 
 use anyhow::Result;
 use bald_elf_abi::Rela;

@@ -1,4 +1,3 @@
-//! Definition-file parsing; fixture construction and fingerprinting are untimed.
 use bald_pe_definition::parse_module_definition;
 use std::{fmt::Write, hint::black_box, time::Instant};
 

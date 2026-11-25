@@ -1,5 +1,3 @@
-//! Rebuilding `.reloc` and `.pdata` around a patch's changed ranges.
-
 /// The base relocations in `table`: (site RVA, IMAGE_REL_BASED_* kind),
 /// without the ABSOLUTE padding entries.
 pub fn parse_relocs(table: &[u8]) -> Option<Vec<(u64, u16)>> {

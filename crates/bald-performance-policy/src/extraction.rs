@@ -1,5 +1,3 @@
-//! Archive extraction representation and sharding routes.
-
 #[derive(Clone, Copy)]
 pub struct ExtractionPolicy {
     lazy_shard_min_definitions: usize,

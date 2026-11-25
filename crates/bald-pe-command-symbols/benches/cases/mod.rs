@@ -1,4 +1,3 @@
-//! Full LTO-reference redirection; fixture construction and parsing untimed.
 use bald_coff::CoffObject;
 use bald_pe_command_symbols::redirect::redirect_definitions;
 use rustc_hash::FxHashMap;

@@ -1,4 +1,3 @@
-//! One automatic-export predicate shared by GC, safe ICF and export emission.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AutoExportFilter<'a> {
     pub lld: bool,
@@ -67,7 +66,6 @@ impl AutoExportFilter<'_> {
         true
     }
 
-    /// Whether `object` is one of the modules.
     pub fn module(self, object: &str) -> bool {
         let member = object.strip_suffix(')').and_then(|inner| inner.rsplit_once('(').map(|(_, member)| member));
         (self.modules.iter()).any(|name| name == object || Some(name.as_str()) == member)

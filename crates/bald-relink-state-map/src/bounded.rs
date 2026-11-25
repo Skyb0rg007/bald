@@ -1,4 +1,3 @@
-//! Ordered frontier lookup without materializing an entire dependency group.
 use crate::base::{Base, Branch};
 use crate::{Id, Node, Tree, empty, prefix};
 use std::sync::Arc;

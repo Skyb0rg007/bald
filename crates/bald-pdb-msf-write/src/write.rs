@@ -1,6 +1,3 @@
-//! Write MSF (PDB container) files: page size choice, page allocation
-//! with the free-page maps every interval reserves, and parallel page
-//! writes balanced across threads.
 use anyhow::{Context, Result, bail, ensure};
 use bald_error::implementation::integer_context as int_context;
 use bald_pdb_model::{push32, put32};
@@ -196,7 +193,6 @@ pub fn write_msf(
             let shared = bald_parallel_write::SharedMut::new(out);
             // Bound mapped-page fault concurrency on Windows. More writers
             // can spend substantially more CPU time contending in the kernel.
-            // Other platforms retain one independently scheduled job per chunk.
             let batches = if cfg!(windows) {
                 balanced_batches(jobs.iter().map(|(stream, _)| stream.len()), 4)
             } else {

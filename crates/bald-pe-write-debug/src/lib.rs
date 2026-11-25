@@ -1,5 +1,3 @@
-//! PE CodeView and PDB data collection.
-
 mod gc;
 
 use anyhow::{Context, Result, bail};

@@ -1,4 +1,3 @@
-//! COFF relocations applied to CodeView data, including synthetic targets.
 use anyhow::{Context as _, Result};
 use bald_coff::CoffObject;
 use bald_coff_types::{

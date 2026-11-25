@@ -1,4 +1,3 @@
-//! Independent PE candidate content and relocation-shape analysis.
 use bald_coff::CoffObject;
 use bald_relink_reuse::{Key, Session};
 pub fn seed(session: Option<&Session>, object: &CoffObject<'_>, si: usize, build: impl FnOnce() -> u64) -> u64 {

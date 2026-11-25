@@ -723,7 +723,6 @@ fn sort_linker(rows: &mut [LinkerSymbol<'_>]) {
         return;
     }
     // Native bytes hold the numeric prefix without u128 alignment padding.
-    // This one allocation remains 20 bytes per row, like the prior scratch.
     struct Key {
         prefix: [u8; 16],
         index: u32,

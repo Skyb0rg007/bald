@@ -1,4 +1,3 @@
-//! Complete public resource conversion, including output/warning destruction.
 use bald_args_pe::PeArgs;
 use bald_input_cache_state::CacheRecorder;
 use bald_pe_resources::resources::build;

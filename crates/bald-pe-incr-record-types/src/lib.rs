@@ -1,4 +1,3 @@
-//! Full-link source views shared by PE proof producers.
 #![forbid(unsafe_code)]
 use bald_coff::CoffObject;
 use bald_pe_write_plan::Def;
@@ -28,7 +27,6 @@ pub struct Inputs<'r, 'a> {
     /// Per object, its PDB type-merge state, if recorded.
     pub pdb_states: &'r [Vec<u8>],
     pub image: &'r [u8],
-    /// The entry point's name.
     pub entry: &'r str,
     /// `/IGNORE:4217`: no local import warns.
     pub ignore_local_imports: bool,

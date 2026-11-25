@@ -1,4 +1,3 @@
-//! Restore sealed PE side outputs while guarding external non-map edits.
 use bald_input_cache_state::{CacheCommit, CacheRead};
 use bald_output_side::{SideOutputs, output_proof, read_bounded, save_bytes};
 use bald_pe_driver_types::LinkRequest;

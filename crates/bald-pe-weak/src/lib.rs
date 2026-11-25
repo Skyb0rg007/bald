@@ -1,4 +1,3 @@
-//! One weak-external choice shared by PE reachability and address resolution.
 pub mod duplicates;
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;

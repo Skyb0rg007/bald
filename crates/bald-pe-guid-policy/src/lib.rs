@@ -1,4 +1,3 @@
-//! Stable, exhaustive PE image/PDB policy identity without hashing the image again.
 #![forbid(unsafe_code)]
 use bald_pe_guid::GuidHash;
 use bald_pe_write_plan::{DebugPlan, PeOptions};

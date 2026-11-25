@@ -1,4 +1,3 @@
-//! Relocate a re-placed object and write it into the image.
 use bald_coff::CoffObject;
 use bald_coff_types::SymbolId;
 use bald_coff_types::{IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_SYM_ABSOLUTE};

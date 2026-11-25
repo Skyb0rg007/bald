@@ -1,4 +1,3 @@
-//! Repair only the image fields owned by changed, explicitly proved roots.
 pub mod aliases;
 pub mod private;
 use bald_pe_incr_image::image::Image;

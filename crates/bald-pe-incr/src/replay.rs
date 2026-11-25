@@ -1,4 +1,3 @@
-//! Retry a placement request with only its proved unchanged callers added.
 use crate::{Miss, Patched};
 use bald_pe_incr_live_users::source::{Input, Sources};
 use bald_pe_incr_pdb::PdbInput;

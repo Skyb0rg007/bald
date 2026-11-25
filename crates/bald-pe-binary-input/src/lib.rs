@@ -1,4 +1,3 @@
-//! GNU binary inputs represented as ordinary COFF data and absolute symbols.
 #![forbid(clippy::pub_use)]
 use anyhow::{Context, Result};
 use bald_coff_types::{

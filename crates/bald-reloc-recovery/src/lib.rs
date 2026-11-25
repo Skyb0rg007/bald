@@ -1,4 +1,3 @@
-//! Cold, dispatcher-backed discovery of direct-address recovery sites.
 pub mod excluded;
 pub mod filter;
 pub mod preflight;

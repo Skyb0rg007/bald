@@ -1,4 +1,3 @@
-//! PDB name comparisons, with fixtures and fingerprints outside the timer.
 use bald_pdb_index::index::compare;
 use std::{hint::black_box, time::Instant};
 

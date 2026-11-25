@@ -1,5 +1,3 @@
-//! i386 relocation demand scan.
-
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_types::{

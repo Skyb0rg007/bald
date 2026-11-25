@@ -1,4 +1,3 @@
-//! Ragged graph-table construction; fixture setup and fingerprinting are untimed.
 use bald_ragged_table::RaggedTable;
 use std::{hint::black_box, time::Instant};
 

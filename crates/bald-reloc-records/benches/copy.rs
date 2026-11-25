@@ -1,4 +1,3 @@
-//! Full table materialization, including allocation, copying and destruction.
 use bald_elf_abi::Rela;
 use bald_reloc_records::{CompactRela, Relocations};
 use std::{hint::black_box, time::Instant};

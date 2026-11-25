@@ -1,4 +1,3 @@
-//! File-backed RVA reads with a cached export-section mapping.
 use super::u32_at;
 
 pub(super) struct Mapping<'a> {

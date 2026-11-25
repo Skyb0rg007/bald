@@ -1,4 +1,3 @@
-//! GNU generated PLT unwind records, describing the actual instruction streams.
 mod ppc32;
 mod ppc64;
 pub mod ppc64_stubs;

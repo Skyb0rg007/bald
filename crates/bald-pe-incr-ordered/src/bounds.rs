@@ -1,4 +1,3 @@
-//! Exact owned group bounds, including unchanged unrelated contributions.
 use bald_pe_incr_model::FIXED_RUN;
 use bald_pe_incr_ordered_state::Row;
 use bald_pe_incr_state::state::State;

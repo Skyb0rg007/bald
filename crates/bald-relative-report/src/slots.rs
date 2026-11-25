@@ -1,4 +1,3 @@
-//! Slot records inherit the first live input reference's diagnostic provenance.
 use anyhow::Result;
 use bald_elf_arch_dynamic::{r_irelative, r_relative};
 use bald_elf_types::{Arch, SHF_ALLOC};

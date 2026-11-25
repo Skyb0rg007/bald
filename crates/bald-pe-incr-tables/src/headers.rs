@@ -1,5 +1,3 @@
-//! A PE32 or PE32+ image's headers, as the fields a patch reads and rewrites.
-
 use bald_binary_read::{read_u16_le, read_u32_le};
 pub const DIRECTORY_EXCEPTION: usize = 3;
 pub const DIRECTORY_BASERELOC: usize = 5;

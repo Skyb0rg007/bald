@@ -1,4 +1,3 @@
-//! Complete archive writing and teardown; parser checks and fixtures untimed.
 use bald_coff_archive::{Archive, Member};
 use bald_pe_implib_archive::write_named;
 use std::{hint::black_box, time::Instant};

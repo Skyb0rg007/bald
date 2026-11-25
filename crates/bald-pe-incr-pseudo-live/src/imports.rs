@@ -1,4 +1,3 @@
-//! Activate only bare data names whose archive-order provider is recorded.
 use bald_pe_incr_pseudo_state::View;
 use bald_pe_incr_state::state::State;
 use bald_relink_reason::Decline;

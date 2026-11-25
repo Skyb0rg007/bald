@@ -1,6 +1,3 @@
-//! A patch's edits of what a PDB records for the linker itself: the
-//! `* Linker *` module's `S_SECTION` and `S_COFFGROUP` records and its
-//! contributions, and the `Import:<dll>` modules of import thunks.
 mod groups;
 use std::borrow::Cow;
 pub mod modules;
@@ -14,7 +11,6 @@ pub struct NewThunk {
     pub dll: String,
     pub library: String,
     pub thunk: ImportThunk,
-    /// Its output section's characteristics.
     pub characteristics: u32,
 }
 

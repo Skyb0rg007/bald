@@ -1,6 +1,3 @@
-//! A module's recorded PDB type state: its type records (or their
-//! digest), names, type-index map and ownership proof, as incremental PDB
-//! patches read and write it.
 use anyhow::{Result, ensure};
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_codeview_types::{self as types, FIRST, Index, Map, Space};

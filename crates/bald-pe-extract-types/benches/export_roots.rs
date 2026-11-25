@@ -1,4 +1,3 @@
-//! Extract COFF export roots; fixture generation and fingerprinting are untimed.
 use bald_pe_extract_types::coff_local_export_target;
 use std::{hint::black_box, time::Instant};
 

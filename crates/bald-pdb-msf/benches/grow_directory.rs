@@ -1,4 +1,3 @@
-//! Grow one stream among retained PDB streams; setup and verification are untimed.
 use bald_pdb_msf::msf::Reader;
 use bald_pdb_msf_write::write::build_msf_with_block_size;
 use std::{collections::BTreeMap, hint::black_box, time::Instant};

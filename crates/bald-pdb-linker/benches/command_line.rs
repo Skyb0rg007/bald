@@ -1,4 +1,3 @@
-//! Complete PDB command-line rendering; construction and fingerprints are untimed.
 use bald_pdb_linker::command_line;
 use std::{hint::black_box, time::Instant};
 

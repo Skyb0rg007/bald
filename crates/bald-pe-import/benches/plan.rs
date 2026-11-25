@@ -1,4 +1,3 @@
-//! Complete PE import planning and plan destruction; inputs/wire checks are untimed.
 use bald_pe_import::{Needed, delay, plan, plan_mixed, write};
 use std::{hint::black_box, time::Instant};
 

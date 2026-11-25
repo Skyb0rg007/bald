@@ -1,4 +1,3 @@
-//! Immutable, lazily read source/placement blueprints for ordered PE groups.
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use std::sync::Arc;
 

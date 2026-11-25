@@ -1,4 +1,3 @@
-//! Windows module-definition parser retaining byte-string export identities.
 use anyhow::{Context, Result, bail, ensure};
 use bald_pe_definition_dotted as dotted;
 use bald_pe_definition_types::{DefImport, DefSection, ModuleDefinition};
@@ -448,7 +447,6 @@ fn export_spec(source: &str, tokens: &[(usize, Token)], at: &mut usize, gnu: boo
         // An `@` word GNU ld reads as a name, a fastcall `@name@N`, starts
         // the next export, as in lld-link.
         if quoted || !(gnu_ordinal(option) || keyword.is_some()) {
-            // The next export.
             break;
         }
         if keyword == Some("NONAME") && !gnu {

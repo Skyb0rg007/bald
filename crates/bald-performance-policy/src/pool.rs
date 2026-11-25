@@ -1,9 +1,6 @@
-//! Conservative Linux ARM routing for a fully priced, moderate large link.
-
 /// Avoid the measured 32-worker fault/scheduling cliff for 1–2 GiB links.
 /// The caller has already preserved explicit thread choices and proved the
 /// complete input census. Many-object and multi-GiB links retain their route.
-/// Existing outputs and explicit choices are excluded by the caller.
 pub fn arm_fresh_single_workers(bytes: u64, inputs: usize, current_workers: usize) -> Option<usize> {
     (current_workers == 32 && (512..16_384).contains(&inputs) && ((1 << 30)..(2 << 30)).contains(&bytes)).then_some(16)
 }

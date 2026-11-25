@@ -1,4 +1,3 @@
-//! PE guards around the shared null-link proof and commit machinery.
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
@@ -248,7 +247,7 @@ fn patch(
     }
     // Direct provenance distinguishes compiler units from thin-library
     // dependencies whose filenames also end in .rcgu.o. Index only the direct
-    // manifest, replacing the old set of every noted dependency.
+    // manifest.
     for _ in 0..notes.counts.misses {
         notes.cursor.next_path().ok_or(CACHE)?;
     }

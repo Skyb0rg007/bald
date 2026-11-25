@@ -1,4 +1,3 @@
-//! Whole archives, lazy objects and optional symbol roots.
 use anyhow::{Context, Result};
 use bald_coff_archive as coff_archive;
 use bstr::BString;

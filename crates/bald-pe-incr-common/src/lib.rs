@@ -1,4 +1,3 @@
-//! Owned storage for coalesced COMMON bindings, separate from input sections.
 #![forbid(unsafe_code)]
 pub mod codec;
 pub mod storage;

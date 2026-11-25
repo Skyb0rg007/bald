@@ -1,7 +1,3 @@
-//! The PE export table's requests: collected from directives, the command
-//! line and `.def` files, matched to the symbols they export, and given
-//! ordinals.
-
 use anyhow::{Context, Result, bail};
 use bstr::{BStr, BString, ByteSlice};
 use rustc_hash::FxHashMap;

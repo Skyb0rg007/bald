@@ -1,4 +1,3 @@
-//! Bounded overlap queries that preserve the caller's operation order.
 #![forbid(unsafe_code)]
 use std::ops::Range;
 #[derive(Clone, Copy)]

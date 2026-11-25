@@ -1,4 +1,3 @@
-//! Authenticated logical archive order with stable physical owner indices.
 #![forbid(unsafe_code)]
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;

@@ -86,7 +86,6 @@ fn indexed_and_small_merges_preserve_first_matches_and_insertion_anchors() {
         for incoming in [0, 1, 16, 17, 64] {
             let mut records = vec![section(2), section(1)];
             for i in 0..old_count {
-                // Repeated keys at different positions, with distinct extents.
                 let key = i * 73 % 37;
                 let group = CoffGroup {
                     section: (1 + key % 3) as u16,

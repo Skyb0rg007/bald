@@ -1,6 +1,5 @@
 use bald_pe_export_request::ExportRequest;
 
-// Retain the old grammar fixtures while asserting the structured parser's fields.
 pub fn specs(requests: &[ExportRequest]) -> Vec<String> {
     requests
         .iter()

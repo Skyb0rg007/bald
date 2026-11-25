@@ -1,4 +1,3 @@
-//! Import jumps shared by full and incremental PE links.
 use anyhow::{Context, Result};
 use bald_error::implementation::integer_context as int_context;
 

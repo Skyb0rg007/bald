@@ -1,4 +1,3 @@
-//! Per-object PE symbol-address work.
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_write_plan::{Def, NO_RVA};
@@ -95,8 +94,7 @@ fn fresh<'a, const EMPTY: bool, const WIDE: bool, const ALIASES: bool>(
     (local, events)
 }
 /// Computing an object's symbol addresses is one pass over its symbol
-/// table. Retaining them hashed the same table and decoded a JSON copy:
-/// 42M instructions against 2.6M fresh on Rust's MinGW std link.
+/// table: caching them was far slower than recomputing.
 pub fn events<'a>(
     index: usize,
     o: &'a CoffObject<'a>,

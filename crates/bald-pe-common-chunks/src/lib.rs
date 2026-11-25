@@ -1,4 +1,3 @@
-//! LLD's input-order history of COFF common allocations.
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};

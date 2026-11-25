@@ -48,8 +48,6 @@ fn plt() -> PltSections {
 #[test]
 fn overflowing_attach_keeps_its_literal_error_payload() {
     let mut eh = EhFrames { input: Input::Gnu, size: u64::MAX, ..Default::default() };
-    // CIE offsets are generated internally; a reused-CIE constructor is no
-    // longer public. Exercise the actual checked construction boundary instead.
     let error =
         bald_plt_unwind::attach(&mut eh, plt(), &[section(b".plt", 32)], (Arch::X86_64, &[], Hints::NONE)).unwrap_err();
     assert_eq!(error.downcast_ref::<&str>(), Some(&"generated PLT unwind size overflows"));

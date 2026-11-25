@@ -1,4 +1,3 @@
-//! Bind unresolved ELF names after native symbol resolution.
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_elf_types::{Arch, STT_TLS};
 use bald_input_types::{DsoId, FileRef, GlobalId};

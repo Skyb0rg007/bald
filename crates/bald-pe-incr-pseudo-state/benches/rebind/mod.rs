@@ -1,4 +1,3 @@
-//! Rebind complete ledger metadata; payload/name/scope checks are untimed.
 use bald_pe_incr_pseudo_state::{Site, Table, View, aliases::Alias, record_with_aliases};
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 fn aliases(n: usize) -> Vec<Alias> {

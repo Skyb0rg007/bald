@@ -1,4 +1,3 @@
-//! Named streams and injected source descriptors used by /NATVIS.
 use super::{hash_string_v1, push32, put32};
 use anyhow::{Context, Result, ensure};
 use rustc_hash::FxHashSet;
@@ -82,8 +81,7 @@ pub(crate) fn info_stream(guid: [u8; 16], named: &[(String, u32)]) -> Result<Vec
 }
 
 // Four header/count words, occupancy words and fixed-width key/value rows.
-// Injected-source descriptors have fixed 40-byte values. Size their output
-// without another entry pass; named-stream maps retain their existing writer.
+// Injected-source descriptors have fixed 40-byte values.
 fn table_buffer<const N: usize>(entries: usize, capacity: usize) -> Result<Vec<u8>> {
     let bytes = N
         .checked_add(4)

@@ -1,4 +1,3 @@
-//! Decode whole counted row blobs; fixtures and full result checks are untimed.
 use bald_cache_codec::write_usize;
 use bald_pe_incr_ordered_state::{Row, decode_rows, encode_row};
 use std::{hint::black_box, time::Instant};

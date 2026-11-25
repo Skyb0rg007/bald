@@ -1,4 +1,3 @@
-//! The narrow contribution proof shared by recording and fixed-layout replay.
 use bald_cache_codec::{write_blob as blob, write_usize as put};
 use bald_coff::CoffObject;
 use bald_pe_incremental_debug as advanced;

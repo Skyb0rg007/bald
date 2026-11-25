@@ -1,4 +1,3 @@
-//! Replace only changed source scopes; stable body edits preserve the ledger.
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_CLASS_STATIC;
 use bald_pe_incr_pseudo_state::View;

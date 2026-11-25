@@ -1,4 +1,3 @@
-//! Match full-link CFG/SafeSEH metadata selection and resolve current targets.
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC};
 use bald_pe_comdat::Comdat;

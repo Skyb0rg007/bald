@@ -1,4 +1,3 @@
-//! Time the public linker-stream update; fixture generation and hashing are untimed.
 use bald_pdb_incremental_linker::linker_stream;
 use bald_pdb_model::CoffGroup;
 use std::{hint::black_box, time::Instant};

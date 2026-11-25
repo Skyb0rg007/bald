@@ -1,5 +1,3 @@
-//! Deterministic linker reproduction archives.
-
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::path::{Component, Path, PathBuf};

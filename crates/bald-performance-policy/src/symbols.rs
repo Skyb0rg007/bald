@@ -1,5 +1,3 @@
-//! Global- and dynamic-symbol representation and parallelism routes.
-
 #[derive(Clone, Copy)]
 pub struct SymbolPolicy {
     large_table_min_symbols: usize,

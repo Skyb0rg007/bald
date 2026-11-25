@@ -1,4 +1,3 @@
-//! Typed reasons a linking strategy declines before the next strategy runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     State,

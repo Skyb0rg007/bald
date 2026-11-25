@@ -1,4 +1,3 @@
-//! Byte-preserving symbol naming for GNU and LLD import libraries.
 use bald_coff_archive::{IMPORT_NAME_NAME, IMPORT_NAME_NOPREFIX, IMPORT_NAME_UNDECORATE};
 use bald_coff_types::IMAGE_FILE_MACHINE_I386;
 use bald_pe_write_types::{ExportSymbol, kill_at_bytes as kill_at, lld_decorated};

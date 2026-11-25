@@ -1,4 +1,3 @@
-//! Bounded source-owner and name-definer rows, authenticated by the derived store.
 use bald_cache_codec::{Cursor, write_u64, write_usize};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {

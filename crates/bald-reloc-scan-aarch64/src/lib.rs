@@ -1,7 +1,3 @@
-//! AArch64 relocation scan: what each relocation needs from the link — a
-//! GOT slot, a PLT entry, an IRELATIVE target, a dynamic relocation — and a
-//! refusal, by name, for every type the AArch64 writer does not carry out.
-
 pub mod tls_models;
 
 use anyhow::{Result, bail};
@@ -83,15 +79,8 @@ fn rtype_name(rtype: u32) -> String {
     bald_elf_reloc_names::rtype_name(bald_elf_types::Arch::Aarch64, rtype)
 }
 
-/// Non-alloc sections (debug info) resolve to link-time values only; their
-/// relocations are applied but never create GOT/dynamic needs — skip them
-/// without touching their relocation records (they are also exempt from
-/// parse's symbol-index validation).
-///
-/// A reference to an STT_GNU_IFUNC symbol resolves to a canonical .iplt
-/// stub whose .igot slot the resolver fills (IRELATIVE). A reference to a
-/// symbol defined in a shared object becomes an import: a call routes
-/// through the PLT (JUMP_SLOT), a GOT load through a GLOB_DAT slot.
+/// Non-alloc (debug) sections are skipped without reading their relocation
+/// records, which are also exempt from parse's symbol-index validation.
 struct Aarch64<'a> {
     tls_models: u8,
     /// A PIE or a shared library: the image moves as a whole.
@@ -356,13 +345,9 @@ impl RelocScan for Aarch64<'_> {
             {
                 return Err(pc_relative_error(*s, shared));
             }
-            // Executable code forms a symbol's address with a relative
-            // word, adrp/add, or a direct load. Against a DSO import it must
-            // supply that address out of the executable's own image: a
-            // canonical PLT for a function, a copy relocation for data,
-            // exactly as GNU ld does. Recorded as both, because Direct is
-            // what creates the copy or the PLT entry and AbsRef is what
-            // publishes the stub as the symbol's process-wide address.
+            // An executable's PC-relative address of a DSO import needs a
+            // canonical PLT or copy, as in GNU ld: Direct creates it, AbsRef
+            // publishes it as the symbol's process-wide address.
             R_AARCH64_ADR_PREL_LO21
             | R_AARCH64_LD_PREL_LO19
             | R_AARCH64_ADR_PREL_PG_HI21
@@ -452,16 +437,9 @@ impl RelocScan for Aarch64<'_> {
             R_AARCH64_TLSLD_ADR_PREL21..=R_AARCH64_TLSLD_ADD_LO12_NC => {
                 return local_dynamic(*s, out);
             }
-            // TLS general-dynamic via TLSDESC (clang's default for -fpic).
-            // A shared library keeps the 16-byte descriptor the loader
-            // resolves via R_AARCH64_TLSDESC. An executable relaxes the
-            // sequence: to initial-exec (a TP-offset GOT slot) for an
-            // imported thread-local, or to local-exec (no GOT) otherwise.
-            // Anchor the GOT need on ADR_PAGE21; the paired relocations
-            // reference the same slot and dedup to it. An imported or
-            // preemptible thread-local needs a dynsym entry in either mode:
-            // symbolic R_AARCH64_TLSDESC in a library, or
-            // R_AARCH64_TLS_TPREL64 in an executable.
+            // TLSDESC: an executable relaxes to initial-exec for an
+            // imported thread-local, else local-exec. The GOT need anchors
+            // on ADR_PAGE21; the paired relocations name the same slot.
             R_AARCH64_TLSDESC_ADR_PAGE21 => {
                 self.tls_models |= 2;
                 tls_descriptor(s, out, self.lld, self.initial_exec);
@@ -499,12 +477,8 @@ impl RelocScan for Aarch64<'_> {
                 self.tls_models |= 2;
                 return general_dynamic(*s, out, self.initial_exec);
             }
-            // A call to an imported function — or, in a shared library, to
-            // a preemptible export of this library — routes through a PLT
-            // entry so the loader can bind (and interpose) it; a call to a
-            // non-preemptible local target stays direct. Keyed on
-            // interposable_gidx so intra-DSO calls to exported functions
-            // stay interposable (LD_PRELOAD, operator-new replacement).
+            // Keyed on interposable_gidx so intra-DSO calls to exported
+            // functions stay interposable (LD_PRELOAD, operator-new).
             R_AARCH64_JUMP26 | R_AARCH64_CALL26 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 | R_AARCH64_PLT32 => {
                 if s.cx.common.lld {
                     s.not_absolute(rtype_name)?;
@@ -513,16 +487,8 @@ impl RelocScan for Aarch64<'_> {
                 }
                 out.call(s);
             }
-            // GOT-relative: the code loads the symbol's address from a
-            // GOT slot. For a locally defined non-preemptible target the
-            // writer stores the absolute address (or a RELATIVE reloc in a
-            // PIE); for an import *or a preemptible export of this shared
-            // library* (e.g. a vague-linkage vtable), a GLOB_DAT slot the
-            // loader fills — so the address can be interposed and stays
-            // consistent process-wide. Keyed on interposable_gidx, not just
-            // DSO imports, or the vtable's GOT slot goes unrelocated.
-            // `--no-relax`, or a target out of ADRP's reach from some
-            // relaxed site in an earlier layout, keeps every slot.
+            // Keyed on interposable_gidx, not just DSO imports, or a shared
+            // library's preemptible vtable's GOT slot goes unrelocated.
             // A literal load of the slot (`-mcmodel=tiny -fpic`): never
             // relaxed, as in GNU ld and lld.
             R_AARCH64_GOT_LD_PREL19 | R_AARCH64_GOTPCREL32 => out.got_address(s),

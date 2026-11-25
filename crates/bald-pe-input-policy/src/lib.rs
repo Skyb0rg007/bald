@@ -1,4 +1,3 @@
-//! PE input identity and deliberately empty GNU script fragments.
 mod buckets;
 mod identity;
 use anyhow::{Result, ensure};

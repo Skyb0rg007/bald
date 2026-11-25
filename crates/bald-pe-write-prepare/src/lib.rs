@@ -1,4 +1,3 @@
-//! Input-section planning for the PE image writer.
 use bstr::BString;
 pub mod data_crcs;
 pub mod synthetics;

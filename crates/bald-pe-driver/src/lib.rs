@@ -1,4 +1,3 @@
-//! PE/COFF linker-driver orchestration.
 use anyhow::Result;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_load::InputContext;

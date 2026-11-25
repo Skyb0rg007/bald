@@ -1,4 +1,3 @@
-//! PE entry-point spelling and subsystem inference.
 pub mod import_only;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_write_plan::{SUBSYSTEM_CONSOLE, SUBSYSTEM_GUI};

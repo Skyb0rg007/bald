@@ -1,4 +1,3 @@
-//! Retain in-slot contribution proofs only where they can add capabilities.
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_write_plan::PeOptions;

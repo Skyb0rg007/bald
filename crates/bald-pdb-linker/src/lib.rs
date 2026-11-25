@@ -99,7 +99,6 @@ pub fn section_record(
     finish_symbol_record(out, record)
 }
 
-/// S_COFFGROUP.
 pub fn group_record(out: &mut Vec<u8>, group: &CoffGroup) -> Result<()> {
     let record = begin_symbol_record(out, 0x1137);
     push32(out, group.size);

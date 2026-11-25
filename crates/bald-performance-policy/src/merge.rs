@@ -1,5 +1,3 @@
-//! SHF_MERGE and section-binning strategy selection.
-
 #[derive(Clone, Copy)]
 pub struct MergePolicy {
     large_shards_min_bytes: u64,

@@ -1,4 +1,3 @@
-//! Compact correctness records made from a cold link's actual input ledger.
 use bald_args_types::Args;
 use bald_cache_session_config::Recovery;
 use bald_env::CacheMode;

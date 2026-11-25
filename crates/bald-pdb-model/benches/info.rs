@@ -1,4 +1,3 @@
-//! Build the complete PDB info stream; fixtures and fingerprints are untimed.
 use bald_pdb_model::info_stream;
 use std::{hint::black_box, time::Instant};
 

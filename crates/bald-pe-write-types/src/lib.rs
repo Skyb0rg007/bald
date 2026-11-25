@@ -1,4 +1,3 @@
-//! Shared PE writer output records.
 pub mod bounds;
 mod native;
 pub mod pdb;
@@ -78,7 +77,6 @@ pub struct RangeThunk {
     pub out: OutputSectionId,
     pub off: u64,
     // Branch addends are multiples of four; bit zero records the writer.
-    // This keeps the slot the same size as the old (out, off, write) record.
     addend_and_write: i32,
 }
 impl RangeThunk {

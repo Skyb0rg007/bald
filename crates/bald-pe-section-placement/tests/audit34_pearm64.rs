@@ -1,4 +1,3 @@
-//! lld-link's default /MERGE rules.
 use bald_coff::CoffObject;
 use bald_pe_section_plan::{DefaultMerges, Discovered};
 

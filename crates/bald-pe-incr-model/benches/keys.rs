@@ -1,4 +1,3 @@
-//! Complete section-key construction; object parsing and fingerprinting are untimed.
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_COMDAT_SELECT_ANY;
 use bald_pe_comdat::Comdat;

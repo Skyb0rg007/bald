@@ -1,4 +1,3 @@
-//! Exact base-relocation placement before deferred DWARF image sections.
 #![forbid(clippy::pub_use)]
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;

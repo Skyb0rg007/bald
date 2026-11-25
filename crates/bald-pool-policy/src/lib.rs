@@ -548,7 +548,6 @@ mod tests {
 
     #[test]
     fn measured_affinity_matrix_is_stable() {
-        // These are workload shapes from the frozen 2/4/8/12-capacity audit.
         let shapes = [
             ("tmux", workload(159, Some(1_121_976)), [2, 4, 4, 4]),
             ("nginx", workload(129, Some(4_810_281)), [2, 4, 8, 8]),

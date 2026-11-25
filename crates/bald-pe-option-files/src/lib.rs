@@ -1,6 +1,3 @@
-//! The files PE options name, read for the link: lld-link's `/STUB` and
-//! `/SECTIONLAYOUT`, and the objects GNU ld's `--exclude-modules-for-implib`
-//! puts into the import library.
 use anyhow::{Context, Result, ensure};
 
 /// lld-link's `/STUB:file`, which must be a DOS program of 64 bytes or

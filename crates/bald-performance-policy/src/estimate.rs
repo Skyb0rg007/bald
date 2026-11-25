@@ -1,5 +1,3 @@
-//! Pre-expansion input-estimation work bounds and shape recognition.
-
 #[derive(Clone, Copy)]
 pub struct EstimatePolicy {
     small_dynamic_max_inputs: usize,

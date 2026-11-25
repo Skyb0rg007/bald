@@ -1,4 +1,3 @@
-//! One publication session for independently proved PE binding frontiers.
 #![forbid(unsafe_code)]
 use bald_input_cache_state::CacheRead;
 use bald_relink_reuse::Session;

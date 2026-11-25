@@ -1,4 +1,3 @@
-//! Archive-order proofs for dormant bare data imports, without source rows.
 use crate::{View, aliases::Alias};
 
 /// Existing active or overridden declarations retain their provenance. New

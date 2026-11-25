@@ -1,5 +1,3 @@
-//! Optional shared cache capacity; unknown topology keeps existing policies.
-
 /// A unified last-level cache covering the inherited CPU mask, or the
 /// current mask when Bald has not changed placement. Multiple cache domains,
 /// missing metadata, and unsupported hosts return `None`. This only reads

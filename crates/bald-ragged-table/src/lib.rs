@@ -1,5 +1,3 @@
-//! Flat storage for tables whose rows have different lengths.
-
 use std::ops::{Index, IndexMut};
 
 pub mod dense;

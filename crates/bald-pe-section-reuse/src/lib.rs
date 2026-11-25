@@ -1,4 +1,3 @@
-//! Dependency-keyed PE reachability and folding results.
 use bald_coff::CoffObject;
 use bald_coff_types::SymbolId;
 use bald_pe_comdat::Comdat;

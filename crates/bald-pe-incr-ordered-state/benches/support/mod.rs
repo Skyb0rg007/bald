@@ -1,4 +1,3 @@
-//! Full public proof construction and update encoding, with untimed decode checks.
 use bald_cache_codec::Cursor;
 use bald_pe_incr_ordered_state::{Groups, Owner, Proof, Row};
 use std::{hint::black_box, time::Instant};

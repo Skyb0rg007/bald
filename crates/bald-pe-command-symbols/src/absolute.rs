@@ -1,4 +1,3 @@
-//! Command-line absolute values outside the COFF record's u32 domain.
 use bald_script_expr::Expr;
 use bald_script_sections::Sections;
 use rustc_hash::FxHashMap;

@@ -1,4 +1,3 @@
-//! GNU auto-imports join the ordinary ordered archive frontier.
 use crate::names::ArchiveNames;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;

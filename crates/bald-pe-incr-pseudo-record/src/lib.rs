@@ -1,4 +1,3 @@
-//! Retain explicit auto-import roots independently of current source sites.
 #![forbid(unsafe_code)]
 use bald_pe_incr_ordered_state::symbol_key;
 use bald_pe_write_plan::PeOptions;

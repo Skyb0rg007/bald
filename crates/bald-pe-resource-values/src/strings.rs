@@ -1,4 +1,3 @@
-//! GNU PE STRINGTABLE block merging.
 #![forbid(clippy::pub_use)]
 use bald_binary_read::read_u16_le as u16_at;
 

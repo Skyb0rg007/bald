@@ -1,4 +1,3 @@
-//! Complete import-library construction and destruction; fixtures/checks are untimed.
 use bald_pe_implib::{dll_import_library, import_library, lld_link_import_library};
 use bald_pe_write_types::ExportSymbol;
 use std::{hint::black_box, time::Instant};

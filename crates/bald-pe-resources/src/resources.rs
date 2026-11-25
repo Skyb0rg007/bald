@@ -23,7 +23,6 @@ pub fn build(
     warnings: &mut Vec<String>,
 ) -> Result<Option<Vec<u8>>> {
     ensure!(opts.manifest_embed || opts.manifest_inputs.is_empty(), "/MANIFESTINPUT requires /MANIFEST:EMBED");
-    // Every section name of every object, in parallel.
     let resource_objects = objects.par_iter().filter(|o| tree::has_resources(o)).count();
     // A lone resource object links as it is; several, or one with `.res`
     // inputs or a manifest, merge into one tree as lld's MinGW mode does.

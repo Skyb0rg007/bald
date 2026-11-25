@@ -1,5 +1,3 @@
-//! Relocation targets nothing resolves, found before relocations apply.
-
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_TYPE_CODE, ShortImport};

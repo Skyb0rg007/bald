@@ -1,4 +1,3 @@
-//! Input COFF definitions and the linker-defined names their references request.
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED};
 use bald_pe_names::names::NameMap;

@@ -1,4 +1,3 @@
-//! Validate image-wide properties before emitting changed contributions.
 use bald_coff::CoffObject;
 use bald_pe_incr_model::permission_routing_changed;
 use bald_pe_incr_place::place::{Layout, output_named};

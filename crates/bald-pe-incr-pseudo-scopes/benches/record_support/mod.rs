@@ -1,4 +1,3 @@
-//! Clone consumed input, record the entire scope proof and drop the result.
 use bald_pe_incr_pseudo_scopes::{View, record};
 use std::{collections::BTreeMap, hint::black_box, time::Instant};
 fn fixture(count: usize, width: usize, shape: &str) -> BTreeMap<u32, Vec<u128>> {

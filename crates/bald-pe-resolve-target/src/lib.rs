@@ -1,4 +1,3 @@
-//! PE symbol binding, separated from relocation field encoding.
 #![forbid(clippy::pub_use)]
 mod discarded;
 pub mod import_rva;

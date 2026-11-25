@@ -1,4 +1,3 @@
-//! Zero only newly exposed COMMON bytes within their owned physical storage.
 use crate::{Allocation, Span};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::OutputState;

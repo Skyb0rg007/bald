@@ -1,4 +1,3 @@
-//! Replay only the aliases indexed by a changed terminal provider.
 use bald_pe_incr_state::state::State;
 use std::collections::{BTreeSet, VecDeque};
 

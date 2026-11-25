@@ -1,4 +1,3 @@
-//! Remove address records and lexical scopes owned by discarded code/data.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
 use bald_pdb_model::scope::{ScopeEdge, scope_edge};

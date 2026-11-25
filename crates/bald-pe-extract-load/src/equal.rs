@@ -1,4 +1,3 @@
-//! Reuse validation only after byte equality, retaining distinct input objects.
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_pe_extract_types::ParsedCoff;

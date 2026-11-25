@@ -1,6 +1,3 @@
-//! A patch's edits of the modules lld-link writes for the linker: import
-//! thunks' `Import:<dll>` modules, and the `* Linker *` module's records
-//! and contributions, in a patch's PDB streams.
 use crate::{LinkerEdits, append_thunks, import_stream, modules};
 use anyhow::{Context, Result};
 use bald_codeview_types::{u16_at, u32_at};

@@ -1,4 +1,3 @@
-//! Keep empty boundary definitions and their backing private sections connected.
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_incr_model::{Resolved, keys};

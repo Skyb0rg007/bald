@@ -1,4 +1,3 @@
-//! Coordinate COMDAT selection, reachability, folding and section placement.
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_pe_comdat::{comdat_info, select_with_displaced};

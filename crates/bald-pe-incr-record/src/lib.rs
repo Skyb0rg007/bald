@@ -1,4 +1,3 @@
-//! Record the re-placing patch's state at the end of a full incremental link.
 pub mod fallback;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_EXTERNAL};

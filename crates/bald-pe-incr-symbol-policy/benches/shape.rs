@@ -1,4 +1,3 @@
-//! Complete symbol-shape hashing; object parsing and fixture construction are untimed.
 use bald_coff::CoffObject;
 use bald_pe_incr_symbol_policy::symbol_shape;
 use std::{hint::black_box, time::Instant};

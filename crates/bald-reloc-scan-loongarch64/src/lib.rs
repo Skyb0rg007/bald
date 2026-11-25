@@ -243,7 +243,6 @@ pub fn tlsdesc_form(shared: bool, interposable: bool, got: &GotTable, target: Go
     }
 }
 
-/// The label-difference (ADD/SUB) relocations.
 fn label_difference(rtype: u32) -> bool {
     matches!(
         rtype,

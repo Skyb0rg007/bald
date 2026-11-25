@@ -1,4 +1,3 @@
-//! Public immutable directory construction, authenticated reads and sparse edits.
 use bald_env::CacheMode;
 use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_storage::LinkStorage;

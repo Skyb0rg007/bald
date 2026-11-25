@@ -274,7 +274,6 @@ fn plan_mixed_inner(
     plan_at(&groups, dir_off, dir_size, body_off, iat_off, entry)
 }
 
-/// Serialize the planned `.idata` at image RVA `rva`.
 pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
     write_inner(idata, rva).map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
 }

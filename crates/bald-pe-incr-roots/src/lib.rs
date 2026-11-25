@@ -1,4 +1,3 @@
-//! Exact external-root actions, independent of ordinary object users.
 use bald_cache_codec::{Cursor, write_usize};
 use std::collections::{BTreeMap, BTreeSet};
 pub mod order;

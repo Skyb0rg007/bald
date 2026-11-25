@@ -1,5 +1,3 @@
-//! Plan a MinGW table update from proven current source rows, without rereading
-//! unrelated object files. Native binding resolution classifies each row first.
 #![forbid(unsafe_code)]
 pub mod allocation;
 use bald_pe_incr_model::Resolved;

@@ -1,4 +1,3 @@
-//! Fixed-size, bounded arena rows in the authenticated PE derived store.
 use crate::Arena;
 use bald_cache_codec::Cursor;
 pub fn encode(arena: Arena) -> Option<Vec<u8>> {

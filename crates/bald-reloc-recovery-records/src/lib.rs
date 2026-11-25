@@ -1,4 +1,3 @@
-//! Exact source sites whose invalid direct binding the user chose to retain.
 #![forbid(unsafe_code)]
 use bald_input_types::{GlobalId, InputSectionId};
 

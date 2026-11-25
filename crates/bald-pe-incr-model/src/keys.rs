@@ -1,4 +1,3 @@
-//! Stable contribution identities across edits.
 use bald_coff::CoffObject;
 use bald_pe_comdat::Comdat;
 use rustc_hash::FxHashMap;
@@ -10,9 +9,8 @@ pub fn numbered(role: Option<Comdat<'_>>) -> bool {
 fn append_number(key: &mut Vec<u8>, prefix: &[u8], value: usize) {
     let mut buffer = itoa::Buffer::new();
     let digits = buffer.format(value).as_bytes();
-    // Reserve the full suffix once, just as the old single-slice append did.
-    // Writing the prefix and digits independently without this reservation
-    // could grow a short key twice at a decimal-width boundary.
+    // Reserve once: appending the prefix and digits separately could grow a
+    // short key twice at a decimal-width boundary.
     key.reserve(prefix.len() + digits.len());
     key.extend_from_slice(prefix);
     key.extend_from_slice(digits);

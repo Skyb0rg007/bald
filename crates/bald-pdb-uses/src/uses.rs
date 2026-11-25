@@ -137,7 +137,6 @@ impl<'a> Uses<'a> {
         self.types.len() + self.new_types.len()
     }
 
-    /// The count of TPI record `index`.
     pub fn type_count(&self, index: u32) -> u16 {
         let i = (index - FIRST) as usize;
         match self.changed_types.get(&i) {

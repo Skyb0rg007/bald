@@ -1,5 +1,3 @@
-//! The command-line identities that key the relink cache.
-
 /// FNV-1a over one byte.
 #[inline]
 pub fn hash_byte(h: &mut u64, b: u8) {

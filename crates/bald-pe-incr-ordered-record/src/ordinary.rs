@@ -1,4 +1,3 @@
-//! Ordinary contribution runs retain their original traversal and allocation.
 use super::exception_records;
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;

@@ -1,4 +1,3 @@
-//! Prove a bounded static-data edit against cold placements and the full ledger.
 use bald_args_elf::LinkArgs;
 use bald_fast_relink_plan::{CacheUpdatePlan, FastRelinkMiss, ForeignChanges, ForeignVerdict};
 use bald_input_cache_state::{CacheCommit, CacheRead};

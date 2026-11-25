@@ -1,4 +1,3 @@
-//! Canonical seven-field selected import records and optional current overrides.
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use bald_coff_archive::ShortImport;
 const POLICY: &[u8] = b"bald-image-pdb-guid-policy";

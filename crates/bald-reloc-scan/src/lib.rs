@@ -1,4 +1,3 @@
-//! Architecture-specific relocation classification and demand scanning.
 mod got_demands;
 pub mod x86_errors;
 
@@ -459,7 +458,7 @@ pub enum NarrowField {
     /// Taken: AArch64's checked MOVW groups.
     Accept,
     /// Refused against an undefined weak reference: AArch64 ABS16/ABS32,
-    /// RISC-V R_RISCV_32 (and x86-64's narrow words, Y28-2).
+    /// RISC-V R_RISCV_32 (and x86-64's narrow words).
     RefuseWeak,
     /// Refused against any global: AArch64 MOVW_UABS_G*_NC and G3, RISC-V
     /// HI20.
@@ -467,7 +466,7 @@ pub enum NarrowField {
 }
 
 /// Refuse a narrow absolute field in a PIC output against a global that does
-/// not move, as Y28-2 does on x86-64: lld refuses one the loader may bind (an
+/// not move: lld refuses one the loader may bind (an
 /// undefined weak reference it leaves to the loader, a shared library's
 /// preemptible symbol), GNU ld as `gnu` says.
 #[cold]

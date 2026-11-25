@@ -1,4 +1,3 @@
-//! Module symbol preservation, type remapping, and lexical-scope fixups.
 use crate::{
     Module, put16, put32,
     types::{self, FIRST, Map, Space, u16_at, u32_at},

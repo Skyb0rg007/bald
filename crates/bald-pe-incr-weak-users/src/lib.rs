@@ -1,4 +1,3 @@
-//! Materialized weak uses, separate from declarations used by archive selection.
 #![forbid(unsafe_code)]
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;

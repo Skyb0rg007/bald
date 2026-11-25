@@ -1,4 +1,3 @@
-//! Select and lay out PE input contributions using GNU section descriptions.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};

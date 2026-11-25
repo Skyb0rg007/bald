@@ -34,7 +34,6 @@ pub fn apply_objects(
     }
 }
 
-// Separate instantiations keep the single-rule placement loop unchanged.
 fn apply_impl<const BATCH: bool>(
     prepared: &mut Prepared<'_>,
     section_layout: &[Vec<u8>],
@@ -131,7 +130,6 @@ fn apply_impl<const BATCH: bool>(
                 target.chars = (target.chars | IMAGE_SCN_CNT_INITIALIZED_DATA) & !IMAGE_SCN_CNT_UNINITIALIZED_DATA;
             }
             if !BATCH {
-                // Every object's contributions, in parallel.
                 prepared.placements.par_iter_mut().try_for_each(|placements| -> Result<()> {
                     for placement in
                         placements.iter_mut().filter(|placement| !placement.dropped && placement.out == source)

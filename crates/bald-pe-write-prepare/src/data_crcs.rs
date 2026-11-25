@@ -1,4 +1,3 @@
-//! PDB contribution CRCs are computed during relocation while input bytes are hot.
 use bald_coff::CoffObject;
 use std::sync::atomic::{AtomicU32, Ordering};
 

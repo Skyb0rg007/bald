@@ -1,4 +1,3 @@
-//! Complete construction; fixture generation and linear overlap oracle are untimed.
 use bald_range_index::Index;
 use std::{hint::black_box, time::Instant};
 fn main() {

@@ -195,7 +195,6 @@ impl<'proof> State<'proof> {
         if self.arm64() { 0 } else { 0xcc }
     }
 
-    /// The size of an exception-table record.
     pub fn pdata_record(&self) -> usize {
         if self.arm64() { 8 } else { 12 }
     }
@@ -367,7 +366,6 @@ impl<'proof> State<'proof> {
         (owners[first..=last].iter()).filter(|o| rva < o.1 && !placed(o.2)).map(|o| o.2 as usize).min()
     }
 
-    /// Record an archive's new index.
     pub fn update_index(&mut self, at: usize, rest: [u8; 16], index: Vec<(u64, u64)>) {
         self.indexes[at].1 = rest;
         self.indexes[at].2 = index;

@@ -293,12 +293,12 @@ mod tests {
     #[test]
     fn amd64_addr32nb_is_a_bfd_bitfield() {
         let nb = IMAGE_REL_AMD64_ADDR32NB;
-        // A = 0x1234 - ImageBase is below -2**32 (the grid's CG-4).
+        // A = 0x1234 - ImageBase is below -2**32.
         assert!(amd64(nb, 0x1234, 0x7fff_ffff, false).is_some());
         // A = -2**31 with a negative addend stays above -2**32.
         assert!(amd64(nb, 0xc000_0000, -0x10, false).is_none());
         assert!(amd64(nb, 0xc000_0000, -0x4000_0010, false).is_none());
-        // An undefined weak symbol's zero is checked (CG-2).
+        // An undefined weak symbol's zero is checked.
         assert!(amd64(nb, 0, 0, true).is_some());
     }
 

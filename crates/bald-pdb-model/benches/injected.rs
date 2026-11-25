@@ -1,4 +1,3 @@
-//! Full injected-source construction; fixtures and fingerprints are untimed.
 use bald_pdb_model::injected::{add, virtual_name};
 use rustc_hash::FxHashMap;
 use std::{hint::black_box, time::Instant};

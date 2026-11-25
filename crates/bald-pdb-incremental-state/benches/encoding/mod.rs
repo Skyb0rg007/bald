@@ -1,4 +1,3 @@
-//! Complete state serialization and output destruction, fixture setup untimed.
 use bald_codeview_types::{FIRST, Index, Map, Space};
 use bald_pdb_incremental_state::state::{History, State, serialize_state, state};
 use std::{borrow::Cow, hint::black_box, time::Instant};

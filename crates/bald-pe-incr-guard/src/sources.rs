@@ -1,4 +1,3 @@
-//! Retire exact contributor edges, retaining targets justified elsewhere.
 use crate::metadata;
 use bald_coff::CoffObject;
 use bald_pe_guard_proof::Rows;

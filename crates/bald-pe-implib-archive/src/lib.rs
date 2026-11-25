@@ -1,5 +1,3 @@
-//! The COFF archive container of an import library, as llvm-lib and
-//! lld-link /implib lay it out.
 use anyhow::{Context, Result, bail};
 use bald_error::implementation::integer_context as int_context;
 

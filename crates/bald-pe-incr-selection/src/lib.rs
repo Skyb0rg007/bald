@@ -1,4 +1,3 @@
-//! Fresh frontend selection evidence, scoped to the exact bytes it read.
 #![forbid(unsafe_code)]
 use bald_coff::CoffObject;
 use bald_pe_incr_state::state::State;

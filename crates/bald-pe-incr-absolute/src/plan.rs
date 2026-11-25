@@ -1,4 +1,3 @@
-//! Materialize only proved COMMON storage, then expose selected native values.
 use crate::{Prepared, prepare};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRead;

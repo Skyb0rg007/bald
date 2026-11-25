@@ -1,4 +1,3 @@
-//! DBI section contributions and segment map, plus the image section headers.
 use crate::types::{u16_at, u32_at};
 use crate::{Contribution, push16, push32, put16, put32};
 use anyhow::{Context, Result, ensure};
