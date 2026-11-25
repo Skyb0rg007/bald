@@ -1,9 +1,9 @@
 //! One immutable option set per loaded LLVM runtime, shared by every session.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_dynamic_library::library::{self, DynamicLibrary};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::{c_char, CStr, CString},
+    ffi::{CStr, CString, c_char},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
@@ -80,12 +80,16 @@ impl Runtime {
             .map(|s| CString::new(s.as_str()))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         if bald_execution::embedded() && !values.is_empty() {
-            return Err(bald_error::unsupported("LLVM backend command-line options require LinkOptions::with_isolated_linker; their parser may terminate its process"));
+            return Err(bald_error::unsupported(
+                "LLVM backend command-line options require LinkOptions::with_isolated_linker; their parser may terminate its process",
+            ));
         }
         let mut options = OPTIONS.lock().map_err(|_| anyhow::anyhow!("LLVM option registry poisoned"))?;
         if let Some(previous) = options.get(&self.identity) {
-            ensure!(previous == &values,
-                "LLVM backend options differ from the options already configured in this process; use the same backend options for sessions sharing a runtime");
+            ensure!(
+                previous == &values,
+                "LLVM backend options differ from the options already configured in this process; use the same backend options for sessions sharing a runtime"
+            );
             return Ok(());
         }
         keep_loaded(path).context("retaining configured LLVM runtime")?;

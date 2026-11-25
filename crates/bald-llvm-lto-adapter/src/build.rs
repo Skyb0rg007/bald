@@ -38,10 +38,11 @@ pub(crate) fn helper(library: &Path, runtime: &Runtime) -> Result<std::result::R
         bald_lto_built::builtin::create_private(&directory)?;
         Ok(directory.join(name))
     })();
-    if let Ok(path) = &path {
-        if path.is_file() && Compiler::open(path, runtime).is_ok() {
-            return Ok(Ok(path.clone()));
-        }
+    if let Ok(path) = &path
+        && path.is_file()
+        && Compiler::open(path, runtime).is_ok()
+    {
+        return Ok(Ok(path.clone()));
     }
     let (config, cxx) = match bald_lto_build_lib::sdk::runtime_toolchain(&library, runtime.image(), release, major) {
         Ok(toolchain) => toolchain,

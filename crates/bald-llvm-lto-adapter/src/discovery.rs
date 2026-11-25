@@ -72,10 +72,11 @@ pub fn find_default(
 ) -> anyhow::Result<Option<Library>> {
     let newest = producers.newest();
     let found = find_for(paths, direct_names, &mut is_file, &mut resolve_clang, newest);
-    if found.is_err() && producers.inputs < newest {
-        if let Ok(Some(library)) = find_for(paths, direct_names, &mut is_file, &mut resolve_clang, producers.inputs) {
-            return Ok(Some(library));
-        }
+    if found.is_err()
+        && producers.inputs < newest
+        && let Ok(Some(library)) = find_for(paths, direct_names, &mut is_file, &mut resolve_clang, producers.inputs)
+    {
+        return Ok(Some(library));
     }
     found
 }
@@ -107,10 +108,10 @@ fn find_for(
         return Ok(None);
     };
     let names = ["lib/libLTO.so", "lib/libLTO.dylib", "bin/LTO.dll", "bin/libLTO.dll"];
-    if let Some(newer) = selection.fallback(&names) {
-        if is_file(&newer.path) {
-            return Ok(Some(Library { path: newer.path, clang: None }));
-        }
+    if let Some(newer) = selection.fallback(&names)
+        && is_file(&newer.path)
+    {
+        return Ok(Some(Library { path: newer.path, clang: None }));
     }
     let found = selection.found_description();
     anyhow::bail!(
@@ -189,16 +190,18 @@ mod tests {
     fn preserves_probe_order_and_missing_results() {
         let paths = std::env::join_paths(["bin"]).unwrap();
         let mut probes = Vec::new();
-        assert!(find(
-            &paths,
-            &["one", "two"],
-            |p| {
-                probes.push(p.to_owned());
-                false
-            },
-            |_| None
-        )
-        .is_none());
+        assert!(
+            find(
+                &paths,
+                &["one", "two"],
+                |p| {
+                    probes.push(p.to_owned());
+                    false
+                },
+                |_| None
+            )
+            .is_none()
+        );
         assert_eq!(probes, [PathBuf::from("bin/one"), PathBuf::from("bin/two")]);
     }
 }

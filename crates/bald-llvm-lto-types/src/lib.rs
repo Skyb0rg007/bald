@@ -174,10 +174,12 @@ pub fn replace_module_suffix(identifier: &str, old: &str, new: &str) -> Option<S
     if let Some((member, tail)) = archive_member_tail(identifier) {
         return Some(format!("{}{new} at {tail}", member.strip_suffix(old)?));
     }
-    if let Some((member, offset)) = identifier.rsplit_once(')') {
-        if member.contains('(') && !offset.is_empty() && offset.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Some(format!("{}{new}){offset}", member.strip_suffix(old)?));
-        }
+    if let Some((member, offset)) = identifier.rsplit_once(')')
+        && member.contains('(')
+        && !offset.is_empty()
+        && offset.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Some(format!("{}{new}){offset}", member.strip_suffix(old)?));
     }
     Some(format!("{}{new}", identifier.strip_suffix(old)?))
 }

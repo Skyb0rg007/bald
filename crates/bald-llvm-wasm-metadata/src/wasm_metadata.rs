@@ -1,11 +1,11 @@
 //! LLVM-matched reader for the Wasm driver's resolution fields.
 //! No LLVM handles cross this boundary; reader and session remain thread-local.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use std::{
     borrow::Cow,
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     path::Path,
 };
 

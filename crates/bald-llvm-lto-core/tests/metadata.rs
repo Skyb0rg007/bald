@@ -63,10 +63,12 @@ fn plugin_metadata_does_not_require_embedded_codegen_support() {
     let bytes = std::fs::read(bitcode).unwrap();
     let module = Module::parse_metadata(&runtime, &bytes).unwrap();
     let metadata = module.metadata();
-    assert!(metadata
-        .symbols
-        .iter()
-        .any(|(name, _)| { name == b"metadata_probe_symbol" || name == b"_metadata_probe_symbol" }));
+    assert!(
+        metadata
+            .symbols
+            .iter()
+            .any(|(name, _)| { name == b"metadata_probe_symbol" || name == b"_metadata_probe_symbol" })
+    );
     assert!(!metadata.triple.is_empty());
     // Releasing libLTO and loading it again must not register its LLVM
     // options twice with a libLLVM that outlived it.

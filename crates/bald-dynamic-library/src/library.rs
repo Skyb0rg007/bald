@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
-use std::ffi::{c_char, c_void};
 #[cfg(unix)]
 use std::ffi::{CStr, CString};
+use std::ffi::{c_char, c_void};
 use std::path::Path;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,7 +67,7 @@ impl DynamicLibrary {
         let handle = {
             use std::os::windows::ffi::OsStrExt;
             use windows_sys::Win32::System::LibraryLoader::{
-                LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+                LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW,
             };
             let path: Vec<u16> = path.canonicalize()?.as_os_str().encode_wide().chain(Some(0)).collect();
             // SAFETY: the absolute UTF-16 path is terminated and remains live.
@@ -206,8 +206,8 @@ pub fn image_path(address: *const c_void) -> Result<std::path::PathBuf> {
     {
         use std::os::windows::ffi::OsStringExt;
         use windows_sys::Win32::System::LibraryLoader::{
-            GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
+            GetModuleHandleExW,
         };
         let mut module = std::ptr::null_mut();
         // FROM_ADDRESS interprets lpModuleName as an address, not a string.

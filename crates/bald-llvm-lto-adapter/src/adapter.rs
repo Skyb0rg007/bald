@@ -1,6 +1,6 @@
 //! Version-matched LLVM shared helper for controls absent from libLTO.
 //! The caller supplies selected modules and per-symbol resolutions.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::runtime::Runtime;
 use bald_llvm_lto_types::{Module, NativeSymbols};
@@ -334,10 +334,10 @@ fn compile_request<'a>(
 ) -> Result<Vec<Vec<u8>>> {
     // The cache holds objects, which these modes do not produce.
     let emits = request.options.emit_llvm || request.options.emit_asm || request.options.index_only;
-    if request.options.index_only {
-        if let Some(root) = request.cache {
-            std::fs::create_dir_all(root).with_context(|| format!("creating ThinLTO cache {}", root.display()))?;
-        }
+    if request.options.index_only
+        && let Some(root) = request.cache
+    {
+        std::fs::create_dir_all(root).with_context(|| format!("creating ThinLTO cache {}", root.display()))?;
     }
     // Saved-stage hooks must run even when a cached native object exists.
     let cache = (request.cache.filter(|_| !emits && !request.options.save_temps))
@@ -427,7 +427,7 @@ pub fn split_named(output: &[u8]) -> (&[u8], &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{helper_message, INSTALL_BUILD_TOOL};
+    use super::{INSTALL_BUILD_TOOL, helper_message};
     use std::path::Path;
 
     #[test]

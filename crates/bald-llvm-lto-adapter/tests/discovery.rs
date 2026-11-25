@@ -1,7 +1,7 @@
 //! Load actual LLVM while rejecting filename-only helper impostors.
 use bald_llvm_lto_adapter::adapter::Options;
 use bald_llvm_lto_core::Lib;
-use bald_test_support_lto::{audit::Toolchain, HELPER_FILE_NAME};
+use bald_test_support_lto::{HELPER_FILE_NAME, audit::Toolchain};
 use std::process::Command;
 
 #[test]

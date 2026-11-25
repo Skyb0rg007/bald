@@ -1,5 +1,5 @@
 //! Serialized COFF directives must agree with LLVM's eager metadata reader.
-use bald_llvm_lto::{native::NativeInput, Session};
+use bald_llvm_lto::{Session, native::NativeInput};
 use bald_test_support_lto::audit::Toolchain;
 use std::{fs, process::Command};
 
@@ -15,14 +15,16 @@ fn cached_coff_directives_match_eager_reader_with_and_without_symbols() {
             fs::write(&source, if directives {
                 "#pragma comment(lib, \"space name.lib\")\n#pragma comment(linker, \"/alternatename:alias=target\")\nint answer(void) { return 42; }"
             } else { "int answer(void) { return 42; }" }).unwrap();
-            assert!(Command::new(&toolchain.clang)
-                .args(["--target=x86_64-pc-windows-msvc", mode, "-c"])
-                .arg(&source)
-                .arg("-o")
-                .arg(&bitcode)
-                .status()
-                .unwrap()
-                .success());
+            assert!(
+                Command::new(&toolchain.clang)
+                    .args(["--target=x86_64-pc-windows-msvc", mode, "-c"])
+                    .arg(&source)
+                    .arg("-o")
+                    .arg(&bitcode)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
             let bytes = fs::read(bitcode).unwrap();
             let cached = bald_llvm_irsymtab::coff_linker_options(&bytes).expect("Clang's serialized COFF options");
             let stripped = bald_llvm_irsymtab::bitstream::without_symbol_tables(&bytes).unwrap().unwrap();

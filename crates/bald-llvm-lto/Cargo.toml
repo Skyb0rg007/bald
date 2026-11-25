@@ -4,7 +4,7 @@ include = ["/src/**", "/LICENSE", "/build.rs", "/adapter/**"]
 license.workspace = true
 description.workspace = true
 version = "1.0.0"
-edition = "2021"
+edition.workspace = true
 
 [features]
 default = []

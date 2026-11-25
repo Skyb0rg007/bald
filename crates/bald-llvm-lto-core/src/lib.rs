@@ -1,12 +1,12 @@
 pub mod cache;
 pub mod runtime;
 mod runtime_symbols;
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use bald_dynamic_library::library::DynamicLibrary;
 use bald_llvm_lto_types::ModuleMetadata;
 use runtime::Runtime;
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{CStr, c_char, c_void},
     path::Path,
 };
 /// A symbol's visibility, as libLTO reports it.
@@ -178,11 +178,7 @@ impl<'session> Module<'session> {
     pub fn linker_options(&self) -> Vec<u8> {
         // SAFETY: this live module owns the library's NUL-terminated string.
         let pointer = unsafe { (self.lib.module_linkeropts)(self.raw) };
-        if pointer.is_null() {
-            Vec::new()
-        } else {
-            unsafe { CStr::from_ptr(pointer) }.to_bytes().to_vec()
-        }
+        if pointer.is_null() { Vec::new() } else { unsafe { CStr::from_ptr(pointer) }.to_bytes().to_vec() }
     }
 
     pub fn metadata(&self) -> ModuleMetadata {
@@ -190,11 +186,7 @@ impl<'session> Module<'session> {
             // SAFETY: the module and library remain live while the returned
             // library-owned, NUL-terminated string is copied.
             let p = unsafe { get(self.raw) };
-            if p.is_null() {
-                Vec::new()
-            } else {
-                unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
-            }
+            if p.is_null() { Vec::new() } else { unsafe { CStr::from_ptr(p) }.to_bytes().to_vec() }
         };
         let symbols = (0..self.num_symbols())
             .filter_map(|i| self.symbol_name(i).map(|name| (name.to_vec(), self.symbol_attribute(i))))

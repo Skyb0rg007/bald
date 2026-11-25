@@ -1,6 +1,6 @@
 //! Exercise actual LLVM identity and process-global state, not just version text.
-use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto::Session;
+use bald_llvm_lto::native::NativeInput;
 use bald_llvm_lto_bridge::Compiler;
 use bald_llvm_lto_types::{CompileOptions, NativeSymbols};
 use bald_test_support_lto::audit::Toolchain;
@@ -27,12 +27,14 @@ fn shared_runtime_sessions_are_stable_and_mismatches_fail() {
         assert!(Session::open(&library).is_err());
         return;
     }
-    assert!(Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "shared_runtime_sessions_are_stable_and_mismatches_fail",])
-        .env("BALD_TEST_CONFIGURED_RUNTIME_CHILD", "1")
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shared_runtime_sessions_are_stable_and_mismatches_fail",])
+            .env("BALD_TEST_CONFIGURED_RUNTIME_CHILD", "1")
+            .status()
+            .unwrap()
+            .success()
+    );
     let adapter = toolchain.helper;
     let clang_path = toolchain.clang;
     let temp = tempfile::tempdir().unwrap();
