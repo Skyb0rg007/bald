@@ -117,8 +117,18 @@ placement), select GNU ld's behaviour, in order of precedence:
 bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives>...
 ```
 
-`--stats` prints per-phase wall times to stderr. Environment variables are in
-[ENVIRONMENT.md](ENVIRONMENT.md).
+`--stats` prints per-phase wall times to stderr.
+
+Prefer a command-line option where one exists. Bald reads these environment
+variables:
+
+| Variable | Effect |
+|---|---|
+| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0` or `off`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only (see [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking)). |
+| `BALD_PERSONALITY` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
+| `RAYON_NUM_THREADS` | Worker-pool size when `--threads` is absent. |
+| `BALD_LTO_ADAPTER` | LLVM LTO helper path, like `--lto-adapter=PATH` (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |
+| `BALD_LARGE_PAGES` | `0` disables large pages on Windows. |
 
 On Windows, Bald uses large pages when the account holds *Lock pages in
 memory* (`SeLockMemoryPrivilege`, granted under Local Security Policy → User
