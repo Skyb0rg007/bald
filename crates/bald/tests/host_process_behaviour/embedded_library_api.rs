@@ -182,7 +182,7 @@ fn embedded_umask_child() {
 #[test]
 fn embedded_output_creation_preserves_the_hosts_umask() {
     let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "embedded_umask_child", "--nocapture"])
+        .args(["--exact", concat!(module_path!(), "::embedded_umask_child"), "--nocapture"])
         .env("BALD_EMBEDDED_UMASK_CHILD", "1")
         .status()
         .unwrap();

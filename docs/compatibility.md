@@ -3355,7 +3355,7 @@ including for `-r` and `--emit-relocs`.
   literal), so disassemblers and debuggers decode them in their own state.
   None are added under `-s` or `--discard-all`.
 
-Tests (`crates/bald/tests/arm.rs`) run armhf glibc C and C++ programs under
+Tests (`crates/bald/tests/elf_target_suites/arm32.rs`) run armhf glibc C and C++ programs under
 `qemu-arm`: all image kinds, lazy binding, ARM/Thumb calls and tail calls
 (direct, across a library, 40 MiB apart), every TLS model in both dialects,
 IFUNC, C++ exceptions (with `--gc-sections`, `--icf=all`, via `-r`, across a
@@ -3480,7 +3480,7 @@ and `-r`, following mold's `arch-sh4.cc`. Inputs are ELFCLASS32.
   `shlelf_linux`). `DW_EH_PE_absptr` is 4 bytes in any ELFCLASS32 input.
 - ICF compares in-place addends and ignores the words relocations overwrite.
 
-Tests (`crates/bald/tests/sh4.rs`) run glibc C programs under `qemu-sh4`:
+Tests (`crates/bald/tests/elf_target_suites/sh4.rs`) run glibc C programs under `qemu-sh4`:
 static, dynamic, PIE, lazy and eager binding; a shared library with copy
 relocations, canonical PLT entries, callbacks and TLS; forced unwinding
 through library and executable (library linked by bald or GNU ld); every TLS
@@ -3600,7 +3600,7 @@ LTO output are supported. ELFv2's limitations listed above still apply.
 Musl itself does not support GNU IFUNC loading; IFUNC stub coverage uses a
 freestanding static relocation loop.
 
-Tests in `crates/bald/tests/ppc64bev2.rs` run GCC and Clang Power8/Power10
+Tests in `crates/bald/tests/elf_target_suites/ppc64be_elfv2.rs` run GCC and Clang Power8/Power10
 programs and partial links against LLD under QEMU, plus static IFUNC and
 LLVM LTO. With `BALD_PPC64BE_MUSL_ROOT` naming an ELFv2 musl sysroot (with PIC `libc.a` for static PIE), they
 also run threaded static, PIE, and static-PIE programs with cross-DSO calls,
@@ -3647,7 +3647,7 @@ code (monomorphized by ABI), plus ELFv1 specifics following mold's
 - **Not done:** pre-binutils-2.20 dot-symbol (`.foo`) cross-module calls; GNU ld's `.toc`/`.opd`
   optimizations.
 
-Tests (`crates/bald/tests/ppc64be.rs`) run glibc programs under `qemu-ppc64`:
+Tests (`crates/bald/tests/elf_target_suites/ppc64be_elfv1.rs`) run glibc programs under `qemu-ppc64`:
 static, PIE, non-PIE, eager and lazy (`LD_BIND_NOT`); descriptor conventions
 of `e_entry`, symbols, DT_INIT/DT_FINI; a library with every TLS model and an
 exported, self-called IFUNC paired with GNU ld both ways, with matching
@@ -3738,7 +3738,7 @@ from glibc C and C++, following mold's `arch-s390x.cc`.
   An unchanged relink takes the null-link path; changed inputs are not
   patched in place, so a full link runs.
 
-Tests (`crates/bald/tests/s390x.rs`) run glibc C and C++ programs under
+Tests (`crates/bald/tests/elf_target_suites/s390x.rs`) run glibc C and C++ programs under
 `qemu-s390x`: static, static-PIE, non-PIE, PIE, eager and lazy
 (`LD_BIND_NOT`); a shared library with TLS, IFUNC, callbacks and written data
 paired with GNU ld both ways; dynamic relocations matching GNU ld; every TLS
@@ -3781,7 +3781,7 @@ PIE and non-PIE executables, shared libraries and `-r`, following mold's
   `--build-id`, `--hash-style=sysv`, `-z pack-relative-relocs`,
   `--compress-debug-sections` (`Elf32_Chdr`) work.
 
-Tests (`crates/bald/tests/m68k.rs`) run glibc C programs under `qemu-m68k`:
+Tests (`crates/bald/tests/elf_target_suites/m68k.rs`) run glibc C programs under `qemu-m68k`:
 all image kinds, lazy and eager binding; a shared library (32- and 16-bit GOT
 offsets) with copy relocations, canonical PLT entries, callbacks and TLS,
 linked by bald, GNU ld and mold in every pairing, with dynamic relocations,
@@ -3850,7 +3850,7 @@ ELFCLASS32 RELA inputs. `--secure-plt` is accepted; `--bss-plt` is refused.
   name), small data (`R_PPC_SDAREL16`, `-msdata`), `SECTOFF*`,
   `GOT_DTPREL16*`, `R_PPC_EMB_*`.
 
-Tests (`crates/bald/tests/ppc32.rs`) run glibc C programs under `qemu-ppc`:
+Tests (`crates/bald/tests/elf_target_suites/ppc32.rs`) run glibc C programs under `qemu-ppc`:
 static, non-PIE, PIE, eager and lazy; `-fpic` and `-fPIC` libraries with TLS,
 IFUNC, callbacks and written data, cross-paired with GNU ld; dynamic
 relocations and symbols matching GNU ld (relocations also mold); every TLS
@@ -3924,7 +3924,7 @@ RELA inputs.
 - **Not done**: static PIE (no sparc64 `rcrt1.o`). Unaligned `R_SPARC_64` in PIC gets `R_SPARC_64` or
   `R_SPARC_RELATIVE` (mold), not `R_SPARC_UA64` (GNU ld).
 
-Tests (`crates/bald/tests/sparc64.rs`) run glibc C programs under
+Tests (`crates/bald/tests/elf_target_suites/sparc64.rs`) run glibc C programs under
 `qemu-sparc64`: static, non-PIE, PIE, eager and lazy; a shared library with
 TLS, IFUNC, callbacks and copy-relocated data paired with GNU ld, symbolic
 relocations matching GNU ld; LD_PRELOAD interposition; every TLS model;
@@ -3961,7 +3961,7 @@ accepted, `-EL` refused.
   reads are too.
 - Layout as for the little-endian namesakes.
 
-Tests (`crates/bald/tests/big_endian_variants.rs`) use freestanding programs
+Tests (`crates/bald/tests/elf_target_suites/big_endian_variants.rs`) use freestanding programs
 (no big-endian glibc here) whose startup applies RELATIVE/RELR/IRELATIVE,
 sets up TLS and provides `__tls_get_addr`, then checks data of every width,
 function pointers, every TLS model, IFUNC, ARM/Thumb interworking and thunks,

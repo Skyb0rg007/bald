@@ -195,7 +195,7 @@ jobs:
         run: |
           set -o pipefail
           cargo test --profile ci-test --locked -p bald \
-            --test elf_shared --test native_lto_adapter --test native_lto_setup --test native_lto_bundle \
+            --test elf_shared --test native_lto_runtime \
             -- newer_llvm --nocapture 2>&1 | tee newer-llvm.log
           if grep -q "skipping:" newer-llvm.log; then
             echo "A newer-LLVM test skip-passed" >&2
@@ -336,7 +336,7 @@ jobs:
           LLVM_CONFIG: ${{ runner.temp }}/missing-llvm-config
           CXX: ${{ runner.temp }}/missing-clang++
           CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
-        run: cargo test --locked --profile ci-test -p bald --no-default-features --test no_lto -- --nocapture
+        run: cargo test --locked --profile ci-test -p bald --no-default-features --test native_lto_runtime -- source_install_without_lto:: --nocapture
       - name: cargo install each linker
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/install-target
@@ -532,7 +532,7 @@ jobs:
         run: |
           Remove-Item Env:CXX -ErrorAction SilentlyContinue
           $env:BALD_TEST_INSTALLED_BALD = "$env:RUNNER_TEMP/msys2-bald/bin/bald.exe"
-          cargo test --profile ci-test --locked -p bald --test msys2_lto --test native_lto_capi --test native_lto_comdat -- --nocapture
+          cargo test --profile ci-test --locked -p bald --test native_lto_runtime -- msys2_sdk:: liblto_c_api:: coff_comdats:: --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: SDK discovery and compiler regression tests
         run: cargo test --profile ci-test --locked -p bald-lto-build -p bald-lto-build-lib -p bald-llvm-locate -- --nocapture

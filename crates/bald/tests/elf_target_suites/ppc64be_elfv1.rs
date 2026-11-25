@@ -311,7 +311,7 @@ fn shared_libraries_tls_and_ifuncs_pair_with_gnu_ld() {
     }
 }
 
-const IFUNC: &str = include_str!("fixtures/glibc/ifunc.c");
+const IFUNC: &str = include_str!("../fixtures/glibc/ifunc.c");
 
 /// An IFUNC called directly, through a data pointer and through a local
 /// pointer, in every kind of executable. Its address is its `.igot`
@@ -348,7 +348,7 @@ fn register_save_and_restore_routines_are_provided_on_demand() {
             r#"
 #include <stdio.h>
 "#,
-            include_str!("fixtures/glibc/ppc64_churn.c"),
+            include_str!("../fixtures/glibc/ppc64_churn.c"),
             r#"
 int main(void) {
     long v[4] = {1, 2, 3, 4};
@@ -577,7 +577,7 @@ const SPIE: &str = concat!(
 /* A freestanding static PIE that relocates itself, as rcrt1.o would. The
    kernel relocates the entry descriptor it reads, so r2 is right on entry. */
 "#,
-    include_str!("fixtures/glibc/ppc64_pie_syscalls.inc"),
+    include_str!("../fixtures/glibc/ppc64_pie_syscalls.inc"),
     r#"
 
 __attribute__((noinline)) static int answer(void) { return 42; }
@@ -588,7 +588,7 @@ const char *const text = message;
 
 void _start(void) {
 "#,
-    include_str!("fixtures/glibc/ppc64_pie_body.inc"),
+    include_str!("../fixtures/glibc/ppc64_pie_body.inc"),
     r#"
 }
 "#

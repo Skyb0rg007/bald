@@ -1,4 +1,8 @@
 //! CPU defaults reach both libLTO C API generators without a C++ helper.
+//!
+//! Its own binary: it configures the process's LLVM runtime with backend
+//! options the native_lto_runtime sessions do not use, and a process keeps
+//! the first options it is given.
 use bald_llvm_lto::{Session, native::NativeInput};
 use bald_llvm_lto_types::CompileOptions;
 use bald_test_support_lto::{llvm_config_program, llvm_toolchain};

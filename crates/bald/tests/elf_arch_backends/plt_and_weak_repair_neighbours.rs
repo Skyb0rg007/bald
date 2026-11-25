@@ -530,7 +530,7 @@ fn gnu_pie_dynamic_undefined_weak_still_publishes_data_only_weak_names() {
 /// export_dynamic => ExportVersion::Base` in `bald-layout-dyn-scan`
 /// `scan_prepare`, so every `.symver` definition in a `-pie -E` executable
 /// is exported: `foo@V0` appears in `.dynsym` with a `V0` verdef.
-/// `crates/bald/tests/elf_dynamic_round2.rs::gnu_anonymous_script_hides_explicit_executable_versions`
+/// `crates/bald/tests/elf_dynamic_links/version_script_and_weak_dynamic_details.rs::gnu_anonymous_script_hides_explicit_executable_versions`
 /// (which passed before) now fails. Repro: `.globl _start,old,bar;
 /// .symver old,foo@V0`, `{ global: bar; local: *; };`, `ld -pie -E
 /// --version-script=v a.o`: GNU 2.42/2.44 `.dynsym` = `bar`; bald `bar
@@ -819,7 +819,7 @@ fn gnu_pe_crt_tables_stay_in_rdata_as_in_binutils_2_44() {
 /// Regression introduced on main after bfe02468b3 (2026-11-08 18:09 UTC,
 /// whose full suite rerun, `431a45deb:scripts/results/full-validation-rerun-2026-11-08`,
 /// lists no failure of
-/// `crates/bald/tests/elf_gnu_open.rs::defined_reads_definitions_preceding_script_overrides`,
+/// `crates/bald/tests/elf_script_layouts/gnu_testsuite_and_script_fuzzer_findings.rs::defined_reads_definitions_preceding_script_overrides`,
 /// which now fails) by one of the DEFINED-observation repairs since then:
 /// f2238889ba (`bald-layout-script-state` `defined`), 420ece43ab and
 /// 2701b09fde (`bald-elf-provide-facts/src/defined.rs` `record`). GNU ld
@@ -917,7 +917,7 @@ fn gnu_i386_gotoff_to_an_absolute_symbol_is_refused_in_pic_output() {
 ///
 /// Regression on main after bfe02468b3 (2026-11-08 18:09 UTC; the full
 /// suite rerun recorded then has no failure of
-/// `crates/bald/tests/elf_script_backlog.rs::implicit_version_blocks_merge_with_earlier_versions_and_explicit_scripts_apply_once`,
+/// `crates/bald/tests/elf_script_layouts/output_attributes_and_script_loads.rs::implicit_version_blocks_merge_with_earlier_versions_and_explicit_scripts_apply_once`,
 /// which now fails), not bisected: the version-script commits since are
 /// 7a6525f6b6, 29b8ad8da9 (`bald-version-script-lex`), a1693889cd
 /// (`bald-version-script`), 420ece43ab and 2701b09fde. With a
@@ -965,7 +965,7 @@ fn version_script_beside_an_implicit_script_version_block_links() {
 /// writes `GLOB_DAT sel` before `GLOB_DAT gif`; bald now writes `gif`
 /// first, so the resolver's `cb()` reads `sel` through an unrelocated slot
 /// and the program segfaults.
-/// `crates/bald/tests/ifunc_order.rs::sysv_imported_ifunc_observes_initialized_export`
+/// `crates/bald/tests/elf_dynamic_links/ifunc_resolver_order.rs::sysv_imported_ifunc_observes_initialized_export`
 /// (which passed at bfe02468b3) now fails the same way. Repro (clang
 /// -fPIC): `libb.so` = `int cb(void); ... int gif(void)
 /// __attribute__((ifunc("r")));` whose resolver calls `cb`; `liba.so` =

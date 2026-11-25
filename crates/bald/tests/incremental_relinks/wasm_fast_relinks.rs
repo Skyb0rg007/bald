@@ -1230,7 +1230,7 @@ fn moved_codegen_units_re_place() {
     let value =
         |k: i32, extra: &str| format!("int helper(int);\n{extra}int value(int x) {{ return helper(x) + {k}; }}\n");
     let flags = ["-O1", "-g"];
-    let mut units = |t: &mut Relink, sources: &[(&str, String)]| {
+    let units = |t: &mut Relink, sources: &[(&str, String)]| {
         t.inputs = vec![t.compile("run.rcgu.c", run_c, &flags).to_string_lossy().into_owned()];
         for (name, source) in sources {
             t.inputs.push(t.compile(name, source, &flags).to_string_lossy().into_owned());
@@ -1295,7 +1295,7 @@ fn re_places_pull_in_what_the_link_left_out() {
         return;
     }
     let archive = archive.to_string_lossy().into_owned();
-    let mut units = |t: &mut Relink, name: &str, source: &str| {
+    let units = |t: &mut Relink, name: &str, source: &str| {
         t.inputs = vec![t.compile("run.rcgu.c", run_c, &flags).to_string_lossy().into_owned()];
         t.inputs.push(t.compile("lib.rcgu.c", lib, &flags).to_string_lossy().into_owned());
         t.inputs.push(t.compile(name, source, &flags).to_string_lossy().into_owned());
@@ -1315,10 +1315,8 @@ fn re_places_pull_in_what_the_link_left_out() {
         // `f` comes back with another type.
         (
             "a3.rcgu.c",
-            format!(
-                "__attribute__((noinline)) double f(double x) {{ return x / 4; }}\n\
-          int helper(int);\nint spare(int);\nint value(int x) {{ return helper(x) + spare(x) + (int)f(x); }}\n"
-            ),
+            "__attribute__((noinline)) double f(double x) { return x / 4; }\n\
+          int helper(int);\nint spare(int);\nint value(int x) { return helper(x) + spare(x) + (int)f(x); }\n".to_string(),
         ),
         // What the loaded member left out, and the member the link did not load.
         (
@@ -1349,7 +1347,7 @@ fn reordered_rlibs_re_place_unless_they_define_a_name_alike() {
     }
     let mut t = Relink::new(&["--incremental"]);
     let flags = ["-O1"];
-    let mut rlib = |t: &Relink, name: &str, source: &str| -> Option<String> {
+    let rlib = |t: &Relink, name: &str, source: &str| -> Option<String> {
         let object = t.compile(&format!("{name}.c"), source, &flags);
         let archive = t.path(&format!("lib{name}.rlib"));
         let ar = Command::new("llvm-ar").arg("rc").arg(&archive).arg(&object).status();
@@ -1367,7 +1365,7 @@ fn reordered_rlibs_re_place_unless_they_define_a_name_alike() {
     let value = |k: i32| {
         format!("int from_a(int);\nint from_b(int);\nint value(int x) {{ return from_a(x) + from_b(x) + {k}; }}\n")
     };
-    let mut units = |t: &mut Relink, name: &str, k: i32, archives: &[&String]| {
+    let units = |t: &mut Relink, name: &str, k: i32, archives: &[&String]| {
         t.inputs = vec![t.compile("run.rcgu.c", run_c, &flags).to_string_lossy().into_owned()];
         t.inputs.push(t.compile(name, &value(k), &flags).to_string_lossy().into_owned());
         t.inputs.extend(archives.iter().map(|a| (*a).clone()));

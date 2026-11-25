@@ -48,7 +48,7 @@ fn relocations(t: &Cross, name: &str) -> Vec<String> {
 }
 
 fn hello() -> String {
-    include_str!("fixtures/glibc/hello_tls.c").replace("ARCH", "sparc64")
+    include_str!("../fixtures/glibc/hello_tls.c").replace("ARCH", "sparc64")
 }
 
 #[test]
@@ -84,9 +84,9 @@ fn static_dynamic_and_position_independent_programs_run() {
     assert!(error.contains("recompile with -fPIC"), "{error}");
 }
 
-const LIB: &str = include_str!("fixtures/glibc/dso_lib.c");
+const LIB: &str = include_str!("../fixtures/glibc/dso_lib.c");
 
-const MAIN: &str = include_str!("fixtures/glibc/dso_main.c");
+const MAIN: &str = include_str!("../fixtures/glibc/dso_main.c");
 
 const MAIN_OUT: &str = "113 42 77 100 5 11 1 9\n6 113\n";
 
@@ -146,7 +146,7 @@ extern __thread int ext;
 int bump_ext(void) { return ++ext; }
 ";
 
-const TLS_MAIN: &str = include_str!("fixtures/glibc/tls_threads.c");
+const TLS_MAIN: &str = include_str!("../fixtures/glibc/tls_threads.c");
 
 #[test]
 fn every_tls_model_links_statically_dynamically_and_in_a_library() {
@@ -280,9 +280,9 @@ fn every_relocation_form_computes_its_value() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("relocs.s", include_str!("fixtures/sparc64/relocs.s"));
-    t.write("abs.s", include_str!("fixtures/sparc64/abs.s"));
-    t.write("main.c", include_str!("fixtures/sparc64/relocs_main.c"));
+    t.write("relocs.s", include_str!("../fixtures/sparc64/relocs.s"));
+    t.write("abs.s", include_str!("../fixtures/sparc64/abs.s"));
+    t.write("main.c", include_str!("../fixtures/sparc64/relocs_main.c"));
     // OLO10 is an absolute relocation; default-PIE GCC must not pass -K PIC to as.
     t.cc(&["-fno-pie", "-c", "relocs.s", "abs.s"]);
     for (exe, mode) in [("static", "-static"), ("dynamic", "-no-pie")] {
@@ -529,7 +529,7 @@ fn pc22_and_h44_out_of_range_are_refused() {
     }
 }
 
-const FORCED_UNWIND: &str = include_str!("fixtures/glibc/eh_forced_unwind.c");
+const FORCED_UNWIND: &str = include_str!("../fixtures/glibc/eh_forced_unwind.c");
 
 /// Non-PIC code names its personality routine in the CIE by absolute
 /// address (`R_SPARC_UA64`). Imported from libgcc_s, it needs a canonical

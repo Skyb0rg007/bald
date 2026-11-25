@@ -2526,7 +2526,7 @@ out = "nopie"
 sym = ["dso_d", "dso_if"]
 shape_diff = '^\+COPY:S@data -SYM:S@data$|^\+CANON_PLT:S \+JUMP_SLOT:S@got -SYM:S@data$'
 reason = "The non-PIE scanner intentionally chooses COPY/canonical PLT for a direct PC64 reference, while the reference may use a symbolic PC64. The repaired writer now stores S+A-P; both forms run correctly."
-ref = "crates/bald/tests/elf_relocation_repro_regressions_b.rs (s390x_nopie_pc64_words_naming_imports_hold_their_displacement)"
+ref = "crates/bald/tests/elf_relocation_fields/m68k_s390x_sh4_sparc64_fields.rs (s390x_nopie_pc64_words_naming_imports_hold_their_displacement)"
 
 [[rule]]
 id = "H-m68k-narrow-import-low-address"

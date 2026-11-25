@@ -308,7 +308,7 @@ fn runtime(target: &'static str, client: &str, qemu: &str, loader: &str, default
     };
     let object = t.object("client", client);
     let library = if target == "sh4" {
-        t.library(&t.object("provider", include_str!("pcrel_canonical/provider-sh4.s")))
+        t.library(&t.object("provider", include_str!("../pcrel_canonical/provider-sh4.s")))
     } else {
         let source = t.path("provider.c");
         std::fs::write(&source, "int func(void) { return 42; }\nvoid *address(void) { return func; }\n").unwrap();
@@ -370,7 +370,7 @@ fn runtime(target: &'static str, client: &str, qemu: &str, loader: &str, default
 fn i386_function_pointer_identity() {
     runtime(
         "i386",
-        include_str!("pcrel_canonical/i386.s"),
+        include_str!("../pcrel_canonical/i386.s"),
         "qemu-i386-static",
         "/lib/ld-linux.so.2",
         "/",
@@ -382,7 +382,7 @@ fn i386_function_pointer_identity() {
 fn arm_function_pointer_identity() {
     runtime(
         "armv7",
-        include_str!("pcrel_canonical/arm.s"),
+        include_str!("../pcrel_canonical/arm.s"),
         "qemu-arm-static",
         "/lib/ld-linux-armhf.so.3",
         "/usr/arm-linux-gnueabihf",
@@ -394,7 +394,7 @@ fn arm_function_pointer_identity() {
 fn m68k_function_pointer_identity() {
     runtime(
         "m68k",
-        include_str!("pcrel_canonical/m68k.s"),
+        include_str!("../pcrel_canonical/m68k.s"),
         "qemu-m68k-static",
         "/lib/ld.so.1",
         "/usr/m68k-linux-gnu",
@@ -406,7 +406,7 @@ fn m68k_function_pointer_identity() {
 fn sh4_callback_uses_the_canonical_plt_with_the_library_got_register() {
     runtime(
         "sh4",
-        include_str!("pcrel_canonical/sh4.s"),
+        include_str!("../pcrel_canonical/sh4.s"),
         "qemu-sh4-static",
         "/lib/ld-linux.so.2",
         "/usr/sh4-linux-gnu",

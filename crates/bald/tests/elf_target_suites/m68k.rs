@@ -54,18 +54,18 @@ fn segments(t: &Cross, name: &str) -> (Vec<String>, Option<String>) {
 }
 
 fn hello() -> String {
-    include_str!("fixtures/glibc/hello_qsort.c").replace("ARCH", "m68k")
+    include_str!("../fixtures/glibc/hello_qsort.c").replace("ARCH", "m68k")
 }
 
 fn lib() -> String {
-    include_str!("fixtures/glibc/unwind_lib.c").replace("LIBNAME", "libm6")
+    include_str!("../fixtures/glibc/unwind_lib.c").replace("LIBNAME", "libm6")
 }
 
 fn main_c() -> String {
-    include_str!("fixtures/glibc/unwind_main.c").replace("LIBNAME", "libm6")
+    include_str!("../fixtures/glibc/unwind_main.c").replace("LIBNAME", "libm6")
 }
 
-const TLS: &str = include_str!("fixtures/glibc/tls_models.c");
+const TLS: &str = include_str!("../fixtures/glibc/tls_models.c");
 
 #[test]
 fn glibc_c_programs_run_static_dynamic_and_pie() {
@@ -219,7 +219,7 @@ fn every_relocation_form_agrees_with_its_32_bit_twin() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("forms.s", include_str!("fixtures/m68k_forms.s"));
+    t.write("forms.s", include_str!("../fixtures/m68k_forms.s"));
     t.tool("as", &["forms.s", "-o", "forms.o"]);
     t.bald_ok(&["-m", "m68kelf", "-static", "forms.o", "-o", "forms"]);
     let (output, code) = t.run("forms", &[]);
@@ -253,7 +253,7 @@ fn relocatable_output_gc_icf_and_emit_relocs() {
     t.cc(&["-static", "-pthread", "-o", "linked-static", "r.o"]);
     t.expect("linked-static", "ok 7 100 8\n");
 
-    t.write("gc.c", include_str!("fixtures/glibc/gc_icf.c"));
+    t.write("gc.c", include_str!("../fixtures/glibc/gc_icf.c"));
     for (exe, flags) in [("gc-static", &["-static"][..]), ("gc-pie", &["-fPIE", "-pie"][..])] {
         let mut args =
             vec!["-O2", "-g", "-ffunction-sections", "-o", exe, "gc.c", "-Wl,--gc-sections,--icf=all,--emit-relocs"];
