@@ -171,8 +171,9 @@ pub enum Slot {
 }
 pub struct Plan {
     pub gnu_calls: Vec<Vec<(u32, u64, u64)>>,
-    pub gnu_call_deltas: Vec<(u32, i32)>,
+    pub gnu_call_deltas: Vec<(u32, i32, Option<(u32, u64, u64)>)>,
     pub gnu_calls_changed: bool,
+    pub gnu_called: Vec<Vec<u8>>,
     /// A pinned name changed objects: later edits must prove storage ownership.
     pub shared_ownership: bool,
     pub objects: Vec<Laid>,
@@ -192,8 +193,6 @@ pub struct Plan {
     /// with the address and room it had. Whatever refers to one must be
     /// laid out again.
     pub moved: Vec<(Vec<u8>, u64, u64)>,
-    /// What the names the objects mention are in the image, for
-    /// `bald_elf_replace_resolve`, which takes them.
     /// A changed object's thread-local data does not go where it was: the
     /// plan is unfinished, and the template needs laying out afresh.
     pub retemplate: bool,
@@ -393,6 +392,7 @@ pub fn plan(
         gnu_calls: Vec::new(),
         gnu_call_deltas: Vec::new(),
         gnu_calls_changed: false,
+        gnu_called: Vec::new(),
         objects: Vec::new(),
         thunks: Vec::new(),
         stubs: Vec::new(),

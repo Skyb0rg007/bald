@@ -97,6 +97,9 @@ pub fn resolve(
     let call_metadata =
         !options.lld && options.pie && options.shared.is_none() && image.symtab.is_some() && !options.call_all_fixed;
     let mut call_deltas = Vec::new();
+    // Each hidden target called, by its identity: a first call to one is
+    // the patch's to localize.
+    let mut called: FxHashMap<(u32, u64, u64), Vec<u8>> = FxHashMap::default();
     let identity = |name: &[u8]| {
         (
             name.len() as u32,
@@ -228,6 +231,7 @@ pub fn resolve(
                     && !options.fixed_local.contains(&name)
                 {
                     calls.push(identity(&name));
+                    called.entry(identity(&name)).or_insert_with(|| name.clone());
                 }
                 // A GNU link leaves the address of a shared library's
                 // protected export to the loader, in the word or the slot
@@ -381,6 +385,16 @@ pub fn resolve(
         plan.owned.push((plan.stubs.len(), plan.slots.len()));
     }
     plan.gnu_call_deltas = options.hidden_call_targets.changes(&call_deltas)?;
+    // A first call to a hidden name makes a GNU link write it local: the
+    // patch does so for one a changed object defines, whose entry it
+    // writes anew. One an unchanged object defines keeps the entry it has.
+    for &(_, _, first) in &plan.gnu_call_deltas {
+        let Some(name) = first.and_then(|first| called.get(&first)) else { continue };
+        if !plan.defined.iter().any(|defined| defined.contains_key(name)) {
+            return Err("a first call to a hidden GNU PIE target needs a full link".into());
+        }
+        plan.gnu_called.push(name.clone());
+    }
     if options.shared.is_some() && plan.template.is_some() {
         plan.thread_own = refills.done(thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked)));
     }

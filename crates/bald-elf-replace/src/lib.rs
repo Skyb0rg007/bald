@@ -88,7 +88,7 @@ impl From<&str> for Refused {
 }
 pub struct Patched {
     pub writes: Writes,
-    pub gnu_call_deltas: Vec<(u32, i32)>,
+    pub gnu_call_deltas: Vec<(u32, i32, Option<(u32, u64, u64)>)>,
     pub gnu_calls_changed: bool,
     pub length: u64,
     pub build_id: Option<(u64, usize)>,
@@ -315,6 +315,7 @@ pub fn patch(
     state.relro.used = areas.relro.next - state.relro.vaddr;
     let bindings = bald_elf_replace_symtab::Bindings {
         hidden: hidden_form,
+        called: &plan.gnu_called,
         localized: &localized,
         scripted: &scripted,
         imports,

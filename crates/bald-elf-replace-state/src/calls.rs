@@ -35,18 +35,27 @@ impl Proof {
         self.aliases.binary_search_by_key(source, |&(key, _)| key).is_ok()
     }
     /// Aggregate changed-owner deltas before testing the metadata's zero/nonzero class.
-    pub fn changes(&self, changes: &[(Identity, i32)]) -> Result<Vec<(u32, i32)>, String> {
+    /// A source the link had no call from is a first call to a target of
+    /// its own (each with its identity), which the caller proves the patch
+    /// localizes as a full link does: it is returned for that.
+    pub fn changes(&self, changes: &[(Identity, i32)]) -> Result<Vec<(u32, i32, Option<Identity>)>, String> {
         let mut sources = BTreeMap::<Identity, i32>::new();
         for &(key, delta) in changes {
             *sources.entry(key).or_default() += delta;
         }
         let mut groups = BTreeMap::<u32, i32>::new();
+        let mut fresh = Vec::new();
+        let next = self.groups.last().map_or(Some(0), |&(id, _, _)| id.checked_add(1));
+        let mut next = next.ok_or("too many call groups")?;
         for (key, delta) in sources.into_iter().filter(|&(_, delta)| delta != 0) {
-            let alias = self
-                .aliases
-                .binary_search_by_key(&key, |&(key, _)| key)
-                .map_err(|_| "a first call to a hidden GNU PIE target needs a full link")?;
-            *groups.entry(self.aliases[alias].1).or_default() += delta;
+            match self.aliases.binary_search_by_key(&key, |&(key, _)| key) {
+                Ok(alias) => *groups.entry(self.aliases[alias].1).or_default() += delta,
+                Err(_) if delta > 0 => {
+                    fresh.push((next, delta, Some(key)));
+                    next = next.checked_add(1).ok_or("too many call groups")?;
+                }
+                Err(_) => return Err("a call the link did not record to a hidden GNU PIE target goes".into()),
+            }
         }
         let groups: Vec<_> = groups.into_iter().filter(|&(_, delta)| delta != 0).collect();
         for &(id, delta) in &groups {
@@ -60,10 +69,18 @@ impl Proof {
                 return Err("changed calls to a hidden GNU PIE target need a full link".into());
             }
         }
-        Ok(groups)
+        Ok(groups.into_iter().map(|(id, delta)| (id, delta, None)).chain(fresh).collect())
     }
-    pub fn apply(&mut self, changes: &[(u32, i32)]) {
-        for &(id, delta) in changes {
+    pub fn apply(&mut self, changes: &[(u32, i32, Option<Identity>)]) {
+        for &(id, delta, fresh) in changes {
+            if let Some(source) = fresh {
+                let count = u32::try_from(delta).expect("proved first call");
+                let at = self.aliases.partition_point(|&(key, _)| key < source);
+                self.aliases.insert(at, (source, id));
+                let at = self.groups.partition_point(|&(group, _, _)| group < id);
+                self.groups.insert(at, (id, count, false));
+                continue;
+            }
             let index = self.groups.binary_search_by_key(&id, |&(id, _, _)| id).expect("proved group");
             self.groups[index].1 =
                 u32::try_from(i64::from(self.groups[index].1) + i64::from(delta)).expect("proved count");
@@ -168,14 +185,22 @@ mod tests {
         let mut proof = Proof::new([(a, 7, 0, false), (a, 7, 0, false), (b, 7, 1, false)].into_iter()).unwrap();
         assert!(!proof.is_empty());
         assert!(Proof::default().is_empty());
-        assert!(Proof::default().changes(&[(a, 1)]).is_err());
+        // A first call is told, with a group of its own.
+        assert_eq!(Proof::default().changes(&[(a, 1)]).unwrap(), [(0, 1, Some(a))]);
+        assert!(Proof::default().changes(&[(a, -1)]).is_err());
         let changes = proof.changes(&[(a, -1)]).unwrap();
         proof.apply(&changes);
         assert!(proof.changes(&[(b, -1)]).is_err());
         assert!(proof.changes(&[(a, 1), (b, -1)]).is_ok());
         let fixed = Proof::new([(a, 7, 0, true)].into_iter()).unwrap();
         assert!(fixed.changes(&[(a, -1)]).is_ok());
-        assert!(fixed.changes(&[(b, 1)]).is_err());
+        // A first call from b, which the fixed proof never saw, gets the
+        // next group; applied, its source is one the proof knows.
+        let mut fresh = fixed.clone();
+        let first = fresh.changes(&[(b, 1)]).unwrap();
+        assert_eq!(first, [(8, 1, Some(b))]);
+        fresh.apply(&first);
+        assert!(fresh.contains(&b) && fresh.changes(&[(b, -1)]).is_err());
     }
     #[test]
     fn proofs_distinguish_empty_stale_truncated_and_damaged() {

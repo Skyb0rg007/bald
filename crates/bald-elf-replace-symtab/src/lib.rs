@@ -14,6 +14,9 @@ use rayon::prelude::{ParallelIterator as _, ParallelSlice as _};
 /// own definitions, which `.symtab` shows as a full link does.
 pub struct Bindings<'a> {
     pub hidden: Hidden,
+    /// Hidden names a patch's first call to has a GNU link make local,
+    /// with their visibility cleared as a GNU link writes a local's.
+    pub called: &'a [Vec<u8>],
     /// Hidden names a dynamic list asks for, which GNU links make local.
     pub localized: &'a rustc_hash::FxHashSet<Vec<u8>>,
     /// Names a version script makes local, whatever their visibility.
@@ -279,7 +282,11 @@ pub fn rewrite(
             }
             // A hidden global as the image's link writes one. A protected
             // one stays global, and exported where the link exports.
-            let form = if bindings.localized.contains(name) { Hidden::LocalDefault } else { bindings.hidden };
+            let form = match () {
+                () if bindings.localized.contains(name) => Hidden::LocalDefault,
+                () if bindings.called.iter().any(|called| called.as_slice() == name) => Hidden::LocalDefault,
+                () => bindings.hidden,
+            };
             let kept = was_local.get(name).copied().filter(|_| !local);
             if let Some(&hidden) = was_hidden.get(name).filter(|_| !local && symbol.visibility() == 0) {
                 entry.other = (entry.other & !3) | hidden;
