@@ -212,6 +212,11 @@ fi
 clang-22 --version | head -1
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
     && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
+# Wine keeps its server socket under /run/user/<uid>; without that
+# directory (containers that run as root have none) wine aborts at start
+# with "free(): invalid pointer" before running anything.
+uid=$(id -u)
+[ -d "/run/user/$uid" ] || $SUDO install -d -m 700 -o "$uid" "/run/user/$uid"
 command -v wine >/dev/null 2>&1 && wine --version 2>/dev/null | head -1 || true
 for tool in aarch64-linux-gnu-g++ riscv64-linux-gnu-g++ \
             qemu-aarch64-static qemu-riscv64-static; do
