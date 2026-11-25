@@ -59,6 +59,7 @@ fn main() {
                     offsets: Vec::new(),
                     code: Vec::new(),
                     data: Vec::new(),
+                    replace: Default::default(),
                 })
                 .collect()
         } else {
