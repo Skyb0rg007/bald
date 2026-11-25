@@ -131,6 +131,29 @@ class Api:
             self.dict_close(dictionary)
 
 
+def require_nonroot_linking(api, oracle, work):
+    """Refuse a GNU libctf whose links make every type root-visible.
+
+    Before binutils 2.44 ("libctf: fix linking of non-root-visible types"),
+    ctf_link promoted non-root-visible inputs to root-visible. Bald keeps
+    them non-root, so such a reference fails every exact comparison.
+    """
+    dictionary = api.new()
+    try:
+        signed = api.ok(dictionary, api.add_integer(dictionary, 1, b"int", C.byref(base.Encoding(1, 0, 32))))
+        api.ok(dictionary, api.add_pointer(dictionary, 0, signed))
+        raw = work / "nonroot-probe.ctf"
+        raw.write_bytes(api.encode(dictionary))
+    finally:
+        api.dict_close(dictionary)
+    linked = work / "nonroot-probe.linked.ctf"
+    api.link_files([raw], linked)
+    if all(root for root, _ in oracle.graph(linked)["roots"]):
+        raise base.Unavailable(
+            f"GNU libctf {base.gnu_libctf()} links non-root-visible types as root-visible "
+            "(fixed in binutils 2.44); set BALD_REFERENCE_LIBCTF to 2.44's, from scripts/build-gnu-ld.sh")
+
+
 def dictionary(api, seed, unit, mode, duplicate_cu=False):
     rng = random.Random(seed)
     fp = api.new()
@@ -689,6 +712,7 @@ def main():
     # GNU links merge CTF; ELF links default to LLD's behaviour, which keeps it as is.
     env = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu", LD_PRELOAD=str(shim))
     api, oracle = Api(), base.Oracle()
+    require_nonroot_linking(api, oracle, work)
     passed, failures = [], []
     source_guards_checked = False
     for seed in range(args.start_seed, args.start_seed + args.seeds):
