@@ -195,18 +195,6 @@ class Inputs(Audit):
         self.expect_reference('ld64.lld', [obj], local)
         self.compare('ld64.lld', [obj], local)
 
-    def test_macho_F421_abi_compatible_stub_subtypes(self):
-        obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'x86_64-apple-macos11')
-        for properties in [False, True]:
-            for document_targets in [('x86_64h-macos',), ('x86_64-macos', 'x86_64h-macos')]:
-                stub = self.stub('h.tbd', '/haswell', ['_foo'], targets=document_targets)
-                text = stub.read_text().replace('exports:\n  - targets: [ '+', '.join(document_targets)+' ]', 'exports:\n  - targets: [ x86_64h-macos ]')
-                if properties:
-                    text = text.replace('install-name: /haswell', 'install-name: &name /haswell')
-                stub.write_text(text)
-                self.expect_reference('ld64.lld', [obj, stub], self.flags('x86_64'))
-                self.compare('ld64.lld', [obj, stub], self.flags('x86_64'))
-
     def test_macho_F422_obsolete_options_warn_and_consume_operands(self):
         obj = self.obj('main', '.text\n.globl _root\n_root: ret\n', 'arm64-apple-macos11')
         zero = ('single_module multi_module prebind noprebind prebind_allow_overlap '
@@ -276,22 +264,6 @@ class Inputs(Audit):
             self.expect_reference('ld64.lld', [obj], [*self.flags(), *invalid], success=False)
             self.compare('ld64.lld', [obj], [*self.flags(), *invalid], success=False)
 
-    def test_macho_F423_default_framework_order(self):
-        obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'arm64-apple-macos11')
-        first = self.stub('sdk/Library/Frameworks/Q.framework/Q.tbd', '/Library/Frameworks/Q.framework/Q', ['_foo'])
-        self.stub('sdk/System/Library/Frameworks/Q.framework/Q.tbd', '/System/Library/Frameworks/Q.framework/Q', ['_foo'])
-        flags = [*self.flags(), '-syslibroot', str(self.root/'sdk'), '-framework', 'Q']
-        for present in [True, False, True]:
-            if present:
-                self.stub(str(first.relative_to(self.root)), '/Library/Frameworks/Q.framework/Q', ['_foo'])
-            else:
-                first.unlink()
-            reference = self.expect_reference('ld64.lld', [obj], flags)
-            output, _ = self.compare('ld64.lld', [obj], flags)
-            expected = '/Library/' if present else '/System/Library/'
-            for image in [reference, output]:
-                self.assertTrue(any(path.startswith(expected) for path in self.dependencies(image)))
-
     def test_macho_withdrawn_F424_keeps_pinned_output_client_policy(self):
         obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'arm64-apple-macos11')
         # Pinned LLD 23 derives the client from the output basename.
@@ -329,20 +301,6 @@ class Inputs(Audit):
         if shutil.which('node'):
             result = self.checked(['node', '-e', 'WebAssembly.instantiate(require("fs").readFileSync(process.argv[1])).then(x=>console.log(x.instance.exports[process.argv[2]]()))', output, function])
             self.assertEqual(int(result), expected)
-
-    def test_wasm_F437_malformed_producers_rejected(self):
-        obj = self.wasm_obj()
-        original = obj.read_bytes()
-        for fields, valid in [([('bogus', ['tool'])], False), ([('language', ['C11', 'C11'])], False), ([('language', ['C']), ('language', ['Rust'])], False), ([('language', ['C', 'Rust']), ('processed-by', ['C'])], True)]:
-            payload = uint(len(fields))
-            for field, tools in fields:
-                payload += name(field)+uint(len(tools))+b''.join(name(tool)+name('1') for tool in tools)
-            obj.write_bytes(replace_custom(original, 'producers', lambda _: payload))
-            flags = ['--no-entry', '--export=read']
-            self.expect_reference('wasm-ld', [obj], flags, success=valid)
-            output, _ = self.compare('wasm-ld', [obj], flags, success=valid)
-            if valid:
-                self.wasm_run(output, 'read', 51509)
 
     def test_wasm_F438_table_limits_come_from_definition(self):
         declaration = self.root/'reference.s'

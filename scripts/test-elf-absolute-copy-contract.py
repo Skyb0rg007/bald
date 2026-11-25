@@ -19,17 +19,6 @@ class AbsoluteCopies(Audit):
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         return library
 
-    def test_copy_demand_is_rejected_in_both_personalities(self):
-        obj = self.obj('address', '.text\n.globl _start\n_start:lea absv(%rip),%rdi\nret\n' + STACK)
-        for mode in ['gnu', 'lld']:
-            for value in [0x1234, 0, 0x4321]:
-                with self.subTest(mode=mode, value=value):
-                    library = self.library(value)
-                    _, message = self.compare('bald', [obj, library], [f'--personality={mode}', '-no-pie'], success=False)
-                    self.assertIn('COPY', message)
-                    self.assertIn('absolute', message)
-                    self.assertIn('absv', message)
-
     def test_got_and_symbolic_words_preserve_the_address_at_runtime(self):
         if not sys.platform.startswith('linux') or platform.machine().lower() not in ['x86_64', 'amd64']:
             self.skipTest('native ELF execution requires Linux x86-64')

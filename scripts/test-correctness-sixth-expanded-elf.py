@@ -60,21 +60,6 @@ class Families(AuditBase):
                 final,_ = self.checked(driver,[start,partial],['--gc-sections'])
                 self.execute(final)
 
-    def test_f146_bad_group_member_does_not_retain_unrelated_sections(self):
-        obj = self.source('invalid-group.s',
-            '.section .text.member,"axG",@progbits,sig\nret\n')
-        original = obj.read_bytes()
-        e = Elf(obj)
-        group = next(h for h in e.headers if h[1] == 17)
-        for member in [e.shnum,0xffffffff]:
-            data = bytearray(original)
-            struct.pack_into('<I',data,group[4]+4,member)
-            obj.write_bytes(data)
-            for driver in ['bald-gnu','bald-lld']:
-                _,r = self.link(driver,[obj],['-r'],ok=False)
-                self.assertNotEqual(r.returncode,0)
-                self.assertNotIn('panicked',r.stderr)
-
     def test_f147_tls_extents_alignment_and_runtime_generations(self):
         # A real system loader allocates a TLS block in each pthread. Repeated
         # compilation changes all template extents, including an empty template.

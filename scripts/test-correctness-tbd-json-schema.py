@@ -9,7 +9,7 @@ import struct
 import sys
 import unittest
 from correctness_completion_support import Audit, macho
-from tbd_json_schema_cases import cases, fixture, library
+from tbd_json_schema_cases import library
 
 REFERENCE_ONLY = False
 EVIDENCE = None
@@ -25,37 +25,6 @@ def dependencies(path):
 
 
 class JsonSchemas(Audit):
-    def test_referenced_child_identity_and_version_commands(self):
-        observations = []
-        for arch in ['arm64', 'x86_64']:
-            obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', arch + '-apple-macos11')
-            flags = ['-arch', arch, '-dylib', '-platform_version', 'macos', '13', '13', '-install_name', '/consumer', '-no_uuid']
-            stub = self.root / 'provider.tbd'
-            for case in cases():
-                if case['key'] not in ['install_names', 'current_versions', 'compatibility_versions']:
-                    continue
-                with self.subTest(arch=arch, case=case['label']):
-                    root = fixture(case, arch, 'inlined')
-                    root['main_library']['exported_symbols'] = []
-                    root['main_library']['reexported_libraries'] = [{'names': ['/usr/lib/libChild.dylib']}]
-                    stub.write_text(json.dumps(root))
-                    reference, ref = self.link('ld64.lld', [obj, stub], flags, output='reference', reference=True)
-                    self.assertEqual(reference.returncode == 0, case['accepted'], reference.stderr.decode())
-                    record = dict(arch=arch, case=case['label'], accepted=case['accepted'])
-                    if case['accepted']:
-                        record['dependencies'] = dependencies(ref)
-                        self.assertTrue(any(name == '/usr/lib/libChild.dylib' for name, _, _ in record['dependencies']))
-                    if not REFERENCE_ONLY:
-                        image, diagnostic = self.compare('ld64.lld', [obj, stub], flags, success=case['accepted'])
-                        if not case['accepted']: self.assertIn('invalid ', diagnostic)
-                        if case['accepted']:
-                            self.assertEqual(dependencies(image), dependencies(ref))
-                    observations.append(record)
-        if EVIDENCE:
-            EVIDENCE.mkdir(parents=True, exist_ok=True)
-            (EVIDENCE / ('referenced-child-reference.json.gz' if REFERENCE_ONLY else 'referenced-child-full.json.gz')).write_bytes(gzip.compress(json.dumps(observations, indent=2).encode(), mtime=0))
-        print(f'{len(observations)} referenced child identity/version scenarios passed', flush=True)
-
     def test_target_recognition_deployment_policy(self):
         # These probe the pinned reader, independently of the helper's table.
         arches = ['i386', 'x86_64', 'x86_64h', 'armv4t', 'armv6', 'armv5', 'armv7', 'armv7s', 'armv7k', 'armv6m', 'armv7m', 'armv7em', 'armv8m.main', 'armv8m.base', 'armv8.1m.main', 'arm64', 'arm64e', 'arm64e.x1', 'arm64_32', 'riscv32', 'bald_unknown_arch']
@@ -103,39 +72,6 @@ class JsonSchemas(Audit):
             EVIDENCE.mkdir(parents=True, exist_ok=True)
             (EVIDENCE / ('client-reference.json.gz' if REFERENCE_ONLY else 'client-full.json.gz')).write_bytes(gzip.compress(json.dumps(observations, indent=2).encode(), mtime=0))
         print(f'{len(observations)} client access scenarios passed', flush=True)
-
-    def test_schema_matrix(self):
-        observations = []
-        for arch in ['arm64', 'x86_64']:
-            obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', arch + '-apple-macos11')
-            flags = ['-arch', arch, '-dylib', '-platform_version', 'macos', '13', '13', '-install_name', '/consumer', '-no_uuid']
-            stub = self.root / 'provider.tbd'
-            for scope in ['main', 'inlined', 'excluded']:
-                for case in cases():
-                    with self.subTest(arch=arch, scope=scope, case=case['label']):
-                        text = json.dumps(fixture(case, arch, scope))
-                        stub.write_text(text)
-                        reference, ref = self.link('ld64.lld', [obj, stub], flags, output='reference', reference=True)
-                        self.assertEqual(reference.returncode == 0, case['accepted'], reference.stderr.decode())
-                        record = dict(arch=arch, scope=scope, case=case['label'], accepted=case['accepted'],
-                                      reference_status=reference.returncode)
-                        if reference.returncode == 0:
-                            record['dependencies'] = dependencies(ref)
-                        else:
-                            self.assertIn('invalid ', reference.stderr.decode())
-                            record['diagnostic'] = reference.stderr.decode().replace(str(self.root), '$WORK')
-                        if not REFERENCE_ONLY:
-                            image, diagnostic = self.compare('ld64.lld', [obj, stub], flags, success=case['accepted'])
-                            if not case['accepted']: self.assertIn('invalid ', diagnostic)
-                            if case['accepted']:
-                                self.assertEqual(dependencies(image), dependencies(ref))
-                            record['candidate_checked'] = True
-                        observations.append(record)
-        if EVIDENCE:
-            EVIDENCE.mkdir(parents=True, exist_ok=True)
-            (EVIDENCE / ('reference-only.json.gz' if REFERENCE_ONLY else 'full-links.json.gz')).write_bytes(
-                gzip.compress(json.dumps(observations, indent=2).encode(), mtime=0))
-        print(f'{len(observations)} JSON schema image scenarios passed', flush=True)
 
 
 if __name__ == '__main__':

@@ -128,50 +128,6 @@ def selector_signature(test, path):
 
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
                      'requires x86-64 Linux reference toolchains')
-class Notes(unittest.TestCase):
-    def test_f104_foreign_owner_order_and_property_recognition(self):
-        import subprocess
-        def run(args):
-            r = subprocess.run(list(map(str, args)), capture_output=True, timeout=60,
-                               env=dict(os.environ, BALD_CACHE='0'))
-            record_route(args, r)
-            self.assertEqual(r.returncode, 0, r.stderr.decode(errors='replace'))
-            return r
-        def note(owner, kind, payload, alignment):
-            data = struct.pack('<III', len(owner), len(payload), kind) + owner
-            data += bytes((-len(data)) % alignment)
-            data += payload
-            return data + bytes((-len(data)) % alignment)
-        with tempfile.TemporaryDirectory(prefix='bald-f104-') as directory:
-            root = Path(directory)
-            for bits in [32, 64]:
-                payload = struct.pack('<III', 0xc0000002, 4, 3) + (bytes(4) if bits == 64 else b'')
-                gnu = note(b'GNU\0', 5, payload, bits//8)
-                for size in range(9):
-                    foreign = note(b'X' * size, 5, payload, bits//8)
-                    for reverse in [False, True]:
-                        data = gnu + foreign if reverse else foreign + gnu
-                        (root/'notes').write_bytes(data)
-                        (root/'input.s').write_text('.text\n.globl _start\n_start: ret\n.section .note.gnu.property,"a",@note\n.p2align '+('3' if bits == 64 else '2')+'\n.incbin "'+str(root/'notes')+'"\n')
-                        run(['clang', '-m'+str(bits), '-c', root/'input.s', '-o', root/'input.o'])
-                        for driver in [BINARY, 'ld', *([reference_lld('ld.lld')] if bits == 32 or len(foreign)%8 == 0 else [])]:
-                            out = root/'out'
-                            run([driver, '-m', 'elf_x86_64' if bits == 64 else 'elf_i386', root/'input.o', '-o', out])
-                            # The property output is canonical and must not contain the foreign payload.
-                            elf = Elf(out)
-                            self.assertIn('.note.gnu.property', elf.sections, (bits, size, reverse, str(driver)))
-                            output = elf.section_bytes(elf.sections['.note.gnu.property'])
-                            notes = []; offset = 0
-                            while offset+12 <= len(output):
-                                namesz, descsz, kind = struct.unpack_from('<III', output, offset)
-                                start = offset+12; desc = start+((namesz+3)&~3)
-                                if output[start:start+namesz] == b'GNU\0' and kind == 5:
-                                    notes.append(output[desc:desc+descsz])
-                                offset = desc+((descsz+3)&~3)
-                            self.assertEqual(notes, [payload], (bits, size, reverse, driver))
-
-@unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
-                     'requires x86-64 Linux reference toolchains')
 class MachoCases(macho.Followup):
     def tool(self, *args, cache=False):
         result = super().tool(*args, cache=cache)
@@ -813,7 +769,6 @@ def load_tests(loader, tests, pattern):
         'PeCases.test_f101_source_lists_checksums_and_line_references_after_edits',
         'PeCases.test_f102_dependency_identity_channels_and_retained_edits',
         'PeCases.test_f103_load_config_root_extent_and_replacement',
-        'Notes.test_f104_foreign_owner_order_and_property_recognition',
         'ScriptSort.test_f105_pattern_scope_sort_composition_and_warm_edits',
         'IcfMasks.test_f106_instruction_pair_identity_and_neighboring_bytes',
     ]

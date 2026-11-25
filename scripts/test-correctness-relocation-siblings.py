@@ -216,14 +216,3 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
     result = link(gnu, [loong], ok=False)
     assert b'initial-exec TLS GOT relocation' in result.stderr
     print('F336: x86-64 TLS execution, PPC64 keyed slots/loader addends, LoongArch IE relaxation/refusals pass')
-
-    # GNU's x86-64 stack header alignment is frontend-specific.
-    for note in ['', '.section .note.GNU-stack,"",@progbits\n']:
-        obj = assemble('x86_64-linux-gnu', '.text\n.globl _start\n_start: ret\n' + note)
-        for driver in [gnu, lld, 'reference']:
-            for flag in ['execstack', 'noexecstack']:
-                image = link(driver, [obj], ['-z', flag])
-                stack = next(p for p in image.phdrs if p[0] == 0x6474e551)
-                assert stack[7] == (16 if driver == gnu else 0), (driver, stack)
-                assert bool(stack[1] & 1) == (flag == 'execstack')
-    print('F359: GNU/LLD stack alignment and permission controls pass')

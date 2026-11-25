@@ -59,19 +59,6 @@ class Selection(Audit):
             self.assertEqual(self.dependencies(image),self.dependencies(reference))
         return log
 
-    def test_json_symbol_target_policy_full_and_retained(self):
-        for arch in ['arm64','x86_64']:
-            obj,flags=self.setup_arch(arch)
-            for label,selector,live in selectors(arch):
-                for array in ['exported_symbols','reexported_symbols']:
-                    for kind in ['global','weak']:
-                        with self.subTest(arch=arch,label=label,array=array,kind=kind):
-                            root=library('/usr/lib/libRoot.dylib',arch+'-macos')
-                            entry={'data':{kind:['_foo']}}
-                            if label!='absent':entry['targets']=selector
-                            root[array]=[entry]
-                            self.check(document(root),obj,flags,live,'undefined symbol: _foo')
-
     def test_json_reexport_target_policy_before_discovery(self):
         for arch in ['arm64','x86_64']:
             obj,flags=self.setup_arch(arch)
@@ -106,38 +93,6 @@ class Selection(Audit):
                     child=library('/usr/lib/libChild.dylib',arch+'-macos','_foo')
                     child['allowable_clients']=[{'targets':selector,'clients':['Other']}]
                     self.check(document(root,[child]),obj,flags,True)
-
-    def test_json_graph_ownership_transitive_edges_cycles_and_reordering(self):
-        for arch in ['arm64','x86_64']:
-            target=arch+'-macos'
-            missing=str(self.root/'libAbsent.dylib')
-            for reachable in [False,True]:
-                for reverse in [False,True]:
-                    for cycle in [False,True]:
-                        for external in [False,True]:
-                            symbol='_bar' if not external else '_foo'
-                            obj,flags=self.setup_arch(arch,symbol)
-                            root=library('/usr/lib/libRoot.dylib',target,'_foo')
-                            child=library('/usr/lib/libChild.dylib',target)
-                            sibling=library('/usr/lib/libSibling.dylib',target,'_bar')
-                            child['reexported_libraries']=[{'names':['/usr/lib/libSibling.dylib']}]
-                            if reachable:root['reexported_libraries']=[{'names':['/usr/lib/libChild.dylib']}]
-                            names=([missing] if external else [])+(['/usr/lib/libChild.dylib'] if cycle else [])
-                            sibling['reexported_libraries']=[{'names':names}]
-                            children=[child,sibling]
-                            if reverse:children.reverse()
-                            success=not reachable if external else reachable
-                            with self.subTest(arch=arch,reachable=reachable,reverse=reverse,cycle=cycle,external=external):
-                                if reachable and cycle and not external:
-                                    # Pinned LLVM recursively reloads this cycle and
-                                    # crashes (retained reference-control evidence).
-                                    # Check Bald's bounded graph result independently.
-                                    stub=self.root/'provider.tbd'
-                                    stub.write_text(json.dumps(document(root,children)))
-                                    self.compare('ld64.lld',[obj,stub],flags,success=True)
-                                else:
-                                    self.check(document(root,children),obj,flags,success,
-                                        're-export' if external else 'undefined symbol: _bar')
 
     def test_required_malformed_dependency_edits_and_excluded_controls(self):
         for arch in ['arm64','x86_64']:

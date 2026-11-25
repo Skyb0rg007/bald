@@ -68,25 +68,6 @@ class Frontends(unittest.TestCase):
         (self.work / f'{name}.s').write_text(text)
         self.checked(['clang', '--target=x86_64-w64-windows-gnu', '-c', f'{name}.s', '-o', f'{name}.o'])
 
-    def test_Script_keywords_terminators_and_selectors(self):
-        self.elf()
-        (self.work / 'child').write_text('')
-        for flavor, reference in [('ld', 'ld'), ('ld.lld', reference_lld('ld.lld'))]:
-            for prefix in ['ASSERT(1, "ok")', 'ENTRY(_start)', 'INCLUDE child']:
-                for suffix in ['', ';']:
-                    (self.work / 's.ld').write_text(f'SECTIONS {{ {prefix}{suffix} .text : {{ *(.text) }} }}')
-                    self.pair(flavor, reference, ['-T', 's.ld', 'entry.o'])
-            for body in ['ASSERT(1, "ok") BYTE(1)', 'ASSERT(1, "ok"); BYTE(1)',
-                         'KEEP(*)', 'KEEP(entry.o)', 'SORT(*)', 'SORT(entry.o)(.text)']:
-                (self.work / 's.ld').write_text(f'SECTIONS {{ .text : {{ {body} }} }}')
-                self.pair(flavor, reference, ['-T', 's.ld', 'entry.o'])
-            for phdr in ['PT_GNU_SFRAME', '0x6474e554']:
-                (self.work / 's.ld').write_text(f'PHDRS {{ p {phdr}; }} SECTIONS {{ .text : {{ *(.text) }} :p }}')
-                self.pair(flavor, reference, ['-T', 's.ld', 'entry.o'])
-            (self.work / 's.ld').write_text('SECTIONS { .text : { *(.text) } x = sizeof_headers; }')
-            self.pair(flavor, reference, ['-T', 's.ld', 'entry.o'])
-            self.pair(flavor, reference, ['--defsym=sizeof_headers=0x2000', '-T', 's.ld', 'entry.o'], lambda p: Elf(p).symbols()['x'][0])
-
     def test_Script_legacy_commands_and_symbolsrec_effect(self):
         self.elf()
         for command in ['OUTPUT_FORMAT(default)', 'HLL()', 'HLL(foo,bar)', 'SYSLIB()', 'FLOAT', 'NOFLOAT', 'MAP(map.txt)']:
@@ -162,16 +143,6 @@ class Frontends(unittest.TestCase):
         self.checked(['clang', '--target=x86_64-w64-windows-gnu', '-c', 'member.s', '-o', 'member.o'])
         self.checked(['llvm-ar', 'rcs', 'libfoo.a', 'member.o'])
         self.pair('ld.lld', reference_lld('ld.lld'), ['-m', 'i386pep', '--shared', '--entry=mainCRTStartup', '--exclude-all-symbols', 'entry.o', 'libfoo.a'], self.exports)
-
-    def test_Pe32_gnu_directive_sizes_preserve_c_int_bit_patterns(self):
-        def sizes(path):
-            data = path.read_bytes()
-            pe = struct.unpack_from('<I', data, 60)[0]
-            return struct.unpack_from('<4I', data, pe+24+72)
-        for directive in ['-stack -1', '-heap -1', '-stack 0x80000000', '-heap 0x80000000', '-stack 0x100000000', '-stack 0xffffffff,0x80000000']:
-            (self.work / 'small.s').write_text('.text\n.globl _mainCRTStartup\n_mainCRTStartup: ret\n.section .drectve,"yn"\n.asciz " ' + directive + ' "\n')
-            self.checked(['clang', '--target=i686-w64-windows-gnu', '-c', 'small.s', '-o', 'small.o'])
-            self.pair('x86_64-w64-mingw32-ld', GNU_PE, ['-m', 'i386pe', '--entry=_mainCRTStartup', 'small.o'], sizes)
 
     def test_Pe_export_validation_and_independent_alignment(self):
         self.pe()

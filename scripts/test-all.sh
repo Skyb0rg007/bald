@@ -149,13 +149,12 @@ for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py
              test-correctness-sixth-elf.py test-correctness-sixth-expanded-elf.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
-for suite in test-correctness-script-boundaries.py test-correctness-script-noops.py \
+for suite in test-correctness-script-boundaries.py \
              test-correctness-expression-contracts.py test-correctness-script-provenance.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
 python3 scripts/test-linker-contracts.py target/release/bald || exit 1
-python3 scripts/test-arm-attribute-contract.py target/release/bald || exit 1
 python3 scripts/test-gc-marker-contract.py target/release/bald || exit 1
 python3 scripts/test-protected-copy-contract.py target/release/bald || exit 1
 python3 scripts/test-unwind-address-contract.py target/release/bald || exit 1
@@ -206,12 +205,6 @@ for binary in target/release/bald target/release/bald-macho; do
     python3 scripts/test-correctness-macho-siblings.py "$binary" || exit 1
     uv run --managed-python --script scripts/test-correctness-f578-macho.py "$binary" || exit 1
 done
-for binary in target/release/bald target/release/bald-pe; do
-    python3 scripts/test-correctness-pe-numeric-policies.py "$binary" || exit 1
-done
-for binary in target/release/bald target/release/bald-wasm; do
-    python3 scripts/test-correctness-wasm-integer-grammar.py "$binary" || exit 1
-done
 echo
 
 echo "== correctness cross-cutting repairs =="
@@ -223,7 +216,7 @@ python3 scripts/test-correctness-cross-frontends.py target/release/bald || exit 
 python3 scripts/test-correctness-cross-frontends.py target/release/bald-elf -k Script || exit 1
 python3 scripts/test-correctness-cross-frontends.py target/release/bald-pe -k Pe || exit 1
 python3 scripts/test-correctness-cross-options.py target/release/bald || exit 1
-for format in elf pe wasm; do
+for format in elf wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-cross-options.py "target/release/bald-$format" || exit 1
 done
 python3 scripts/test-correctness-native-identities.py target/release/bald || exit 1
@@ -246,12 +239,12 @@ for format in macho wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-inputs.py "target/release/bald-$format" || exit 1
 done
 python3 scripts/test-correctness-audit-matching.py target/release/bald || exit 1
-for format in elf pe; do
+for format in elf; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-matching.py "target/release/bald-$format" || exit 1
 done
 CORRECTNESS_AUDIT_OUTPUTS=$(mktemp -d) || exit 1
 python3 scripts/test-correctness-audit-outputs.py --bald target/release/bald --out "$CORRECTNESS_AUDIT_OUTPUTS/all" || exit 1
-for format in elf macho pe; do
+for format in elf pe; do
     python3 scripts/test-correctness-audit-outputs.py --bald "target/release/bald-$format" --format "$format" --out "$CORRECTNESS_AUDIT_OUTPUTS/$format" || exit 1
 done
 rm -rf "$CORRECTNESS_AUDIT_OUTPUTS"

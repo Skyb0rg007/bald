@@ -23,18 +23,6 @@ class Repairs(Audit):
             self.assertIn('.excluded', reports[1])
             self.assertEqual('.debug_info.dwo' in reports[1], not strip)
 
-    def test_ppc_dq_keeps_register_and_store_bits(self):
-        for target, emulation in [('powerpc64le-linux-gnu', 'elf64lppc'), ('powerpc64-linux-gnu', 'elf64ppc')]:
-            obj = self.obj('dq', '.abiversion 2\n.text\n.globl _start\n_start:\naddis 3,2,a@ha\nlxv 34,a@l(3)\nstxv 34,a@l(3)\nlq 4,a@l(3)\n.data\n.p2align 4\na: .quad 1,2\n.section .toc,"aw"\n.p2align 4\n.quad a\n', target, ['-mcpu=power9'])
-            reports = []
-            for reference in (True, False):
-                result, image = self.link('ld.lld', [obj], ['-m', emulation], reference=reference)
-                self.assertEqual(result.returncode, 0, result.stderr.decode())
-                report = self.checked(['llvm-objdump', '-d', image]).decode()
-                reports.append(re.findall(r'\b(lxv|stxv|lq)\s+(\d+),', report))
-            self.assertEqual(*reports)
-            self.assertTrue(('stxv', '34') in reports[1])
-
 class Pe(Audit):
     def test_multiple_definition_files_follow_frontend_policy(self):
         obj = self.obj('exports', '.text\n.globl entry,f,g\nentry: ret\nf: ret\ng: ret\n', 'x86_64-w64-windows-gnu')

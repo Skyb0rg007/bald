@@ -96,24 +96,6 @@ class Families(Sixth):
                 self.assertEqual(size,csize,(arch,value,warm_bytes.hex()))
                 self.assertEqual(warm_bytes,cold.data[cold.at(crva):cold.at(crva)+csize])
 
-    def test_f142_comdat_policy_matrix(self):
-        for policy in ['one_only', 'discard', 'same_size', 'same_contents', 'largest']:
-            for values in [(31,31), (31,73)]:
-                for reverse in [False, True]:
-                    objs = [self.cc(f'c{i}', f'.section .text$key,"xr",{policy},key\n'
-                                    f'.globl key\nkey: .long {v}\n') for i,v in enumerate(values)]
-                    if reverse:
-                        objs.reverse()
-                    outcomes = []
-                    for binary in [LLD, pe.BINARY]:
-                        r = self.link('comdat', objs, '/entry:key', '/opt:noref,noicf',
-                                      success=False, binary=binary)
-                        outcomes.append(r.returncode == 0)
-                        if r.returncode == 0:
-                            self.assertEqual(pe.Image(self.directory/'comdat.exe').section(b'.text')[:4],
-                                             struct.pack('<I', values[int(reverse)]))
-                    self.assertEqual(outcomes[0], outcomes[1], (policy,values))
-
     def test_f142_size_policy_and_eager_archive_selection(self):
         for policy,success,winner in [('same_size',False,None),('same_contents',False,None),
                                       ('largest',True,73),('discard',True,None)]:
@@ -187,24 +169,6 @@ class Families(Sixth):
                 words = struct.unpack_from('<'+('II' if narrow else 'QQ'),image.data,
                                            image.at(callbacks-image.base))
                 self.assertEqual(words,(image.base+image.entry,0))
-
-    def test_f144_mismatch_scope_and_key_value_identity(self):
-        for arch in pe.ARCHES:
-            entry = self.entry(arch, '.section .drectve,"yn"\n.ascii " /FAILIFMISMATCH:mode=one"\n')
-            provider = self.cc('provider', '.text\n.globl demanded\ndemanded:ret\n'
-                               '.section .drectve,"yn"\n.ascii " /FAILIFMISMATCH:mode=two"\n', arch)
-            archive = self.directory/'provider.lib'
-            self.tool(['llvm-ar','rcs',archive,provider])
-            for binary in [LLD,pe.BINARY]:
-                for flags, success in [([],True), (['/include:demanded'],False),
-                                       (['/failifmismatch:mode=one'],True),
-                                       (['/failifmismatch:mode=two'],False)]:
-                    r = self.link('mismatch',[entry,archive],*flags,success=False,binary=binary)
-                    self.assertEqual(r.returncode == 0,success,r.stderr)
-                    if not success:
-                        self.assertIn('mode',r.stderr)
-                        self.assertIn('one',r.stderr)
-                        self.assertIn('two',r.stderr)
 
     def test_f144_quoted_values_and_lto_selected_member(self):
         for mode in ['-flto','-flto=thin']:

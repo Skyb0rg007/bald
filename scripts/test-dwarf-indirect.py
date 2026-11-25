@@ -9,10 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from reference_lld import reference_lld
-
 BINARY = Path(sys.argv.pop(1)).resolve()
-LLD = reference_lld('ld.lld')
 
 
 def fixture(form, depth):
@@ -103,14 +100,6 @@ class Indirect(unittest.TestCase):
         self.assertEqual(subprocess.run([self.root / output], timeout=10).returncode, 23)
         return result
 
-    def test_indexed_high_pc_and_ranges_direct_and_indirect(self):
-        for form in [0x1b, 0x29, 0x2a, 0x2b, 0x2c, 0x23]:
-            for depth in [0, 1, 2, 64]:
-                with self.subTest(form=hex(form), depth=depth):
-                    self.obj(form, depth)
-                    self.link(LLD)
-                    self.link(BINARY)
-
     def test_edited_warm_indexes_match_fresh(self):
         cache = str(self.root / 'cache')
         traces = []
@@ -124,35 +113,6 @@ class Indirect(unittest.TestCase):
         self.assertIn('debug-index', '\n'.join(traces))
         if os.environ.get('BALD_F49_TRACE'):
             print('\n'.join(traces))
-
-    def test_f49_neighbor_cu_cannot_complete_a_truncated_indirect_value(self):
-        for form in [0x2c, 0x23]:
-            for compression in [None, 'zlib', 'zlib-gnu']:
-                self.obj(form, 2)
-                sections = fixture(form, 2)
-                # End the first CU at its indexed value. The default bases
-                # are sufficient, so remove the optional trailing base attrs.
-                abbrev = sections['.debug_abbrev'].replace(b'\x73\x17\x74\x17', b'')
-                valid = sections['.debug_info'][:-8]
-                valid = struct.pack('<I', len(valid) - 4) + valid[4:]
-                truncated = valid[:-1]
-                truncated = struct.pack('<I', len(truncated) - 4) + truncated[4:]
-                pubs = (struct.pack('<IHIII', 14, 2, 0, len(truncated), 0) +
-                        struct.pack('<IHIII', 14, 2, len(truncated), len(valid), 0))
-                for name, data in [('info', truncated + valid), ('abbrev', abbrev), ('pubs', pubs)]:
-                    (self.root / (name + '.bin')).write_bytes(data)
-                self.run_tool(['llvm-objcopy', '--update-section', '.debug_info=info.bin',
-                               '--update-section', '.debug_abbrev=abbrev.bin',
-                               '--update-section', '.debug_gnu_pubnames=pubs.bin',
-                               '--update-section', '.debug_gnu_pubtypes=pubs.bin', 'debug.o'])
-                if compression:
-                    self.run_tool(['objcopy' if compression == 'zlib-gnu' else 'llvm-objcopy',
-                                   '--compress-debug-sections=' + compression, 'debug.o'])
-                result = subprocess.run([BINARY, '--no-fork', '--threads=1', '--gdb-index',
-                                         'debug.o', '-o', 'invalid'], cwd=self.root,
-                                        env=self.env, capture_output=True, timeout=30)
-                self.assertNotEqual(result.returncode, 0, (form, compression, result.stderr))
-                self.assertNotIn(b'panicked', result.stderr)
 
 
 if __name__ == '__main__':

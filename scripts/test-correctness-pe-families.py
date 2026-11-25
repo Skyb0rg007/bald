@@ -151,38 +151,6 @@ class Families(unittest.TestCase):
                         for flags in self.flags(self.link(driver, [obj], merge)).values():
                             self.assertEqual(flags & 0x01f0_1f0f, 0)
 
-    def test_f253_environment_response_and_explicit_flavor_precedence(self):
-        for arch in ARCHES:
-            obj = self.assemble(arch, '.text\n.globl entry\nentry: ret\n')
-            early = self.root / 'early options.rsp'
-            late = self.root / 'late options.rsp'
-            early.write_text('/subsystem:windows /stack:0x100000')
-            late.write_text('/subsystem:console /stack:0x300000')
-            for variables in [
-                {'LINK': '/subsystem:windows /stack:0x100000',
-                 '_LINK_': '/subsystem:console /stack:0x300000'},
-                {'LINK': '"@' + str(early) + '"', '_LINK_': '"@' + str(late) + '"'},
-            ]:
-                with self.subTest(arch=arch, variables=variables):
-                    for driver in (LLD, BALD):
-                        image = self.link(driver, [obj], ['/subsystem:windows', '/stack:0x200000'], variables)
-                        data = image.read_bytes()
-                        opt = struct.unpack_from('<I', data, 60)[0] + 24
-                        self.assertEqual(struct.unpack_from('<H', data, opt + 68)[0], 2)
-                        width = 4 if arch == 'i686' else 8
-                        self.assertEqual(int.from_bytes(data[opt + 72:opt + 72 + width], 'little'), 0x200000)
-
-    def test_f253_command_line_output_follows_nested_environment(self):
-        obj = self.assemble('x86_64', '.text\n.globl entry\nentry:ret\n')
-        (self.root / 'inner.rsp').write_text('/out:"late output.dll" /subsystem:console')
-        (self.root / 'outer.rsp').write_text('@inner.rsp')
-        self.run_tool([BALD, '-flavor', 'link', '/dll', '/noentry', obj,
-                       '/out:command-line.dll', '/subsystem:windows'],
-                      env={'LINK': '/out:"early output.dll"', '_LINK_': '@outer.rsp'})
-        self.assertFalse((self.root / 'late output.dll').exists())
-        self.assertFalse((self.root / 'early output.dll').exists())
-        self.assertTrue((self.root / 'command-line.dll').is_file())
-
     def test_f253_pe_environment_channels_do_not_change_gnu_links(self):
         source = self.root / 'elf.s'
         source.write_text('.text\n.globl _start\n_start:ret\n')

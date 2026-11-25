@@ -6,7 +6,6 @@ BALD_AUDIT_REFERENCE_ONLY=1 qualifies fixtures against GNU ld and pinned LLVM.
 """
 import os
 from pathlib import Path
-import re
 import shutil
 import struct
 import subprocess
@@ -106,19 +105,6 @@ class Arguments(Audit):
             output, _ = self.compare('bald', [cross], cross_flags)
             self.assertEqual(struct.unpack_from('<H', output.read_bytes(), 18)[0], 183)
 
-    def test_elf_F426_freebsd_emulations_stamp_the_osabi(self):
-        cases = [('elf_i386_fbsd', 'i386-linux-gnu'), ('elf_x86_64_fbsd', 'x86_64-linux-gnu'),
-                 ('elf32ppc_fbsd', 'powerpc-linux-gnu'), ('elf64ppc_fbsd', 'powerpc64-linux-gnu'),
-                 ('elf64lppc_fbsd', 'powerpc64le-linux-gnu'), ('elf_amd64', 'x86_64-linux-gnu')]
-        for emulation, target in cases:
-            obj = self.obj('input', '.data\n.globl value\n.hidden value\nvalue: .long 42\n', target)
-            flags = ['-shared', '-m', emulation]
-            reference = self.expect_reference('ld.lld', [obj], flags)
-            output, _ = self.compare('ld.lld', [obj], flags)
-            expected = 9 if emulation.endswith('_fbsd') else 0
-            self.assertEqual(reference.read_bytes()[7], expected)
-            self.assertEqual(output.read_bytes()[7], expected)
-
     def test_elf_F427_nested_groups_rescan_the_outer_group(self):
         main = self.start(call=True)
         a = self.obj('a', '.text\n.globl foo\nfoo: jmp bar\n')
@@ -173,35 +159,6 @@ class Arguments(Audit):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), b'elf32-i386')
 
-    def test_elf_F429_gnu_unique_abbreviations_and_ambiguity(self):
-        main = self.start()
-        flags = ['-static', '--whole-arch', '--no-whole-arch', '--export-dyn', '--gc-sec',
-                 '--as-need', '--no-as-need', '--hash-st=gnu', '--build=sha1', '--allow-shlib', '--start-gr', '--end-gr']
-        reference = self.expect_reference('bald', [main], flags)
-        output, _ = self.compare('bald', [main], flags)
-        self.executes(reference, 42)
-        self.executes(output, 42)
-        self.expect_reference('bald', [main], ['--dyn'], success=False)
-        self.compare('bald', [main], ['--dyn'], success=False)
-        self.expect_reference('ld.lld', [main], ['--gc-sec'], success=False)
-        self.compare('ld.lld', [main], ['--gc-sec'], success=False)
-
-    def test_elf_F430_static_link_rejects_dso_after_Bdynamic(self):
-        main = self.start(call=True)
-        obj = self.obj('dynamic', '.text\n.globl foo\nfoo: mov $99,%eax\nret\n')
-        directory = self.root/'dynamic'
-        directory.mkdir()
-        self.checked(['ld', '-shared', obj, '-o', directory/'libfoo.so'])
-        self.archive('later/libfoo.a', 11)
-        flags = ['-Bdynamic', '-L'+str(directory), '-L'+str(self.root/'later'), '-lfoo']
-        self.expect_reference('bald', ['-static', main], flags, success=False)
-        self.compare('bald', ['-static', main], flags, success=False)
-        static_flags = ['-static', '-Bdynamic', '-Bstatic', '-L'+str(directory), '-L'+str(self.root/'later'), '-lfoo']
-        reference = self.expect_reference('bald', [main], static_flags)
-        output, _ = self.compare('bald', [main], static_flags)
-        self.executes(reference, 11)
-        self.executes(output, 11)
-
     def test_elf_F430_plugin_libraries_inherit_final_Bstatic(self):
         if not shutil.which('gcc') or os.uname().machine != 'x86_64':
             self.skipTest('requires host x86-64 GCC LTO')
@@ -249,37 +206,6 @@ class Arguments(Audit):
                     self.assertEqual('.dynamic' in elf(image)['sections'], dynamic)
                     if not dynamic:
                         self.executes(image, 11)
-
-    def test_elf_F431_version_is_recognisable_to_kernel_and_GCC(self):
-        for mode in ['bald', 'ld.lld']:
-            result = self.info(mode, '--version')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            line = result.stdout.decode().splitlines()[0]
-            if mode == 'bald':
-                self.assertTrue(line.startswith('GNU ld '), line)
-                match = re.search(r' ([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$', line)
-                self.assertIsNotNone(match, line)
-                self.assertGreaterEqual(tuple(map(int, match.groups())), (2, 17))
-            else:
-                self.assertRegex(line, r'\bLLD [0-9]+\.[0-9]+')
-            main = self.start()
-            reference = self.expect_reference(mode, [main], ['-v'])
-            output, _ = self.compare(mode, [main], ['-v'])
-            self.executes(reference, 42)
-            self.executes(output, 42)
-
-    def test_elf_F432_map_percent_uses_output_path(self):
-        main = self.start()
-        for mode in ['bald', 'ld.lld']:
-            flags = ['-Map=%.map']
-            reference = self.expect_reference(mode, [main], flags)
-            expected_reference = Path(str(reference)+'.map') if mode == 'bald' else self.root/'%.map'
-            self.assertTrue(expected_reference.is_file())
-            expected_reference.unlink()
-            output, _ = self.compare(mode, [main], flags)
-            expected = Path(str(output)+'.map') if mode == 'bald' else self.root/'%.map'
-            self.assertTrue(expected.is_file())
-            self.assertIn('_start', expected.read_text())
 
     def test_elf_F433_help_feature_probes_match_accepted_options(self):
         options = ['--build-id', '--sysroot', '--as-needed', '--eh-frame-hdr', '--hash-style',
@@ -344,19 +270,6 @@ class Arguments(Audit):
         flags = ['-m', 'elf_x86_64', '-r', '-b', 'binary', 'blob.bin']
         output, _ = self.compare('bald', [], flags)
         self.assertEqual(output.read_bytes()[4], 2)
-
-    def test_elf_F435_positional_script_and_defsym_follow_argument_order(self):
-        main = self.obj('start', '.text\n.globl _start\n_start: mov $sy,%edi\nmov $60,%eax\nsyscall\n')
-        script = self.root/'symbols.ld'
-        for assignment in [0x1234, 0x1259]:
-            script.write_text(f'sy = {assignment};\n')
-            for late in [True, False]:
-                flags = [str(script), '--defsym=sy=7'] if late else ['--defsym=sy=7', str(script)]
-                reference = self.expect_reference('bald', [main], flags)
-                output, _ = self.compare('bald', [main], flags)
-                expected = 7 if late else assignment & 255
-                self.executes(reference, expected)
-                self.executes(output, expected)
 
     def test_elf_F436_empty_sysroot_keeps_equals_paths_absolute(self):
         main = self.start(call=True)

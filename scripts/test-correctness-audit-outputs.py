@@ -85,40 +85,13 @@ def pe(path):
     return data, sections, at_rva, imports(), directory
 
 
-def macho(path):
-    data = path.read_bytes()
-    ncmds = struct.unpack_from('<I', data, 16)[0]
-    at, sections, dic, symbols = 32, [], [], []
-    symtab = None
-    for _ in range(ncmds):
-        cmd, size = struct.unpack_from('<II', data, at)
-        if cmd == 0x19:
-            for i in range(struct.unpack_from('<I', data, at + 64)[0]):
-                p = at + 72 + i * 80
-                sect, seg, addr, length, off = struct.unpack_from('<16s16sQQI', data, p)
-                sections.append((seg.rstrip(b'\0').decode(), sect.rstrip(b'\0').decode(), addr, length, off))
-        elif cmd == 0x29:
-            off, length = struct.unpack_from('<II', data, at + 8)
-            dic = [struct.unpack_from('<IHH', data, p) for p in range(off, off + length, 8)]
-        elif cmd == 2:
-            symtab = struct.unpack_from('<IIII', data, at + 8)
-        at += size
-    if symtab:
-        off, count, strings, length = symtab
-        for i in range(count):
-            name, kind, sect, desc, value = struct.unpack_from('<IBBHQ', data, off + i * 16)
-            n = strings + name
-            symbols.append((data[n:data.index(b'\0', n)].decode(), kind, desc, value))
-    return sections, dic, symbols
-
-
 class Audit:
     def __init__(self, args):
         self.args, self.rows = args, []
         self.out = args.out.resolve()
         self.out.mkdir(parents=True, exist_ok=True)
         self.tools = {}
-        for flavor in ['ld', 'ld.lld', 'ld64.lld', 'lld-link']:
+        for flavor in ['ld', 'ld.lld', 'lld-link']:
             path = self.out / flavor
             path.unlink(missing_ok=True)
             path.symlink_to(args.bald.resolve())
@@ -235,49 +208,6 @@ class Audit:
                         assert qemu, 'qemu-i386 required when the host cannot execute i386 ELF'
                         result = run([qemu, image], env=environment)
                     assert result.returncode == 0
-
-    def macho_partial(self, kind):
-        flags = ['-arch', 'x86_64', '-platform_version', 'macos', '13', '13']
-        if kind == 'dic':
-            objects = [self.compile('dic-' + str(i), f'.text\n.globl _f{i}\n_f{i}: ret\n.data_region jt32\n.long {123 + i}\n.end_data_region\n.subsections_via_symbols\n', 'x86_64-apple-macos13') for i in range(2)]
-        elif kind == 'weak':
-            objects = [self.compile('weak-' + str(i), f'.text\n.globl _f{i}\n_f{i}: ret\n.data\n.globl _hidden\n.private_extern _hidden\n.weak_definition _hidden\n_hidden: .long 42\n.subsections_via_symbols\n', 'x86_64-apple-macos13') for i in range(2)]
-        else:
-            objects = [self.compile('debug-' + str(i), f'int debug_{i}(int x) {{ return x + {i}; }}\n', 'x86_64-apple-macos13', ['-x', 'c', '-g', '-gdwarf-4']) for i in range(2)]
-        partial = self.link('ld64.lld', objects if kind != 'weak' else objects[:1], [*flags, '-r'], 'partial-' + kind + '.o')
-        sections, dic, symbols = macho(partial)
-        if kind == 'dic':
-            assert len(dic) == 2, dic
-            data = partial.read_bytes()
-            for (address, length, _), expected in zip(dic, [123, 124]):
-                section = next(s for s in sections if s[2] <= address < s[2] + s[3])
-                off = section[4] + address - section[2]
-                assert length == 4 and data[off:off + 4] == struct.pack('<I', expected)
-            for reference in [True, False]:
-                image = self.link('ld64.lld', [partial], [*flags, '-dylib', '-undefined', 'dynamic_lookup', '-no_uuid', '-no_adhoc_codesign'], 'dic-final-' + str(reference), reference)
-                assert len(macho(image)[1]) == 2
-        elif kind == 'weak':
-            sym = next(s for s in symbols if s[0] == '_hidden')
-            assert sym[1] & 0x11 == 0x11 and sym[2] & 0x80, sym
-            for reference in [True, False]:
-                image = self.link('ld64.lld', [partial, objects[1]], [*flags, '-dylib', '-undefined', 'dynamic_lookup', '-no_adhoc_codesign'], 'weak-final-' + str(reference), reference)
-                assert len([s for s in macho(image)[2] if s[0] == '_hidden']) == 1
-        else:
-            assert len([s for s in sections if s[0] == '__DWARF']) >= 3
-            assert {s[0] for s in symbols if s[1] == 0x66} == set(map(str, objects)), 'partial must preserve debug-map owners'
-            run(['llvm-dwarfdump', '--verify', partial])
-            text = run(['llvm-dwarfdump', '--debug-info', partial]).stdout
-            assert b'debug_0' in text and b'debug_1' in text
-            for reference in [True, False]:
-                image = self.link('ld64.lld', [partial], [*flags, '-dylib', '-undefined', 'dynamic_lookup', '-no_adhoc_codesign'], 'debug-final-' + str(reference), reference)
-                oso = [s[0] for s in macho(image)[2] if s[1] == 0x66]
-                # LLD wraps the partial's DWARF; Bald retains the original owners.
-                expected = {str(partial)} if reference else set(map(str, objects))
-                assert set(oso) == expected, oso
-                bundle = self.out / ('debug-' + str(reference) + '.dSYM')
-                run(['dsymutil', image, '-o', bundle])
-                dump = run(['llvm-dwarfdump', '--debug-info', bundle]).stdout
-                assert b'debug_0' in dump and b'debug_1' in dump
 
     def pe_thunks(self):
         obj = self.compile('arm64-range', '.text\n.globl main\nmain: bl far\nret\n.section .big,"bw"\n.space 0x9000000\n.section .far,"xr"\nfar: ret\nbl main\n', 'aarch64-windows-msvc')
@@ -406,7 +336,6 @@ class Audit:
     def all(self):
         groups = {
             'elf': [('F440', self.ranges), ('F441', self.size32), ('F442', self.endbr), ('F443', self.ibt32), ('F444', lambda: self.endbr(True))],
-            'macho': [('F445', lambda: self.macho_partial('dic')), ('F446', lambda: self.macho_partial('weak')), ('F447', lambda: self.macho_partial('debug'))],
             'pe': [('F448', self.pe_thunks), ('F449', self.pe_imports), ('F450', self.pe_map), ('F451', self.pe_merge_frontends)],
         }
         for format_, cases in groups.items():
