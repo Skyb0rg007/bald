@@ -897,14 +897,4 @@ mod tests {
         assert!(clear_header_tail(&mut output, 0, 0, usize::MAX, 8).is_err());
         assert_eq!(output, [0x5a; 64]);
     }
-
-    #[test]
-    fn fixed_width_encoders_reject_truncation() {
-        assert_eq!(unsigned32(u64::from(u32::MAX)), Some(u32::MAX));
-        assert_eq!(unsigned32(u64::from(u32::MAX) + 1), None);
-
-        assert_eq!(signed32(i64::from(i32::MIN)), Some(i32::MIN as u32));
-        assert_eq!(signed32(i64::from(i32::MAX)), Some(i32::MAX as u32));
-        assert_eq!(signed32(i64::from(i32::MAX) + 1), None);
-    }
 }

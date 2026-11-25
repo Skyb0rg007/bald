@@ -298,6 +298,28 @@ mod tests {
     use bald_binary_read::endian::Endian;
 
     #[test]
+    fn leb128_round_trips_the_awkward_values() {
+        let bytes = [0xe5u8, 0x8e, 0x26, 0x7f, 0x80, 0x01];
+        let mut r = Reader::new(&bytes);
+        assert_eq!(r.uleb().unwrap(), 624485);
+        assert_eq!(r.sleb().unwrap(), -1);
+        assert_eq!(r.uleb().unwrap(), 128);
+    }
+
+    #[test]
+    fn rejects_leb128_values_wider_than_the_destination() {
+        let mut unsigned = [0x80; 10];
+        unsigned[9] = 0x02;
+        let error = Reader::new(&unsigned).uleb().unwrap_err();
+        assert!(error.to_string().contains("exceeds u64"), "{error}");
+
+        let mut signed = [0x80; 10];
+        signed[9] = 0x01;
+        let error = Reader::new(&signed).sleb().unwrap_err();
+        assert!(error.to_string().contains("exceeds i64"), "{error}");
+    }
+
+    #[test]
     fn long_indirect_form_chains_do_not_recurse() {
         let mut bytes = vec![DW_FORM_INDIRECT as u8; 1 << 20];
         bytes.extend_from_slice(&[DW_FORM_DATA1 as u8, 0x2a]);
