@@ -2,6 +2,8 @@
 
 use std::process::Command;
 
+use crate::support::child_part;
+
 /// The "Function objects" binding of `symbol` in one part of an
 /// `objdump --ctf` dump, without its type ID (IDs differ between linkers).
 fn binding(part: &str, symbol: &str) -> Option<String> {
@@ -12,14 +14,6 @@ fn binding(part: &str, symbol: &str) -> Option<String> {
             None => rest.to_owned(),
         }
     })
-}
-
-/// The dump part of the CTF archive member for `unit` (empty if none).
-fn child<'a>(text: &'a str, unit: &str) -> &'a str {
-    text.split("CTF archive member:")
-        .skip(1)
-        .find(|part| part.lines().next().is_some_and(|line| line.trim_end().ends_with(&format!("/{unit}:"))))
-        .unwrap_or("")
 }
 
 /// The two `lookup` prototypes tie (one definition each). libctf breaks the tie
@@ -77,8 +71,11 @@ fn tied_function_prototypes_prefer_the_type_seen_first_in_any_input() {
         return;
     }
     let parent = text.split("CTF archive member:").next().unwrap_or("");
-    let found =
-        (binding(parent, "lookup"), binding(child(&text, "a.c"), "lookup"), binding(child(&text, "b.c"), "lookup"));
+    let found = (
+        binding(parent, "lookup"),
+        binding(child_part(&text, "a.c"), "lookup"),
+        binding(child_part(&text, "b.c"), "lookup"),
+    );
     assert_eq!(
         (found.0.as_deref(), found.1.as_deref(), found.2.as_deref()),
         (

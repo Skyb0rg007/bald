@@ -17,6 +17,7 @@ fn typedef_conflict_keeps_most_cited_definition_shared() {
     let d = dir.path();
     if !compile(
         d,
+        "-O1",
         &[
             ("a", "typedef long handle_t;\nhandle_t *cur;\n"),
             ("b", "typedef int handle_t;\nstruct pair { handle_t in, out; };\nstruct pair p;\n"),
@@ -47,6 +48,7 @@ fn enumerator_clash_keeps_most_cited_enum_shared() {
     let d = dir.path();
     if !compile(
         d,
+        "-O1",
         &[
             ("a", "enum color { RED, GREEN };\nenum color *c1;\n"),
             (
@@ -77,6 +79,7 @@ fn losing_typedef_citer_keeps_its_units_concrete_struct() {
     let d = dir.path();
     if !compile(
         d,
+        "-O1",
         &[
             ("a", "struct s { double b; };\ntypedef long t;\nt *p2;\nstruct s v;\n"),
             ("b", "struct s { long a; };\ntypedef struct s t;\nt *p1;\n"),

@@ -1,63 +1,19 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Command;
 
-fn tools() -> bool {
-    available("llvm-mc") && available("llvm-readelf")
-}
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+use crate::support::Case;
 
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
-    fn asm(&self, triple: &str, name: &str, source: &str) -> String {
-        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
-        let obj = format!("{name}.o");
-        let out = Command::new("llvm-mc")
-            .args(["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", &obj])
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
     fn write(&self, name: &str, bytes: &[u8]) -> String {
         std::fs::write(self.path(name), bytes).unwrap();
         name.to_owned()
     }
 
-    fn run(&self, flavor: &str, args: &[&str]) -> Output {
-        Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
-    }
-
     fn ld(&self, args: &[&str]) {
         let out = self.run("ld", args);
         assert!(out.status.success(), "ld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn readelf(&self, args: &[&str], image: &str) -> String {
-        let out = Command::new("llvm-readelf").args(args).arg(self.path(image)).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
     }
 
     /// `(name, alignment)` of every section.
@@ -94,7 +50,7 @@ impl Case {
 
     /// `(type number, symbol)` of every dynamic relocation (by number:
     /// llvm-readelf has no names for SH relocations).
-    fn dynamic_relocations(&self, image: &str) -> Vec<(u64, String)> {
+    fn relocation_offsets(&self, image: &str) -> Vec<(u64, String)> {
         self.readelf(&["-rW"], image)
             .lines()
             .filter_map(|line| {
@@ -106,6 +62,10 @@ impl Case {
             })
             .collect()
     }
+}
+
+fn tools() -> bool {
+    available("llvm-mc") && available("llvm-readelf")
 }
 
 /// A minimal ELF32 little-endian SH-4 relocatable object (LLVM has no SH
@@ -330,7 +290,7 @@ fn sh4_data_word_to_a_library_function_uses_a_canonical_plt() {
     sh4_library(&case);
     let main = sh4_main(&case, None, Some(("f", GLOBAL_NOTYPE, R_SH_DIR32)));
     case.ld(&["-m", "shlelf_linux", &main, "libsh.so", "-o", "out"]);
-    let relocs = case.dynamic_relocations("out");
+    let relocs = case.relocation_offsets("out");
     assert_eq!(relocs, [(R_SH_JMP_SLOT, "f".to_owned())], "GNU ld: canonical PLT (R_SH_JMP_SLOT), no R_SH_DIR32");
 }
 
@@ -369,7 +329,7 @@ fn sh4_executable_undefined_weak_words_resolve_to_zero() {
     sh4_library(&case);
     let main = sh4_main(&case, None, Some(("w", WEAK_NOTYPE, R_SH_DIR32)));
     case.ld(&["-m", "shlelf_linux", &main, "libsh.so", "-o", "out"]);
-    let relocs = case.dynamic_relocations("out");
+    let relocs = case.relocation_offsets("out");
     assert!(!relocs.iter().any(|(_, name)| name == "w"), "GNU ld: no dynamic relocation against w: {relocs:?}");
     assert!(case.symbol("out", "--dyn-syms", "w").is_none(), "GNU ld: w is not a dynamic import");
 }
@@ -426,7 +386,7 @@ fn gnu_pie_dynamic_undefined_weak_still_publishes_data_only_weak_names() {
     case.asm("x86_64-linux-gnu", "m", ".weak w\n.text\n.globl _start\n_start:\n ret\n.data\n.quad w\n");
     case.ld(&["-pie", "-z", "dynamic-undefined-weak", "m.o", "libl.so", "-o", "out"]);
     assert!(case.symbol("out", "--dyn-syms", "w").is_some(), "GNU ld publishes w under -z dynamic-undefined-weak");
-    assert!(case.dynamic_relocations("out").iter().all(|(_, name)| name != "w"), "the word itself is settled to 0");
+    assert!(case.relocation_offsets("out").iter().all(|(_, name)| name != "w"), "the word itself is settled to 0");
 }
 
 /// GNU ld keeps an explicitly versioned *override of a shared library's*
@@ -627,7 +587,7 @@ fn gnu_pinned_reference_beside_a_script_versioned_definition_binds_the_library()
     );
     std::fs::write(case.path("a.map"), "{ global: foo; _start; local: *; };\n").unwrap();
     case.ld(&["m.o", "l.so", "--version-script=a.map", "-o", "out"]);
-    let imported = case.dynamic_relocations("out");
+    let imported = case.relocation_offsets("out");
     assert!(
         imported.iter().any(|(_, name)| name == "foo@V1"),
         "GNU ld imports foo@V1 from l.so: {imported:?}\n{}",
@@ -795,7 +755,7 @@ fn lld_imported_ifunc_keeps_lld_dynamic_relocation_order() {
         let out = case.run("ld.lld", args);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
-    let order: Vec<String> = case.dynamic_relocations("liba.so").into_iter().map(|(_, name)| name).collect();
+    let order: Vec<String> = case.relocation_offsets("liba.so").into_iter().map(|(_, name)| name).collect();
     let at = |name: &str| order.iter().position(|n| n == name).unwrap_or_else(|| panic!("no {name}: {order:?}"));
     assert!(at("sel") < at("gif"), "LLD 23 relocates sel before the imported ifunc gif: {order:?}");
 }

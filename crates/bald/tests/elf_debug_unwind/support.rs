@@ -74,7 +74,7 @@ pub(crate) fn run(cmd: &mut Command) -> Output {
 }
 
 /// Compile each `(name, source)` with `gcc -gctf -c`; false when unsupported.
-pub(crate) fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
+pub(crate) fn compile(dir: &Path, opt: &str, sources: &[(&str, &str)]) -> bool {
     if !have("gcc", "--version") || !have("objdump", "--version") {
         eprintln!("skipping: gcc/objdump not available");
         return false;
@@ -82,7 +82,7 @@ pub(crate) fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
     for (name, source) in sources {
         std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
         let out = run(Command::new("gcc")
-            .args(["-gctf", "-O1", "-c", &format!("{name}.c"), "-o", &format!("{name}.o")])
+            .args(["-gctf", opt, "-c", &format!("{name}.c"), "-o", &format!("{name}.o")])
             .current_dir(dir));
         if !out.status.success() {
             eprintln!("skipping: gcc -gctf unsupported:\n{}", show(&out));

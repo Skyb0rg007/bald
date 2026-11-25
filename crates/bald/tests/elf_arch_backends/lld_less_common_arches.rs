@@ -1,25 +1,9 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
-use crate::support::tools;
-
-fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(name);
-    std::fs::write(&src, source).expect("write source");
-    let obj = src.with_extension("o");
-    let out = Command::new("clang")
-        .arg(format!("--target={triple}"))
-        .arg("-c")
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .expect("run clang");
-    assert!(out.status.success(), "clang failed: {}", String::from_utf8_lossy(&out.stderr));
-    obj
-}
+use crate::support::{clang_assemble, tools};
 
 fn link(dir: &Path, args: &[&str], inputs: &[&Path], out: &Path) -> Output {
     Command::new(bald_as(dir, "ld.lld"))
@@ -75,7 +59,7 @@ fn ppc64_conditional_branch_to_unresolved_weak_branches_to_itself() {
                   0: addis 2,12,.TOC.-0b@ha\n addi 2,2,.TOC.-0b@l\n .localentry _start,.-0b\n\
                   cmpdi 3,0\n bne wk\n blr\n.size _start, .-_start\n.weak wk\n";
     for triple in ["powerpc64le-linux-gnu", "powerpc64-linux-gnu"] {
-        let obj = assemble(dir.path(), triple, "weak.s", source);
+        let obj = clang_assemble(dir.path(), triple, "weak.s", source);
         for mode in ["-static", "-no-pie", "-pie"] {
             let image = dir.path().join("weak.out");
             let out = link(dir.path(), &[mode], &[&obj], &image);
@@ -102,7 +86,7 @@ fn ppc32_conditional_branch_to_unresolved_weak_branches_to_itself() {
     let dir = tempfile::tempdir().expect("temp dir");
     let source = ".text\n.globl _start\n.type _start,@function\n_start:\n nop\n nop\n beq wk\n bdnz wk\n\
                   bne+ wk\n blr\n.size _start, .-_start\n.weak wk\n";
-    let obj = assemble(dir.path(), "powerpc-linux-gnu", "weak.s", source);
+    let obj = clang_assemble(dir.path(), "powerpc-linux-gnu", "weak.s", source);
     for mode in ["-static", "-pie"] {
         let image = dir.path().join("weak.out");
         let out = link(dir.path(), &[mode], &[&obj], &image);
@@ -147,15 +131,16 @@ fn ppc64_conditional_branch_through_plt_stub_follows_the_nop_rule() {
             ".abiversion 2\n.text\n.globl _start\n.type _start, @function\n_start: cmpd 3, 3\n\
              beq 0, {name}\n{nop}\nblr\n"
         );
-        assemble(dir.path(), triple, &format!("caller_{name}_{}.s", nop.len()), &source)
+        clang_assemble(dir.path(), triple, &format!("caller_{name}_{}.s", nop.len()), &source)
     };
-    let ifunc = assemble(
+    let ifunc = clang_assemble(
         dir.path(),
         triple,
         "ifunc.s",
         ".abiversion 2\n.text\n.globl fifn\n.type fifn,@gnu_indirect_function\nfifn: blr\n",
     );
-    let callee = assemble(dir.path(), triple, "g.s", ".abiversion 2\n.text\n.globl g\n.type g, @function\ng: blr\n");
+    let callee =
+        clang_assemble(dir.path(), triple, "g.s", ".abiversion 2\n.text\n.globl g\n.type g, @function\ng: blr\n");
     let library = dir.path().join("libg.so");
     let out = link(dir.path(), &["-shared", "-soname", "libg.so"], &[&callee], &library);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -206,7 +191,7 @@ fn ppc64_nopless_call_to_same_file_preemptible_function_links() {
                   addi 2,2,.TOC.-0b@l\n.localentry f, .-f\ncmpdi 3, 0\nblr\n.size f, .-f\n\
                   .globl g\n.type g, @function\ng:\n0: addis 2,12,.TOC.-0b@ha\naddi 2,2,.TOC.-0b@l\n\
                   .localentry g, .-g\nbl f\nblr\n.size g, .-g\n";
-    let obj = assemble(dir.path(), "powerpc64le-linux-gnu", "same.s", source);
+    let obj = clang_assemble(dir.path(), "powerpc64le-linux-gnu", "same.s", source);
     let image = dir.path().join("lib.so");
     let out = link(dir.path(), &["-shared"], &[&obj], &image);
     assert!(
@@ -255,7 +240,7 @@ fn elf32_thread_local_label_below_the_tls_segment_is_written_wrapped() {
         );
     }
 
-    let label = assemble(
+    let label = clang_assemble(
         dir.path(),
         "i386-linux-gnu",
         "label.s",

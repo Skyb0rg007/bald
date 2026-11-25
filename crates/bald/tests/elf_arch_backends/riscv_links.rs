@@ -1,19 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{run_ok, tools};
+use crate::support::{bald, run_ok, tools};
 use bald_test_support_base::elf_tools::available;
-
-fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(bald_as(dir, personality))
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run bald")
-}
 
 /// Compile or assemble `source` (named `name`) with clang for `target`.
 fn clang_object(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {

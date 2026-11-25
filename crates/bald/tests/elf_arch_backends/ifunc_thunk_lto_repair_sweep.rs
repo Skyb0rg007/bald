@@ -1,20 +1,9 @@
 #![cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::tools;
+use crate::support::{run_ok, tools};
 use bald_test_support_base::cross::sysroot_path;
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
 
 /// A directory holding bald symlinks named `ld` and `ld.lld`, for `gcc -B`.
 fn bald_dir(dir: &Path) -> PathBuf {

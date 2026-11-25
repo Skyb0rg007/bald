@@ -2,40 +2,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{ctf_dump, have, parent_part, run, show};
+use crate::support::{bald_relocatable, compile, ctf_dump, parent_part, run, show};
 use bald_test_support_base::bald_as;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-/// Compile each `(name, source)` with `gcc -gctf -c`; false when unsupported.
-fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
-    if !have("gcc", "--version") || !have("objdump", "--version") {
-        eprintln!("skipping: gcc/objdump not available");
-        return false;
-    }
-    for (name, source) in sources {
-        std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
-        let out = run(Command::new("gcc")
-            .args(["-gctf", "-O2", "-c", &format!("{name}.c"), "-o", &format!("{name}.o")])
-            .current_dir(dir));
-        if !out.status.success() {
-            eprintln!("skipping: gcc -gctf unsupported:\n{}", show(&out));
-            return false;
-        }
-    }
-    true
-}
-
-fn bald_relocatable(dir: &Path, inputs: &[&str], out: &str) -> Option<String> {
-    let ld = bald_as(dir, "ld");
-    let result = run(Command::new(&ld).arg("-r").args(inputs).args(["-o", out]).current_dir(dir));
-    assert!(result.status.success(), "bald -r failed:\n{}", show(&result));
-    let text = ctf_dump(dir, out);
-    if text.is_none() {
-        eprintln!("skipping: objdump cannot read CTF");
-    }
-    text
-}
 
 /// libctf only treats *tagged* types (struct/union/enum tags) as wholly
 /// ambiguous. For an ordinary name such as a typedef, GNU ld 2.44 keeps the
@@ -48,6 +18,7 @@ fn conflicting_typedef_keeps_most_common_definition_shared() {
     let d = dir.path();
     if !compile(
         d,
+        "-O2",
         &[
             ("a", "typedef struct { int fd; } state_t;\nstate_t st1;\n"),
             ("b", "typedef struct { long pos; char *buf; } state_t;\nstate_t st2;\n"),
@@ -79,6 +50,7 @@ fn gnu_partial_link_with_shadowed_typedef_links_again() {
     let d = dir.path();
     if !compile(
         d,
+        "-O2",
         &[
             ("a", "typedef int T;\nT t1;\n"),
             ("b", "typedef long T;\nT t2;\n"),
@@ -120,6 +92,7 @@ fn function_types_citing_conflicted_struct_stay_shared() {
     let d = dir.path();
     if !compile(
         d,
+        "-O2",
         &[
             (
                 "m1",
@@ -157,6 +130,7 @@ fn pointer_to_conflicted_enum_stays_in_children() {
     let d = dir.path();
     if !compile(
         d,
+        "-O2",
         &[
             ("q1", "enum e { A1, B1 };\nint f1(enum e *p) { return *p; }\nenum e g1;\n"),
             ("q2", "enum e { A2 = 5, B2 };\nint f2(enum e *p) { return *p; }\nenum e g2;\n"),
@@ -181,7 +155,7 @@ fn pointer_to_conflicted_enum_stays_in_children() {
 fn single_input_link_keeps_compilation_unit_name() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    if !compile(d, &[("one", "struct s { int a; } g;\nint get(void) { return g.a; }\n")]) {
+    if !compile(d, "-O2", &[("one", "struct s { int a; } g;\nint get(void) { return g.a; }\n")]) {
         return;
     }
     let Some(input) = ctf_dump(d, "one.o") else {

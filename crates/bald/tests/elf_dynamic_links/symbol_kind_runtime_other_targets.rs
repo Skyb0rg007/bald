@@ -1,84 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+use crate::support::Case;
 
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).unwrap();
-    }
-
-    fn asm(&self, triple: &str, name: &str, source: &str) -> String {
-        self.write(&format!("{name}.s"), source);
-        let obj = format!("{name}.o");
-        let out = Command::new("llvm-mc")
-            .args(["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", &obj])
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    fn cc(&self, target: &str, name: &str, source: &str) -> String {
-        self.write(&format!("{name}.c"), source);
-        let obj = format!("{name}.o");
-        let out = Command::new("clang")
-            .args([
-                &format!("--target={target}"),
-                "-O1",
-                "-fPIE",
-                "-ffreestanding",
-                "-fno-stack-protector",
-                "-fno-asynchronous-unwind-tables",
-                "-c",
-                &format!("{name}.c"),
-                "-o",
-                &obj,
-            ])
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    /// bald run as `flavor` (`ld` or `ld.lld`).
-    fn run(&self, flavor: &str, args: &[&str]) -> Output {
-        Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
-    }
-
-    fn link(&self, flavor: &str, args: &[&str]) {
-        let out = self.run(flavor, args);
-        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// Exit status of `image` run under `qemu`.
-    fn exit_status(&self, qemu: &str, image: &str) -> i32 {
-        let out = Command::new(qemu).arg(self.path(image)).current_dir(&self.dir).output().unwrap();
-        out.status.code().unwrap_or(-1)
-    }
-}
+const FREESTANDING_PIE: &[&str] = &["-fPIE", "-ffreestanding", "-fno-stack-protector"];
 
 /// A freestanding s390x static-PIE start-up that applies its own
 /// `R_390_RELATIVE` and `R_390_IRELATIVE` records (as glibc's static-PIE
@@ -146,8 +73,8 @@ fn a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address() {
         return;
     }
     let case = Case::new();
-    let main = case.cc("s390x-linux-gnu", "m", S390X_IFUNC_ALIAS_MAIN);
-    let ifunc = case.cc("s390x-linux-gnu", "d", S390X_IFUNC_DEFINITION);
+    let main = case.cc("s390x-linux-gnu", FREESTANDING_PIE, "m", S390X_IFUNC_ALIAS_MAIN);
+    let ifunc = case.cc("s390x-linux-gnu", FREESTANDING_PIE, "d", S390X_IFUNC_DEFINITION);
     let common = ["-pie", "--no-dynamic-linker", &main, &ifunc, "--defsym", "ds=g_ifunc"];
     case.link("ld", &[&common[..], &["-o", "plain.out"]].concat());
     assert_eq!(case.exit_status("qemu-s390x-static", "plain.out"), 0, "control: alias alone");

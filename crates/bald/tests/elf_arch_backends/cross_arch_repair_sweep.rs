@@ -1,52 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
-use crate::support::{elfv1_gcc, tools};
+use crate::support::{bald_ok, compile, elfv1_gcc, fde_ranges, run_ok, tools};
 use bald_test_support_base::elf_tools::available;
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
-
-/// `<compiler> -c` of `source`, written as `name` in `dir`.
-fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let src = dir.join(name);
-    std::fs::write(&src, source).expect("write source");
-    let obj = src.with_extension("o");
-    run_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
-    obj
-}
-
-fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    run_ok(
-        Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args),
-        &format!("bald ({personality}) {args:?}"),
-    )
-}
-
-/// `(start, end)` of every FDE in `file`, from `readelf --debug-dump=frames`.
-fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
-    let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| line.contains(" FDE "))
-        .filter_map(|line| {
-            let range = line.split("pc=").nth(1)?.trim();
-            let (start, end) = range.split_once("..")?;
-            Some((u64::from_str_radix(start, 16).ok()?, u64::from_str_radix(end, 16).ok()?))
-        })
-        .collect()
-}
 
 /// Value of the `.symtab` symbol `name`, from `nm`.
 fn symbol_value(nm: &str, file: &Path, name: &str) -> Option<u64> {

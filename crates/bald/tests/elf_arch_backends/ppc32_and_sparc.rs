@@ -1,22 +1,10 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{ppc32_gcc, tools};
+use crate::support::{bald_ok, call_labels, fde_ranges, ppc32_gcc, run_ok, tools};
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld};
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
 
 /// `<gcc> -c` of `source`, written as `name` in `dir`.
 fn compile(dir: &Path, gcc: (&str, &[&str]), name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -25,14 +13,6 @@ fn compile(dir: &Path, gcc: (&str, &[&str]), name: &str, source: &str, flags: &[
     let obj = src.with_extension("o");
     run_ok(Command::new(gcc.0).args(gcc.1).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), gcc.0);
     obj
-}
-
-fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    let link = bald_as(dir, personality);
-    run_ok(
-        Command::new(&link).env("BALD_CACHE", "0").current_dir(dir).args(args),
-        &format!("bald ({personality}) {args:?}"),
-    )
 }
 
 /// GNU ld for 32-bit PowerPC, with the secure PLT the compiler's code uses.
@@ -49,23 +29,6 @@ fn gnu_ppc32_ld() -> Option<Command> {
 
 fn ppc_objdump() -> Option<&'static str> {
     ["powerpc-linux-gnu-objdump", "powerpc64-linux-gnu-objdump"].into_iter().find(|tool| available(tool))
-}
-
-/// `(function, bl target label)` for every `bl` inside a `<call_*>` function
-/// of `objdump -d`.
-fn call_labels(objdump: &str, file: &Path) -> Vec<(String, String)> {
-    let out = run_ok(Command::new(objdump).arg("-d").arg(file), objdump);
-    let mut function = String::new();
-    let mut calls = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if let Some(name) = line.split_once(" <").and_then(|(_, rest)| rest.strip_suffix(">:")) {
-            function = name.to_string();
-        } else if line.contains("\tbl ") && function.starts_with("call_") {
-            let label = line.rsplit('<').next().unwrap_or_default().trim_end_matches('>');
-            calls.push((function.clone(), label.to_string()));
-        }
-    }
-    calls
 }
 
 /// Any `-fPIC` ppc32 library calling into another shared library: GNU ld 2.42
@@ -128,21 +91,6 @@ fn ppc32_plt_call_stubs_are_labelled_with_their_own_imports() {
         bald_ok(dir.path(), personality, &["-m", "elf32ppclinux", "-shared", user, "liblib.so", "-o", &out]);
         expect_named(&format!("bald ({personality})"), &call_labels(objdump, &dir.path().join(&out)));
     }
-}
-
-/// `(start, end)` of every FDE in `file`'s `.eh_frame`.
-fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
-    let readelf = bald_test_support_base::elf_tools::readelf();
-    let out = run_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| line.contains(" FDE "))
-        .filter_map(|line| {
-            let range = line.split("pc=").nth(1)?.trim();
-            let (start, end) = range.split_once("..")?;
-            Some((u64::from_str_radix(start, 16).ok()?, u64::from_str_radix(end, 16).ok()?))
-        })
-        .collect()
 }
 
 /// `(address, size)` of the first section called `name`, from `readelf -SW`.

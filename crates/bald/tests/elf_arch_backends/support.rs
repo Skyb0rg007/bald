@@ -152,7 +152,12 @@ pub(crate) fn run_la32(image: &Path) -> Option<i32> {
 
 pub(crate) fn run_ok(command: &mut Command, what: &str) -> Output {
     let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(out.status.success(), "{what} failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{what} failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     out
 }
 
@@ -191,4 +196,128 @@ pub(crate) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, text).expect("write input");
     path
+}
+
+pub(crate) struct Case {
+    _tmp: tempfile::TempDir,
+    pub(crate) dir: PathBuf,
+}
+
+impl Case {
+    pub(crate) fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for name in ["ld", "ld.lld"] {
+            std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), dir.join(name)).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
+    pub(crate) fn asm(&self, triple: &str, name: &str, source: &str) -> String {
+        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
+        let obj = format!("{name}.o");
+        let out = Command::new("llvm-mc")
+            .args(["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", &obj])
+            .current_dir(&self.dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+        obj
+    }
+
+    pub(crate) fn run(&self, flavor: &str, args: &[&str]) -> Output {
+        Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
+    }
+
+    pub(crate) fn link(&self, flavor: &str, args: &[&str]) {
+        let out = self.run(flavor, args);
+        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    pub(crate) fn readelf(&self, args: &[&str], image: &str) -> String {
+        let out = Command::new("llvm-readelf").args(args).arg(self.path(image)).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+/// `<compiler> -c` of `source`, written as `name` in `dir`.
+pub(crate) fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let src = dir.join(name);
+    std::fs::write(&src, source).expect("write source");
+    let obj = src.with_extension("o");
+    run_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
+    obj
+}
+
+pub(crate) fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
+    run_ok(
+        Command::new(bald_test_support_base::bald_as(dir, personality))
+            .env("BALD_CACHE", "0")
+            .current_dir(dir)
+            .args(args),
+        &format!("bald ({personality}) {args:?}"),
+    )
+}
+
+/// `(start, end)` of every FDE in `file`, from `readelf --debug-dump=frames`.
+pub(crate) fn fde_ranges(file: &Path) -> Vec<(u64, u64)> {
+    let readelf = bald_test_support_base::elf_tools::readelf();
+    let out = run_ok(Command::new(readelf).arg("--debug-dump=frames").arg(file), readelf);
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| line.contains(" FDE "))
+        .filter_map(|line| {
+            let range = line.split("pc=").nth(1)?.trim();
+            let (start, end) = range.split_once("..")?;
+            Some((u64::from_str_radix(start, 16).ok()?, u64::from_str_radix(end, 16).ok()?))
+        })
+        .collect()
+}
+
+/// `(function, bl target label)` for every `bl` inside a `<call_*>` function
+/// of `objdump -d`.
+pub(crate) fn call_labels(objdump: &str, file: &Path) -> Vec<(String, String)> {
+    let out = run_ok(Command::new(objdump).arg("-d").arg(file), objdump);
+    let mut function = String::new();
+    let mut calls = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(name) = line.split_once(" <").and_then(|(_, rest)| rest.strip_suffix(">:")) {
+            function = name.to_string();
+        } else if line.contains("\tbl ") && function.starts_with("call_") {
+            let label = line.rsplit('<').next().unwrap_or_default().trim_end_matches('>');
+            calls.push((function.clone(), label.to_string()));
+        }
+    }
+    calls
+}
+
+pub(crate) fn clang_assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(name);
+    std::fs::write(&src, source).expect("write source");
+    let obj = src.with_extension("o");
+    let out = Command::new("clang")
+        .arg(format!("--target={triple}"))
+        .arg("-c")
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .expect("run clang");
+    assert!(out.status.success(), "clang failed: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+pub(crate) fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
+    Command::new(bald_test_support_base::bald_as(dir, personality))
+        .env("BALD_CACHE", "0")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("run bald")
 }

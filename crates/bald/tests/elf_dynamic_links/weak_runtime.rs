@@ -1,58 +1,12 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
-use std::path::PathBuf;
-use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+use crate::support::Case;
 
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    fn cc(&self, target: &str, flags: &[&str], name: &str, source: &str) -> String {
-        std::fs::write(self.path(&format!("{name}.c")), source).unwrap();
-        let obj = format!("{name}.o");
-        let out = Command::new("clang")
-            .arg(format!("--target={target}"))
-            .args(["-O1", "-fno-asynchronous-unwind-tables"])
-            .args(flags)
-            .args(["-c", &format!("{name}.c"), "-o", &obj])
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    fn link(&self, flavor: &str, args: &[&str]) {
-        let out =
-            Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap();
-        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn readelf(&self, args: &[&str]) -> String {
-        let out = Command::new("llvm-readelf").args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "llvm-readelf: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-
     /// Value of the static symbol `name` in `image`.
-    fn symbol(&self, image: &str, name: &str) -> u64 {
+    fn static_symbol(&self, image: &str, name: &str) -> u64 {
         let table = self.readelf(&["-s", "-W", image]);
         let line = table
             .lines()
@@ -105,7 +59,7 @@ fn a34_weakrun_01_gnu_nopie_data_word_naming_an_undefined_weak_gets_no_dynamic_r
         let lib = case.cc(target, &["-fPIC"], "s", "int other(void) { return 1; }\n");
         case.link("ld", &["-shared", &lib, "-o", "libs.so", "-soname", "libs.so"]);
         case.link("ld", &[&main, "libs.so", "-e", "main", "--dynamic-linker", interp, "-o", "e"]);
-        let dp = case.symbol("e", "dp");
+        let dp = case.static_symbol("e", "dp");
         let records = case.records_at("e", dp);
         if !records.is_empty() {
             bad.push(format!("{target}: loader record at dp ({dp:#x}): {records:?}"));

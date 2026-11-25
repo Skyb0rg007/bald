@@ -1,51 +1,14 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
-use std::path::PathBuf;
 use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+use crate::support::Case;
 
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn asm(&self, triple: &str, name: &str, source: &str) -> String {
-        self.write(&format!("{name}.s"), source);
-        let obj = format!("{name}.o");
-        let out = Command::new("llvm-mc")
-            .args(["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", &obj])
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    fn link(&self, args: &[&str]) {
-        let out = Command::new(self.dir.join("ld"))
-            .args(args)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "ld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn dynamic_relocations(&self, image: &str) -> String {
-        let out = Command::new("llvm-readelf").arg("-rW").arg(self.dir.join(image)).output().unwrap();
+    fn disassemble(&self, image: &str) -> String {
+        let out =
+            Command::new("llvm-objdump").args(["-d", "--no-show-raw-insn"]).arg(self.dir.join(image)).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     }
@@ -93,11 +56,11 @@ fn a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally() {
     if !available("llvm-mc") || !available("llvm-readelf") {
         return;
     }
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     let obj = case.asm("armv7a-linux-gnueabihf", "t", ARM_GD_OWN_TLS);
     case.write("dl", "{ get; };\n");
     for (image, option) in [("list.so", "--dynamic-list=dl"), ("data.so", "--dynamic-list-data")] {
-        case.link(&["-shared", option, "-o", image, &obj]);
+        case.link("ld", &["-shared", option, "-o", image, &obj]);
         let relocs = case.dynamic_relocations(image);
         assert!(relocs.contains("R_ARM_TLS_DTPMOD32"), "{option}: the GD slot is missing:\n{relocs}");
         let symbolic: Vec<&str> =
@@ -107,28 +70,6 @@ fn a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally() {
             "{option}: GNU ld 2.44 binds the library's own exported thread-local locally on ARM \
              (one symbol-less R_ARM_TLS_DTPMOD32); bald leaves it interposable: {symbolic:?}\n{relocs}"
         );
-    }
-}
-
-impl Case {
-    fn yaml(&self, name: &str, source: &str) -> String {
-        self.write(&format!("{name}.yaml"), source);
-        let obj = format!("{name}.o");
-        let out = Command::new("yaml2obj")
-            .arg(self.dir.join(format!("{name}.yaml")))
-            .arg("-o")
-            .arg(self.dir.join(&obj))
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "yaml2obj: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    fn disassemble(&self, image: &str) -> String {
-        let out =
-            Command::new("llvm-objdump").args(["-d", "--no-show-raw-insn"]).arg(self.dir.join(image)).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
     }
 }
 
@@ -222,12 +163,12 @@ fn a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address()
     if !available("yaml2obj") || !available("llvm-objdump") {
         return;
     }
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     let get = case.yaml("g", LOONGARCH_DESC_UNDEF_WEAK);
     let dummy = case.yaml("d", LOONGARCH_DUMMY_DATA);
-    case.link(&["-shared", "-soname", "libd.so", "-o", "libd.so", &dummy]);
+    case.link("ld", &["-shared", "-soname", "libd.so", "-o", "libd.so", &dummy]);
     for output in ["-pie", "-no-pie"] {
-        case.link(&[output, "-e", "get", "-o", "a.out", &get, "libd.so"]);
+        case.link("ld", &[output, "-e", "get", "-o", "a.out", &get, "libd.so"]);
         let relocs = case.dynamic_relocations("a.out");
         let text = case.disassemble("a.out");
         let body: Vec<&str> = text

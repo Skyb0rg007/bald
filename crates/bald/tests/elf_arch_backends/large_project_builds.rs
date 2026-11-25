@@ -1,14 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{run_ok, tools};
+use crate::support::{bald_ok, run_ok, tools};
 use bald_test_support_base::cross::Cross;
-
-fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
-    run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
-}
 
 fn compile(dir: &Path, compiler: &[&str], name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(name);

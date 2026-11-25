@@ -1,55 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
-use std::path::PathBuf;
-use std::process::{Command, Output};
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn tool(&self, tool: &str, args: &[&str]) -> String {
-        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    }
-
-    /// Assemble x86-64 `source` with GNU as into `name`.
-    fn assemble(&self, name: &str, source: &str) {
-        self.write(&format!("{name}.s"), source);
-        self.tool("as", &[&format!("{name}.s"), "-o", name]);
-    }
-
-    fn assemble_for(&self, triple: &str, name: &str, source: &str) {
-        self.write(&format!("{name}.s"), source);
-        self.tool("llvm-mc", &["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", name]);
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        Command::new(self.dir.join("ld")).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
-    }
-
-    /// Link with bald's GNU personality; return its stderr.
-    fn link(&self, args: &[&str]) -> String {
-        let out = self.run(args);
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(out.status.success(), "ld {args:?}: {stderr}");
-        stderr
-    }
-}
+use crate::support::Case;
 
 /// GNU ld 2.44 and 2.42 (`elflink.c`) warn "type and size of dynamic symbol
 /// `x' are not defined" only for a shared library's own untyped zero-sized
@@ -58,19 +9,19 @@ impl Case {
 /// the same name; a GOT load or data word alone warns).
 #[test]
 fn gnu_untyped_dynamic_symbol_warning_skips_unresolved_and_called_names() {
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     case.assemble("u.o", " .text\n.globl f\nf: call foo@PLT\n mov bar@GOTPCREL(%rip), %rax\n ret\n");
-    let stderr = case.link(&["-shared", "--fatal-warnings", "u.o", "-o", "u.so"]);
+    let stderr = case.link("ld", &["-shared", "--fatal-warnings", "u.o", "-o", "u.so"]);
     assert!(!stderr.contains("type and size"), "unresolved imports of -shared output: {stderr}");
 
     case.assemble("lib.o", " .data\n.globl nt\nnt: .quad 1\n");
-    case.link(&["-shared", "lib.o", "-o", "libl.so"]);
+    case.link("ld", &["-shared", "lib.o", "-o", "libl.so"]);
     case.assemble("call.o", " .text\n.globl _start\n_start: call nt@PLT\n jmp nt\n");
-    let stderr = case.link(&["call.o", "libl.so", "-o", "call"]);
+    let stderr = case.link("ld", &["call.o", "libl.so", "-o", "call"]);
     assert!(!stderr.contains("type and size"), "called untyped library symbol: {stderr}");
     // The repaired case still warns.
     case.assemble("got.o", " .text\n.globl _start\n_start: mov nt@GOTPCREL(%rip), %rax\n");
-    let stderr = case.link(&["got.o", "libl.so", "-o", "got"]);
+    let stderr = case.link("ld", &["got.o", "libl.so", "-o", "got"]);
     assert!(stderr.contains("type and size of dynamic symbol `nt' are not defined"), "{stderr}");
 }
 
@@ -81,29 +32,30 @@ fn gnu_untyped_dynamic_symbol_warning_skips_unresolved_and_called_names() {
 /// search did not find (that one only gets "not found").
 #[test]
 fn gnu_needed_version_conflict_warning_follows_the_search() {
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     for dir in ["d1", "d2"] {
         std::fs::create_dir(case.dir.join(dir)).unwrap();
     }
     case.assemble("foo.o", ".globl foo\n.type foo,@function\nfoo: ret\n");
-    case.link(&["-shared", "-soname", "libfoo.so.1", "foo.o", "-o", "d1/libfoo.so.1"]);
-    case.link(&["-shared", "-soname", "libfoo.so.2", "foo.o", "-o", "d2/libfoo.so.2"]);
+    case.link("ld", &["-shared", "-soname", "libfoo.so.1", "foo.o", "-o", "d1/libfoo.so.1"]);
+    case.link("ld", &["-shared", "-soname", "libfoo.so.2", "foo.o", "-o", "d2/libfoo.so.2"]);
     for user in ["a", "b"] {
         case.assemble(&format!("{user}.o"), &format!(".globl {user}\n.type {user},@function\n{user}: jmp foo@PLT\n"));
         let soname = format!("lib{}.so", user.to_uppercase());
-        case.link(&["-shared", "-soname", &soname, &format!("{user}.o"), "d1/libfoo.so.1", "-o", &soname]);
+        case.link("ld", &["-shared", "-soname", &soname, &format!("{user}.o"), "d1/libfoo.so.1", "-o", &soname]);
     }
     case.assemble("m.o", ".globl _start\n_start: call a@PLT\n call foo@PLT\n");
     case.assemble("mab.o", ".globl _start\n_start: call a@PLT\n call b@PLT\n call foo@PLT\n");
 
-    let stderr = case.link(&["m.o", "libA.so", "d2/libfoo.so.2", "d1/libfoo.so.1", "-o", "both"]);
+    let stderr = case.link("ld", &["m.o", "libA.so", "d2/libfoo.so.2", "d1/libfoo.so.1", "-o", "both"]);
     assert!(!stderr.contains("may conflict"), "libfoo.so.1 is on the command line: {stderr}");
 
-    let stderr = case.link(&["m.o", "libA.so", "d2/libfoo.so.2", "-o", "missing"]);
+    let stderr = case.link("ld", &["m.o", "libA.so", "d2/libfoo.so.2", "-o", "missing"]);
     assert!(stderr.contains("libfoo.so.1, needed by libA.so, not found"), "{stderr}");
     assert!(!stderr.contains("may conflict"), "libfoo.so.1 was not found: {stderr}");
 
-    let stderr = case.link(&["mab.o", "libA.so", "libB.so", "d2/libfoo.so.2", "-rpath-link", "d1", "-o", "twice"]);
+    let stderr =
+        case.link("ld", &["mab.o", "libA.so", "libB.so", "d2/libfoo.so.2", "-rpath-link", "d1", "-o", "twice"]);
     assert_eq!(
         stderr.matches("may conflict").count(),
         1,
@@ -119,7 +71,7 @@ fn gnu_needed_version_conflict_warning_follows_the_search() {
 /// counts once the link keeps it (its symbols stay loaded).
 #[test]
 fn gnu_shared_type_change_warning_follows_weakness_and_kept_as_needed_libraries() {
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     let definition = |name: &str, bind: &str, kind: &str, extra: &str| {
         case.assemble(name, &format!(" .data\n .{bind} foo\n .type foo,@{kind}\n .size foo,8\n{extra}foo: .quad 1\n"));
     };
@@ -132,18 +84,18 @@ fn gnu_shared_type_change_warning_follows_weakness_and_kept_as_needed_libraries(
     case.assemble("m.o", ".globl _start\n_start: ret\n");
     case.assemble("mb.o", ".globl _start\n_start: mov bar@GOTPCREL(%rip), %rax\n");
     for (input, library) in [("lf.o", "libf.so"), ("lw.o", "libw.so"), ("l2.o", "libl2.so")] {
-        case.link(&["-shared", input, "-o", library]);
+        case.link("ld", &["-shared", input, "-o", library]);
     }
     // The repaired case still warns.
-    let stderr = case.link(&["m.o", "libf.so", "co.o", "-o", "plain"]);
+    let stderr = case.link("ld", &["m.o", "libf.so", "co.o", "-o", "plain"]);
     assert!(stderr.contains("type of symbol `foo' changed from 2 to 1 in co.o"), "{stderr}");
     for inputs in [["m.o", "libf.so", "cw.o"], ["m.o", "libf.so", "cc.o"], ["m.o", "libw.so", "co.o"]] {
         let mut args = inputs.to_vec();
         args.extend(["-o", "silent"]);
-        let stderr = case.link(&args);
+        let stderr = case.link("ld", &args);
         assert!(!stderr.contains("type of symbol"), "{inputs:?}: GNU ld does not warn: {stderr}");
     }
-    let stderr = case.link(&["mb.o", "--as-needed", "libl2.so", "co.o", "-o", "kept"]);
+    let stderr = case.link("ld", &["mb.o", "--as-needed", "libl2.so", "co.o", "-o", "kept"]);
     assert!(
         stderr.contains("type of symbol `foo' changed from 2 to 1 in co.o"),
         "the kept --as-needed library's FUNC foo is replaced: {stderr}"
@@ -155,18 +107,14 @@ fn gnu_shared_type_change_warning_follows_weakness_and_kept_as_needed_libraries(
 /// rather than following GNU ld's warning-only split-storage behavior.
 #[test]
 fn gnu_weak_alias_of_a_protected_library_object_preserves_shared_storage() {
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     let library = " .data\n .globl pv\n .protected pv\n .weak wv\n .type pv,%object\n .type wv,%object\n \
                    .size pv,4\n .size wv,4\npv:\nwv: .long 5\n";
 
-    case.assemble_for("powerpc64le-linux-gnu", "ppc-lib.o", library);
-    case.link(&["-shared", "ppc-lib.o", "-o", "libppc.so"]);
-    case.assemble_for(
-        "powerpc64le-linux-gnu",
-        "ppc.o",
-        " .text\n.globl _start\n_start: lis 3, wv@ha\n lwz 3, wv@l(3)\n",
-    );
-    let out = case.run(&["--personality=gnu", "-no-pie", "ppc.o", "libppc.so", "-o", "ppc"]);
+    case.asm("powerpc64le-linux-gnu", "ppc-lib", library);
+    case.link("ld", &["-shared", "ppc-lib.o", "-o", "libppc.so"]);
+    case.asm("powerpc64le-linux-gnu", "ppc", " .text\n.globl _start\n_start: lis 3, wv@ha\n lwz 3, wv@l(3)\n");
+    let out = case.run("ld", &["--personality=gnu", "-no-pie", "ppc.o", "libppc.so", "-o", "ppc"]);
     assert!(
         out.status.success(),
         "GNU ld 2.44 keeps R_PPC64_ADDR16_HA/LO against wv: {}",
@@ -175,14 +123,14 @@ fn gnu_weak_alias_of_a_protected_library_object_preserves_shared_storage() {
     let relocations = case.tool("readelf", &["-rW", "ppc"]);
     assert!(!relocations.contains("R_PPC64_COPY"), "{relocations}");
 
-    case.assemble_for("armv7a-linux-gnueabihf", "arm-lib.o", library);
-    case.link(&["-shared", "arm-lib.o", "-o", "libarm.so"]);
-    case.assemble_for(
+    case.asm("armv7a-linux-gnueabihf", "arm-lib", library);
+    case.link("ld", &["-shared", "arm-lib.o", "-o", "libarm.so"]);
+    case.asm(
         "armv7a-linux-gnueabihf",
-        "arm.o",
+        "arm",
         " .text\n.globl _start\n_start: movw r0, #:lower16:wv\n movt r0, #:upper16:wv\n",
     );
-    let out = case.run(&["--personality=gnu", "arm.o", "libarm.so", "-o", "arm"]);
+    let out = case.run("ld", &["--personality=gnu", "arm.o", "libarm.so", "-o", "arm"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "a weak alias must not bypass protected COPY rejection");
     assert!(stderr.contains("protected"), "{stderr}");

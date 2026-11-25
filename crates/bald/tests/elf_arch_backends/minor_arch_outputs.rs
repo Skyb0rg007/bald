@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::support::tools;
+use crate::support::{clang_assemble, tools};
 
 fn clang(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     let src = dir.join(name);
@@ -87,7 +87,7 @@ fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
                     "thumbv8m.base-none-eabi" => "armv8-m.base",
                     _ => "armv7-m",
                 };
-                assemble(dir.path(), triple, "iplt.s", &format!(".arch {arch}\n{source}"))
+                clang_assemble(dir.path(), triple, "iplt.s", &format!(".arch {arch}\n{source}"))
             } else {
                 clang(dir.path(), triple, "plt.c", source, cflags)
             };
@@ -121,22 +121,6 @@ fn armv6m_plt_and_iplt_entries_use_only_thumb1_instructions() {
     }
 }
 
-fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(name);
-    std::fs::write(&src, source).expect("write source");
-    let obj = src.with_extension("o");
-    let out = Command::new("clang")
-        .arg(format!("--target={triple}"))
-        .arg("-c")
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .expect("run clang");
-    assert!(out.status.success(), "clang failed: {}", String::from_utf8_lossy(&out.stderr));
-    obj
-}
-
 /// A branch encodes a word displacement: its two low bits are not stored. LLD
 /// checks that the target of every PowerPC branch relocation is 4-byte aligned
 /// (`improper alignment for relocation R_PPC64_REL14`), as bald itself does for
@@ -158,7 +142,7 @@ fn ppc64_conditional_branch_to_misaligned_target_is_refused() {
             ("powerpc64-linux-gnu", "beq- 0, T"),
             ("powerpc64le-linux-gnu", "b T"),
         ] {
-            let obj = assemble(dir.path(), triple, "branch.s", &format!(".text\n{insn}\n"));
+            let obj = clang_assemble(dir.path(), triple, "branch.s", &format!(".text\n{insn}\n"));
             let out_path = dir.path().join("branch.out");
             let definition = format!("--defsym=T={target}");
             let out = Command::new(&lld)

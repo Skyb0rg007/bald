@@ -17,6 +17,7 @@ fn private_struct_member_keeps_its_units_concrete_tag() {
     let d = dir.path();
     if !compile(
         d,
+        "-O1",
         &[
             ("a", "struct s0 { double m0; };\nstruct s1 { int m0; };\nstruct s0 a;\nstruct s1 c;\n"),
             ("b", "struct s0 { int x; };\nstruct s1 { struct s0 e; };\nstruct s1 b;\n"),
@@ -44,7 +45,7 @@ fn private_struct_member_keeps_its_units_concrete_tag() {
 fn symbol_bindings_do_not_vote_for_the_shared_typedef() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    if !compile(d, &[("a", "typedef long t;\nt *pa;\n"), ("b", "typedef int t;\nt gv;\nt gw;\n")]) {
+    if !compile(d, "-O1", &[("a", "typedef long t;\nt *pa;\n"), ("b", "typedef int t;\nt gv;\nt gw;\n")]) {
         return;
     }
     let Some(text) = bald_relocatable(d, &["a.o", "b.o"], "both.o") else { return };
@@ -69,6 +70,7 @@ fn shared_function_binding_follows_the_most_popular_prototype() {
     let d = dir.path();
     if !compile(
         d,
+        "-O1",
         &[
             ("a", "extern unsigned char f(void);\nvoid *u(void) { return (void *)&f; }\n"),
             ("b", "int f(void) { return 0; }\n"),

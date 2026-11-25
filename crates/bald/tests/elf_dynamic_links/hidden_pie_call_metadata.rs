@@ -1,47 +1,12 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+use crate::support::Case;
 
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
-    }
-
-    fn tool(&self, tool: &str, args: &[&str]) -> String {
-        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    }
-
-    /// Assemble x86-64 `source` with GNU as into `name`.
-    fn assemble(&self, name: &str, source: &str) {
-        self.write(&format!("{name}.s"), &format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n"));
-        self.tool("as", &[&format!("{name}.s"), "-o", name]);
-    }
-
-    fn run(&self, flavor: &str, args: &[&str]) -> Output {
-        Command::new(self.dir.join(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
-    }
-
-    fn link(&self, flavor: &str, args: &[&str]) {
-        let out = self.run(flavor, args);
-        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    fn assemble_noexec(&self, name: &str, source: &str) {
+        self.assemble(name, &format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n"));
     }
 
     fn segment_sections(&self, file: &str) -> Vec<String> {
@@ -77,7 +42,7 @@ impl Case {
 #[test]
 fn gnu_discard_statement_phdrs_are_inherited() {
     let case = Case::new();
-    case.assemble(
+    case.assemble_noexec(
         "a.o",
         ".text\n.globl _start\n_start: ret\n.section .a,\"ax\"\n.byte 1\n.section .b,\"ax\"\n.byte 2\n",
     );
@@ -100,7 +65,7 @@ fn gnu_discard_statement_phdrs_are_inherited() {
 #[test]
 fn gnu_dynamic_list_localizes_the_hidden_definitions_it_names() {
     let case = Case::new();
-    case.assemble(
+    case.assemble_noexec(
         "a.o",
         ".globl _start,h,i\n.hidden h\n.internal i\n.text\n_start: ret\nh: ret\ni: ret\n.data\n.quad h,i\n",
     );
@@ -149,10 +114,10 @@ fn lld_mingw_auto_import_names_no_imp_symbol_for_a_data_import() {
 #[test]
 fn gnu_static_forced_undefined_names_of_weak_or_discarded_symbols_stay_out_of_symtab() {
     let case = Case::new();
-    case.assemble("m.o", ".text\n.globl _start\n_start: ret\n");
-    case.assemble("wr.o", ".weak wref\n.data\n.quad wref\n");
-    case.assemble("w.o", ".section .text.keep,\"axG\",@progbits,key,comdat\n.globl keep\nkeep: ret\n");
-    case.assemble(
+    case.assemble_noexec("m.o", ".text\n.globl _start\n_start: ret\n");
+    case.assemble_noexec("wr.o", ".weak wref\n.data\n.quad wref\n");
+    case.assemble_noexec("w.o", ".section .text.keep,\"axG\",@progbits,key,comdat\n.globl keep\nkeep: ret\n");
+    case.assemble_noexec(
         "l.o",
         ".section .text.keep,\"axG\",@progbits,key,comdat\n.globl losing_strong\nlosing_strong: ret\n",
     );
@@ -179,7 +144,7 @@ fn gnu_static_forced_undefined_names_of_weak_or_discarded_symbols_stay_out_of_sy
 fn gnu_pie_hidden_metadata_follows_call_demands() {
     let case = Case::new();
     for kind in ["notype", "function"] {
-        case.assemble(
+        case.assemble_noexec(
             "defs.o",
             &format!(
                 ".text\n.globl h,i,p\n.hidden h\n.internal i\n.protected p\n\
@@ -193,7 +158,7 @@ fn gnu_pie_hidden_metadata_follows_call_demands() {
             } else {
                 "lea h(%rip),%rax\nlea i(%rip),%rax\nlea p(%rip),%rax"
             };
-            case.assemble("refs.o", &format!(".text\n.globl entry\nentry:\n{refs}\nret\n"));
+            case.assemble_noexec("refs.o", &format!(".text\n.globl entry\nentry:\n{refs}\nret\n"));
             for flavor in ["ld", "ld.lld"] {
                 for output in ["-pie", "-no-pie", "-shared"] {
                     case.link(flavor, &[output, "--no-dynamic-linker", "-e", "entry", "defs.o", "refs.o", "-o", "out"]);
@@ -224,8 +189,8 @@ fn gnu_pie_hidden_metadata_follows_call_demands() {
 #[test]
 fn hidden_pie_call_transitions_match_fresh_links_and_keep_ordinary_edits_fast() {
     let case = Case::new();
-    case.assemble("entry.o", ".text\n.globl entry\nentry:\ncall caller1\nmov %eax,%ebx\ncall caller2\nadd %ebx,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
-    case.assemble(
+    case.assemble_noexec("entry.o", ".text\n.globl entry\nentry:\ncall caller1\nmov %eax,%ebx\ncall caller2\nadd %ebx,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
+    case.assemble_noexec(
         "provider.o",
         ".text\n.globl h\n.hidden h\n.type h,@function\nh:\n.cfi_startproc\nmov $42,%eax\nret\n.cfi_endproc\n.fill 128,1,0x90\n",
     );
@@ -276,7 +241,7 @@ fn hidden_pie_call_transitions_match_fresh_links_and_keep_ordinary_edits_fast() 
                 "lea h(%rip),%rax\nmov $42,%eax"
             };
             let padding = if variant && name == "caller1" { ".byte 0x66,0x90" } else { "nop\nnop" };
-            case.assemble(
+            case.assemble_noexec(
                 &format!("{name}.o"),
                 &format!(
                     ".text\n.globl {name}\n.type {name},@function\n{name}:\n{body}\n{padding}\nret\n.fill 128,1,0x90\n"
@@ -394,8 +359,11 @@ fn visible_calls_and_wrapped_hidden_calls_keep_exact_source_provenance() {
         let case = Case::new();
         let name = if wrapped_hidden { "__wrap_h" } else { "h" };
         let visibility = if wrapped_hidden { ".hidden __wrap_h\n" } else { "" };
-        case.assemble("entry.o", ".text\n.globl entry\nentry: call caller\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
-        case.assemble("provider.o", &format!(".text\n.globl {name}\n{visibility}.type {name},@function\n{name}:\n.cfi_startproc\nmov $42,%eax\nret\n.cfi_endproc\n.fill 128,1,0x90\n"));
+        case.assemble_noexec(
+            "entry.o",
+            ".text\n.globl entry\nentry: call caller\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
+        );
+        case.assemble_noexec("provider.o", &format!(".text\n.globl {name}\n{visibility}.type {name},@function\n{name}:\n.cfi_startproc\nmov $42,%eax\nret\n.cfi_endproc\n.fill 128,1,0x90\n"));
         let mut common = vec![
             "--no-fork",
             "--threads=1",
@@ -434,7 +402,7 @@ fn visible_calls_and_wrapped_hidden_calls_keep_exact_source_provenance() {
                 "lea h(%rip),%rax\nmov $42,%eax"
             };
             let padding = if edit { ".byte 0x66,0x90" } else { "nop\nnop" };
-            case.assemble(
+            case.assemble_noexec(
                 "caller.o",
                 &format!(
                     ".text\n.globl caller\n.type caller,@function\ncaller:\n{body}\n{padding}\nret\n.fill 128,1,0x90\n"
@@ -495,8 +463,8 @@ fn partial_gc_admission_preserves_hidden_call_owner_counts() {
             if expanded { 2048 } else { 64 }
         )
     };
-    case.assemble("entry.o", &entry(true));
-    case.assemble("provider.o", ".section .text.h,\"ax\"\n.globl h\n.hidden h\n.type h,@function\nh: mov $42,%eax\nret\n.section .text.unwind_anchor,\"ax\"\n.globl unwind_anchor\n.type unwind_anchor,@function\nunwind_anchor:\n.cfi_startproc\nret\n.cfi_endproc\n");
+    case.assemble_noexec("entry.o", &entry(true));
+    case.assemble_noexec("provider.o", ".section .text.h,\"ax\"\n.globl h\n.hidden h\n.type h,@function\nh: mov $42,%eax\nret\n.section .text.unwind_anchor,\"ax\"\n.globl unwind_anchor\n.type unwind_anchor,@function\nunwind_anchor:\n.cfi_startproc\nret\n.cfi_endproc\n");
     let common = [
         "-u",
         "unwind_anchor",
@@ -528,13 +496,13 @@ fn partial_gc_admission_preserves_hidden_call_owner_counts() {
     let reference = bald_test_support_elf::elf_script::system_ld();
     for step in 0..4 {
         if step < 2 {
-            case.assemble("phase.o", &phase(step == 1));
+            case.assemble_noexec("phase.o", &phase(step == 1));
         }
         if step == 0 || step == 2 {
-            case.assemble("owner.o", &owner(step == 0));
+            case.assemble_noexec("owner.o", &owner(step == 0));
         }
         if step == 3 {
-            case.assemble("entry.o", &entry(false));
+            case.assemble_noexec("entry.o", &entry(false));
         }
         let route = warm();
         case.link("ld", &[native.as_slice(), common.as_slice(), &["-o", "fresh"]].concat());

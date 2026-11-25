@@ -1,81 +1,10 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-struct Work {
-    dir: tempfile::TempDir,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Linker {
-    Reference,
-    Bald,
-}
-
-const BOTH: [Linker; 2] = [Linker::Reference, Linker::Bald];
+use crate::support::{BOTH, Work};
 
 impl Work {
-    fn new(tools: &[&str]) -> Option<Work> {
-        for tool in tools {
-            if !available(tool) {
-                eprintln!("skipping: {tool} not found");
-                return None;
-            }
-        }
-        if !reference_lld_path(Flavor::LdLld).is_file() {
-            eprintln!("skipping: no reference ld.lld");
-            return None;
-        }
-        Some(Work { dir: tempfile::tempdir().expect("create temp dir") })
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.path(name), text).expect("write input");
-    }
-
-    fn run(&self, program: &Path, args: &[&str]) -> Output {
-        Command::new(program)
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap_or_else(|err| panic!("run {}: {err}", program.display()))
-    }
-
-    fn ok(&self, program: &str, args: &[&str]) -> Output {
-        let out = self.run(Path::new(program), args);
-        assert!(out.status.success(), "{program} {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-        out
-    }
-
-    /// Links with `ld.lld` (LLD 23 or bald under that name); must succeed.
-    fn ld_ok(&self, linker: Linker, args: &[&str]) {
-        let program = match linker {
-            Linker::Reference => reference_lld_path(Flavor::LdLld),
-            Linker::Bald => {
-                let dir = self.path("bald-bin");
-                let lld = dir.join("ld.lld");
-                if !lld.exists() {
-                    std::fs::create_dir_all(&dir).expect("create bald dir");
-                    std::os::unix::fs::symlink(bald_executable(), &lld).expect("symlink bald as ld.lld");
-                }
-                lld
-            }
-        };
-        let out = self.run(&program, args);
-        assert!(out.status.success(), "{linker:?} ld.lld {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    }
-
     /// Names in `.dynsym`, without version suffixes.
-    fn dynsym_names(&self, file: &str) -> Vec<String> {
+    fn unversioned_dynsym_names(&self, file: &str) -> Vec<String> {
         let out = self.ok("llvm-readelf", &["--dyn-syms", "-W", file]);
         String::from_utf8_lossy(&out.stdout)
             .lines()
@@ -129,7 +58,7 @@ fn lld_non_default_visibility_undefined_weak_is_not_exported() {
         for linker in BOTH {
             let out = format!("libh-{target}-{linker:?}.so");
             w.ld_ok(linker, &["-shared", &obj, "-o", &out]);
-            let names = w.dynsym_names(&out);
+            let names = w.unversioned_dynsym_names(&out);
             for name in ["hw", "hd", "pw"] {
                 assert!(
                     !names.iter().any(|n| n == name),
@@ -166,7 +95,7 @@ fn lld_pie_without_shared_inputs_exports_no_weak_undefined() {
             let mut args = mode.to_vec();
             args.extend(["w.o", "-o", &out]);
             w.ld_ok(linker, &args);
-            let names = w.dynsym_names(&out);
+            let names = w.unversioned_dynsym_names(&out);
             for name in ["w1", "w2"] {
                 assert!(!names.iter().any(|n| n == name), "{linker:?} {mode:?}: {name} exported: {names:?}");
             }

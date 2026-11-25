@@ -162,47 +162,34 @@ fn arm_undefined_weak_tls_offsets_are_zero_with_and_without_a_shared_library() {
 /// GNU ld 2.42 (`-m elf_i386`) and LLD 23 link an i386
 /// initial-exec load whose `@gotntpoff` carries a negative addend
 /// (`R_386_TLS_GOTIE` with implicit addend -4): the field is the slot's
-/// GOT offset plus the addend.
+/// GOT offset plus the addend. Ld.lld mode wraps the ppc64 DTPREL slot
+/// offset by the addend, then adds it to `got_addr` with a checked `+`.
 #[test]
-fn i386_negative_gotie_addend_does_not_overflow() {
+fn negative_got_tls_addends_do_not_overflow() {
     if !available("llvm-mc") {
         eprintln!("skip: llvm-mc unavailable");
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
-    let obj = assemble(
-        dir.path(),
-        "i386",
-        "ie",
-        ".globl _start\n_start: movl tsym@gotntpoff-4(%ebx), %eax\n ret\n\
-         .section .tbss,\"awT\",@nobits\n.globl tsym\ntsym: .zero 4\n",
-    );
-    let out = dir.path().join("ie.so");
-    let result = link(dir.path(), "ld.lld", &["-shared"], &obj, &out);
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(!stderr.contains("panicked"), "bald panicked: {stderr}");
-    assert!(result.status.success(), "GNU ld and LLD 23 link it: {stderr}");
-}
-
-/// Ld.lld mode wraps the DTPREL slot offset by the addend, then adds it to
-/// `got_addr` with a checked `+`.
-#[test]
-fn ppc64_negative_got_dtprel_addend_does_not_overflow() {
-    if !available("llvm-mc") {
-        eprintln!("skip: llvm-mc unavailable");
-        return;
+    for (triple, name, code, linkers) in [
+        ("i386", "ie", "movl tsym@gotntpoff-4(%ebx), %eax\n ret", "GNU ld and LLD 23"),
+        (
+            "powerpc64le",
+            "pd",
+            "addis 3, 2, (tsym-0x100)@got@dtprel@ha\n ld 3, (tsym-0x100)@got@dtprel@l(3)\n blr",
+            "LLD 23",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let obj = assemble(
+            dir.path(),
+            triple,
+            name,
+            &format!(".globl _start\n_start: {code}\n.section .tbss,\"awT\",@nobits\n.globl tsym\ntsym: .zero 4\n"),
+        );
+        let out = dir.path().join(format!("{name}.so"));
+        let result = link(dir.path(), "ld.lld", &["-shared"], &obj, &out);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!stderr.contains("panicked"), "bald panicked: {stderr}");
+        assert!(result.status.success(), "{linkers} links it: {stderr}");
     }
-    let dir = tempfile::tempdir().unwrap();
-    let obj = assemble(
-        dir.path(),
-        "powerpc64le",
-        "pd",
-        ".globl _start\n_start: addis 3, 2, (tsym-0x100)@got@dtprel@ha\n ld 3, (tsym-0x100)@got@dtprel@l(3)\n blr\n\
-         .section .tbss,\"awT\",@nobits\n.globl tsym\ntsym: .zero 4\n",
-    );
-    let out = dir.path().join("pd.so");
-    let result = link(dir.path(), "ld.lld", &["-shared"], &obj, &out);
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(!stderr.contains("panicked"), "bald panicked: {stderr}");
-    assert!(result.status.success(), "LLD 23 links it: {stderr}");
 }

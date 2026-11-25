@@ -1,10 +1,11 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::{llvm_mc, run};
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 /// A directory holding `name` (`ld` or `ld.lld`) naming bald, so bald runs
 /// in that personality.
@@ -12,29 +13,6 @@ fn driver(dir: &Path, name: &str) -> PathBuf {
     let bin = dir.join(format!("bin-{name}"));
     std::fs::create_dir_all(&bin).unwrap();
     bald_as(&bin, name)
-}
-
-fn run(cmd: &mut Command, what: &str) -> Output {
-    let out = cmd.env("BALD_CACHE", "0").output().unwrap();
-    assert!(
-        out.status.success(),
-        "{what} failed (status {:?}):\n{}{}",
-        out.status.code(),
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr).lines().take(8).collect::<Vec<_>>().join("\n")
-    );
-    out
-}
-
-fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = dir.join(format!("{name}.o"));
-    run(
-        Command::new("llvm-mc").arg(format!("--triple={triple}")).arg("--filetype=obj").arg(&src).arg("-o").arg(&obj),
-        "llvm-mc",
-    );
-    obj
 }
 
 const I386_IE_LIB: &str = r#"

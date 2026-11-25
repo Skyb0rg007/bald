@@ -2,29 +2,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{ctf_dump, have, parent_part, run, show};
+use crate::support::{bald_relocatable, compile, ctf_dump, parent_part, run, show};
 use bald_test_support_base::bald_as;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
-
-/// Compile each `(name, source)` with `gcc -gctf -c`; false when unsupported.
-fn compile(dir: &Path, sources: &[(&str, &str)]) -> bool {
-    if !have("gcc", "--version") || !have("objdump", "--version") {
-        eprintln!("skipping: gcc/objdump not available");
-        return false;
-    }
-    for (name, source) in sources {
-        std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
-        let out = run(Command::new("gcc")
-            .args(["-gctf", "-O2", "-c", &format!("{name}.c"), "-o", &format!("{name}.o")])
-            .current_dir(dir));
-        if !out.status.success() {
-            eprintln!("skipping: gcc -gctf unsupported:\n{}", show(&out));
-            return false;
-        }
-    }
-    true
-}
 
 /// GNU ld (libctf) writes such a partial link as a shared parent holding a
 /// forward `struct s` and the `struct s *` pointer type that cites it, plus one
@@ -42,6 +23,7 @@ fn gnu_partial_link_with_parent_forward_links_again() {
     let d = dir.path();
     if !compile(
         d,
+        "-O2",
         &[
             ("m1", "struct s { int v; };\nstruct s *p1;\nint f1(void) { return p1->v; }\n"),
             ("m2", "struct s { long v; };\nstruct s *p2;\nlong f2(void) { return p2->v; }\n"),
@@ -86,6 +68,7 @@ fn pointer_to_conflicted_struct_keeps_citing_type_shared() {
     let d = dir.path();
     if !compile(
         d,
+        "-O2",
         &[
             (
                 "l1",
@@ -103,13 +86,7 @@ fn pointer_to_conflicted_struct_keeps_citing_type_shared() {
     ) {
         return;
     }
-    let ld = bald_as(d, "ld");
-    let out = run(Command::new(&ld).args(["-r", "l1.o", "l2.o", "-o", "both.o"]).current_dir(d));
-    assert!(out.status.success(), "bald -r failed:\n{}", show(&out));
-    let Some(text) = ctf_dump(d, "both.o") else {
-        eprintln!("skipping: objdump cannot read CTF");
-        return;
-    };
+    let Some(text) = bald_relocatable(d, &["l1.o", "l2.o"], "both.o") else { return };
     let parent = parent_part(&text);
     assert!(
         parent.contains("(kind 6) struct list_head (size"),
@@ -128,6 +105,7 @@ fn enumerator_clash_keeps_one_enum_shared() {
     let d = dir.path();
     if !compile(
         d,
+        "-O2",
         &[
             ("e1", "enum color { RED, GREEN };\nenum color e1;\n"),
             ("e2", "enum light { RED = 7, AMBER };\nenum light e2;\n"),
@@ -135,13 +113,7 @@ fn enumerator_clash_keeps_one_enum_shared() {
     ) {
         return;
     }
-    let ld = bald_as(d, "ld");
-    let out = run(Command::new(&ld).args(["-r", "e1.o", "e2.o", "-o", "both.o"]).current_dir(d));
-    assert!(out.status.success(), "bald -r failed:\n{}", show(&out));
-    let Some(text) = ctf_dump(d, "both.o") else {
-        eprintln!("skipping: objdump cannot read CTF");
-        return;
-    };
+    let Some(text) = bald_relocatable(d, &["e1.o", "e2.o"], "both.o") else { return };
     let parent = parent_part(&text);
     assert!(
         parent.contains("(kind 8) enum color (size") || parent.contains("(kind 8) enum light (size"),
@@ -154,7 +126,7 @@ fn enumerator_clash_keeps_one_enum_shared() {
 fn ctf_link_options_are_accepted() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    if !compile(d, &[("v", "struct v { int a; };\nstruct v gv;\nstatic int sv;\nint *use = &sv;\n")]) {
+    if !compile(d, "-O2", &[("v", "struct v { int a; };\nstruct v gv;\nstatic int sv;\nint *use = &sv;\n")]) {
         return;
     }
     let ld = bald_as(d, "ld");

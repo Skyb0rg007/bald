@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::success;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
 use bald_test_support_base::{bald_as, bald_executable};
@@ -27,10 +28,6 @@ fn link(image: &Path, objects: &[&Path], flags: &[&str], threads: &str) -> Outpu
         .arg(image)
         .output()
         .unwrap()
-}
-
-fn success(output: Output) {
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn section_address(image: &Path, name: &str) -> u64 {

@@ -1,14 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{run_ok, tools, write};
+use crate::support::{bald_ok, run_ok, tools, write};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
-    run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
-}
 
 fn lld_ok(dir: &Path, args: &[&str]) {
     run_ok(Command::new(reference_lld_path(Flavor::LdLld)).current_dir(dir).args(args), "reference ld.lld");

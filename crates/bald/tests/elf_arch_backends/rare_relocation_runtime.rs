@@ -108,57 +108,43 @@ fn ppc64le_exit(tool: &str, cpu: &str, prog: &Path) -> Option<i32> {
 const PPC64LE_CHECK: &str = "\tbcl 20, 31, .Lb\n.Lb:\tmflr 4\n\taddis 4, 4, (v+1-.Lb)@ha\n\taddi 4, 4, (v+1-.Lb)@l\n\
      \tli 5, 1\n\tcmpd 3, 4\n\tbne 1f\n\tli 5, 42\n1:\tmr 3, 5\n\tli 0, 1\n\tsc\n\t.data\n\t.quad 0\nv:\t.quad 7\n";
 
-/// GNU ld 2.44 (`ppc64_elf_relocate_section`,
-/// `R_PPC64_REL16DX_HA`: `#ha(S + A - P)` split into the `d0:d1:d2` fields
-/// of `addpcis`) links this static executable and it runs (exit 42). The
-/// ELFv2 ABI lists `R_PPC64_REL16DX_HA` (246); GNU as emits it for
-/// `addpcis rT, (sym - .)@ha` (POWER9). (LLD 23 does not implement it.)
+/// GNU ld 2.44 (`ppc64_elf_relocate_section`) links these static
+/// executables and they run (exit 42). `R_PPC64_REL16DX_HA` (246):
+/// `#ha(S + A - P)` split into the `d0:d1:d2` fields of `addpcis`; the ELFv2
+/// ABI lists it and GNU as emits it for `addpcis rT, (sym - .)@ha` (POWER9).
+/// `R_PPC64_D34` (128): `S + A` into the 34-bit split immediate of a prefixed
+/// `pli`/`paddi` with R=0; GNU as emits it for `pli rT, sym` (POWER10). (LLD 23
+/// implements neither.)
 #[test]
-fn gnu_ppc64_rel16dx_ha_addpcis_links_and_runs() {
+fn gnu_ppc64_rel16dx_ha_and_d34_link_and_run() {
     let Some(tool) = qemu("ppc64le") else { return };
     if !available("llvm-mc") {
         return;
     }
-    let scratch = TestDir::new();
-    let dir = scratch.dir.path();
     // llvm-mc cannot spell R_PPC64_REL16DX_HA: assemble REL16_HA on the
-    // `addpcis` and retype it (252 -> 246).
-    let source = format!(
-        "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_PPC64_REL16_HA, v-3\n\taddpcis 3, 0\n\
-         \t.reloc ., R_PPC64_REL16_LO, v+1\n\taddi 3, 3, 0\n{PPC64LE_CHECK}"
-    );
-    let obj = assemble(dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
-    retype_rela_at(&obj, 0, 252, 246);
-    let exe = dir.join("a.out");
-    let out = link(dir, "ld", &["-static"], &[&obj], &exe);
-    assert_linked(&out, "ld -static (R_PPC64_REL16DX_HA)");
-    assert_eq!(ppc64le_exit(&tool, "power9", &exe), Some(42), "addpcis must reach v+1");
-}
-
-/// GNU ld 2.44 (`ppc64_elf_relocate_section`, `R_PPC64_D34`:
-/// `S + A` into the 34-bit split immediate of a prefixed `pli`/`paddi` with
-/// R=0) links this static executable and it runs (exit 42). GNU as emits
-/// `R_PPC64_D34` (128) for `pli rT, sym` (POWER10). (LLD 23 does not
-/// implement it.)
-#[test]
-fn gnu_ppc64_d34_pli_links_and_runs() {
-    let Some(tool) = qemu("ppc64le") else { return };
-    if !available("llvm-mc") {
-        return;
+    // `addpcis` and retype it (252 -> 246). llvm-mc aborts on `pli 3, sym`:
+    // assemble PCREL34 on a `pli 3, 0` (R=0) and retype it (132 -> 128).
+    for (code, from, to, name, cpu, what) in [
+        (
+            "\t.reloc ., R_PPC64_REL16_HA, v-3\n\taddpcis 3, 0\n\t.reloc ., R_PPC64_REL16_LO, v+1\n\taddi 3, 3, 0\n",
+            252,
+            246,
+            "R_PPC64_REL16DX_HA",
+            "power9",
+            "addpcis must reach v+1",
+        ),
+        ("\t.reloc ., R_PPC64_PCREL34, v+1\n\tpli 3, 0\n", 132, 128, "R_PPC64_D34", "power10", "pli must load v+1"),
+    ] {
+        let scratch = TestDir::new();
+        let dir = scratch.dir.path();
+        let source = format!("\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n{code}{PPC64LE_CHECK}");
+        let obj = assemble(dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
+        retype_rela_at(&obj, 0, from, to);
+        let exe = dir.join("a.out");
+        let out = link(dir, "ld", &["-static"], &[&obj], &exe);
+        assert_linked(&out, &format!("ld -static ({name})"));
+        assert_eq!(ppc64le_exit(&tool, cpu, &exe), Some(42), "{what}");
     }
-    let scratch = TestDir::new();
-    let dir = scratch.dir.path();
-    // llvm-mc aborts on `pli 3, sym`: assemble PCREL34 on a `pli 3, 0` (R=0)
-    // and retype it (132 -> 128).
-    let source = format!(
-        "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_PPC64_PCREL34, v+1\n\tpli 3, 0\n{PPC64LE_CHECK}"
-    );
-    let obj = assemble(dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
-    retype_rela_at(&obj, 0, 132, 128);
-    let exe = dir.join("a.out");
-    let out = link(dir, "ld", &["-static"], &[&obj], &exe);
-    assert_linked(&out, "ld -static (R_PPC64_D34)");
-    assert_eq!(ppc64le_exit(&tool, "power10", &exe), Some(42), "pli must load v+1");
 }
 
 /// LLD 23 only rewrites the pair when the symbol is within the 32-bit

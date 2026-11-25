@@ -1,60 +1,9 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
-use std::path::PathBuf;
-use std::process::{Command, Output};
 
-fn tools() -> bool {
-    available("llvm-mc") && available("llvm-readelf")
-}
-
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+use crate::support::Case;
 
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
-    fn asm(&self, triple: &str, name: &str, source: &str) -> String {
-        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
-        let obj = format!("{name}.o");
-        let out = Command::new("llvm-mc")
-            .args(["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", &obj])
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    fn run(&self, flavor: &str, args: &[&str]) -> Output {
-        Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
-    }
-
-    fn link(&self, flavor: &str, args: &[&str]) {
-        let out = self.run(flavor, args);
-        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn readelf(&self, args: &[&str], image: &str) -> String {
-        let out = Command::new("llvm-readelf").args(args).arg(self.path(image)).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    }
-
     /// `(name, size, alignment)` of every section.
     fn sections(&self, image: &str) -> Vec<(String, u64, u64)> {
         self.readelf(&["-SW"], image)
@@ -85,6 +34,74 @@ impl Case {
             })
             .collect()
     }
+
+    /// `(type, binding, section index, name)` rows of `.symtab` naming `name`.
+    fn symtab(&self, image: &str, name: &str) -> Vec<(String, String, String)> {
+        let text = self.readelf(&["-sW"], image);
+        let mut in_symtab = false;
+        let mut rows = Vec::new();
+        for line in text.lines() {
+            if line.starts_with("Symbol table") {
+                in_symtab = line.contains("'.symtab'");
+                continue;
+            }
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if in_symtab && f.len() >= 8 && f[7] == name {
+                rows.push((f[3].to_owned(), f[4].to_owned(), f[6].to_owned()));
+            }
+        }
+        rows
+    }
+
+    /// The index of the section called `name`, as `.symtab` prints it.
+    fn section_index(&self, image: &str, name: &str) -> String {
+        self.readelf(&["-SW"], image)
+            .lines()
+            .find_map(|line| {
+                let rest = line.trim_start().strip_prefix('[')?;
+                let (index, rest) = rest.split_once(']')?;
+                (rest.split_whitespace().next() == Some(name)).then(|| index.trim().to_owned())
+            })
+            .unwrap_or_else(|| panic!("{image} has no {name}"))
+    }
+
+    /// `(type, symbol)` of every dynamic relocation (by number for SH, which
+    /// llvm-readelf cannot name).
+    fn dynamic_relocations(&self, image: &str) -> Vec<(String, String)> {
+        self.readelf(&["-rW"], image)
+            .lines()
+            .filter_map(|line| {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                u64::from_str_radix(f.first()?, 16).ok()?;
+                let info = u64::from_str_radix(f.get(1)?, 16).ok()?;
+                let kind = f.get(2).filter(|t| t.starts_with("R_")).map_or_else(
+                    || (if f[1].len() == 8 { info & 0xff } else { info & 0xffff_ffff }).to_string(),
+                    |t| (*t).to_owned(),
+                );
+                let symbol = f.get(4).filter(|s| !s.starts_with('+')).map_or_else(String::new, |s| (*s).to_owned());
+                Some((kind, symbol))
+            })
+            .collect()
+    }
+
+    /// The bytes of section `name`, from `llvm-readelf -x`.
+    fn section_bytes(&self, image: &str, name: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for line in self.readelf(&["-x", name], image).lines() {
+            let Some(rest) = line.trim_start().strip_prefix("0x") else { continue };
+            for word in rest.split_whitespace().skip(1).take(4) {
+                if word.len() % 2 != 0 || !word.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    break;
+                }
+                bytes.extend((0..word.len()).step_by(2).map(|i| u8::from_str_radix(&word[i..i + 2], 16).unwrap()));
+            }
+        }
+        bytes
+    }
+}
+
+fn tools() -> bool {
+    available("llvm-mc") && available("llvm-readelf")
 }
 
 /// GNU ld 2.44 and LLD 23 give the output `.eh_frame` the largest alignment of
@@ -149,38 +166,6 @@ fn a34_minorarch_02_loongarch_extreme_tls_gd_ld_halves_allocate_no_address_slot(
         assert!(!relocs.iter().any(|r| r == "R_LARCH_RELATIVE"), "{flavor}: {relocs:?}");
         assert_eq!(relocs.len(), 3, "{flavor}: {relocs:?}");
         assert_eq!(case.section(&out, ".got").map(|s| s.0), Some(got_size), "{flavor}: .got size");
-    }
-}
-
-impl Case {
-    /// `(type, binding, section index, name)` rows of `.symtab` naming `name`.
-    fn symtab(&self, image: &str, name: &str) -> Vec<(String, String, String)> {
-        let text = self.readelf(&["-sW"], image);
-        let mut in_symtab = false;
-        let mut rows = Vec::new();
-        for line in text.lines() {
-            if line.starts_with("Symbol table") {
-                in_symtab = line.contains("'.symtab'");
-                continue;
-            }
-            let f: Vec<&str> = line.split_whitespace().collect();
-            if in_symtab && f.len() >= 8 && f[7] == name {
-                rows.push((f[3].to_owned(), f[4].to_owned(), f[6].to_owned()));
-            }
-        }
-        rows
-    }
-
-    /// The index of the section called `name`, as `.symtab` prints it.
-    fn section_index(&self, image: &str, name: &str) -> String {
-        self.readelf(&["-SW"], image)
-            .lines()
-            .find_map(|line| {
-                let rest = line.trim_start().strip_prefix('[')?;
-                let (index, rest) = rest.split_once(']')?;
-                (rest.split_whitespace().next() == Some(name)).then(|| index.trim().to_owned())
-            })
-            .unwrap_or_else(|| panic!("{image} has no {name}"))
     }
 }
 
@@ -373,27 +358,6 @@ fn a34_minorarch_06_m68k_narrow_got_offsets_get_the_first_slots() {
     }
 }
 
-impl Case {
-    /// `(type, symbol)` of every dynamic relocation (by number for SH, which
-    /// llvm-readelf cannot name).
-    fn dynamic_relocations(&self, image: &str) -> Vec<(String, String)> {
-        self.readelf(&["-rW"], image)
-            .lines()
-            .filter_map(|line| {
-                let f: Vec<&str> = line.split_whitespace().collect();
-                u64::from_str_radix(f.first()?, 16).ok()?;
-                let info = u64::from_str_radix(f.get(1)?, 16).ok()?;
-                let kind = f.get(2).filter(|t| t.starts_with("R_")).map_or_else(
-                    || (if f[1].len() == 8 { info & 0xff } else { info & 0xffff_ffff }).to_string(),
-                    |t| (*t).to_owned(),
-                );
-                let symbol = f.get(4).filter(|s| !s.starts_with('+')).map_or_else(String::new, |s| (*s).to_owned());
-                Some((kind, symbol))
-            })
-            .collect()
-    }
-}
-
 /// In an executable the module ID of the executable's own TLS block is 1, which
 /// LLD 23 always writes as a constant (no `R_*_TLS_DTPMOD*`), as does GNU ld
 /// 2.44 on LoongArch for every executable (bfd/elfnn-loongarch.c) and on SH-4
@@ -437,23 +401,6 @@ fn a34_minorarch_07_executable_own_tls_module_id_is_a_constant() {
                 "{flavor} {pie:?}: the executable's own module ID needs no loader record"
             );
         }
-    }
-}
-
-impl Case {
-    /// The bytes of section `name`, from `llvm-readelf -x`.
-    fn section_bytes(&self, image: &str, name: &str) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        for line in self.readelf(&["-x", name], image).lines() {
-            let Some(rest) = line.trim_start().strip_prefix("0x") else { continue };
-            for word in rest.split_whitespace().skip(1).take(4) {
-                if word.len() % 2 != 0 || !word.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    break;
-                }
-                bytes.extend((0..word.len()).step_by(2).map(|i| u8::from_str_radix(&word[i..i + 2], 16).unwrap()));
-            }
-        }
-        bytes
     }
 }
 

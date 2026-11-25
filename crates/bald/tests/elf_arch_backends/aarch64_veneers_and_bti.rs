@@ -1,9 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{run_ok, tools, write};
+use crate::support::{bald_ok, run_ok, tools, write};
 use bald_test_support_base::elf_tools::available;
 
 /// `aarch64-linux-gnu-as` of `source`, written as `name` in `dir`.
@@ -12,10 +11,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
     let obj = src.with_extension("o");
     run_ok(Command::new("aarch64-linux-gnu-as").arg(&src).arg("-o").arg(&obj), "aarch64-linux-gnu-as");
     obj
-}
-
-fn bald_ok(dir: &Path, personality: &str, args: &[&str]) {
-    run_ok(Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args), personality);
 }
 
 /// `(value, type, name)` of every `.symtab` entry, from `readelf -sW`.

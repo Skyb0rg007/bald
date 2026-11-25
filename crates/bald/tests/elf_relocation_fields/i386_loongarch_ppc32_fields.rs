@@ -147,6 +147,27 @@ fn ppc32_thread_locals(t: &TestDir, words: &str) -> (PathBuf, PathBuf) {
     (definition, user)
 }
 
+fn ppc32_gnu_tls_word_records(
+    t: &TestDir,
+    reloc: &str,
+    word: &str,
+) -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
+    let (definition, user) = ppc32_thread_locals(t, &format!(".globl {word}\n{word}: .reloc ., {reloc}, t\n.long 0\n"));
+    let start = object(t, PPC32, "start.s", ".globl _start\n_start: blr\n");
+    let shared = t.path("own.so");
+    success(link_as(t, false, &shared, &[&user, &definition], &["-shared"]));
+    let library = t.path("libt.so");
+    success(link_as(t, false, &library, &[&definition], &["-shared", "-soname", "libt.so"]));
+    let image = t.path("image");
+    success(link_as(t, false, &image, &[&start, &user, &library], &["-no-pie"]));
+    for output in [&shared, &image] {
+        let records = records(output, reloc);
+        assert_eq!(records.len(), 1, "{}: {records:?}", output.display());
+        assert_eq!(place_and_symbol(&records[0]), (sym_addr(output, word), "t"), "{}", output.display());
+    }
+    (definition, user, start, shared, library, image)
+}
+
 /// GNU ld 2.44 gives an R_PPC_TPREL32 word with no link-time value a
 /// dynamic R_PPC_TPREL32: a shared library's word naming its own
 /// preemptible thread-local, and an executable's naming one a shared
@@ -158,19 +179,7 @@ fn ppc32_gnu_tprel32_words_take_loader_records() {
         return;
     }
     let t = TestDir::new();
-    let (definition, user) = ppc32_thread_locals(&t, ".globl tw\ntw: .reloc ., R_PPC_TPREL32, t\n.long 0\n");
-    let start = object(&t, PPC32, "start.s", ".globl _start\n_start: blr\n");
-    let shared = t.path("own.so");
-    success(link_as(&t, false, &shared, &[&user, &definition], &["-shared"]));
-    let library = t.path("libt.so");
-    success(link_as(&t, false, &library, &[&definition], &["-shared", "-soname", "libt.so"]));
-    let image = t.path("image");
-    success(link_as(&t, false, &image, &[&start, &user, &library], &["-no-pie"]));
-    for output in [&shared, &image] {
-        let tprel = records(output, "R_PPC_TPREL32");
-        assert_eq!(tprel.len(), 1, "{}: {tprel:?}", output.display());
-        assert_eq!(place_and_symbol(&tprel[0]), (sym_addr(output, "tw"), "t"), "{}", output.display());
-    }
+    let (definition, user, start, shared, library, image) = ppc32_gnu_tls_word_records(&t, "R_PPC_TPREL32", "tw");
     refused(link_as(&t, true, &shared, &[&user, &definition], &["-shared"]), "R_PPC_TPREL32");
     refused(link_as(&t, true, &image, &[&start, &user, &library], &["-no-pie"]), "R_PPC_TPREL32");
 }
@@ -186,19 +195,7 @@ fn ppc32_gnu_dtprel32_words_naming_preemptible_thread_locals_take_loader_records
         return;
     }
     let t = TestDir::new();
-    let (definition, user) = ppc32_thread_locals(&t, ".globl dw\ndw: .reloc ., R_PPC_DTPREL32, t\n.long 0\n");
-    let start = object(&t, PPC32, "start.s", ".globl _start\n_start: blr\n");
-    let shared = t.path("own.so");
-    success(link_as(&t, false, &shared, &[&user, &definition], &["-shared"]));
-    let library = t.path("libt.so");
-    success(link_as(&t, false, &library, &[&definition], &["-shared", "-soname", "libt.so"]));
-    let image = t.path("image");
-    success(link_as(&t, false, &image, &[&start, &user, &library], &["-no-pie"]));
-    for output in [&shared, &image] {
-        let dtprel = records(output, "R_PPC_DTPREL32");
-        assert_eq!(dtprel.len(), 1, "{}: {dtprel:?}", output.display());
-        assert_eq!(place_and_symbol(&dtprel[0]), (sym_addr(output, "dw"), "t"), "{}", output.display());
-    }
+    let (definition, user, start, shared, library, image) = ppc32_gnu_tls_word_records(&t, "R_PPC_DTPREL32", "dw");
     success(link_as(&t, true, &shared, &[&user, &definition], &["-shared"]));
     assert!(records(&shared, "R_PPC_DTPREL32").is_empty());
     assert_eq!(read_at_va(&shared, sym_addr(&shared, "dw"), 4), 4u32.wrapping_sub(0x8000).to_be_bytes());

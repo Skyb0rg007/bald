@@ -1,91 +1,18 @@
 #![cfg(target_os = "linux")]
 
-use std::path::PathBuf;
-use std::process::{Command, Output};
-
-use crate::support::s;
-use bald_test_support_base::bald_executable;
+use crate::support::{ClangDir, s, succeeded};
 use bald_test_support_base::cross::{Cross, Ld};
-use bald_test_support_base::elf_tools::available;
-
-struct Dir {
-    dir: tempfile::TempDir,
-}
-
-impl Dir {
-    fn new(tools: &[&str]) -> Option<Self> {
-        for tool in tools {
-            if !available(tool) {
-                eprintln!("skipping: {tool} is not available");
-                return None;
-            }
-        }
-        Some(Self { dir: tempfile::tempdir().unwrap() })
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    fn asm(&self, triple: &str, name: &str, source: &str) -> PathBuf {
-        let src = self.path(&format!("{name}.s"));
-        std::fs::write(&src, source).unwrap();
-        let obj = self.path(&format!("{name}.o"));
-        let out = Command::new("clang")
-            .arg(format!("--target={triple}"))
-            .arg("-c")
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    fn cc(&self, triple: &str, name: &str, source: &str) -> PathBuf {
-        let src = self.path(&format!("{name}.c"));
-        std::fs::write(&src, source).unwrap();
-        let obj = self.path(&format!("{name}.o"));
-        let out = Command::new("clang")
-            .arg(format!("--target={triple}"))
-            .args(["-O1", "-fPIC", "-c"])
-            .arg(&src)
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang {name}: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    /// bald in its default GNU ld personality.
-    fn gnu(&self, args: &[&str]) -> Output {
-        Command::new(bald_executable()).env("BALD_CACHE", "0").current_dir(self.dir.path()).args(args).output().unwrap()
-    }
-
-    fn readelf(&self, args: &[&str], file: &str) -> String {
-        let out = Command::new("llvm-readelf").current_dir(self.dir.path()).args(args).arg(self.path(file)).output();
-        let out = out.unwrap();
-        assert!(out.status.success(), "llvm-readelf: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-}
-
-fn ok(out: &Output, what: &str) {
-    assert!(out.status.success(), "{what}: {}", String::from_utf8_lossy(&out.stderr));
-}
 
 /// Links an executable whose only reference to a shared library's variable
 /// `obj` is a PC-relative word in `.data`, and checks that GNU ld's copy
 /// relocation elimination applies: a dynamic `reloc` against `obj` and no
 /// copy relocation.
 fn writable_pc_relative_word_stays_dynamic(triple: &str, emulation: &str, words: &[(&str, &str)]) {
-    let Some(t) = Dir::new(&["clang", "llvm-readelf"]) else {
+    let Some(t) = ClangDir::new(&["clang", "llvm-readelf"]) else {
         return;
     };
     let lib = t.asm(triple, "lib", ".data\n.globl obj\n.type obj,@object\n.size obj,8\nobj: .quad 7\n");
-    ok(&t.gnu(&["-m", emulation, "-shared", s(&lib), "-o", "libobj.so"]), "library");
+    succeeded(&t.gnu(&["-m", emulation, "-shared", s(&lib), "-o", "libobj.so"]), "library");
     let mut failures = Vec::new();
     for (index, (word, reloc)) in words.iter().enumerate() {
         let main = t.asm(
@@ -104,11 +31,11 @@ fn writable_pc_relative_word_stays_dynamic(triple: &str, emulation: &str, words:
             }
             args.extend([s(&main), "libobj.so", "-o", "exe"]);
             let out = t.gnu(&args);
-            ok(&out, &format!("{word} {mode}"));
-            let data = t.readelf(&["-x", ".data"], "exe");
+            succeeded(&out, &format!("{word} {mode}"));
+            let data = t.tool("llvm-readelf", &["-x", ".data"], "exe");
             let sentinel = if triple.starts_with("s390x") { "11223344" } else { "44332211" };
             assert!(data.contains(sentinel), "loader-field clearing overwrote adjacent data: {data}");
-            let relocs = t.readelf(&["-rW"], "exe");
+            let relocs = t.tool("llvm-readelf", &["-rW"], "exe");
             let copy = relocs.lines().any(|line| line.contains("_COPY"));
             let dynamic = relocs.lines().any(|line| line.contains(reloc) && line.contains("obj"));
             if copy || !dynamic {
@@ -145,7 +72,7 @@ const PROTECTED_IFUNC_LIB: &str = "static int impl(void) { return 3; }\n\
 
 #[test]
 fn gnu_shared_protected_ifunc_address_stays_preemptible_on_other_targets() {
-    let Some(t) = Dir::new(&["clang", "llvm-readelf"]) else {
+    let Some(t) = ClangDir::new(&["clang", "llvm-readelf"]) else {
         return;
     };
     let mut failures = Vec::new();
@@ -160,9 +87,9 @@ fn gnu_shared_protected_ifunc_address_stays_preemptible_on_other_targets() {
         let pointers =
             t.cc(triple, &format!("pointers-{triple}"), "extern int prot(void); void *tab[] = { (void *)prot };\n");
         let lib = format!("libprot-{triple}.so");
-        ok(&t.gnu(&["-shared", s(&object), s(&pointers), "-o", &lib]), triple);
-        let dynsym = t.readelf(&["--dyn-syms", "-W"], &lib);
-        let relocs = t.readelf(&["-rW"], &lib);
+        succeeded(&t.gnu(&["-shared", s(&object), s(&pointers), "-o", &lib]), triple);
+        let dynsym = t.tool("llvm-readelf", &["--dyn-syms", "-W"], &lib);
+        let relocs = t.tool("llvm-readelf", &["-rW"], &lib);
         let export = dynsym.lines().find(|line| line.split_whitespace().last() == Some("prot"));
         if !export.is_some_and(|line| line.contains("IFUNC")) {
             failures.push(format!("{triple}: `prot` must stay an IFUNC export: {export:?}"));

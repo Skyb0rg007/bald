@@ -16,7 +16,7 @@ fn non_pointer_citers_of_conflicted_struct_stay_shared() {
     };
     let one = unit(1, "int v");
     let two = unit(2, "long v");
-    if !compile(d, &[("u1", &one), ("u2", &two)]) {
+    if !compile(d, "-O1", &[("u1", &one), ("u2", &two)]) {
         return;
     }
     let Some(text) = bald_relocatable(d, &["u1.o", "u2.o"], "both.o") else { return };
@@ -40,7 +40,7 @@ fn non_pointer_citers_of_conflicted_struct_stay_shared() {
     };
     let three = embed(3, "x");
     let four = embed(4, "y");
-    if !compile(d, &[("u3", &three), ("u4", &four)]) {
+    if !compile(d, "-O1", &[("u3", &three), ("u4", &four)]) {
         return;
     }
     let Some(text) = bald_relocatable(d, &["u3.o", "u4.o"], "embed.o") else { return };
@@ -61,6 +61,7 @@ fn differing_symbol_bindings_keep_first_in_parent() {
     let d = dir.path();
     if !compile(
         d,
+        "-O1",
         &[
             (
                 "a",

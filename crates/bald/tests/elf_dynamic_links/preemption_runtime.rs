@@ -1,53 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
-use std::path::PathBuf;
-use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld.lld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn yaml(&self, name: &str, source: &str) -> String {
-        let yaml = self.dir.join(format!("{name}.yaml"));
-        std::fs::write(&yaml, source).unwrap();
-        let obj = format!("{name}.o");
-        let out = Command::new("yaml2obj").arg(&yaml).arg("-o").arg(self.dir.join(&obj)).output().unwrap();
-        assert!(out.status.success(), "yaml2obj: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    fn link(&self, args: &[&str]) {
-        self.link_as("ld", args);
-    }
-
-    fn link_as(&self, linker: &str, args: &[&str]) {
-        let out = Command::new(self.dir.join(linker))
-            .args(args)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "ld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn dynamic_relocations(&self, image: &str) -> String {
-        let out = Command::new("llvm-readelf").arg("-rW").arg(self.dir.join(image)).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    }
-}
+use crate::support::Case;
 
 /// GNU as 2.42 output for `la.tls.desc $a0, t` (in `get_desc`) and
 /// `la.tls.ie $t0, t` (in `get_ie`), both relaxable (`R_LARCH_RELAX`), the
@@ -166,7 +121,7 @@ fn a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie() {
             if no_relax {
                 args.push("--no-relax");
             }
-            case.link(&args);
+            case.link("ld", &args);
             let relocs = case.dynamic_relocations("x.so");
             assert!(relocs.contains("R_LARCH_TLS_TPREL64"), "the IE slot is missing:\n{relocs}");
             assert!(
@@ -190,14 +145,14 @@ fn loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy() {
     }
     let case = Case::new();
     let obj = case.yaml("mixed", LOONGARCH_DESC_AND_IE);
-    case.link_as("ld.lld", &["-shared", "-o", "lld.so", &obj]);
+    case.link("ld.lld", &["-shared", "-o", "lld.so", &obj]);
     let relocs = case.dynamic_relocations("lld.so");
     assert!(relocs.contains("R_LARCH_TLS_DESC64") && relocs.contains("R_LARCH_TLS_TPREL64"), "{relocs}");
 
     let (before_ie, rest) = LOONGARCH_DESC_AND_IE.split_once("      - Offset:          0x28\n").unwrap();
     let (_, symbols) = rest.split_once("Symbols:").unwrap();
     let obj = case.yaml("desc", &format!("{before_ie}Symbols:{symbols}"));
-    case.link(&["-shared", "-o", "desc.so", &obj]);
+    case.link("ld", &["-shared", "-o", "desc.so", &obj]);
     let relocs = case.dynamic_relocations("desc.so");
     assert!(relocs.contains("R_LARCH_TLS_DESC64") && !relocs.contains("R_LARCH_TLS_TPREL64"), "{relocs}");
 
@@ -206,7 +161,7 @@ fn loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy() {
         "  - Name:            t\n    Type:            STT_TLS\n    Binding:         STB_WEAK",
     );
     let obj = case.yaml("weak", &weak);
-    case.link(&["-shared", "-o", "weak.so", &obj]);
+    case.link("ld", &["-shared", "-o", "weak.so", &obj]);
     let relocs = case.dynamic_relocations("weak.so");
     assert!(relocs.contains("R_LARCH_TLS_TPREL64") && !relocs.contains("R_LARCH_TLS_DESC64"), "{relocs}");
 }
@@ -241,7 +196,7 @@ fn loongarch_tls_ie_markers_apply_per_target_across_input_files() {
             }
             let mut args = vec!["-shared", "-o", "x.so"];
             args.extend(objects.iter().map(String::as_str));
-            case.link(&args);
+            case.link("ld", &args);
             let relocs = case.dynamic_relocations("x.so");
             let descriptors: Vec<_> = relocs.lines().filter(|line| line.contains("R_LARCH_TLS_DESC64")).collect();
             assert_eq!(descriptors.len(), 1, "{relocs}");
@@ -260,7 +215,7 @@ fn loongarch_tls_ie_markers_apply_per_target_across_input_files() {
     let desc = case.yaml("desc", &desc_only);
     let ie = case.yaml("ie", &ie_only);
     for objects in [[desc.as_str(), ie.as_str()], [ie.as_str(), desc.as_str()]] {
-        case.link(&["-shared", "-o", "split.so", objects[0], objects[1]]);
+        case.link("ld", &["-shared", "-o", "split.so", objects[0], objects[1]]);
         let relocs = case.dynamic_relocations("split.so");
         assert!(relocs.contains("R_LARCH_TLS_TPREL64") && !relocs.contains("R_LARCH_TLS_DESC64"), "{relocs}");
     }

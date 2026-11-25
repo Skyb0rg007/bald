@@ -1,37 +1,10 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_as;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
-use crate::support::{elfv1_gcc, tools};
+use crate::support::{bald_ok, call_labels, compile, elfv1_gcc, run_ok, tools};
 use bald_test_support_base::elf_tools::available;
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
-
-/// `<compiler> -c` of `source`, written as `name` in `dir`.
-fn compile(dir: &Path, compiler: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-    let src = dir.join(name);
-    std::fs::write(&src, source).expect("write source");
-    let obj = src.with_extension("o");
-    run_ok(Command::new(compiler).args(flags).arg("-c").arg(&src).arg("-o").arg(&obj), compiler);
-    obj
-}
-
-fn bald_ok(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    run_ok(
-        Command::new(bald_as(dir, personality)).env("BALD_CACHE", "0").current_dir(dir).args(args),
-        &format!("bald ({personality}) {args:?}"),
-    )
-}
 
 /// Defined, non-section `.dynsym` names of `file`.
 fn exported(file: &Path) -> Vec<String> {
@@ -90,23 +63,6 @@ fn ppc64_elfv1_shared_library_does_not_export_dot_code_entry_aliases() {
         "an ELFv1 library exports its function descriptors only, as GNU ld does; bald also exports \
          synthesised `.name` code-entry aliases"
     );
-}
-
-/// `(function, bl target label)` for every `bl` inside a `<call_*>` function
-/// of `objdump -d`.
-fn call_labels(objdump: &str, file: &Path) -> Vec<(String, String)> {
-    let out = run_ok(Command::new(objdump).arg("-d").arg(file), objdump);
-    let mut function = String::new();
-    let mut calls = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if let Some(name) = line.split_once(" <").and_then(|(_, rest)| rest.strip_suffix(">:")) {
-            function = name.to_string();
-        } else if line.contains("\tbl ") && function.starts_with("call_") {
-            let label = line.rsplit('<').next().unwrap_or_default().trim_end_matches('>');
-            calls.push((function.clone(), label.to_string()));
-        }
-    }
-    calls
 }
 
 /// Any ppc64le library or program calling into another shared library. GNU ld

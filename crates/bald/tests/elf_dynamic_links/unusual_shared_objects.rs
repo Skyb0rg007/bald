@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use crate::support::{link, linked};
+use crate::support::{link, linked, x86_64_assemble};
 use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,21 +14,6 @@ fn scratch(name: &str) -> Option<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     Some(dir)
-}
-
-fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
-    let src = dir.join(format!("{name}.s"));
-    std::fs::write(&src, source).unwrap();
-    let obj = dir.join(format!("{name}.o"));
-    let out = Command::new("llvm-mc")
-        .args(["-filetype=obj", "-triple", "x86_64-linux-gnu"])
-        .arg(&src)
-        .arg("-o")
-        .arg(&obj)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-    obj
 }
 
 fn readelf(image: &Path, args: &[&str]) -> String {
@@ -88,8 +73,8 @@ fn gnu_refuses_a_shared_library_without_section_headers() {
         eprintln!("skipping: llvm-objcopy missing");
         return;
     }
-    assemble(&dir, "l", ".globl fa\n.type fa,@function\nfa: ret\n");
-    assemble(&dir, "e", ".globl _start\n_start: ret\n");
+    x86_64_assemble(&dir, "l", ".globl fa\n.type fa,@function\nfa: ret\n");
+    x86_64_assemble(&dir, "e", ".globl _start\n_start: ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
     let out =
         Command::new("llvm-objcopy").current_dir(&dir).args(["--strip-sections", "libl.so", "ns.so"]).output().unwrap();
@@ -109,8 +94,8 @@ fn gnu_refuses_a_shared_library_without_section_headers() {
 #[test]
 fn absolute_library_objects_cannot_receive_copy_relocations() {
     let Some(dir) = scratch("abscopy") else { return };
-    assemble(&dir, "l", ".globl absv\n.set absv, 0x1234\n.type absv,@object\n.size absv, 8\n");
-    assemble(&dir, "c", ".globl _start\n_start: lea absv(%rip),%rax\n ret\n");
+    x86_64_assemble(&dir, "l", ".globl absv\n.set absv, 0x1234\n.type absv,@object\n.size absv, 8\n");
+    x86_64_assemble(&dir, "c", ".globl _start\n_start: lea absv(%rip),%rax\n ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
     for flavor in ["ld", "ld.lld"] {
         let output = link(&dir, flavor, &["c.o", "libl.so", "-o", "c.out"]);
@@ -128,8 +113,8 @@ fn absolute_library_objects_cannot_receive_copy_relocations() {
 #[test]
 fn lld_undefined_glob_keeps_a_weak_reference_to_a_shared_symbol_weak() {
     let Some(dir) = scratch("uglob") else { return };
-    assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
-    assemble(&dir, "c", ".globl _start\n_start: ret\n.weak fb\n");
+    x86_64_assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
+    x86_64_assemble(&dir, "c", ".globl _start\n_start: ret\n.weak fb\n");
     linked(&dir, "ld.lld", &["-shared", "-soname", "libb.so", "b.o", "-o", "libb.so"]);
     linked(&dir, "ld.lld", &["c.o", "--undefined-glob=f*", "--as-needed", "libb.so", "-o", "c.out"]);
     let image = dir.join("c.out");
@@ -148,8 +133,8 @@ fn lld_undefined_glob_keeps_a_weak_reference_to_a_shared_symbol_weak() {
 #[test]
 fn gnu_shared_library_common_symbol_is_allocated_not_copied() {
     let Some(dir) = scratch("dsocommon") else { return };
-    assemble(&dir, "l", ".data\n.globl dat\n.type dat,@object\n.size dat,8\ndat: .quad 0\n");
-    assemble(&dir, "c", ".globl _start\n_start: mov dat(%rip),%rax\n ret\n");
+    x86_64_assemble(&dir, "l", ".data\n.globl dat\n.type dat,@object\n.size dat,8\ndat: .quad 0\n");
+    x86_64_assemble(&dir, "c", ".globl _start\n_start: mov dat(%rip),%rax\n ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libc.so", "l.o", "-o", "libl.so"]);
     let mut bytes = std::fs::read(dir.join("libl.so")).unwrap();
     patch_dynsym(&mut bytes, "dat", 0xfff2, 16);
@@ -173,8 +158,8 @@ fn gnu_shared_library_common_symbol_is_allocated_not_copied() {
 #[test]
 fn gnu_warns_about_an_untyped_unsized_dynamic_symbol() {
     let Some(dir) = scratch("notype") else { return };
-    assemble(&dir, "l", ".data\n.globl nt0\nnt0: .quad 1\n");
-    assemble(&dir, "c", ".globl _start\n_start: mov nt0@GOTPCREL(%rip),%rax\n ret\n");
+    x86_64_assemble(&dir, "l", ".data\n.globl nt0\nnt0: .quad 1\n");
+    x86_64_assemble(&dir, "c", ".globl _start\n_start: mov nt0@GOTPCREL(%rip),%rax\n ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
     let symbols = readelf(&dir.join("libl.so"), &["--dyn-syms"]);
     assert!(
@@ -197,8 +182,8 @@ fn gnu_warns_about_an_untyped_unsized_dynamic_symbol() {
 #[test]
 fn gnu_does_not_warn_about_a_weak_import_no_library_answers() {
     let Some(dir) = scratch("unbound") else { return };
-    assemble(&dir, "d", ".globl w\n.type w,@function\nw: ret\n");
-    assemble(&dir, "s", ".weak w\n.globl g\ng: mov w@GOTPCREL(%rip),%rax\n ret\n");
+    x86_64_assemble(&dir, "d", ".globl w\n.type w,@function\nw: ret\n");
+    x86_64_assemble(&dir, "s", ".weak w\n.globl g\ng: mov w@GOTPCREL(%rip),%rax\n ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libd.so", "d.o", "-o", "libd.so"]);
     let out = link(&dir, "ld", &["--fatal-warnings", "-shared", "s.o", "--as-needed", "libd.so", "-o", "s.so"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -213,9 +198,9 @@ fn gnu_does_not_warn_about_a_weak_import_no_library_answers() {
 #[test]
 fn gnu_warns_when_a_needed_library_version_may_conflict() {
     let Some(dir) = scratch("conflict") else { return };
-    assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
-    assemble(&dir, "a", ".globl fa\n.type fa,@function\nfa: call fb@PLT\n ret\n");
-    assemble(&dir, "c", ".globl _start\n_start: call fa\n call fb\n ret\n");
+    x86_64_assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
+    x86_64_assemble(&dir, "a", ".globl fa\n.type fa,@function\nfa: call fb@PLT\n ret\n");
+    x86_64_assemble(&dir, "c", ".globl _start\n_start: call fa\n call fb\n ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libb.so.1", "b.o", "-o", "libb.so.1"]);
     linked(&dir, "ld", &["-shared", "-soname", "libb.so.2", "b.o", "-o", "libb.so.2"]);
     linked(&dir, "ld", &["-shared", "-soname", "liba.so", "a.o", "libb.so.2", "-o", "liba.so"]);
@@ -239,9 +224,9 @@ fn gnu_warns_when_a_needed_library_version_may_conflict() {
 #[test]
 fn lld_library_versioned_reference_does_not_export_an_unrelated_executable_definition() {
     let Some(dir) = scratch("verref") else { return };
-    assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
-    assemble(&dir, "a", ".globl fa\n.type fa,@function\nfa: call fb@PLT\n ret\n");
-    assemble(&dir, "c", ".globl _start\n_start: call fa\n.globl fb\n.type fb,@function\nfb: ret\n");
+    x86_64_assemble(&dir, "b", ".globl fb\n.type fb,@function\nfb: ret\n");
+    x86_64_assemble(&dir, "a", ".globl fa\n.type fa,@function\nfa: call fb@PLT\n ret\n");
+    x86_64_assemble(&dir, "c", ".globl _start\n_start: call fa\n.globl fb\n.type fb,@function\nfb: ret\n");
     std::fs::write(dir.join("v1.map"), "V1 { fb; };\n").unwrap();
     linked(&dir, "ld.lld", &["-shared", "-soname", "libb.so", "--version-script", "v1.map", "b.o", "-o", "libb1.so"]);
     linked(&dir, "ld.lld", &["-shared", "-soname", "liba.so", "a.o", "libb1.so", "-o", "liba.so"]);
@@ -263,8 +248,8 @@ fn lld_library_versioned_reference_does_not_export_an_unrelated_executable_defin
 #[test]
 fn gnu_warns_when_a_definition_changes_a_library_symbol_type() {
     let Some(dir) = scratch("typechange") else { return };
-    assemble(&dir, "l", ".globl foo\n.type foo,@function\nfoo: ret\n");
-    assemble(
+    x86_64_assemble(&dir, "l", ".globl foo\n.type foo,@function\nfoo: ret\n");
+    x86_64_assemble(
         &dir,
         "c",
         ".globl _start\n_start: ret\n.data\n.globl foo\n.type foo,@object\n.size foo,8\nfoo: .quad 2\n",
@@ -286,12 +271,12 @@ fn gnu_warns_when_a_definition_changes_a_library_symbol_type() {
 #[test]
 fn gnu_refuses_to_copy_a_weak_alias_of_a_protected_object() {
     let Some(dir) = scratch("protalias") else { return };
-    assemble(
+    x86_64_assemble(
         &dir,
         "l",
         ".data\n.globl pv\n.protected pv\n.type pv,@object\n.size pv,8\n.weak wv\n.type wv,@object\n.size wv,8\npv: wv: .quad 5\n",
     );
-    assemble(&dir, "c", ".globl _start\n_start: mov wv(%rip),%rax\n ret\n");
+    x86_64_assemble(&dir, "c", ".globl _start\n_start: mov wv(%rip),%rax\n ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
     let out = link(&dir, "ld", &["c.o", "libl.so", "-o", "c.out"]);
     assert!(

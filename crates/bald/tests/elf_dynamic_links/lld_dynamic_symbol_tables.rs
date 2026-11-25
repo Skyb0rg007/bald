@@ -1,114 +1,16 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::available;
-use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-/// Which linker performs a link.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Linker {
-    Reference,
-    Bald,
-}
-
-const BOTH: [Linker; 2] = [Linker::Reference, Linker::Bald];
-
-struct Work {
-    dir: tempfile::TempDir,
-    bald_lld: PathBuf,
-}
+use crate::support::{BOTH, Linker, Work};
 
 impl Work {
-    fn new(tools: &[&str]) -> Option<Work> {
-        for tool in tools {
-            if !available(tool) {
-                eprintln!("skipping: {tool} not found");
-                return None;
-            }
-        }
-        if !reference_lld_path(Flavor::LdLld).is_file() {
-            eprintln!("skipping: no reference ld.lld");
-            return None;
-        }
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let bald_dir = dir.path().join("bald-bin");
-        std::fs::create_dir(&bald_dir).expect("create bald dir");
-        let bald_lld = bald_dir.join("ld.lld");
-        std::os::unix::fs::symlink(bald_executable(), &bald_lld).expect("symlink bald as ld.lld");
-        Some(Work { dir, bald_lld })
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
-    }
-
-    fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.path(name);
-        std::fs::write(&path, text).expect("write input");
-        path
-    }
-
-    fn ld_path(&self, linker: Linker) -> PathBuf {
-        match linker {
-            Linker::Reference => reference_lld_path(Flavor::LdLld),
-            Linker::Bald => self.bald_lld.clone(),
-        }
-    }
-
-    fn run(&self, program: &Path, args: &[&str]) -> Output {
-        Command::new(program)
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap_or_else(|err| panic!("run {}: {err}", program.display()))
-    }
-
-    fn ok(&self, program: &str, args: &[&str]) {
-        let out = self.run(Path::new(program), args);
-        assert!(out.status.success(), "{program} {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// Run `ld.lld` (reference or bald) directly.
-    fn ld(&self, linker: Linker, args: &[&str]) -> Output {
-        self.run(&self.ld_path(linker), args)
-    }
-
-    fn ld_ok(&self, linker: Linker, args: &[&str]) {
-        let out = self.ld(linker, args);
-        assert!(out.status.success(), "{linker:?} ld.lld {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    /// Link through clang with `-fuse-ld=lld --ld-path=<linker>`.
-    fn clang_link(&self, linker: Linker, args: &[&str]) {
-        let ld_path = format!("--ld-path={}", self.ld_path(linker).display());
-        let mut all = vec!["-fuse-ld=lld", ld_path.as_str()];
-        all.extend_from_slice(args);
-        let out = self.run(Path::new("clang"), &all);
-        assert!(
-            out.status.success(),
-            "{linker:?} clang link {args:?} failed:\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-
     fn assemble(&self, triple: &str, name: &str, source: &str) -> String {
         self.write(&format!("{name}.s"), source);
         let triple = format!("-triple={triple}");
         let object = format!("{name}.o");
         self.ok("llvm-mc", &[triple.as_str(), "-filetype=obj", &format!("{name}.s"), "-o", object.as_str()]);
         object
-    }
-
-    fn readelf(&self, args: &[&str], file: &str) -> String {
-        let mut all = vec!["-W"];
-        all.extend_from_slice(args);
-        all.push(file);
-        let out = self.run(Path::new("llvm-readelf"), &all);
-        assert!(out.status.success(), "llvm-readelf {all:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
     /// `.dynsym` rows as (type, bind, name) in table order.

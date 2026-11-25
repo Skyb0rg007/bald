@@ -1,76 +1,16 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+use crate::support::Case;
 
 impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    fn cc(&self, target: &str, name: &str, source: &str) -> String {
-        self.cc_pic(target, name, source, "-fPIC")
-    }
-
     fn cc_pic(&self, target: &str, name: &str, source: &str, pic: &str) -> String {
-        std::fs::write(self.path(&format!("{name}.c")), source).unwrap();
-        let obj = format!("{name}.o");
-        let out = Command::new("clang")
-            .args([
-                &format!("--target={target}"),
-                "-O1",
-                pic,
-                "-fno-asynchronous-unwind-tables",
-                "-c",
-                &format!("{name}.c"),
-                "-o",
-                &obj,
-            ])
-            .args((target == "powerpc-linux-gnu" && pic == "-fpic").then_some("-msecure-plt"))
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "clang: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    /// bald run as `flavor` (`ld` or `ld.lld`).
-    fn run(&self, flavor: &str, args: &[&str]) -> Output {
-        Command::new(self.path(flavor))
-            .args(["--no-fork", "--threads=1"])
-            .arg(if flavor == "ld.lld" { "--personality=lld" } else { "--personality=gnu" })
-            .args(args)
-            .current_dir(&self.dir)
-            .env("BALD_CACHE", "0")
-            .output()
-            .unwrap()
-    }
-
-    fn link(&self, flavor: &str, args: &[&str]) {
-        let out = self.run(flavor, args);
-        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn readelf(&self, args: &[&str]) -> String {
-        let out = Command::new("llvm-readelf").args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "llvm-readelf: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        let secure_plt = (target == "powerpc-linux-gnu" && pic == "-fpic").then_some("-msecure-plt");
+        let flags: Vec<&str> = std::iter::once(pic).chain(secure_plt).collect();
+        self.cc(target, &flags, name, source)
     }
 
     /// `(type, value)` of a symbol in an input or output image.
@@ -152,15 +92,15 @@ fn a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export
         eprintln!("skipping: clang/llvm-readelf not found");
         return;
     }
-    let case = Case::new();
+    let case = Case::pinned();
     for (target, policy) in [
         ("powerpc-linux-gnu", "-Bsymbolic"),
         ("powerpc-linux-gnu", "-Bsymbolic-functions"),
         ("sparc64-linux-gnu", "-Bsymbolic"),
     ] {
-        let definition = case.cc(target, "definition", IFUNC_DEFINITION);
+        let definition = case.cc_pic(target, "definition", IFUNC_DEFINITION, "-fPIC");
         assert_eq!(case.symbol(&definition, "g", false).0, "IFUNC");
-        let uses = case.cc(target, "uses", IFUNC_USES);
+        let uses = case.cc_pic(target, "uses", IFUNC_USES, "-fPIC");
         for reference in [false, true] {
             let image = "library.so";
             if case.link_mode(target, false, reference, &["-shared", policy, "-o", image, &definition, &uses]) {
@@ -196,7 +136,7 @@ fn protected_ifunc_native_aliases_keep_local_resolver_records() {
         eprintln!("skipping: clang/llvm-readelf not found");
         return;
     }
-    let case = Case::new();
+    let case = Case::pinned();
     // The assembler alias is deliberately IFUNC. A C alias attribute may
     // instead name an LLVM-generated ordinary-function trampoline.
     let definitions = format!(
@@ -255,7 +195,7 @@ fn compiler_generated_ifunc_addresses_keep_their_input_symbol_types() {
     if !available("clang") || !available("llvm-readelf") {
         return;
     }
-    let case = Case::new();
+    let case = Case::pinned();
     std::fs::write(case.path("list"), "{ lib_addr; };\n").unwrap();
     for (target, pic) in
         [("powerpc-linux-gnu", "-fPIC"), ("powerpc-linux-gnu", "-fpic"), ("sparc64-linux-gnu", "-fPIC")]

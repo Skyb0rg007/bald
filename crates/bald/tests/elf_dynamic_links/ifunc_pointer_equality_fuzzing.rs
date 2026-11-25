@@ -1,60 +1,7 @@
 #![cfg(target_os = "linux")]
 
-use std::path::Path;
-use std::process::Command;
-
-use crate::support::{bald_bin, run_ok, tools};
-use bald_test_support_base::cross::sysroot_path;
+use crate::support::{Target, bald_bin, run_ok};
 use bald_test_support_base::elf_tools::m32_links;
-
-/// Target description: compiler with its flags, and the runner prefix.
-struct Target {
-    gcc: &'static str,
-    cflags: &'static [&'static str],
-    qemu: Option<(&'static str, &'static str)>,
-}
-
-impl Target {
-    fn usable(&self) -> bool {
-        if !tools(&[self.gcc]) {
-            return false;
-        }
-        match self.qemu {
-            Some((qemu, sysroot)) => {
-                if !tools(&[qemu]) || !sysroot_path(sysroot).join("lib").exists() {
-                    eprintln!("skipping: no {qemu} sysroot");
-                    return false;
-                }
-                true
-            }
-            None => true,
-        }
-    }
-
-    /// `gcc` with bald as the linker (through `-B`).
-    fn gcc(&self, dir: &Path, bin: &Path) -> Command {
-        let mut command = Command::new(self.gcc);
-        command.current_dir(dir).env("BALD_CACHE", "0").args(self.cflags).arg(format!("-B{}/", bin.display()));
-        command
-    }
-
-    fn run(&self, dir: &Path, exe: &str) -> String {
-        let out = match self.qemu {
-            Some((qemu, sysroot)) => run_ok(
-                Command::new(qemu).current_dir(dir).arg("-L").arg(sysroot_path(sysroot)).arg(format!("./{exe}")),
-                qemu,
-            ),
-            None if self.cflags.contains(&"-m32") && std::env::var_os("BALD_TEST_I386_RUNNER").is_some() => run_ok(
-                Command::new(std::env::var_os("BALD_TEST_I386_RUNNER").unwrap())
-                    .arg(format!("./{exe}"))
-                    .current_dir(dir),
-                exe,
-            ),
-            None => run_ok(Command::new(format!("./{exe}")).current_dir(dir), exe),
-        };
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    }
-}
 
 const I386: Target = Target { gcc: "gcc", cflags: &["-m32"], qemu: None };
 const ARM: Target =

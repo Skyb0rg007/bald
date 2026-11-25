@@ -1,9 +1,8 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::{run_ok, tools};
+use crate::support::{bald, run_ok, tools};
 
 /// `clang --target=<triple> -c` of `source`, written as `name` in `dir`.
 fn clang_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
@@ -15,15 +14,6 @@ fn clang_object(dir: &Path, triple: &str, name: &str, source: &str, flags: &[&st
         "clang",
     );
     obj
-}
-
-fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    Command::new(bald_as(dir, personality))
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run bald")
 }
 
 /// Libraries a link adds after its command-line inputs (an ELF object's

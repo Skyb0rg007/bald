@@ -5,48 +5,7 @@ use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    fn asm(&self, triple: &str, attrs: &[&str], name: &str, source: &str) -> String {
-        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
-        let obj = format!("{name}.o");
-        let out = Command::new("llvm-mc")
-            .args(["-filetype=obj", "-triple", triple])
-            .args(attrs)
-            .args([&format!("{name}.s"), "-o", &obj])
-            .current_dir(&self.dir)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
-        obj
-    }
-
-    /// bald as GNU ld.
-    fn link(&self, args: &[&str]) {
-        let out =
-            Command::new(self.path("ld")).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap();
-        assert!(out.status.success(), "ld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-
-    fn status(command: &mut Command) -> i32 {
-        command.output().unwrap().status.code().unwrap_or(-1)
-    }
-}
+use crate::support::Case;
 
 /// Section headers and symbol table of `image` (`llvm-readelf -SW`, `-sW`).
 fn symbols(image: &Path) -> String {
@@ -93,28 +52,31 @@ fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
         eprintln!("skipping: llvm-mc, qemu-riscv64-static or the RISC-V sysroot not found");
         return;
     }
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     let attrs = ["-mattr=+d"];
-    let o = case.asm("riscv64", &attrs, "o", ".globl other\n.type other,@function\nother: ret\n");
-    let p = case.asm("riscv64", &attrs, "p", ".globl wk\n.type wk,@function\nwk: li a0, 5\n ret\n");
-    let a = case.asm("riscv64", &attrs, "a", RISCV_WEAK_CALL);
-    case.link(&["-shared", "-soname", "libo.so", &o, "-o", "libo.so"]);
-    case.link(&["-shared", "-soname", "libp.so", &p, "-o", "libp.so"]);
+    let o = case.asm_with("riscv64", &attrs, "o", ".globl other\n.type other,@function\nother: ret\n");
+    let p = case.asm_with("riscv64", &attrs, "p", ".globl wk\n.type wk,@function\nwk: li a0, 5\n ret\n");
+    let a = case.asm_with("riscv64", &attrs, "a", RISCV_WEAK_CALL);
+    case.link("ld", &["-shared", "-soname", "libo.so", &o, "-o", "libo.so"]);
+    case.link("ld", &["-shared", "-soname", "libp.so", &p, "-o", "libp.so"]);
     let mut failures = Vec::new();
     for mode in ["-pie", "-no-pie"] {
         let image = format!("a{mode}.out");
-        case.link(&[
-            mode,
-            "-z",
-            "nodynamic-undefined-weak",
-            &a,
-            "libo.so",
-            "-dynamic-linker",
-            "/lib/ld-linux-riscv64-lp64d.so.1",
-            "-o",
-            &image,
-        ]);
-        let status = Case::status(
+        case.link(
+            "ld",
+            &[
+                mode,
+                "-z",
+                "nodynamic-undefined-weak",
+                &a,
+                "libo.so",
+                "-dynamic-linker",
+                "/lib/ld-linux-riscv64-lp64d.so.1",
+                "-o",
+                &image,
+            ],
+        );
+        let status = status(
             Command::new("qemu-riscv64-static")
                 .arg("-L")
                 .arg(&sysroot)
@@ -177,7 +139,7 @@ fn a34_fixregress11_02_insert_before_bss_stays_below_bss_start() {
         eprintln!("skipping: llvm-mc not found");
         return;
     }
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     std::fs::write(case.path("keep.ld"), "SECTIONS { .keep (NOLOAD) : { *(.keep) } } INSERT BEFORE .bss;\n").unwrap();
     let combined = X86_64_CLEAR_BSS
         .replace("\tmovl\t$7, zero(%rip)\n", "\tmovl\t$7, zero(%rip)\n\tmovl\t$9, small_bss(%rip)\n")
@@ -188,13 +150,13 @@ fn a34_fixregress11_02_insert_before_bss_stays_below_bss_start() {
         + ".section .sbss,\"aw\",@nobits\n.p2align 2\nsmall_bss: .zero 4\n";
     let mut failures = Vec::new();
     for (variant, source) in [("original", X86_64_CLEAR_BSS), ("with-sbss", combined.as_str())] {
-        let obj = case.asm("x86_64", &[], &format!("start-{variant}"), source);
+        let obj = case.asm("x86_64", &format!("start-{variant}"), source);
         for mode in [&["-no-pie"][..], &["-static"], &["-static", "-pie", "--no-dynamic-linker"]] {
             let image = format!("keep-{variant}-{}.out", mode.len());
             let mut args = mode.to_vec();
             args.extend(["-T", "keep.ld", "-o", &image, &obj]);
-            case.link(&args);
-            let status = Case::status(&mut Command::new(case.path(&image)));
+            case.link("ld", &args);
+            let status = status(&mut Command::new(case.path(&image)));
             if status != 0 {
                 failures.push(format!(
                     "{variant} {mode:?}: exit {status} (bit 0: `.keep` cleared; bit 1: `.bss` not cleared; bit 2: `.sbss` not cleared; GNU ld 2.44 exits 0)\n{}",
@@ -214,14 +176,14 @@ fn a34_fixregress11_02_insert_before_bss_stays_below_bss_start() {
         .replace("1:\tcmpl\t$0, zero(%rip)\n\tje\t2f\n\torl\t$2, %edi\n", "1:\n")
         .replace("\t.bss\n\t.p2align 2\nzero:\t.zero 4\n", "")
         + ".data\n.quad 1\n.section .sdata,\"aw\"\n.p2align 2\n.long 5\n";
-    let obj = case.asm("x86_64", &[], "start-empty-bss", &absent);
+    let obj = case.asm("x86_64", "start-empty-bss", &absent);
     std::fs::write(case.path("after.ld"), "SECTIONS { .keep (NOLOAD) : { *(.keep) } } INSERT AFTER .bss;\n").unwrap();
     for mode in [&["-no-pie"][..], &["-static"], &["-static", "-pie", "--no-dynamic-linker"]] {
         let image = format!("after-empty-bss-{}.out", mode.len());
         let mut args = mode.to_vec();
         args.extend(["-T", "after.ld", "-o", &image, &obj]);
-        case.link(&args);
-        let status = Case::status(&mut Command::new(case.path(&image)));
+        case.link("ld", &args);
+        let status = status(&mut Command::new(case.path(&image)));
         if status != 1 {
             failures.push(format!("AFTER empty .bss {mode:?}: exit {status}, want 1 (both .keep and .sbss cleared)"));
         }
@@ -259,7 +221,7 @@ fn a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_addre
         eprintln!("skipping: gcc not found");
         return;
     }
-    let case = Case::new();
+    let case = Case::with_links(&["ld"]);
     std::os::unix::fs::symlink(bald_executable(), case.path("ld.lld")).unwrap();
     std::fs::write(case.path("prog.c"), IFUNC_ALIAS_PROGRAM).unwrap();
     std::fs::write(case.path("alias.t"), "ds = g_ifunc;\n").unwrap();
@@ -283,7 +245,7 @@ fn a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_addre
                 .output()
                 .unwrap();
             assert!(out.status.success(), "{mode} {label}: {}", String::from_utf8_lossy(&out.stderr));
-            let status = Case::status(&mut Command::new(case.path(&image)));
+            let status = status(&mut Command::new(case.path(&image)));
             if status != 0 {
                 failures.push(format!(
                     "{mode} {label}: exit {status} (bit 0: data words differ, bit 1: code addresses differ; LLD 23: 0)"
@@ -292,4 +254,8 @@ fn a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_addre
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+fn status(command: &mut Command) -> i32 {
+    command.output().unwrap().status.code().unwrap_or(-1)
 }

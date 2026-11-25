@@ -1,34 +1,12 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_as;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-use crate::support::ppc32_gcc;
+use crate::support::{bald, ppc32_gcc, run_ok};
 use bald_test_support_base::elf_tools::available;
-
-fn run_ok(command: &mut Command, what: &str) -> Output {
-    let out = command.output().unwrap_or_else(|error| panic!("run {what}: {error}"));
-    assert!(
-        out.status.success(),
-        "{what} failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
 
 fn qemu(candidates: &[&'static str]) -> Option<&'static str> {
     candidates.iter().copied().find(|q| available(q))
-}
-
-fn bald(dir: &Path, personality: &str, args: &[&str]) -> Output {
-    let link = bald_as(dir, personality);
-    Command::new(&link)
-        .env("BALD_CACHE", "0")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap_or_else(|error| panic!("run bald ({personality}): {error}"))
 }
 
 fn exit_code(qemu: &str, exe: &Path) -> Option<i32> {

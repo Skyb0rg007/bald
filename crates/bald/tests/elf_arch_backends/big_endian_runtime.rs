@@ -1,50 +1,7 @@
 #![cfg(target_os = "linux")]
-use bald_test_support_base::bald_executable;
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
-impl Case {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
-        }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
-    }
-
-    fn tool(&self, tool: &str, args: &[&str]) -> Output {
-        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
-        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        out
-    }
-
-    /// Assemble `source` for `triple` with LLVM MC into `name`.o.
-    fn asm(&self, triple: &str, name: &str, source: &str) -> String {
-        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
-        let obj = format!("{name}.o");
-        self.tool("llvm-mc", &["-filetype=obj", "-triple", triple, &format!("{name}.s"), "-o", &obj]);
-        obj
-    }
-
-    fn run(&self, flavor: &str, args: &[&str]) -> Output {
-        Command::new(self.path(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
-    }
-
-    fn link(&self, flavor: &str, args: &[&str]) {
-        let out = self.run(flavor, args);
-        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    }
-}
+use crate::support::Case;
 
 /// LLD 23.1.1 `-r` keeps every input section name as its own
 /// output section (`.rodata.f0.str1.1`, `.rodata.f1.str1.1`, ...), as

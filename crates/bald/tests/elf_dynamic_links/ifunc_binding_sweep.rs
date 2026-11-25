@@ -1,61 +1,17 @@
 #![cfg(target_os = "linux")]
 
-use std::path::Path;
 use std::process::Command;
 
-use crate::support::{bald_bin, run_ok, tools};
-use bald_test_support_base::cross::sysroot_path;
-
-struct Target {
-    gcc: &'static str,
-    qemu: Option<(&'static str, &'static str)>,
-}
-
-impl Target {
-    fn usable(&self) -> bool {
-        if !tools(&[self.gcc]) {
-            return false;
-        }
-        if let Some((qemu, sysroot)) = self.qemu
-            && (!tools(&[qemu]) || !sysroot_path(sysroot).join("lib").exists())
-        {
-            eprintln!("skipping: no {qemu} sysroot");
-            return false;
-        }
-        true
-    }
-
-    /// `gcc` with bald as the linker (through `-B`).
-    fn gcc(&self, dir: &Path, bin: &Path) -> Command {
-        let mut command = Command::new(self.gcc);
-        command.current_dir(dir).env("BALD_CACHE", "0").arg(format!("-B{}/", bin.display()));
-        command
-    }
-
-    /// Runs `exe`, returning its stdout followed by its stderr (the loader's
-    /// diagnostics), and whether it exited successfully.
-    fn run(&self, dir: &Path, exe: &str) -> (String, bool) {
-        let mut command = match self.qemu {
-            Some((qemu, sysroot)) => {
-                let mut command = Command::new(qemu);
-                command.arg("-L").arg(sysroot_path(sysroot)).arg(format!("./{exe}"));
-                command
-            }
-            None => Command::new(format!("./{exe}")),
-        };
-        let out = command.current_dir(dir).env_remove("LD_LIBRARY_PATH").output().expect("run program");
-        (
-            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
-            out.status.success(),
-        )
-    }
-}
+use crate::support::{Target, bald_bin, run_ok, tools};
 
 const ARM: Target =
-    Target { gcc: "arm-linux-gnueabihf-gcc", qemu: Some(("qemu-arm-static", "/usr/arm-linux-gnueabihf")) };
-const X86_64: Target = Target { gcc: "gcc", qemu: None };
-const PPC64LE: Target =
-    Target { gcc: "powerpc64le-linux-gnu-gcc", qemu: Some(("qemu-ppc64le-static", "/usr/powerpc64le-linux-gnu")) };
+    Target { gcc: "arm-linux-gnueabihf-gcc", cflags: &[], qemu: Some(("qemu-arm-static", "/usr/arm-linux-gnueabihf")) };
+const X86_64: Target = Target { gcc: "gcc", cflags: &[], qemu: None };
+const PPC64LE: Target = Target {
+    gcc: "powerpc64le-linux-gnu-gcc",
+    cflags: &[],
+    qemu: Some(("qemu-ppc64le-static", "/usr/powerpc64le-linux-gnu")),
+};
 
 /// Links `lib.c` (`-O2 -fPIC -shared` plus `flags`) into `libf.so` with
 /// bald's GNU personality, and a ppc64le program `main.c` against it;
@@ -76,7 +32,7 @@ fn ppc64le_library_program(lib: &str, main: &str, flags: &[&str], map: Option<&s
         PPC64LE.gcc(dir.path(), &bin).args(["-O2", "main.c", "./libf.so", "-Wl,-rpath,.", "-ldl", "-o", "prog"]),
         "link program",
     );
-    PPC64LE.run(dir.path(), "prog")
+    PPC64LE.run_status(dir.path(), "prog")
 }
 
 /// An ARM PIE whose local IFUNC `f` is named by a data word and also loaded
@@ -99,7 +55,7 @@ fn arm_pie_ifunc_word_and_got(lld: bool) -> (String, bool) {
         link.arg("-fuse-ld=lld");
     }
     run_ok(link.args(["-O2", "-fPIE", "-pie", "main.c", "-o", "prog"]), "link program");
-    ARM.run(dir.path(), "prog")
+    ARM.run_status(dir.path(), "prog")
 }
 
 /// The data word `p = f` is `R_ARM_ABS32 f` and the comparison's `&f` is an
@@ -160,7 +116,7 @@ fn x86_64_gnu_non_pie_called_ifunc_is_exported_at_its_plt_entry() {
         X86_64.gcc(dir.path(), &bin).args(["-O2", "-fno-pic", "-no-pie", "main.c", "./libl.so", "-o", "prog"]),
         "link program",
     );
-    let (stdout, ok) = X86_64.run(dir.path(), "prog");
+    let (stdout, ok) = X86_64.run_status(dir.path(), "prog");
     assert!(
         ok && stdout == "1 1\n",
         "GNU ld exports a called IFUNC of a non-PIE program as FUNC at its PLT entry, so the library's \
@@ -287,7 +243,7 @@ fn ppc64le_gnu_ifunc_slot_stays_in_relro_under_the_default_now_script() {
         ]),
         "link program",
     );
-    assert_eq!(PPC64LE.run(dir.path(), "prog"), ("42\n".to_string(), true));
+    assert_eq!(PPC64LE.run_status(dir.path(), "prog"), ("42\n".to_string(), true));
     let headers = run_ok(Command::new("readelf").args(["-Wl", "prog"]).current_dir(dir.path()), "readelf -l");
     let headers = String::from_utf8_lossy(&headers.stdout);
     let relro = headers
