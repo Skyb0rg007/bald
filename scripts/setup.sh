@@ -123,9 +123,10 @@ fi
 #                    i386 reference links of the EH and IFUNC suites
 #   g++-powerpc64le-linux-gnu  PPC64 C++ exception and relocation tests
 #   flex             GNU ld 2.44's configure needs it (installed first, below)
+#   fuse3            the coarse-time FUSE mount the fast-relink tests use
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev libclang-rt-18-dev mingw-w64 musl-tools valgrind strace
           mold binutils-gold curl gnupg ca-certificates
-          flex
+          flex fuse3
           pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu g++-powerpc64le-linux-gnu qemu-user-static)
 if [ "$(dpkg --print-architecture)" = amd64 ]; then
@@ -168,8 +169,10 @@ fi
 
 # CREL and table64 fixture producers need newer clang without changing the
 # default compiler used with the native LLVM SDK. The feature-specific
-# selectors use clang-22 or BALD_TEST_LLVM22_BIN only for those inputs.
-if ! command -v clang-22 >/dev/null 2>&1; then
+# selectors use clang-22 or BALD_TEST_LLVM22_BIN only for those inputs. Its
+# libLTO, LLVMgold and llvm-config are the newer LLVM the LTO runtime tests
+# link bitcode from (BALD_TEST_NEWER_LLVM, set below).
+if ! command -v clang-22 >/dev/null 2>&1 || [ ! -e /usr/lib/llvm-22/lib/libLTO.so ]; then
     if ! apt-cache show clang-22 >/dev/null 2>&1; then
         . /etc/os-release
         LLVM_APT_CODENAME=${VERSION_CODENAME:?cannot determine LLVM apt distribution}
@@ -182,7 +185,7 @@ if ! command -v clang-22 >/dev/null 2>&1; then
             | $SUDO tee /etc/apt/sources.list.d/bald-llvm22.list >/dev/null
         $SUDO apt-get update -qq
     fi
-    $SUDO apt-get install -y --no-install-recommends clang-22
+    $SUDO apt-get install -y --no-install-recommends clang-22 llvm-22-dev llvm-22-linker-tools
 fi
 clang-22 --version | head -1
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
@@ -214,9 +217,10 @@ rm -rf "$JOB_LOGS"
 [ -z "$failed" ] || exit 1
 
 # Point cargo at GNU ld 2.44, its MinGW build and libctf through
-# BALD_REFERENCE_GNU_LD, BALD_REFERENCE_MINGW_LD and BALD_REFERENCE_LIBCTF in
-# the user's cargo config: setup runs once, outside the sessions' shells, so an
-# exported variable would not reach them.
+# BALD_REFERENCE_GNU_LD, BALD_REFERENCE_MINGW_LD and BALD_REFERENCE_LIBCTF,
+# and at LLVM 22 through BALD_TEST_NEWER_LLVM, in the user's cargo config:
+# setup runs once, outside the sessions' shells, so an exported variable would
+# not reach them.
 "$GNU_LD" --version | head -1
 "$MINGW_LD" --version | head -1
 CARGO_CONFIG="${CARGO_HOME:-$HOME/.cargo}/config.toml"
@@ -235,6 +239,7 @@ cargo_env() { # cargo_env NAME VALUE: set NAME in the cargo config's [env]
 cargo_env BALD_REFERENCE_GNU_LD "$GNU_LD"
 cargo_env BALD_REFERENCE_MINGW_LD "$MINGW_LD"
 cargo_env BALD_REFERENCE_LIBCTF "$LIBCTF"
+cargo_env BALD_TEST_NEWER_LLVM /usr/lib/llvm-22
 
 # The LTO tests build libbald-lto on first use and skip without a shared
 # LLVM SDK.

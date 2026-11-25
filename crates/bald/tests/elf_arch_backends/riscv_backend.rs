@@ -321,13 +321,16 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
          addi a0, a0, %tlsdesc_add_lo(.Lc)\n jalr t0, 0(a1), %tlsdesc_call(.Lc)\n\
          .section .tbss,\"awT\",@nobits\n.globl lv\nlv: .zero 16\n",
     );
+    // The pinned 2.44 build scripts/build-gnu-ld.sh installs, else the host's.
+    let pinned = Path::new("/opt/bald-test/binutils-2.44-riscv64-linux-gnu/bin/riscv64-linux-gnu-ld");
+    let gnu = if pinned.is_file() { pinned.to_path_buf() } else { PathBuf::from("riscv64-linux-gnu-ld") };
     for (name, linker, lld) in [
-        ("gnu-reference", PathBuf::from("riscv64-linux-gnu-ld"), false),
+        ("gnu-reference", gnu, false),
         ("gnu", driver(&dir, "ld"), false),
         ("lld-reference", reference_lld_path(Flavor::LdLld), true),
         ("lld", driver(&dir, "ld.lld"), true),
     ] {
-        if name == "gnu-reference" && !available("riscv64-linux-gnu-ld") {
+        if name == "gnu-reference" && !available(linker.to_str().unwrap()) {
             eprintln!("skipping GNU reference row: riscv64-linux-gnu-ld unavailable");
             continue;
         }
