@@ -24,6 +24,7 @@ mod lld_icf_separate_output_sections;
 mod lld_script_tail_merge_needs_o2;
 mod merge_end_labels;
 mod merge_gc_prescan;
+mod merge_input_collection;
 mod merge_section_symbol_addends;
 mod merge_whole_section_aliases;
 mod mold_testsuite_findings;

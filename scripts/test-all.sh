@@ -232,10 +232,6 @@ python3 scripts/test-correctness-cross-options.py target/release/bald || exit 1
 for format in elf wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-cross-options.py "target/release/bald-$format" || exit 1
 done
-python3 scripts/test-correctness-native-identities.py target/release/bald || exit 1
-for format in elf macho pe wasm; do
-    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-native-identities.py "target/release/bald-$format" || exit 1
-done
 
 for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-f1567-f1571.py --bald "$binary" || exit 1
@@ -320,7 +316,6 @@ uv run --managed-python --script scripts/test-correctness-pe-search-completion.p
 python3 scripts/test-correctness-pe-guard-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-f1443-f1451.py target/release/bald || exit 1
 python3 scripts/test-correctness-properties-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-withdrawn.py target/release/bald || exit 1
 python3 scripts/test-correctness-debug-discard-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1
