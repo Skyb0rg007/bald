@@ -57,8 +57,8 @@ vars! {
     InternalDefsTrace = "BALD_INTERNAL_DEFS_TRACE",
     /// Names one section whose ICF equivalence hash is explained on stderr.
     InternalEquivExplain = "BALD_INTERNAL_EQUIV_EXPLAIN",
-    /// `0`: the incremental layout only when asked for, for tests that
-    /// compare layouts with other linkers'.
+    /// `0`: the incremental layout only when asked for, for tests and
+    /// benchmarks that compare links with other linkers' or older Bald's.
     InternalTestDefaultIncremental = "BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL",
     /// Forces an incremental code-reserve level, for tests of small images.
     InternalTestIncrementalCodeLevel = "BALD_INTERNAL_TEST_INCREMENTAL_CODE_LEVEL",

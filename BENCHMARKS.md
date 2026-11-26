@@ -69,6 +69,14 @@ under [scripts/](scripts/README.md).
   driver image inside the sample adds driver-heap-dependent work.
 - Cold links use a fresh output and `BALD_CACHE=0`. Warm relinks are a
   separate capability and never appear in a cold-link comparison.
+- Bald's links leave no slack for relinks unless a command asks for it
+  (`--incremental`), although that layout is the default for links that do
+  not look like release builds: the harnesses set
+  `BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0` (`bench_env`, `bench_exec`,
+  `bench.sh`, `perf-gate.sh`, `pgo-corpus.sh`). No rival leaves any, and
+  controls built before the default changed leave none either. Its cost is
+  measured separately (see [incremental coverage and cold setup
+  costs](#incremental-coverage-and-cold-setup-costs)).
 - Headline links read warm inputs. Any change to input mapping, advice,
   readahead or read-versus-map policy must also be timed with uncached inputs
   (`scripts/bench-cold-inputs.py`): warm harnesses hid a 5.5x cold regression
@@ -145,8 +153,9 @@ provisional.
 
 Every linker runs at four threads over 14 workloads: six PGO-trained and eight
 held out. Every row is a cold full link to a fresh output on the checkout's
-disk, `BALD_CACHE=0`, warm inputs. There is no incremental comparison because
-no rival has a compatible incremental mode. `w6-nogc` and `w8-gc` link
+disk, `BALD_CACHE=0`, warm inputs, without Bald's default incremental layout.
+There is no incremental comparison because no rival has a compatible
+incremental mode. `w6-nogc` and `w8-gc` link
 [`perf/workloads/llvm-driver.cpp`](perf/workloads/llvm-driver.cpp) against
 LLVM's static libraries.
 

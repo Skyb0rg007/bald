@@ -9,6 +9,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import os
+
+# Bald's links here leave no slack for relinks, as before the incremental
+# layout became the default: the other linkers' links have none.
+os.environ.setdefault("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL", "0")
 
 from script_support import load_script
 
