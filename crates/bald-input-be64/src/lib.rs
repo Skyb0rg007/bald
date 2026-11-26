@@ -165,8 +165,14 @@ fn swap_image(out: &mut [u8], plan: &Plan) {
         swap_records(&mut out[phdrs], ELF64.phdr);
     }
     out[plan.shdrs.clone()].copy_from_slice(&plan.table);
+    // Headers naming the same bytes the same way share one in-place swap: a
+    // second would turn them back to big-endian.
+    let mut swapped = rustc_hash::FxHashSet::default();
     for (h, range) in plan.headers.iter().zip(&plan.contents) {
-        if let Some(range) = range.clone() {
+        if let Some(range) = range.clone()
+            && !range.is_empty()
+            && swapped.insert((range.start, range.end, h.sh_type, h.sh_flags & SHF_COMPRESSED, h.sh_entsize))
+        {
             swap_section(&mut out[range], h);
         }
     }
@@ -606,6 +612,28 @@ mod tests {
         let mut cut = data[..data.len() - SHDR].to_vec();
         assert!(!transcode_in_place(&mut cut));
         assert_eq!(cut, data[..data.len() - SHDR]);
+    }
+
+    /// Two headers naming the same relocation bytes: both read them once
+    /// converted, not swapped back by a second pass.
+    #[test]
+    fn aliased_tables_are_converted_once() {
+        let mut data = object(ET_REL);
+        let shoff = u64::from_be_bytes(data[40..48].try_into().unwrap()) as usize;
+        let (rela, alias) = (shoff + 2 * SHDR, shoff + 4 * SHDR);
+        let name = data[alias..alias + 4].to_vec();
+        data.copy_within(rela..rela + SHDR, alias);
+        data[alias..alias + 4].copy_from_slice(&name);
+        let storage = LinkStorage::new();
+        let copied = transcode(&storage, "t.o", &data).unwrap();
+        let mut in_place = data.clone();
+        assert!(transcode_in_place(&mut in_place));
+        for image in [copied, &in_place[..]] {
+            for i in [2, 4] {
+                let rela: bald_elf_abi::Rela = bytemuck::pod_read_unaligned(bytes(image, i));
+                assert_eq!(({ rela.r_offset }, { rela.r_info }), (2, (1 << 32) | 20), "section {i}");
+            }
+        }
     }
 
     #[test]

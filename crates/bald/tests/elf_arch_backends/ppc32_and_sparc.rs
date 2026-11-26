@@ -168,3 +168,44 @@ fn ppc32_glink_has_an_unwind_fde() {
         fde_ranges(bald_test_support_base::elf_tools::readelf(), &output)
     );
 }
+
+/// ppc32 addresses are 32 bits, so GNU ld checks a `R_PPC_REL16` distance
+/// modulo 2^32: from 0x1000 to 0xfffff800 is -0x1800, which fits.
+#[test]
+fn ppc32_rel16_distance_wraps_across_the_address_space_as_gnu_ld() {
+    let prefixes = ["powerpc-linux-gnu-", "powerpc64-linux-gnu-", "powerpc64le-linux-gnu-"];
+    let Some(prefix) = prefixes.into_iter().find(|prefix| available(&format!("{prefix}as"))) else {
+        eprintln!("skipping: no PowerPC GNU as");
+        return;
+    };
+    if !available("llvm-objdump") {
+        eprintln!("skipping: no llvm-objdump");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("a.s"), ".globl _start\n.text\n_start:\n.short target-.\n").unwrap();
+    let assembler = format!("{prefix}as");
+    output_ok(Command::new(&assembler).current_dir(dir.path()).args(["-a32", "-mbig", "a.s", "-o", "a.o"]), &assembler);
+    let args = ["-m", "elf32ppc", "a.o", "--defsym", "target=0xfffff800", "-Ttext=0x1000"];
+    let text = |image: &str| {
+        let dump = output_ok(
+            Command::new("llvm-objdump").current_dir(dir.path()).args(["-s", "-j", ".text", image]),
+            "llvm-objdump",
+        );
+        String::from_utf8_lossy(&dump.stdout)
+            .lines()
+            .last()
+            .unwrap()
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    bald_ok(dir.path(), "ld.bfd", &[&args[..], &["-o", "bald.out"]].concat());
+    assert_eq!(text("bald.out"), "1000 e800");
+    let gnu = format!("{prefix}ld");
+    if available(&gnu) {
+        output_ok(Command::new(&gnu).current_dir(dir.path()).args(args).args(["-o", "gnu.out"]), &gnu);
+        assert_eq!(text("gnu.out"), "1000 e800");
+    }
+}
