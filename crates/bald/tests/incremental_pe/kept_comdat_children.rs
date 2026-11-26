@@ -33,7 +33,8 @@ fn header(image: &Path, field: &str) -> u64 {
 fn unwind_of(image: &Path, rva: u64) -> Vec<u8> {
     let (table, size) = (header(image, "ExceptionTableRVA"), header(image, "ExceptionTableSize"));
     let records = read_at_rva(image, table, size as usize);
-    let record = records.chunks_exact(12).find(|r| u64::from(u32::from_le_bytes(r[..4].try_into().unwrap())) == rva);
+    let record =
+        records.as_chunks::<12>().0.iter().find(|r| u64::from(u32::from_le_bytes(r[..4].try_into().unwrap())) == rva);
     let data = u32::from_le_bytes(record.expect("no exception record")[8..12].try_into().unwrap());
     let info = read_at_rva(image, u64::from(data), 4);
     read_at_rva(image, u64::from(data), 4 + 2 * usize::from(info[2]).next_multiple_of(2))
