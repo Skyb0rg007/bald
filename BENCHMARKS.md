@@ -193,17 +193,19 @@ wrong address, so runs comparing against it compared against wrong output.
 Native Windows links of public applications replayed with
 `scripts/bench-windows-apps.py`: fresh full links with a full PDB,
 `BALD_CACHE=0`, warm inputs; every output passed runtime and LLDB checks.
-2026-09-30, Ryzen 9 9900X, medians of eight rounds, rival/Bald with 95%
-bootstrap intervals ("Fastest RAD" is RAD 0.9.28-alpha's faster page mode):
+2026-11-24, Ryzen 9 9950X after a reboot, Bald dfa582d6ed, medians of eight
+rounds in position- and predecessor-balanced order, rival/Bald paired median
+ratios with 95% bootstrap intervals ("Fastest RAD" is the faster of RAD
+0.9.28-alpha's two page modes; Bald beat it in 47 of 48 rounds):
 
 | Program | Bald | Fastest RAD/Bald | LLD/Bald |
 |---|---:|---:|---:|
-| SQLite 3.50.4 | 32.4 ms | 1.66 [1.65, 1.71] | 2.22 [2.17, 2.27] |
-| ripgrep 15.1.0 | 88.8 ms | 1.44 [1.42, 1.46] | 2.05 [2.04, 2.06] |
-| Godot 4.4.1 | 0.822 s | 1.49 [1.48, 1.52] | 2.83 [2.82, 2.87] |
-| Clang 22.1.8 | 0.958 s | 1.44 [1.41, 1.47] | 2.15 [2.09, 2.18] |
-| LLD 22.1.8 | 0.578 s | 1.45 [1.44, 1.47] | 2.12 [2.09, 2.13] |
-| Blender 4.5.3 | 1.878 s | 1.28 [1.24, 1.46] | 1.78 [1.74, 2.04] |
+| SQLite 3.50.4 | 37.3 ms | 1.66 [1.62, 1.67] | 1.95 [1.92, 1.99] |
+| ripgrep 15.1.0 | 106.6 ms | 1.30 [1.27, 1.31] | 1.75 [1.73, 1.80] |
+| Godot 4.4.1 | 1.152 s | 1.17 [1.14, 1.22] | 2.13 [2.08, 2.17] |
+| Clang 22.1.8 | 1.290 s | 1.18 [1.15, 1.22] | 1.69 [1.68, 1.75] |
+| LLD 22.1.8 | 0.744 s | 1.20 [1.16, 1.22] | 1.75 [1.69, 1.75] |
+| Blender 4.5.3 | 2.123 s | 1.15 [1.13, 1.17] | 1.65 [1.63, 1.68] |
 
 Chromium's `chrome.dll` (pinned revision, monolithic full-debug build, 23,844
 inputs) replayed with `scripts/bench-chromium-windows.py`: 2026-11-25, Ryzen
