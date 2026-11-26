@@ -55,6 +55,7 @@ mod selection_precision;
 mod sparse_words;
 mod stable_proof_fields;
 mod support;
+mod w1_shared_binding_strength_edits;
 mod w2_trace_replay;
 mod w4_wasm_observation_replays;
 mod wasm_archive_paths;
