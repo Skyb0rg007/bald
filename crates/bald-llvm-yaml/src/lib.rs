@@ -67,7 +67,8 @@ impl std::error::Error for Error {}
 enum Style {
     Block,
     Flow,
-    /// A mapping LLVM opened at an explicit `?` key inside a flow sequence.
+    /// The one-pair mapping LLVM opens where a node starts with a key, as in
+    /// `[a: b]`.
     Inline,
     /// A block sequence at its parent's indentation, with no end token.
     Indentless,
