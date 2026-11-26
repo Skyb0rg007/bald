@@ -309,6 +309,24 @@ def main():
     if args.prepare_only:
         return 0
 
+    # One untimed link per arm first, as the Chromium replay does: otherwise
+    # step 0's first arm alone pays a new linker's first start (its pages,
+    # a scan of a freshly built executable) and inputs just compiled.
+    for arm in args.arms:
+        warm = root / 'llvm-replay-out' / f'{arm}-warmup'
+        shutil.rmtree(warm, ignore_errors=True)
+        warm.mkdir(parents=True)
+        lib = manifest.get('lib_environment') or env.get('LIB', '')
+        common.response(warm / 'link.rsp', arm_arguments(values, warm / f'{args.target}.exe', arm, lib))
+        link_env = dict(env)
+        link_env['LIB'] = manifest.get('lib_environment', env.get('LIB', ''))
+        link_env['BALD_CACHE'] = '0'
+        subprocess.run([str(tools[arm]), '@' + str(warm / 'link.rsp')], cwd=manifest['cwd'], env=link_env,
+                       capture_output=True, check=False)
+        if arm.startswith('bald'):
+            wait_for_workers(tools[arm])
+        shutil.rmtree(warm, ignore_errors=True)
+
     rng = random.Random(args.seed)
     for step in range(args.steps + 1):
         record = {'step': step, 'links': {}}
