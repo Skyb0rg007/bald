@@ -167,23 +167,15 @@ pub(crate) fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
     path
 }
 
-pub(crate) struct Case {
-    _tmp: tempfile::TempDir,
-    pub(crate) dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(pub(crate) Case);
 
 impl Case {
     pub(crate) fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), dir.join(name)).unwrap();
+            std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), case.path(name)).unwrap();
         }
-        Self { _tmp: tmp, dir }
-    }
-
-    pub(crate) fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
+        case
     }
 
     /// Assemble `source` for `triple` with LLVM MC into `name`.o.

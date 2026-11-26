@@ -427,11 +427,11 @@ fn lld_memory_regions_do_not_spend_space_on_an_empty_got() {
                   .data : { *(.data*) } > RAM AT > FLASH\n\
                   .bss : { *(.bss*) *(COMMON) } > RAM\n\
                   .ccm (NOLOAD) : { . += 100; } > CCM }\n";
-    case.write("big.ld", &script.replace("@SIZE@", "1M"));
+    case.write("big.ld", script.replace("@SIZE@", "1M"));
     let usage = case.ok("ld.lld", &["-T", "big.ld", "-o", "a.out", "t.o", "--print-memory-usage"]);
     let ccm = usage.lines().find(|line| line.trim_start().starts_with("CCM:")).unwrap_or_default();
     assert!(ccm.contains(" 108 B"), "CCM usage should be 108 B:\n{usage}");
-    case.write("exact.ld", &script.replace("@SIZE@", "108"));
+    case.write("exact.ld", script.replace("@SIZE@", "108"));
     case.ok("ld.lld", &["-T", "exact.ld", "-o", "b.out", "t.o"]);
 }
 

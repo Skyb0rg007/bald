@@ -1,13 +1,10 @@
 #![cfg(target_os = "linux")]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
 use bald_test_support_base::bald_executable;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 /// One `readelf -SW` row.
 #[derive(Debug, Clone)]
@@ -35,10 +32,9 @@ fn hex(field: &str) -> u64 {
 
 impl Case {
     fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-        Self { _tmp: tmp, dir }
+        let case = Self::scratch();
+        std::os::unix::fs::symlink(bald_executable(), case.path("ld")).unwrap();
+        case
     }
 
     /// Assemble `source` for `triple` with LLVM MC into `name`.o.

@@ -5,27 +5,19 @@ use std::process::Command;
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::works;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new(reference: &Path) -> Self {
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         for (name, linker) in [("bald", bald_executable()), ("ref", reference.to_path_buf())] {
-            let bin = dir.join(name);
+            let bin = case.path(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
                 std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
             }
         }
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
+        case
     }
 
     fn compile(&self, compiler: &str, flags: &[&str], source: &str) {
@@ -203,7 +195,7 @@ fn gnu_exported_object_got_binding_preserves_direct_words_pie_and_visibility() {
         for visibility in ["default", "protected", "hidden"] {
             case.write(
                 "object.cc",
-                &format!(
+                format!(
                     "extern \"C\" {{ {binding}__attribute__((visibility(\"{visibility}\"))) int probe = 9;\n\
                      int *pointer = &probe; int *get() {{ return &probe; }}\n\
                      int main() {{ return *get() != 9 || *pointer != 9; }} }}\n"
@@ -250,7 +242,7 @@ fn gnu_arm_exported_tls_index_respects_pie_and_visibility() {
         for visibility in ["default", "protected", "hidden"] {
             case.write(
                 "tls.cc",
-                &format!(
+                format!(
                     "extern \"C\" {{ {binding}__attribute__((visibility(\"{visibility}\"))) thread_local int probe = 9;\n\
                      int main() {{ return probe++; }} }}\n"
                 ),
@@ -298,7 +290,7 @@ fn gnu_exported_common_and_absolute_object_got_slots_stay_symbolic() {
     );
     case.compile("g++", &["-O1", "-fPIC"], "storage.cc");
     for definition in [".comm probe,8,8\n", ".globl probe\n.type probe,@object\n.size probe,8\n.set probe,0x1234\n"] {
-        case.write("definition.s", &format!("{definition}.section .note.GNU-stack,\"\",@progbits\n"));
+        case.write("definition.s", format!("{definition}.section .note.GNU-stack,\"\",@progbits\n"));
         case.compile("g++", &[], "definition.s");
         for pie in [false, true] {
             for exported in [false, true] {
@@ -398,7 +390,7 @@ fn gnu_exported_typed_object_alias_got_slots_stay_symbolic() {
     for definition in
         [".comm source,8,8\n", ".data\n.globl source\n.type source,@object\n.size source,8\nsource: .quad 9\n"]
     {
-        case.write("definition.s", &format!("{definition}.section .note.GNU-stack,\"\",@progbits\n"));
+        case.write("definition.s", format!("{definition}.section .note.GNU-stack,\"\",@progbits\n"));
         case.compile("g++", &[], "definition.s");
         for script in [false, true] {
             for pie in [false, true] {
@@ -448,8 +440,8 @@ fn gnu_aarch64_deferred_object_slots_deduplicate_across_bulk_reservation_boundar
         text
     };
     for (namespace, unique, mixed) in [(63, 63, false), (64, 64, false), (64, 64, true), (256, 64, false)] {
-        case.write("base.s", &definitions(namespace));
-        case.write("shadow.s", &definitions(unique));
+        case.write("base.s", definitions(namespace));
+        case.write("shadow.s", definitions(unique));
         for source in ["base.s", "shadow.s"] {
             case.compile(cxx, &[], source);
         }

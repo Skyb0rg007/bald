@@ -6,21 +6,13 @@ use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
+        let case = Self::scratch();
+        std::os::unix::fs::symlink(bald_executable(), case.path("ld")).unwrap();
+        case
     }
 
     fn asm(&self, triple: &str, name: &str, source: &str) -> String {

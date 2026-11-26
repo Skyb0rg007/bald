@@ -1,23 +1,14 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
-use std::path::PathBuf;
 use std::process::{Command, Output};
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld.lld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
+        let case = Self::scratch();
+        std::os::unix::fs::symlink(bald_executable(), case.path("ld.lld")).unwrap();
+        case
     }
 
     fn asm(&self, name: &str, source: &str) -> String {

@@ -1,26 +1,21 @@
 #![cfg(target_os = "linux")]
-use std::path::PathBuf;
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new(source: &str, script: &str) -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::fs::write(dir.join("a.s"), source).unwrap();
-        std::fs::write(dir.join("t.ld"), script).unwrap();
-        let out = Command::new("as").args(["a.s", "-o", "a.o"]).current_dir(&dir).output().unwrap();
+        let case = Self::scratch();
+        std::fs::write(case.path("a.s"), source).unwrap();
+        std::fs::write(case.path("t.ld"), script).unwrap();
+        let out = Command::new("as").args(["a.s", "-o", "a.o"]).current_dir(&case.dir).output().unwrap();
         assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
         for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+            std::os::unix::fs::symlink(bald_executable(), case.path(name)).unwrap();
         }
-        Self { _tmp: tmp, dir }
+        case
     }
 
     /// Link `a.o` with `-T t.ld` and `args`, run as `linker`.
