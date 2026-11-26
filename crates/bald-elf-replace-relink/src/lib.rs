@@ -465,14 +465,7 @@ fn place(
             if attempt.exports.as_ref().is_some_and(policy) {
                 return Ok(true);
             }
-            bald_elf_replace_loads::stands(
-                loaded,
-                &parsed,
-                state.as_ref(),
-                &changed,
-                (&shelf, &tables),
-                (name, &memo),
-            )
+            bald_elf_replace_loads::stands(loaded, &parsed, state.as_ref(), &changed, (&shelf, &tables), (name, &memo))
         };
         let (hidden, localized) =
             exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);

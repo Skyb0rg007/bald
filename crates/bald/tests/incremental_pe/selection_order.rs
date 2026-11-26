@@ -1,8 +1,8 @@
 //! Changed declaration order requires current extraction even with unchanged archives.
+use crate::support::{assemble, link_incremental};
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
 use bald_test_support_base::bald_executable;
-use crate::support::{assemble, link_incremental};
 use bald_test_support_pe::pe::{P, has, run, tools};
 use std::process::Command;
 #[test]
