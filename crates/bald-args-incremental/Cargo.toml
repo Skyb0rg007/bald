@@ -9,6 +9,8 @@ edition.workspace = true
 [dependencies]
 bald-args-common = { path = "../bald-args-common" }
 bald-args-state = { path = "../bald-args-state" }
+bald-env = { path = "../bald-env" }
+bald-gcc-options = { path = "../bald-gcc-options" }
 
 [lints]
 workspace = true

@@ -601,16 +601,18 @@ RISC-V.
   not patched.
 - **Incremental layout** leaves room in the output so more edits can be
   patched. It is on by default, except for links that look like release
-  builds (`-r`, `-s`/`--strip-all`, ICF, `-O1` and above, or an LLVM LTO
-  level of 1 and above: `-plugin-opt=O<n>`, `--lto-O<n>`) and links that
+  builds (`-r`, `-s`/`--strip-all`, ICF, `-O1` and above, an LLVM LTO level
+  of 1 and above: `-plugin-opt=O<n>`, `--lto-O<n>`, or a GCC driver whose
+  last `-O` in `COLLECT_GCC_OPTIONS` is `-O`, `-O1` and above, `-Os`, `-Oz`
+  or `-Ofast`, not `-O0` or `-Og`) and links that
   place sections themselves (`-T` scripts, `--section-start`,
   `-Ttext`/`-Tdata`/`-Tbss`). rustc passes `-O1` for optimized builds;
   `--gc-sections` does not count, since rustc passes it to every build.
-  `--incremental` and `--no-incremental` override the default. C and C++
-  release builds without LLVM LTO, and Mach-O release links, carry none of
-  these signals (the compiler, not the linker, gets `-O2`; GCC passes its LTO
-  level only to `lto-wrapper`): pass `--no-incremental` for the smallest,
-  reproducible output.
+  `--incremental` and `--no-incremental` override the default. clang's C and
+  C++ release builds without LTO, and Mach-O release links, carry none of
+  these signals (the compiler, not the linker, gets `-O2`), nor does a GCC
+  release build whose link step is not given its `-O` level: pass
+  `--no-incremental` for the smallest, reproducible output.
 - **Duplicate definitions.** Where input order picks between weak definitions
   a patch cannot prove identical, the link is full. A changed object's COMDAT
   copy is assumed equal to the one already in the output (one-definition

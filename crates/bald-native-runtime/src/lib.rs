@@ -54,7 +54,7 @@ fn run(
     let timing_start = invocation.start();
     let diagnostics = Diagnostics::default();
     let parsed =
-        args::parse_link(&diagnostics, argv.iter().copied(), invocation.program(), bald_env::default_incremental());
+        args::parse_link(&diagnostics, argv.iter().copied(), invocation.program(), bald_args_incremental::hints());
     let mut parsed = match parsed {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {

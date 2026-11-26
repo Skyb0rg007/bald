@@ -414,6 +414,8 @@ version = "1.0.0"
 dependencies = [
  "bald-args-common",
  "bald-args-state",
+ "bald-env",
+ "bald-gcc-options",
 ]
 
 [[package]]
@@ -2496,6 +2498,7 @@ dependencies = [
  "bald-env",
  "bald-gcc-lto-discovery",
  "bald-gcc-lto-route",
+ "bald-gcc-options",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-file-name",
@@ -4070,6 +4073,10 @@ dependencies = [
  "libc",
  "memmap2",
 ]
+
+[[package]]
+name = "bald-gcc-options"
+version = "1.0.0"
 
 [[package]]
 name = "bald-global-name"
@@ -10509,6 +10516,7 @@ dependencies = [
  "bald-args",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-args-incremental",
  "bald-args-spelling",
  "bald-args-types",
  "bald-args-values",

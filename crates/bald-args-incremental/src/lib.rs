@@ -4,6 +4,32 @@
 use bald_args_common::IcfArg;
 use bald_args_state::ParseState;
 
+/// What a link knows besides its command line.
+#[derive(Clone, Copy, Debug)]
+pub struct Hints {
+    /// Whether the layout may be the default at all (see
+    /// `bald_env::default_incremental`).
+    pub allowed: bool,
+    /// The compiler driver that runs the link optimizes: GCC's `-O2` in
+    /// `COLLECT_GCC_OPTIONS`, which reaches the linker as no option.
+    pub compiler_optimized: bool,
+}
+
+/// A native link's [`Hints`]: the test switch, and a GCC driver's `-O`.
+pub fn hints() -> Hints {
+    let options = bald_env::get(bald_env::Var::CollectGccOptions);
+    let compiler_optimized = (options.as_deref().and_then(std::ffi::OsStr::to_str))
+        .and_then(bald_gcc_options::split)
+        .is_some_and(|options| bald_gcc_options::optimized(&options));
+    Hints { allowed: bald_env::default_incremental(), compiler_optimized }
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Self { allowed: true, compiler_optimized: false }
+    }
+}
+
 /// The incremental layout unless the command line asked for it or against
 /// it: on, except for links that look like release builds or place sections
 /// themselves. Release builds want the smallest output, which the layout's
@@ -15,12 +41,14 @@ use bald_args_state::ParseState;
 /// would push them into each other or out of their memory regions. lld-link
 /// command lines decide it in the PE driver. Without `allowed`, the default
 /// is off everywhere.
-pub fn finish(state: &mut ParseState<'_>, allowed: bool) {
+pub fn finish(state: &mut ParseState<'_>, hints: Hints) {
+    let Hints { allowed, compiler_optimized } = hints;
     if state.elf_link.incremental_explicit || allowed && state.pe.lld_link {
         return;
     }
     state.elf_link.incremental = allowed
-        && !(state.common.relocatable
+        && !(compiler_optimized
+            || state.common.relocatable
             || state.common.strip_all
             || state.common.icf != IcfArg::None
             || state.macho.optimize > 0

@@ -30,29 +30,28 @@ pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> bald_error::Result<ParseOutcome<'arg>> {
-    parse_with_diagnostics_inner(diagnostics, argv, program, true).with_kind(ErrorKind::InvalidInvocation)
+    parse_with_diagnostics_inner(diagnostics, argv, program, Default::default()).with_kind(ErrorKind::InvalidInvocation)
 }
 
 /// A link's parse: [`parse_with_diagnostics_and_program`], with the program
-/// name from the process when not given, and the incremental layout by
-/// default only when `default_incremental` (see `bald_env::default_incremental`).
+/// name from the process when not given, and what the link knows besides
+/// its command line for the incremental layout's default.
 pub fn parse_link<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
     program: Option<&std::ffi::OsStr>,
-    default_incremental: bool,
+    incremental: bald_args_incremental::Hints,
 ) -> bald_error::Result<ParseOutcome<'arg>> {
     let process = program.is_none().then(|| std::env::args_os().next()).flatten();
     let program = program.or(process.as_deref());
-    parse_with_diagnostics_inner(diagnostics, argv, program, default_incremental)
-        .with_kind(ErrorKind::InvalidInvocation)
+    parse_with_diagnostics_inner(diagnostics, argv, program, incremental).with_kind(ErrorKind::InvalidInvocation)
 }
 
 fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
     program: Option<&std::ffi::OsStr>,
-    default_incremental: bool,
+    incremental: bald_args_incremental::Hints,
 ) -> Result<ParseOutcome<'arg>> {
     // `--chroot` applies to every parser read, wherever the option appears.
     let mut argv: Vec<&'arg str> = argv.collect();
@@ -191,7 +190,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if let Some(text) = finish_information(&mut state, pe_gnu) {
                 return Ok(ControlFlow::Break(text));
             }
-            let mut args = finish_parse(diagnostics, state, pe_gnu, default_incremental)?;
+            let mut args = finish_parse(diagnostics, state, pe_gnu, incremental)?;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
                 args.elf.linking.ld_lld = true;
@@ -613,7 +612,7 @@ fn finish_parse<'arg>(
     diagnostics: &Diagnostics,
     mut state: ParseState<'arg>,
     pe_gnu: bool,
-    default_incremental: bool,
+    incremental: bald_args_incremental::Hints,
 ) -> Result<Args<'arg>> {
     if state.macho.ld64_syntax && state.diagnostics.save_temps {
         bail!("option -save-temps is not supported by bald: Mach-O LTO keeps no intermediate files");
@@ -640,7 +639,7 @@ fn finish_parse<'arg>(
         bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
-    bald_args_incremental::finish(&mut state, default_incremental);
+    bald_args_incremental::finish(&mut state, incremental);
     let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
         finalize_state(diagnostics, &mut state)?;
     state.finish_map_file(pe_gnu);
