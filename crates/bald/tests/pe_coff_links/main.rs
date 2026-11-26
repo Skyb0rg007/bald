@@ -66,6 +66,7 @@ mod manifest_dependency_identities;
 mod member_weak_defaults_export_roots;
 mod merge_and_auto_import_repair_neighbours;
 mod merged_section_characteristics;
+mod mingw_and_lld_link_frontends;
 mod mingw_archive_fixpoint_imports_and_exports;
 mod mingw_auto_export_rules;
 mod mingw_build_id_and_symbols;

@@ -119,7 +119,7 @@ fi
 #   strace           records the actual files opened by untimed provenance links
 #   libzstd-dev      the static zstd LLVM's libraries need in the W6/W8 link
 #   libclang-rt-18-dev  clang's profiling runtime, for the PGO profile tests
-#   mold / binutils-gold  references for cross-options correctness checks
+#   mold / binutils-gold  references for the cross-cutting option policy tests
 #   libc6-i386       executes the 32-bit glibc regparm regression
 #   libc6-dev-i386 / lib32stdc++-13-dev
 #                    let gcc/g++ -m32 link 32-bit C and C++ programs for the
