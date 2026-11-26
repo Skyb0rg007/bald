@@ -257,6 +257,12 @@ fn once<D: AsRef<[u8]>>(
                 pull::append(&mut state.objects, &mut objects, name, body)?;
             }
         }
+        // A name nothing defines fails a full link even when no relocation
+        // uses it (`_fltused`): leave its diagnostic to one.
+        if pull::needed(&state, &objects, &given_up) {
+            let reason = "a changed object needs a name nothing defines".into();
+            return Err(Miss { kind: bald_relink_reason::Kind::Proof, reason, cold, replay: None });
+        }
         phase("pe-replace-pull");
     }
     if let Some(reason) =

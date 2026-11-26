@@ -183,7 +183,24 @@ fn search<'link>(
                 // Search for the entry's bytes: a lossy spelling opens a decoy.
                 let native = bald_input_file_name::encode(name);
                 let file = bald_input_file_name::path(&native);
-                match search.find(&file, parent_path, &runpath)? {
+                // GNU ld first tries the file of a line library that answers
+                // to the entry but was set aside (`--as-needed`): loaded again
+                // as a dependency, it binds weak references with no DT_NEEDED.
+                let set_aside = (dsos.iter())
+                    .find(|dso| dso.soname.as_slice() == name || dso.name.as_bytes() == name)
+                    .map(|dso| {
+                        let native = input_context.native_sources().get(dso.source_identity(), &dso.name);
+                        native.as_deref().map_or_else(|| PathBuf::from(&dso.name), Path::to_path_buf)
+                    });
+                let hit = match set_aside {
+                    Some(path) => search.try_in(Path::new(""), &path, true)?,
+                    None => None,
+                };
+                let hit = match hit {
+                    Some(hit) => Some(hit),
+                    None => search.find(&file, parent_path, &runpath)?,
+                };
+                match hit {
                     Some(Hit::Loaded(index)) => Found::Loaded(index),
                     Some(Hit::New(library, compatible, path)) => {
                         if input_context.verbose() {

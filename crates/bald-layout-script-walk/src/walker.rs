@@ -10,7 +10,9 @@ use bald_layout_script_empty::EmptySections;
 use bald_layout_script_order::events::{events, section_events};
 use bald_layout_script_output::{is_tbss, pass, place_absorbed};
 use bald_layout_script_phdr::LldLoadLmas as Lmas;
-use bald_layout_script_regions::{RegionChecks, declared_in, insert_dot, insert_entry, needs_region, replay};
+use bald_layout_script_regions::{
+    RegionChecks, bind_value, declared_in, insert_dot, insert_entry, needs_region, replay, started_orphan_in,
+};
 use bald_layout_script_state::{Event, PassInputs, PassResult, Replayed};
 use bald_layout_script_types::{ReplayOut, ScriptSecPlan, region_slot};
 use bald_script_env::SectionRef;
@@ -500,16 +502,15 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 && self.plan(section).is_some_and(ScriptSecPlan::flagless);
             let fixed_address = output.addr.is_some() || start.is_some();
             let explicit_region = declared_in(inputs, &self.regions, output)?;
-            let implicit_region =
-                if !default_region && explicit_region.is_none() && (!fixed_address || inputs.lld && start.is_none()) {
-                    self.implicit_region(section)?
-                } else {
-                    None
-                };
+            let implicit_region = if !default_region && explicit_region.is_none() && (!fixed_address || inputs.lld) {
+                self.implicit_region(section)?
+            } else {
+                None
+            };
             if !default_region
                 && explicit_region.is_none()
                 && implicit_region.is_none()
-                && (!fixed_address || inputs.lld && start.is_none())
+                && (!fixed_address || inputs.lld)
                 && !(output.overlay.is_some() && self.overlay.group == output.overlay)
                 && needs_region(inputs, &self.regions, &self.outsecs[section])
             {
@@ -520,7 +521,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 vma_region = None;
             } else if let Some(start) = start {
                 self.dot = start;
-                vma_region = explicit_region;
+                vma_region = if inputs.lld { explicit_region.or(implicit_region) } else { explicit_region };
             } else if let Some(address) = output.addr.as_ref().filter(|_| fixed_address) {
                 self.dot = self.eval_address(address, self.dot)?;
                 vma_region = explicit_region.or(implicit_region);
@@ -546,7 +547,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         } else if let Some(start) = start {
             self.dot = start;
-            vma_region = None;
+            let implicit = if inputs.lld { self.implicit_region(section)? } else { None };
+            vma_region = started_orphan_in(inputs, &self.regions, (section, self.current_region, implicit))?;
         } else if inputs.relocatable {
             if !inputs.lld {
                 self.dot = 0;
@@ -820,7 +822,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &self.regions,
             (vma_region, lma_region, self.loads.previous.is_some_and(|(_, load)| load.is_some())),
             (at_value, last, self.loads.last_end[region_slot(vma_region)]),
-            (inputs.relocatable, inputs.lld, script.insert().is_some()),
+            (inputs.relocatable, inputs.lld, script.insert().is_some(), pass::started(&self.outsecs[section], script)),
             (padding, declared_align),
         );
         if provisional {
@@ -937,15 +939,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         )
     }
     fn define(&mut self, name: &[u8], (value, section): (u64, SymbolSection), context: Option<&SectionRef>) {
-        let section = bald_layout_script_regions::bind_value(
-            &mut self.dot_sections,
-            self.inputs,
-            self.outsecs,
-            &self.placed,
-            name,
-            section,
-            context,
-        );
+        let section =
+            bind_value(&mut self.dot_sections, self.inputs, self.outsecs, &self.placed, name, section, context);
         self.symbols.insert(name.to_vec(), value);
         self.symbol_sections.insert(name.to_vec(), section);
     }

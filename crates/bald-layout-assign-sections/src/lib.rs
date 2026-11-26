@@ -144,22 +144,16 @@ fn order_sections(
             if opts.lld {
                 bald_layout_builtin_order::sort_execute_only(outsecs, &mut order);
             }
-            if opts.lld && script.is_none() && control.separate_code == Some(SeparateCode::Off) && !opts.headerless {
+            // INSERT augments the built-in order, read-only sections first included.
+            if opts.lld
+                && script.is_none_or(|sc| sc.insert().is_some())
+                && control.separate_code == Some(SeparateCode::Off)
+                && !opts.headerless
+            {
                 bald_layout_builtin_order::sort_read_only_first(outsecs, &mut order);
             }
             if opts.lld && opts.headerless {
-                order.sort_by_key(|&id| {
-                    let flags = outsecs[id].flags;
-                    (
-                        flags & SHF_ALLOC == 0,
-                        match (flags & SHF_WRITE != 0, flags & SHF_EXECINSTR != 0) {
-                            (false, false) => 0,
-                            (false, true) => 1,
-                            (true, true) => 2,
-                            (true, false) => 3,
-                        },
-                    )
-                });
+                bald_layout_builtin_order::sort_headerless(outsecs, &mut order);
             }
             if opts.lld && opts.arch == Arch::X86_64 && (large_code || control.lrodata_after_bss) {
                 bald_layout_builtin_order::sort_large(outsecs, &mut order, control.lrodata_after_bss);
