@@ -10,6 +10,7 @@ mod lto_with_pic;
 mod mllvm_values;
 mod native_bitcode_mixing;
 mod newer_wasm_features;
+mod non_pic_dynamic_library_inputs;
 mod option_parsing;
 mod pic_cxx_exceptions;
 mod pic_side_and_pie_modules;

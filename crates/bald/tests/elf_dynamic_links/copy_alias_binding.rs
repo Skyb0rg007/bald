@@ -4,6 +4,8 @@
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_dynamic::driver::{run_with_library_path, with_bald};
+use bald_test_support_host_tools::gcc_links::GccLinks;
+use bald_test_support_host_tools::{gnu_ld, have};
 use std::process::Command;
 
 fn library(t: &TestDir, name: &str, source: &str, dependencies: &[&str]) {
@@ -138,4 +140,58 @@ fn a_copy_alias_uses_the_first_retained_provider() {
             1,
         );
     }
+}
+
+fn copy_library(t: &GccLinks) {
+    t.write("lib.c", "int v=5; extern int w __attribute__((weak,alias(\"v\")));");
+    t.run("gcc", &["-shared", "-fPIC", "lib.c", "-o", "libcopy.so"]);
+}
+
+/// The `.dynsym` binding of the `OBJECT` named `name` in `program`.
+fn object_binding(t: &GccLinks, program: &str, name: &str) -> String {
+    let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path(program));
+    let row = symbols.lines().map(|row| row.split_whitespace().collect::<Vec<_>>()).find(|row| {
+        row.len() == 8 && row[3] == "OBJECT" && row[5] == "DEFAULT" && row[6].parse::<u32>().is_ok() && row[7] == name
+    });
+    row.unwrap_or_else(|| panic!("no copied {name}:\n{symbols}"))[4].to_owned()
+}
+
+/// GNU copy definitions keep the DSO binding: a copied weak alias stays WEAK.
+#[test]
+fn gnu_copy_definitions_keep_the_library_binding() {
+    if !elf_x86_64_host() || !have(&["gcc"]) {
+        return;
+    }
+    let t = GccLinks::new();
+    copy_library(&t);
+    let rpath = format!("-Wl,-rpath,{}", t.path("").display());
+    let reference = t.linker_dir("gnu", "ld.bfd", Some(&gnu_ld()));
+    let bald = t.linker_dir("bald", "ld.bfd", None);
+    for (name, binding) in [("v", "GLOBAL"), ("w", "WEAK")] {
+        t.write("main.c", &format!("extern int {name}; int main(void){{return {name};}}"));
+        for pie in ["-pie", "-no-pie"] {
+            for folder in [&reference, &bald] {
+                let why = format!("{name} {pie} {}", folder.display());
+                t.link(folder, "bfd", &[pie, "main.c", "./libcopy.so", &rpath], "out");
+                assert!(readelf_stdout(&["-rW"], &t.path("out")).contains("COPY"), "{why}");
+                assert_eq!(object_binding(&t, "out", name), binding, "{why}");
+                let status = Command::new(t.path("out")).current_dir(t.path("")).status().unwrap();
+                assert_eq!(status.code(), Some(5), "{why}");
+            }
+        }
+    }
+}
+
+/// LLD retains GLOBAL for the copy of a weak alias.
+#[test]
+fn lld_copy_of_a_weak_alias_is_global() {
+    if !elf_x86_64_host() || !have(&["gcc"]) {
+        return;
+    }
+    let t = GccLinks::new();
+    copy_library(&t);
+    t.write("main.c", "extern int w; int main(void){return w;}");
+    let bald = t.linker_dir("lld", "ld.lld", None);
+    t.link(&bald, "lld", &["-no-pie", "main.c", "./libcopy.so"], "out");
+    assert_eq!(object_binding(&t, "out", "w"), "GLOBAL");
 }
