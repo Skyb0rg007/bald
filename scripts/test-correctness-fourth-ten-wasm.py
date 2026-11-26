@@ -5,9 +5,8 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
-from script_support import load_script
+import wasm_link_support as f
 
-f = load_script('test-wasm-link-audit.py', 'fourth_offset_fixtures')
 g = f.f
 BINARY = g.BINARY
 ROWS = []

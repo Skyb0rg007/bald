@@ -1,0 +1,156 @@
+//! Undefined imports from raw objects: names, modules, types and kinds.
+
+use bald_test_support_wasm_objects::{
+    I32_RESULT, LINKERS, Linker, Object, Scratch, cat, execute, import_names, insert_section, name, symbols, u, vec,
+};
+
+const NONFUNCTION_IMPORTS: [(u8, &[u8], &str); 4] = [
+    (0, b"\0", "()=>{}"),
+    (2, b"\x7f\0", "42"),
+    (4, b"\0\0", "new WebAssembly.Tag({parameters:[]})"),
+    (5, b"\x70\0\x01", "new WebAssembly.Table({initial:1,element:\"anyfunc\"})"),
+];
+
+#[test]
+fn undefined_imports_without_explicit_names_take_the_explicit_field() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    for (kind, ty, host) in NONFUNCTION_IMPORTS {
+        let types: &[&[u8]] = &[b"\x60\0\0"];
+        let a =
+            t.object("default", &Object { types, imports: &[("same", kind, "env", "same", ty)], ..Object::default() });
+        symbols(&a, &[cat(&[&[kind], &u(0x90), b"\0"])]);
+        let b = t.object(
+            "explicit",
+            &Object { types, imports: &[("same", kind, "env", "actual", ty)], ..Object::default() },
+        );
+        for inputs in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
+            for partial in [false, true] {
+                let objects = if partial { vec![t.link(&inputs, &["-r"], "partial.o")] } else { inputs.to_vec() };
+                let out = t.link(&objects, &["--allow-undefined", "--no-gc-sections"], "out.wasm");
+                let names = import_names(&out, &format!("{{env:{{actual:{host}}}}}"));
+                assert_eq!(names, ["actual"], "kind {kind}, partial {partial}, first {:?}", inputs[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn unresolved_table_imports_of_one_symbol_must_agree_on_type() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let a = t.object("table-a", &Object { imports: &[("same", 5, "env", "host", b"\x70\0\x01")], ..Object::default() });
+    for ty in [&b"\x6f\0\x01"[..], b"\x70\0\x02", b"\x70\x01\x01\x02"] {
+        let b = t.object("table-b", &Object { imports: &[("same", 5, "env", "host", ty)], ..Object::default() });
+        for flags in [&["--allow-undefined", "--no-gc-sections"][..], &["-r"]] {
+            let error = t.link_error(&[a.clone(), b.clone()], flags);
+            assert!(error.contains("type mismatch"), "{ty:x?} {flags:?}: {error}");
+        }
+    }
+    let b = t
+        .object("table-other", &Object { imports: &[("other", 5, "env", "host", b"\x6f\0\x01")], ..Object::default() });
+    let out = t.link(&[a, b], &["--allow-undefined", "--no-gc-sections"], "out.wasm");
+    let host = "(()=>{let n=0;return {env:{get host(){return new WebAssembly.Table(\
+                {initial:1,element:n++?\"externref\":\"anyfunc\"})}}}})()";
+    assert_eq!(import_names(&out, host).len(), 2);
+}
+
+#[test]
+fn partial_links_check_import_modules_and_names() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    for (kind, ty, _) in NONFUNCTION_IMPORTS {
+        let types: &[&[u8]] = &[b"\x60\0\0"];
+        let a = t
+            .object("module-a", &Object { types, imports: &[("same", kind, "env", "field", ty)], ..Object::default() });
+        for (module, field, diagnostic) in
+            [("other", "field", "import module mismatch"), ("env", "other", "import name mismatch")]
+        {
+            let b = t.object(
+                "module-b",
+                &Object { types, imports: &[("same", kind, module, field, ty)], ..Object::default() },
+            );
+            let error = t.link_error(&[a.clone(), b], &["-r"]);
+            assert!(error.contains(diagnostic), "kind {kind}: {error}");
+        }
+    }
+}
+
+/// LLD checks a kind conflict only when the later symbol is a function.
+#[test]
+fn undefined_symbols_of_different_kinds_conflict() {
+    let Some(t) = Scratch::new(&[], true) else { return };
+    let kinds: [(u8, &[u8]); 5] = [(0, b"\0"), (1, b""), (2, b"\x7f\0"), (4, b"\0\0"), (5, b"\x70\0\x01")];
+    for (i, &(ka, ta)) in kinds.iter().enumerate() {
+        for &(kb, tb) in &kinds[i + 1..] {
+            let objects: Vec<_> = [(ka, ta), (kb, tb)]
+                .iter()
+                .map(|&(kind, ty)| {
+                    let imports: &[_] = if kind == 1 { &[] } else { &[("same", kind, "env", "same", ty)] };
+                    let obj = t.object(
+                        &format!("kind-{kind}"),
+                        &Object { types: &[b"\x60\0\0"], imports, ..Object::default() },
+                    );
+                    if kind == 1 {
+                        symbols(&obj, &[cat(&[b"\x01", &u(0x10), &name("same")])]);
+                    }
+                    obj
+                })
+                .collect();
+            for reverse in [false, true] {
+                let inputs: Vec<_> = if reverse { objects.iter().rev().cloned().collect() } else { objects.clone() };
+                for flags in [
+                    &["--allow-undefined", "--no-gc-sections"][..],
+                    &["--unresolved-symbols=import-dynamic", "--no-gc-sections"],
+                    &["-r"],
+                ] {
+                    let context = format!("kinds {ka}/{kb}, reverse {reverse}, {flags:?}");
+                    let reference = t.try_link(Linker::Lld, &inputs, flags, "ref.wasm");
+                    assert_eq!(reference.status.success(), !(reverse && ka == 0), "{context}");
+                    let error = t.link_error(&inputs, flags);
+                    assert!(error.contains("same"), "{context}: {error}");
+                }
+            }
+        }
+    }
+    for linker in LINKERS {
+        let imports = [("one", 0, "a", "field", &b"\0"[..]), ("two", 0, "b", "field", b"\0")];
+        let obj = t.object("distinct", &Object { types: &[I32_RESULT], imports: &imports, ..Object::default() });
+        let out = t.link_with(linker, &[obj], &["--allow-undefined", "--no-gc-sections"], "out.wasm");
+        assert_eq!(import_names(&out, "{a:{field:()=>1},b:{field:()=>2}}").len(), 2, "{linker:?}");
+    }
+}
+
+/// Nonfunction input exports are outside the supported object ABI.
+#[test]
+fn input_exports_of_imports_link_only_for_functions() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let host = "{env:{host:()=>42,__memory_base:0,__table_base:0,memory:new WebAssembly.Memory({initial:1})}}";
+    let obj = t.object(
+        "reexport",
+        &Object { types: &[I32_RESULT], imports: &[("host", 0, "env", "host", b"\0")], ..Object::default() },
+    );
+    insert_section(&obj, 2, 7, vec(&[cat(&[&name("result"), b"\0\0"])]));
+    for mode in [&[][..], &["--shared"], &["--pie"]] {
+        for partial in [false, true] {
+            let objects = if partial {
+                vec![t.link(std::slice::from_ref(&obj), &["-r"], "combined.o")]
+            } else {
+                vec![obj.clone()]
+            };
+            let flags = [mode, &["--allow-undefined"]].concat();
+            let out = t.link(&objects, &flags, "out.wasm");
+            assert_eq!(execute(&out, "e.result()", host), 42, "{mode:?} partial {partial}");
+            let (out, _) = t.warm(&objects, &flags, "reexports");
+            assert_eq!(execute(&out, "e.result()", host), 42, "warm {mode:?} partial {partial}");
+        }
+    }
+    for (kind, ty, export_kind) in [(2, &b"\x7f\0"[..], 3), (5, b"\x70\0\x01", 1), (4, b"\0\0", 4)] {
+        let obj = t.object(
+            "nonfunction",
+            &Object { types: &[b"\x60\0\0"], imports: &[("host", kind, "env", "host", ty)], ..Object::default() },
+        );
+        insert_section(&obj, 2, 7, vec(&[cat(&[&name("result"), &[export_kind, 0]])]));
+        for flags in [&[][..], &["--shared"], &["--pie"], &["-r"]] {
+            let error = t.link_error(std::slice::from_ref(&obj), &[flags, &["--allow-undefined"]].concat());
+            assert!(error.contains("only function exports"), "kind {kind} {flags:?}: {error}");
+        }
+    }
+}

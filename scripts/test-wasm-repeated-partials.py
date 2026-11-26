@@ -3,10 +3,9 @@
 import itertools
 import subprocess
 import unittest
-from script_support import load_script
+import wasm_link_support as a
 from reference_lld import reference_lld
 
-a = load_script('test-wasm-link-audit.py', 'repeated_partial_fixtures')
 f = a.f
 REF = reference_lld('wasm-ld')
 

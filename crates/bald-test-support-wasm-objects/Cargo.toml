@@ -1,0 +1,18 @@
+[package]
+name = "bald-test-support-wasm-objects"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+bald-test-support-base = { path = "../bald-test-support-base" }
+bald-test-support-lld = { path = "../bald-test-support-lld" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+serde_json = "1"
+tempfile.workspace = true
+
+[lints]
+workspace = true
