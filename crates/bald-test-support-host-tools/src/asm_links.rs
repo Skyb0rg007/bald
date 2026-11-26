@@ -5,9 +5,11 @@ use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_lld::{Flavor, reference_lld_path};
+use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// A scratch directory holding `entry.o`, which defines `_start` and a
 /// `.data` symbol `datum`. Links write `out` there.
@@ -63,6 +65,47 @@ impl AsmLinks {
             "clang",
         );
         object
+    }
+
+    /// Compile `file` (holding `text`) with `compiler -c <flags>` into
+    /// `<file>.o`, returning that name.
+    pub fn compile(&self, compiler: &str, file: &str, flags: &[&str], text: &str) -> String {
+        self.write(file, text);
+        let object = format!("{file}.o");
+        self.tool(compiler, &[&["-c"], flags, &[file, "-o", &object]].concat());
+        object
+    }
+
+    /// The stdout of `program <args>` run in the directory, which must succeed.
+    pub fn tool(&self, program: impl AsRef<OsStr>, args: &[&str]) -> String {
+        let program = program.as_ref();
+        let what = format!("{} {args:?}", program.display());
+        let output = output_ok(Command::new(program).current_dir(self.dir.path()).args(args), &what);
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// `linker <args>` in the directory with `BALD_CACHE=cache`, failing the
+    /// test after `limit`; bald runs with `--no-fork --threads=1`. No run may
+    /// panic or overflow its stack.
+    pub fn run_within(&self, linker: &Path, args: &[&str], cache: &OsStr, limit: Duration) -> Output {
+        let mut command = Command::new(linker);
+        if self.is_bald(linker) {
+            command.args(["--no-fork", "--threads=1"]);
+        }
+        command.current_dir(self.dir.path()).env("BALD_CACHE", cache).args(args);
+        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + limit;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("{} {args:?} ran longer than {limit:?}", linker.display());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("panicked") && !stderr.contains("stack overflow"), "{args:?}:\n{stderr}");
+        output
     }
 
     pub fn archive(&self, name: &str, objects: &[&str]) -> String {
