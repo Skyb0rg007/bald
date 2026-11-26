@@ -188,6 +188,31 @@ impl AsmLinks {
         assert!(warm == self.link_to_ok(linker, "fresh", &args, false), "{args:?}: warm output differs from fresh");
     }
 
+    /// Link bald `linker` incrementally into `out` with the warm cache and
+    /// `--stats`, and into `fresh/out` (the same name, which a Mach-O
+    /// signature records) without one, requiring `success` of both: on
+    /// success the same bytes, on failure an earlier `out` left as it was.
+    /// The warm link's stderr.
+    pub fn incremental_pair(&self, linker: &Path, args: &[&str], success: bool) -> String {
+        let args = [args, &["--incremental"]].concat();
+        let before = std::fs::read(self.path("out")).ok();
+        std::fs::create_dir_all(self.path("fresh")).unwrap();
+        let warm = self.link_to(linker, "out", &[&args[..], &["--stats"]].concat(), true);
+        let fresh = self.link_to(linker, "fresh/out", &args, false);
+        let stderr = String::from_utf8_lossy(&warm.stderr).into_owned();
+        for (output, what) in [(&warm, "warm"), (&fresh, "fresh")] {
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.success(), success, "{what} {args:?}:\n{log}");
+        }
+        let after = std::fs::read(self.path("out")).ok();
+        if success {
+            assert!(after == std::fs::read(self.path("fresh/out")).ok(), "{args:?}: warm output differs from fresh");
+        } else if before.is_some() && after.is_some() {
+            assert!(after == before, "{args:?}: a failed warm link changed out");
+        }
+        stderr
+    }
+
     pub fn link_ok(&self, linker: &Path, args: &[&str]) {
         let output = self.link(linker, args);
         assert!(output.status.success(), "{} {args:?}:\n{}", linker.display(), String::from_utf8_lossy(&output.stderr));
