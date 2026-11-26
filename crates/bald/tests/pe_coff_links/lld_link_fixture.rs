@@ -247,8 +247,9 @@ pub(crate) struct Section {
     pub(crate) name: Vec<u8>,
     pub(crate) rva: u32,
     pub(crate) size: u32,
-    raw: u32,
-    offset: u32,
+    pub(crate) raw: u32,
+    pub(crate) offset: u32,
+    pub(crate) characteristics: u32,
 }
 
 pub(crate) struct Image {
@@ -276,6 +277,7 @@ impl Image {
                     rva: u32_at(&data, at + 12),
                     raw: u32_at(&data, at + 16),
                     offset: u32_at(&data, at + 20),
+                    characteristics: u32_at(&data, at + 36),
                 }
             })
             .collect();
