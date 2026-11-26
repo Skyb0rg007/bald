@@ -368,7 +368,8 @@ impl ProvideCase {
                 bald_test_support_base::fs::make_file_link(gnu_ld(), dir.join("ref").join(name)).unwrap();
             }
         }
-        bald_test_support_base::fs::make_file_link(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld")).unwrap();
+        bald_test_support_base::fs::make_file_link(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld"))
+            .unwrap();
         Self { _tmp: tmp, dir }
     }
 

@@ -301,7 +301,8 @@ fn link_output<'a>(
     // A patch that defines an executable's missing entry would leave the entry point at its fallback: record no re-placing state, so the
     // relink is in full. A DLL's entry is optional (none under /NOENTRY); a patch that defines a missing one links in full (`missing_entry`).
     let record = record_candidate
-        && (prepared.merged.is_empty() || bald_pe_incr_ordered_merges::ordered_renames(&prepared, objects, opts.gnu_ld))
+        && (prepared.merged.is_empty()
+            || bald_pe_incr_ordered_merges::ordered_renames(&prepared, objects, opts.gnu_ld))
         && (entry_definition.is_some() || opts.dll);
     let interiors = record.then(|| bald_pe_incr_refs::InteriorTargets::new(objects.len()));
     let data_crcs = bald_pe_write_prepare::data_crcs::DataCrcs::for_debug(&prepared, objects);

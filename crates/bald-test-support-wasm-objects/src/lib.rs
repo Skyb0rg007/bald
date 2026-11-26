@@ -201,6 +201,18 @@ fn run(command: &mut Command) -> Output {
     command.output().unwrap()
 }
 
+/// Whether Node runs memory64 and table64 modules (Node 24 or later).
+pub fn node_runs_wasm64() -> bool {
+    let version =
+        Command::new("node").arg("--version").output().map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let major = version.ok().and_then(|v| v.trim().trim_start_matches('v').split('.').next()?.parse::<u32>().ok());
+    let runs = major.is_some_and(|major| major >= 24);
+    if !runs {
+        eprintln!("skipping: memory64 and table64 modules need Node 24 or later");
+    }
+    runs
+}
+
 /// A scratch directory of objects and outputs.
 pub struct Scratch {
     dir: tempfile::TempDir,

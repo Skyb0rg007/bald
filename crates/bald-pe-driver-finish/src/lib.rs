@@ -707,13 +707,8 @@ pub fn finish<'link>(
     let auto_import = opts.auto_import;
     input_context.defer_before_cache(move |context| {
         if let Some((sender, paths, datas, delay_load)) = late_archives {
-            let _ = sender.send(bald_pe_incr_archive::record(
-                &paths,
-                &datas,
-                &delay_load,
-                auto_import,
-                auto_import_linear,
-            ));
+            let _ =
+                sender.send(bald_pe_incr_archive::record(&paths, &datas, &delay_load, auto_import, auto_import_linear));
         }
         let recorded = match pending {
             Some((pending, image, imports)) => {

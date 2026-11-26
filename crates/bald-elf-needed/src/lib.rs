@@ -186,9 +186,8 @@ fn search<'link>(
                 // GNU ld first tries the file of a line library that answers
                 // to the entry but was set aside (`--as-needed`): loaded again
                 // as a dependency, it binds weak references with no DT_NEEDED.
-                let set_aside = (dsos.iter())
-                    .find(|dso| dso.soname.as_slice() == name || dso.name.as_bytes() == name)
-                    .map(|dso| {
+                let set_aside =
+                    (dsos.iter()).find(|dso| dso.soname.as_slice() == name || dso.name.as_bytes() == name).map(|dso| {
                         let native = input_context.native_sources().get(dso.source_identity(), &dso.name);
                         native.as_deref().map_or_else(|| PathBuf::from(&dso.name), Path::to_path_buf)
                     });
