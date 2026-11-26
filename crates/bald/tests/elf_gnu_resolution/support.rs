@@ -1,4 +1,7 @@
 //! Helpers shared by this binary's modules.
+// Most of this binary's modules run only on Linux; elsewhere their
+// helpers here go unused.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::tools_available;
@@ -55,7 +58,7 @@ pub(crate) fn have_gcc_lto() -> bool {
 pub(crate) fn linker_dir(root: &Path, name: &str, target: &Path) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).expect("linker dir");
-    std::os::unix::fs::symlink(target, dir.join("ld")).expect("symlink ld");
+    bald_test_support_base::fs::make_file_link(target, dir.join("ld")).expect("symlink ld");
     dir
 }
 
@@ -152,9 +155,9 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
     for sub in ["bald", "ref"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
+    bald_test_support_base::fs::make_file_link(bald_executable(), dir.join("bald/ld")).unwrap();
     if gnu_ld().is_file() {
-        std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
+        bald_test_support_base::fs::make_file_link(gnu_ld(), dir.join("ref/ld")).unwrap();
     }
     dir
 }
@@ -240,7 +243,7 @@ impl LtoCase {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
+                bald_test_support_base::fs::make_file_link(&linker, bin.join(alias)).unwrap();
             }
         }
         Self { _tmp: tmp, dir, style }
@@ -358,14 +361,14 @@ impl ProvideCase {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         for name in ["ld", "ld.bfd", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join(name)).unwrap();
+            bald_test_support_base::fs::make_file_link(bald_executable(), dir.join("bald").join(name)).unwrap();
         }
         if gnu_ld().is_file() {
             for name in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join(name)).unwrap();
+                bald_test_support_base::fs::make_file_link(gnu_ld(), dir.join("ref").join(name)).unwrap();
             }
         }
-        std::os::unix::fs::symlink(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld")).unwrap();
+        bald_test_support_base::fs::make_file_link(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld")).unwrap();
         Self { _tmp: tmp, dir }
     }
 

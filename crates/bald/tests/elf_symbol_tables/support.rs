@@ -1,4 +1,7 @@
 //! Helpers shared by this binary's modules.
+// Most of this binary's modules run only on Linux; elsewhere their
+// helpers here go unused.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use bald_test_support_base::bald_executable;
 use std::path::PathBuf;

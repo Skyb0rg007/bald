@@ -1,4 +1,7 @@
 //! Helpers shared by this binary's modules.
+// Most of this binary's modules run only on Linux; elsewhere their
+// helpers here go unused.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_core::TestDir;
@@ -33,7 +36,7 @@ pub(crate) fn bald_bin(dir: &Path) -> PathBuf {
     let bin = dir.join("bald-bin");
     std::fs::create_dir_all(&bin).expect("create bin dir");
     for name in ["ld", "ld.lld"] {
-        std::os::unix::fs::symlink(bald_executable(), bin.join(name)).expect("symlink bald");
+        bald_test_support_base::fs::make_file_link(bald_executable(), bin.join(name)).expect("symlink bald");
     }
     bin
 }
@@ -118,7 +121,7 @@ impl Case {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         for name in names {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+            bald_test_support_base::fs::make_file_link(bald_executable(), dir.join(name)).unwrap();
         }
         Self { _tmp: tmp, dir, pinned: false }
     }
