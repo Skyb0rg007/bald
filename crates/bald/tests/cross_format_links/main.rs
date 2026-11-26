@@ -17,4 +17,5 @@ mod reexport_and_lazy_weak_sweep;
 mod runtime_libcall_catalog;
 mod runtime_libcall_extraction_order;
 mod support;
+mod wasm_bss_map_and_lazy_traces;
 mod wrap_elf_and_pe;

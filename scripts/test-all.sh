@@ -150,7 +150,6 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 for suite in test-correctness-fourth-ten-elf.py \
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
@@ -172,7 +171,6 @@ python3 scripts/test-riscv-word-contract.py target/release/bald || exit 1
 python3 scripts/test-pe-export-address-contract.py target/release/bald || exit 1
 python3 scripts/test-pe-rva-address-contract.py target/release/bald || exit 1
 python3 scripts/test-protected-function-contract.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
 for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
@@ -181,11 +179,6 @@ python3 scripts/test-correctness-definition-completion.py target/release/bald ||
 python3 scripts/test-correctness-ir-comdat-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-unwind-completion.py target/release/bald -k native_throw || exit 1
 uv run --managed-python --script scripts/test-correctness-f10-f22.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-common-alignment.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-nobits-relro.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-borrowed-tls.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo

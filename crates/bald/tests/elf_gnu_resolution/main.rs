@@ -23,6 +23,7 @@ mod dropped_providers_and_wrap_demand;
 mod gcc_lto_member_extraction;
 mod gcc_wrap_provide_and_versions;
 mod group_as_needed_late_library;
+mod group_passes_over_shared_libraries;
 mod harness_lto_common_as_needed;
 mod harness_lto_weak_defsym;
 mod harness_rerun;

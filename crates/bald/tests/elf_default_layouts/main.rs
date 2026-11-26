@@ -38,6 +38,7 @@ mod lld_lit_layouts;
 mod lld_orphan_region_headers;
 mod nobits_orphan_placement;
 mod non_x86_hosted_script_fuzzing;
+mod note_and_progbits_inputs_of_one_name;
 mod orphan_diagnostic_sweep;
 mod permission_and_layout_contracts;
 mod positional_insert_prefix;

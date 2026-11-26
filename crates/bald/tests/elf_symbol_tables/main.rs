@@ -17,6 +17,7 @@ mod lld_symver_same_object_duplicate;
 mod lld_version_script_asterisks;
 mod local_value_initialization;
 mod retain_symbols_file;
+mod script_and_borrowed_symbol_metadata;
 mod support;
 mod symbol_name_bytes;
 mod symbol_value_initialization;

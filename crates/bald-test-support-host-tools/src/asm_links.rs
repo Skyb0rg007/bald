@@ -156,11 +156,16 @@ impl AsmLinks {
     /// `program <args>` in the directory with `BALD_CACHE=0`; bald runs with
     /// `--no-fork` except as `wasm-ld`, which has no such option.
     pub fn run(&self, program: &Path, args: &[&str]) -> Output {
+        self.run_cached(program, args, "0")
+    }
+
+    /// [`AsmLinks::run`] with `BALD_CACHE=cache`.
+    pub fn run_cached(&self, program: &Path, args: &[&str], cache: impl AsRef<OsStr>) -> Output {
         let mut command = Command::new(program);
         if self.is_bald(program) && program.file_stem() != Some(OsStr::new("wasm-ld")) {
             command.arg("--no-fork");
         }
-        command.current_dir(self.dir.path()).env("BALD_CACHE", "0").args(args);
+        command.current_dir(self.dir.path()).env("BALD_CACHE", cache.as_ref()).args(args);
         command.output().unwrap_or_else(|error| panic!("cannot run {}: {error}", program.display()))
     }
 

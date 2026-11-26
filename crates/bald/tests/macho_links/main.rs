@@ -1,3 +1,4 @@
+mod absolute_export_payloads;
 mod alias_stub_libraries;
 mod allowable_client_stubs;
 mod archive_extraction_order;

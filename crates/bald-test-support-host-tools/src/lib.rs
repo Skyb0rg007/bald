@@ -11,6 +11,11 @@ pub fn gnu_ld() -> PathBuf {
         .map_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"), PathBuf::from)
 }
 
+/// The GNU ld for PPC64 that `BALD_REFERENCE_PPC64_LD` names, if any.
+pub fn reference_ppc64_ld() -> Option<PathBuf> {
+    std::env::var_os("BALD_REFERENCE_PPC64_LD").filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
 pub fn have(tools: &[&str]) -> bool {
     for tool in tools {
         if Command::new(tool).arg("--version").output().is_err() {

@@ -17,6 +17,7 @@ mod lld_link_bss_gains_initializer;
 mod mixed_nonsection_import;
 mod ordered_blocks;
 mod pc_capture;
+mod permission_variants_and_pdb_globals;
 mod provider_index;
 mod provider_proof;
 mod replaced_contribution_metadata;
