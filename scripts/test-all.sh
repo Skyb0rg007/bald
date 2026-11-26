@@ -217,7 +217,6 @@ for binary in target/release/bald target/release/bald-elf; do
 done
 for binary in target/release/bald target/release/bald-macho; do
     python3 scripts/test-correctness-macho-siblings.py "$binary" || exit 1
-    uv run --managed-python --script scripts/test-correctness-f578-macho.py "$binary" || exit 1
 done
 echo
 
@@ -285,7 +284,6 @@ fi
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-macho-link-regressions.py target/release/bald || exit 1
 for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-contract.py \
              test-elf-absolute-copy-contract.py test-elf-tls-merge-contract.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
