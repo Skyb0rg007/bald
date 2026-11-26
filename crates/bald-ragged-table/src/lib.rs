@@ -119,7 +119,8 @@ impl RaggedSet {
         self.positions.iter()
     }
 
-    pub fn into_positions(self) -> Vec<(usize, usize)> {
+    #[cfg(test)]
+    fn into_positions(self) -> Vec<(usize, usize)> {
         self.positions
     }
 

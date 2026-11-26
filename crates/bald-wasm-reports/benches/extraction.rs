@@ -52,6 +52,9 @@ fn fixture(count: usize, shape: &str) -> Vec<(String, String, String)> {
 fn run(opts: &Options, rows: &[(String, String, String)]) {
     extracted(black_box(opts), black_box(rows)).unwrap();
 }
+/// Where timed rounds write the report: discarded.
+const DISCARD: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
 fn main() {
     let args: Vec<_> = std::env::args().filter(|a| a != "--bench").collect();
     let count: usize = args.get(1).map(|a| a.parse().unwrap()).unwrap_or(65536);
@@ -72,7 +75,7 @@ fn main() {
         std::fs::write(path, &bytes).unwrap();
     }
     let fingerprint = bytes.iter().fold(0u64, |h, &b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
-    opts.why_extract = (shape != "disabled").then(|| "/dev/null".into());
+    opts.why_extract = (shape != "disabled").then(|| DISCARD.into());
     let start = Instant::now();
     for _ in 0..iterations {
         run(&opts, &rows);

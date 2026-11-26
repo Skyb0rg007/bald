@@ -90,7 +90,8 @@ pub fn layout_reusing(request: LayoutRequest<'_>, session: Option<&bald_relink_r
     reuse::layout(request, session)
 }
 
-pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
+#[cfg(test)]
+fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
     layout_regions(request, None)
 }
 fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse::Session>) -> Result<ImageLayout> {

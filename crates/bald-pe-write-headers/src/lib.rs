@@ -481,9 +481,10 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     Ok(())
 }
 
+#[cfg(test)]
 /// The PE header's offset in an image: after the DOS program, Bald's own
 /// or `/STUB`'s padded to 8 bytes, as lld-link places it.
-pub fn pe_offset(dos_stub: Option<&[u8]>) -> usize {
+fn pe_offset(dos_stub: Option<&[u8]>) -> usize {
     pe_offset_for(dos_stub, false)
 }
 

@@ -116,7 +116,8 @@ impl<'a> Definitions<'a> {
     }
 }
 
-pub fn retain_reachable<'a>(
+#[cfg(test)]
+fn retain_reachable<'a>(
     objects: &'a [CoffObject<'a>],
     roles: &[Vec<Option<Comdat>>],
     kept: &mut [Vec<bool>],

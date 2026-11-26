@@ -110,8 +110,9 @@ impl<'a, const N: usize> FixedRecord<'a, N> {
         i64::from_le_bytes(self.array8::<OFFSET>())
     }
 
+    #[cfg(test)]
     #[inline(always)]
-    pub const fn u32_be<const OFFSET: usize>(self) -> u32 {
+    const fn u32_be<const OFFSET: usize>(self) -> u32 {
         u32::from_be_bytes(self.array4::<OFFSET>())
     }
 

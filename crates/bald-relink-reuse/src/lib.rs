@@ -79,9 +79,10 @@ impl Key {
         self.word(items.len() as u64);
         self.bytes(chunks.as_flattened());
     }
+    #[cfg(test)]
     /// Encode both fields exactly as two `bytes` calls. Aliased slices share
     /// their digest, including the length; distinct views keep separate hashes.
-    pub fn byte_pair(&mut self, first: &[u8], second: &[u8]) {
+    fn byte_pair(&mut self, first: &[u8], second: &[u8]) {
         let start = self.0.len();
         self.bytes(first);
         if std::ptr::eq(first, second) {
@@ -114,8 +115,9 @@ impl Key {
             self.word(value);
         }
     }
+    #[cfg(test)]
     /// Finish one structured key and retain its buffer for the next key.
-    pub fn finish_reset(&mut self) -> [u8; 16] {
+    fn finish_reset(&mut self) -> [u8; 16] {
         let digest = hash(&self.0);
         self.0.clear();
         digest
@@ -275,9 +277,10 @@ impl Session {
         self.accept(key, bytes, relocated);
         true
     }
+    #[cfg(test)]
     /// Replay a transformation and its disjoint side writes as one result.
     /// All lengths and ranges are checked before any destination is modified.
-    pub fn reuse_ranges(&self, key: [u8; 16], output: &mut [u8], ranges: &[std::ops::Range<usize>]) -> bool {
+    fn reuse_ranges(&self, key: [u8; 16], output: &mut [u8], ranges: &[std::ops::Range<usize>]) -> bool {
         let Some(len) = ranges.iter().try_fold(0usize, |len, r| {
             output.get(r.clone())?;
             len.checked_add(r.len())
@@ -296,7 +299,8 @@ impl Session {
         self.accept(key, bytes, true);
         true
     }
-    pub fn record_ranges(&self, key: [u8; 16], output: &[u8], ranges: &[std::ops::Range<usize>]) {
+    #[cfg(test)]
+    fn record_ranges(&self, key: [u8; 16], output: &[u8], ranges: &[std::ops::Range<usize>]) {
         let Some(len) = ranges.iter().try_fold(0usize, |len, r| {
             output.get(r.clone())?;
             len.checked_add(r.len()).filter(|&n| n <= LIMIT - 104)

@@ -129,9 +129,10 @@ impl<'a> Reader<'a> {
             })
             .collect()
     }
+    #[cfg(test)]
     /// A logical size change needs no repacking when every stream keeps its
     /// page count and the normal writer still chooses this page size.
-    pub fn patch_streams(
+    fn patch_streams(
         &self,
         updates: &std::collections::BTreeMap<usize, Vec<u8>>,
         requested: Option<u32>,

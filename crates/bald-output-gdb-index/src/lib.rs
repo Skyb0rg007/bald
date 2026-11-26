@@ -64,8 +64,9 @@ pub fn read_pubs(section: &[u8], endian: Endian) -> Result<Vec<PubUnit<'_>>> {
     Ok(chunks)
 }
 
+#[cfg(test)]
 /// Build the `.gdb_index` payload, or `None` when there is no DWARF to index.
-pub fn build(sections: &DebugSections<'_>, input_pubs: Option<&InputPubs<'_>>) -> Result<Option<Vec<u8>>> {
+fn build(sections: &DebugSections<'_>, input_pubs: Option<&InputPubs<'_>>) -> Result<Option<Vec<u8>>> {
     Ok(prepare(sections, input_pubs, &|_| {})?.map(Index::into_vec))
 }
 
@@ -92,7 +93,8 @@ impl Index<'_> {
         self.size == 0
     }
 
-    pub fn into_vec(self) -> Vec<u8> {
+    #[cfg(test)]
+    fn into_vec(self) -> Vec<u8> {
         let mut out = vec![0u8; self.size];
         self.write(&mut out);
         out

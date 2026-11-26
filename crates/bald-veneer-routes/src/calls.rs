@@ -197,8 +197,9 @@ impl CallRoutes {
         }
     }
 
+    #[cfg(test)]
     #[inline]
-    pub fn get(&self, site: u64) -> Option<u64> {
+    fn get(&self, site: u64) -> Option<u64> {
         match &self.routes {
             Routes::Maps(maps) => maps.get(site),
             #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
@@ -218,7 +219,8 @@ impl CallRoutes {
         self.len() == 0
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+    #[cfg(test)]
+    fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
         {
             let (maps, dense) = match &self.routes {
@@ -234,8 +236,9 @@ impl CallRoutes {
         }
     }
 
+    #[cfg(test)]
     /// Replace values, drop omitted sites and discard aliased side routes.
-    pub fn filter_map(&self, f: impl Fn(u64, u64) -> Option<u64> + Sync) -> Self {
+    fn filter_map(&self, f: impl Fn(u64, u64) -> Option<u64> + Sync) -> Self {
         let maps = match &self.routes {
             Routes::Maps(maps) => maps.filter_map(f),
             #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]

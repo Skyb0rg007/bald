@@ -47,7 +47,7 @@ pub struct Record {
 pub struct Image {
     pub(crate) data: Vec<u8>,
     pub(crate) wide: bool,
-    pub(crate) big: bool,
+    big: bool,
     /// Every section header in index order, the null one first.
     pub sections: Vec<Section>,
     pub segments: Vec<Segment>,

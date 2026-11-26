@@ -120,10 +120,11 @@ pub struct StdcallExports {
     pub warn_duplicates: bool,
 }
 
+#[cfg(test)]
 /// GNU ld's `--kill-at` name of a stdcall or fastcall C name (`mul@8` and
 /// `@fm@8` are `mul` and `fm`, pe-dll.c's `lead_at`); C++ names and names
 /// without an `@N` suffix have none.
-pub fn kill_at(name: &str) -> Option<&str> {
+pub(crate) fn kill_at(name: &str) -> Option<&str> {
     std::str::from_utf8(kill_at_bytes(name.as_bytes())?).ok()
 }
 pub fn kill_at_bytes(name: &[u8]) -> Option<&[u8]> {

@@ -175,7 +175,8 @@ pub struct EnvError {
 }
 
 impl EnvError {
-    pub fn var(&self) -> Var {
+    #[cfg(test)]
+    fn var(&self) -> Var {
         self.var
     }
 }

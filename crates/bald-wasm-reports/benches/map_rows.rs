@@ -82,13 +82,16 @@ fn clone_rows(rows: &[MapSymbol]) -> Vec<MapSymbol> {
         })
         .collect()
 }
+/// Where timed rounds write the report: discarded.
+const DISCARD: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
 fn main() {
     let args: Vec<_> = std::env::args().filter(|a| a != "--bench").collect();
     let count = args.get(1).map(|a| a.parse().unwrap()).unwrap_or(16384);
     let aliases = args.get(2).map(|a| a.parse().unwrap()).unwrap_or(1);
     let shape = args.get(3).map(String::as_str).unwrap_or("short");
     let iterations = args.get(4).map(|a| a.parse().unwrap()).unwrap_or(5);
-    let path = args.get(5).map(String::as_str).unwrap_or("/dev/null");
+    let path = args.get(5).map(String::as_str).unwrap_or(DISCARD);
     let (bytes, rows) = fixture(count, aliases, shape);
     let opts = Options { map: (shape != "disabled").then(|| path.into()), demangle: false, ..Options::default() };
     map(&opts, &bytes, 3, 0, clone_rows(&rows)).unwrap();
