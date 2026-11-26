@@ -157,7 +157,7 @@ fn interior_symbols_follow_folded_functions_and_their_strictest_alignment() {
     }
     let t = P::new();
     let entry = entry(&t);
-    for alignments in [(1, 64), (64, 1), (4, 128), (128, 4)] {
+    for alignments in [(1, 64), (64, 1), (4, 128), (128, 4), (4, 8), (8, 4)] {
         let mut objects = vec![entry.clone()];
         for (i, alignment) in [alignments.0, alignments.1].into_iter().enumerate() {
             let text = Section {
@@ -177,6 +177,8 @@ fn interior_symbols_follow_folded_functions_and_their_strictest_alignment() {
             let [a, b, c, d] = image.pointers();
             assert_eq!((a, b, c, d), (a, a, a + 1, a + 1), "{alignments:?} reference={reference}");
             assert_eq!(a % u64::from(alignments.0.max(alignments.1)), 0, "{alignments:?} reference={reference}");
+            let [a, b, _, _] = link(&t, &inputs, &["/opt:noicf"], reference, false).pointers();
+            assert_ne!(a, b, "{alignments:?} reference={reference}");
         }
         link(&t, &inputs, &["/opt:icf", "/incremental"], false, true);
     }

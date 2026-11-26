@@ -2,11 +2,13 @@
 //! and warm, against lld-link.
 
 use crate::lld_link_fixture::ARCHES;
+use crate::lld_link_fixture::Arch;
 use crate::lld_link_fixture::Fixture;
 use crate::lld_link_fixture::LINKERS;
 use crate::lld_link_fixture::Linker;
 use crate::lld_link_fixture::available;
 use crate::lld_link_fixture::le;
+use std::ffi::OsStr;
 
 #[test]
 fn whole_archive_import_objects_follow_scope_and_gc_for_every_kind() {
@@ -77,5 +79,25 @@ fn mixed_lto_archives_keep_import_policy_when_warm() {
                 assert_eq!(counts, [usize::from(whole && !gc); 3], "{arch:?} {lto} whole={whole} gc={gc}");
             }
         }
+    }
+}
+
+/// A DATA member defines only its IAT spelling; a bare reference can still
+/// pull a real data definition from another archive.
+#[test]
+fn whole_archive_data_imports_leave_bare_names_to_other_archives() {
+    if !available(&[]) {
+        return;
+    }
+    let f = Fixture::new();
+    let data = f.imp("item", "data.dll", Arch::X64, 1);
+    let provider = f.cc("data-provider", ".data\n.globl item\nitem:.quad 42\n", Arch::X64);
+    let archive = f.path("data-provider.lib");
+    f.tool("llvm-ar", &[OsStr::new("rcs"), archive.as_os_str(), provider.as_os_str()]);
+    let entry = f.entry(Arch::X64, ".data\n.quad item\n");
+    let whole = format!("/wholearchive:{}", data.display());
+    for linker in LINKERS {
+        let (image, _) = f.link(linker, "whole-data", &[&entry, &archive], &[&whole]);
+        assert_eq!(le(image.bytes(image.data_pointer(8, 0), 8)), 42, "{linker:?}");
     }
 }
