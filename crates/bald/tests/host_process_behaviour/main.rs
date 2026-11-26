@@ -1,6 +1,7 @@
 //! bald run inside a host process or as one: the library API, signals, umask, allocator startup, exit paths and file names.
 
 mod allocator_startup;
+mod dangling_symlink_output;
 mod embedded_library_api;
 mod in_process_links;
 mod native_cached_and_reproduced_links;

@@ -9,6 +9,7 @@ mod changed_gaps;
 mod cold_routing_payback;
 mod copy_digest;
 mod debug_names_admission;
+mod dependency_file_replay;
 mod dependency_precision;
 mod diagnostic_policy;
 mod elf_relink_fuzzing;

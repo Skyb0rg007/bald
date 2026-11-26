@@ -47,6 +47,7 @@ mod lld_link_option_effects;
 mod lld_link_option_sweep;
 mod lld_link_reports_every_undefined;
 mod lld_mingw_driver;
+mod lld_mingw_same_size_comdat_mismatch;
 mod load_config_root_extent;
 mod lto_equal_weak_defaults_regression;
 mod lto_output_placement;

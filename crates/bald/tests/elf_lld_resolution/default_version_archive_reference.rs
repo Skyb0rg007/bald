@@ -17,7 +17,7 @@ fn assemble(t: &TestDir, name: &str, source: &str) {
 /// The address the first word of `.data` holds, and `foo`'s address.
 fn data_word_and_foo(path: &std::path::Path) -> (String, String) {
     let nm = output_ok(Command::new("llvm-nm").arg(path), "llvm-nm");
-    let foo = String::from_utf8_lossy(&nm.stdout)
+    let address = String::from_utf8_lossy(&nm.stdout)
         .lines()
         .find_map(|line| line.strip_suffix(" T foo").map(str::to_owned))
         .expect("foo is defined");
@@ -29,7 +29,7 @@ fn data_word_and_foo(path: &std::path::Path) -> (String, String) {
         .chunks(2)
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect();
-    (format!("{:016x}", u64::from_le_bytes(bytes.try_into().unwrap())), foo)
+    (format!("{:016x}", u64::from_le_bytes(bytes.try_into().unwrap())), address)
 }
 
 /// LLD drops the default-version suffix of an undefined `foo@@V1` before
@@ -56,8 +56,8 @@ fn lld_archive_member_default_version_reference_binds_the_plain_name() {
             "bald ld.lld",
         );
         for linked in [format!("lld.{out}"), out.to_owned()] {
-            let (word, foo) = data_word_and_foo(&t.path(&linked));
-            assert_eq!(word, foo, "{linked}: the reference binds to foo");
+            let (word, address) = data_word_and_foo(&t.path(&linked));
+            assert_eq!(word, address, "{linked}: the reference binds to foo");
         }
     }
 }
