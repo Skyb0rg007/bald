@@ -520,7 +520,8 @@ pub fn pdb(
             }
         }
     }
-    drop(modules);
+    // Millions of small allocations: free them on every worker.
+    modules.into_par_iter().for_each(drop);
     drop(contributions);
     phase("pe-pdb-free-inputs");
     Ok(PdbOutput { crcs, bytes: output, patches, states, uses, warnings: written.warnings })
