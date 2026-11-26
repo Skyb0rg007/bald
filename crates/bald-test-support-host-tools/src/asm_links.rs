@@ -340,4 +340,44 @@ impl AsmLinks {
     pub fn needs(&self, library: &str) -> bool {
         self.readelf("-dW").contains(library)
     }
+
+    /// Link `args` with `reference` into `ref`, then three times with bald
+    /// `candidate` into `out` (no cache, then a cold and a warm `cache`):
+    /// each succeeds exactly when the reference does, and on success
+    /// `decode` of `out` and `ref` agree. On failure `out` is left as it
+    /// was; GNU may remove an output after failure, depending on how early
+    /// the error is found, so a GNU personality may also remove it.
+    /// Whether the reference linked.
+    pub fn frontend_pair<T: PartialEq + Debug>(
+        &self,
+        candidate: &Path,
+        reference: &Path,
+        args: &[&str],
+        decode: impl Fn(&Path) -> T,
+    ) -> bool {
+        let name = candidate.file_stem().unwrap().to_string_lossy();
+        let lld_link = name == "lld-link";
+        let output = |file: &str| if lld_link { vec![format!("/out:{file}")] } else { vec!["-o".into(), file.into()] };
+        let run = |linker: &Path, bald: &[&str], file: &str, cache: &OsStr| {
+            let mut command = Command::new(linker);
+            command.current_dir(self.dir.path()).env("BALD_CACHE", cache).args(bald).args(args).args(output(file));
+            command.output().unwrap_or_else(|error| panic!("cannot run {}: {error}", linker.display()))
+        };
+        let linked = run(reference, &[], "ref", "0".as_ref()).status.success();
+        let bald: &[&str] = if lld_link { &[] } else { &["--no-fork", "--threads=1"] };
+        let cache = self.path("cache").into_os_string();
+        for cache in ["0".as_ref(), cache.as_os_str(), cache.as_os_str()] {
+            let previous = std::fs::read(self.path("out")).ok();
+            let result = run(candidate, bald, "out", cache);
+            let why = format!("{name} {args:?}: {}", String::from_utf8_lossy(&result.stderr));
+            assert_eq!(result.status.success(), linked, "{why}");
+            let after = std::fs::read(self.path("out")).ok();
+            if linked {
+                assert_eq!(decode(&self.path("out")), decode(&self.path("ref")), "{why}");
+            } else if after.is_some() || !matches!(&*name, "ld" | "bald" | "x86_64-w64-mingw32-ld") {
+                assert!(after == previous, "{why}: a failed link changed out");
+            }
+        }
+        linked
+    }
 }

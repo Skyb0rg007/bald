@@ -26,6 +26,7 @@ mod byte_order_and_word_size;
 mod cross_arch_repair_sweep;
 mod cross_compiled_programs;
 mod e_flags_merging;
+mod explicit_output_targets;
 mod far_code_thunks;
 mod gnu_aarch64_conditional_branch_to_undefined;
 mod gnu_aarch64_pie_bti_plt;

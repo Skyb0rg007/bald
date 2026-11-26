@@ -7,6 +7,7 @@ mod boundary_and_scale;
 mod concurrent_why_extract;
 mod configure_probes;
 mod crash_hunting;
+mod cross_cutting_option_policies;
 mod demangled_names;
 mod driver_file_remapping;
 mod driver_option_decisions;
