@@ -257,8 +257,11 @@ released, as Ninja or MSBuild would wait; `/INCREMENTAL` records the next
 patch's state after that, and the next link waits for it. Before the next
 arm the harness waits, untimed, for that worker to finish: an arm that
 started beside it measured 0.6 s slow. Step 0 clears every arm's output, so
-it is a fresh link even after an earlier replay. Samples are diagnostic
-only: each link runs once.
+it is a fresh link even after an earlier replay; one untimed link per arm
+first keeps step 0's first arm from also paying the linker's first start.
+Samples are diagnostic only: each link runs once. Reboot first: a fresh
+link's 16 GB of large pages took 0.25-0.8 s to obtain, depending on what ran
+just before.
 
 Read a Bald link's outcome from its `--stats` log (`link-<step>.log` in the
 arm's output directory): `patch-link` patched, otherwise the `declined:`
