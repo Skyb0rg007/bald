@@ -1,6 +1,7 @@
 mod archive_common_upgrades;
 mod archive_speculative_replay;
 mod archive_weak_winner_order;
+mod as_needed_conditional_providers;
 mod as_needed_dependency_binds_weak;
 mod as_needed_group_commons;
 mod as_needed_groups_repeated_archives;

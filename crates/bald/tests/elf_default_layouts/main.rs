@@ -55,6 +55,7 @@ mod static_layout_transforms;
 mod subalign_and_orphan_reductions;
 mod support;
 mod synthetic_section_ownership;
+mod tls_and_ordinary_storage_merges;
 mod tls_relro_gaps;
 mod unwind_section_order;
 mod writable_text_input_order;
