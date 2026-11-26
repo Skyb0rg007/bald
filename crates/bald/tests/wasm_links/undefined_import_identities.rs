@@ -154,3 +154,49 @@ fn input_exports_of_imports_link_only_for_functions() {
         }
     }
 }
+
+const C_HOST: &str = "{env:{renamed:x=>x+7},'GOT.mem':{value:new WebAssembly.Global({value:'i32',mutable:true},4096)}}";
+
+#[test]
+fn explicit_import_name_applies_to_plain_references() {
+    let Some(t) = Scratch::new(&["clang"], true) else { return };
+    let named =
+        t.compile("named", "__attribute__((import_name(\"renamed\"))) int f(int); int named(int x){return f(x);}", &[]);
+    let plain = t.compile("plain", "int f(int); int plain(int x){return f(x);}", &[]);
+    for order in [[named.clone(), plain.clone()], [plain.clone(), named.clone()]] {
+        for policy in [&[][..], &["--unresolved-symbols=ignore-all"], &["--warn-unresolved-symbols"]] {
+            for linker in LINKERS {
+                let flags = [&["--export=named", "--export=plain"][..], policy].concat();
+                let out = t.link_with(linker, &order, &flags, "out.wasm");
+                let calls = execute(&out, "[e.named(3),e.plain(3)]", C_HOST);
+                assert_eq!(calls, serde_json::json!([10, 10]), "{linker:?} {policy:?} {:?}", order[0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn ignored_undefined_function_has_one_address() {
+    let Some(t) = Scratch::new(&["clang"], true) else { return };
+    let a = t.compile("a", "void f(void); void *a(void){return f;}", &[]);
+    let b = t.compile("b", "void f(void); void *b(void){return f;}", &[]);
+    for policy in ["--unresolved-symbols=ignore-all", "--warn-unresolved-symbols"] {
+        for linker in LINKERS {
+            let out = t.link_with(linker, &[a.clone(), b.clone()], &["--export=a", "--export=b", policy], "out.wasm");
+            assert_eq!(execute(&out, "e.a()===e.b()", C_HOST), true, "{linker:?} {policy}");
+        }
+    }
+}
+
+#[test]
+fn nonshared_thread_local_pointer_to_an_import_gets_a_dynamic_fixup() {
+    let Some(t) = Scratch::new(&["clang"], true) else { return };
+    let source = "extern int value; _Thread_local int *volatile pointer=&value; int run(void){return *pointer;}";
+    let object = t.compile("tls", source, &["-matomics", "-mbulk-memory"]);
+    let flags = ["--export=run", "--export-if-defined=__wasm_apply_data_relocs", "--unresolved-symbols=import-dynamic"];
+    let expression = "(new DataView(e.memory.buffer).setInt32(4096,23,true),e.__wasm_apply_data_relocs(),e.run())";
+    for linker in LINKERS {
+        let out = t.link_with(linker, std::slice::from_ref(&object), &flags, "out.wasm");
+        assert_eq!(execute(&out, expression, C_HOST), 23, "{linker:?}");
+    }
+}

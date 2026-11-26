@@ -3,6 +3,7 @@
 
 use bald_test_support_base::elf_core::{elf_x86_64_host, output_ok};
 use bald_test_support_host_tools::asm_links::AsmLinks;
+use bald_test_support_host_tools::elf_image::Image;
 use bald_test_support_host_tools::gnu_ld;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
@@ -164,6 +165,48 @@ fn nested_include_searches_the_current_directory_and_phdrs_rejects_include() {
         for linker in [&pair.reference, &pair.bald] {
             let output = t.link(linker, &["-T", "script.ld", "start.o"]);
             assert!(!output.status.success(), "{}", linker.display());
+        }
+    }
+}
+
+#[test]
+fn search_dirs_reach_later_includes_in_order_after_command_line_dirs() {
+    let Some((t, pairs)) = setup() else { return };
+    t.obj("ret", ".text\n.globl _start\n_start: ret\n");
+    for (dir, value) in [("first", 17), ("second", 34), ("cli", 51)] {
+        std::fs::create_dir(t.path(dir)).unwrap();
+        t.write(&format!("{dir}/body.ld"), &format!("BYTE({value})"));
+    }
+    for pair in &pairs {
+        for linker in [&pair.reference, &pair.bald] {
+            t.write("order.ld", "SECTIONS { .text : { *(.text) INCLUDE body.ld } } SEARCH_DIR(first)");
+            assert!(!t.link(linker, &["-T", "order.ld", "ret.o"]).status.success(), "{}", linker.display());
+            t.write(
+                "order.ld",
+                "SEARCH_DIR(first) SEARCH_DIR(second) SECTIONS { .text : { *(.text) INCLUDE body.ld } }",
+            );
+            for (flags, value) in [(&[][..], 17), (&["-Lcli"], 51)] {
+                t.link_ok(linker, &[flags, &["-T", "order.ld", "ret.o"]].concat());
+                let image = Image::read(&t.path("out"));
+                assert_eq!(image.contents(image.expect(".text")), [0xc3, value], "{} {flags:?}", linker.display());
+            }
+        }
+    }
+}
+
+#[test]
+fn search_dir_reaches_includes_of_implicit_and_explicit_scripts() {
+    let Some((t, pairs)) = setup() else { return };
+    t.obj("ret", ".text\n.globl _start\n_start: ret\n");
+    std::fs::create_dir(t.path("inc")).unwrap();
+    t.write("inc/body.ld", "BYTE(0x5a) SHORT(0x1234)");
+    t.write("includes.ld", "SEARCH_DIR(inc) SECTIONS { . = 0x20000; .text : { *(.text) INCLUDE body.ld } }");
+    for pair in &pairs {
+        for linker in [&pair.reference, &pair.bald] {
+            for script in [&["includes.ld"][..], &["-T", "includes.ld"]] {
+                t.link_ok(linker, &[script, &["ret.o"]].concat());
+                assert!(image(&t).windows(3).any(|bytes| bytes == b"\x5a\x34\x12"), "{} {script:?}", linker.display());
+            }
         }
     }
 }

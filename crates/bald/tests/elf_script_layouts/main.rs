@@ -10,6 +10,7 @@ mod discard_and_positional_insert_regressions;
 mod dynamic_relocation_claims;
 mod embedded_memory_region_fuzzing;
 mod empty_alias_overlay_members;
+mod empty_output_section_queries;
 mod empty_removed_sections;
 mod expression_environments;
 mod expression_values_against_references;
