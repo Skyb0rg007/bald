@@ -33,5 +33,6 @@ mod print_gc_sections_commons;
 mod print_gc_sections_skips_relocations;
 mod section_group_contracts;
 mod section_groups_and_symbol_values;
+mod start_stop_gc_personality_defaults;
 mod weak_marker_liveness;
 mod wild_testsuite_findings;
