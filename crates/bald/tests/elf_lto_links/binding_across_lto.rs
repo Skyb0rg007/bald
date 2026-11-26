@@ -3,30 +3,38 @@ use crate::support::have_gcc_lto;
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-
-bald_test_support_scratch::scratch_case!(Case);
 
 /// A scratch directory with `bald/` (bald as `ld`, `ld.bfd` and `ld.lld`)
 /// and, when the references are installed, `ref/` (GNU ld 2.44 as `ld` and
 /// `ld.bfd`, LLD 23 as `ld.lld`).
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         for sub in ["bald", "ref"] {
-            std::fs::create_dir_all(case.path(sub)).unwrap();
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         for name in ["ld", "ld.bfd", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), case.path("bald").join(name)).unwrap();
+            std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join(name)).unwrap();
         }
         if gnu_ld().is_file() {
             for name in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(gnu_ld(), case.path("ref").join(name)).unwrap();
+                std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join(name)).unwrap();
             }
         }
-        std::os::unix::fs::symlink(reference_lld_path(Flavor::LdLld), case.path("ref").join("ld.lld")).unwrap();
-        case
+        std::os::unix::fs::symlink(reference_lld_path(Flavor::LdLld), dir.join("ref").join("ld.lld")).unwrap();
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
     }
 
     /// Write `file` and compile it with `<compiler> -O0 <flags> -c`.

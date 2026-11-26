@@ -1,25 +1,31 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, ok};
+use std::path::PathBuf;
 use std::process::Command;
-
-bald_test_support_scratch::scratch_case!(Case);
 
 /// A scratch directory with `bald/ld.bfd` and `ref/ld.bfd` (GNU ld 2.44),
 /// for `clang++ -fuse-ld=bfd -B<dir>/`.
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
 impl Case {
     fn new() -> Option<Self> {
         if !gnu_ld().is_file() {
             eprintln!("skipping: GNU ld 2.44 missing");
             return None;
         }
-        let case = Self::scratch();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         for (sub, linker) in [("bald", bald_executable()), ("ref", gnu_ld())] {
-            std::fs::create_dir_all(case.path(sub)).unwrap();
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
             for name in ["ld", "ld.bfd"] {
-                std::os::unix::fs::symlink(&linker, case.path(sub).join(name)).unwrap();
+                std::os::unix::fs::symlink(&linker, dir.join(sub).join(name)).unwrap();
             }
         }
+        let case = Self { _tmp: tmp, dir };
         case.write("probe.cpp", "int probe() { return 0; }\n");
         let probe = Command::new("clang++")
             .args(["-flto=thin", "-c", "probe.cpp", "-o", "probe.o"])
@@ -30,6 +36,10 @@ impl Case {
             return None;
         }
         Some(case)
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        std::fs::write(self.dir.join(file), text).unwrap();
     }
 
     /// Write `file` and compile it with `clang++ -O1 -fPIC <flags> -c`.

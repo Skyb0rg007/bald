@@ -2,23 +2,32 @@
 use crate::support::have_gcc_lto;
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
+use std::path::PathBuf;
 use std::process::Command;
-
-bald_test_support_scratch::scratch_case!(Case);
 
 /// A scratch directory with `bald/ld` and, when installed, `ref/ld` (GNU ld
 /// 2.44), for `gcc -B<dir>/`.
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         for sub in ["bald", "ref"] {
-            std::fs::create_dir_all(case.path(sub)).unwrap();
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        std::os::unix::fs::symlink(bald_executable(), case.path("bald").join("ld")).unwrap();
+        std::os::unix::fs::symlink(bald_executable(), dir.join("bald").join("ld")).unwrap();
         if gnu_ld().is_file() {
-            std::os::unix::fs::symlink(gnu_ld(), case.path("ref").join("ld")).unwrap();
+            std::os::unix::fs::symlink(gnu_ld(), dir.join("ref").join("ld")).unwrap();
         }
-        case
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        std::fs::write(self.dir.join(file), text).unwrap();
     }
 
     /// Write `file` and compile it with `gcc <flags> -c`.

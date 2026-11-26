@@ -12,14 +12,22 @@ fn have_llvm_lto() -> bool {
         && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
 }
 
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
-        std::fs::create_dir_all(case.path("bin")).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), case.path("bin/ld.lld")).unwrap();
-        case
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::os::unix::fs::symlink(bald_executable(), dir.join("bin/ld.lld")).unwrap();
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
     }
 
     fn run(&self, command: &mut Command, what: &str) -> Output {
@@ -108,17 +116,25 @@ fn have_gcc_lto() -> bool {
     available("gcc") && available("llvm-readelf") && Path::new(GNU_LD).exists()
 }
 
-bald_test_support_scratch::scratch_case!(Gnu);
-
 /// A directory per linker holding `ld` for `gcc -B`.
+struct Gnu {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
 impl Gnu {
     fn new() -> Self {
-        let case = Self::scratch();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         for (side, ld) in [("ref", PathBuf::from(GNU_LD)), ("bald", bald_executable())] {
-            std::fs::create_dir_all(case.path(side)).unwrap();
-            std::os::unix::fs::symlink(ld, case.path(side).join("ld")).unwrap();
+            std::fs::create_dir_all(dir.join(side)).unwrap();
+            std::os::unix::fs::symlink(ld, dir.join(side).join("ld")).unwrap();
         }
-        case
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
     }
 
     /// `gcc -B<side>/ args` from the case directory.
