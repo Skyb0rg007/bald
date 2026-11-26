@@ -196,7 +196,6 @@ done
 uv run --managed-python --script scripts/test-correctness-f1494.py target/release/bald || exit 1
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z4-resolution.py target/release/bald || exit 1
 python3 scripts/test-correctness-definition-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-ir-comdat-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-unwind-completion.py target/release/bald -k native_throw || exit 1

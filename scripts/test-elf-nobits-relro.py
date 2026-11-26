@@ -3,23 +3,11 @@
 import subprocess
 import sys
 import unittest
-from script_support import load_script, require_linux_x86_64
-
-base = load_script("test-z4-resolution.py", "family_support")
-# The shared fixture module owns reference linker paths.
-base.GNU = base.base.GNU
+from script_support import require_linux_x86_64
+from elf_family_support import GNU, Fixture
 
 
-class Family(unittest.TestCase):
-    setUp = base.Resolution.setUp
-    run_tool = base.Resolution.run_tool
-    obj = base.Resolution.obj
-    elf_linkers = base.Resolution.elf_linkers
-    read = base.Resolution.read
-    dso = base.Resolution.dso
-    symbol = base.Resolution.symbol
-
-
+class Family(Fixture, unittest.TestCase):
     def test_nobits_relro_protection(self):
         require_linux_x86_64(self)
         probe = ('import ctypes,resource,sys; resource.setrlimit(resource.RLIMIT_CORE,(0,0)); '
@@ -51,7 +39,7 @@ class Family(unittest.TestCase):
                                 child = subprocess.run([sys.executable, '-c', probe,
                                                         str(self.root / 'out'), 'probe_' + name],
                                                        capture_output=True, timeout=10)
-                                protected = name != 'mutable' and not (name == 'bss' and ref == base.GNU)
+                                protected = name != 'mutable' and not (name == 'bss' and ref == GNU)
                                 self.assertEqual(child.returncode, -11 if protected else 0,
                                                  child.stderr.decode())
 

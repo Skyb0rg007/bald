@@ -3,23 +3,10 @@
 import subprocess
 import sys
 import unittest
-from script_support import load_script
-
-base = load_script("test-z4-resolution.py", "family_support")
-# The shared fixture module owns reference linker paths.
-base.GNU = base.base.GNU
+from elf_family_support import GNU, Fixture
 
 
-class Family(unittest.TestCase):
-    setUp = base.Resolution.setUp
-    run_tool = base.Resolution.run_tool
-    obj = base.Resolution.obj
-    elf_linkers = base.Resolution.elf_linkers
-    read = base.Resolution.read
-    dso = base.Resolution.dso
-    symbol = base.Resolution.symbol
-
-
+class Family(Fixture, unittest.TestCase):
     def test_dynamic_common_alignment(self):
         common = self.obj('common', '.bss\n.byte 0\n.comm value,4,4\n'
                           '.text\n.globl _start\n_start: call probe@PLT\n'
@@ -33,7 +20,7 @@ class Family(unittest.TestCase):
                                    'movaps (%rax),%xmm0; ret\n')
                 for mode in [[], ['-pie'], ['-shared']]:
                     for needed in [[], ['--as-needed']]:
-                        for linker in [base.GNU, self.root / 'bald']:
+                        for linker in [GNU, self.root / 'bald']:
                             with self.subTest(align=align, section=section, mode=mode,
                                               needed=needed, linker=str(linker)):
                                 self.run_tool([linker, '-o', 'out', *mode, common,

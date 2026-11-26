@@ -3,23 +3,10 @@
 import subprocess
 import sys
 import unittest
-from script_support import load_script
-
-base = load_script("test-z4-resolution.py", "family_support")
-# The shared fixture module owns reference linker paths.
-base.GNU = base.base.GNU
+from elf_family_support import GNU, Fixture
 
 
-class Family(unittest.TestCase):
-    setUp = base.Resolution.setUp
-    run_tool = base.Resolution.run_tool
-    obj = base.Resolution.obj
-    elf_linkers = base.Resolution.elf_linkers
-    read = base.Resolution.read
-    dso = base.Resolution.dso
-    symbol = base.Resolution.symbol
-
-
+class Family(Fixture, unittest.TestCase):
     def test_borrowed_tls_types(self):
         for alias in [False, True]:
             for donor_tls in [False, True]:
@@ -37,16 +24,16 @@ class Family(unittest.TestCase):
                         if donor_tls == reference_tls:
                             expected = True
                         elif donor_tls:
-                            if ref == base.GNU:
+                            if ref == GNU:
                                 continue
                             expected = False
                         else:
-                            if ref != base.GNU:
+                            if ref != GNU:
                                 continue
                             expected = False
                         # References defer mismatch checks for CLI aliases. GNU's
                         # borrowed TLS alias evaluation differs even for matching types.
-                        if alias and donor_tls and ref == base.GNU:
+                        if alias and donor_tls and ref == GNU:
                             continue
                         expected = expected or alias
                         for borrowed in [False, True]:

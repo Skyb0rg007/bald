@@ -8,6 +8,8 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+bald-test-support-base = { path = "../bald-test-support-base" }
+tempfile.workspace = true
 
 [lints]
 workspace = true

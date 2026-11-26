@@ -1,3 +1,5 @@
+pub mod asm_links;
+
 use std::path::PathBuf;
 use std::process::{Command, Output};
 

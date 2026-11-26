@@ -15,6 +15,7 @@ mod speculative_root_preparse;
 mod support;
 mod symtab_insertion_order;
 mod tls_ifunc_protected_fuzzing;
+mod unique_wrap_and_weak_extraction;
 mod visibility_resolution_fuzzing;
 mod weak_reference_dropped_library;
 mod wrap_and_commons_after_repairs;

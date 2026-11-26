@@ -17508,6 +17508,10 @@ dependencies = [
 [[package]]
 name = "bald-test-support-host-tools"
 version = "1.0.0"
+dependencies = [
+ "bald-test-support-base",
+ "tempfile",
+]
 
 [[package]]
 name = "bald-test-support-incremental"
