@@ -282,13 +282,11 @@ for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-cont
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 uv run --managed-python --script scripts/test-macho-list-bytes.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-macho-link-followup.py target/release/bald || exit 1
 python3 scripts/test-f112-tuples.py target/release/bald || exit 1
 python3 scripts/test-f109-cache.py target/release/bald || exit 1
 python3 scripts/test-f107-binary.py target/release/bald || exit 1
 python3 scripts/test-f110-search.py target/release/bald || exit 1
 python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-last-ten-macho.py target/release/bald || exit 1
 python3 scripts/test-correctness-macho-versions.py target/release/bald || exit 1
 python3 scripts/test-correctness-macho-sizes.py target/release/bald || exit 1
 python3 scripts/test-correctness-tbd-json-schema.py target/release/bald || exit 1

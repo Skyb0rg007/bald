@@ -173,3 +173,32 @@ fn selector_stubs_follow_dispatcher_winners_and_explicit_selector_definitions() 
         }
     }
 }
+
+#[test]
+fn selector_stubs_can_call_a_dispatcher_in_the_same_object() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = DylibLinks::new();
+    for arch in ARCHES {
+        let obj = t.cc(
+            arch,
+            &format!(
+                ".text\n.globl _objc_msgSend, _func\n_objc_msgSend:ret\n_func:{} \"_objc_msgSend$test\"\nret\n\
+                 .subsections_via_symbols\n",
+                branch(arch)
+            ),
+        );
+        for flags in [&[][..], &["-dead_strip", "-exported_symbol", "_func"]] {
+            for reference in [true, false] {
+                let image = Image::read(&t.link(arch, &[&obj], flags, reference, false));
+                let what = (arch, flags, reference);
+                let got = image.sections[&("__DATA_CONST".to_owned(), "__got".to_owned())].0;
+                assert_eq!(image.u64(got), image.symbols["_objc_msgSend"], "{what:?}");
+                assert!(image.symbols["_objc_msgSend"] > 0, "{what:?}");
+                assert!(image.sections.contains_key(&("__TEXT".to_owned(), "__objc_stubs".to_owned())), "{what:?}");
+            }
+        }
+    }
+}
