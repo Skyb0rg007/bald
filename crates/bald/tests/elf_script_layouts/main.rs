@@ -1,5 +1,6 @@
 //! User linker scripts in both personalities: embedded, kernel and firmware layouts, OVERLAY/MEMORY, assignments and defined symbols.
 
+mod aarch64_pie_script_input_order;
 mod backwards_load_pages;
 mod bare_metal_region_layouts;
 mod bss_alias_and_ordered_provide;
@@ -31,6 +32,7 @@ mod linker_symbol_values;
 mod lld_bare_metal_orphans;
 mod lld_bare_metal_targets;
 mod lld_dot_before_first_section;
+mod lld_emitted_relocation_orphans;
 mod lld_firmware_scripts;
 mod lld_full_scripts;
 mod lld_lit_followups;
@@ -45,6 +47,7 @@ mod lld_script_relro;
 mod lld_script_relro_layouts;
 mod lld_script_sections;
 mod loadaddr_context;
+mod memory_counters_of_unloaded_kinds;
 mod nobits_tls_relro_overlay_layouts;
 mod nonalloc_nobits_location_counter;
 mod output_attributes_and_script_loads;

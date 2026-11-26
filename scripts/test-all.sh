@@ -181,7 +181,7 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
-for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-f1544-f1545.py; do
+for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
@@ -227,11 +227,6 @@ python3 scripts/test-correctness-cross-frontends.py target/release/bald-pe -k Pe
 python3 scripts/test-correctness-cross-options.py target/release/bald || exit 1
 for format in elf wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-cross-options.py "target/release/bald-$format" || exit 1
-done
-
-for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-f1567-f1571.py --bald "$binary" || exit 1
-    python3 scripts/test-correctness-f1588-f1591.py "$binary" || exit 1
 done
 
 # Test both the dispatcher and the shipping format-specific drivers.
