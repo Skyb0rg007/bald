@@ -116,3 +116,35 @@ fn warm_stub_rows_match_cold_and_invalidate_changed_content_targets_and_modes() 
         compare(&input);
     }
 }
+
+#[test]
+fn warm_links_recheck_a_changed_stubs_allowed_clients() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let obj = t.cc("ref.s", ".data\n.globl _ref\n_ref: .quad _foo\n.text\n.space 65536\n");
+    let library = Tbd::new("/usr/lib/libZ6.dylib", "_foo")
+        .targets("[ arm64-macos ]")
+        .head("allowable-clients:\n  - targets: [ arm64-macos ]\n    clients: [ Allowed ]\n")
+        .write(t.path("lib.tbd"));
+    let link = || {
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--threads=1", "--incremental", "--stats", "-arch", "arm64"])
+            .args(["-platform_version", "macos", "13", "13", "-dylib", "-client_name", "Allowed"])
+            .arg(&obj)
+            .arg(&library)
+            .arg("-o")
+            .arg(t.path("cached"))
+            .env("BALD_CACHE", t.path("cache"))
+            .output()
+            .unwrap()
+    };
+    assert_success(&link(), "cold link");
+    let text = std::fs::read_to_string(&library).unwrap();
+    std::fs::write(&library, text.replace("Allowed", "Denied")).unwrap();
+    let result = link();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "{stderr}");
+    assert!(stderr.contains("allowed client"), "{stderr}");
+}

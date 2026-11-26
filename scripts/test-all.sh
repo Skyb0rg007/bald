@@ -307,7 +307,6 @@ python3 scripts/test-f109-cache.py target/release/bald || exit 1
 python3 scripts/test-f107-binary.py target/release/bald || exit 1
 python3 scripts/test-f110-search.py target/release/bald || exit 1
 python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z6-macho.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-last-ten-macho.py target/release/bald || exit 1
 python3 scripts/test-correctness-macho-versions.py target/release/bald || exit 1
 python3 scripts/test-correctness-macho-sizes.py target/release/bald || exit 1

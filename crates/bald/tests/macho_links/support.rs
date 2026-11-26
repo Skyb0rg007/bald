@@ -126,3 +126,12 @@ pub(crate) fn ld64(linker: &Path, arch: &str, root: &Path, out: &Path, args: &[&
         .output()
         .unwrap()
 }
+
+/// Whether clang and the LLVM tools for Mach-O are here; says so when not.
+pub(crate) fn macho_tools() -> bool {
+    let ok = bald_test_support_macho::macho::have_tools();
+    if !ok {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+    }
+    ok
+}
