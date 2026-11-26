@@ -321,3 +321,21 @@ fn high_segment_addresses_chain_without_overflow() {
     let segment_info = starts as usize + u32_at(&blob, starts as usize + 4) as usize;
     assert_eq!(u16_at(&blob, segment_info + 20), 1, "page_count");
 }
+
+/// A segment with an even page count has a 26-byte record; the next
+/// segment's record must still start 8-aligned for its u64 field.
+#[test]
+fn segment_records_stay_eight_byte_aligned() {
+    let mut image = vec![0u8; 0x10000];
+    let segs = [span(0, 0x8000), span(0x8000, 0x4000), span(0xC000, 0x4000)];
+    let mut fx = [rebase(0, 1), rebase(0x4000, 2), rebase(0x8000, 3), rebase(0xC000, 4)];
+    let blob = build(&mut image, &segs, &mut fx, &[], 0x4000, false).unwrap();
+    let (_, starts, ..) = hdr(&blob);
+    let starts = starts as usize;
+    let offsets: Vec<_> = (0..3).map(|i| u32_at(&blob, starts + 4 + 4 * i) as usize).collect();
+    assert_eq!(u16_at(&blob, starts + offsets[0] + 20), 2, "page_count");
+    for (i, &offset) in offsets.iter().enumerate() {
+        assert_eq!((starts + offset) % 8, 0, "segment {i} record is misaligned");
+        assert_eq!(u64_at(&blob, starts + offset + 8), segs[i].offset);
+    }
+}
