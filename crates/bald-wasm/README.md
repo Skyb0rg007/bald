@@ -399,8 +399,8 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   `--why-extract=FILE` and `--print-gc-sections` report layout and input
   selection. `--error-limit`, `--color-diagnostics` and `--no-shlib-sigcheck`
   adjust diagnostics.
-- **Relinks.** `--incremental` is the default unless `-O2` or above or
-  `--strip-all` is given; `--no-incremental` turns it off. Under it, or when `BALD_CACHE` names a cache
+- **Relinks.** `--incremental` is the default unless `-O2` or above, an LTO
+  level of 1 and above (`--lto-O<n>`) or `--strip-all` is given; `--no-incremental` turns it off. Under it, or when `BALD_CACHE` names a cache
   file, a link records the files it read and the `-l` candidates it passed
   over in `<output>.bald-cache` (or the named file); `BALD_CACHE=0` turns it
   off. Other links keep no cache, as recording costs a full link several

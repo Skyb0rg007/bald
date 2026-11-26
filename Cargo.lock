@@ -263,6 +263,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-gnu-defaults",
  "bald-args-implicit-directives",
+ "bald-args-incremental",
  "bald-args-lto",
  "bald-args-ordering-fragment",
  "bald-args-parser",
@@ -405,6 +406,14 @@ dependencies = [
  "bald-input-script",
  "bald-script-types",
  "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-incremental"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-args-state",
 ]
 
 [[package]]

@@ -1419,6 +1419,9 @@ fn incremental_is_the_default_except_for_release_like_links() {
         &["-r"],
         &["-Ttext", "0x1000"],
         &["--section-start=.data=0x8000"],
+        &["-plugin-opt=O2"],
+        &["--plugin-opt=O1"],
+        &["--lto-O3"],
     ] {
         assert!(!incremental(release), "{release:?}");
         let mut forced = release.to_vec();
@@ -1430,4 +1433,8 @@ fn incremental_is_the_default_except_for_release_like_links() {
     assert!(incremental(&["--no-incremental", "--incremental"]));
     assert!(!incremental(&["--icf=all", "--icf=none", "-O1"]));
     assert!(incremental(&["--icf=all", "--icf=none"]));
+    // An LTO level of 0, or a later one replacing a higher level.
+    assert!(incremental(&["-plugin-opt=O0"]));
+    assert!(incremental(&["--lto-O2", "--lto-O0"]));
+    assert!(!incremental(&["--lto-O0", "-plugin-opt=O2"]));
 }

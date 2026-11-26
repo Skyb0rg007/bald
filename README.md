@@ -120,10 +120,15 @@ bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives
 `--stats` prints per-phase wall times to stderr.
 
 Links leave room in the output for later relinks to patch it in place, unless
-the command line looks like a release build (`-O1` and above, `-s`, ICF, `-r`)
-or places sections itself (`-T`, `--section-start`). `--no-incremental`
-(`/INCREMENTAL:NO`) turns this off and `--incremental` turns it on; see
+the command line looks like a release build (`-O1` and above, an LTO level of
+1 and above, `-s`, ICF, `-r`) or places sections itself (`-T`,
+`--section-start`). `--no-incremental` (`/INCREMENTAL:NO`) turns this off and
+`--incremental` turns it on; see
 [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking).
+C and C++ release builds without LTO pass the linker none of these (`-O2`
+goes to the compiler): add `-Wl,--no-incremental` to their link flags for
+the smallest, reproducible output, and `-Wl,--incremental` to any release
+build you relink often.
 
 Prefer a command-line option where one exists. Bald reads these environment
 variables:

@@ -674,8 +674,10 @@ pub fn parse_link(
     input_modes.resize(inputs.len(), static_libraries);
     opts.gc = explicit_gc.unwrap_or(!relocatable);
     // On unless the link looks like a release build: wasm-ld's own default
-    // is -O1, and rustc passes -O2 and above for release profiles.
-    opts.incremental = explicit_incremental.unwrap_or(default_incremental && !(opts.strip_all || opts.optimize >= 2));
+    // is -O1, and rustc passes -O2 and above for release profiles; an LTO
+    // level of 1 and above counts too.
+    let release = opts.strip_all || opts.optimize >= 2 || opts.lto_optimization.is_some_and(|level| level > 0);
+    opts.incremental = explicit_incremental.unwrap_or(default_incremental && !release);
     opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!relocatable);
     // wasm-ld's default entry of a shared library is its constructors.
     if !explicit_entry && relocatable {
@@ -859,6 +861,8 @@ mod tests {
         assert!(!incremental(&["-O2"]));
         assert!(!incremental(&["--strip-all"]));
         assert!(incremental(&["-O3", "--incremental"]));
+        assert!(incremental(&["--lto-O0"]));
+        assert!(!incremental(&["--lto-O2"]));
         assert!(!incremental(&["--no-incremental"]));
     }
     #[test]

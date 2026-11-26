@@ -609,28 +609,6 @@ fn build_common_args<'arg>(
     }
 }
 
-/// The incremental layout unless the command line asked for it or against
-/// it: on, except for links that look like release builds or place sections
-/// themselves. Release builds want the smallest output, which the layout's
-/// slack and kept sections work against: `-O1` and above is what rustc passes
-/// for them; `--gc-sections` is not, since rustc passes it to every build. A
-/// `-T` script or a section address fixes where sections go, and the slack
-/// would push them into each other or out of their memory regions. lld-link
-/// command lines decide it in the PE driver. Without `allowed`, the default
-/// is off everywhere.
-fn finish_incremental(state: &mut ParseState<'_>, allowed: bool) {
-    if state.elf_link.incremental_explicit || allowed && state.pe.lld_link {
-        return;
-    }
-    state.elf_link.incremental = allowed
-        && !(state.common.relocatable
-            || state.common.strip_all
-            || state.common.icf != bald_args_common::IcfArg::None
-            || state.macho.optimize > 0
-            || state.script.explicit_script
-            || !state.elf_layout.section_start.is_empty());
-}
-
 fn finish_parse<'arg>(
     diagnostics: &Diagnostics,
     mut state: ParseState<'arg>,
@@ -662,7 +640,7 @@ fn finish_parse<'arg>(
         bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
-    finish_incremental(&mut state, default_incremental);
+    bald_args_incremental::finish(&mut state, default_incremental);
     let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
         finalize_state(diagnostics, &mut state)?;
     state.finish_map_file(pe_gnu);

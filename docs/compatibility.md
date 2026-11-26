@@ -601,12 +601,16 @@ RISC-V.
   not patched.
 - **Incremental layout** leaves room in the output so more edits can be
   patched. It is on by default, except for links that look like release
-  builds (`-r`, `-s`/`--strip-all`, ICF, or `-O1` and above; rustc passes
-  `-O1` for optimized builds, and `--gc-sections` does not count, since
-  rustc passes it to every build) and links that place sections themselves
-  (`-T` scripts, `--section-start`, `-Ttext`/`-Tdata`/`-Tbss`). `--incremental` and `--no-incremental` override
-  the default. Mach-O release links rarely carry one of these signals: pass
-  `--no-incremental` for the smallest output.
+  builds (`-r`, `-s`/`--strip-all`, ICF, `-O1` and above, or an LLVM LTO
+  level of 1 and above: `-plugin-opt=O<n>`, `--lto-O<n>`) and links that
+  place sections themselves (`-T` scripts, `--section-start`,
+  `-Ttext`/`-Tdata`/`-Tbss`). rustc passes `-O1` for optimized builds;
+  `--gc-sections` does not count, since rustc passes it to every build.
+  `--incremental` and `--no-incremental` override the default. C and C++
+  release builds without LLVM LTO, and Mach-O release links, carry none of
+  these signals (the compiler, not the linker, gets `-O2`; GCC passes its LTO
+  level only to `lto-wrapper`): pass `--no-incremental` for the smallest,
+  reproducible output.
 - **Duplicate definitions.** Where input order picks between weak definitions
   a patch cannot prove identical, the link is full. A changed object's COMDAT
   copy is assumed equal to the one already in the output (one-definition
@@ -1583,7 +1587,7 @@ links, full LTO and ThinLTO, shared memory, per-thread TLS, relocatable
 output, shared libraries and PIE main executables.
 `scripts/package-wasm-toolchain.py` builds a relocatable installation
 including the SDK's LTO runtime. Incremental links (the default unless `-O2`
-or above or `--strip-all` is given) and links with a named `BALD_CACHE` keep
+or above, `--lto-O1` and above or `--strip-all` is given) and links with a named `BALD_CACHE` keep
 a cache beside the output: unchanged relinks write nothing and same-size body edits are
 patched in place. See [the WebAssembly backend
 documentation](../crates/bald-wasm/README.md).
