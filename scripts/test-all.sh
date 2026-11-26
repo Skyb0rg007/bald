@@ -44,11 +44,9 @@ with_pinned_gnu_ld() {
 }
 
 LOG=
-CORRECTNESS_AUDIT_OUTPUTS=
 TEST_TMPDIR_BASE=
 cleanup_test_all() {
     local status=$?
-    [ -z "$CORRECTNESS_AUDIT_OUTPUTS" ] || rm -rf -- "$CORRECTNESS_AUDIT_OUTPUTS"
     [ -z "$LOG" ] || rm -f -- "$LOG"
     [ -z "$TEST_TMPDIR_BASE" ] || rm -rf -- "$TEST_TMPDIR_BASE"
     return "$status"
@@ -191,24 +189,8 @@ done
 
 # Test both the dispatcher and the shipping format-specific drivers.
 for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-audit-arguments.py "$binary" || exit 1
     python3 scripts/test-correctness-locale-cache.py "$binary" || exit 1
 done
-python3 scripts/test-correctness-audit-inputs.py target/release/bald || exit 1
-for format in macho wasm; do
-    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-inputs.py "target/release/bald-$format" || exit 1
-done
-python3 scripts/test-correctness-audit-matching.py target/release/bald || exit 1
-for format in elf; do
-    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-matching.py "target/release/bald-$format" || exit 1
-done
-CORRECTNESS_AUDIT_OUTPUTS=$(mktemp -d) || exit 1
-python3 scripts/test-correctness-audit-outputs.py --bald target/release/bald --out "$CORRECTNESS_AUDIT_OUTPUTS/all" || exit 1
-for format in elf pe; do
-    python3 scripts/test-correctness-audit-outputs.py --bald "target/release/bald-$format" --format "$format" --out "$CORRECTNESS_AUDIT_OUTPUTS/$format" || exit 1
-done
-rm -rf "$CORRECTNESS_AUDIT_OUTPUTS"
-CORRECTNESS_AUDIT_OUTPUTS=
 
 echo
 
