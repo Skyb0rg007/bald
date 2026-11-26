@@ -25,7 +25,7 @@ fn mingw_gcc_lib() -> PathBuf {
     PathBuf::from("/usr/lib/gcc/x86_64-w64-mingw32/13-win32")
 }
 fn gnu_pe_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)
+    std::env::var_os("BALD_REFERENCE_MINGW_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)
 }
 
 fn gnu_ld_dir(t: &TestDir) -> PathBuf {

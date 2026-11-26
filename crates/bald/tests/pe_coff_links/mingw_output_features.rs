@@ -36,7 +36,7 @@ fn insert_timestamp_stamps_the_export_directory_not_the_debug_directory() {
         eprintln!("skipping: MinGW gcc/objdump or llvm-readobj unavailable");
         return;
     }
-    let reference_ld = std::env::var_os("BALD_REFERENCE_GNU_PE_LD")
+    let reference_ld = std::env::var_os("BALD_REFERENCE_MINGW_LD")
         .map_or_else(|| std::path::PathBuf::from(GNU_PE_LD), std::path::PathBuf::from);
     if !reference_ld.exists() {
         eprintln!("skipping: {GNU_PE_LD} unavailable");

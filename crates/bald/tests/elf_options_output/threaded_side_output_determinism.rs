@@ -162,7 +162,7 @@ fn pe_inputs_are_recorded_in_command_line_order() {
         command.args(["-e", "start", "-o", "x.exe"]).args(&names).arg(format!("--dependency-file={}", side.display()));
         command
     };
-    let gnu = std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(
+    let gnu = std::env::var_os("BALD_REFERENCE_MINGW_LD").map_or_else(
         || PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"),
         PathBuf::from,
     );

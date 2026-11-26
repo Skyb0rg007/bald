@@ -160,7 +160,7 @@ pub(crate) fn gcc(t: &P, name: &str, source: &str) {
 }
 
 pub(crate) fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_LD), PathBuf::from)
+    std::env::var_os("BALD_REFERENCE_MINGW_LD").map_or_else(|| PathBuf::from(GNU_LD), PathBuf::from)
 }
 
 pub(crate) fn gnu_link_both(t: &P, stem: &str, args: &[&OsStr]) -> [(PathBuf, Output); 2] {

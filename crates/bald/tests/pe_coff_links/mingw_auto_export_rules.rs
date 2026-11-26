@@ -28,7 +28,7 @@ fn gnu_i386_version_script_local_star_hides_stdcall_decorated_auto_exports() {
     .unwrap();
     std::fs::write(t.path("api.map"), "LIBAPI_1 {\n  global: api_*;\n  local: *;\n};\n").unwrap();
     run(Command::new("i686-w64-mingw32-gcc").current_dir(t.path("")).args(["-O2", "-c", "api.c"]));
-    let reference = std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(
+    let reference = std::env::var_os("BALD_REFERENCE_MINGW_LD").map_or_else(
         || PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"),
         PathBuf::from,
     );

@@ -8,7 +8,7 @@ use std::process::Command;
 const GNU_PE_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
 fn gnu_pe_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)
+    std::env::var_os("BALD_REFERENCE_MINGW_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)
 }
 
 /// The ordinary MinGW build `x86_64-w64-mingw32-gcc -g -o app.exe main.o util.o
