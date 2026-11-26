@@ -2,6 +2,7 @@ mod archive_extraction_fuzzing;
 mod as_needed_order_and_undefined_import_types;
 mod assignment_expression_archive_extraction;
 mod commons_lto_partial_groups;
+mod default_version_archive_reference;
 mod default_version_bitcode;
 mod dropped_as_needed_weak_import_type;
 mod extraction_phases;

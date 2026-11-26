@@ -190,6 +190,10 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             inputs.push((Named::Path(path), whole));
             continue;
         }
+        // wasm-ld skips an empty argument (`-Wl,` leaves one).
+        if arg.is_empty() {
+            continue;
+        }
         // A joined short option keeps an `=` in its value: `-o=out` names `=out`.
         let joined_eq = ["-o=", "-e=", "-u=", "-l=", "-L=", "-y="].iter().find(|prefix| arg.starts_with(**prefix));
         let (key, inline) = match joined_eq {

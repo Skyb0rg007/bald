@@ -414,7 +414,10 @@ pub fn apply_section<'link>(
                     }
                     R_PPC_REL16 | R_PPC_GOT16 | R_PPC_TPREL16 | R_PPC_DTPREL16 | R_PPC_GOT_TLSGD16
                     | R_PPC_GOT_TLSLD16 | R_PPC_GOT_TPREL16 => {
-                        if !fits16(v) {
+                        // GNU ld's 32-bit `bfd_vma` wraps a distance across
+                        // the top of the address space; lld's 64-bit one does not.
+                        let checked = if rtype == R_PPC_REL16 && !layout.lld { i64::from(v as i32) } else { v };
+                        if !fits16(checked) {
                             return Err(err(&format!("is out of range: {v:#x}")));
                         }
                         write16_be(dst, off, lo(u));

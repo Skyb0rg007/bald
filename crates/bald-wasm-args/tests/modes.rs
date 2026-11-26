@@ -42,3 +42,10 @@ fn threading_and_unresolved_policy_are_one_mode_each() {
     // --allow-undefined wins whatever follows it, as in wasm-ld.
     assert_eq!(policy(&["--allow-undefined", "--unresolved-symbols=import-dynamic"]), Unresolved::IgnoreAll);
 }
+
+#[test]
+fn empty_arguments_are_skipped_as_wasm_ld_skips_them() {
+    let opts = options(&["", "-o", "out.wasm", "", "in.o", ""]);
+    let inputs: Vec<_> = opts.inputs.iter().map(|(path, _)| path.to_str().unwrap()).collect();
+    assert_eq!(inputs, ["in.o"]);
+}
