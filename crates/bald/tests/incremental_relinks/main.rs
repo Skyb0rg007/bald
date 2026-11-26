@@ -58,6 +58,7 @@ mod support;
 mod wasm_archive_paths;
 mod wasm_data_placement;
 mod wasm_fast_relinks;
+mod wasm_function_offset_consumers;
 mod wasm_gc_proofs;
 mod wasm_input_offsets;
 mod wasm_partial_proofs;

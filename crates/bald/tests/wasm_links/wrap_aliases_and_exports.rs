@@ -6,6 +6,7 @@ use std::process::Command;
 use crate::support::{compile, wasm_link, wasm_setup};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
+use bald_test_support_wasm_objects::{I32_RESULT, Object, Scratch, cat, execute, insert_section, name, vec};
 use bald_test_support_wasm_reader::{export_names, function_names};
 
 /// wasm-ld names every function in the `name` section after the first symbol
@@ -162,4 +163,27 @@ fn incremental_patch_recomputes_weak_import_after_a_dead_strong_reference_is_rem
         (true, true),
         "the patched image keeps a stale strong import:\n{stats}"
     );
+}
+
+/// Explicit object exports keep the unwrapped body and spelling through
+/// repeated partial links with `--wrap`.
+#[test]
+fn partial_wrap_preserves_explicit_export_names() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let obj = t.object(
+        "wrapped-export",
+        &Object {
+            types: &[I32_RESULT],
+            functions: &[("foo", 0, b"\0\x41\x01\x0b"), ("__wrap_foo", 0, b"\0\x41\x02\x0b")],
+            ..Object::default()
+        },
+    );
+    insert_section(&obj, 2, 7, vec(&[cat(&[&name("foo"), b"\0\0"])]));
+    let direct = t.link(std::slice::from_ref(&obj), &["--wrap=foo"], "direct.wasm");
+    let partial = t.link(&[obj], &["-r", "--wrap=foo"], "wrapped.o");
+    let partial = t.link(&[partial], &["-r"], "wrapped-again.o");
+    let out = t.link(&[partial], &[], "out.wasm");
+    assert_eq!(execute(&out, "Object.keys(e)", "{}"), execute(&direct, "Object.keys(e)", "{}"));
+    assert_eq!(execute(&out, "e.foo()", "{}"), 1);
+    assert_eq!(execute(&direct, "e.foo()", "{}"), 1);
 }

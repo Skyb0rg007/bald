@@ -25,17 +25,16 @@ the test checks Bald alone. LTO tests need the helper beside the binary or
 `BALD_LTO_ADAPTER`; they skip otherwise. `BALD_WASM_ARGS` is passed to every
 invocation of the binary.
 
-Also run with a binary argument: `scripts/test-wasm-relink.py`,
-`test-wasm-link-contract.py` (Node's validator), and
+Also run with a binary argument: `scripts/test-wasm-relink.py` and
 `test-wasm-link-regressions.py` (binary fixtures, Node 22+, no compiler).
 
 ## GC and typed references
 
-Requires Node 22 or newer:
+Each test runs in wasm32 and, with Node 24 or newer first on `PATH`, memory64
+mode:
 
 ```sh
-NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm
-BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm
+cargo test -p bald --test wasm_links gc_
 ```
 
 wasm-ld 23 does not accept these objects, so the runtime assertions define
