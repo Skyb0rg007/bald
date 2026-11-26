@@ -4,10 +4,14 @@ use bald_test_support_elf::elf_script::system_ld;
 use bald_test_support_lld::reference_lld_dir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 impl Case {
     fn new() -> Self {
-        Self::scratch()
+        let tmp = tempfile::tempdir().unwrap();
+        Self { dir: tmp.path().to_path_buf(), _tmp: tmp }
     }
     fn gcc(&self, args: &[&str]) {
         let r = Command::new("gcc").env("BALD_CACHE", "0").args(args).current_dir(&self.dir).output().unwrap();
