@@ -1,5 +1,5 @@
 //! Print the node walk of NUL-separated inputs on stdin, for comparison with
-//! LLVM's (scripts/generate-llvm-yaml-cases.py --compare).
+//! LLVM's (scripts/difftest-llvm-yaml.py --compare).
 use std::io::{Read, Write};
 
 include!("../tests/llvm/dump.rs");

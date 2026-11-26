@@ -95,7 +95,6 @@ fn partial_flow_roots_keep_only_published_prefix_and_settings() {
     for text in [
         format!("version: 0\ncase-sensitive: true\nroots: [{good}, {bad}, {after}]\ncase-sensitive: false"),
         format!("version: 0\ncase-sensitive: true\nroots: [\n{good},\n{bad},\n{after}\n]\ncase-sensitive: false"),
-        format!("{{version: 0, case-sensitive: true, roots: [{good}, {bad}, {after}], case-sensitive: false}}"),
         format!("version: 0\ncase-sensitive: true\nroots:\n - {good}\n - {bad}\n - {after}\ncase-sensitive: false"),
     ] {
         let overlay = Overlay::parse(&text, Path::new("overlay.yaml")).unwrap();
@@ -106,6 +105,11 @@ fn partial_flow_roots_keep_only_published_prefix_and_settings() {
         }
     }
     assert!(Overlay::parse(&format!("roots: [{good}, {bad}]\nversion: 0"), Path::new("overlay.yaml")).is_err());
+    // A flow root mapping on the tag's line is itself still lookahead when
+    // the scan stops, so LLVM has no root at all: lld-link reports "expected
+    // root node".
+    let flow = format!("{{version: 0, case-sensitive: true, roots: [{good}, {bad}, {after}], case-sensitive: false}}");
+    assert!(Overlay::parse(&flow, Path::new("overlay.yaml")).is_err());
     let multiline = bad.replace("name:", "\n name:");
     assert!(Overlay::parse(&format!("version: 0\nroots: [{good}, {multiline}]"), Path::new("overlay.yaml")).is_err());
     let nested = format!("{{type: directory,name: dir,contents: [{good},{bad},{after}]}}");

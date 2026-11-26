@@ -67,7 +67,8 @@ impl std::error::Error for Error {}
 enum Style {
     Block,
     Flow,
-    /// A mapping LLVM opened at an explicit `?` key inside a flow sequence.
+    /// The one-pair mapping LLVM opens where a node starts with a key, as in
+    /// `[a: b]`.
     Inline,
     /// A block sequence at its parent's indentation, with no end token.
     Indentless,
@@ -84,19 +85,20 @@ struct Collection {
 enum Data<'a> {
     Null,
     Scalar(&'a str),
-    BlockScalar(String),
+    BlockScalar(Box<str>),
     Alias(&'a str),
     KeyValue { key: Option<NodeId>, value: Option<NodeId> },
     Mapping(Collection),
     Sequence(Collection),
 }
 
+/// Kept small: a document can hold millions. Most nodes have no anchor or
+/// tag, so those are an index into `Stream::properties`, 0 for neither.
 struct Node<'a> {
     data: Data<'a>,
-    anchor: &'a str,
-    tag: &'a str,
+    properties: u32,
+    depth: u32,
     start: usize,
-    depth: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,6 +117,7 @@ pub struct Stream<'a> {
     state: State,
     max_depth: usize,
     block_start: usize,
+    properties: Vec<(&'a str, &'a str)>,
 }
 
 impl<'a> Stream<'a> {
@@ -127,6 +130,7 @@ impl<'a> Stream<'a> {
             state: State::Start,
             max_depth: DEFAULT_MAX_DEPTH,
             block_start: 0,
+            properties: vec![("", "")],
         }
     }
 
@@ -168,6 +172,7 @@ impl<'a> Stream<'a> {
         }
         self.state = State::Document;
         self.nodes.clear();
+        self.properties.truncate(1);
         self.root = None;
         let mut directives = false;
         while matches!(self.peek(), Tok::TagDirective | Tok::VersionDirective) {
@@ -223,12 +228,12 @@ impl<'a> Stream<'a> {
 
     /// The anchor's name, without `&`; empty if none.
     pub fn anchor(&self, node: NodeId) -> &'a str {
-        self.node(node).anchor
+        self.properties[self.node(node).properties as usize].0
     }
 
     /// The tag as written, such as `!!str` or `!<tag:x>`; empty if none.
     pub fn tag(&self, node: NodeId) -> &'a str {
-        self.node(node).tag
+        self.properties[self.node(node).properties as usize].1
     }
 
     /// Where the token after the node's start was, as LLVM records it.
@@ -304,7 +309,13 @@ impl<'a> Stream<'a> {
             Data::BlockScalar(_) => self.block_start,
             Data::Null | Data::Alias(_) | Data::KeyValue { .. } | Data::Mapping(_) | Data::Sequence(_) => next,
         };
-        self.nodes.push(Node { data, anchor: properties.0, tag: properties.1, start, depth });
+        let properties = if properties == ("", "") {
+            0
+        } else {
+            self.properties.push(properties);
+            (self.properties.len() - 1) as u32
+        };
+        self.nodes.push(Node { data, properties, depth: u32::try_from(depth).unwrap_or(u32::MAX), start });
         NodeId((self.nodes.len() - 1) as u32)
     }
 
@@ -355,7 +366,7 @@ impl<'a> Stream<'a> {
             Tok::BlockScalar => {
                 let token = self.scanner.take();
                 self.block_start = token.start;
-                Data::BlockScalar(token.value)
+                Data::BlockScalar(token.value.into_boxed_str())
             }
             Tok::FlowMappingEnd | Tok::FlowSequenceEnd | Tok::FlowEntry => {
                 if self.root.is_some_and(|root| matches!(self.kind(root), NodeKind::Mapping | NodeKind::Sequence)) {
@@ -414,7 +425,7 @@ impl<'a> Stream<'a> {
     }
 
     fn next_mapping_entry(&mut self, mapping: NodeId) -> Option<NodeId> {
-        let (style, depth) = (self.collection(mapping).style, self.node(mapping).depth);
+        let (style, depth) = (self.collection(mapping).style, self.node(mapping).depth as usize);
         loop {
             if self.failed() {
                 return None;
@@ -452,7 +463,7 @@ impl<'a> Stream<'a> {
     }
 
     fn next_sequence_entry(&mut self, sequence: NodeId) -> Option<NodeId> {
-        let (style, depth) = (self.collection(sequence).style, self.node(sequence).depth + 1);
+        let (style, depth) = (self.collection(sequence).style, self.node(sequence).depth as usize + 1);
         loop {
             if self.failed() {
                 return None;
@@ -498,7 +509,7 @@ impl<'a> Stream<'a> {
         if key.is_some() {
             return key;
         }
-        let depth = self.node(entry).depth + 1;
+        let depth = self.node(entry).depth as usize + 1;
         let mut kind = self.peek();
         let key = if matches!(kind, Tok::BlockEnd | Tok::Value | Tok::Error) {
             Some(self.null(depth))
@@ -523,7 +534,7 @@ impl<'a> Stream<'a> {
         if value.is_some() {
             return value;
         }
-        let depth = self.node(entry).depth + 1;
+        let depth = self.node(entry).depth as usize + 1;
         let value = match self.key(entry) {
             None => {
                 let start = self.scanner.peek().start;

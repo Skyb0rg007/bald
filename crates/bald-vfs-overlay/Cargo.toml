@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-yaml-rust2 = { version = "0.13.0", default-features = false }
+bald-llvm-yaml = { path = "../bald-llvm-yaml" }
 
 [lints]
 workspace = true

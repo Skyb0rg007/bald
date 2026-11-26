@@ -7,7 +7,7 @@ crates/bald-llvm-yaml/tests/llvm/oracle.cpp, linked against libLLVM. With
 --compare, the generated inputs (many more by default) are instead checked
 against a build of the port's dumper, and only mismatches are printed.
 
-usage: generate-llvm-yaml-cases.py [--llvm-config llvm-config-18] [--seed N]
+usage: difftest-llvm-yaml.py [--llvm-config llvm-config-18] [--seed N]
        [--count N] [--compare]
 """
 import argparse

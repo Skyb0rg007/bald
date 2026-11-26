@@ -49,7 +49,11 @@ fn fold<'a>(
     special: &[u8],
     mut unescape: impl FnMut(&'a str, &mut String) -> &'a str,
 ) -> Cow<'a, str> {
-    let find = |text: &str| text.bytes().position(|b| special.contains(&b));
+    let find = |text: &str| match *special {
+        [a, b] => memchr::memchr2(a, b, text.as_bytes()),
+        [a, b, c] => memchr::memchr3(a, b, c, text.as_bytes()),
+        _ => unreachable!("two or three special bytes"),
+    };
     let Some(mut at) = find(text) else { return Cow::Borrowed(text) };
     let mut out = String::with_capacity(text.len());
     let mut last_break = None;
