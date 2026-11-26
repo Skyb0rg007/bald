@@ -30,6 +30,7 @@ mod native_fast_paths;
 mod orderings_after_repairs;
 mod positional_provide_facts;
 mod post_cache_rewrite_resolution;
+mod post_lto_library_rescans;
 mod provide_after_definition_regression;
 mod provide_defined_root_neighbours;
 mod provide_demand_folding;

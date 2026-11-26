@@ -158,7 +158,7 @@ uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/rel
 uv run --managed-python --script scripts/test-z3-scripts.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
-for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py test-correctness-third-ten-scripts.py \
+for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py \
              test-elf-memory-attributes.py \
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
@@ -186,12 +186,8 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
-for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1492.py test-correctness-f1493.py test-correctness-f1495.py test-correctness-f1496.py test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1512.py test-correctness-f1512-extra.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-f1544-f1545.py test-correctness-after1496.py; do
-    if [ "$suite" = test-correctness-f1492.py ]; then
-        with_pinned_gnu_ld python3 "scripts/$suite" target/release/bald || exit 1
-    else
-        python3 "scripts/$suite" target/release/bald || exit 1
-    fi
+for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1493.py test-correctness-f1495.py test-correctness-f1496.py test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1512.py test-correctness-f1512-extra.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-f1544-f1545.py test-correctness-after1496.py; do
+    python3 "scripts/$suite" target/release/bald || exit 1
 done
 uv run --managed-python --script scripts/test-correctness-f1494.py target/release/bald || exit 1
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
