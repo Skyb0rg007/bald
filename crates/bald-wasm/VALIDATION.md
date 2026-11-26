@@ -62,5 +62,5 @@ parser crates for differential tests and benchmarks, and a patched fork in
 `third-party/wasmparser` serves as a development oracle.
 
 Operand-stack and initializer type errors in tests are caught by Node's
-validator (`scripts/test-wasm-link-contract.py`). Commands are in
+validator (`crates/bald/tests/wasm_links/external_validation_contract.rs`). Commands are in
 [TESTING.md](TESTING.md).

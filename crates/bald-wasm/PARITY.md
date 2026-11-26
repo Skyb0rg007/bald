@@ -34,7 +34,7 @@ the name section partially linking its own `-r` output, then crashes reading
 it), the `--emit-relocs` symbol table of a GOT.func reference, and custom
 function-offset metadata after compression (also checked against uncompressed
 wasm-ld output).
-`scripts/test-wasm-gc.py` covers the GC extension. Commands for these and the
+The `gc_*` modules of `crates/bald/tests/wasm_links` cover the GC extension. Commands for these and the
 suites below are in [TESTING.md](TESTING.md).
 
 Toolchain and runtime acceptance covers:

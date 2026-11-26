@@ -1,7 +1,8 @@
 //! Undefined imports from raw objects: names, modules, types and kinds.
 
 use bald_test_support_wasm_objects::{
-    I32_RESULT, LINKERS, Linker, Object, Scratch, cat, execute, import_names, insert_section, name, symbols, u, vec,
+    I32_RESULT, LINKERS, Linker, Object, PRODUCER_SEQUENCES, Scratch, cat, execute, import_names, insert_section, name,
+    symbols, u, vec,
 };
 
 const NONFUNCTION_IMPORTS: [(u8, &[u8], &str); 4] = [
@@ -11,9 +12,11 @@ const NONFUNCTION_IMPORTS: [(u8, &[u8], &str); 4] = [
     (5, b"\x70\0\x01", "new WebAssembly.Table({initial:1,element:\"anyfunc\"})"),
 ];
 
+/// Holds after each sequence of partial links by bald and wasm-ld, with
+/// either final linker.
 #[test]
 fn undefined_imports_without_explicit_names_take_the_explicit_field() {
-    let Some(t) = Scratch::new(&[], false) else { return };
+    let Some(t) = Scratch::new(&[], true) else { return };
     for (kind, ty, host) in NONFUNCTION_IMPORTS {
         let types: &[&[u8]] = &[b"\x60\0\0"];
         let a =
@@ -24,11 +27,24 @@ fn undefined_imports_without_explicit_names_take_the_explicit_field() {
             &Object { types, imports: &[("same", kind, "env", "actual", ty)], ..Object::default() },
         );
         for inputs in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
-            for partial in [false, true] {
-                let objects = if partial { vec![t.link(&inputs, &["-r"], "partial.o")] } else { inputs.to_vec() };
-                let out = t.link(&objects, &["--allow-undefined", "--no-gc-sections"], "out.wasm");
-                let names = import_names(&out, &format!("{{env:{{actual:{host}}}}}"));
-                assert_eq!(names, ["actual"], "kind {kind}, partial {partial}, first {:?}", inputs[0]);
+            for stages in PRODUCER_SEQUENCES {
+                let objects = t.partials(&inputs, stages);
+                for linker in LINKERS {
+                    let out = t.link_with(linker, &objects, &["--allow-undefined", "--no-gc-sections"], "out.wasm");
+                    let modules = execute(&out, "WebAssembly.Module.imports(m)", &format!("{{env:{{actual:{host}}}}}"));
+                    let modules: Vec<_> = modules
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|i| format!("{}.{}", i["module"].as_str().unwrap(), i["name"].as_str().unwrap()))
+                        .collect();
+                    assert_eq!(
+                        modules,
+                        ["env.actual"],
+                        "kind {kind}, {stages:?} then {linker:?}, first {:?}",
+                        inputs[0]
+                    );
+                }
             }
         }
     }

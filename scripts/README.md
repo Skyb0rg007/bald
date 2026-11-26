@@ -268,9 +268,6 @@ runs the Wasm suite.
 [The backend guide](../crates/bald-wasm/README.md) describes scope, and
 [WASM-BENCHMARKS.md](WASM-BENCHMARKS.md) the benchmark procedure.
 
-`test-wasm-gc.py` needs Node 22+ via `NODE`; `BALD_WASM_TEST_MEMORY64=1`
-repeats it in memory64 mode.
-
 `test-wasm.py`'s advanced LTO tests need an on-disk helper even when the
 linker embeds one (`BALD_LTO_ADAPTER`, else beside the tested binary):
 

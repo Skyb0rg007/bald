@@ -1,16 +1,15 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Synthetic element, instruction or recursive-type pipeline benchmark; reuses the GC object fixtures."""
+"""Synthetic element, instruction or recursive-type pipeline benchmark; uses the GC object fixtures."""
 import argparse
 import hashlib
 import json
 import random
 import statistics
 import subprocess
-import sys
 import time
 from pathlib import Path
 
-from script_support import load_script
+import wasm_gc_support as gc
 
 
 def objects(gc, fixture, count, workload):
@@ -66,13 +65,7 @@ def main():
     parser.add_argument('--workload', choices=['elements', 'instructions', 'types'], default='elements')
     args = parser.parse_args()
     args.directory.mkdir(parents=True, exist_ok=True)
-    # This fixture module takes its linker argument from argv on import.
-    argv = sys.argv
-    sys.argv = [argv[0], str(args.after)]
-    gc = load_script('test-wasm-gc.py', 'gc_fixtures')
-    sys.argv = argv
-    fixture = gc.GcTests()
-    fixture.dir = args.directory
+    fixture = gc.GcFixture(args.directory)
     rows = []
     for name, obj in objects(gc, fixture, args.count, args.workload):
         commands = {}

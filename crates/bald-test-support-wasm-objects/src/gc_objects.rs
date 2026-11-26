@@ -39,6 +39,7 @@ pub enum Target<'a> {
 }
 
 /// A function body and its code relocations: (kind, offset, target, addend).
+#[derive(Clone)]
 pub struct Body<'a> {
     pub data: Vec<u8>,
     pub relocs: Vec<(u8, usize, Target<'a>, Option<i64>)>,
@@ -67,6 +68,16 @@ impl<'a> Body<'a> {
         self
     }
 
+    /// A padded type-index field for type `index`.
+    pub fn ty(self, index: u32) -> Self {
+        self.index(6, Target::Index(index), index)
+    }
+
+    /// A padded field relocated by `kind` against `symbol`.
+    pub fn sym(self, kind: u8, symbol: &'a str) -> Self {
+        self.index(kind, Target::Symbol(symbol), 0)
+    }
+
     /// A relocation of `kind` against `symbol` with `addend` at the end of
     /// the body.
     pub fn reloc(mut self, kind: u8, symbol: &'a str, addend: i64) -> Self {
@@ -90,17 +101,26 @@ impl Default for Body<'_> {
 }
 
 /// An object's contents: function imports (symbol, type), defined
-/// functions (symbol, type, body), passive data segments, element segments
-/// and `offsets` custom-section fields relocated as function offsets
-/// (symbol, addend). `modern` adds the GC and typed-reference features.
+/// functions (symbol, type, body), globals (symbol, type, initializer),
+/// global imports (symbol, type), tables (symbol, type), constructors,
+/// passive and active data segments, element segments and `offsets`
+/// custom-section fields relocated as function offsets (symbol, addend).
+/// `modern` adds the GC and typed-reference features, `memory64` the
+/// 64-bit memory.
 pub struct GcObject<'a> {
     pub types: Vec<Vec<u8>>,
     pub functions: Vec<(&'a str, u32, Body<'a>)>,
     pub imports: Vec<(&'a str, u32)>,
+    pub globals: Vec<(&'a str, Vec<u8>, Vec<u8>)>,
+    pub global_imports: Vec<(&'a str, Vec<u8>)>,
+    pub tables: Vec<(&'a str, Vec<u8>)>,
+    pub constructors: Vec<&'a str>,
     pub data: Vec<Vec<u8>>,
+    pub active_data: Vec<Vec<u8>>,
     pub elements: Vec<Vec<u8>>,
     pub offsets: Vec<(&'a str, i64)>,
     pub modern: bool,
+    pub memory64: bool,
 }
 
 impl Default for GcObject<'_> {
@@ -109,27 +129,42 @@ impl Default for GcObject<'_> {
             types: Vec::new(),
             functions: Vec::new(),
             imports: Vec::new(),
+            globals: Vec::new(),
+            global_imports: Vec::new(),
+            tables: Vec::new(),
+            constructors: Vec::new(),
             data: Vec::new(),
+            active_data: Vec::new(),
             elements: Vec::new(),
             offsets: Vec::new(),
             modern: true,
+            memory64: false,
         }
     }
 }
 
 /// Writes `spec` as `dir/label.o`.
 pub fn gc_object(dir: &Path, label: &str, spec: &GcObject) -> PathBuf {
+    let wide = spec.memory64;
+    let segments = spec.data.len() + spec.active_data.len();
     let mut parts = vec![(1, vec(&spec.types))];
     let mut imports: Vec<Vec<u8>> =
         spec.imports.iter().map(|(n, t)| cat(&[&name("env"), &name(n), b"\0", &u(*t)])).collect();
-    if !spec.data.is_empty() {
-        imports.push(cat(&[&name("env"), &name("__linear_memory"), &[2, 0, 0]]));
+    imports.extend(spec.global_imports.iter().map(|(n, t)| cat(&[&name("env"), &name(n), b"\x03", t])));
+    if segments > 0 {
+        imports.push(cat(&[&name("env"), &name("__linear_memory"), &[2, if wide { 4 } else { 0 }, 0]]));
     }
     if !imports.is_empty() {
         parts.push((2, vec(&imports)));
     }
     if !spec.functions.is_empty() {
         parts.push((3, vec(&spec.functions.iter().map(|f| u(f.1)).collect::<Vec<_>>())));
+    }
+    if !spec.tables.is_empty() {
+        parts.push((4, vec(&spec.tables.iter().map(|t| t.1.clone()).collect::<Vec<_>>())));
+    }
+    if !spec.globals.is_empty() {
+        parts.push((6, vec(&spec.globals.iter().map(|g| cat(&[&g.1, &g.2])).collect::<Vec<_>>())));
     }
     let mut symbols = Vec::new();
     let mut names = Vec::new();
@@ -141,12 +176,24 @@ pub fn gc_object(dir: &Path, label: &str, spec: &GcObject) -> PathBuf {
         names.push(*n);
         symbols.push(cat(&[b"\0\0", &u((spec.imports.len() + i) as u32), &name(n)]));
     }
+    for (i, (n, _)) in spec.global_imports.iter().enumerate() {
+        names.push(*n);
+        symbols.push(cat(&[b"\x02", &u(0x10), &u(i as u32)]));
+    }
+    for (i, (n, _, _)) in spec.globals.iter().enumerate() {
+        names.push(*n);
+        symbols.push(cat(&[b"\x02\0", &u((spec.global_imports.len() + i) as u32), &name(n)]));
+    }
+    for (i, (n, _)) in spec.tables.iter().enumerate() {
+        names.push(*n);
+        symbols.push(cat(&[b"\x05\0", &u(i as u32), &name(n)]));
+    }
     let symbol = |n: &str| names.iter().position(|s| *s == n).unwrap() as u32;
     if !spec.elements.is_empty() {
         parts.push((9, vec(&spec.elements)));
     }
-    if !spec.data.is_empty() {
-        parts.push((12, u(spec.data.len() as u32)));
+    if segments > 0 {
+        parts.push((12, u(segments as u32)));
     }
     let code_section = parts.len() as u32;
     let mut code = u(spec.functions.len() as u32);
@@ -167,23 +214,31 @@ pub fn gc_object(dir: &Path, label: &str, spec: &GcObject) -> PathBuf {
     if !spec.functions.is_empty() {
         parts.push((10, code));
     }
-    if !spec.data.is_empty() {
-        parts.push((11, vec(&spec.data.iter().map(|d| cat(&[b"\x01", &blob(d)])).collect::<Vec<_>>())));
+    if segments > 0 {
+        let head: &[u8] = if wide { b"\0\x42\0\x0b" } else { b"\0\x41\0\x0b" };
+        let mut entries: Vec<_> = spec.data.iter().map(|d| cat(&[b"\x01", &blob(d)])).collect();
+        entries.extend(spec.active_data.iter().map(|d| cat(&[head, &blob(d)])));
+        parts.push((11, vec(&entries)));
     }
     let mut metadata = cat(&[&name("linking"), b"\x02", &section(8, &vec(&symbols))]);
-    if !spec.data.is_empty() {
+    if segments > 0 {
         let info = cat(&[&name(".rodata.literal"), b"\0\x04"]);
-        metadata.extend(section(5, &vec(&vec![info; spec.data.len()])));
+        metadata.extend(section(5, &vec(&vec![info; segments])));
+    }
+    if !spec.constructors.is_empty() {
+        let entries: Vec<_> = spec.constructors.iter().map(|n| cat(&[&u(100), &u(symbol(n))])).collect();
+        metadata.extend(section(6, &vec(&entries)));
     }
     parts.push((0, metadata));
     if !spec.offsets.is_empty() {
+        let (width, kind) = if wide { (8, 22) } else { (4, 8) };
         let offset_section = parts.len() as u32;
-        parts.push((0, cat(&[&name("offsets"), &vec![0; 4 * spec.offsets.len()]])));
+        parts.push((0, cat(&[&name("offsets"), &vec![0; width * spec.offsets.len()]])));
         let records: Vec<_> = spec
             .offsets
             .iter()
             .enumerate()
-            .map(|(i, (n, addend))| cat(&[b"\x08", &u(4 * i as u32), &u(symbol(n)), &signed(*addend)]))
+            .map(|(i, (n, addend))| cat(&[&[kind], &u((width * i) as u32), &u(symbol(n)), &signed(*addend)]))
             .collect();
         parts.push((0, cat(&[&name("reloc.offsets"), &u(offset_section), &vec(&records)])));
     }
@@ -192,6 +247,9 @@ pub fn gc_object(dir: &Path, label: &str, spec: &GcObject) -> PathBuf {
     }
     let mut features = if spec.modern { vec!["gc", "reference-types", "typed-function-references"] } else { vec![] };
     features.extend(["atomics", "bulk-memory"]);
+    if wide {
+        features.push("memory64");
+    }
     let features: Vec<_> = features.iter().map(|f| cat(&[b"+", &name(f)])).collect();
     parts.push((0, cat(&[&name("target_features"), &vec(&features)])));
     let path = dir.join(format!("{label}.o"));
