@@ -17928,7 +17928,7 @@ name = "bald-vfs-overlay"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "yaml-rust2",
+ "bald-llvm-yaml",
 ]
 
 [[package]]

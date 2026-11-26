@@ -149,3 +149,20 @@ fn empty_wrappers_and_remaps_preserve_lookup_order() {
         .is_ok()
     );
 }
+
+// Each expectation was checked against lld-link 18.
+#[test]
+fn keywords_ignore_case_and_strings_are_plain_or_quoted_scalars() {
+    let root = "roots: [{type: file, name: virt, external-contents: real}]";
+    for setting in ["redirecting-with: Fallback", "redirecting-with: FALLTHROUGH", "root-relative: CWD"] {
+        let text = format!("version: 0\n{setting}\n{root}");
+        assert!(Overlay::parse(&text, Path::new("map.yaml")).is_ok(), "{text}");
+    }
+    for setting in ["use-external-names:", "case-sensitive: |\n  true\n", "case-sensitive: >\n  true\n"] {
+        let text = format!("version: 0\n{setting}\n{root}");
+        assert!(Overlay::parse(&text, Path::new("map.yaml")).is_err(), "{text}");
+    }
+    for version in ["!!int 0", "&v 0"] {
+        assert!(Overlay::parse(&format!("version: {version}\n{root}"), Path::new("map.yaml")).is_ok());
+    }
+}
