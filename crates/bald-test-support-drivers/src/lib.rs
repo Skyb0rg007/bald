@@ -1,5 +1,4 @@
 use bald_test_support_base::bald_as;
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -33,7 +32,7 @@ pub fn driver_dir(t: &TestDir, names: &[&str]) -> PathBuf {
     if !dir.exists() {
         std::fs::create_dir(&dir).unwrap();
         for name in names {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).expect("symlink bald");
+            bald_as(&dir, name);
         }
     }
     dir
