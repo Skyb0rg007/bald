@@ -1,6 +1,6 @@
 //! Every node, value and first diagnostic matches what LLVM 18's own parser
 //! recorded for the same input (tests/llvm/cases.jsonl, written by
-//! scripts/generate-llvm-yaml-cases.py from tests/llvm/oracle.cpp).
+//! scripts/difftest-llvm-yaml.py from tests/llvm/oracle.cpp).
 
 include!("llvm/dump.rs");
 

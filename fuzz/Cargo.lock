@@ -1439,6 +1439,7 @@ dependencies = [
  "bald-input-scan",
  "bald-input-storage",
  "bald-itanium-demangle",
+ "bald-llvm-yaml",
  "bald-macho-dylib",
  "bald-macho-fat",
  "bald-macho-input",
@@ -1457,6 +1458,7 @@ dependencies = [
  "bald-test-support-wasm-types",
  "bald-test-support-wasm-value-types",
  "bald-version-script",
+ "bald-vfs-overlay",
  "bald-wasm-binary",
  "bald-wasm-frontend",
  "bald-wasm-sections",
@@ -4130,6 +4132,14 @@ name = "bald-version-wildcards"
 version = "1.0.0"
 dependencies = [
  "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-vfs-overlay"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-yaml",
 ]
 
 [[package]]

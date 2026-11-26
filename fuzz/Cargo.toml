@@ -23,6 +23,8 @@ bald-test-support-wasm-instructions = { path = "../crates/bald-test-support-wasm
 bald-test-support-wasm-value-types = { path = "../crates/bald-test-support-wasm-value-types" }
 bald-test-support-codecs = { path = "../crates/bald-test-support-codecs" }
 bald-macho-dylib = { path = "../crates/bald-macho-dylib" }
+bald-llvm-yaml = { path = "../crates/bald-llvm-yaml" }
+bald-vfs-overlay = { path = "../crates/bald-vfs-overlay" }
 bald-wasm-value-types = { path = "../crates/bald-wasm-value-types" }
 bald-wasm-binary = { path = "../crates/bald-wasm-binary" }
 bald-wasm-sections = { path = "../crates/bald-wasm-sections" }
@@ -148,6 +150,13 @@ name = "pe_text_input"
 path = "fuzz_targets/pe_text_input.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "llvm_yaml"
+path = "fuzz_targets/llvm_yaml.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "version_script"
