@@ -6,10 +6,7 @@ use std::process::Command;
 
 const REFERENCE: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 fn works(program: &str, arg: &str) -> bool {
     Command::new(program).arg(arg).output().is_ok_and(|out| out.status.success())
@@ -30,15 +27,10 @@ impl Case {
         } else {
             bald_executable()
         };
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::fs::create_dir(dir.join("bin")).unwrap();
-        std::os::unix::fs::symlink(linker, dir.join("bin/ld")).unwrap();
-        Some(Self { _tmp: tmp, dir })
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
+        let case = Self::scratch();
+        std::fs::create_dir(case.path("bin")).unwrap();
+        std::os::unix::fs::symlink(linker, case.path("bin/ld")).unwrap();
+        Some(case)
     }
 
     fn cc(&self, args: &[&str]) {

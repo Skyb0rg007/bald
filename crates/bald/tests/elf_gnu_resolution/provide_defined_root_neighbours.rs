@@ -1,17 +1,13 @@
 #![cfg(target_os = "linux")]
 
-use std::path::PathBuf;
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
 
-/// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for `gcc -B`.
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
+/// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for `gcc -B`.
 impl Case {
     fn new() -> Option<Self> {
         if !have(&["gcc"]) {
@@ -21,17 +17,12 @@ impl Case {
             eprintln!("skipping: GNU ld 2.44 missing");
             return None;
         }
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         for (sub, target) in [("bald", bald_executable()), ("ref", gnu_ld())] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::os::unix::fs::symlink(&target, dir.join(sub).join("ld")).unwrap();
+            std::fs::create_dir_all(case.path(sub)).unwrap();
+            std::os::unix::fs::symlink(&target, case.path(sub).join("ld")).unwrap();
         }
-        Some(Self { _tmp: tmp, dir })
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
+        Some(case)
     }
 
     fn gcc(&self, args: &[&str]) {
@@ -255,7 +246,7 @@ fn gnu_script_definition_answers_a_reference_pinned_to_the_default_version() {
         for pinned in [false, true] {
             case.write(
                 "main.c",
-                &format!(
+                format!(
                     "#include <stdio.h>\nextern const char *f3(void);\n{}int main(void) {{ puts(f3()); return 0; }}\n",
                     if pinned { "__asm__(\".symver f3,f3@L2_1\");\n" } else { "" }
                 ),

@@ -2,19 +2,15 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
-use std::path::PathBuf;
 use std::process::Command;
+
+bald_test_support_scratch::scratch_case!(Case);
 
 /// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for
 /// `gcc -B<dir>/`, holding the hook program: `main.o` calls `hook(5)` and
 /// prints the result, `dflt.o` defines `default_hook` (returns `x + 1`),
 /// `user.o` (also archived as `libuser.a`) defines the override `hook`
 /// (returns `7000 + x`) and has a constructor printing `ctor user`.
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
-
 impl Case {
     fn new() -> Option<Self> {
         if !have(&["gcc", "ar"]) {
@@ -24,13 +20,11 @@ impl Case {
             eprintln!("skipping: GNU ld 2.44 missing");
             return None;
         }
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         for (sub, target) in [("bald", bald_executable()), ("ref", gnu_ld())] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::os::unix::fs::symlink(target, dir.join(sub).join("ld")).unwrap();
+            std::fs::create_dir_all(case.path(sub)).unwrap();
+            std::os::unix::fs::symlink(target, case.path(sub).join("ld")).unwrap();
         }
-        let case = Self { _tmp: tmp, dir };
         for (name, text) in [
             (
                 "main",
@@ -48,10 +42,6 @@ impl Case {
         }
         ok(Command::new("ar").args(["rcs", "libuser.a", "user.o"]).current_dir(&case.dir), "ar");
         Some(case)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
     }
 
     /// `gcc -B<linker>/ <args>`, then run the program.
@@ -305,7 +295,7 @@ fn gnu_full_script_after_an_insert_script_folds_its_provide_at_its_own_position(
     }
     ok(Command::new("ar").args(["rcs", "libboard.a", "boardw.o"]).current_dir(&case.dir), "ar");
     case.write("extra.ld", "SECTIONS { .text.extra : { *(.text.extra) } } INSERT AFTER .text;\n");
-    case.write("full.ld", &full_script("PROVIDE(board_hook = board_init);"));
+    case.write("full.ld", full_script("PROVIDE(board_hook = board_init);"));
     let args = ["hookmain.o", "-Wl,-T,extra.ld", "libboard.a", "-Wl,-T,full.ld"];
     assert_eq!(case.run("ref", &args).as_deref(), Ok("board_hook\n"), "GNU ld 2.44");
     assert_eq!(

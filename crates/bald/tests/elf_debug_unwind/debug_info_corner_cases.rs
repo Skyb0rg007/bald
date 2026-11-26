@@ -1,23 +1,18 @@
 #![cfg(target_os = "linux")]
-use std::path::PathBuf;
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new(source: &str, as_args: &[&str]) -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        std::fs::write(dir.join("a.s"), source).unwrap();
-        let out = Command::new("as").args(as_args).args(["a.s", "-o", "a.o"]).current_dir(&dir).output().unwrap();
+        let case = Self::scratch();
+        std::fs::write(case.path("a.s"), source).unwrap();
+        let out = Command::new("as").args(as_args).args(["a.s", "-o", "a.o"]).current_dir(&case.dir).output().unwrap();
         assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
-        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-        Self { _tmp: tmp, dir }
+        std::os::unix::fs::symlink(bald_executable(), case.path("ld")).unwrap();
+        case
     }
 
     fn link(&self, args: &[&str]) {

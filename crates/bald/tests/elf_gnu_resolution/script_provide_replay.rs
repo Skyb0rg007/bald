@@ -1,18 +1,14 @@
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
 
-/// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for `gcc -B`.
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
+/// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for `gcc -B`.
 impl Case {
     fn new() -> Option<Self> {
         if !have(&["gcc", "readelf"]) {
@@ -22,17 +18,12 @@ impl Case {
             eprintln!("skipping: GNU ld 2.44 missing");
             return None;
         }
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         for (sub, target) in [("bald", bald_executable()), ("ref", gnu_ld())] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            std::os::unix::fs::symlink(&target, dir.join(sub).join("ld")).unwrap();
+            std::fs::create_dir_all(case.path(sub)).unwrap();
+            std::os::unix::fs::symlink(&target, case.path(sub).join("ld")).unwrap();
         }
-        Some(Self { _tmp: tmp, dir })
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
+        Some(case)
     }
 
     fn gcc(&self, args: &[&str]) {
@@ -110,7 +101,7 @@ fn gnu_script_definition_over_a_versioned_library_definition_is_exported() {
         let main = std::fs::read_to_string(case.dir.join("main.c")).unwrap();
         case.write(
             "ref.c",
-            &main.replace("extern const char *hook(void);", &format!("extern const char *hook(void){declaration};")),
+            main.replace("extern const char *hook(void);", &format!("extern const char *hook(void){declaration};")),
         );
         case.gcc(&["-O1", "-c", "ref.c"]);
         for assignment in ["PROVIDE(hook = my_hook);", "hook = my_hook;"] {
