@@ -93,7 +93,6 @@ dependencies = [
  "bald-test-support-pe",
  "bald-test-support-relink",
  "bald-test-support-relink-program",
- "bald-test-support-scratch",
  "bald-test-support-wasm-reader",
  "bald-wasm-binary",
  "bald-wasm-frontend",
@@ -17611,13 +17610,6 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-relink-reuse",
-]
-
-[[package]]
-name = "bald-test-support-scratch"
-version = "1.0.0"
-dependencies = [
- "tempfile",
 ]
 
 [[package]]

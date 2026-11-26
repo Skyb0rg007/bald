@@ -61,7 +61,6 @@ bald-test-support-pe = { path = "../bald-test-support-pe" }
 bald-test-support-lto = { path = "../bald-test-support-lto" }
 bald-test-support-lld = { path = "../bald-test-support-lld" }
 bald-test-support-lld-work = { path = "../bald-test-support-lld-work" }
-bald-test-support-scratch = { path = "../bald-test-support-scratch" }
 bald-test-support-cross-tools = { path = "../bald-test-support-cross-tools" }
 bald-test-support-drivers = { path = "../bald-test-support-drivers" }
 bald-test-support-host-tools = { path = "../bald-test-support-host-tools" }
