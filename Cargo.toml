@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["fuzz", "third-party/rayon", "third-party/rayon-core", "third-party/wasmparser", "third-party/yaml-rust2"]
+exclude = ["fuzz", "third-party/rayon", "third-party/rayon-core", "third-party/wasmparser"]
 
 [workspace.package]
 # Package contents; crates with extra build inputs override this list.
@@ -49,7 +49,6 @@ codegen-units = 16
 [patch.crates-io]
 # Development-only differential oracles; see third-party/wasmparser/BALD-PATCH.md.
 wasmparser = { path = "third-party/wasmparser" }
-yaml-rust2 = { path = "third-party/yaml-rust2" }
 
 [workspace.lints.clippy]
 pub_use = "forbid"

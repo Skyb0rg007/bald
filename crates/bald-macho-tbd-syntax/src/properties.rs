@@ -1,14 +1,16 @@
 //! Rare YAML node-property route; ordinary SDK records keep the streaming path.
 use crate::{Lexical, Quote};
 use anyhow::{Context, Result, bail, ensure};
+use bald_llvm_yaml::{NodeId, NodeKind, Stream};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use yaml_rust2::parser::{Event, MarkedEventReceiver, Parser};
-use yaml_rust2::scanner::Marker;
 
 #[derive(Debug)]
 enum Node {
+    /// An empty node, such as the value of `key:`. LLVM's YAMLIO reads it as
+    /// an empty sequence, and not as a scalar.
+    Null,
     Scalar(String),
     Sequence(Vec<Arc<Node>>),
     Mapping(Vec<Arc<Node>>),
@@ -19,7 +21,7 @@ impl Node {
             Self::Mapping(nodes) => nodes.as_chunks::<2>().0.iter().find_map(|pair| {
                 matches!(pair[0].as_ref(), Self::Scalar(name) if name == key).then_some(pair[1].as_ref())
             }),
-            Self::Scalar(_) | Self::Sequence(_) => None,
+            Self::Null | Self::Scalar(_) | Self::Sequence(_) => None,
         }
     }
     fn validate_keys(&self, version: u32, section: &str) -> Result<()> {
@@ -41,90 +43,89 @@ impl Node {
     fn scalar(&self) -> Result<&str> {
         match self {
             Self::Scalar(value) => Ok(value),
-            Self::Sequence(_) | Self::Mapping(_) => bail!("text stub expected scalar"),
+            Self::Null | Self::Sequence(_) | Self::Mapping(_) => bail!("text stub expected scalar"),
         }
     }
     fn sequence(&self) -> Result<&[Arc<Node>]> {
         match self {
             Self::Sequence(value) => Ok(value),
+            Self::Null => Ok(&[]),
             Self::Scalar(_) | Self::Mapping(_) => bail!("text stub expected sequence"),
         }
     }
 }
 
-#[derive(Default)]
-struct Tree {
-    documents: Vec<(Arc<Node>, u32)>,
-    stack: Vec<(Vec<Arc<Node>>, usize, bool)>,
-    anchors: HashMap<usize, Arc<Node>>,
-    root: Option<Arc<Node>>,
-    version: u32,
-    invalid: bool,
-}
-impl Tree {
-    fn insert(&mut self, node: Arc<Node>, anchor: usize) {
-        if anchor != 0 {
-            self.anchors.insert(anchor, Arc::clone(&node));
+/// Containers deeper than this fail the stub.
+const MAX_DEPTH: usize = 128;
+
+/// Each non-empty document's root, with the version its tag implies. A walk
+/// LLVM ends without a diagnostic leaves the next document no root, which
+/// fails the stub as it fails LLVM's YAMLIO.
+fn documents(text: &str) -> Result<Vec<(Arc<Node>, u32)>> {
+    let mut stream = Stream::new(text).with_max_depth(MAX_DEPTH);
+    let mut documents = Vec::new();
+    while stream.next_document() {
+        let root = stream.root();
+        let node = tree(&mut stream, root, &mut HashMap::new());
+        if let Some(error) = stream.error() {
+            bail!("invalid text stub YAML: {error}");
         }
-        if let Some((children, _, _)) = self.stack.last_mut() {
-            children.push(node);
-        } else {
-            self.root = Some(node);
+        let node = node.context("invalid text stub YAML aliases or nesting")?;
+        // LLVM's YAMLIO skips an empty document.
+        if !matches!(node.as_ref(), Node::Null) {
+            let tag = root.map_or("", |root| stream.tag(root));
+            let version = if tag.is_empty() {
+                1
+            } else {
+                tag.strip_prefix("!tapi-tbd-v").and_then(|n| n.parse().ok()).unwrap_or(4)
+            };
+            documents.push((node, version));
         }
     }
-}
-impl MarkedEventReceiver for Tree {
-    fn on_event(&mut self, event: Event, _: Marker) {
-        if self.invalid {
-            return;
-        }
-        match event {
-            Event::DocumentStart => {
-                self.anchors.clear();
-                self.version = 1;
-            }
-            Event::DocumentEnd => {
-                if let Some(root) = self.root.take() {
-                    self.documents.push((root, self.version));
-                }
-            }
-            Event::Scalar(value, _, anchor, _) => {
-                self.insert(Arc::new(Node::Scalar(value)), anchor);
-            }
-            Event::Alias(anchor) => {
-                if let Some(node) = self.anchors.get(&anchor) {
-                    self.insert(Arc::clone(node), 0);
-                } else {
-                    // A container is published only when complete: self/cyclic
-                    // references never create a recursive graph or expand it.
-                    self.invalid = true;
-                }
-            }
-            Event::SequenceStart(anchor, _) => self.stack.push((Vec::new(), anchor, false)),
-            Event::MappingStart(anchor, tag) => {
-                if self.stack.is_empty() {
-                    self.version = tag.as_ref().map_or(1, |tag| {
-                        tag.suffix.strip_prefix("tapi-tbd-v").and_then(|n| n.parse().ok()).unwrap_or(4)
-                    });
-                }
-                self.stack.push((Vec::new(), anchor, true));
-            }
-            Event::SequenceEnd | Event::MappingEnd => {
-                if let Some((nodes, anchor, mapping)) = self.stack.pop() {
-                    if mapping && nodes.len() % 2 != 0 {
-                        self.invalid = true;
-                    } else {
-                        self.insert(
-                            Arc::new(if mapping { Node::Mapping(nodes) } else { Node::Sequence(nodes) }),
-                            anchor,
-                        );
-                    }
-                }
-            }
-            Event::Nothing | Event::StreamStart | Event::StreamEnd => {}
-        }
-        self.invalid |= self.stack.len() > 128;
+    if let Some(error) = stream.error() {
+        bail!("invalid text stub YAML: {error}");
     }
+    Ok(documents)
+}
+
+/// A node's tree; None after a YAML error or an alias to no complete node.
+/// An anchor names its node once the node is complete, so an alias can never
+/// form a cycle, nor be expanded repeatedly.
+fn tree<'a>(
+    stream: &mut Stream<'a>,
+    node: Option<NodeId>,
+    anchors: &mut HashMap<&'a str, Arc<Node>>,
+) -> Option<Arc<Node>> {
+    let node = node?;
+    let tree = match stream.kind(node) {
+        NodeKind::Null => Arc::new(Node::Null),
+        NodeKind::Scalar => Arc::new(Node::Scalar(stream.scalar(node)?.into_owned())),
+        NodeKind::BlockScalar => Arc::new(Node::Scalar(stream.block_scalar(node)?.to_owned())),
+        NodeKind::Alias => return anchors.get(stream.raw(node)?).cloned(),
+        NodeKind::Sequence => {
+            let mut entries = Vec::new();
+            while let Some(entry) = stream.next(node) {
+                entries.push(tree(stream, Some(entry), anchors)?);
+            }
+            Arc::new(Node::Sequence(entries))
+        }
+        NodeKind::Mapping => {
+            let mut pairs = Vec::new();
+            while let Some(entry) = stream.next(node) {
+                let key = stream.key(entry);
+                pairs.push(tree(stream, key, anchors)?);
+                let value = stream.value(entry);
+                pairs.push(tree(stream, value, anchors)?);
+            }
+            Arc::new(Node::Mapping(pairs))
+        }
+        NodeKind::KeyValue => return None,
+    };
+    let anchor = stream.anchor(node);
+    if !anchor.is_empty() {
+        anchors.insert(anchor, Arc::clone(&tree));
+    }
+    Some(tree)
 }
 
 /// Node properties only start after YAML separation or flow punctuation.
@@ -238,11 +239,10 @@ pub fn as_json_with_policy(
     arch: Option<&str>,
     relaxed: impl Fn(usize, &str, &str) -> bool,
 ) -> Result<Value> {
-    let mut tree = Tree::default();
-    Parser::new(text.chars()).load(&mut tree, true).context("invalid text stub YAML")?;
-    ensure!(!tree.invalid && !tree.documents.is_empty(), "invalid text stub YAML aliases or nesting");
+    let documents = documents(text)?;
+    ensure!(!documents.is_empty(), "text stub has no documents");
     let mut libraries = Vec::new();
-    for (index, (node, initial_version)) in tree.documents.into_iter().enumerate() {
+    for (index, (node, initial_version)) in documents.into_iter().enumerate() {
         ensure!(matches!(node.as_ref(), Node::Mapping(_)), "text stub expected document mapping");
         let format = node
             .get("tbd-version")

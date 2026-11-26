@@ -185,3 +185,33 @@ fn yaml_version_unicode_whitespace_is_scalar_content_not_separation() {
         }
     }
 }
+
+// Each expectation was checked against llvm-readtapi 18.
+#[test]
+fn empty_nodes_are_empty_lists_but_not_strings_and_empty_documents_are_skipped() {
+    let base = BASE.replace("current-version: 2.3.4", "current-version: &v 2.3.4");
+    for text in [
+        base.clone() + "    thread-local-symbols:\n",
+        base.replace("  - targets: [ arm64-macos ]\n", "  - targets: [ arm64-macos ]\n    objc-classes:\n"),
+        base.clone() + "...\n---\n...\n",
+    ] {
+        for metadata in [false, true] {
+            let stub = check(&text, metadata).unwrap();
+            assert_eq!(stub.install_name, "/usr/lib/libTest.dylib", "{text}");
+        }
+    }
+    let without = base.replace("symbols: [ _foo ]", "symbols:");
+    assert!(check(&without, false).unwrap().exports == [b"_weak".to_vec()]);
+    let empty = base.replace("install-name: /usr/lib/libTest.dylib", "install-name:");
+    for metadata in [false, true] {
+        assert!(check(&empty, metadata).is_err(), "accepted {empty}");
+    }
+}
+
+#[test]
+fn block_and_multiline_scalars_fold_as_llvm_does() {
+    let base = BASE.replace("current-version: 2.3.4", "current-version: &v 2.3.4");
+    correct(&base.replace("install-name: /usr/lib/libTest.dylib", "install-name: |-\n  /usr/lib/libTest.dylib"));
+    let folded = base.replace("symbols: [ _foo ]", "symbols: [ _foo,\n      _bar ]");
+    assert_eq!(check(&folded, false).unwrap().exports, [b"_foo".to_vec(), b"_bar".to_vec(), b"_weak".to_vec()]);
+}
