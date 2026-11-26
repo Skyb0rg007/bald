@@ -145,10 +145,6 @@ pub fn get_string(var: Var) -> Option<String> {
     std::env::var(var.name()).ok()
 }
 
-pub fn is_set(var: Var) -> bool {
-    get(var).is_some()
-}
-
 /// Remove `var` from this process's environment.
 ///
 /// # Safety

@@ -1,4 +1,3 @@
-use crate::RelocationLayout;
 use bald_args_elf::{ArmOptions, CallNop};
 
 /// A single snapshot shared by both relocation-reuse proof routes. Add an
@@ -19,68 +18,6 @@ pub struct RelocationOptions<'a> {
     pub dead_reloc: &'a [(String, u64)],
 }
 impl<'a> RelocationOptions<'a> {
-    pub fn of(layout: RelocationLayout<'a, '_>) -> Self {
-        // Exhaustive classification makes any added layout field require a cache-proof review.
-        let RelocationLayout {
-            suppress_textrel,
-            report_errors,
-            icf_folded: _,
-            arch: _,
-            segments: _,
-            outsecs: _,
-            placements: _,
-            debug_twins: _,
-            merge: _,
-            values: _,
-            symbol_flags: _,
-            many_merge_frags: _,
-            got: _,
-            got_addr: _,
-            ppc64_toc: _,
-            got_base: _,
-            got_addr_off_global: _,
-            tp_addr: _,
-            tls_vaddr: _,
-            shared,
-            dynamic: _,
-            deletions: _,
-            gp_addr: _,
-            x86_jump_flips: _,
-            branch_routes: _,
-            veneer_route: _,
-            dynamic_addr: _,
-            global_flags: _,
-            files: _,
-            pie,
-            x86_call_nop,
-            x86_relax,
-            lld,
-            noinhibit_exec,
-            arm,
-            arm_cpu_arch,
-            arm_thumb_only,
-            unapplied: _,
-            iplt: _,
-            iplt_resolvers: _,
-            iplt_addr: _, // PPC IFUNC call dependencies are bound by Scope::complete.
-            igot_addr: _,
-            dead_reloc,
-        } = layout;
-        Self {
-            suppress_textrel,
-            report_errors: report_errors.is_some(),
-            lld,
-            noinhibit_exec,
-            arm,
-            arm_cpu_arch,
-            arm_thumb_only,
-            x86_relax,
-            x86_call_nop,
-            pie,
-            shared,
-            dead_reloc,
-        }
-    }
     /// Fixed-width policy words avoid Debug formatting and allocation on
     /// every transformed section, including non-ARM sections.
     pub fn words(self) -> [u64; 2] {

@@ -98,12 +98,6 @@ pub fn save(cache: &Path, output: &Path, map: &Path, manifest: u64) {
     }
 }
 
-/// Withdraw the record of a generation that was published and then rolled
-/// back (see `OutputTransaction::after_publish`).
-pub fn retract(cache: &Path) {
-    let _ = std::fs::remove_file(path(cache));
-}
-
 /// Retain a bounded artifact payload, sealed to image and input generation.
 /// The caller encodes any artifact paths or formats needed for replay.
 pub fn save_payload(cache: &Path, output: &Path, payload: &[u8], manifest: u64) -> Option<()> {

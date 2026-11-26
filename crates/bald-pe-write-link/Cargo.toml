@@ -27,6 +27,7 @@ bald-pe-coff-symtab = { path = "../bald-pe-coff-symtab" }
 rustc-hash.workspace = true
 bald-pe-incr-reserve = { path = "../bald-pe-incr-reserve" }
 bald-pe-incr-record = { path = "../bald-pe-incr-record" }
+bald-pe-incr-ordered-merges = { path = "../bald-pe-incr-ordered-merges" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-section-discovery = { path = "../bald-pe-section-discovery" }
 bald-pe-section-plan = { path = "../bald-pe-section-plan" }

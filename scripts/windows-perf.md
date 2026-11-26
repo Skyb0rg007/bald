@@ -54,6 +54,10 @@ The checkout is pinned at `775573f259685e606bca03d8e1fea309ec1c9f58` under
 installer's `OptionId.WindowsDesktopDebuggers` feature; the VS component alone
 does not supply `dbghelp.dll`.
 
+`scripts/prepare-windows-chromium.ps1` does all of this section's steps,
+including the build below (about two hours at `-j 32`; googlesource.com
+rate-limits parallel fetches, so it syncs with four jobs and retries).
+
 On a fresh machine, clone
 `https://chromium.googlesource.com/chromium/tools/depot_tools.git` and run
 `fetch --no-history --nohooks chromium` in the parent directory. Record the
@@ -259,7 +263,10 @@ arm the harness waits, untimed, for that worker to finish: an arm that
 started beside it measured 0.6 s slow. Step 0 clears every arm's output, so
 it is a fresh link even after an earlier replay; one untimed link per arm
 first keeps step 0's first arm from also paying the linker's first start.
-Samples are diagnostic only: each link runs once. Reboot first: a fresh
+Each link runs once per replay; for a scored table, run five replays
+with `--order-offset 0` to `4` (each arm then takes the fresh link first
+once) and combine their `replay.json` reports with
+`summarize-incremental-windows.py`. Reboot first: a fresh
 link's 16 GB of large pages took 0.25-0.8 s to obtain, depending on what ran
 just before.
 
@@ -274,6 +281,12 @@ archive members again.
 `--stats` reports PDB collection, type merging, names, module writing, symbol
 indexes, streams and MSF serialization as separate phases. For sampled CPU
 stacks and page faults, see [Native Windows CPU and page-fault profiles](windows-cpu-stacks.md).
+
+A link's CPU hot spots can also be studied off the box: add
+`/reproduce:<tar>` to the captured command, copy the tar, and replay its
+`response.txt` with Bald on Linux (named `lld-link`). File mapping, page
+faults and large pages behave differently there, so check any timing on
+Windows.
 
 ## Windows-specific output and allocation
 
