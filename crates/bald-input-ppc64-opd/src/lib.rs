@@ -68,7 +68,10 @@ fn append(out: &mut [u8], len: &mut usize, bytes: &[u8]) -> Result<usize> {
 /// Move a section's bytes, plus `suffix`, to the end of the image.
 fn extend_section(out: &mut [u8], len: &mut usize, header: &mut Shdr, suffix: &[u8]) -> Result<()> {
     let (offset, size) = (header.sh_offset as usize, header.sh_size as usize);
-    let mut bytes = out[offset..offset + size].to_vec();
+    let mut bytes = out
+        .get(offset..offset.checked_add(size).context("ppc64 .opd rewrite: a section is outside the file")?)
+        .context("ppc64 .opd rewrite: a section is outside the file")?
+        .to_vec();
     bytes.extend_from_slice(suffix);
     header.sh_offset = append(out, len, &bytes)? as u64;
     header.sh_size = bytes.len() as u64;
@@ -182,7 +185,7 @@ pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: boo
     // as LLD refuses declared ELFv1. A relocatable output stays as LLD has it.
     if ehdr.e_flags & EF_PPC64_ABI == 0
         && (!lld || code_aliases)
-        && headers.iter().any(|h| h.sh_size != 0 && c_str(out, names + h.sh_name as usize) == b".opd")
+        && headers.iter().any(|h| h.sh_size != 0 && c_str(out, names.saturating_add(h.sh_name as usize)) == b".opd")
     {
         ehdr.e_flags |= 1;
         out[..size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&ehdr));
@@ -195,7 +198,7 @@ pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: boo
                 && ehdr.e_flags & EF_PPC64_ABI != 2
                 && h.sh_type == SHT_PROGBITS
                 && h.sh_flags & SHF_GROUP == 0
-                && c_str(out, names + h.sh_name as usize) == b".opd"
+                && c_str(out, names.saturating_add(h.sh_name as usize)) == b".opd"
         })
         .collect();
     // Only a table the rewrite may change is parsed (and written back): one
@@ -290,7 +293,7 @@ impl Object {
             .syms
             .iter()
             .filter(|s| s.st_shndx != SHN_UNDEF)
-            .map(|s| c_str(out, base + s.st_name as usize))
+            .map(|s| c_str(out, base.saturating_add(s.st_name as usize)))
             .collect();
         let headers = &self.headers;
         let entries: std::collections::HashMap<_, _> = self
@@ -306,7 +309,7 @@ impl Object {
             if symbol.st_info >> 4 == 0 || !opds.contains(&usize::from(symbol.st_shndx)) {
                 continue;
             }
-            let name = c_str(out, base + symbol.st_name as usize);
+            let name = c_str(out, base.saturating_add(symbol.st_name as usize));
             if name.is_empty() || name[0] == b'.' {
                 continue;
             }
@@ -504,7 +507,7 @@ impl Object {
             .iter()
             .enumerate()
             .skip(first_global)
-            .find(|(_, s)| c_str(data, strtab.sh_offset as usize + s.st_name as usize) == b".TOC.");
+            .find(|(_, s)| c_str(data, (strtab.sh_offset as usize).saturating_add(s.st_name as usize)) == b".TOC.");
         let (index, added) = match existing {
             Some((index, _)) => (index, false),
             None => {
@@ -770,6 +773,34 @@ mod tests {
         let len = out.len();
         out.resize(len + 4096, 0);
         assert!(prepare(&mut out, len, "t").is_err());
+    }
+
+    #[test]
+    fn out_of_file_name_tables_are_not_a_panic() {
+        // Section and symbol names read from tables placed past the address
+        // space: no `.opd` is found and nothing overflows.
+        for (index, field) in [(8, 24), (7, 24)] {
+            let mut out = object();
+            let ehdr: Ehdr = read(&out, 0).unwrap();
+            let at = ehdr.e_shoff as usize + index * 64 + field;
+            out[at..at + 8].copy_from_slice(&(u64::MAX - 0x10).to_le_bytes());
+            out[48..52].copy_from_slice(&0u32.to_le_bytes());
+            let len = out.len();
+            out.resize(len + 4096, 0);
+            let _ = prepare(&mut out, len, "t");
+        }
+    }
+
+    #[test]
+    fn an_out_of_file_section_is_an_error_when_moved() {
+        let mut out = vec![0u8; 64];
+        let mut len = 32;
+        let mut header = header(0, SHT_SYMTAB_SHNDX, 0, (0, 0), 0, 0);
+        header.sh_offset = 0xffff_ffff_0000_0000;
+        assert!(extend_section(&mut out, &mut len, &mut header, &[0; 4]).is_err());
+        header.sh_offset = u64::MAX;
+        header.sh_size = 2;
+        assert!(extend_section(&mut out, &mut len, &mut header, &[0; 4]).is_err());
     }
 
     #[test]
