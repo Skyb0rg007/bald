@@ -6,6 +6,7 @@ mod eh_frame_reference_past_merge_section;
 mod fuzzer_found_inputs;
 mod huge_object_relocation_errors;
 mod lld_malformed_section_groups;
+mod overflowing_options_and_em_none_inputs;
 mod pc_relative_to_absolute_file_symbol;
 mod record_domains;
 mod script_address_overflow_errors;

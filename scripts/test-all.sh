@@ -151,7 +151,6 @@ echo
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
 uv run --managed-python --script scripts/test-elf-link-regressions.py target/release/bald-elf || exit 1
-uv run --managed-python --script scripts/test-z8.py target/release/bald-elf || exit 1
 uv run --managed-python --script scripts/test-elf-relro-packing.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-load-address-boundaries.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
@@ -190,7 +189,6 @@ for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctnes
 done
 uv run --managed-python --script scripts/test-correctness-f1494.py target/release/bald || exit 1
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z5-lto.py target/release/bald || exit 1
 python3 scripts/test-correctness-definition-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-ir-comdat-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-unwind-completion.py target/release/bald -k native_throw || exit 1

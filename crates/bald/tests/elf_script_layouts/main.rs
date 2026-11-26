@@ -54,6 +54,7 @@ mod runtime_read_scripts;
 mod runtime_read_shared_scripts;
 mod script_alias_storage;
 mod script_aliases;
+mod script_arithmetic_and_assignment_depth;
 mod script_contents_harness;
 mod script_definition_metadata;
 mod script_input_lookup;
