@@ -4,11 +4,15 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::lld_pairs::LldPairs;
+use bald_test_support_base::fs::make_file_link;
+use bald_test_support_macho::image::{MachoSection, c_str, le32};
+use bald_test_support_macho::lld_pairs::{Image, LldPairs};
 use bald_test_support_macho::macho::Md;
 use bald_test_support_macho::macho::assert_success;
 use bald_test_support_macho::macho::llvm_tool;
 use bald_test_support_macho::tbd::{Tbd, stub_sdk};
+use std::cell::Cell;
+use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -150,4 +154,136 @@ pub(crate) fn llvm_archive(path: &Path, members: &[&Path]) -> PathBuf {
     let out = llvm_tool("llvm-ar").arg("rcs").arg(path).args(members).output().unwrap();
     assert_success(&out, "llvm-ar");
     path.to_owned()
+}
+
+/// Links from one scratch directory, the linkers' working directory, by
+/// bald (as an `ld64.lld` link) and the reference ld64.lld, as `-arch <arch>
+/// -platform_version <platform> -no_uuid -L. -lSystem <inputs> <flags>`
+/// against a libSystem stub for macOS and Mac Catalyst.
+pub(crate) struct Ld64Pairs {
+    pub(crate) md: Md,
+    serial: Cell<u32>,
+}
+
+pub(crate) const MACOS13: [&str; 3] = ["macos", "13", "13"];
+
+impl Ld64Pairs {
+    pub(crate) fn new() -> Self {
+        let t = Ld64Pairs { md: Md::new(), serial: Cell::new(0) };
+        make_file_link(bald_executable(), t.path("ld64.lld")).unwrap();
+        t.system(
+            "[ arm64-macos, x86_64-macos, arm64-maccatalyst, x86_64-maccatalyst ]",
+            "dyld_stub_binder, __tlv_bootstrap",
+        );
+        t
+    }
+
+    fn next(&self) -> u32 {
+        self.serial.set(self.serial.get() + 1);
+        self.serial.get()
+    }
+
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.md.path(name)
+    }
+
+    /// Write the libSystem stub for `targets` (a bracketed list) exporting `symbols`.
+    pub(crate) fn system(&self, targets: &str, symbols: &str) {
+        Tbd::new("/usr/lib/libSystem.B.dylib", symbols).targets(targets).write(self.path("libSystem.tbd"));
+    }
+
+    pub(crate) fn write(&self, name: &str, bytes: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.path(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// Compile `source` (extension `suffix`) for `target` with `flags`.
+    pub(crate) fn compile(&self, target: &str, source: &str, flags: &[&str], suffix: &str) -> PathBuf {
+        let name = format!("input{}.{suffix}", self.next());
+        self.md.compile(&["clang", "-target", target], &name, source, flags)
+    }
+
+    /// Compile C for `<arch>-apple-macos13` at -O1, with `extra` flags.
+    pub(crate) fn c(&self, arch: &str, source: &str, extra: &[&str]) -> PathBuf {
+        self.compile(&format!("{arch}-apple-macos13"), source, &[&["-O1"], extra].concat(), "c")
+    }
+
+    /// Assemble `source` for arm64-apple-macos13.
+    pub(crate) fn asm(&self, source: &str) -> PathBuf {
+        self.compile("arm64-apple-macos13", source, &[], "s")
+    }
+
+    /// Run ld64.lld (`reference`) or bald with `args`, requiring `success`
+    /// and no panic; its stderr.
+    pub(crate) fn run(&self, reference: bool, args: &[&OsStr], success: bool) -> String {
+        let linker = if reference { bald_test_support_macho::macho::ld64() } else { self.path("ld64.lld") };
+        let out = Command::new(&linker)
+            .current_dir(self.md.dir.path())
+            .env("BALD_CACHE", "0")
+            .env("BALD_THREADS", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.success(), success, "{} {args:?}:\n{stderr}", linker.display());
+        assert!(!stderr.contains("panicked at"), "{args:?}:\n{stderr}");
+        stderr
+    }
+
+    /// Link for `arch` and `platform`, requiring `success`; the output path.
+    pub(crate) fn link_as(
+        &self,
+        reference: bool,
+        arch: &str,
+        platform: [&str; 3],
+        inputs: &[&Path],
+        flags: &[&str],
+        success: bool,
+    ) -> PathBuf {
+        let out = self.path(&format!("output{}", self.next()));
+        let mut args: Vec<&OsStr> = ["-arch", arch, "-platform_version"].map(OsStr::new).to_vec();
+        args.extend(platform.map(OsStr::new));
+        args.extend(["-no_uuid", "-L.", "-lSystem"].map(OsStr::new));
+        args.extend(inputs.iter().map(|p| p.as_os_str()));
+        args.extend(flags.iter().map(OsStr::new));
+        args.extend([OsStr::new("-o"), out.as_os_str()]);
+        self.run(reference, &args, success);
+        out
+    }
+
+    /// An arm64 macOS 13 link that must succeed.
+    pub(crate) fn link(&self, reference: bool, inputs: &[&Path], flags: &[&str]) -> Image {
+        Image::read(&self.link_as(reference, "arm64", MACOS13, inputs, flags, true))
+    }
+
+    /// An arm64 macOS 13 link that must fail.
+    pub(crate) fn fails(&self, reference: bool, inputs: &[&Path], flags: &[&str]) {
+        self.link_as(reference, "arm64", MACOS13, inputs, flags, false);
+    }
+}
+
+/// The section whose header names `segment,name`.
+pub(crate) fn header_section(image: &Image, segment: &str, name: &str) -> Option<MachoSection> {
+    image.sections().into_iter().find(|s| s.segment == segment && s.name == name)
+}
+
+/// The bytes of section `segment,name`; none for a zerofill section.
+pub(crate) fn section_bytes(image: &Image, segment: &str, name: &str) -> Vec<u8> {
+    let s = header_section(image, segment, name).unwrap_or_else(|| panic!("no {segment},{name}"));
+    if s.flags & 0xff == 1 {
+        return Vec::new();
+    }
+    image.data[s.file_offset as usize..][..s.size as usize].to_vec()
+}
+
+/// The string a load command (a dylib or install-name one) points at.
+pub(crate) fn command_string(command: &[u8]) -> String {
+    c_str(command, le32(command, 8) as usize)
+}
+
+/// The names of the function and static stabs.
+pub(crate) fn debug_map_names(image: &Image) -> Vec<String> {
+    image.stabs().into_iter().filter(|s| [0x24, 0x26].contains(&s.n_type)).map(|s| s.name).collect()
 }

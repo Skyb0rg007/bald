@@ -1,4 +1,5 @@
 use crate::support::{macho_tools, macos11_pairs};
+use bald_test_support_macho::macho::objdump;
 
 const MH_TWOLEVEL: u32 = 0x80;
 
@@ -57,6 +58,34 @@ fn suppress_and_warning_require_a_flat_namespace() {
                 ] {
                     t.link_ok(arch, reference, &[&obj], &[&["-dylib"], valid].concat());
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn flat_namespace_aliases_are_bound_by_alias_name() {
+    if !macho_tools() {
+        return;
+    }
+    let t = macos11_pairs();
+    for (arch, call) in [("arm64", "bl"), ("x86_64", "callq")] {
+        let source = format!(".text\n.globl _real,_main\n_real:ret\n_main:{call} _alias\nret\n.data\n.quad _alias\n");
+        let obj = t.asm(arch, &source);
+        for reference in [false, true] {
+            for filtering in [&[][..], &["-exported_symbol", "_alias"]] {
+                let aliases = ["-alias", "_middle", "_alias", "-alias", "_real", "_middle"];
+                let flags = [&["-dylib", "-flat_namespace", "-undefined", "dynamic_lookup"][..], &aliases, filtering];
+                let (out, _) = t.link(arch, reference, &[&obj], &flags.concat(), true);
+                let binds = objdump(&["--macho", "--bind", "--lazy-bind"], &out.unwrap());
+                assert!(
+                    binds.lines().any(|l| l
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .windows(2)
+                        .any(|w| w == ["flat-namespace", "_alias"])),
+                    "{arch} {filtering:?} reference={reference}:\n{binds}"
+                );
             }
         }
     }
