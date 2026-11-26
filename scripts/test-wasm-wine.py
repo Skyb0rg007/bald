@@ -30,6 +30,7 @@ def main():
     assert wine, 'Wine is required'
     env = {**os.environ, 'WINEPREFIX': str(a.prefix.resolve()), 'WINEDEBUG': '-all', 'BALD_THREADS': '2'}
     env.pop('BALD_LTO_ADAPTER', None)
+    env.pop('TMPDIR', None)  # Wine 9.0 aborts at start-up when it is set.
     # Wine's standard Z: mapping exposes the host filesystem. Query winepath
     # rather than assuming a drive mapping in the supplied prefix.
     def windows(path):

@@ -571,6 +571,7 @@ def main():
         wine_env = os.environ.copy()
         wine_env.update({"WINEPREFIX": wine_prefix, "WINEARCH": "win64",
                          "WINEDEBUG": "-all"})
+        wine_env.pop("TMPDIR", None)  # Wine 9.0 aborts at start-up when it is set.
     try:
         semantic_cases, semantic_skipped = make_semantic_cases(root, have)
     except RuntimeError as error:

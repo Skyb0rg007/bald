@@ -311,7 +311,8 @@ impl Format for Pe {
             Command::new(&exe)
         } else {
             let mut command = Command::new("wine");
-            command.arg(&exe).env("WINEDEBUG", "-all");
+            // Wine 9.0 aborts at start-up when TMPDIR is set.
+            command.arg(&exe).env("WINEDEBUG", "-all").env_remove("TMPDIR");
             command
         };
         Some(checked(&mut command, 120))
