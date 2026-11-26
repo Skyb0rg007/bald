@@ -20,7 +20,7 @@ fn wasm_relocatable_names_every_function() {
     std::fs::write(dir.join("u.c"), "int wk(void) { return 2; }\n").unwrap();
     for name in ["t", "u"] {
         let cc = Command::new("clang")
-            .current_dir(&dir)
+            .current_dir(dir)
             .args(["--target=wasm32", "-O1", "-c", &format!("{name}.c"), "-o", &format!("{name}.o")])
             .status();
         if !cc.is_ok_and(|status| status.success()) {
@@ -29,7 +29,7 @@ fn wasm_relocatable_names_every_function() {
         }
     }
     let out = Command::new(bald_executable())
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(["-flavor", "wasm", "-r", "t.o", "u.o", "-o", "r.o"])
         .output()

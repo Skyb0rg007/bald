@@ -59,7 +59,7 @@ fn lld_thinlto_index_only_suffix_replace_renames_archive_members() {
     std::fs::write(dir.join("member.c"), "int member(int x) { return x - 1; }\n").expect("write member.c");
     run_ok(dir, Path::new("clang"), &["-O2", "-flto=thin", "-c", "main.c", "member.c"]);
     run_ok(dir, Path::new("llvm-ar"), &["rcs", "libm.a", "member.o"]);
-    let bald = bald_as(&dir, "ld.lld");
+    let bald = bald_as(dir, "ld.lld");
 
     let mut results = Vec::new();
     for linker in [&reference, &bald] {
@@ -124,7 +124,7 @@ fn lld_lto_emit_asm_names_archive_member_modules_like_lld() {
         .expect("write m.c");
     run_ok(dir, Path::new("clang"), &["-O2", "-flto=thin", "-c", "m.c"]);
     run_ok(dir, Path::new("llvm-ar"), &["rcs", "lib.a", "x/util.o", "y/util.o"]);
-    let bald = bald_as(&dir, "ld.lld");
+    let bald = bald_as(dir, "ld.lld");
 
     let mut results = Vec::new();
     for (linker, output) in [(&reference, "ref"), (&bald, "bald")] {
@@ -164,7 +164,7 @@ fn lld_thinlto_empty_old_suffix_renames_each_object_once() {
     std::fs::write(dir.join("unused.c"), "int unused(void) { return 17; }\n").unwrap();
     run_ok(dir, Path::new("clang"), &["-O1", "-flto=thin", "-c", "main.c", "member.c", "unused.c"]);
     run_ok(dir, Path::new("llvm-ar"), &["rcs", "libm.a", "member.o", "unused.o"]);
-    let bald = bald_as(&dir, "ld.lld");
+    let bald = bald_as(dir, "ld.lld");
     let mut results = Vec::new();
     for linker in [&reference, &bald] {
         for name in index_files(dir) {

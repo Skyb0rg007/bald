@@ -30,7 +30,7 @@ fn macho_sectcreate_into_linker_segments_is_refused() {
     std::fs::write(dir.join("blob"), b"data").unwrap();
     for segment in ["__LINKEDIT", "__PAGEZERO"] {
         let out = Command::new(bald_executable())
-            .current_dir(&dir)
+            .current_dir(dir)
             .env("BALD_CACHE", "0")
             .args(["-flavor", "darwin", "-arch", "arm64", "-platform_version", "macos", "13", "13"])
             .args(["-sectcreate", segment, "__blob", "blob", "missing.o", "-o", "/dev/null"])

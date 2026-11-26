@@ -85,7 +85,7 @@ fn lld_undefined_glob_keeps_weak_reference_insertion_of_a_member_extracted_while
         expected, "rc=Some(0) register zlib\nregister gzip\ncore: zlib plugin present\n",
         "LLD 23 output changed"
     );
-    let bald_link = bald_as(&dir, "ld.lld");
+    let bald_link = bald_as(dir, "ld.lld");
     let actual = clang_link_and_run(dir, &bald_link, "prog_bald", &args);
     assert_eq!(actual, expected, "a weak reference read from an extracted member is inserted before later archives");
 }

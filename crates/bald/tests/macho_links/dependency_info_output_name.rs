@@ -13,13 +13,13 @@ fn macho_dependency_info_names_dev_null() {
     let dir = t.dir.path();
     std::fs::write(dir.join("a.s"), ".globl _f\n_f: ret\n").unwrap();
     let mc = Command::new("llvm-mc")
-        .current_dir(&dir)
+        .current_dir(dir)
         .args(["-triple=arm64-apple-macos13", "-filetype=obj", "a.s", "-o", "a.o"])
         .status()
         .unwrap();
     assert!(mc.success());
     let out = Command::new(bald_executable())
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(["-flavor", "darwin", "-arch", "arm64", "-platform_version", "macos", "13", "13", "-r", "a.o"])
         .args(["-o", "/dev/null", "-dependency_info", "dep.bin"])

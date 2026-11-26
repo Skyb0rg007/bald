@@ -18,13 +18,13 @@ fn macho_arm64_got_load_of_local_definition_needs_no_slot() {
     )
     .unwrap();
     let mc = Command::new("llvm-mc")
-        .current_dir(&dir)
+        .current_dir(dir)
         .args(["-triple=arm64-apple-macos13", "-filetype=obj", "m.s", "-o", "m.o"])
         .status()
         .unwrap();
     assert!(mc.success());
     let out = Command::new(bald_executable())
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args([
             "-flavor",
@@ -44,7 +44,7 @@ fn macho_arm64_got_load_of_local_definition_needs_no_slot() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let run = |args: &[&str]| {
-        String::from_utf8(Command::new("llvm-objdump").current_dir(&dir).args(args).output().unwrap().stdout).unwrap()
+        String::from_utf8(Command::new("llvm-objdump").current_dir(dir).args(args).output().unwrap().stdout).unwrap()
     };
     assert!(!run(&["--macho", "--section-headers", "out"]).contains("__got"));
     let code = run(&["-d", "--macho", "out"]);

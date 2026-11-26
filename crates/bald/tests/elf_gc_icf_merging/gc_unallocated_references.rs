@@ -35,7 +35,7 @@ fn symtab_names(file: &Path) -> Vec<String> {
 }
 
 fn link(dir: &Path, personality: &str, extra: &[&str]) -> Vec<String> {
-    let linker = bald_as(&dir, personality);
+    let linker = bald_as(dir, personality);
     let output = dir.join(format!("{personality}{}.out", extra.join("")));
     let status = Command::new(&linker)
         .args(["--gc-sections", "-pie"])

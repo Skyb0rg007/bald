@@ -20,14 +20,14 @@ fn macho_relocatable_keeps_optimization_hints() {
     .unwrap();
     for name in ["a", "b"] {
         let mc = Command::new("llvm-mc")
-            .current_dir(&dir)
+            .current_dir(dir)
             .args(["-triple=arm64-apple-macos13", "-filetype=obj", &format!("{name}.s"), "-o", &format!("{name}.o")])
             .status()
             .unwrap();
         assert!(mc.success());
     }
     let out = Command::new(bald_executable())
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("BALD_CACHE", "0")
         .args(["-flavor", "darwin", "-arch", "arm64", "-platform_version", "macos", "13", "13", "-r", "a.o", "b.o"])
         .args(["-o", "r.o"])
@@ -35,7 +35,7 @@ fn macho_relocatable_keeps_optimization_hints() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let hints =
-        Command::new("llvm-objdump").current_dir(&dir).args(["--macho", "--link-opt-hints", "r.o"]).output().unwrap();
+        Command::new("llvm-objdump").current_dir(dir).args(["--macho", "--link-opt-hints", "r.o"]).output().unwrap();
     let hints = String::from_utf8(hints.stdout).unwrap();
     // _main follows a.o's 8 bytes of code.
     assert!(hints.contains("AdrpLdrGotLdr"), "{hints}");
