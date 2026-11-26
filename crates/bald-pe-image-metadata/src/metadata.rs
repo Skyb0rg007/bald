@@ -713,7 +713,7 @@ fn tls_directory(
                 .rva
                 .checked_sub(section.rva)
                 .and_then(|offset| offset.checked_add(size))
-                .is_some_and(|end| end <= section.size),
+                .is_some_and(|end| end <= section.raw_size()),
         "TLS directory extends past its initialized output section"
     );
     if let Some((object, symbol)) = definition.source() {
@@ -721,7 +721,9 @@ fn tls_directory(
         let symbol = &object.symbols[symbol];
         let section = &object.sections[symbol.section_number as usize - 1];
         ensure!(
-            u64::from(symbol.value) + size <= u64::from(section.size_of_raw_data),
+            section.pointer_to_raw_data != 0
+                && section.characteristics & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                && u64::from(symbol.value) + size <= u64::from(section.size_of_raw_data),
             "TLS directory extends past its containing input section"
         );
     }
@@ -763,8 +765,11 @@ fn set_tls_alignment(
     }
     let align = alignments.into_iter().max().unwrap_or(0).min(8192);
     let section = &prepared.outsecs[directory.out.index()];
+    // `tls_directory` has already bounded the directory by the section's
+    // initialized bytes; never patch beyond them into a neighbour.
     let Some(at) = (directory.rva + if i386 { 20 } else { 36 })
         .checked_sub(section.rva)
+        .filter(|&offset| offset + 4 <= section.raw_size())
         .and_then(|offset| usize::try_from(section.file_off + offset).ok())
     else {
         return providers;
