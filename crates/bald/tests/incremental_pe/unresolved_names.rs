@@ -37,5 +37,5 @@ fn a_new_unused_undefined_name_fails_as_a_full_link_does() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success() && stderr.contains("undefined symbol `_fltused`"), "{stderr}");
-    assert!(stderr.contains("a changed object needs a name nothing defines"), "{stderr}");
+    assert!(stderr.contains("which the image does not define"), "{stderr}");
 }
