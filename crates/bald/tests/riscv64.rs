@@ -2412,10 +2412,8 @@ fn shared_library_pcrel_pairs_address_an_ifunc_through_one_target() {
     let (plt_start, plt_end) = readelf_sections(&image)[".plt"];
     let bar = sym_addr(&image, "bar");
     let bytes = read_at_va(&image, bar, 8);
-    let (auipc, addi) = (
-        u32::from_le_bytes(bytes[..4].try_into().unwrap()),
-        u32::from_le_bytes(bytes[4..].try_into().unwrap()),
-    );
+    let (auipc, addi) =
+        (u32::from_le_bytes(bytes[..4].try_into().unwrap()), u32::from_le_bytes(bytes[4..].try_into().unwrap()));
     let target = bar
         .wrapping_add_signed(i64::from((auipc & 0xffff_f000) as i32))
         .wrapping_add_signed(i64::from((addi as i32) >> 20));

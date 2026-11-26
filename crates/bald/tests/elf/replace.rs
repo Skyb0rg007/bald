@@ -5281,3 +5281,29 @@ fn removed_thread_locals_leave_the_geometry_of_a_cold_link() {
         }
     }
 }
+
+/// A non-PIE executable hashes its canonical PLT entries, imports whose
+/// addresses it publishes, before the names it defines: an edit that
+/// exports a name more rebuilds the table with them among the hashed
+/// entries, where the loader still finds them.
+#[test]
+fn a_non_pie_images_canonical_plt_entries_stay_hashed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let flags = ["-O0", "-fno-pie", "-fasynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections"];
+    let main = "#include <stdio.h>\nint value(int);\nint main(int argc, char **argv) {\n\
+                int (*volatile say)(const char *) = puts; (void)argv;\n\
+                say(\"hi\"); printf(\"%d %d\\n\", value(argc), say == puts); return 0; }\n";
+    let value = |extra: &str| format!("{extra}int value(int x) {{ return x * 3; }}\n");
+    let inputs = [t.obj("main.c", main, &flags), t.obj("value.c", &value(""), &flags)];
+    let link_flags = ["-no-pie", "-rdynamic"];
+    assert_eq!(route(&driver_relink(&t, &link_flags, "out", "out", &inputs)), "full");
+    t.obj("value.c", &value("int exported_too(int y) { return y + 1; }\n"), &flags);
+    let log = driver_relink(&t, &link_flags, "out", "out", &inputs);
+    assert_eq!(route(&log), "replace", "{log}");
+    driver_relink(&t, &link_flags, "out", "fresh", &inputs);
+    assert_eq!(stdout(&t.path("out"), &[]), stdout(&t.path("fresh"), &[]));
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+}
