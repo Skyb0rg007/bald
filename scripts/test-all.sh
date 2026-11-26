@@ -151,7 +151,7 @@ echo
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
-for suite in test-correctness-fourth-ten-elf.py\
+for suite in test-correctness-fourth-ten-elf.py \
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
              test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
