@@ -345,5 +345,12 @@ class FoldContracts(symbols.CoffSymbols):
                             self.assertEqual(struct.unpack_from('<Q',code,at+8)[0],image.address('.data'))
 
 
+def load_tests(loader, tests, pattern):
+    # The base classes' own tests run from their own harnesses.
+    names = loader.testNamePatterns or ['*']
+    return unittest.TestSuite(case(n) for case in (ImportContracts, FoldContracts) for n in case.__dict__
+                              if n.startswith('test_') and any(__import__('fnmatch').fnmatch(n, p) for p in names))
+
+
 if __name__ == '__main__':
     unittest.main()

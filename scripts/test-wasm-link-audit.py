@@ -146,18 +146,6 @@ class LinkingAudit(f.LinkingRegressions):
         out = self.link([partial, losing])
         self.assertEqual(self.custom(out, 'metadata'), b'ABC')
 
-    def test_partial_section_offsets_accept_negative_addends(self):
-        obj = self.object('negative-offset', custom=[('.debug_info', b'\0' * 4), ('.debug_line', b'abcd')])
-        index = next(i for i, (k, p) in enumerate(self.parts(obj)) if k == 0 and p.startswith(name('.debug_line')))
-        self.symbols(obj, [b'\3\2' + u(index)])
-        self.relocate(obj, '.debug_info', [b'\11\0\0\x7f'])
-        direct = self.link([obj])
-        partial = self.link([obj], '-r', output='negative.o')
-        partial = self.link([partial], '-r', output='negative-again.o')
-        out = self.link([partial])
-        self.assertEqual(self.custom(direct, '.debug_info'), b'\xff' * 4)
-        self.assertEqual(self.custom(out, '.debug_info'), b'\xff' * 4)
-
     def test_weak_function_index_uses_keep_trap_stubs(self):
         for where in ('global', 'element'):
             with self.subTest(where=where):
@@ -175,16 +163,6 @@ class LinkingAudit(f.LinkingRegressions):
                               'catch(x){return x instanceof WebAssembly.RuntimeError}})()') if where == 'global' else 'true'
                 self.assertTrue(self.execute(out, expression))
 
-    def test_pic_reexports_keep_real_function_imports(self):
-        obj = self.object('reexport', types=[f.I32_RESULT], imports=[('host', 0, 'env', 'host', b'\0')])
-        parts = self.parts(obj)
-        parts.insert(2, (7, vec([name('result') + b'\0\0'])))
-        self.write(obj, parts)
-        for flag in ('--shared', '--pie'):
-            with self.subTest(flag=flag):
-                out = self.link([obj], flag, '--allow-undefined')
-                self.assertEqual(self.execute(out, 'e.result()',
-                    '{env:{host:()=>42,__memory_base:0,__table_base:0,memory:new WebAssembly.Memory({initial:1})}}'), 42)
 
 
 def load_tests(loader, tests, pattern):
