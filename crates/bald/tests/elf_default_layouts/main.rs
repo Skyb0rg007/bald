@@ -27,6 +27,7 @@ mod insert_bound_replay;
 mod insert_bounds_and_thumb_aliases;
 mod insert_cursor;
 mod insert_fragments;
+mod insert_linker_generated_sections;
 mod insert_relro_replay_neighbours;
 mod insert_sorting;
 mod lld_insert_dlopen_and_priority;
