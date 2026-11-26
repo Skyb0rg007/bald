@@ -2,24 +2,12 @@
 
 use crate::support::cc;
 use crate::support::run_ok;
-use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, have};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A scratch directory with `bald/ld` (bald's GNU personality) and `ref/ld`
-/// (GNU ld 2.44, when installed), for `gcc -B`.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("bald-audit21-gnudemand-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    for sub in ["bald", "ref"] {
-        std::fs::create_dir_all(dir.join(sub)).unwrap();
-    }
-    std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
-    if gnu_ld().is_file() {
-        std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
-    }
-    dir
+    crate::support::scratch(&format!("bald-audit21-gnudemand-{name}"))
 }
 
 fn gcc_link(dir: &Path, linker: &str, args: &[&str]) {

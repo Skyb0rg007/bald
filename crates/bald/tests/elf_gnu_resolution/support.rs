@@ -1,6 +1,7 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::tools_available;
 use bald_test_support_host_tools::{gnu_ld, ok, works};
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -70,6 +71,92 @@ pub(crate) fn needed(path: &Path) -> Vec<String> {
         .filter(|name| *name != "libc.so.6")
         .map(str::to_owned)
         .collect()
+}
+
+/// Writes `files` into a fresh directory, compiles every `.c` file with
+/// `gcc -O1 -c` (`.fpic.c` files with `-fPIC`), runs `prepare` (archives,
+/// shared libraries; `gcc` steps use GNU ld) and links `gcc <args>` with GNU
+/// ld 2.44 (`args[0]`) and with bald (`args[1]`). Returns, per linker, the
+/// program's output or `link failed: <stderr>`.
+pub(crate) fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: [&[&str]; 2]) -> Option<[String; 2]> {
+    if !tools_available(&["gcc", "ar"]) {
+        return None;
+    }
+    let Some(reference) = reference_gnu_ld() else {
+        eprintln!("skipping: GNU ld 2.44 is not available");
+        return None;
+    };
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = tmp.path();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).expect("write input");
+        if let Some(stem) = name.strip_suffix(".c") {
+            let mut cc = Command::new("gcc");
+            cc.current_dir(dir).args(["-O1", "-c", name, "-o"]).arg(format!("{}.o", stem.trim_end_matches(".fpic")));
+            if stem.ends_with(".fpic") {
+                cc.arg("-fPIC");
+            }
+            run_ok(&mut cc, "gcc -c");
+        }
+    }
+    let ref_dir = linker_dir(dir, "ref", &reference);
+    let bald_dir = linker_dir(dir, "bald", &bald_executable());
+    for step in prepare {
+        let mut command = Command::new(step[0]);
+        command.current_dir(dir).args(&step[1..]);
+        if step[0] == "gcc" {
+            command.arg(format!("-B{}", ref_dir.display()));
+        }
+        run_ok(&mut command, "prepare inputs");
+    }
+    let mut outputs = [String::new(), String::new()];
+    for (slot, (side, ld_dir, args)) in
+        outputs.iter_mut().zip([("ref", &ref_dir, args[0]), ("bald", &bald_dir, args[1])])
+    {
+        let exe = dir.join(format!("{side}.out"));
+        let link = Command::new("gcc")
+            .current_dir(dir)
+            .env("BALD_CACHE", "0")
+            .arg(format!("-B{}", ld_dir.display()))
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("spawn gcc");
+        *slot = if link.status.success() {
+            let run = Command::new(&exe).current_dir(dir).env("LD_LIBRARY_PATH", dir).output().expect("run");
+            String::from_utf8_lossy(&run.stdout).into_owned()
+        } else {
+            format!("link failed: {}", String::from_utf8_lossy(&link.stderr))
+        };
+    }
+    Some(outputs)
+}
+
+pub(crate) fn default_script_with(reference: &Path, statement: &str) -> String {
+    let verbose = run_ok(Command::new(reference).arg("--verbose"), "ld --verbose");
+    let text = String::from_utf8_lossy(&verbose.stdout);
+    let parts: Vec<&str> = text.split("==================================================").collect();
+    assert!(parts.len() >= 3, "ld --verbose prints its default script");
+    let default: String =
+        parts[1].lines().filter(|line| !line.contains("SEARCH_DIR")).map(|line| format!("{line}\n")).collect();
+    assert!(default.contains("\nSECTIONS\n{\n"), "default script layout");
+    default.replacen("\nSECTIONS\n{\n", &format!("\n{statement}\nSECTIONS\n{{\n"), 1)
+}
+
+/// A scratch directory `<temp>/<name>-<pid>` with `bald/ld` (bald's GNU
+/// personality) and `ref/ld` (GNU ld 2.44, when installed), for `gcc -B`.
+pub(crate) fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for sub in ["bald", "ref"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::os::unix::fs::symlink(bald_executable(), dir.join("bald/ld")).unwrap();
+    if gnu_ld().is_file() {
+        std::os::unix::fs::symlink(gnu_ld(), dir.join("ref/ld")).unwrap();
+    }
+    dir
 }
 
 pub(crate) fn reference_gnu_ld() -> Option<PathBuf> {

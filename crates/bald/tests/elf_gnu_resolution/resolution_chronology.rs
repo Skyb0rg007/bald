@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::support::{linker_dir, run_ok};
@@ -38,6 +38,30 @@ fn gnu_and_bald(target: &Target, files: &[(&str, &str)], args: &[&str]) -> Optio
     }
     let tmp = tempfile::tempdir().expect("temp dir");
     let dir = tmp.path();
+    Some(link_both(target, &reference, dir, files, args).map(|linked| match linked {
+        Ok(exe) => {
+            let mut run = match target.run.split_first() {
+                Some((tool, rest)) => {
+                    let mut command = Command::new(tool);
+                    command.args(rest).arg(&exe);
+                    command
+                }
+                None => Command::new(&exe),
+            };
+            let ran = run.current_dir(dir).output().expect("run program");
+            String::from_utf8_lossy(&ran.stdout).into_owned()
+        }
+        Err(failed) => failed,
+    }))
+}
+
+fn link_both(
+    target: &Target,
+    reference: &Path,
+    dir: &Path,
+    files: &[(&str, &str)],
+    args: &[&str],
+) -> [Result<PathBuf, String>; 2] {
     for (name, text) in files {
         std::fs::write(dir.join(name), text).expect("write input");
         if let Some(stem) = name.strip_suffix(".c") {
@@ -47,10 +71,9 @@ fn gnu_and_bald(target: &Target, files: &[(&str, &str)], args: &[&str]) -> Optio
             );
         }
     }
-    let ref_dir = linker_dir(dir, "ref", &reference);
+    let ref_dir = linker_dir(dir, "ref", reference);
     let bald_dir = linker_dir(dir, "bald", &bald_executable());
-    let mut outputs = [String::new(), String::new()];
-    for (slot, (side, ld_dir)) in outputs.iter_mut().zip([("ref", &ref_dir), ("bald", &bald_dir)]) {
+    [("ref", &ref_dir), ("bald", &bald_dir)].map(|(side, ld_dir)| {
         let exe = dir.join(format!("{side}.out"));
         let link = Command::new(target.gcc)
             .current_dir(dir)
@@ -62,22 +85,12 @@ fn gnu_and_bald(target: &Target, files: &[(&str, &str)], args: &[&str]) -> Optio
             .arg(&exe)
             .output()
             .expect("spawn gcc");
-        if !link.status.success() {
-            *slot = format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
-            continue;
+        if link.status.success() {
+            Ok(exe)
+        } else {
+            Err(format!("link failed: {}", String::from_utf8_lossy(&link.stderr)))
         }
-        let mut run = match target.run.split_first() {
-            Some((tool, rest)) => {
-                let mut command = Command::new(tool);
-                command.args(rest).arg(&exe);
-                command
-            }
-            None => Command::new(&exe),
-        };
-        let ran = run.current_dir(dir).output().expect("run program");
-        *slot = String::from_utf8_lossy(&ran.stdout).into_owned();
-    }
-    Some(outputs)
+    })
 }
 
 /// Rule (GNU ld 2.44, x86-64, aarch64 and riscv64; implicit script, `-T`
@@ -116,46 +129,20 @@ fn symbol_values(target: &Target, files: &[(&str, &str)], args: &[&str], symbol:
         return None;
     }
     let tmp = tempfile::tempdir().expect("temp dir");
-    let dir = tmp.path();
-    for (name, text) in files {
-        std::fs::write(dir.join(name), text).expect("write input");
-        if let Some(stem) = name.strip_suffix(".c") {
-            run_ok(
-                Command::new(target.gcc).current_dir(dir).args(["-O1", "-c", name, "-o"]).arg(format!("{stem}.o")),
-                "gcc -c",
-            );
+    Some(link_both(target, &reference, tmp.path(), files, args).map(|linked| match linked {
+        Ok(exe) => {
+            let symtab = run_ok(Command::new("readelf").arg("-sW").arg(&exe), "readelf -s");
+            String::from_utf8_lossy(&symtab.stdout)
+                .lines()
+                .map(|line| line.split_whitespace().collect::<Vec<_>>())
+                .find(|fields| fields.len() >= 8 && fields[7] == symbol)
+                .map_or_else(
+                    || "absent".to_owned(),
+                    |fields| format!("{:x}", u64::from_str_radix(fields[1], 16).unwrap_or(u64::MAX)),
+                )
         }
-    }
-    let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
-    let mut values = [String::new(), String::new()];
-    for (slot, (side, ld_dir)) in values.iter_mut().zip([("ref", &ref_dir), ("bald", &bald_dir)]) {
-        let exe = dir.join(format!("{side}.out"));
-        let link = Command::new(target.gcc)
-            .current_dir(dir)
-            .env("BALD_CACHE", "0")
-            .arg(format!("-B{}/", ld_dir.display()))
-            .arg("-no-pie")
-            .args(args)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .expect("spawn gcc");
-        if !link.status.success() {
-            *slot = format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
-            continue;
-        }
-        let symtab = run_ok(Command::new("readelf").arg("-sW").arg(&exe), "readelf -s");
-        *slot = String::from_utf8_lossy(&symtab.stdout)
-            .lines()
-            .map(|line| line.split_whitespace().collect::<Vec<_>>())
-            .find(|fields| fields.len() >= 8 && fields[7] == symbol)
-            .map_or_else(
-                || "absent".to_owned(),
-                |fields| format!("{:x}", u64::from_str_radix(fields[1], 16).unwrap_or(u64::MAX)),
-            );
-    }
-    Some(values)
+        Err(failed) => failed,
+    }))
 }
 
 /// Rule (GNU ld 2.44, x86-64, aarch64 and riscv64; implicit script or INSERT

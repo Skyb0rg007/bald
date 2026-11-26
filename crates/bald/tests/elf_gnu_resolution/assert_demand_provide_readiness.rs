@@ -4,65 +4,11 @@ use bald_test_support_base::elf_tools::tools_available;
 use std::path::Path;
 use std::process::Command;
 
-use crate::support::{linker_dir, reference_gnu_ld, run_ok};
+use crate::support::{default_script_with, linker_dir, reference_gnu_ld, run_ok};
 use bald_test_support_base::bald_executable;
 
-/// Writes `files` into a fresh directory, compiles every `.c` file with
-/// `gcc -O1 -c` (`.fpic.c` files with `-fPIC`), runs `prepare` (archives,
-/// shared libraries; `gcc` steps use GNU ld) and links `gcc <args>` with GNU
-/// ld 2.44 and with bald. Returns, per linker, the program's output or `link
-/// failed: <stderr>`.
 fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> Option<[String; 2]> {
-    if !tools_available(&["gcc", "ar"]) {
-        return None;
-    }
-    let Some(reference) = reference_gnu_ld() else {
-        eprintln!("skipping: GNU ld 2.44 is not available");
-        return None;
-    };
-    let tmp = tempfile::tempdir().expect("temp dir");
-    let dir = tmp.path();
-    for (name, text) in files {
-        std::fs::write(dir.join(name), text).expect("write input");
-        if let Some(stem) = name.strip_suffix(".c") {
-            let mut cc = Command::new("gcc");
-            cc.current_dir(dir).args(["-O1", "-c", name, "-o"]).arg(format!("{}.o", stem.trim_end_matches(".fpic")));
-            if stem.ends_with(".fpic") {
-                cc.arg("-fPIC");
-            }
-            run_ok(&mut cc, "gcc -c");
-        }
-    }
-    let ref_dir = linker_dir(dir, "ref", &reference);
-    let bald_dir = linker_dir(dir, "bald", &bald_executable());
-    for step in prepare {
-        let mut command = Command::new(step[0]);
-        command.current_dir(dir).args(&step[1..]);
-        if step[0] == "gcc" {
-            command.arg(format!("-B{}", ref_dir.display()));
-        }
-        run_ok(&mut command, "prepare inputs");
-    }
-    let mut outputs = [String::new(), String::new()];
-    for (slot, (side, ld_dir)) in outputs.iter_mut().zip([("ref", &ref_dir), ("bald", &bald_dir)]) {
-        let exe = dir.join(format!("{side}.out"));
-        let link = Command::new("gcc")
-            .current_dir(dir)
-            .env("BALD_CACHE", "0")
-            .arg(format!("-B{}", ld_dir.display()))
-            .args(args)
-            .arg("-o")
-            .arg(&exe)
-            .output()
-            .expect("spawn gcc");
-        *slot = if link.status.success() {
-            let run = Command::new(&exe).current_dir(dir).env("LD_LIBRARY_PATH", dir).output().expect("run");
-            String::from_utf8_lossy(&run.stdout).into_owned()
-        } else {
-            format!("link failed: {}", String::from_utf8_lossy(&link.stderr))
-        };
-    }
-    Some(outputs)
+    crate::support::gnu_and_bald(files, prepare, [args, args])
 }
 
 /// Rule (GNU ld 2.44, x86-64 and aarch64; -no-pie/-pie/-static/-shared; an
@@ -246,18 +192,7 @@ fn gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand() 
         eprintln!("skipping: GNU ld 2.44 is not available");
         return;
     };
-    let verbose = run_ok(Command::new(&reference).arg("--verbose"), "ld --verbose");
-    let text = String::from_utf8_lossy(&verbose.stdout);
-    let parts: Vec<&str> = text.split("==================================================").collect();
-    assert!(parts.len() >= 3, "ld --verbose prints its default script");
-    let default: String =
-        parts[1].lines().filter(|line| !line.contains("SEARCH_DIR")).map(|line| format!("{line}\n")).collect();
-    assert!(default.contains("\nSECTIONS\n{\n"), "default script layout");
-    let board = default.replacen(
-        "\nSECTIONS\n{\n",
-        "\n__stack_size = DEFINED(__stack_size) ? __stack_size : 0x800;\nSECTIONS\n{\n",
-        1,
-    );
+    let board = default_script_with(&reference, "__stack_size = DEFINED(__stack_size) ? __stack_size : 0x800;");
     let Some([reference, bald]) = gnu_and_bald(
         &[
             ("board.ld", &board),
