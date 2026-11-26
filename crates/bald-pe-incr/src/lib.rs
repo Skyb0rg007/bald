@@ -5,6 +5,7 @@ pub mod replay;
 use bald_pe_incr_emit as emit;
 use bald_pe_incr_weak_state::native as weak;
 mod policy;
+mod unwinds;
 use bald_pe_incr_cold as cold;
 use bald_pe_incr_directories::{guid, imports};
 use bald_pe_incr_expand as expand;
@@ -407,22 +408,24 @@ fn finish(
     let mut layouts = Vec::with_capacity(objects.len());
     let mut root_values = tables.absolute.replay.clone();
     tables.retired.extend(tables.absolute.values.iter().map(|&(key, _)| key));
+    let records = unwinds::Records::new(&state, &image);
     for (position, (index, object)) in objects.iter().enumerate() {
         let invariants = tables.invariants.get(position).copied();
-        let layout = place::place(&mut state, *index, object, invariants).map_err(|refusal| {
-            let mut miss = Miss::from(refusal.reason);
-            // Every moving binding's users, or none if any is unprovable.
-            miss.replay = (!refusal.bindings.is_empty())
-                .then(|| {
-                    let mut inputs = Vec::new();
-                    for &key in &refusal.bindings {
-                        inputs.extend(bald_pe_incr_live_users::source::request(&state, key)?);
-                    }
-                    Some(inputs)
-                })
-                .flatten();
-            miss
-        })?;
+        let layout = place::place(&mut state, *index, object, invariants, &|start, end| records.within(start, end))
+            .map_err(|refusal| {
+                let mut miss = Miss::from(refusal.reason);
+                // Every moving binding's users, or none if any is unprovable.
+                miss.replay = (!refusal.bindings.is_empty())
+                    .then(|| {
+                        let mut inputs = Vec::new();
+                        for &key in &refusal.bindings {
+                            inputs.extend(bald_pe_incr_live_users::source::request(&state, key)?);
+                        }
+                        Some(inputs)
+                    })
+                    .flatten();
+                miss
+            })?;
         state.note_placed(*index, &layout.detail);
         for &key in &layout.gone_names {
             bald_pe_incr_root_patch::define(&mut state, key, Resolved::Gone, &mut root_values);

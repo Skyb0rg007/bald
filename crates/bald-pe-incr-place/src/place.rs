@@ -109,11 +109,26 @@ fn aligned_offset(base: u64, offset: u64, align: u64) -> u64 {
     (base + offset).next_multiple_of(align) - base
 }
 
+/// One exception-table record of the image.
+pub struct Unwind {
+    /// Its function's start.
+    pub begin: u64,
+    /// Where its unwind data lies, none when packed into the record.
+    pub data: Option<u64>,
+    /// Whether that data stands alone: no handler or language data, no chain.
+    pub alone: bool,
+}
+
+/// The image's exception-table records for functions starting in
+/// `start..end`, or none when the table cannot be read.
+pub type Unwinds<'a> = &'a dyn Fn(u64, u64) -> Option<Vec<Unwind>>;
+
 pub fn place(
     state: &mut State,
     oi: usize,
     object: &CoffObject<'_>,
     invariants: Option<u64>,
+    unwinds: Unwinds<'_>,
 ) -> Result<Layout, crate::refusal::Refusal> {
     if object.header.machine != state.machine {
         return Err(format!("{} changes COFF machine", object.name).into());
@@ -684,6 +699,42 @@ pub fn place(
                     object.name, gone.rva
                 )
                 .into());
+            }
+        }
+    }
+    // A kept COMDAT's unwind data stays with it. Data with a handler's
+    // records or a chain can name what the object gave up, as can an
+    // initializer or TLS contribution, which the ordered tables rebuild
+    // from the objects themselves: those link in full.
+    let given_up = |s: &&SectionState| !reused.contains(&s.key) && bald_pe_incr_model::keys::shared(&s.key);
+    if !retained.is_empty()
+        && detail.sections.iter().filter(given_up).any(|s| bald_pe_incr_model::keys::fixed_position(&s.key))
+    {
+        return Err(
+            format!("{} retains a COMDAT beside initializer or TLS contributions it gave up", object.name).into()
+        );
+    }
+    for at in 0..retained.len() {
+        let start = state.outputs[retained[at].out as usize].rva + retained[at].off;
+        if state.outputs[retained[at].out as usize].chars & IMAGE_SCN_CNT_CODE == 0 {
+            continue;
+        }
+        let records = unwinds(start, start + retained[at].capacity).ok_or("the exception table is unreadable")?;
+        for record in records {
+            let Some(data) = record.data else { continue };
+            match slot_of(data) {
+                Some(s) if record.alone && !reused.contains(&s.key) => {
+                    if !retained.contains(s) {
+                        retained.push(s.clone());
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "{} retains a COMDAT at {:#x} whose unwind data cannot stay with it",
+                        object.name, record.begin
+                    )
+                    .into());
+                }
             }
         }
     }

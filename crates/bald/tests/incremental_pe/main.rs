@@ -13,6 +13,7 @@ mod fixed_section_members;
 mod guard_stride;
 mod import_guid;
 mod interior_addresses;
+mod kept_comdat_children;
 mod lld_link_bss_gains_initializer;
 mod mixed_nonsection_import;
 mod ordered_blocks;
