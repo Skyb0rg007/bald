@@ -33,6 +33,10 @@ class RelativeAddends(Audit):
             if flavor == 'bald':
                 flags += ['--personality=gnu']
             result, image = self.link(flavor, [use, target], flags)
+            if flavor == 'bald':
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'relocation truncated to fit', result.stderr)
+                continue
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             data, table = sections(image)
             _, rva, _, raw = table[b'.text']

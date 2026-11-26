@@ -16,6 +16,10 @@ export DEBUGINFOD_URLS=
 # Direct Python suites need the GNU personality just as Cargo tests do.
 # LLD-named drivers and explicit personality tests override this themselves.
 export BALD_PERSONALITY=gnu
+# As in .cargo/config.toml: tests compare links, not their times.
+export BALD_INTERNAL_REPLACE_SPACING=0
+# CI pins Node 24; older V8 rejects the wasm64 table and memory limits.
+[ ! -x /opt/node24/bin/node ] || export PATH="/opt/node24/bin:$PATH"
 
 # Keep orphaned linker cleanup processes out of a container's PID 1.
 # The launcher leaves the production fork and teardown paths unchanged.
@@ -28,6 +32,13 @@ FULL=0
 # Per-fuzzer budget in the --full sweep. Short by default so the gate stays
 # runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
 FUZZ_SECS=${FUZZ_SECS:-20}
+
+# GNU rows of some harnesses expect the pinned GNU ld 2.44 (scripts/setup.sh).
+# Not gate-wide: that build is x86_64-only, and others need the host's emulations.
+PINNED_GNU_LD=${BALD_REFERENCE_GNU_LD:-${BALD_TEST_PREFIX:-/opt/bald-test}/binutils-2.44/bin/ld}
+with_pinned_gnu_ld() {
+    if [ -x "$PINNED_GNU_LD" ]; then PATH="$(dirname "$PINNED_GNU_LD"):$PATH" "$@"; else "$@"; fi
+}
 
 LOG=
 CORRECTNESS_AUDIT_OUTPUTS=
@@ -173,7 +184,11 @@ uv run --managed-python --script scripts/test-third-cataloged-ten.py target/rele
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
 for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1492.py test-correctness-f1493.py test-correctness-f1495.py test-correctness-f1496.py test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1512.py test-correctness-f1512-extra.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-f1544-f1545.py test-correctness-after1496.py; do
-    python3 "scripts/$suite" target/release/bald || exit 1
+    if [ "$suite" = test-correctness-f1492.py ]; then
+        with_pinned_gnu_ld python3 "scripts/$suite" target/release/bald || exit 1
+    else
+        python3 "scripts/$suite" target/release/bald || exit 1
+    fi
 done
 uv run --managed-python --script scripts/test-correctness-f1494.py target/release/bald || exit 1
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
@@ -314,7 +329,7 @@ uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/ba
 uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-families.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-last-ten-pe.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
+with_pinned_gnu_ld uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-auto-import-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-search-completion.py target/release/bald || exit 1

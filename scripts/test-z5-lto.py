@@ -129,7 +129,7 @@ class Lto(unittest.TestCase):
 
     def test_Z5_6_codegen_rescans_after_ir_extraction(self):
         entry = self.source('entry.s', '.text\n.globl _start\n_start: call run\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
-        ir = self.source('ir.c', 'int foo(void); int run(void){char buf[8192]={0}; __asm__ volatile(""::"r"(buf):"memory"); return foo();}\n', 'gcc', ['-flto', '-O2', '-mstringop-strategy=libcall'])
+        ir = self.source('ir.c', 'int foo(void); int run(void){char buf[8192]={0}; __asm__ volatile(""::"r"(buf):"memory"); return foo();}\n', 'gcc', ['-flto', '-O2', '-mstringop-strategy=libcall', '-fno-stack-protector'])
         first = self.source('first.c', 'void *memset(void *p,int c,unsigned long n){return p;}\n', flags=['-fno-builtin'])
         later = self.source('later.c', 'int foo(void){return 7;} void *memset(void *p,int c,unsigned long n){return p;}\n', flags=['-fno-builtin'])
         self.tool('ar', 'rcs', 'first.a', first)

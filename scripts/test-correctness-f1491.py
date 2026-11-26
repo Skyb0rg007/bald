@@ -48,10 +48,9 @@ class Regressions(unittest.TestCase):
                         symbols = self.run_tool('nm', '-n', 'out')
                         addresses = {n: int(v, 16) for v, n in re.findall(r'^(\w+) \w (begin|end)$', symbols, re.M)}
                         headers = self.run_tool('readelf', '-SW', 'out')
-                        match = re.search(r'\]\s+' + re.escape(host) + r'\s+\S+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)', headers)
-                        self.assertIsNotNone(match, headers)
-                        self.assertEqual(addresses['begin'], int(match[1], 16))
-                        self.assertEqual(addresses['end'] - addresses['begin'], int(match[2], 16))
+                        # GNU ld keeps a second, default-placed .got beside the inserted one.
+                        found = {(int(a, 16), int(n, 16)) for a, n in re.findall(r'\]\s+' + re.escape(host) + r'\s+\S+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)', headers)}
+                        self.assertIn((addresses['begin'], addresses['end'] - addresses['begin']), found, headers)
 
 
 if __name__ == '__main__':

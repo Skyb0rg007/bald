@@ -121,7 +121,8 @@ class Followup(unittest.TestCase):
                 data.append(0)
             off = len(data)
             headers.append(struct.pack('<IIQQQQQQ', 1, (4 if prot & 1 else 0) | (2 if prot & 2 else 0) | (1 if prot & 4 else 0),
-                                       off, addr + 0x400000, addr + 0x400000, len(payload), memsz, 4096))
+                                       off, addr + 0x400000, addr + 0x400000, len(payload),
+                                       memsz if prot & 2 else len(payload), 4096))
             data.extend(payload)
         data[:64] = struct.pack('<16sHHIQQQIHHHHHH', b'\x7fELF\x02\x01\x01'+bytes(9), 2,
                                 183 if arch == 'arm64' else 62, 1, parsed.symbols[entry] + 0x400000,

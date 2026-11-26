@@ -134,6 +134,8 @@ class Publication(unittest.TestCase):
                     r=self.run_tool([*cmd,*flags,'-o',destination],cache=self.root/'stream-cache')
                     self.assertEqual(r.stdout,expected,(size,driver,destination));self.assertFalse((self.root/'stream-cache').exists())
                 for destination in ['/dev/stdout','/proc/self/fd/1','/dev/fd/1']:
+                    if driver=='reference' and destination=='/dev/stdout' and os.geteuid()==0:
+                        continue # As root, LLD renames its staged file over the host's /dev/stdout.
                     sink=self.root/'redirected';sink.write_bytes(b'old contents')
                     identity=sink.stat().st_ino
                     with sink.open('r+b') as output:
