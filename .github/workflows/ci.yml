@@ -38,7 +38,7 @@ jobs:
 
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - name: Install uv
@@ -70,6 +70,25 @@ jobs:
           cargo fmt --manifest-path third-party/rayon-core/Cargo.toml -- --check
       - name: Native LTO build prerequisites
         run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.19.0'
+      - name: Cache pinned GNU binutils
+        id: binutils
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/bald-test
+          key: binutils-2.44-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-gnu-ld.sh') }}
+      - name: Pinned GNU binutils
+        run: |
+          if [ "${{ steps.binutils.outputs.cache-hit }}" != true ]; then
+            sudo apt-get install -y bison flex texinfo
+          fi
+          scripts/build-gnu-ld.sh "$RUNNER_TEMP/bald-test" > "$RUNNER_TEMP/binutils-paths"
+          mapfile -t built < "$RUNNER_TEMP/binutils-paths"
+          echo "BALD_REFERENCE_GNU_LD=${built[0]}" >> "$GITHUB_ENV"
+          echo "BALD_REFERENCE_MINGW_LD=${built[1]}" >> "$GITHUB_ENV"
+          echo "BALD_REFERENCE_LIBCTF=${built[2]}" >> "$GITHUB_ENV"
       - name: Apple-target Rust compilation (no Apple linker or SDK required)
         run: |
           rustup target add aarch64-apple-darwin

@@ -20,6 +20,9 @@ export BALD_PERSONALITY=gnu
 export BALD_INTERNAL_REPLACE_SPACING=0
 # CI pins Node 24; older V8 rejects the wasm64 table and memory limits.
 [ ! -x /opt/node24/bin/node ] || export PATH="/opt/node24/bin:$PATH"
+# PE harnesses find MinGW ld on PATH; Ubuntu's lacks 2.44's layout and i386pe scripts.
+PINNED_MINGW_LD=${BALD_REFERENCE_MINGW_LD:-${BALD_TEST_PREFIX:-/opt/bald-test}/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld}
+[ ! -x "$PINNED_MINGW_LD" ] || export PATH="$(dirname "$PINNED_MINGW_LD"):$PATH"
 
 # Keep orphaned linker cleanup processes out of a container's PID 1.
 # The launcher leaves the production fork and teardown paths unchanged.
