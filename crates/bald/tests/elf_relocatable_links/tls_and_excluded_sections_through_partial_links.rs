@@ -158,3 +158,33 @@ fn excluded_sections_follow_link_order_and_retained_relocations() {
         }
     }
 }
+
+#[test]
+fn excluded_debug_sections_follow_strip_options_through_partial_links() {
+    if !ready() {
+        return;
+    }
+    let t = AsmLinks::new();
+    let obj = t.obj(
+        "debug",
+        ".text\n.globl f\nf: ret\n.section .debug_info.dwo,\"e\",@progbits\n.byte 42\n\
+         .section .gnu.debuglto_.debug_info,\"e\",@progbits\n.byte 43\n.section .excluded,\"e\",@progbits\n.byte 44\n",
+    );
+    let probed = [".debug_info.dwo", ".gnu.debuglto_.debug_info", ".excluded"];
+    for strip in [&[][..], &["-S"], &["-s"]] {
+        let args = [&["-r"][..], strip, &[obj.as_str()]].concat();
+        let kept = [gnu_ld(), t.bald("bald")].map(|linker| {
+            t.link_ok(&linker, &args);
+            let image = Image::read(&t.path("out"));
+            image
+                .sections
+                .iter()
+                .map(|section| section.name.clone())
+                .filter(|name| probed.contains(&name.as_str()))
+                .collect::<BTreeSet<_>>()
+        });
+        assert_eq!(kept[0], kept[1], "{strip:?}");
+        assert!(kept[1].contains(".excluded"), "{strip:?}");
+        assert_eq!(kept[1].contains(".debug_info.dwo"), strip.is_empty(), "{strip:?}");
+    }
+}

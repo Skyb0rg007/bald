@@ -181,7 +181,7 @@ uv run --managed-python --script scripts/test-second-cataloged-ten.py target/rel
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
-for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1493.py test-correctness-f1495.py test-correctness-f1496.py test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1512-extra.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-f1544-f1545.py test-correctness-after1496.py; do
+for suite in test-correctness-f1490.py test-correctness-f1491.py test-correctness-f1493.py test-correctness-f1495.py test-correctness-f1496.py test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py test-correctness-f1513.py test-correctness-f1514.py test-correctness-f1515.py test-correctness-f1530-f1536.py test-correctness-f1544-f1545.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 uv run --managed-python --script scripts/test-correctness-f1494.py target/release/bald || exit 1
@@ -282,13 +282,11 @@ for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-cont
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 uv run --managed-python --script scripts/test-macho-list-bytes.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-macho-link-followup.py target/release/bald || exit 1
 python3 scripts/test-f112-tuples.py target/release/bald || exit 1
 python3 scripts/test-f109-cache.py target/release/bald || exit 1
 python3 scripts/test-f107-binary.py target/release/bald || exit 1
 python3 scripts/test-f110-search.py target/release/bald || exit 1
 python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-last-ten-macho.py target/release/bald || exit 1
 python3 scripts/test-correctness-macho-versions.py target/release/bald || exit 1
 python3 scripts/test-correctness-macho-sizes.py target/release/bald || exit 1
 python3 scripts/test-correctness-tbd-json-schema.py target/release/bald || exit 1

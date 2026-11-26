@@ -4,7 +4,7 @@ use crate::support::clang_tools;
 use crate::support::section_names;
 use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use bald_test_support_pe::pe::{P, readobj};
+use bald_test_support_pe::pe::{P, readobj, reference_mingw_ld};
 use std::path::Path;
 use std::process::Command;
 
@@ -101,5 +101,43 @@ fn xlink_options_come_after_translated_mingw_options() {
         let expected = link(reference(&t), "ref.dll", options);
         let ours = link(bald_ld_lld(&t), "bald.dll", options);
         assert_eq!(ours, expected, "{options:?}: (debug sections, HIGH_ENTROPY_VA) differ from LLD 23");
+    }
+}
+
+/// GNU ld exports what each `.def` file of the link lists; LLD's MinGW driver
+/// keeps only the last `.def` file's exports.
+#[test]
+fn every_def_file_exports_in_gnu_ld_and_only_the_last_in_lld() {
+    if !clang_tools(&[]) {
+        return;
+    }
+    let Some(gnu) = reference_mingw_ld() else {
+        eprintln!("skipping: no MinGW GNU ld");
+        return;
+    };
+    let t = P::new();
+    compile(&t, "exports", "void entry(void) {}\nvoid f(void) {}\nvoid g(void) {}\n", &[]);
+    std::fs::write(t.path("a.def"), "LIBRARY first.dll\nEXPORTS\nf\n").unwrap();
+    std::fs::write(t.path("b.def"), "LIBRARY second.dll\nEXPORTS\ng\n").unwrap();
+    let lld = [reference_lld_path(Flavor::LdLld), bald_as(t.dir.path(), "ld.lld")];
+    let gnu = [gnu, bald_as(t.dir.path(), "x86_64-w64-mingw32-ld")];
+    for (linkers, expected) in [(gnu, &["f", "g"][..]), (lld, &["g"])] {
+        for linker in linkers {
+            run(Command::new(&linker).env("BALD_CACHE", "0").current_dir(t.dir.path()).args([
+                "-m",
+                "i386pep",
+                "--dll",
+                "-e",
+                "entry",
+                "exports.o",
+                "a.def",
+                "b.def",
+                "-o",
+                "out.dll",
+            ]));
+            let mut names = export_names(&t.path("out.dll"));
+            names.sort();
+            assert_eq!(names, expected, "{}", linker.display());
+        }
     }
 }

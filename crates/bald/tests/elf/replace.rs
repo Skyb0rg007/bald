@@ -5177,3 +5177,85 @@ fn the_address_of_a_protected_export_an_edit_adds_takes_a_full_link() {
     relink(&t, "fresh.so");
     assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
 }
+
+/// Relink `main.o` and `edit.o` through gcc and bald `--incremental` into
+/// `out` with the cache, or `cold` without it. The link's stderr.
+fn gcc_relink(t: &TestDir, cold: bool) -> String {
+    let mut command = driver(t, "gcc");
+    command.arg(t.path("main.o")).arg(t.path("edit.o")).arg("-Wl,--incremental,--stats,--no-fork,--threads=1");
+    command.arg("-o").arg(t.path(if cold { "cold" } else { "out" }));
+    command.env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
+    let out = command.output().unwrap();
+    assert_success(&out);
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn readelf(flag: &str, image: &std::path::Path) -> String {
+    let out = Command::new("readelf").args([flag, "-W"]).arg(image).output().unwrap();
+    assert_success(&out);
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn renamed_and_removed_static_functions_leave_the_symbol_table() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.obj("main.c", "int g(int); int main(void){return g(3)==13 ? 0 : 1;}", &["-O0"]);
+    let names = ["old_helper", "fresh_func", "last_helper"];
+    for (step, name) in names.into_iter().enumerate() {
+        let edit = format!(
+            "static int {name}(int x){{volatile int y=x; return y*y+3;}} int g(int x){{volatile int y=x;return {name}(y)+1;}}"
+        );
+        t.obj("edit.c", &edit, &["-O0"]);
+        let log = gcc_relink(&t, false);
+        if step > 0 {
+            assert!(log.contains("replace-link:"), "{log}");
+        }
+        let symbols = readelf("-s", &t.path("out"));
+        for dead in names {
+            assert_eq!(symbols.contains(dead), dead == name, "step {step}: {dead}");
+        }
+        assert!(run(&t.path("out")).status.success(), "step {step}");
+    }
+}
+
+#[test]
+fn removed_thread_locals_leave_the_geometry_of_a_cold_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for keep_template in [true, false] {
+        let mut t = TestDir::new();
+        let main = if keep_template {
+            "__thread int retained_tls=1; int g(int); int main(void){return g(3)<0 || retained_tls!=1;}"
+        } else {
+            "int g(int); int main(void){return g(3)<0;}"
+        };
+        t.obj("main.c", main, &["-O1"]);
+        let edits = [
+            "__thread int tl_a=3; __thread int tl_z; int g(int x){volatile int y=x;tl_z+=y;return y+1+tl_a+tl_z;}",
+            "__thread int tl_a=3; __thread int tl_z; int g(int x){volatile int y=x;tl_z+=y;y=y*y*7+5;return y+1+tl_a+tl_z;}",
+            "int g(int x){volatile int y=x;y=y*y*3+1;return y+x;}",
+        ];
+        for (step, edit) in edits.into_iter().enumerate() {
+            t.obj("edit.c", edit, &["-O1"]);
+            let log = gcc_relink(&t, false);
+            if step == 1 || (step == 2 && keep_template) {
+                assert!(log.contains("replace-link:"), "step {step}: {log}");
+            } else if step == 2 {
+                assert!(!log.contains("replace-link:"), "{log}");
+                assert!(log.contains("the last thread-local data goes, and its segment with it"), "{log}");
+            }
+        }
+        gcc_relink(&t, true);
+        for image in [t.path("out"), t.path("cold")] {
+            let symbols = readelf("-s", &image);
+            assert!(!symbols.contains("tl_z") && !symbols.contains("tl_a"), "{}", image.display());
+            let has_tls = readelf("-l", &image).lines().any(|line| line.trim_start().starts_with("TLS "));
+            assert_eq!(has_tls, keep_template, "{}", image.display());
+            assert!(run(&image).status.success(), "{}", image.display());
+        }
+    }
+}
