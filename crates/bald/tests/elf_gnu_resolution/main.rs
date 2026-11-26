@@ -11,6 +11,7 @@ mod chained_provide_activation;
 mod commons_against_shared_definitions;
 mod commons_shared_weak_visibility;
 mod commons_with_lto_members;
+mod debug_only_undefined_references;
 mod defined_override_idioms;
 mod demand_cache_fuzzing;
 mod discovery_closure;

@@ -31,6 +31,7 @@ mod insert_linker_generated_sections;
 mod insert_relro_boundary_permissions;
 mod insert_relro_replay_neighbours;
 mod insert_sorting;
+mod lld_bss_rel_ro_segments;
 mod lld_insert_dlopen_and_priority;
 mod lld_insert_reflow;
 mod lld_lit_layouts;

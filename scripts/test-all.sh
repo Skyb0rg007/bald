@@ -194,11 +194,8 @@ uv run --managed-python --script scripts/test-elf-common-alignment.py target/rel
 uv run --managed-python --script scripts/test-elf-nobits-relro.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-borrowed-tls.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-third-open-y-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-second-open-y.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-dwarf-indirect.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-y-first-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1

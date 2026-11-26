@@ -13,6 +13,7 @@ mod gcc_plugin_resolutions;
 mod gnu_default_version_identity;
 mod gnu_lto_late_common;
 mod ir_symbol_overrides_and_visibility;
+mod lld_fat_lto_object_selection;
 mod lld_lto_comdat_link_order;
 mod lld_lto_runtime_resolution;
 mod lld_native_bitcode_mixing;
