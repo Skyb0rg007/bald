@@ -21,6 +21,7 @@ pub struct Section {
     pub size: u64,
     pub link: u32,
     pub info: u32,
+    pub align: u64,
     pub entsize: u64,
 }
 
@@ -30,6 +31,7 @@ pub struct Segment {
     pub flags: u32,
     pub offset: u64,
     pub vaddr: u64,
+    pub paddr: u64,
     pub filesz: u64,
     pub memsz: u64,
     pub align: u64,
@@ -83,6 +85,7 @@ impl Image {
                 size: row[5],
                 link: row[6] as u32,
                 info: row[7] as u32,
+                align: row[8],
                 entsize: row[9],
             });
         }
@@ -95,6 +98,7 @@ impl Image {
                     flags: image.word(at + 4, 4) as u32,
                     offset: word(0),
                     vaddr: word(1),
+                    paddr: word(2),
                     filesz: word(3),
                     memsz: word(4),
                     align: word(5),
@@ -106,6 +110,7 @@ impl Image {
                     flags: word(6) as u32,
                     offset: word(1),
                     vaddr: word(2),
+                    paddr: word(3),
                     filesz: word(4),
                     memsz: word(5),
                     align: word(7),

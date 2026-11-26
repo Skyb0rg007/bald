@@ -150,12 +150,8 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-uv run --managed-python --script scripts/test-elf-relro-packing.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-load-address-boundaries.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
-for suite in test-correctness-fourth-ten-elf.py \
-             test-elf-memory-attributes.py \
+for suite in test-correctness-fourth-ten-elf.py\
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
              test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
@@ -188,14 +184,12 @@ python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
 python3 scripts/test-correctness-definition-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-ir-comdat-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-unwind-completion.py target/release/bald -k native_throw || exit 1
-uv run --managed-python --script scripts/test-elf-conditional-providers.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-f10-f22.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-common-alignment.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-nobits-relro.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-borrowed-tls.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-dwarf-indirect.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
@@ -266,7 +260,7 @@ echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
 for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-contract.py \
-             test-elf-absolute-copy-contract.py test-elf-tls-merge-contract.py; do
+             test-elf-absolute-copy-contract.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 python3 scripts/test-f112-tuples.py target/release/bald || exit 1

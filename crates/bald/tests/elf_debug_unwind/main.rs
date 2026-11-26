@@ -19,6 +19,8 @@ mod eh_frame_output;
 mod eh_unwind_fuzzing;
 mod eh_unwind_tables;
 mod gdb_index_assembly_units;
+mod gdb_index_hash_table_lookups;
+mod gdb_index_indirect_forms;
 mod gdb_index_rust_units;
 mod gdb_objdump_consumers;
 mod gnu_compress_debug_modes;
