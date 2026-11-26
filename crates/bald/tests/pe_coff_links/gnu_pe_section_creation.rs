@@ -150,3 +150,36 @@ fn generated_tables_preserve_real_bss_input_permissions() {
         assert_eq!(flags(&exe, b".tab"), 0xc0000040, "{inputs}");
     }
 }
+
+#[test]
+fn exception_table_is_sorted_in_place_when_exports_follow_other_input() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    // `.pdata` lists `second` before `first`, so the link must sort it. The
+    // script places the synthesized `.edata` after `.rdata` input, giving it
+    // a non-zero offset inside its output section.
+    let obj = t.assemble(
+        "unwind",
+        "x86_64-windows-gnu",
+        ".text\n.globl entry\nentry: ret\nfirst: ret\nfirst_end:\nsecond: ret\nsecond_end:\n\
+         .section .rdata,\"dr\"\n.space 64, 0xaa\n\
+         .section .xdata,\"dr\"\nunwind: .long 1\n\
+         .section .pdata,\"dr\"\n.rva second\n.rva second_end\n.rva unwind\n.rva first\n.rva first_end\n.rva unwind\n",
+    );
+    std::fs::write(
+        t.path("script.ld"),
+        "SECTIONS { .text : { *(.text) } .rdata : { *(.rdata) *(.edata) } .xdata : { *(.xdata) } .pdata : { *(.pdata) } }",
+    )
+    .unwrap();
+    let exe = t.path("unwind.dll");
+    run(bald("entry", &exe)
+        .args(["-m", "i386pep", "--shared", "--export-all-symbols", "-T"])
+        .arg(t.path("script.ld"))
+        .arg(obj));
+    let pdata = pe_section(&exe, b".pdata").1;
+    let begin = |i: usize| u32::from_le_bytes(pdata[i * 12..i * 12 + 4].try_into().unwrap());
+    assert!(begin(0) != 0 && begin(0) < begin(1), "unsorted .pdata: {:#x} {:#x}", begin(0), begin(1));
+    assert!(pe_section(&exe, b".rdata").1[..64].iter().all(|b| *b == 0xaa));
+}
