@@ -907,3 +907,41 @@ fn ld_lld_arm64pe_emulation_links_arm64_mingw() {
         assert!(error.contains(message), "{emulation}: {error}");
     }
 }
+
+#[test]
+fn arm64_branch_addends_reserve_thunks() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    // The largest positive immediate fits the field by itself; adding
+    // target's final position puts the destination just outside reach.
+    for (instruction, bits, kind) in [(0x9400_0000u32, 26, 3u16), (0x5400_0000, 19, 15), (0x3600_0000, 14, 16)] {
+        let object = t.cc_target(
+            "aarch64-pc-windows-msvc",
+            "branch.s",
+            ".text\n.globl entry\nentry:bl target\nret\n.section .text$target,\"xr\"\n.globl target\ntarget:ret\n",
+        );
+        let mut bytes = std::fs::read(&object).unwrap();
+        let lsb = if bits == 26 { 0 } else { 5 };
+        let at = read_u32(&bytes, 40) as usize;
+        bytes[at..at + 4].copy_from_slice(&(instruction | (((1 << (bits - 1)) - 1) << lsb)).to_le_bytes());
+        let relocation = read_u32(&bytes, 44) as usize;
+        bytes[relocation + 8..relocation + 10].copy_from_slice(&kind.to_le_bytes());
+        std::fs::write(&object, bytes).unwrap();
+        for flags in [&[][..], &["/incremental"]] {
+            let image = t.path("branch.exe");
+            run(Command::new(bald_executable())
+                .env("BALD_CACHE", "0")
+                .args(["-flavor", "link", "/entry:entry", "/subsystem:console", "/safeseh:no"])
+                .arg(format!("/out:{}", image.display()))
+                .args(flags)
+                .arg(&object));
+            let text = pe_section_bytes(&image, b".text");
+            let field = (read_u32(&text, 0) >> lsb) & ((1 << bits) - 1);
+            let thunk = ((i64::from(field) << (64 - bits)) >> (64 - bits)) * 4;
+            assert!(thunk >= 8, "{bits} {flags:?}: {thunk}");
+            assert_eq!(read_u32(&text, thunk as usize + 8), 0xd61f_0200, "{bits} {flags:?}: br x16");
+        }
+    }
+}

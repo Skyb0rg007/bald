@@ -13,7 +13,8 @@ import unittest
 binary = str(Path(sys.argv[1]).resolve())
 raw = runpy.run_path(str(Path(__file__).with_name('test-pe-coff-symbol-audit.py')))
 sys.argv.insert(1, binary)
-compiled = runpy.run_path(str(Path(__file__).with_name('test-pe-coff-audit.py')))
+import pe_audit_support
+compiled = vars(pe_audit_support)
 
 class Boundaries(raw['CoffSymbols']):
     def test_f140_declared_name_bounds(self):

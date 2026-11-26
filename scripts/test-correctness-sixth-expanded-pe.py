@@ -1,31 +1,21 @@
 #!/usr/bin/env python3
 """Production input/metadata audit, without a Windows SDK."""
-import importlib.util
-from pathlib import Path
 import struct
 import sys
 import unittest
 
 # Reuse the independently decoding PE reader and command helpers.
-spec = importlib.util.spec_from_file_location('pe_audit', Path(__file__).with_name('test-pe-coff-audit.py'))
-pe = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pe)
+import pe_audit_support as pe
 LLD = pe.reference_lld('lld-link')
 
 
 class Sixth(pe.Linking):
-    # Do not inherit the historical audit's tests into this focused matrix.
     def tool(self, args, success=True):
         result = super().tool(args, success)
         if pe.os.environ.get('BALD_AUDIT_LOG'):
             with open(pe.os.environ['BALD_AUDIT_LOG'], 'a') as log:
                 log.write(' '.join(map(str,args))+'\n'+result.stderr+'\n')
         return result
-
-
-for name in list(dir(Sixth)):
-    if name.startswith('test_'):
-        setattr(Sixth, name, None)
 
 
 class Families(Sixth):

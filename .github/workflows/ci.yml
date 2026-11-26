@@ -480,8 +480,6 @@ jobs:
           -- --nocapture
       - name: PE linking regressions
         run: uv run --managed-python --script scripts/test-pe-link-regressions.py target/release/bald.exe
-      - name: PE/COFF audit regressions
-        run: uv run --managed-python --script scripts/test-pe-coff-audit.py target/release/bald.exe
       - name: Additional PE/COFF linking regressions
         run: uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/bald.exe
       - name: PE/COFF symbol audit regressions

@@ -8,6 +8,7 @@ use std::{
     process::Command,
 };
 
+mod interior_symbol_folds;
 mod safe;
 
 /// Export name -> RVA, from `llvm-readobj --coff-exports`.

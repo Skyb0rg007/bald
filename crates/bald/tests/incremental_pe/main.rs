@@ -9,6 +9,7 @@ mod common_import;
 mod common_providers;
 mod default_merges;
 mod dropped_uses;
+mod fixed_section_members;
 mod guard_stride;
 mod import_guid;
 mod interior_addresses;
