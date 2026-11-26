@@ -256,6 +256,9 @@ def main():
     parser.add_argument('--edits-per-file', type=int, default=3,
                         help='Consecutive edits to each file, as an edit loop revisits one file')
     parser.add_argument('--arms', nargs='+', choices=ARMS, default=ARMS)
+    parser.add_argument('--order-offset', type=int, default=0,
+                        help='Rotate the arm order by this much more; repeated replays pass 0, 1, ... so each arm '
+                        'takes the fresh link first once')
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--target', default='clang')
     parser.add_argument('--evidence', type=Path, default=Path(os.environ.get('USERPROFILE', '.')) / 'bald-results/incremental')
@@ -342,7 +345,8 @@ def main():
                 record['compile_failed'] = True
                 log_run([ninja, '-C', build, '-j', args.jobs, *inputs], build, log, env)
             record['rebuild_seconds'] = time.perf_counter() - started
-        order = args.arms[step % len(args.arms):] + args.arms[:step % len(args.arms)]
+        turn = (step + args.order_offset) % len(args.arms)
+        order = args.arms[turn:] + args.arms[:turn]
         for arm in order:
             out_dir = root / 'llvm-replay-out' / arm
             if step == 0:

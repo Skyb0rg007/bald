@@ -193,17 +193,19 @@ wrong address, so runs comparing against it compared against wrong output.
 Native Windows links of public applications replayed with
 `scripts/bench-windows-apps.py`: fresh full links with a full PDB,
 `BALD_CACHE=0`, warm inputs; every output passed runtime and LLDB checks.
-2026-09-30, Ryzen 9 9900X, medians of eight rounds, rival/Bald with 95%
-bootstrap intervals ("Fastest RAD" is RAD 0.9.28-alpha's faster page mode):
+2026-11-24, Ryzen 9 9950X after a reboot, Bald dfa582d6ed, medians of eight
+rounds in position- and predecessor-balanced order, rival/Bald paired median
+ratios with 95% bootstrap intervals ("Fastest RAD" is the faster of RAD
+0.9.28-alpha's two page modes; Bald beat it in 47 of 48 rounds):
 
 | Program | Bald | Fastest RAD/Bald | LLD/Bald |
 |---|---:|---:|---:|
-| SQLite 3.50.4 | 32.4 ms | 1.66 [1.65, 1.71] | 2.22 [2.17, 2.27] |
-| ripgrep 15.1.0 | 88.8 ms | 1.44 [1.42, 1.46] | 2.05 [2.04, 2.06] |
-| Godot 4.4.1 | 0.822 s | 1.49 [1.48, 1.52] | 2.83 [2.82, 2.87] |
-| Clang 22.1.8 | 0.958 s | 1.44 [1.41, 1.47] | 2.15 [2.09, 2.18] |
-| LLD 22.1.8 | 0.578 s | 1.45 [1.44, 1.47] | 2.12 [2.09, 2.13] |
-| Blender 4.5.3 | 1.878 s | 1.28 [1.24, 1.46] | 1.78 [1.74, 2.04] |
+| SQLite 3.50.4 | 37.3 ms | 1.66 [1.62, 1.67] | 1.95 [1.92, 1.99] |
+| ripgrep 15.1.0 | 106.6 ms | 1.30 [1.27, 1.31] | 1.75 [1.73, 1.80] |
+| Godot 4.4.1 | 1.152 s | 1.17 [1.14, 1.22] | 2.13 [2.08, 2.17] |
+| Clang 22.1.8 | 1.290 s | 1.18 [1.15, 1.22] | 1.69 [1.68, 1.75] |
+| LLD 22.1.8 | 0.744 s | 1.20 [1.16, 1.22] | 1.75 [1.69, 1.75] |
+| Blender 4.5.3 | 2.123 s | 1.15 [1.13, 1.17] | 1.65 [1.63, 1.68] |
 
 Chromium's `chrome.dll` (pinned revision, monolithic full-debug build, 23,844
 inputs) replayed with `scripts/bench-chromium-windows.py`: 2026-11-25, Ryzen
@@ -224,32 +226,28 @@ both.
 Incremental edits: `scripts/bench-incremental-windows.py` replays twelve
 source edits to a Debug Clang 22.1.8 build (four files, three edits each)
 and relinks `clang.exe` with each linker. 2026-11-26, Ryzen 9 9950X after a
-reboot, Bald 9611dd086f; every output passed its checks. One replay from
-fresh outputs, after one untimed link per arm, each link timed once and as a
-build sees it (until the output is complete and the build's pipes are
-released), with no arm running beside another's leftover work, so these are
-diagnostic samples, not a scored comparison:
+reboot, Bald a94d7a3d48. Five replays, each from fresh outputs after one
+untimed link per arm, with the arm order rotated so each arm takes the fresh
+link first once; each link is timed as a build sees it (until the output is
+complete and the build's pipes are released), with no arm running beside
+another's leftover work. Medians across the replays, ranges in brackets
+(`scripts/summarize-incremental-windows.py`); every output passed its
+checks:
 
-| | Fresh link | Edit a body, comment or new helper (9) | Edit adding an `#include` and a new import (3) | All 13 links |
+| | Fresh link | Edit a body, comment or new helper (median of 9) | Edit adding an `#include` and a new import (median of 3) | All 13 links |
 |---|---:|---:|---:|---:|
-| Bald `/INCREMENTAL` | 3.24 s | 0.58-0.89 s | 1.89-1.98 s | 15.5 s |
-| Bald `/INCREMENTAL:NO` | 2.87 s | 2.87-2.94 s | 2.89-3.12 s | 38.0 s |
-| RAD 0.9.28-alpha | 3.13 s | 3.25-3.37 s | 3.33-3.35 s | 42.9 s |
-| LLD 22.1.8 | 6.05 s | 6.08-6.23 s | 6.11-6.13 s | 79.5 s |
-| MSVC `link.exe /INCREMENTAL` (14.52) | 9.92 s | 2.37-10.88 s | 10.60-10.81 s | 121.1 s |
+| Bald `/INCREMENTAL` | 3.11 s [3.02, 3.14] | 0.74 s [0.70, 0.75] | 1.94 s [1.90, 1.99] | 15.4 s [15.2, 15.5] |
+| Bald `/INCREMENTAL:NO` | 2.98 s [2.88, 3.23] | 2.93 s [2.91, 2.94] | 3.08 s [3.03, 3.11] | 38.4 s [38.4, 38.6] |
+| RAD 0.9.28-alpha | 3.23 s [3.17, 3.26] | 3.31 s [3.31, 3.31] | 3.28 s [3.26, 3.33] | 43.0 s [42.7, 43.0] |
+| LLD 22.1.8 | 6.02 s [5.99, 6.13] | 6.06 s [6.03, 6.08] | 6.09 s [6.05, 6.10] | 78.9 s [78.4, 79.2] |
+| MSVC `link.exe /INCREMENTAL` (14.52) | 9.91 s [9.63, 10.09] | 10.70 s [10.61, 10.84] | 10.75 s [10.60, 10.89] | 122.3 s [121.5, 122.7] |
 
-Bald patched the image for every edit. Two of MSVC's relinks took 2.4-2.6 s,
-the rest about 10.5 s. An edit that adds an `#include` reorders the object's
-declarations, so Bald selects archive members again, which costs most of a
-full load.
-
-The fresh link is one sample per arm, and the replay's first arm takes it
-right after the other linkers' warm-up links: there Bald's `/INCREMENTAL`
-link spent 0.81 s obtaining its 16 GB of large pages, the full link 0.38 s.
-Eight rotating rounds of fresh links on the same rebooted host, outputs
-removed before each, gave medians of 2.89 s for Bald `/INCREMENTAL`, 2.92 s
-for Bald `/INCREMENTAL:NO`, 3.22 s for RAD and 3.25 s for RAD with large
-pages.
+Bald patched the image for all 60 edits. MSVC relinked two edits per
+replay in about 2.5 s and the rest in about 10.7 s. An edit that adds an
+`#include` reorders the object's declarations, so Bald selects archive
+members again, which costs most of a full load. A fresh `/INCREMENTAL` link
+costs about 0.13 s more than a plain one: it also lays out objects for
+patching and builds the relink cache the patches use.
 
 See the [Windows runbook](scripts/windows-perf.md).
 

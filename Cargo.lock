@@ -13742,6 +13742,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-ordered-merges"
+version = "1.0.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-incr-refs",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-incr-ordered-record"
 version = "1.0.0"
 dependencies = [
@@ -14962,6 +14975,7 @@ dependencies = [
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
  "bald-pe-image-relocations",
+ "bald-pe-incr-ordered-merges",
  "bald-pe-incr-pseudo-record",
  "bald-pe-incr-record",
  "bald-pe-incr-record-types",

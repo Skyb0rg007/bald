@@ -31,7 +31,9 @@ pub struct RelocationOptions<'a> {
 /// Targets whose addresses cannot follow an entry thunk. Own private
 /// labels in rewritten contributions can move; a retained COMDAT cannot.
 pub struct InteriorTargets {
-    targets: std::sync::Mutex<CodeReferences>,
+    // Per object, so parallel relocation workers do not serialize on one
+    // lock: every addend-carrying code reference lands here.
+    entry: Vec<std::sync::Mutex<Vec<u64>>>,
     retained: Vec<std::sync::Mutex<Vec<u64>>>,
     data: Vec<std::sync::atomic::AtomicBool>,
 }
@@ -39,14 +41,17 @@ pub struct InteriorTargets {
 impl InteriorTargets {
     pub fn new(objects: usize) -> Self {
         Self {
-            targets: Default::default(),
+            entry: (0..objects).map(|_| Default::default()).collect(),
             retained: (0..objects).map(|_| Default::default()).collect(),
             data: (0..objects).map(|_| Default::default()).collect(),
         }
     }
 
     pub fn into_targets(self) -> CodeReferences {
-        let mut targets = self.targets.into_inner().unwrap();
+        let mut targets = CodeReferences::default();
+        for object in self.entry {
+            targets.entry.extend(object.into_inner().unwrap());
+        }
         for object in self.retained {
             targets.retained.extend(object.into_inner().unwrap());
         }
@@ -132,7 +137,7 @@ impl SectionProof<'_, '_> {
                 }
             }
         } else if code && has_addend(self.machine, relocation, self.source) {
-            self.targets.targets.lock().unwrap().entry.push(target);
+            self.targets.entry[self.oi].lock().unwrap().push(target);
         }
     }
 }

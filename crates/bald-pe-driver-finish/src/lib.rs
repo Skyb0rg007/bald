@@ -548,6 +548,13 @@ pub fn finish<'link>(
     // the link's storage, which holds both until the link ends.
     let (objects, opts): (&'link Vec<coff::CoffObject<'link>>, &'link PeOptions) =
         unsafe { (input_context.storage().retain_borrowed(objects), input_context.storage().retain_borrowed(opts)) };
+    // Released first, the archives' record joins the deferred one; worked out
+    // beside the link, it took cores and memory bandwidth the link needs.
+    let (archive_sender, late_archives) = if opts.defer_incremental_record {
+        (None, archive_sender.map(|sender| (sender, paths.clone(), datas.clone(), pe_args.delay_load.clone())))
+    } else {
+        (archive_sender, None)
+    };
     let linked = bald_execution::threads::scope(|scope| -> Result<_> {
         if let Some(sender) = archive_sender {
             let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
@@ -697,7 +704,17 @@ pub fn finish<'link>(
     let pending = linked.pending_record.map(|pending| (pending, linked.image, imports));
     let retained = (input_context.cache_read().cache_path())
         .map(|cache| (output.to_path_buf(), pe_args.pdb.clone(), cache.to_path_buf()));
+    let auto_import = opts.auto_import;
     input_context.defer_before_cache(move |context| {
+        if let Some((sender, paths, datas, delay_load)) = late_archives {
+            let _ = sender.send(bald_pe_incr_archive::record(
+                &paths,
+                &datas,
+                &delay_load,
+                auto_import,
+                auto_import_linear,
+            ));
+        }
         let recorded = match pending {
             Some((pending, image, imports)) => {
                 let recorded = pending(opts, &imports, &image);
