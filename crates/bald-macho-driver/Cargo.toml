@@ -16,7 +16,6 @@ bald-relink-reason = { path = "../bald-relink-reason" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-relink-artifact = { path = "../bald-relink-artifact" }
 bald-output-retain = { path = "../bald-output-retain" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-input-types = { path = "../bald-input-types" }
@@ -59,3 +58,4 @@ bald-macho-incr = { path = "../bald-macho-incr" }
 bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
 bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
 bald-macho-patch-proof = { path = "../bald-macho-patch-proof" }
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }

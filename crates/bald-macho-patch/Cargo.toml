@@ -41,5 +41,5 @@ bald-output-io = { path = "../bald-output-io" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-output-clone = { path = "../bald-output-clone" }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 bald-output-patch-write = { path = "../bald-output-patch-write" }

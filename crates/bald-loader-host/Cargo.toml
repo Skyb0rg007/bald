@@ -6,9 +6,6 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 
-[dependencies]
-anyhow.workspace = true
-
 [lints]
 workspace = true
 
@@ -18,6 +15,5 @@ bald-response = { path = "../bald-response" }
 bald-env = { path = "../bald-env" }
 bald-error = { path = "../bald-error" }
 tempfile.workspace = true
-
-[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
 libc.workspace = true
