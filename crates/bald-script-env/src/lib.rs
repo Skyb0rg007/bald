@@ -52,6 +52,10 @@ pub trait Env {
     /// Roll back all speculative note_data/relro effects, on hits and misses.
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>>;
     fn dot(&self) -> u64;
+    /// The location counter as one-operand `ALIGN(n)` reads it.
+    fn align_dot(&self) -> u64 {
+        self.dot()
+    }
     /// Relocation base of the location counter, if one has been established.
     fn dot_section(&self) -> Option<SectionRef>;
     /// Dot's value is an early section offset in LLD partial links before placement.
@@ -115,6 +119,10 @@ pub trait BaseEnv {
         None
     }
     fn dot(&self) -> u64;
+    /// The location counter as one-operand `ALIGN(n)` reads it.
+    fn align_dot(&self) -> u64 {
+        BaseEnv::dot(self)
+    }
     fn dot_section(&self) -> Option<SectionRef> {
         None
     }
@@ -225,6 +233,10 @@ impl<T: BaseEnv> Env for T {
     #[inline]
     fn dot(&self) -> u64 {
         BaseEnv::dot(self)
+    }
+    #[inline]
+    fn align_dot(&self) -> u64 {
+        BaseEnv::align_dot(self)
     }
     #[inline]
     fn dot_section(&self) -> Option<SectionRef> {
