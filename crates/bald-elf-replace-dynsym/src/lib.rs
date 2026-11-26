@@ -165,8 +165,11 @@ pub fn rewrite(
     let mut hashed = None;
     // The imports that stay, and those that go, by their place in the image.
     let (mut stay, mut gone) = (Vec::new(), Vec::new());
+    // A non-PIE executable's canonical PLT entries are imports it hashes.
+    let first = image.elf.find(NAMES[2]).and_then(|at| hash::Shape::read(image.elf.bytes(at)?)).map(|s| s.first);
     for (i, symbol) in symbols.iter().enumerate() {
-        if symbol.shndx == u32::from(SHN_UNDEF) {
+        let canonical = symbol.value != 0 && first.is_some_and(|first| i >= first as usize);
+        if symbol.shndx == u32::from(SHN_UNDEF) && !canonical {
             if hashed.is_some() {
                 return Err("the image's .dynsym has an import among its exports".into());
             }
