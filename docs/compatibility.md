@@ -599,7 +599,14 @@ RISC-V.
   Otherwise the output may be patched in place; a patch matches a full link in
   behaviour, not necessarily bytes. `-r` outputs and hard-linked outputs are
   not patched.
-- **`--incremental`** leaves room in the output so more edits can be patched.
+- **Incremental layout** leaves room in the output so more edits can be
+  patched. It is on by default, except for links that look like release
+  builds (`-r`, `-s`/`--strip-all`, ICF, or `-O1` and above; rustc passes
+  `-O1` for optimized builds, and `--gc-sections` does not count, since
+  rustc passes it to every build) and links that place sections themselves
+  (`-T` scripts, `--section-start`, `-Ttext`/`-Tdata`/`-Tbss`). `--incremental` and `--no-incremental` override
+  the default. Mach-O release links rarely carry one of these signals: pass
+  `--no-incremental` for the smallest output.
 - **Duplicate definitions.** Where input order picks between weak definitions
   a patch cannot prove identical, the link is full. A changed object's COMDAT
   copy is assumed equal to the one already in the output (one-definition
@@ -1059,8 +1066,12 @@ not yet validated (see [Windows validation](../scripts/windows-perf.md)).
 
 ### Incremental relinking
 
-`/INCREMENTAL` or `--incremental` enables reuse; `/INCREMENTAL:NO` keeps full
-links. `BALD_CACHE=0` disables reuse but keeps the incremental layout.
+lld-link-style links default to `/INCREMENTAL` with `/DEBUG` unless
+`/OPT:REF` or `/OPT:ICF` is given, as link.exe does; GNU-style (MinGW) links
+follow the [ELF default](#parse-cache-and-incremental-relinking).
+`/INCREMENTAL` or `--incremental` enables reuse; `/INCREMENTAL:NO` or
+`--no-incremental` keeps full links. `BALD_CACHE=0` disables reuse but keeps
+the incremental layout.
 
 - Null links also prove PDB and import-library outputs, compiler PDB
   dependencies, the working directory and `LIB`.

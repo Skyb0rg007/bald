@@ -305,7 +305,10 @@ pub struct ElfLinkState {
     pub spare_dynamic_tags: Option<u64>,
     pub unresolved: Unresolved,
     pub fini: Option<String>,
+    /// The incremental layout. On by default; see `default_incremental`.
     pub incremental: bool,
+    /// `--[no-]incremental` or `/INCREMENTAL[:NO]` was given.
+    pub incremental_explicit: bool,
     pub force_common: bool,
     /// GNU `-Ur`: bind encapsulation symbols inside the partial object.
     pub relocatable_constructors: bool,
@@ -322,6 +325,11 @@ pub struct ElfLinkState {
     pub fat_lto_objects: bool,
 }
 impl ElfLinkState {
+    /// `--[no-]incremental`, `/INCREMENTAL[:NO]`: last wins over the default.
+    pub fn set_incremental(&mut self, on: bool) {
+        self.incremental = on;
+        self.incremental_explicit = true;
+    }
     /// GNU options belong to the most recently named plugin. ld.lld accepts the compiler driver's plugin selection without loading it.
     pub fn set_plugin(&mut self, path: String, lld: bool) {
         if lld {
@@ -805,6 +813,7 @@ impl Default for ElfLinkState {
             unresolved: Unresolved::Default,
             fini: None,
             incremental: false,
+            incremental_explicit: false,
             force_common: false,
             relocatable_constructors: false,
             fortran_common: None,

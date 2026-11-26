@@ -30,13 +30,29 @@ pub fn parse_with_diagnostics_and_program<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> bald_error::Result<ParseOutcome<'arg>> {
-    parse_with_diagnostics_inner(diagnostics, argv, program).with_kind(ErrorKind::InvalidInvocation)
+    parse_with_diagnostics_inner(diagnostics, argv, program, true).with_kind(ErrorKind::InvalidInvocation)
+}
+
+/// A link's parse: [`parse_with_diagnostics_and_program`], with the program
+/// name from the process when not given, and the incremental layout by
+/// default only when `default_incremental` (see `bald_env::default_incremental`).
+pub fn parse_link<'arg, I: Iterator<Item = &'arg str>>(
+    diagnostics: &Diagnostics,
+    argv: I,
+    program: Option<&std::ffi::OsStr>,
+    default_incremental: bool,
+) -> bald_error::Result<ParseOutcome<'arg>> {
+    let process = program.is_none().then(|| std::env::args_os().next()).flatten();
+    let program = program.or(process.as_deref());
+    parse_with_diagnostics_inner(diagnostics, argv, program, default_incremental)
+        .with_kind(ErrorKind::InvalidInvocation)
 }
 
 fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     argv: I,
     program: Option<&std::ffi::OsStr>,
+    default_incremental: bool,
 ) -> Result<ParseOutcome<'arg>> {
     // `--chroot` applies to every parser read, wherever the option appears.
     let mut argv: Vec<&'arg str> = argv.collect();
@@ -175,7 +191,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if let Some(text) = finish_information(&mut state, pe_gnu) {
                 return Ok(ControlFlow::Break(text));
             }
-            let mut args = finish_parse(diagnostics, state, pe_gnu)?;
+            let mut args = finish_parse(diagnostics, state, pe_gnu, default_incremental)?;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
                 args.elf.linking.ld_lld = true;
@@ -593,7 +609,34 @@ fn build_common_args<'arg>(
     }
 }
 
-fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe_gnu: bool) -> Result<Args<'arg>> {
+/// The incremental layout unless the command line asked for it or against
+/// it: on, except for links that look like release builds or place sections
+/// themselves. Release builds want the smallest output, which the layout's
+/// slack and kept sections work against: `-O1` and above is what rustc passes
+/// for them; `--gc-sections` is not, since rustc passes it to every build. A
+/// `-T` script or a section address fixes where sections go, and the slack
+/// would push them into each other or out of their memory regions. lld-link
+/// command lines decide it in the PE driver. Without `allowed`, the default
+/// is off everywhere.
+fn finish_incremental(state: &mut ParseState<'_>, allowed: bool) {
+    if state.elf_link.incremental_explicit || allowed && state.pe.lld_link {
+        return;
+    }
+    state.elf_link.incremental = allowed
+        && !(state.common.relocatable
+            || state.common.strip_all
+            || state.common.icf != bald_args_common::IcfArg::None
+            || state.macho.optimize > 0
+            || state.script.explicit_script
+            || !state.elf_layout.section_start.is_empty());
+}
+
+fn finish_parse<'arg>(
+    diagnostics: &Diagnostics,
+    mut state: ParseState<'arg>,
+    pe_gnu: bool,
+    default_incremental: bool,
+) -> Result<Args<'arg>> {
     if state.macho.ld64_syntax && state.diagnostics.save_temps {
         bail!("option -save-temps is not supported by bald: Mach-O LTO keeps no intermediate files");
     }
@@ -619,6 +662,7 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
         bail!("--strip-all and --emit-relocs may not be used together");
     }
     state.elf_link.keep_shared_unresolved(&state.common);
+    finish_incremental(&mut state, default_incremental);
     let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
         finalize_state(diagnostics, &mut state)?;
     state.finish_map_file(pe_gnu);

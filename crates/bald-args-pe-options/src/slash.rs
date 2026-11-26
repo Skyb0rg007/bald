@@ -165,6 +165,13 @@ pub fn finish(state: &mut ParseState<'_>, flags: Flags) -> Result<()> {
         !(state.pe.fixed && state.pe.dynamic_base == Some(true)),
         "/FIXED must not be specified with /DYNAMICBASE"
     );
+    if state.pe.lld_link && !state.elf_link.incremental_explicit {
+        // link.exe: /INCREMENTAL with /DEBUG, unless /OPT:REF or /OPT:ICF
+        // was asked for.
+        let asked_ref = flags.explicit_ref && state.elf_layout.gc_sections;
+        let asked_icf = flags.explicit_icf && state.common.icf != bald_args_common::IcfArg::None;
+        state.elf_link.incremental = state.pe.debug_keep_sections && !asked_ref && !asked_icf;
+    }
     let incremental_ref = bald_args_pe_compat::incremental_ref_warning(state, flags.explicit_ref);
     state.pe.note_incremental_ref(incremental_ref);
     if incremental_ref {

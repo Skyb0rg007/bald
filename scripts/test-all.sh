@@ -18,6 +18,8 @@ export DEBUGINFOD_URLS=
 export BALD_PERSONALITY=gnu
 # As in .cargo/config.toml: tests compare links, not their times.
 export BALD_INTERNAL_REPLACE_SPACING=0
+# As in .cargo/config.toml: layouts compared with other linkers' have no slack.
+export BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0
 # CI pins Node 24; older V8 rejects the wasm64 table and memory limits.
 [ ! -x /opt/node24/bin/node ] || export PATH="/opt/node24/bin:$PATH"
 # PE harnesses find MinGW ld on PATH; Ubuntu's lacks 2.44's layout and i386pe scripts.

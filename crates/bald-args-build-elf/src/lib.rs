@@ -87,6 +87,7 @@ pub fn build_elf_args(
         unresolved,
         fini,
         incremental,
+        incremental_explicit: _,
         force_common,
         relocatable_constructors,
         fortran_common,

@@ -226,7 +226,7 @@ pub fn handle(
             no_value()?;
             state.pe.profile = true;
         }
-        "incremental" => state.elf_link.incremental = boolean(value)?,
+        "incremental" => state.elf_link.set_incremental(boolean(value)?),
         "fixed" => state.pe.fixed = boolean(value)?,
         "safeseh" => state.pe.safe_seh = Some(boolean(value)?),
         "noseh" => {

@@ -819,7 +819,8 @@ fn native_pe_cmake_image_options() {
 
 #[test]
 fn native_pe_incremental_accepts_standard_controls_and_last_option_wins() {
-    assert!(!ok(&["input.obj"]).elf.linking.incremental);
+    // No slash option: a GNU-style command line, incremental by default.
+    assert!(ok(&["input.obj"]).elf.linking.incremental);
     for flag in ["/INCREMENTAL", "/INCREMENTAL:YES", "/incremental:yes"] {
         assert!(ok(&[flag, "input.obj"]).elf.linking.incremental);
         assert!(!ok(&[flag, "/INCREMENTAL:NO", "input.obj"]).elf.linking.incremental);
@@ -1394,4 +1395,39 @@ fn legacy_gnu_debug_compression_reports_the_emitted_format() {
             assert!(error.to_string().contains("unsupported --compress-debug-sections mode"));
         }
     }
+}
+
+#[test]
+fn incremental_is_the_default_except_for_release_like_links() {
+    let incremental = |flags: &[&str]| {
+        let mut flags = flags.to_vec();
+        flags.push("a.o");
+        p(&flags).unwrap().elf.linking.incremental
+    };
+    assert!(incremental(&[]));
+    // rustc passes --gc-sections to every build, so it does not count.
+    assert!(incremental(&["--gc-sections"]));
+    assert!(incremental(&["-O0"]));
+    assert!(incremental(&["--strip-debug"]));
+    for release in [
+        &["-O1"][..],
+        &["-O", "2"],
+        &["-s"],
+        &["--strip-all"],
+        &["--icf=all"],
+        &["--icf=safe"],
+        &["-r"],
+        &["-Ttext", "0x1000"],
+        &["--section-start=.data=0x8000"],
+    ] {
+        assert!(!incremental(release), "{release:?}");
+        let mut forced = release.to_vec();
+        forced.push("--incremental");
+        assert!(incremental(&forced), "{forced:?}");
+    }
+    assert!(!incremental(&["--no-incremental"]));
+    assert!(!incremental(&["--incremental", "--no-incremental"]));
+    assert!(incremental(&["--no-incremental", "--incremental"]));
+    assert!(!incremental(&["--icf=all", "--icf=none", "-O1"]));
+    assert!(incremental(&["--icf=all", "--icf=none"]));
 }

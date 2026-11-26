@@ -53,10 +53,8 @@ fn run(
     let one_shot = invocation.is_one_shot();
     let timing_start = invocation.start();
     let diagnostics = Diagnostics::default();
-    let parsed = match invocation.program() {
-        Some(program) => args::parse_with_diagnostics_and_program(&diagnostics, argv.iter().copied(), Some(program)),
-        None => args::parse_with_diagnostics(&diagnostics, argv.iter().copied()),
-    };
+    let parsed =
+        args::parse_link(&diagnostics, argv.iter().copied(), invocation.program(), bald_env::default_incremental());
     let mut parsed = match parsed {
         Ok(std::ops::ControlFlow::Continue(args)) => args,
         Ok(std::ops::ControlFlow::Break(text)) => {

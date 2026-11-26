@@ -6,6 +6,7 @@ mod argument_roles;
 mod binding_changes;
 mod branch_addends;
 mod compression;
+mod default_layout;
 mod derived_sections;
 mod extended_indices;
 mod fingerprint_safety;
