@@ -224,7 +224,7 @@ both.
 Incremental edits: `scripts/bench-incremental-windows.py` replays twelve
 source edits to a Debug Clang 22.1.8 build (four files, three edits each)
 and relinks `clang.exe` with each linker. 2026-11-26, Ryzen 9 9950X after a
-reboot, Bald 7218ba061b. Five replays, each from fresh outputs after one
+reboot, Bald a94d7a3d48. Five replays, each from fresh outputs after one
 untimed link per arm, with the arm order rotated so each arm takes the fresh
 link first once; each link is timed as a build sees it (until the output is
 complete and the build's pipes are released), with no arm running beside
@@ -234,18 +234,18 @@ checks:
 
 | | Fresh link | Edit a body, comment or new helper (median of 9) | Edit adding an `#include` and a new import (median of 3) | All 13 links |
 |---|---:|---:|---:|---:|
-| Bald `/INCREMENTAL` | 3.20 s [3.15, 3.22] | 0.72 s [0.71, 0.76] | 1.91 s [1.87, 1.98] | 15.4 s [15.2, 15.7] |
-| Bald `/INCREMENTAL:NO` | 2.88 s [2.87, 3.17] | 2.91 s [2.90, 2.92] | 3.09 s [2.89, 3.14] | 38.2 s [37.9, 38.5] |
-| RAD 0.9.28-alpha | 3.26 s [3.16, 3.28] | 3.29 s [3.29, 3.32] | 3.31 s [3.25, 3.37] | 42.9 s [42.5, 43.2] |
-| LLD 22.1.8 | 6.04 s [5.99, 6.20] | 6.07 s [6.07, 6.08] | 6.07 s [6.06, 6.10] | 79.0 s [78.8, 79.2] |
-| MSVC `link.exe /INCREMENTAL` (14.52) | 9.90 s [9.85, 10.11] | 10.70 s [10.62, 10.77] | 10.63 s [10.55, 10.82] | 122.3 s [122.2, 123.7] |
+| Bald `/INCREMENTAL` | 3.11 s [3.02, 3.14] | 0.74 s [0.70, 0.75] | 1.94 s [1.90, 1.99] | 15.4 s [15.2, 15.5] |
+| Bald `/INCREMENTAL:NO` | 2.98 s [2.88, 3.23] | 2.93 s [2.91, 2.94] | 3.08 s [3.03, 3.11] | 38.4 s [38.4, 38.6] |
+| RAD 0.9.28-alpha | 3.23 s [3.17, 3.26] | 3.31 s [3.31, 3.31] | 3.28 s [3.26, 3.33] | 43.0 s [42.7, 43.0] |
+| LLD 22.1.8 | 6.02 s [5.99, 6.13] | 6.06 s [6.03, 6.08] | 6.09 s [6.05, 6.10] | 78.9 s [78.4, 79.2] |
+| MSVC `link.exe /INCREMENTAL` (14.52) | 9.91 s [9.63, 10.09] | 10.70 s [10.61, 10.84] | 10.75 s [10.60, 10.89] | 122.3 s [121.5, 122.7] |
 
 Bald patched the image for all 60 edits. MSVC relinked two edits per
-replay in 2.4-2.9 s and the rest in about 10.7 s. An edit that
-adds an `#include` reorders the object's declarations, so Bald selects
-archive members again, which costs most of a full load. A fresh
-`/INCREMENTAL` link costs about 0.3 s more than a plain one: it also builds
-the relink cache the patches use.
+replay in about 2.5 s and the rest in about 10.7 s. An edit that adds an
+`#include` reorders the object's declarations, so Bald selects archive
+members again, which costs most of a full load. A fresh `/INCREMENTAL` link
+costs about 0.13 s more than a plain one: it also lays out objects for
+patching and builds the relink cache the patches use.
 
 See the [Windows runbook](scripts/windows-perf.md).
 
