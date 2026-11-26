@@ -153,8 +153,7 @@ pub fn exception_directory(
         return Ok([0, 0]);
     }
     let count = section_size / record_size;
-    let base = usize::try_from(section.file_off + prepared.edata_offset)
-        .map_err(|e| int_context(e, "PE .pdata file offset exceeds usize"))?;
+    let base = usize::try_from(section.file_off).map_err(|e| int_context(e, "PE .pdata file offset exceeds usize"))?;
     let end = count.checked_mul(record_size).and_then(|size| base.checked_add(size));
     if end.is_none_or(|end| end > file.len()) {
         bail!(
