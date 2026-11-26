@@ -369,3 +369,173 @@ impl Image {
             .collect()
     }
 }
+
+/// Code, read/execute, byte aligned.
+pub(crate) const TEXT: u32 = 0x6010_0020;
+pub(crate) const DATA: u32 = 0xc010_0040;
+pub(crate) const READ: u32 = 0x4010_0040;
+pub(crate) const COMDAT: u32 = 0x1000;
+
+/// A section of a hand-built COFF object; relocations are (offset, symbol
+/// index, type).
+pub(crate) struct RawSection {
+    pub(crate) name: String,
+    pub(crate) body: Vec<u8>,
+    pub(crate) chars: u32,
+    pub(crate) relocations: Vec<(u32, u32, u16)>,
+}
+
+pub(crate) fn section(name: &str, body: &[u8], chars: u32, relocations: &[(u32, u32, u16)]) -> RawSection {
+    RawSection { name: name.to_owned(), body: body.to_vec(), chars, relocations: relocations.to_vec() }
+}
+
+/// A symbol of a hand-built COFF object: section -1 is absolute, 0
+/// undefined; `aux` holds whole 18-byte records.
+#[derive(Clone)]
+pub(crate) struct RawSymbol {
+    pub(crate) name: String,
+    pub(crate) value: u32,
+    pub(crate) section: i16,
+    pub(crate) class: u8,
+    pub(crate) aux: Vec<u8>,
+}
+
+pub(crate) fn sym(name: &str, value: u32, section: i16, class: u8) -> RawSymbol {
+    RawSymbol { name: name.to_owned(), value, section, class, aux: Vec::new() }
+}
+
+impl RawSymbol {
+    pub(crate) fn aux(self, aux: Vec<u8>) -> Self {
+        RawSymbol { aux, ..self }
+    }
+}
+
+/// A section definition's auxiliary record.
+pub(crate) fn section_aux(length: u32, number: u16, selection: u8) -> Vec<u8> {
+    let mut aux = vec![0u8; 18];
+    aux[..4].copy_from_slice(&length.to_le_bytes());
+    aux[12..14].copy_from_slice(&number.to_le_bytes());
+    aux[14] = selection;
+    aux
+}
+
+/// A weak external's auxiliary record: its fallback's symbol index and search
+/// kind.
+pub(crate) fn weak_aux(fallback: u32, search: u32) -> Vec<u8> {
+    let mut aux = vec![0u8; 18];
+    aux[..4].copy_from_slice(&fallback.to_le_bytes());
+    aux[4..8].copy_from_slice(&search.to_le_bytes());
+    aux
+}
+
+impl Fixture {
+    /// Write a COFF object of `sections` and `symbols` as `<name>.obj`.
+    pub(crate) fn object(&self, name: &str, sections: &[RawSection], symbols: &[RawSymbol], machine: u16) -> PathBuf {
+        let mut data = vec![0u8; 20 + 40 * sections.len()];
+        data[..2].copy_from_slice(&machine.to_le_bytes());
+        data[2..4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+        let mut strings = vec![0u8; 4];
+        let mut intern = |text: &str| {
+            let offset = strings.len() as u32;
+            strings.extend(text.as_bytes());
+            strings.push(0);
+            offset
+        };
+        let put = |data: &mut Vec<u8>, at: usize, value: u32| data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        for (i, section) in sections.iter().enumerate() {
+            let at = 20 + i * 40;
+            let encoded =
+                if section.name.len() <= 8 { section.name.clone() } else { format!("/{}", intern(&section.name)) };
+            data[at..at + encoded.len()].copy_from_slice(encoded.as_bytes());
+            put(&mut data, at + 16, section.body.len() as u32);
+            let offset = data.len() as u32;
+            put(&mut data, at + 20, offset);
+            data.extend(&section.body);
+            let offset = data.len() as u32;
+            put(&mut data, at + 24, offset);
+            data[at + 32..at + 34].copy_from_slice(&(section.relocations.len() as u16).to_le_bytes());
+            put(&mut data, at + 36, section.chars);
+            for &(offset, index, kind) in &section.relocations {
+                data.extend(offset.to_le_bytes());
+                data.extend(index.to_le_bytes());
+                data.extend(kind.to_le_bytes());
+            }
+        }
+        let table = data.len();
+        for symbol in symbols {
+            if symbol.name.len() <= 8 {
+                let mut encoded = [0u8; 8];
+                encoded[..symbol.name.len()].copy_from_slice(symbol.name.as_bytes());
+                data.extend(encoded);
+            } else {
+                data.extend(0u32.to_le_bytes());
+                data.extend(intern(&symbol.name).to_le_bytes());
+            }
+            data.extend(symbol.value.to_le_bytes());
+            data.extend(symbol.section.to_le_bytes());
+            data.extend(0u16.to_le_bytes());
+            data.extend([symbol.class, (symbol.aux.len() / 18) as u8]);
+            data.extend(&symbol.aux);
+        }
+        put(&mut data, 8, table as u32);
+        let count = ((data.len() - table) / 18) as u32;
+        put(&mut data, 12, count);
+        let length = strings.len() as u32;
+        strings[..4].copy_from_slice(&length.to_le_bytes());
+        data.extend(strings);
+        let path = self.path(&format!("{name}.obj"));
+        std::fs::write(&path, data).unwrap();
+        path
+    }
+
+    /// An AMD64 `ret` at `entry`.
+    pub(crate) fn raw_entry(&self) -> PathBuf {
+        self.object("entry", &[section(".text", b"\xc3", TEXT, &[])], &[sym("entry", 0, 1, 2)], 0x8664)
+    }
+
+    /// `.rdata` holding a `kind` relocation of `width` bytes, with `addend`,
+    /// to `name`.
+    pub(crate) fn raw_reference(&self, name: &str, machine: u16, addend: u64, kind: u16, width: usize) -> PathBuf {
+        let body = &addend.to_le_bytes()[..width];
+        self.object("reference", &[section(".rdata", body, READ, &[(0, 0, kind)])], &[sym(name, 0, 0, 2)], machine)
+    }
+
+    /// Link raw objects into `bald.exe` or `lld.exe` with `/nodefaultlib` and
+    /// `/opt:noref` before `flags`; `success` says whether it must link. A
+    /// failure must not panic. Returns the image and the linker's stderr.
+    pub(crate) fn raw_link(
+        &self,
+        linker: Linker,
+        inputs: &[&PathBuf],
+        flags: &[&str],
+        success: bool,
+    ) -> (Option<Image>, String) {
+        let name = if linker == Linker::Bald { "bald" } else { "lld" };
+        let all = [&["/nodefaultlib", "/opt:noref"][..], flags].concat();
+        let (image, output) = self.try_link(linker, name, inputs, &all);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(image.is_some(), success, "{linker:?} {flags:?}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{stderr}");
+        (image, stderr)
+    }
+
+    pub(crate) fn raw(&self, linker: Linker, inputs: &[&PathBuf], flags: &[&str]) -> Image {
+        self.raw_link(linker, inputs, flags, true).0.unwrap()
+    }
+
+    pub(crate) fn raw_fails(&self, linker: Linker, inputs: &[&PathBuf], flags: &[&str]) -> String {
+        self.raw_link(linker, inputs, flags, false).1
+    }
+}
+
+impl Image {
+    pub(crate) fn address(&self, name: &[u8]) -> u64 {
+        self.base + u64::from(self.find(name).unwrap().rva)
+    }
+
+    /// The pointer (of up to eight bytes) at the start of `.rdata`.
+    pub(crate) fn pointer(&self) -> u64 {
+        let rdata = self.section(b".rdata");
+        le(&rdata[..rdata.len().min(8)])
+    }
+}
