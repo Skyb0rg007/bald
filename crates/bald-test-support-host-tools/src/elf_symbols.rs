@@ -70,6 +70,21 @@ impl Image {
             .collect()
     }
 
+    /// Each named `.symtab` record's `st_other`, the last of a name winning.
+    pub fn symbol_others(&self) -> HashMap<String, u8> {
+        let table = self.expect(".symtab");
+        let strings = &self.sections[table.link as usize];
+        let other = if self.wide { 5 } else { 13 };
+        (0..table.size / table.entsize)
+            .map(|n| (table.offset + n * table.entsize) as usize)
+            .filter(|&at| self.word(at, 4) != 0)
+            .map(|at| {
+                let name = self.data[(strings.offset + self.word(at, 4)) as usize..].split(|byte| *byte == 0).next();
+                (String::from_utf8_lossy(name.unwrap()).into_owned(), self.data[at + other])
+            })
+            .collect()
+    }
+
     pub fn symbol_record(&self, name: &str) -> Symbol {
         *self.symbol_records(false).get(name).unwrap_or_else(|| panic!("no symbol {name}"))
     }

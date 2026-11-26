@@ -8,6 +8,7 @@ mod gc_unallocated_references;
 mod gnu_merge_shard_alignment;
 mod icf_dynamic_exports;
 mod icf_indirect_targets;
+mod icf_instruction_pair_identity;
 mod icf_instruction_bits;
 mod icf_large_prefilter;
 mod icf_merge_eligibility;

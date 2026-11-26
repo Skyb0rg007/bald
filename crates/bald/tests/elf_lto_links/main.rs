@@ -4,6 +4,7 @@ mod binding_across_lto;
 mod command_roots_replay;
 mod common_plugin_controls;
 mod divergent_seed_replay;
+mod exclude_libs_ir_loser_keeps_winner;
 mod gcc_and_clang_plugin_lto;
 mod gcc_lto_with_scripts;
 mod gcc_native_ir_comdats;

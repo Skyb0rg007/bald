@@ -160,7 +160,6 @@ for suite in test-correctness-fourth-ten-elf.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
              test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
              test-correctness-fifth-search.py test-correctness-fifth-output.py \
-             test-correctness-current-fifth-ten.py \
              test-correctness-sixth-elf.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
@@ -312,7 +311,6 @@ uv run --managed-python --script scripts/test-correctness-pe-auto-import-complet
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-search-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-pe-guard-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-f1443-f1451.py target/release/bald || exit 1
 python3 scripts/test-correctness-properties-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-debug-discard-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald || exit 1
