@@ -17,7 +17,7 @@ pub const N_OSO: u8 = 0x66;
 
 /// A linked image, read from its bytes.
 pub struct Image {
-    data: Vec<u8>,
+    pub data: Vec<u8>,
 }
 
 impl Image {
@@ -88,11 +88,13 @@ impl Image {
 }
 
 /// A scratch directory of inputs, linked by bald (`--no-fork --threads=1`)
-/// or ld64.lld as `-arch <arch> -platform_version macos 13 13`.
+/// or ld64.lld as `-arch <arch> -platform_version macos 13 13` (or the
+/// [`LldPairs::set_version`] version).
 #[derive(Default)]
 pub struct LldPairs {
     pub md: Md,
     serial: Cell<u32>,
+    version: Cell<Option<&'static str>>,
 }
 
 impl LldPairs {
@@ -103,6 +105,11 @@ impl LldPairs {
     fn next(&self) -> u32 {
         self.serial.set(self.serial.get() + 1);
         self.serial.get()
+    }
+
+    /// Link later outputs for macOS `version` instead of 13.
+    pub fn set_version(&self, version: &'static str) {
+        self.version.set(Some(version));
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -161,9 +168,10 @@ impl LldPairs {
             command.args(["--no-fork", "--threads=1"]);
             command
         };
+        let version = self.version.get().unwrap_or("13");
         let result = command
             .env("BALD_CACHE", "0")
-            .args(["-arch", arch, "-platform_version", "macos", "13", "13"])
+            .args(["-arch", arch, "-platform_version", "macos", version, version])
             .args(flags)
             .args(inputs)
             .arg("-o")

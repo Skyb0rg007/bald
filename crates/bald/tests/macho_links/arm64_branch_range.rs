@@ -1,4 +1,5 @@
 use bald_test_support_macho::image::{le32, read_at_vmaddr};
+use bald_test_support_macho::lld_pairs::LldPairs;
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, ld64, sym_addr};
 use std::process::Command;
 
@@ -89,4 +90,39 @@ _far: ret
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "linked a thunk that jumps 8 GiB before its target");
     assert!(error.contains("thunk") && error.contains("reach"), "{error}");
+}
+
+#[test]
+fn a_large_section_reaches_thunks_in_both_directions() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 Mach-O tools unavailable");
+        return;
+    }
+    let t = LldPairs::new();
+    let obj = t.asm(
+        "arm64",
+        ".text\n.globl _near\n_near: bl _far\nret\n.globl _pad\n_pad: .space 0x8100000\n\
+         .globl _far\n_far: bl _near\nret\n.subsections_via_symbols\n",
+    );
+    for (reference, flags) in [(true, &[][..]), (false, &["-no_deduplicate"]), (false, &[])] {
+        let (image, _) = t.link_ok("arm64", reference, &[&obj], &[&["-dylib"], flags].concat());
+        let word = |address| le32(&read_at_vmaddr(&image.data, address, 4).unwrap(), 0);
+        for (caller, callee) in [("_near", "_far"), ("_far", "_near")] {
+            let what = format!("{caller} reference={reference} {flags:?}");
+            let (at, target) = (image.value(caller), image.value(callee));
+            let branch = word(at);
+            assert_eq!(branch >> 26, 0x25, "{what}: not a BL");
+            let thunk = at.wrapping_add_signed(i64::from(((branch << 6) as i32) >> 6) * 4);
+            assert_ne!(thunk, target, "{what}");
+            let (adrp, add, br) = (word(thunk), word(thunk + 4), word(thunk + 8));
+            assert_eq!(adrp & 0x9f00_001f, 0x9000_0010, "{what}");
+            let pages = i64::from((((adrp >> 29) & 3 | ((adrp >> 5) & 0x7ffff) << 2) << 11) as i32 >> 11);
+            assert_eq!(
+                (thunk & !0xfff).wrapping_add_signed(pages * 4096) + u64::from((add >> 10) & 0xfff),
+                target,
+                "{what}"
+            );
+            assert_eq!(br, 0xd61f_0200, "{what}");
+        }
+    }
 }

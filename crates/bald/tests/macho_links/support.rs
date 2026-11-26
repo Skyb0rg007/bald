@@ -1,6 +1,7 @@
 //! Helpers shared by this binary's modules.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_macho::lld_pairs::LldPairs;
 use bald_test_support_macho::macho::Md;
 use bald_test_support_macho::macho::assert_success;
 use bald_test_support_macho::macho::llvm_tool;
@@ -134,4 +135,16 @@ pub(crate) fn macho_tools() -> bool {
         eprintln!("skipping: clang/llvm tools for Mach-O are missing");
     }
     ok
+}
+
+pub(crate) fn macos11_pairs() -> LldPairs {
+    let t = LldPairs::new();
+    t.set_version("11");
+    t
+}
+
+pub(crate) fn llvm_archive(path: &Path, members: &[&Path]) -> PathBuf {
+    let out = llvm_tool("llvm-ar").arg("rcs").arg(path).args(members).output().unwrap();
+    assert_success(&out, "llvm-ar");
+    path.to_owned()
 }

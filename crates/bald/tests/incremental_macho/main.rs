@@ -1,5 +1,6 @@
 //! Incremental links and relinks of Mach-O outputs, and their TBD stub caches.
 
+mod archive_constructor_selection;
 mod binding_safety;
 mod binding_tables;
 mod data_growth;

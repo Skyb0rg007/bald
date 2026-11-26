@@ -82,6 +82,7 @@ pub struct MachoSection {
     pub file_offset: u32,
     pub reloff: u32,
     pub nreloc: u32,
+    pub flags: u32,
 }
 
 #[derive(Debug)]
@@ -115,6 +116,7 @@ pub fn segments(d: &[u8]) -> Vec<Segment> {
                         file_offset: le32(d, s + 48),
                         reloff: le32(d, s + 56),
                         nreloc: le32(d, s + 60),
+                        flags: le32(d, s + 64),
                     }
                 })
                 .collect();
