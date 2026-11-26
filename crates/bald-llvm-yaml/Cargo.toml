@@ -1,0 +1,16 @@
+[package]
+name = "bald-llvm-yaml"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-llvm-yaml-scanner = { path = "../bald-llvm-yaml-scanner" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
