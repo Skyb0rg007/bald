@@ -3,10 +3,7 @@ use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 /// Why native GCC cannot run an LTO link here, if it cannot.
 fn gcc_lto_missing() -> Option<String> {
@@ -34,17 +31,12 @@ impl Case {
             eprintln!("skipping: {why}");
             return None;
         }
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         // BALD_A34_GCCLTORES_LD names another linker (e.g. GNU ld 2.44) to
         // check the expected outputs against the reference.
         let linker = std::env::var_os("BALD_A34_GCCLTORES_LD").map_or_else(bald_executable, PathBuf::from);
-        std::os::unix::fs::symlink(linker, dir.join("ld")).unwrap();
-        Some(Self { _tmp: tmp, dir })
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
+        std::os::unix::fs::symlink(linker, case.path("ld")).unwrap();
+        Some(case)
     }
 
     fn gcc(&self, args: &[&str]) {

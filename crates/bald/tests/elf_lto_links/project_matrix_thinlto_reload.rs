@@ -7,10 +7,7 @@ use bald_test_support_host_tools::works;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new() -> Option<Self> {
@@ -18,20 +15,15 @@ impl Case {
             eprintln!("skipping: clang or llvm-ar unavailable");
             return None;
         }
-        let tmp = tempfile::tempdir().expect("temp dir");
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         for (name, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(GNU_LD))] {
-            let bin = dir.join(name);
+            let bin = case.path(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
                 std::os::unix::fs::symlink(&linker, bin.join(alias)).unwrap();
             }
         }
-        Some(Self { _tmp: tmp, dir })
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
+        Some(case)
     }
 
     fn run(&self, program: &str, args: &[&str]) -> bool {

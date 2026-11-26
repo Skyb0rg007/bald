@@ -9,23 +9,15 @@ fn have_lto() -> bool {
     available("clang") && Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
 }
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
-        let bin = dir.join("bin");
+        let case = Self::scratch();
+        let bin = case.path("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::os::unix::fs::symlink(bald_executable(), bin.join("ld.lld")).unwrap();
-        Self { _tmp: tmp, dir }
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        std::fs::write(self.dir.join(name), text).unwrap();
+        case
     }
 
     /// `clang -c -O2 <flags> name.c -o name.o`.

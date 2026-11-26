@@ -4,19 +4,15 @@ use bald_test_support_base::elf_tools::available;
 use std::path::PathBuf;
 use std::process::Command;
 
-struct Case {
-    _tmp: tempfile::TempDir,
-    dir: PathBuf,
-}
+bald_test_support_scratch::scratch_case!(Case);
 
 impl Case {
     fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
+        let case = Self::scratch();
         for name in ["ld", "ld.bfd"] {
-            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+            std::os::unix::fs::symlink(bald_executable(), case.path(name)).unwrap();
         }
-        Self { _tmp: tmp, dir }
+        case
     }
 
     fn gcc(&self, args: &[&str]) -> std::process::Output {
