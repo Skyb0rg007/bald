@@ -27,4 +27,5 @@ mod synthetic_and_mismatched_signatures;
 mod threads_exceptions_pic;
 mod threads_tls_exports;
 mod undefined_import_identities;
+mod wasm64_table_widths;
 mod wrap_aliases_and_exports;

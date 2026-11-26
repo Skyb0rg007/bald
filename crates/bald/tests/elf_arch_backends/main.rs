@@ -31,6 +31,7 @@ mod gnu_aarch64_pie_bti_plt;
 mod gnu_arm_attributes_conformance_and_cpu_name;
 mod gnu_arm_thumb_branch_to_odd_absolute_symbol;
 mod gnu_arm_thumb_call_into_thumb_only_plt;
+mod gnu_arm_untyped_labels_and_literals;
 mod gnu_cmse_entry_with_own_sg;
 mod gnu_pie_initial_exec_static_tls_flag;
 mod gnu_ppc32_stub_symbols;

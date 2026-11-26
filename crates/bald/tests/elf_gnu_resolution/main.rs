@@ -1,6 +1,7 @@
 mod archive_common_upgrades;
 mod archive_speculative_replay;
 mod archive_weak_winner_order;
+mod as_needed_group_commons;
 mod as_needed_groups_repeated_archives;
 mod as_needed_tls_provider_dropped;
 mod assert_demand_provide_readiness;
@@ -48,3 +49,4 @@ mod thin_archive_missing_member;
 mod undefined_self_assignment;
 mod unreduced_fuzzer_leads;
 mod versioned_library_demand;
+mod wrap_of_shared_library_references;

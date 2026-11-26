@@ -21,6 +21,7 @@ mod support;
 mod symbol_name_bytes;
 mod symbol_value_initialization;
 mod symtab_layout_details;
+mod symver_definition_symtab_names;
 mod undefined_type_precedence;
 mod undefined_version_reports_all;
 mod variant_calling_conventions;

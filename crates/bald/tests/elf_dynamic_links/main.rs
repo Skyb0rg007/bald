@@ -80,3 +80,5 @@ mod weak_runtime;
 mod weak_tls_dynamic_records;
 mod writable_pc_relative_and_protected_ifunc;
 mod writable_words_and_protected_ifunc_plt;
+mod x86_64_called_ifunc_under_local_binding_options;
+mod zero_sized_shared_data_copies;
