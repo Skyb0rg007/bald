@@ -356,24 +356,27 @@ pub fn zero_storage(file: &mut [u8], objects: &[CoffObject<'_>], prepared: &Prep
     {
         return Ok(());
     }
-    for (object, placements) in objects.iter().zip(&prepared.placements) {
-        for (section, placement) in object.sections.iter().zip(placements) {
-            if placement.dropped || placement.folded || !object.section_data(section).is_empty() {
-                continue;
+    // Scan the many input sections in parallel; few, if any, need a fill.
+    let scanned: Vec<Result<Vec<_>>> = (objects.par_iter().zip(&prepared.placements))
+        .map(|(object, placements)| {
+            let mut ranges = Vec::new();
+            for (section, placement) in object.sections.iter().zip(placements) {
+                let target = &prepared.outsecs[placement.out.index()];
+                if placement.dropped || placement.folded || !object.section_data(section).is_empty() || !target.has_raw
+                {
+                    continue;
+                }
+                let raw = bald_pe_write_plan::aligned_size(target.raw_size(), prepared.file_align)?;
+                let size = u64::from(section.size_of_raw_data.max(section.virtual_size));
+                ranges.push((target.file_off + placement.off.min(raw), size.min(raw.saturating_sub(placement.off))));
             }
-            let target = &prepared.outsecs[placement.out.index()];
-            if !target.has_raw {
-                continue;
-            }
-            let raw = bald_pe_write_plan::aligned_size(target.raw_size(), prepared.file_align)?;
-            let size =
-                u64::from(section.size_of_raw_data.max(section.virtual_size)).min(raw.saturating_sub(placement.off));
-            let range = bald_pe_write_plan::output_range(
-                file.len(),
-                target.file_off + placement.off.min(raw),
-                usize::try_from(size)?,
-                "merged zero storage",
-            )?;
+            Ok(ranges)
+        })
+        .collect();
+    for object in scanned {
+        for (offset, size) in object? {
+            let range =
+                bald_pe_write_plan::output_range(file.len(), offset, usize::try_from(size)?, "merged zero storage")?;
             file[range].fill(0);
         }
     }

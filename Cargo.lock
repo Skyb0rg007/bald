@@ -8225,6 +8225,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-llvm-yaml"
+version = "1.0.0"
+dependencies = [
+ "bald-llvm-yaml-scanner",
+ "serde_json",
+]
+
+[[package]]
+name = "bald-llvm-yaml-scanner"
+version = "1.0.0"
+
+[[package]]
 name = "bald-loader-host"
 version = "1.0.0"
 dependencies = [
@@ -15038,6 +15050,7 @@ dependencies = [
  "bald-pe-write-sections",
  "bald-pe-write-symbols",
  "bald-pe-write-types",
+ "bald-rayon",
  "bald-relink-reuse",
  "bald-script-sections",
  "bstr",

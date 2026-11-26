@@ -192,9 +192,11 @@ pub fn write_msf(
                 .collect();
             let shared = bald_parallel_write::SharedMut::new(out);
             // Bound mapped-page fault concurrency on Windows. More writers
-            // can spend substantially more CPU time contending in the kernel.
+            // can spend substantially more CPU time contending in the kernel;
+            // a 9950X copies Debug clang's 1.1 GB PDB fastest with 8.
             let batches = if cfg!(windows) {
-                balanced_batches(jobs.iter().map(|(stream, _)| stream.len()), 4)
+                let writers = (rayon::current_num_threads() / 4).clamp(4, 8);
+                balanced_batches(jobs.iter().map(|(stream, _)| stream.len()), writers)
             } else {
                 (0..jobs.len()).map(|i| i..i + 1).collect()
             };

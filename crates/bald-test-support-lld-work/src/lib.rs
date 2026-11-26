@@ -1,5 +1,5 @@
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_base::bald_as;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::path::PathBuf;
@@ -100,12 +100,8 @@ impl Work {
             Linker::Reference => reference_lld_path(Flavor::LdLld),
             Linker::Bald => {
                 let dir = self.path("bald-bin");
-                let lld = dir.join("ld.lld");
-                if !lld.exists() {
-                    std::fs::create_dir_all(&dir).expect("create bald dir");
-                    std::os::unix::fs::symlink(bald_executable(), &lld).expect("symlink bald as ld.lld");
-                }
-                lld
+                std::fs::create_dir_all(&dir).expect("create bald dir");
+                bald_as(&dir, "ld.lld")
             }
         }
     }
