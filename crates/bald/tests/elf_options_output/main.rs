@@ -15,6 +15,7 @@ mod fatal_warnings_per_reference;
 mod gc_icf_ordering;
 mod gc_ordering_code_fill;
 mod gcc_driven_gnu_options;
+mod gnu_and_lld_driver_option_references;
 mod gnu_help_option_sweep;
 mod gnu_option_effects;
 mod gnu_testsuite_followups;

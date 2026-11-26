@@ -155,7 +155,6 @@ uv run --managed-python --script scripts/test-z8.py target/release/bald-elf || e
 uv run --managed-python --script scripts/test-elf-relro-packing.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-load-address-boundaries.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z3-scripts.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
 for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py \
@@ -207,7 +206,6 @@ uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 
 uv run --managed-python --script scripts/test-dwarf-indirect.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-y-first-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z1.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo

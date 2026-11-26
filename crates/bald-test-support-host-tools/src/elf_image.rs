@@ -27,6 +27,8 @@ pub struct Section {
 #[derive(Clone, Debug)]
 pub struct Segment {
     pub kind: u32,
+    pub flags: u32,
+    pub offset: u64,
     pub vaddr: u64,
     pub filesz: u64,
     pub memsz: u64,
@@ -43,7 +45,7 @@ pub struct Record {
 }
 
 pub struct Image {
-    data: Vec<u8>,
+    pub(crate) data: Vec<u8>,
     pub wide: bool,
     pub big: bool,
     /// Every section header in index order, the null one first.
@@ -90,6 +92,8 @@ impl Image {
                 let word = |f: usize| image.word(at + 8 + 8 * f, 8);
                 Segment {
                     kind: image.word(at, 4) as u32,
+                    flags: image.word(at + 4, 4) as u32,
+                    offset: word(0),
                     vaddr: word(1),
                     filesz: word(3),
                     memsz: word(4),
@@ -97,7 +101,15 @@ impl Image {
                 }
             } else {
                 let word = |f: usize| image.word(at + 4 * f, 4);
-                Segment { kind: word(0) as u32, vaddr: word(2), filesz: word(4), memsz: word(5), align: word(7) }
+                Segment {
+                    kind: word(0) as u32,
+                    flags: word(6) as u32,
+                    offset: word(1),
+                    vaddr: word(2),
+                    filesz: word(4),
+                    memsz: word(5),
+                    align: word(7),
+                }
             };
             image.segments.push(segment);
         }
