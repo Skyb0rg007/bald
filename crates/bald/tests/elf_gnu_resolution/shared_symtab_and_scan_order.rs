@@ -2,17 +2,28 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
+use std::path::PathBuf;
 use std::process::Command;
 
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
-        let bin = case.path("bin");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::os::unix::fs::symlink(bald_executable(), bin.join("ld")).unwrap();
-        case
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
     }
 
     fn gcc(&self, args: &[&str], what: &str) {

@@ -1,13 +1,23 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
+use std::path::PathBuf;
 use std::process::Command;
 
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 
 impl Case {
     fn new() -> Self {
-        Self::scratch()
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        Self { _tmp: tmp, dir }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
     }
 
     /// Assemble `source` for `triple` with LLVM MC into `name`.o.

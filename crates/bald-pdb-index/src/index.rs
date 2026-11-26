@@ -234,19 +234,38 @@ pub fn scope_free_records(records: &[u8]) -> Result<Vec<GlobalRecord<'_>>> {
     Ok(selected)
 }
 
-// Preserve first-occurrence order and exact equality even when hashes collide.
-// Returns the record's global offset, and whether this occurrence is its first.
-fn global_record_offset<'a>(
-    seen: &mut HashTable<(u64, &'a [u8], u32)>,
-    hash: u64,
-    record: &'a [u8],
-    offset_if_new: u32,
-) -> (u32, bool) {
-    if let Some(&(_, _, offset)) = seen.find(hash, |&(_, bytes, _)| bytes == record) {
-        return (offset, false);
-    }
-    seen.insert_unique(hash, (hash, record, offset_if_new), |&(hash, _, _)| hash);
-    (offset_if_new, true)
+/// For each candidate, the index of the first candidate with equal bytes,
+/// exact even when hashes collide. Shards by hash bits the shards' own
+/// tables neither index by (low bits) nor tag slots with (top seven), and
+/// visits each shard's candidates in input order.
+fn first_occurrences(candidates: &[(u64, &[u8])]) -> Vec<u32> {
+    const SHARDS: usize = 64;
+    let shard = |hash: u64| (hash >> 40) as usize % SHARDS;
+    let chunk = candidates.len().div_ceil(4 * rayon::current_num_threads()).max(1 << 14);
+    let buckets: Vec<Vec<Vec<u32>>> = (candidates.par_chunks(chunk).enumerate())
+        .map(|(at, part)| {
+            let mut buckets = vec![Vec::new(); SHARDS];
+            for (i, &(hash, _)) in part.iter().enumerate() {
+                buckets[shard(hash)].push((at * chunk + i) as u32);
+            }
+            buckets
+        })
+        .collect();
+    let mut first = vec![0u32; candidates.len()];
+    let shared = SharedMut::new(&mut first);
+    (0..SHARDS).into_par_iter().for_each(|index| {
+        let mut seen: HashTable<u32> = HashTable::new();
+        for &i in buckets.iter().flat_map(|part| &part[index]) {
+            let (hash, bytes) = candidates[i as usize];
+            let owner = match seen.find(hash, |&j| candidates[j as usize].1 == bytes) {
+                Some(&j) => j,
+                None => *seen.insert_unique(hash, i, |&j| candidates[j as usize].0).get(),
+            };
+            // SAFETY: every candidate index belongs to exactly one shard.
+            unsafe { shared.write(i as usize, owner) };
+        }
+    });
+    first
 }
 
 pub fn build(
@@ -258,9 +277,11 @@ pub fn build(
     phase: &mut dyn FnMut(&str),
 ) -> Result<Streams> {
     ensure!(module_globals.len() == streams.len(), "global-only record lists do not match the module streams");
-    let mut public_entries = Vec::new();
-    let mut address_map = Vec::new();
-    let mut public_plan = Vec::new();
+    // Sized once: regrowing these large vectors costs more than filling them.
+    let count = modules.iter().map(|m| m.symbols.len()).sum::<usize>() + linker_publics.len();
+    let mut public_entries = Vec::with_capacity(count);
+    let mut address_map = Vec::with_capacity(count);
+    let mut public_plan = Vec::with_capacity(count);
     let mut public_size = 0usize;
     // The record stream has no sorting requirement. Its PSI hash and address
     // indexes below supply their own required order; retain module order here.
@@ -282,17 +303,37 @@ pub fn build(
         .map(|((stream, &size), globals)| Ok((global_records(stream, size)?, scope_free_records(globals)?)))
         .collect();
     phase("pe-pdb-global-scan");
+    let selected = selected.into_iter().collect::<Result<Vec<_>>>()?;
+    // Which type and constant records repeat an earlier one: those share
+    // its offset. Found in parallel; offsets follow in module order.
+    let dedup = |entry: &&GlobalRecord<'_>| matches!(entry.kind, 0x1107 | 0x1108);
+    let candidates: Vec<(u64, &[u8])> = (selected.iter())
+        .flat_map(|(selected, scope_free)| scope_free.iter().chain(selected.iter().filter(dedup)))
+        .map(|entry| (entry.hash, entry.record))
+        .collect();
+    let first = first_occurrences(&candidates);
+    drop(candidates);
+    let mut offsets = vec![0u32; first.len()];
+    let mut next = 0;
     let mut globals = Vec::new();
-    let mut seen = HashTable::new();
     let mut total_size = public_size;
     let mut plans = Vec::with_capacity(selected.len());
     let mut module_refs = Vec::with_capacity(selected.len());
-    for (module, selected) in selected.into_iter().enumerate() {
-        let (selected, scope_free) = selected?;
+    for (module, (selected, scope_free)) in selected.into_iter().enumerate() {
         let mut plan = Vec::new();
         let mut refs = Vec::with_capacity(scope_free.len());
+        // The offset of the candidate at `next`, and whether it comes first.
+        let mut place = |total_size: usize| -> Result<(u32, bool)> {
+            let at = next;
+            next += 1;
+            let owner = first[at] as usize;
+            if owner == at {
+                offsets[at] = u32::try_from(total_size)?;
+            }
+            Ok((offsets[owner], owner == at))
+        };
         for entry in scope_free {
-            let (offset, first) = global_record_offset(&mut seen, entry.hash, entry.record, u32::try_from(total_size)?);
+            let (offset, first) = place(total_size)?;
             refs.push(offset);
             if first {
                 globals.push(Entry { name: entry.name, offset });
@@ -303,9 +344,7 @@ pub fn build(
         }
         module_refs.push(refs);
         for entry in selected {
-            if matches!(entry.kind, 0x1107 | 0x1108)
-                && !global_record_offset(&mut seen, entry.hash, entry.record, u32::try_from(total_size)?).1
-            {
+            if dedup(&&entry) && !place(total_size)?.1 {
                 continue;
             }
             let size = if matches!(entry.kind, 0x110f | 0x1110) {
@@ -492,15 +531,18 @@ mod tests {
 
     #[test]
     fn global_record_hash_collisions_keep_distinct_records_through_growth() {
-        let records: Vec<_> = (0..256u32).map(u32::to_le_bytes).collect();
-        let mut seen = HashTable::new();
-        for (offset, record) in records.iter().enumerate() {
-            assert_eq!(global_record_offset(&mut seen, 7, record, offset as u32), (offset as u32, true));
+        // Some twenty records share each hash; only bytes tell them apart.
+        // Enough to span several parallel chunks, each record repeated after
+        // them all.
+        let records: Vec<_> = (0..20_000u32).map(u32::to_le_bytes).collect();
+        let candidates: Vec<(u64, &[u8])> = (records.iter().chain(records.iter().rev()))
+            .map(|record| (u64::from(u32::from_le_bytes(*record) % 1000), record.as_slice()))
+            .collect();
+        let first = first_occurrences(&candidates);
+        for (at, &owner) in first.iter().enumerate() {
+            let expected = if at < records.len() { at } else { 2 * records.len() - 1 - at };
+            assert_eq!(owner as usize, expected);
         }
-        for (offset, record) in records.iter().enumerate().rev() {
-            assert_eq!(global_record_offset(&mut seen, 7, record, u32::MAX), (offset as u32, false));
-        }
-        assert_eq!(seen.len(), records.len());
     }
 
     #[test]

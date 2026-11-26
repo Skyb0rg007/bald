@@ -6,6 +6,11 @@ use std::process::Command;
 use crate::support::Case;
 
 impl Case {
+    fn write(&self, name: &str, bytes: &[u8]) -> String {
+        std::fs::write(self.path(name), bytes).unwrap();
+        name.to_owned()
+    }
+
     fn ld(&self, args: &[&str]) {
         let out = self.run("ld", args);
         assert!(out.status.success(), "ld {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -207,8 +212,7 @@ fn sh4_main(case: &Case, text_reloc: Option<u32>, data: Option<(&str, u8, u32)>)
         &symbols,
         &relocs,
     );
-    case.write("shmain.o", &object);
-    "shmain.o".to_owned()
+    case.write("shmain.o", &object)
 }
 
 /// GNU ld 2.42 and 2.44 give `.plt` `sh_addralign` 4 on ARM, s390x, m68k and

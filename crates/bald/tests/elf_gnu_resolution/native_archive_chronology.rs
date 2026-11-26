@@ -5,9 +5,12 @@ use bald_test_support_host_tools::{gnu_ld, ok};
 use std::path::PathBuf;
 use std::process::Command;
 
-bald_test_support_scratch::scratch_case!(Case);
-
 /// A scratch directory with `bald/ld` and `ref/ld` (GNU ld 2.44) for `gcc -B`.
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
 impl Case {
     fn new() -> Option<Self> {
         if Command::new("gcc").arg("--version").output().is_err() {
@@ -18,12 +21,17 @@ impl Case {
             eprintln!("skipping: GNU ld 2.44 missing");
             return None;
         }
-        let case = Self::scratch();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         for (sub, target) in [("bald", bald_executable()), ("ref", gnu_ld())] {
-            std::fs::create_dir_all(case.path(sub)).unwrap();
-            std::os::unix::fs::symlink(&target, case.path(sub).join("ld")).unwrap();
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::os::unix::fs::symlink(&target, dir.join(sub).join("ld")).unwrap();
         }
-        Some(case)
+        Some(Self { _tmp: tmp, dir })
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
     }
 
     fn gcc(&self, args: &[&str]) {
