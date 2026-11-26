@@ -345,9 +345,6 @@ fn add_output_section(
     }
     index
 }
-pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
-    bald_pe_section_placement::output_order::output_order(outsecs)
-}
 pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
     bald_pe_section_placement::output_order::order_gnu_sections(outsecs, order);
 }

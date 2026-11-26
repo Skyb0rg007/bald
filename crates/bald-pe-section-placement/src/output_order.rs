@@ -1,10 +1,6 @@
 use bald_coff_types::{IMAGE_SCN_MEM_DISCARDABLE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE};
 use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
-pub fn output_order(outsecs: &[OutSec]) -> Vec<OutputSectionId> {
-    output_order_with_text(outsecs, None)
-}
-
 /// GNU's built-in PE script orders the standard output sections explicitly.
 /// Reorder the existing list so merged or empty sections remain excluded.
 pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
