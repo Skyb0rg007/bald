@@ -85,6 +85,7 @@ mod msvc_import_descriptors;
 mod native_bitcode_mixing;
 mod optional_include_imports;
 mod pseudo_relocation_narrow_fields;
+mod range_islands_import_names_maps_and_merges;
 mod relative_displacement_ranges;
 mod repeated_options_and_mingw_section_names;
 mod resource_content_detection;

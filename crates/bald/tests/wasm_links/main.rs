@@ -30,6 +30,7 @@ mod shared_pie_threads;
 mod support;
 mod symbol_order_neighbours;
 mod synthetic_and_mismatched_signatures;
+mod table_limits_and_future_linking_metadata;
 mod threads_exceptions_pic;
 mod threads_tls_exports;
 mod tls_declaration_kinds;

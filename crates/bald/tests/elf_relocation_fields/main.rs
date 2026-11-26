@@ -15,6 +15,7 @@ mod i386_and_arm32_fields;
 mod i386_loongarch_ppc32_fields;
 mod lld_aarch64_tprel_hi12_nop;
 mod m68k_s390x_sh4_sparc64_fields;
+mod narrow_and_size32_field_ranges;
 mod relative_word_addresses;
 mod relaxation_with_dynamic_sites;
 mod riscv_import_addresses;
