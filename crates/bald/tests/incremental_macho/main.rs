@@ -5,6 +5,7 @@ mod binding_safety;
 mod binding_tables;
 mod data_growth;
 mod data_in_code;
+mod export_list_patches;
 mod image_uuid_policy;
 mod init_offsets_patches;
 mod input_identity;

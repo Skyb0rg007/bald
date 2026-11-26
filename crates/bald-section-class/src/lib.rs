@@ -74,9 +74,10 @@ impl SectionClass {
         bytes
     }
 
+    #[cfg(test)]
     /// GNU stabs strings are owned debug payload, unlike linker string tables.
     #[inline]
-    pub fn for_input(shdr: &Shdr, names: &[u8], lld: bool) -> Self {
+    fn for_input(shdr: &Shdr, names: &[u8], lld: bool) -> Self {
         let mut class = Self::of(shdr);
         if stabs_strings(shdr, names, lld) {
             class.0 |= Self::NAMED | Self::COPIED;
@@ -318,10 +319,11 @@ mod tests {
     }
 }
 
+#[cfg(test)]
 /// Exact-name exception to the structural SHT_STRTAB filter. Keep it on the
 /// string-table arm so ordinary PROGBITS sections never read their name here.
 #[inline]
-pub fn stabs_strings(header: &Shdr, names: &[u8], lld: bool) -> bool {
+fn stabs_strings(header: &Shdr, names: &[u8], lld: bool) -> bool {
     header.sh_type == bald_elf_types::SHT_STRTAB
         && !lld
         && names.get(header.sh_name as usize..).is_some_and(|tail| tail.starts_with(b".stabstr\0"))

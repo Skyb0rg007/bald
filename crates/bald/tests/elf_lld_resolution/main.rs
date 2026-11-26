@@ -1,4 +1,5 @@
 mod archive_extraction_fuzzing;
+mod as_needed_order_and_undefined_import_types;
 mod commons_lto_partial_groups;
 mod default_version_archive_reference;
 mod default_version_bitcode;
@@ -22,4 +23,5 @@ mod visibility_resolution_fuzzing;
 mod weak_reference_dropped_library;
 mod wrap_and_commons_after_repairs;
 mod wrap_defsym_order;
+mod wrap_extracts_unreferenced_wrappers;
 mod wrap_facts;

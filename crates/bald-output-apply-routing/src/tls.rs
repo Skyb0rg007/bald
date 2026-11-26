@@ -80,13 +80,14 @@ impl DtpRelocations {
     }
 }
 
+#[cfg(test)]
 /// A non-allocated section's DTP-relative reference to a discarded TLS
 /// variable, in the architectures the generic applier serves (none of
 /// which biases DTP): write the tombstone itself, as ld and lld do, rather
 /// than the tombstone less the module's TLS base. Returns whether it was
 /// written.
 #[inline(always)]
-pub fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], offset: usize, value: i64) -> bool {
+pub(crate) fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], offset: usize, value: i64) -> bool {
     // Ordinary discarded relocations leave here, outside the cold writer.
     DtpRelocations::new(arch).write_tombstone(rtype, dst, offset, value)
 }

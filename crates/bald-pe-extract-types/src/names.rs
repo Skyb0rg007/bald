@@ -86,7 +86,8 @@ impl<'a> ArchiveNames<'a> {
             None => self.intern_owned(name.to_vec()),
         }
     }
-    pub fn intern_borrowed(&mut self, name: &'a [u8]) -> usize {
+    #[cfg(test)]
+    pub(crate) fn intern_borrowed(&mut self, name: &'a [u8]) -> usize {
         self.intern_cow(Cow::Borrowed(name))
     }
     pub fn intern_owned(&mut self, name: Vec<u8>) -> usize {

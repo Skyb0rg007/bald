@@ -37,10 +37,11 @@ pub fn replace_section_map(dbi: &mut Vec<u8>, headers: &[u8]) -> Result<Option<u
     Ok((stream != u16::MAX).then_some(usize::from(stream)))
 }
 
+#[cfg(test)]
 /// The `* Linker *` module stream with its `S_SECTION` records taken from
 /// `headers`, dropping those for sections the image no longer has, and
 /// its new symbol size.
-pub fn refresh_linker_sections(stream: &[u8], symbols_size: usize, sections: Sections<'_>) -> Result<(Vec<u8>, u32)> {
+fn refresh_linker_sections(stream: &[u8], symbols_size: usize, sections: Sections<'_>) -> Result<(Vec<u8>, u32)> {
     let headers = sections.headers;
     let symbols = stream.get(4..symbols_size).context("truncated linker module")?;
     let mut out = stream[..4].to_vec();

@@ -60,13 +60,14 @@ fn has_symbol(name: &str, bytes: &[u8], matches: impl Fn(&[u8]) -> bool, defined
     })
 }
 
+#[cfg(test)]
 /// The recorded warnings a relink that changed `changed` (each input's
 /// name as the link names it, and its bytes) and removed `removed` still
 /// prints, or why it must link in full. A warning that names no changed
 /// input still holds. One that names a changed input is a full link's to
 /// give, but for LNK4217, which holds while the object still imports the
 /// symbol and its definer still defines it.
-pub fn replay<'d>(
+pub(crate) fn replay<'d>(
     recorded: &[String],
     changed: impl IntoIterator<Item = (String, &'d [u8])>,
     removed: impl IntoIterator<Item = String>,

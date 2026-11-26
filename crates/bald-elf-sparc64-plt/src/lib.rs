@@ -17,9 +17,10 @@ pub const NUM_SMALL_PLT: u64 = (0x10_0000 - PLT_HEADER_SIZE) / PLT_ENTRY_SIZE;
 /// many 8-byte data words, so a stub reaches its word with a 13-bit `ldx`.
 const LARGE_BLOCK: u64 = 160;
 
+#[cfg(test)]
 /// Bytes of `.plt` for `count` entries. A block of large entries takes 32
 /// bytes per entry too, so the formula does not change past the split.
-pub const fn plt_size(count: u64) -> u64 {
+const fn plt_size(count: u64) -> u64 {
     PLT_HEADER_SIZE + count * PLT_ENTRY_SIZE
 }
 

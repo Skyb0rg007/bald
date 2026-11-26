@@ -135,11 +135,12 @@ struct Object {
     others: Vec<usize>,
 }
 
+#[cfg(test)]
 /// Rewrite a transcoded (little-endian) ELFv1 relocatable object in place;
 /// see the crate documentation. Anything else is left alone. The image is
 /// `out[..len]`, followed by at least `growth_bound` bytes of room; returns
 /// the rewritten image's length.
-pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
+fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
     prepare_for(out, len, name, true, false)
 }
 pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: bool, lld: bool) -> Result<usize> {

@@ -67,8 +67,9 @@ impl Sequence {
         self.0 = stage;
         true
     }
+    #[cfg(test)]
     /// Whether a clause at `stage` has already been seen or overtaken.
-    pub fn reached(self, stage: u8) -> bool {
+    fn reached(self, stage: u8) -> bool {
         self.0 >= stage
     }
 }

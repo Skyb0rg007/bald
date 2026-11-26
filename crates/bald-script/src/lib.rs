@@ -21,9 +21,10 @@ fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Resul
     bald_script_parse::parse_with(text, load)
 }
 
+#[cfg(test)]
 /// Parse a `-T` script, which writes the linker's version for
 /// `LINKER_VERSION` when `--enable-linker-version` came before it.
-pub fn parse_linking(text: &str, load: Option<&IncludeLoader<'_>>, linker_version: bool) -> bald_error::Result<Script> {
+fn parse_linking(text: &str, load: Option<&IncludeLoader<'_>>, linker_version: bool) -> bald_error::Result<Script> {
     bald_script_parse::parse_linking(text, load, linker_version)
 }
 

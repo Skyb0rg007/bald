@@ -31,7 +31,8 @@ impl Schema {
     pub const fn encoded(self) -> u64 {
         self.0
     }
-    pub const fn with_addend(self, addend: u32) -> u64 {
+    #[cfg(test)]
+    const fn with_addend(self, addend: u32) -> u64 {
         self.0 | addend as u64
     }
 }

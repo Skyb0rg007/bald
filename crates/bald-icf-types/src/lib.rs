@@ -106,9 +106,10 @@ pub struct FdeRef {
 }
 
 impl FdeRef {
+    #[cfg(test)]
     /// Narrow a sorted section's relocations to this record. Unsorted sections
     /// retain the full scan and the caller's existing offset filter.
-    pub fn relocations<'a>(&self, relas: &Relocations<'a>, offset: u32, len: u32) -> Relocations<'a> {
+    fn relocations<'a>(&self, relas: &Relocations<'a>, offset: u32, len: u32) -> Relocations<'a> {
         if !self.relocations_sorted {
             return *relas;
         }
@@ -116,6 +117,7 @@ impl FdeRef {
         relas.slice(first as usize..(first + count) as usize)
     }
 
+    #[cfg(test)]
     /// The (first index, count) of a sorted table's relocations inside
     /// `offset..offset + len`.
     fn range(relas: &Relocations<'_>, offset: u32, len: u32) -> (u32, u32) {

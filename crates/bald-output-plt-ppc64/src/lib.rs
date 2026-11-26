@@ -13,10 +13,12 @@
 //! psABI's `.plt`) is left for the loader to fill, as mold leaves it.
 
 use bald_elf_abi::Rela;
+#[cfg(test)]
+use bald_elf_ppc64::V2;
 use bald_elf_ppc64::field::write32;
 use bald_elf_ppc64::{
-    Abi, BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1, TOC_BIAS, V2,
-    fits_ha, fits34, ha, lo, r12_from_toc64, save_r2_branch_reaches, thunk_is_far,
+    Abi, BCTR, MTCTR_R12, NOP, PLT_GLINK, PLT_RESOLVER, PLT_TAIL, R_PPC64_JMP_SLOT, STD_R2_24_R1, TOC_BIAS, fits_ha,
+    fits34, ha, lo, r12_from_toc64, save_r2_branch_reaches, thunk_is_far,
 };
 use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSection;
@@ -226,13 +228,14 @@ fn pla(at: u64, target: u64) -> [u32; 2] {
     [0x0610_0000 | ((v >> 16) as u32 & 0x3_ffff), 0x3980_0000 | (v as u32 & 0xffff)]
 }
 
+#[cfg(test)]
 /// A range-extension or interworking thunk at `addr`, from its key (see
 /// `bald_reloc_scan_ppc64::calls`), and its length: 16 bytes, or more where
 /// the layout gave it more slots (`calls::thunk_slots`): 32 for an r2-saving
 /// thunk whose `b` cannot reach (`save_r2_branch_reaches`), a Power10 thunk
 /// at 60 mod 64 and a TOC caller's thunk to a far target (`thunk_is_far`),
 /// 48 for an r2-saving one to a far target.
-pub fn thunk_code_in<A: Abi>(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
+fn thunk_code_in<A: Abi>(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
     thunk_code_with_policy_in::<A>(
         addr,
         target,
@@ -289,16 +292,18 @@ pub fn thunk_code_with_policy_in<A: Abi>(
     (code, words.len() * 4)
 }
 
+#[cfg(test)]
 /// Little-endian ELFv2 thunk, retained for callers that only need its shape.
-pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
+fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
     thunk_code_in::<V2>(addr, target, kind, toc)
 }
 
+#[cfg(test)]
 /// Does the thunk `thunk_code` writes reach its target? A `pla` reaches
 /// 8 GiB either way, and an `addis`/`addi` pair from r2 2 GiB from the TOC
 /// pointer, which a thunk within `FAR_THUNK` of its target can still miss
 /// when the TOC is far from the code.
-pub fn thunk_reaches(addr: u64, target: u64, kind: u64, toc: u64) -> bool {
+fn thunk_reaches(addr: u64, target: u64, kind: u64, toc: u64) -> bool {
     thunk_reaches_with_policy(
         addr,
         target,

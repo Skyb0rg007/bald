@@ -641,7 +641,8 @@ fn tls_gap_intruder<'a>(
     None
 }
 
-pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<TlsInfo>, u64) {
+#[cfg(test)]
+fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<TlsInfo>, u64) {
     tls_layout_in(outsecs, arch, page, false)
 }
 

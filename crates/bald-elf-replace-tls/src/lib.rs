@@ -454,8 +454,9 @@ pub fn thread_pointer(image: &Image<'_>, template: Option<Rebuilt>, lld: bool, s
 }
 
 impl Rebuilt {
+    #[cfg(test)]
     /// The block's aligned end: x86-64's thread pointer.
-    pub fn end(&self) -> u64 {
+    fn end(&self) -> u64 {
         self.start + self.size.next_multiple_of(self.align)
     }
 

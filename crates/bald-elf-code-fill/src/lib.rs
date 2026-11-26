@@ -123,11 +123,12 @@ fn unaligned_lead(dst: &mut [u8], at: u64, width: u64) -> (&mut [u8], &mut [u8])
     (lead, rest)
 }
 
+#[cfg(test)]
 /// Fill the gaps before and between executable contents in a relocatable
 /// output. `contents` are (output section, start, end) within the section,
 /// in any order (an input may be placed before one copied earlier);
 /// `offsets` are the sections' file offsets. `None` if a gap is out of range.
-pub fn fill_gaps(arch: Arch, out: &mut [u8], contents: Vec<(usize, u64, u64)>, offsets: &[u64]) -> Option<()> {
+pub(crate) fn fill_gaps(arch: Arch, out: &mut [u8], contents: Vec<(usize, u64, u64)>, offsets: &[u64]) -> Option<()> {
     fill_gaps_for(arch, false, out, contents, offsets)
 }
 

@@ -28,7 +28,8 @@ pub struct PreparedTypes<'a> {
     merged: bald_codeview_types::Merged,
 }
 
-pub fn prepare_types<'a>(
+#[cfg(test)]
+fn prepare_types<'a>(
     sources: &[TypeSource<'a>],
     type_server_dir: Option<&std::path::Path>,
 ) -> Result<PreparedTypes<'a>> {

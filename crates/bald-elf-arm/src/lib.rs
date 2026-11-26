@@ -63,7 +63,8 @@ pub const R_ARM_TLS_LDM32: u32 = 105;
 pub const R_ARM_TLS_LDO32: u32 = 106;
 pub const R_ARM_TLS_IE32: u32 = 107;
 pub const R_ARM_TLS_LE32: u32 = 108;
-pub const R_ARM_THM_TLS_DESCSEQ32: u32 = 130;
+#[cfg(test)]
+const R_ARM_THM_TLS_DESCSEQ32: u32 = 130;
 pub const R_ARM_THM_ALU_ABS_G0_NC: u32 = 132;
 pub const R_ARM_THM_ALU_ABS_G3_NC: u32 = 135;
 

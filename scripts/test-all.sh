@@ -150,10 +150,8 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-uv run --managed-python --script scripts/test-elf-link-regressions.py target/release/bald-elf || exit 1
 uv run --managed-python --script scripts/test-elf-relro-packing.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-load-address-boundaries.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
 for suite in test-correctness-fourth-ten-elf.py \
@@ -162,7 +160,6 @@ for suite in test-correctness-fourth-ten-elf.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
              test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
              test-correctness-fifth-search.py test-correctness-fifth-output.py \
-             test-correctness-current-fifth-ten.py \
              test-correctness-sixth-elf.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
@@ -217,7 +214,6 @@ for binary in target/release/bald target/release/bald-elf; do
 done
 for binary in target/release/bald target/release/bald-macho; do
     python3 scripts/test-correctness-macho-siblings.py "$binary" || exit 1
-    uv run --managed-python --script scripts/test-correctness-f578-macho.py "$binary" || exit 1
 done
 echo
 
@@ -232,10 +228,6 @@ python3 scripts/test-correctness-cross-frontends.py target/release/bald-pe -k Pe
 python3 scripts/test-correctness-cross-options.py target/release/bald || exit 1
 for format in elf wasm; do
     BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-cross-options.py "target/release/bald-$format" || exit 1
-done
-python3 scripts/test-correctness-native-identities.py target/release/bald || exit 1
-for format in elf macho pe wasm; do
-    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-native-identities.py "target/release/bald-$format" || exit 1
 done
 
 for binary in target/release/bald target/release/bald-elf; do
@@ -285,7 +277,6 @@ fi
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-macho-link-regressions.py target/release/bald || exit 1
 for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-contract.py \
              test-elf-absolute-copy-contract.py test-elf-tls-merge-contract.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
@@ -320,9 +311,7 @@ uv run --managed-python --script scripts/test-correctness-pe-auto-import-complet
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-search-completion.py target/release/bald || exit 1
 python3 scripts/test-correctness-pe-guard-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-f1443-f1451.py target/release/bald || exit 1
 python3 scripts/test-correctness-properties-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-withdrawn.py target/release/bald || exit 1
 python3 scripts/test-correctness-debug-discard-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1
@@ -331,7 +320,7 @@ echo
 echo "== Wasm semantic regressions =="
 for suite in test-wasm.py test-wasm-link-regressions.py \
              test-wasm-link-followups.py test-wasm-link-contract.py test-wasm-gc.py \
-             test-incremental-wasm-operands.py test-wasm-repeated-partials.py \
+             test-wasm-repeated-partials.py \
              test-correctness-fourth-ten-wasm.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
 done

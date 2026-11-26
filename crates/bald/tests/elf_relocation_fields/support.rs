@@ -7,6 +7,8 @@ use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::{bald_as, bald_executable};
+use bald_test_support_host_tools::asm_links::AsmLinks;
+use bald_test_support_host_tools::elf_image::Image;
 use std::path::Path;
 use std::process::Command;
 use std::process::Output;
@@ -59,4 +61,14 @@ pub(crate) fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], fl
         .arg(image)
         .output()
         .unwrap()
+}
+
+pub(crate) fn link_assembly(t: &AsmLinks, target: &str, source: &str, flags: &[&str]) -> Output {
+    let object = t.obj_for("input", target, &[], source);
+    t.link(&t.bald("bald"), &[&["--threads=1"], flags, &[object.as_str()]].concat())
+}
+
+pub(crate) fn assembly_image(t: &AsmLinks, target: &str, source: &str, flags: &[&str]) -> Image {
+    success(link_assembly(t, target, source, flags));
+    Image::read(&t.path("out"))
 }

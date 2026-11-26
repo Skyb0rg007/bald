@@ -87,10 +87,11 @@ impl<T: SymbolIds> SymbolIds for std::sync::Arc<T> {
     }
 }
 
+#[cfg(test)]
 /// The same ordered extraction for callers that have interned dense symbol IDs.
 /// Keeps defined/wanted bits in a dense table instead of hashing names.
 /// Newly parsed members may introduce IDs beyond the initial interner size.
-pub fn extract_ids_lookup<M, D, I, F, S>(
+fn extract_ids_lookup<M, D, I, F, S>(
     symbol_count: usize,
     defined: D,
     roots: I,
@@ -181,6 +182,7 @@ impl IdState {
     }
 }
 
+#[cfg(test)]
 fn extract_ids_with_state<M, D, I, F, S>(
     symbol_count: usize,
     defined: D,

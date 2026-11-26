@@ -76,8 +76,9 @@ impl CieEncoding {
     pub fn fde(self) -> u8 {
         self.0 as u8
     }
+    #[cfg(test)]
     #[inline]
-    pub fn absolute_at(self) -> Option<u32> {
+    fn absolute_at(self) -> Option<u32> {
         let offset = (self.0 >> 8) as u32;
         (offset != 0).then_some(offset)
     }

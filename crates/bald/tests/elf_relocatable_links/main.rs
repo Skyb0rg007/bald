@@ -1,3 +1,4 @@
+mod discarded_comdat_debug_relocations;
 mod emit_relocs_after_rewrites;
 mod emit_relocs_tls_rewrites;
 mod group_and_flag_restaging;
