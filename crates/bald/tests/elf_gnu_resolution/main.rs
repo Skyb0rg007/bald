@@ -17,6 +17,7 @@ mod dropped_as_needed_undefined_reports;
 mod dropped_definitions_and_common_tls;
 mod dropped_providers_and_wrap_demand;
 mod gcc_lto_member_extraction;
+mod gcc_wrap_provide_and_versions;
 mod group_as_needed_late_library;
 mod harness_lto_common_as_needed;
 mod harness_lto_weak_defsym;

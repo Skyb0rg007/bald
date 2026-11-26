@@ -3,6 +3,7 @@ mod commons_lto_partial_groups;
 mod default_version_bitcode;
 mod dropped_as_needed_weak_import_type;
 mod extraction_phases;
+mod gcc_wrap_binding;
 mod harness_buckets;
 mod insertion_ranks;
 mod large_common;

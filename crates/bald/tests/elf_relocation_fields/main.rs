@@ -10,6 +10,7 @@ mod expressions_after_folding_and_deletion;
 mod gnu_arm_tls_call_relaxes_to_mov;
 mod gnu_ld_to_le_dtpoff64;
 mod gnu_movw_gotpcrel;
+mod got_slot_placement_and_addends;
 mod i386_and_arm32_fields;
 mod i386_loongarch_ppc32_fields;
 mod lld_aarch64_tprel_hi12_nop;

@@ -156,11 +156,11 @@ uv run --managed-python --script scripts/test-elf-load-address-boundaries.py tar
 uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
-for suite in test-correctness-fourth-ten-elf.py test-correctness-elf-families.py \
+for suite in test-correctness-fourth-ten-elf.py \
              test-elf-memory-attributes.py \
              test-correctness-explicit-format.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
-             test-correctness-fifth-strings.py test-correctness-fifth-wrap.py test-correctness-lld-wrap-binding.py \
+             test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
              test-correctness-fifth-search.py test-correctness-fifth-output.py \
              test-correctness-current-fifth-ten.py \
              test-correctness-sixth-elf.py; do
