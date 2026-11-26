@@ -747,7 +747,13 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
 // A native data registry has an ordered-group proof even when several such
 // namespaces share an output. Loader-owned tables and executable storage do
 // not gain admission through this path.
-fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &[u8], target: usize) -> bool {
+fn ordered_registry(
+    prepared: &Prepared<'_>,
+    objects: &[CoffObject<'_>],
+    name: &[u8],
+    target: usize,
+    owners: &[u32],
+) -> bool {
     // Callback rows already carry an ordered proof even with one subsection;
     // the target may also hold ordinary data or reserved capacity.
     let crt = name == b".CRT" && prepared.outsecs[target].name == b".rdata";
@@ -757,9 +763,10 @@ fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &
     {
         return false;
     }
-    // Per object: none outside the registry, its first row's section, and
-    // whether another follows. Debug links have millions of sections.
-    let rows = (objects.par_iter().zip(&prepared.placements)).map(|(object, placements)| {
+    // Per object with such a section (`owners`, in order): none outside the
+    // registry, its first row's section, and whether another follows.
+    let rows = owners.par_iter().map(|&owner| {
+        let (object, placements) = (&objects[owner as usize], &prepared.placements[owner as usize]);
         let mut first: Option<(&[u8], bool)> = None;
         for (si, placement) in placements.iter().enumerate().filter(|(_, p)| !p.dropped && !p.folded) {
             let section = object.section_name_at(si);
@@ -791,6 +798,10 @@ fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &
 /// Input-owned loader directories stay guarded.
 pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_tables: bool) -> bool {
     let mut targets = std::collections::BTreeSet::new();
+    // The inputs' canonical section names, gathered once: Debug links have
+    // millions of sections, and each merge below would otherwise scan them.
+    let names = std::cell::OnceCell::new();
+    let names = || names.get_or_init(|| input_names(objects));
     for (source, merged) in prepared.merged.iter().enumerate() {
         let Some(merged) = merged else {
             continue;
@@ -809,7 +820,7 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
         {
             continue;
         }
-        if !gnu_tables && target == b".rdata" && synthetic_runtime_list(prepared, objects, source, name) {
+        if !gnu_tables && target == b".rdata" && synthetic_runtime_list(prepared, names(), source, name) {
             continue;
         }
         // GNU's default runtime lists retain fixed geometry through the input
@@ -825,11 +836,7 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
             continue;
         }
         // Image-coordinate proofs cover generated tables without input storage.
-        if matches!(name, b".idata" | b".didat" | b".edata")
-            && objects.par_iter().all(|object| {
-                (0..object.sections.len()).all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
-            })
-        {
+        if matches!(name, b".idata" | b".didat" | b".edata") && !names().contains_key(name) {
             continue;
         }
         // Ordinary contributions already keep canonical output coordinates,
@@ -837,7 +844,10 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
         if matches!((name, target), (b".rdata", b".text") | (b".data", b".rdata") | (b".bss", b".rdata")) {
             continue;
         }
-        if ordered_registry(prepared, objects, name, merged.target.index()) {
+        if names()
+            .get(name)
+            .is_some_and(|owners| ordered_registry(prepared, objects, name, merged.target.index(), owners))
+        {
             continue;
         }
         if !matches!(name, b".tls" | b".CRT")
@@ -859,8 +869,36 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
     true
 }
 
+/// Every input section's canonical name, kept or not, with the objects
+/// that have a section of that name, in order.
+fn input_names<'a>(objects: &'a [CoffObject<'a>]) -> rustc_hash::FxHashMap<&'a [u8], Vec<u32>> {
+    let mut names = (objects.par_iter().enumerate())
+        .fold(rustc_hash::FxHashMap::<&[u8], Vec<u32>>::default, |mut names, (oi, object)| {
+            for si in 0..object.sections.len() {
+                let owners = names.entry(bald_pe_write_plan::canonical(object.section_name_at(si))).or_default();
+                if owners.last() != Some(&(oi as u32)) {
+                    owners.push(oi as u32);
+                }
+            }
+            names
+        })
+        .reduce(rustc_hash::FxHashMap::default, |mut a, b| {
+            for (name, owners) in b {
+                a.entry(name).or_default().extend(owners);
+            }
+            a
+        });
+    names.par_iter_mut().for_each(|(_, owners)| owners.sort_unstable());
+    names
+}
+
 /// MinGW's generated [-1, 0] arrays have no input-owned entries to replay.
-fn synthetic_runtime_list(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], source: usize, name: &[u8]) -> bool {
+fn synthetic_runtime_list(
+    prepared: &Prepared<'_>,
+    names: &rustc_hash::FxHashMap<&[u8], Vec<u32>>,
+    source: usize,
+    name: &[u8],
+) -> bool {
     if !matches!(name, b".ctors" | b".dtors") {
         return false;
     }
@@ -872,13 +910,10 @@ fn synthetic_runtime_list(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], s
     {
         return false;
     }
-    objects.par_iter().all(|object| {
-        (0..object.sections.len()).all(|section| {
-            let input = bald_pe_write_plan::canonical(object.section_name_at(section));
-            input != name
-                && input != &name[..name.len() - 1]
-                && !input.strip_prefix(name).is_some_and(|suffix| suffix.starts_with(b"."))
-        })
+    names.keys().all(|&input| {
+        input != name
+            && input != &name[..name.len() - 1]
+            && !input.strip_prefix(name).is_some_and(|suffix| suffix.starts_with(b"."))
     })
 }
 
