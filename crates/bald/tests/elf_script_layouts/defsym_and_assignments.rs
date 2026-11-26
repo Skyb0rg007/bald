@@ -1,21 +1,29 @@
 #![cfg(target_os = "linux")]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
 
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
-        std::fs::write(case.path("a.s"), ".text\n.globl _start\n_start: ret\n").unwrap();
-        let out = Command::new("as").args(["a.s", "-o", "a.o"]).current_dir(&case.dir).output().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::fs::write(dir.join("a.s"), ".text\n.globl _start\n_start: ret\n").unwrap();
+        let out = Command::new("as").args(["a.s", "-o", "a.o"]).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
         for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), case.path(name)).unwrap();
+            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
         }
-        case
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
     }
 
     /// Assemble `source` into `a.o`, replacing the default object.
@@ -193,13 +201,13 @@ fn memory_expressions_see_headers_and_symbols_as_the_reference_does() {
              a = ORIGIN(ram); b = LENGTH(ram); h = SIZEOF_HEADERS;\n"
         )
     };
-    case.write("headers.ld", script("ORIGIN = 0x8000 + SIZEOF_HEADERS, LENGTH = 0x1000 - SIZEOF_HEADERS"));
+    case.write("headers.ld", &script("ORIGIN = 0x8000 + SIZEOF_HEADERS, LENGTH = 0x1000 - SIZEOF_HEADERS"));
     let symbols = case.link("ld", &["-T", "headers.ld"]);
     assert_eq!((value(&symbols, "a"), value(&symbols, "b")), (Some(0), Some(u64::MAX)), "GNU defaults:\n{symbols}");
     let symbols = case.link("ld.lld", &["-T", "headers.ld"]);
     let headers = value(&symbols, "h").unwrap();
     assert_eq!(value(&symbols, "a"), Some(0x8000 + headers), "LLD header size:\n{symbols}");
-    case.write("symbol.ld", script("ORIGIN = _start, LENGTH = 1K"));
+    case.write("symbol.ld", &script("ORIGIN = _start, LENGTH = 1K"));
     let symbols = case.link("ld.lld", &["-T", "symbol.ld"]);
     assert_eq!(value(&symbols, "a"), Some(0x1000), "LLD object symbol:\n{symbols}");
 }

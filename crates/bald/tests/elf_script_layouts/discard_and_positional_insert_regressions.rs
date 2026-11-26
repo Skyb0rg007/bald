@@ -1,17 +1,31 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         for name in ["ld", "ld.lld"] {
-            std::os::unix::fs::symlink(bald_executable(), case.path(name)).unwrap();
+            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
         }
-        case
+        Self { _tmp: tmp, dir }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) -> String {
+        std::fs::write(self.path(name), text).unwrap();
+        name.to_owned()
     }
 
     /// Assemble `source` for `triple` with LLVM MC into `name`.o.

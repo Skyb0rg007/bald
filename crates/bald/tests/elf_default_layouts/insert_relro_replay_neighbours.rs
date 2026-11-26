@@ -1,17 +1,25 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::elf_tools::available;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
 
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
-        std::os::unix::fs::symlink(bald_executable(), case.path("ld")).unwrap();
-        case
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
     }
 
     /// Assemble `source` for `triple` with LLVM MC into `name`.o.
@@ -167,9 +175,9 @@ fn a34_script_02_implicit_script_assignments_keep_their_position_against_t_scrip
         "SECTIONS { .text.extra : { *(.text.extra) } PROVIDE_HIDDEN(handler = default_handler); } INSERT AFTER .text;\n",
     );
     let body = ". = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) }";
-    case.write("app.ld", format!("SECTIONS {{ {body} handler = board_handler; }}\n"));
-    case.write("app0.ld", format!("SECTIONS {{ {body} }}\n"));
-    case.write("appp.ld", format!("SECTIONS {{ {body} PROVIDE(handler = default_handler); }}\n"));
+    case.write("app.ld", &format!("SECTIONS {{ {body} handler = board_handler; }}\n"));
+    case.write("app0.ld", &format!("SECTIONS {{ {body} }}\n"));
+    case.write("appp.ld", &format!("SECTIONS {{ {body} PROVIDE(handler = default_handler); }}\n"));
     case.write("defaults.ld", "handler = default_handler;\n");
     case.write("provide.ld", "PROVIDE(handler = board_handler);\n");
     let defsym = "--defsym=handler=board_handler";

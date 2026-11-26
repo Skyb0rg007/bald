@@ -2,17 +2,27 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::reference_lld_dir;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-bald_test_support_scratch::scratch_case!(Case);
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
 
 impl Case {
     fn new() -> Self {
-        let case = Self::scratch();
-        std::fs::create_dir_all(case.path("bin")).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), case.path("bin/ld.lld")).unwrap();
-        case
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::os::unix::fs::symlink(bald_executable(), dir.join("bin/ld.lld")).unwrap();
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        path
     }
 
     /// `<compiler> -c <flags> <src> -o <obj>` in the case directory.
@@ -37,6 +47,10 @@ impl Case {
             .unwrap();
         let who = if bald { "bald" } else { "LLD 23" };
         assert!(out.status.success(), "{who} link of {output}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
     }
 }
 
@@ -90,7 +104,7 @@ fn lld_explicitly_exported_omittable_ir_definition_stays_in_dynsym() {
          template <int N> struct Impl : Base { int f() const override { return N; } };\n\
          Base *make() { return new Impl<3>; }\n",
     );
-    t.write("impl.list", format!("{{ {IMPL_F}; }};\n"));
+    t.write("impl.list", &format!("{{ {IMPL_F}; }};\n"));
     t.compile("clang++", "impl.cc", "impl.o", &["-O2", "-fPIC", "-flto=thin"]);
     let export = format!("-Wl,--export-dynamic-symbol={IMPL_F}");
     for (option, name) in [(export.as_str(), "symbol"), ("-Wl,--dynamic-list=impl.list", "list")] {
