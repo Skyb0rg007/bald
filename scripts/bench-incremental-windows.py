@@ -21,6 +21,7 @@ each step, outside the timer.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from datetime import datetime, timezone
 import json
 import os
@@ -39,6 +40,10 @@ TAG = 'llvmorg-22.1.8'
 REVISION = 'ca7933e47d3a3451d81e72ac174dcb5aa28b59d1'
 URL = 'https://github.com/llvm/llvm-project.git'
 # Library sources that clang.exe links through static libraries.
+# Moderate translation units a Debug clang compiles in seconds; any C++
+# file runs the edited Sema, AST and CodeGen code.
+EQUIVALENCE_SOURCES = ['llvm/lib/Support/StringRef.cpp', 'llvm/lib/Support/APInt.cpp',
+                       'clang/lib/Basic/Diagnostic.cpp']
 SOURCES = [
     'clang/lib/Sema/SemaDecl.cpp', 'clang/lib/Sema/SemaExpr.cpp', 'clang/lib/CodeGen/CGExpr.cpp',
     'clang/lib/AST/ASTContext.cpp', 'clang/lib/Parse/ParseDecl.cpp', 'clang/lib/Driver/Driver.cpp',
@@ -265,6 +270,10 @@ def main():
     parser.add_argument('--no-validate', action='store_true')
     parser.add_argument('--deep-every', type=int, default=0,
                         help='Every N steps, read the whole PDB back and check a debugger stop in an edited file')
+    parser.add_argument('--equivalence-every', type=int, default=0,
+                        help='Every N steps, compile --equivalence-sources with each Bald arm\'s and LLD\'s clang '
+                        'and require byte-identical objects')
+    parser.add_argument('--equivalence-sources', nargs='+', default=EQUIVALENCE_SOURCES)
     args = parser.parse_args()
     if os.name != 'nt':
         parser.error('Run on native Windows after loading windows-env.ps1')
@@ -330,6 +339,8 @@ def main():
             wait_for_workers(tools[arm])
         shutil.rmtree(warm, ignore_errors=True)
 
+    commands = (compile_commands(build, ninja, args.equivalence_sources, source)
+                if args.equivalence_every else {})
     rng = random.Random(args.seed)
     for step in range(args.steps + 1):
         record = {'step': step, 'links': {}}
@@ -394,10 +405,65 @@ def main():
                   f'{sample.get("validation_failure", "")}'
                   f'{" deep-checked" if sample.get("deep_checked") else ""}'
                   f'{" sizes " + str(sample["sizes"]) if "sizes" in sample else ""}', flush=True)
+        if args.equivalence_every and step % args.equivalence_every == 0:
+            built = {arm: root / 'llvm-replay-out' / arm / f'{args.target}.exe'
+                     for arm in ('bald-full', 'bald-incremental', 'lld') if arm in args.arms
+                     and record['links'].get(arm, {}).get('exit_code') == 0}
+            hashes = equivalence(built, commands, build, directory / 'equivalence')
+            record['equivalence'] = hashes
+            reference = next(iter(hashes.values()), {})
+            differing = sorted({arm for arm, sums in hashes.items() if sums != reference}
+                               | {arm for arm, sums in hashes.items() if any(v.startswith('failed') for v in sums.values())})
+            if differing:
+                record['equivalence_failure'] = differing
+            print(f'step {step} equivalence: {"differs: " + ", ".join(differing) if differing else "identical"} '
+                  f'across {", ".join(hashes)}', flush=True)
         report['steps'].append(record)
         save_json(report_path, report)
     subprocess.run(['git', '-C', str(source), 'checkout', '--', '.'], check=True)
     print('REPORT', report_path, flush=True)
+
+
+def compile_commands(build: Path, ninja: Path, sources: list[str], source: Path) -> dict[str, str]:
+    database = json.loads(subprocess.check_output([str(ninja), '-C', str(build), '-t', 'compdb'], text=True))
+    wanted = {str((source / name).resolve()).lower(): name for name in sources}
+    commands = {}
+    for entry in database:
+        file = Path(entry['file'])
+        file = file if file.is_absolute() else Path(entry['directory']) / file
+        name = wanted.get(str(file.resolve()).lower())
+        if name and name not in commands:
+            commands[name] = entry['command']
+    missing = [name for name in sources if name not in commands]
+    if missing:
+        raise SystemExit(f'no compile command for {missing}')
+    return commands
+
+
+def equivalence(executables: dict[str, Path], commands: dict[str, str], build: Path, directory: Path) -> dict:
+    """Compile each source with each arm's compiler from one fixed path (Clang
+    records its own path and the working directory in debug information)
+    and hash the objects: the arms link one set of objects, so they must
+    agree byte for byte."""
+    shutil.rmtree(directory, ignore_errors=True)
+    directory.mkdir(parents=True)
+    compiler = directory / 'clang.exe'
+    hashes = {}
+    for arm, executable in executables.items():
+        shutil.copyfile(executable, compiler)
+        hashes[arm] = {}
+        for name, command in commands.items():
+            output = directory / 'equivalence.obj'
+            output.unlink(missing_ok=True)
+            # The command's first token is the build's clang-cl.
+            rest = command.split(' ', 1)[1] if not command.startswith('"') else command[command.index('"', 1) + 1:]
+            rest = re.sub(r'/Fo\S+', lambda _: '/Fo' + str(output), rest)
+            # /Brepro: no timestamps, so equal compilers give equal bytes.
+            line = f'"{compiler}" --driver-mode=cl /Brepro {rest}'
+            done = subprocess.run(line, cwd=build, capture_output=True, text=True, errors='replace', timeout=1800)
+            hashes[arm][name] = (hashlib.sha256(output.read_bytes()).hexdigest() if done.returncode == 0 and output.exists()
+                                 else f'failed {done.returncode}: {(done.stdout + done.stderr)[-300:]}')
+    return hashes
 
 
 def common_prepare():

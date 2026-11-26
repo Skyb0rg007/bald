@@ -263,6 +263,12 @@ arm the harness waits, untimed, for that worker to finish: an arm that
 started beside it measured 0.6 s slow. Step 0 clears every arm's output, so
 it is a fresh link even after an earlier replay; one untimed link per arm
 first keeps step 0's first arm from also paying the linker's first start.
+`--equivalence-every N` checks behaviour too: every N steps it compiles
+three LLVM sources with the patched, fully linked and LLD-linked
+`clang.exe` (copied to one path, with `/Brepro`) and requires
+byte-identical objects; `--deep-every N` reads the whole PDB back and
+stops LLDB in an edited file.
+
 Each link runs once per replay; for a scored table, run five replays
 with `--order-offset 0` to `4` (each arm then takes the fresh link first
 once) and combine their `replay.json` reports with
