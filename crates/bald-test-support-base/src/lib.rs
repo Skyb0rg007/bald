@@ -14,12 +14,17 @@ pub fn bald_executable() -> PathBuf {
         return path.into();
     }
 
+    // Run directly, a test has no CARGO_BIN_EXE_bald. Its binary sits in
+    // target/<profile>/deps, or target/<profile>/build/bald/<hash>/out with
+    // Cargo's build directory: take the nearest enclosing `bald`.
     let test_executable = std::env::current_exe().expect("locate integration-test executable");
-    let profile_dir = test_executable
-        .parent()
-        .and_then(|deps| deps.parent())
-        .expect("integration-test executable lives in target/<profile>/deps");
-    profile_dir.join(format!("bald{}", std::env::consts::EXE_SUFFIX))
+    let name = format!("bald{}", std::env::consts::EXE_SUFFIX);
+    test_executable
+        .ancestors()
+        .skip(1)
+        .map(|directory| directory.join(&name))
+        .find(|candidate| candidate.is_file())
+        .expect("bald is built next to its integration tests")
 }
 pub mod bytes;
 

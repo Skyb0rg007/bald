@@ -411,7 +411,7 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
                         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
                     }
                 } else if !target.contains("apple")
-                    && let Ok(out) = Command::new("wine").arg(&output).output()
+                    && let Ok(out) = Command::new("wine").arg(&output).env_remove("TMPDIR").output()
                 {
                     assert_eq!(out.status.code(), Some(42), "{out:?}");
                 }

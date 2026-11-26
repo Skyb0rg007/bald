@@ -224,7 +224,10 @@ pub(crate) fn success(output: Output) -> String {
 
 /// Runs `exe` under wine and returns its exit code.
 pub(crate) fn wine_exit(dir: &Path, exe: &str) -> Option<i32> {
-    Command::new("wine").current_dir(dir).arg(exe).env("WINEDEBUG", "-all").output().unwrap().status.code()
+    // Wine 9.0 aborts at start-up when TMPDIR is set.
+    let mut wine = Command::new("wine");
+    wine.current_dir(dir).arg(exe).env("WINEDEBUG", "-all").env_remove("TMPDIR");
+    wine.output().unwrap().status.code()
 }
 
 pub(crate) fn write(dir: &Path, name: &str, text: &str) {

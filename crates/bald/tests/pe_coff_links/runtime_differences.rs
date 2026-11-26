@@ -67,7 +67,15 @@ fn gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping() {
     let image = std::fs::read(dir.join("a.exe")).unwrap();
     let headers = section_headers(&image);
     assert!(headers.iter().any(|(name, ..)| name == ".bss"), "{headers:?}");
-    let status = Command::new("wine").current_dir(dir).arg("a.exe").env("WINEDEBUG", "-all").output().unwrap().status;
+    // Wine 9.0 aborts at start-up when TMPDIR is set.
+    let status = Command::new("wine")
+        .current_dir(dir)
+        .arg("a.exe")
+        .env("WINEDEBUG", "-all")
+        .env_remove("TMPDIR")
+        .output()
+        .unwrap()
+        .status;
     let mismatched: Vec<_> = headers.iter().filter(|(_, rva, _, raw)| rva != raw).collect();
     assert!(
         mismatched.is_empty() && status.code() == Some(42),
