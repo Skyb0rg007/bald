@@ -172,3 +172,40 @@ pub(crate) fn wasm_link_output(reference: bool, args: &[&OsStr], out: &Path) -> 
     );
     output
 }
+
+/// The import section as `module.field` strings, in order.
+pub(crate) fn imports(module: &[u8]) -> Vec<String> {
+    let payload = section(module, 2, "");
+    if payload.is_empty() {
+        return Vec::new();
+    }
+    let mut at = 0;
+    let count = leb(&payload, &mut at);
+    let mut imports = Vec::new();
+    for _ in 0..count {
+        let module_name = name(&payload, &mut at);
+        let field = name(&payload, &mut at);
+        let kind = payload[at];
+        at += 1;
+        match kind {
+            0 => {
+                leb(&payload, &mut at);
+            }
+            1 | 2 => {
+                if kind == 1 {
+                    at += 1;
+                }
+                let flags = payload[at];
+                at += 1;
+                leb(&payload, &mut at);
+                if flags & 1 != 0 {
+                    leb(&payload, &mut at);
+                }
+            }
+            3 => at += 2,
+            _ => panic!("unexpected import kind {kind}"),
+        }
+        imports.push(format!("{module_name}.{field}"));
+    }
+    imports
+}

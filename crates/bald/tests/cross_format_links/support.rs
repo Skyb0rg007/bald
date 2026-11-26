@@ -114,3 +114,16 @@ pub(crate) fn run_program(program: &Path, args: &[&OsStr], out: &Path) -> Output
 pub(crate) fn run_command(command: &mut Command, args: &[&OsStr], out: &Path) -> Output {
     command.env("BALD_CACHE", "0").env("RUST_BACKTRACE", "0").args(args).arg("-o").arg(out).output().unwrap()
 }
+
+/// A scratch directory, when clang and the reference wasm-ld exist.
+pub(crate) fn wasm_setup() -> Option<tempfile::TempDir> {
+    if !available("clang") {
+        eprintln!("skipping: clang not available");
+        return None;
+    }
+    if !reference_lld_path(Flavor::WasmLd).exists() {
+        eprintln!("skipping: reference wasm-ld not available");
+        return None;
+    }
+    Some(tempfile::tempdir().unwrap())
+}

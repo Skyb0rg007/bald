@@ -1,23 +1,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::ProvideCase;
-use bald_test_support_host_tools::{gnu_ld, have, ok};
+use crate::support::full_script;
+use bald_test_support_host_tools::{have, ok};
 use std::process::Command;
-
-/// A scratch directory with `bald/` (bald as `ld`, `ld.bfd` and `ld.lld`)
-/// and `ref/` (GNU ld 2.44 as `ld`/`ld.bfd` when installed).
-/// GNU ld 2.44's own default PIE script (`ld --verbose -pie`) with
-/// `statement` added at the top of its `SECTIONS` block: the usual way a
-/// hosted project ships a complete `-T` script of its own.
-fn full_script(statement: &str) -> String {
-    let out = ok(Command::new(gnu_ld()).args(["--verbose", "-pie"]), "ld --verbose");
-    let text = String::from_utf8_lossy(&out.stdout);
-    let body: Vec<&str> = text.split("==================================================").collect();
-    assert!(body.len() >= 3, "ld --verbose prints its default script");
-    let script: String =
-        body[1].lines().filter(|line| !line.contains("SEARCH_DIR")).map(|line| format!("{line}\n")).collect();
-    script.replacen("SECTIONS\n{\n", &format!("SECTIONS\n{{\n  {statement}\n"), 1)
-}
 
 /// GNU ld parses every `-T` script at its command-line position, so a full
 /// script's `PROVIDE` is folded there just like an implicit or `INSERT`

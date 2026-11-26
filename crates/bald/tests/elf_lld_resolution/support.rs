@@ -2,6 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld_path;
 use std::path::Path;
@@ -141,4 +142,15 @@ impl Case {
         };
         (run(self, "prog_ref"), bald)
     }
+}
+
+pub(crate) fn have_lto() -> bool {
+    available("clang")
+        && available("llvm-ar")
+        && available("llvm-nm")
+        && (Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
+            || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
+                output.status.success()
+                    && Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("LLVMgold.so").exists()
+            }))
 }

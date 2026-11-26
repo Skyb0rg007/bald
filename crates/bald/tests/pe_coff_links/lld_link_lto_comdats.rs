@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::lto_link_both;
 use crate::support::{cc_for, exit_code};
-use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section_bytes, tools};
-use std::path::{Path, PathBuf};
+use bald_test_support_pe::pe::{P, pe_section_bytes, tools};
+use std::path::Path;
 use std::process::Command;
 
 /// A tiny CRT: runs the `.CRT$XCU` initializers, then exits with `pmain()`.
@@ -19,22 +19,6 @@ const void *type_info_vftable[1] __asm__("??_7type_info@@6B@") = {0};
 int pmain(void);
 void mainCRTStartup(void){char*volatile a=(char*)(xc_a+1);char*volatile z=(char*)xc_z;for(;a<z;a+=sizeof(fp)){fp f=*(fp*)a;if(f)f();}ExitProcess(pmain());}
 "#;
-
-fn link_both(t: &P, tag: &str, inputs: &[&Path]) -> [(std::process::Output, PathBuf); 2] {
-    let mut bald = bald_as_lld_link(t.dir.path());
-    bald.env("BALD_CACHE", "0");
-    [(reference_lld(Flavor::LldLink), "ref"), (bald, "bald")].map(|(mut command, who)| {
-        let image = t.path(&format!("{tag}.{who}.exe"));
-        let output = command
-            .current_dir(t.dir.path())
-            .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!("/out:{}", image.display()))
-            .args(inputs)
-            .output()
-            .unwrap();
-        (output, image)
-    })
-}
 
 /// clang puts the variable in an ANY COMDAT and its initializer pointer in a
 /// `.CRT$XCU` section associative to it. When the native copy comes first it
@@ -70,7 +54,7 @@ fn lld_native_inline_variable_initializer_survives_opt_ref_next_to_its_bitcode_c
             &["-std=c++17", mode],
         );
         let [(reference, expected), (bald, actual)] =
-            link_both(&t, mode.trim_start_matches('-'), &[&runtime, &native, &bitcode, &kernel32]);
+            lto_link_both(&t, mode.trim_start_matches('-'), &[&runtime, &native, &bitcode, &kernel32]);
         assert!(reference.status.success(), "reference: {}", String::from_utf8_lossy(&reference.stderr));
         assert!(bald.status.success(), "bald {mode}: {}", String::from_utf8_lossy(&bald.stderr));
         let initializers = |image: &Path| {
@@ -119,7 +103,7 @@ fn lld_bitcode_rtti_vftable_alias_and_native_copy_share_one_comdat() {
         let bitcode = cc_for(&t, "x86_64-pc-windows-msvc", &format!("d-{label}.cpp"), &maker, &[mode]);
         for (order, first, second) in [("native-first", &native, &bitcode), ("bitcode-first", &bitcode, &native)] {
             let inputs = [runtime.as_path(), first.as_path(), second.as_path(), kernel32.as_path()];
-            let [(reference, expected), (bald, actual)] = link_both(&t, &format!("{label}-{order}"), &inputs);
+            let [(reference, expected), (bald, actual)] = lto_link_both(&t, &format!("{label}-{order}"), &inputs);
             assert!(reference.status.success(), "reference: {}", String::from_utf8_lossy(&reference.stderr));
             assert!(
                 bald.status.success(),
@@ -161,7 +145,7 @@ fn lld_strong_bitcode_definition_read_first_beats_two_native_weak_definitions() 
             &[mode],
         );
         let inputs = [runtime.as_path(), strong.as_path(), first.as_path(), second.as_path(), kernel32.as_path()];
-        let [(reference, expected), (bald, actual)] = link_both(&t, label, &inputs);
+        let [(reference, expected), (bald, actual)] = lto_link_both(&t, label, &inputs);
         assert!(reference.status.success(), "reference: {}", String::from_utf8_lossy(&reference.stderr));
         assert!(
             bald.status.success(),
@@ -210,7 +194,7 @@ fn lld_unrelated_bitcode_does_not_make_a_weak_external_load_a_lazy_member() {
             &[mode],
         );
         let inputs = [library.as_path(), runtime.as_path(), main.as_path(), bitcode.as_path(), kernel32.as_path()];
-        let [(reference, expected), (bald, actual)] = link_both(&t, label, &inputs);
+        let [(reference, expected), (bald, actual)] = lto_link_both(&t, label, &inputs);
         assert!(reference.status.success(), "reference: {}", String::from_utf8_lossy(&reference.stderr));
         assert!(bald.status.success(), "bald {mode}: {}", String::from_utf8_lossy(&bald.stderr));
         let bytes = |image: &Path| pe_section_bytes(image, b".text");

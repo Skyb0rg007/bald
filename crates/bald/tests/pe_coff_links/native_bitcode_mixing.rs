@@ -1,9 +1,9 @@
 #![cfg(target_os = "linux")]
 
 use crate::support::exit_code;
-use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, run, tools};
-use std::path::{Path, PathBuf};
+use crate::support::lto_link_both;
+use bald_test_support_pe::pe::{P, run, tools};
+use std::path::PathBuf;
 use std::process::Command;
 
 /// A tiny MSVC-style CRT with thread_local support: a TLS directory, the
@@ -66,23 +66,6 @@ fn msvc_cc(t: &P, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-fn link_both(t: &P, tag: &str, inputs: &[&Path], extra: &[&str]) -> [(std::process::Output, PathBuf); 2] {
-    let mut bald = bald_as_lld_link(t.dir.path());
-    bald.env("BALD_CACHE", "0");
-    [(reference_lld(Flavor::LldLink), "ref"), (bald, "bald")].map(|(mut command, who)| {
-        let image = t.path(&format!("{tag}.{who}.exe"));
-        let output = command
-            .current_dir(t.dir.path())
-            .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
-            .arg(format!("/out:{}", image.display()))
-            .args(inputs)
-            .args(extra)
-            .output()
-            .unwrap();
-        (output, image)
-    })
-}
-
 /// clang emits the TLS initializer pointer `??__Ecounter@@YAXXZ$initializer$`
 /// as an internal global in `.CRT$XDU`, in the variable's COMDAT and in
 /// `llvm.used`. lld-link lets LLVM drop the non-prevailing bitcode copy of that
@@ -124,7 +107,7 @@ fn lld_lto_discarded_inline_thread_local_initializer_is_not_kept_as_used() {
             second_flags,
         );
         let inputs = [runtime.as_path(), main.as_path(), first.as_path(), second.as_path(), kernel32.as_path()];
-        let [(reference, expected), (bald, actual)] = link_both(&t, label, &inputs, &[]);
+        let [(reference, expected), (bald, actual)] = lto_link_both(&t, label, &inputs);
         assert!(reference.status.success(), "reference: {}", String::from_utf8_lossy(&reference.stderr));
         assert!(
             bald.status.success(),
@@ -185,7 +168,7 @@ fn lld_lto_weak_default_and_strong_override_next_to_a_native_inline_copy_link() 
             strong.as_path(),
             kernel32.as_path(),
         ];
-        let [(reference, expected), (bald, actual)] = link_both(&t, label, &inputs, &[]);
+        let [(reference, expected), (bald, actual)] = lto_link_both(&t, label, &inputs);
         assert!(reference.status.success(), "reference: {}", String::from_utf8_lossy(&reference.stderr));
         assert!(
             bald.status.success(),

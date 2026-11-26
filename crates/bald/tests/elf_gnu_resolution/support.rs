@@ -365,3 +365,16 @@ pub(crate) fn cc(dir: &Path, stem: &str, flags: &[&str], source: &str) {
         "gcc -c",
     );
 }
+
+/// GNU ld 2.44's own default PIE script (`ld --verbose -pie`) with
+/// `statement` added at the top of its `SECTIONS` block: the usual way a
+/// hosted project ships a complete `-T` script of its own.
+pub(crate) fn full_script(statement: &str) -> String {
+    let out = ok(Command::new(gnu_ld()).args(["--verbose", "-pie"]), "ld --verbose");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let body: Vec<&str> = text.split("==================================================").collect();
+    assert!(body.len() >= 3, "ld --verbose prints its default script");
+    let script: String =
+        body[1].lines().filter(|line| !line.contains("SEARCH_DIR")).map(|line| format!("{line}\n")).collect();
+    script.replacen("SECTIONS\n{\n", &format!("SECTIONS\n{{\n  {statement}\n"), 1)
+}
