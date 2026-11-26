@@ -8230,12 +8230,16 @@ name = "bald-llvm-yaml"
 version = "1.0.0"
 dependencies = [
  "bald-llvm-yaml-scanner",
+ "memchr",
  "serde_json",
 ]
 
 [[package]]
 name = "bald-llvm-yaml-scanner"
 version = "1.0.0"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "bald-loader-host"

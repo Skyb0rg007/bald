@@ -138,23 +138,33 @@ impl<'a> Scanner<'a> {
     }
 
     /// The front token, scanning further while it may still become a key.
+    #[inline]
     pub fn peek(&mut self) -> &Token {
+        // With no candidate pending, LLVM's loop in fill() only re-checks an
+        // empty list: the front token is final.
+        if self.queue.is_empty() || !self.simple_keys.is_empty() {
+            self.fill();
+        }
+        &self.queue[0]
+    }
+
+    #[inline(never)]
+    fn fill(&mut self) {
         let mut need_more = false;
         loop {
             if (self.queue.is_empty() || need_more) && !self.fetch_more_tokens() {
                 self.queue.clear();
                 self.simple_keys.clear();
                 self.push(Kind::Error, NOWHERE, NOWHERE);
-                break;
+                return;
             }
             self.remove_stale_simple_key_candidates();
             let front = self.queue[0].id;
             if !self.simple_keys.iter().any(|key| key.token == front) {
-                break;
+                return;
             }
             need_more = true;
         }
-        &self.queue[0]
     }
 
     /// Pop the front token, LLVM's `getNext`.
@@ -304,6 +314,9 @@ impl<'a> Scanner<'a> {
 
     // Every candidate LLVM saves is optional, so stale ones go silently.
     fn remove_stale_simple_key_candidates(&mut self) {
+        if self.simple_keys.is_empty() {
+            return;
+        }
         let (line, column) = (self.line, self.column);
         self.simple_keys.retain(|key| key.line == line && key.column + 1024 >= column);
     }
@@ -314,6 +327,7 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    #[inline]
     fn unroll_indent(&mut self, to_column: isize) {
         if self.flow_level != 0 {
             return;
@@ -402,11 +416,12 @@ impl<'a> Scanner<'a> {
         if at_line_start && c == b'%' {
             return self.scan_directive();
         }
-        for (marker, start) in [(b"---", true), (b"...", false)] {
+        if at_line_start && matches!(c, b'-' | b'.') {
             let src = &self.src[self.cur..];
-            if at_line_start && src.len() >= 4 && src.starts_with(marker) && self.is_blank_or_break(self.cur + 3) {
+            let marker = if c == b'-' { b"---" } else { b"..." };
+            if src.len() >= 4 && src.starts_with(marker) && self.is_blank_or_break(self.cur + 3) {
                 self.reset_keys();
-                let kind = if start { Kind::DocumentStart } else { Kind::DocumentEnd };
+                let kind = if c == b'-' { Kind::DocumentStart } else { Kind::DocumentEnd };
                 self.push(kind, self.cur, self.cur + 3);
                 self.skip(3);
                 return true;
@@ -541,8 +556,7 @@ impl<'a> Scanner<'a> {
         if double {
             loop {
                 self.cur += 1;
-                self.cur =
-                    self.src[self.cur..].iter().position(|&b| b == b'"').map_or(self.src.len(), |i| self.cur + i);
+                self.cur = memchr::memchr(b'"', &self.src[self.cur..]).map_or(self.src.len(), |i| self.cur + i);
                 let backslashes = self.src[start + 1..self.cur].iter().rev().take_while(|&&b| b == b'\\').count();
                 if self.cur == self.src.len() || backslashes % 2 == 0 {
                     break;
@@ -556,6 +570,20 @@ impl<'a> Scanner<'a> {
                         break;
                     }
                     self.skip(2);
+                    continue;
+                }
+                // Printable ASCII is one character a byte. LLVM never steps
+                // onto the end of the input, so it stops before a last one.
+                let run = self.src[self.cur..]
+                    .iter()
+                    .position(|&b| b == b'\'' || !(b == b'\t' || (0x20..=0x7E).contains(&b)))
+                    .unwrap_or(self.src.len() - self.cur);
+                if run > 0 {
+                    let at_end = self.cur + run == self.src.len();
+                    self.skip(run - usize::from(at_end));
+                    if at_end {
+                        break;
+                    }
                     continue;
                 }
                 let next = self.skip_nb_char(self.cur);
@@ -587,6 +615,21 @@ impl<'a> Scanner<'a> {
                 break;
             }
             while let Some(c) = self.at(self.cur) {
+                // A run of printable ASCII other than ':' and, in flow, the
+                // flow indicators is plain-safe, one character a byte.
+                let flow = self.flow_level != 0;
+                let run = self.src[self.cur..]
+                    .iter()
+                    .position(|&b| {
+                        !(0x21..=0x7E).contains(&b)
+                            || b == b':'
+                            || (flow && matches!(b, b',' | b'[' | b']' | b'{' | b'}'))
+                    })
+                    .unwrap_or(self.src.len() - self.cur);
+                if run > 0 {
+                    self.skip(run);
+                    continue;
+                }
                 let safe = if c == b':' {
                     self.is_plain_safe_non_blank(self.cur + 1)
                 } else {
