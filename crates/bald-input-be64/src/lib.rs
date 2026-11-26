@@ -158,6 +158,28 @@ fn swap_section(bytes: &mut [u8], h: &Shdr) {
     }
 }
 
+/// Whether [`swap_section`] changes a section of this header's kind: only
+/// those need tracking against a second, aliased swap.
+fn swaps(h: &Shdr) -> bool {
+    matches!(
+        h.sh_type,
+        SHT_SYMTAB
+            | SHT_DYNSYM
+            | SHT_RELA
+            | SHT_REL
+            | SHT_DYNAMIC
+            | SHT_GROUP
+            | SHT_SYMTAB_SHNDX
+            | SHT_GNU_VERSYM
+            | SHT_GNU_VERDEF
+            | SHT_GNU_VERNEED
+            | SHT_GNU_HASH
+            | SHT_HASH
+            | SHT_RELR
+            | SHT_LLVM_CALL_GRAPH_PROFILE
+    ) || h.sh_flags & SHF_COMPRESSED != 0
+}
+
 /// Turn the whole file in `out`, in its own order, little-endian.
 fn swap_image(out: &mut [u8], plan: &Plan) {
     swap_records(&mut out[..EHDR], ELF64.ehdr);
@@ -171,6 +193,7 @@ fn swap_image(out: &mut [u8], plan: &Plan) {
     for (h, range) in plan.headers.iter().zip(&plan.contents) {
         if let Some(range) = range.clone()
             && !range.is_empty()
+            && swaps(h)
             && swapped.insert((range.start, range.end, h.sh_type, h.sh_flags & SHF_COMPRESSED, h.sh_entsize))
         {
             swap_section(&mut out[range], h);
