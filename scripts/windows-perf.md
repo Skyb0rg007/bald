@@ -259,7 +259,10 @@ arm the harness waits, untimed, for that worker to finish: an arm that
 started beside it measured 0.6 s slow. Step 0 clears every arm's output, so
 it is a fresh link even after an earlier replay; one untimed link per arm
 first keeps step 0's first arm from also paying the linker's first start.
-Samples are diagnostic only: each link runs once. Reboot first: a fresh
+Each link runs once per replay; for a scored table, run five replays
+with `--order-offset 0` to `4` (each arm then takes the fresh link first
+once) and combine their `replay.json` reports with
+`summarize-incremental-windows.py`. Reboot first: a fresh
 link's 16 GB of large pages took 0.25-0.8 s to obtain, depending on what ran
 just before.
 
