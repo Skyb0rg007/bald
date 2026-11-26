@@ -20,10 +20,10 @@ pub fn names(module: &Module<'_>) -> Vec<u8> {
 pub fn record(modules: &[Module<'_>], merged: &types::Merged, inputs: &FxHashSet<String>) -> Vec<Vec<u8>> {
     // PCH maps include imported prefixes and an unmapped LF_ENDPRECOMP slot.
     // The incremental allocation proof currently requires independent streams.
-    if merged.maps.iter().any(|m| m.records.iter().any(|i| i.value == u32::MAX)) {
+    use rayon::prelude::*;
+    if merged.maps.par_iter().any(|m| m.records.iter().any(|i| i.value == u32::MAX)) {
         return vec![Vec::new(); modules.len()];
     }
-    use rayon::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     if !modules.iter().any(|module| inputs.contains(&module.name)) {
         return vec![Vec::new(); modules.len()];
@@ -65,7 +65,7 @@ pub fn record(modules: &[Module<'_>], merged: &types::Merged, inputs: &FxHashSet
         ranges.push((before, last));
     }
     modules
-        .iter()
+        .par_iter()
         .enumerate()
         .map(|(mi, module)| {
             let map = &merged.maps[mi];

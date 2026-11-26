@@ -61,7 +61,8 @@ fn header_with_capacity(guid: &[u8; 16], len: usize, capacity: usize) -> Vec<u8>
 /// modules' global-reference lists.
 pub fn encode(guid: [u8; 16], types: &[u16], references: &[Vec<u32>]) -> [Vec<u8>; 2] {
     let mut offsets: Vec<u32> = references.iter().flatten().copied().collect();
-    offsets.sort_unstable();
+    // Debug links reference millions of globals.
+    offsets.par_sort_unstable();
     // Count distinct offsets for an exact allocation, even when many modules
     // share globals. Serialize runs without a second table of counted pairs.
     let globals = if offsets.first() == offsets.last() {
