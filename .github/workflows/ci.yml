@@ -10,6 +10,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
 jobs:
   duplicates:
     runs-on: ubuntu-24.04

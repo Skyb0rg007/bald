@@ -60,6 +60,11 @@ if [ -f "$prefix/env.sh" ]; then
 else
   echo "warning: $prefix/env.sh missing; run scripts/provision-test-env.sh" >&2
 fi
+# As in scripts/test-all.sh: the stages outside cargo compare bald's links
+# with GNU ld's, LLD's and recorded expectations.
+export BALD_PERSONALITY=gnu
+export BALD_INTERNAL_REPLACE_SPACING=0
+export BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0
 stages=("$@")
 [ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross gold ld64-cross rad mold wild fuzz)
 

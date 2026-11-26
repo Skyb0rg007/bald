@@ -15,6 +15,11 @@ concurrency:
   group: deep-validation${{ inputs.wasm_only && '-wasm' || '' }}
   cancel-in-progress: true
 
+# Steps that run bald outside scripts/test-all.sh compare its links with
+# other linkers' and recorded expectations: the layout without slack.
+env:
+  BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL: "0"
+
 jobs:
   wasm:
     if: github.event_name == 'workflow_dispatch' && inputs.wasm_only
