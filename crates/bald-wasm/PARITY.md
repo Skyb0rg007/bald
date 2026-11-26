@@ -26,7 +26,7 @@ older releases are not a target.
 
 ## Validation
 
-`scripts/test-wasm.py` compares applicable cases with wasm-ld 23 and refuses
+The `wasm_links` tests compare applicable cases with wasm-ld 23 and refuses
 older reference linkers. Where wasm-ld 23 is known to be wrong, the test checks
 expected behavior directly: common-symbol metadata, named-section retention,
 `export_name` aliases and a second stage in partial output (wasm-ld 23 corrupts

@@ -53,8 +53,7 @@ jobs:
             --smoke
       - name: Differential links and runtime tests
         run: |
-          uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
-          BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald
+          uv run --managed-python --script scripts/test-wasm-lto-companion.py target/ci-test/bald-wasm
           uv run --managed-python --script scripts/test-wasm-relink.py target/ci-test/bald --seeds 8
       - name: Package and relocate WebAssembly LTO toolchain
         run: |

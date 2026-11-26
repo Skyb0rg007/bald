@@ -282,7 +282,7 @@ python3 scripts/test-correctness-debug-discard-completion.py target/release/bald
 echo
 
 echo "== Wasm semantic regressions =="
-for suite in test-wasm.py test-wasm-link-regressions.py; do
+for suite in test-wasm-lto-companion.py test-wasm-link-regressions.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
 done
 echo

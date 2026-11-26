@@ -146,8 +146,7 @@ https://github.com/kevinheavey/bald bald-lto-build` and
 "$(dirname "$(command -v bald)")"`. The SDK must provide LLVM as a shared
 library. The helper is published only after it compiles and passes a load and
 version check. Without `--install-dir` or `--output` it is written to
-`target/ci-test/libbald-lto.so` (or the platform equivalent), where
-`scripts/test-wasm.py` finds it.
+`target/ci-test/libbald-lto.so` (or the platform equivalent).
 
 ## Helper-only release packages
 

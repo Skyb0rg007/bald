@@ -13,11 +13,11 @@ manually dispatched **WebAssembly acceptance** workflow
 cargo test -p bald-wasm
 cargo build --profile ci-test -p bald -p bald-wasm
 cargo run --locked -p bald-lto-build --
-uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
-BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald
+cargo test -p bald --test wasm_links
+uv run --managed-python --script scripts/test-wasm-lto-companion.py target/ci-test/bald-wasm
 ```
 
-`test-wasm.py` requires Clang, `llvm-ar`, `llvm-dwarfdump` and Node
+The wasm tests require Clang, `llvm-ar`, `llvm-dwarfdump` and Node
 (`CLANG`, `LLVM_AR`, `NODE`). The reference `wasm-ld` is the pinned Rust
 toolchain's `rust-lld` (`WASM_LD` overrides; releases older than LLD 23 are
 refused); where wasm-ld 23 is wrong (see [PARITY.md](PARITY.md#validation))
