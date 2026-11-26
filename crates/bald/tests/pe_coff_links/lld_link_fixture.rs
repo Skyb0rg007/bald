@@ -256,6 +256,9 @@ pub(crate) struct Image {
     pub(crate) data: Vec<u8>,
     pub(crate) base: u64,
     pub(crate) entry: u32,
+    /// The optional header's offset in the file.
+    pub(crate) optional: usize,
+    pub(crate) pe32: bool,
     directories: usize,
     pub(crate) sections: Vec<Section>,
 }
@@ -283,6 +286,8 @@ impl Image {
             .collect();
         Image {
             entry: u32_at(&data, optional + 16),
+            optional,
+            pe32,
             base,
             directories: optional + if pe32 { 96 } else { 112 },
             sections,
@@ -305,6 +310,48 @@ impl Image {
 
     pub(crate) fn u32(&self, rva: u32) -> u32 {
         u32_at(self.bytes(rva, 4), 0)
+    }
+
+    /// The NUL-terminated string at `rva`.
+    pub(crate) fn string(&self, rva: u32) -> Vec<u8> {
+        let at = self.at(rva);
+        let end = self.data[at..].iter().position(|&b| b == 0).expect("unterminated string");
+        self.data[at..at + end].to_vec()
+    }
+
+    /// The export table's names in name-pointer order, each with its target RVA.
+    pub(crate) fn export_entries(&self) -> Vec<(Vec<u8>, u32)> {
+        let (rva, _) = self.directory(0);
+        let (functions, names, ordinals) = (self.u32(rva + 28), self.u32(rva + 32), self.u32(rva + 36));
+        (0..self.u32(rva + 24))
+            .map(|index| {
+                let ordinal = u32::from(u16::from_le_bytes(self.bytes(ordinals + index * 2, 2).try_into().unwrap()));
+                (self.string(self.u32(names + index * 4)), self.u32(functions + ordinal * 4))
+            })
+            .collect()
+    }
+
+    /// Every import as (DLL, name), an ordinal import's name as `#N`.
+    pub(crate) fn import_entries(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let (rva, _) = self.directory(1);
+        let width = if self.pe32 { 4 } else { 8 };
+        let mut entries = Vec::new();
+        for descriptor in 0..self.imports() as u32 {
+            let row = rva + descriptor * 20;
+            let (lookup, module) = (self.u32(row), self.string(self.u32(row + 12)));
+            for value in (0..).map(|index| le(self.bytes(lookup + index * width as u32, width))) {
+                if value == 0 {
+                    break;
+                }
+                let name = if value >> (width * 8 - 1) != 0 {
+                    format!("#{}", value & 0xffff).into_bytes()
+                } else {
+                    self.string(value as u32 + 2)
+                };
+                entries.push((module.clone(), name));
+            }
+        }
+        entries
     }
 
     pub(crate) fn find(&self, name: &[u8]) -> Option<&Section> {
@@ -538,4 +585,118 @@ impl Image {
         let rdata = self.section(b".rdata");
         le(&rdata[..rdata.len().min(8)])
     }
+}
+
+/// `object` with its one symbol named `old` renamed to `new` through a new
+/// string-table entry.
+pub(crate) fn rename_symbol(object: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
+    let mut data = object.to_vec();
+    let (symbols, count) = (u32_at(&data, 8) as usize, u32_at(&data, 12) as usize);
+    let strings = symbols + count * 18;
+    let added = (data.len() - strings) as u32;
+    let mut found = 0;
+    for at in (0..count).map(|index| symbols + index * 18) {
+        let name = if u32_at(&data, at) == 0 {
+            let start = strings + u32_at(&data, at + 4) as usize;
+            &data[start..start + data[start..].iter().position(|&b| b == 0).unwrap()]
+        } else {
+            let short = &data[at..at + 8];
+            &short[..short.iter().position(|&b| b == 0).unwrap_or(8)]
+        };
+        if name == old {
+            data[at..at + 4].copy_from_slice(&0u32.to_le_bytes());
+            data[at + 4..at + 8].copy_from_slice(&added.to_le_bytes());
+            found += 1;
+        }
+    }
+    assert_eq!(found, 1, "{}", String::from_utf8_lossy(old));
+    data.extend(new);
+    data.push(0);
+    let length = (data.len() - strings) as u32;
+    data[strings..strings + 4].copy_from_slice(&length.to_le_bytes());
+    data
+}
+
+/// `mov eax, value; ret`.
+pub(crate) fn returns(value: u32) -> Vec<u8> {
+    [&[0xb8][..], &value.to_le_bytes(), &[0xc3]].concat()
+}
+
+/// An AMD64 object whose byte-named `definitions` each return their value
+/// ([`returns`]): all in one `.text`, or with `comdat` each in its own
+/// any-selection COMDAT. With `imported`, each definition instead calls
+/// through that undefined `__imp_` pointer.
+pub(crate) fn byte_object(path: &Path, definitions: &[(&[u8], u32)], imported: Option<&[u8]>, comdat: bool) {
+    let mut table = (Vec::new(), vec![0u8; 4]);
+    let mut headers = Vec::new();
+    let mut payload = Vec::new();
+    let count = if comdat { definitions.len() } else { 1 };
+    let mut cursor = 20 + 40 * count as u32;
+    fn symbol(table: &mut (Vec<u8>, Vec<u8>), name: &[u8], value: u32, number: i16, class: u8, aux: u8) {
+        let (symbols, strings) = table;
+        symbols.extend(0u32.to_le_bytes());
+        symbols.extend((strings.len() as u32).to_le_bytes());
+        strings.extend(name);
+        strings.push(0);
+        symbols.extend(value.to_le_bytes());
+        symbols.extend(number.to_le_bytes());
+        symbols.extend(if class == 2 { 0x20u16 } else { 0 }.to_le_bytes());
+        symbols.extend([class, aux]);
+    }
+    let header = |size: u32, raw: u32, relocations: u32, count: u16, chars: u32| {
+        let mut row = b".text\0\0\0".to_vec();
+        for value in [0, 0, size, raw, relocations, 0] {
+            row.extend(u32::to_le_bytes(value));
+        }
+        row.extend(count.to_le_bytes());
+        row.extend(0u16.to_le_bytes());
+        row.extend(chars.to_le_bytes());
+        row
+    };
+    if comdat {
+        for (index, &(name, value)) in (1..).zip(definitions) {
+            let code = returns(value);
+            headers.extend(header(code.len() as u32, cursor, 0, 0, 0x6050_1020));
+            cursor += code.len() as u32;
+            symbol(&mut table, b".text", 0, index, 3, 1);
+            table.0.extend((code.len() as u32).to_le_bytes());
+            table.0.extend([0; 10]);
+            table.0.extend([2, 0, 0, 0]);
+            symbol(&mut table, name, 0, index, 2, 0);
+            payload.extend(code);
+        }
+    } else {
+        let mut code = Vec::new();
+        for &(name, value) in definitions {
+            symbol(&mut table, name, code.len() as u32, 1, 2, 0);
+            code.extend(if imported.is_some() { b"\xff\x15\0\0\0\0\xc3".to_vec() } else { returns(value) });
+        }
+        let mut relocation = Vec::new();
+        if let Some(imported) = imported {
+            symbol(&mut table, imported, 0, 0, 2, 0);
+            relocation.extend(2u32.to_le_bytes());
+            relocation.extend((definitions.len() as u32).to_le_bytes());
+            relocation.extend(4u16.to_le_bytes());
+        }
+        let relocations = if relocation.is_empty() { 0 } else { cursor + code.len() as u32 };
+        headers.extend(header(code.len() as u32, cursor, relocations, u16::from(imported.is_some()), 0x6050_0020));
+        cursor += (code.len() + relocation.len()) as u32;
+        payload.extend(code);
+        payload.extend(relocation);
+    }
+    let (symbols, mut strings) = table;
+    let length = strings.len() as u32;
+    strings[..4].copy_from_slice(&length.to_le_bytes());
+    let mut file = Vec::new();
+    for half in [0x8664, count as u16] {
+        file.extend(u16::to_le_bytes(half));
+    }
+    for word in [0, cursor, (symbols.len() / 18) as u32] {
+        file.extend(u32::to_le_bytes(word));
+    }
+    file.extend([0; 4]);
+    for part in [headers, payload, symbols, strings] {
+        file.extend(part);
+    }
+    std::fs::write(path, file).unwrap();
 }

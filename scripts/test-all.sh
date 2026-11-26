@@ -260,10 +260,6 @@ echo
 
 echo "== PE relocation verifier =="
 uv run --managed-python --script scripts/test-verify-coff-relocs.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-pe-def-eof.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-pe-def-identities.py target/release/bald || exit 1
-python3 scripts/test-correctness-def-round2.py --bald target/release/bald --output /dev/null || exit 1
-python3 scripts/test-correctness-def-whole-import.py target/release/bald /dev/null || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-elf.py target/release/bald || exit 1
 with_pinned_gnu_ld uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-auto-import-completion.py target/release/bald || exit 1
