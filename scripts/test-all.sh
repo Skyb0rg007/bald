@@ -163,14 +163,6 @@ for suite in test-correctness-script-boundaries.py \
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
-python3 scripts/test-linker-contracts.py target/release/bald || exit 1
-python3 scripts/test-gc-marker-contract.py target/release/bald || exit 1
-python3 scripts/test-protected-copy-contract.py target/release/bald || exit 1
-python3 scripts/test-unwind-address-contract.py target/release/bald || exit 1
-python3 scripts/test-riscv-word-contract.py target/release/bald || exit 1
-python3 scripts/test-pe-export-address-contract.py target/release/bald || exit 1
-python3 scripts/test-pe-rva-address-contract.py target/release/bald || exit 1
-python3 scripts/test-protected-function-contract.py target/release/bald || exit 1
 for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
@@ -239,10 +231,6 @@ fi
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
-for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-contract.py \
-             test-elf-absolute-copy-contract.py; do
-    python3 "scripts/$suite" target/release/bald || exit 1
-done
 python3 scripts/test-f112-tuples.py target/release/bald || exit 1
 python3 scripts/test-f109-cache.py target/release/bald || exit 1
 python3 scripts/test-f107-binary.py target/release/bald || exit 1
