@@ -30,7 +30,6 @@ bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-output-patch-validate = { path = "../bald-output-patch-validate" }
-bald-output-patch-write = { path = "../bald-output-patch-write" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-digest = { path = "../bald-output-digest" }
 bald-sha256 = { path = "../bald-sha256" }
@@ -48,3 +47,6 @@ workspace = true
 [[bench]]
 name = "preview"
 harness = false
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+bald-output-patch-write = { path = "../bald-output-patch-write" }

@@ -8,13 +8,10 @@ edition.workspace = true
 
 [dependencies]
 bald-macho-incr-record = { path = "../bald-macho-incr-record" }
-bald-output-patch-write = { path = "../bald-output-patch-write" }
 bald-atomic-write = { path = "../bald-atomic-write" }
-bald-output-clone = { path = "../bald-output-clone" }
 bald-input-name = { path = "../bald-input-name" }
 bald-output-retain = { path = "../bald-output-retain" }
 bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 rustc-hash.workspace = true
@@ -41,3 +38,8 @@ tempfile.workspace = true
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-macho-patch-proof = { path = "../bald-macho-patch-proof" }
 bald-output-io = { path = "../bald-output-io" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-output-clone = { path = "../bald-output-clone" }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+bald-output-patch-write = { path = "../bald-output-patch-write" }

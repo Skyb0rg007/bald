@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-libc.workspace = true
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
@@ -16,3 +15,4 @@ workspace = true
 
 [target.'cfg(unix)'.dependencies]
 bald-locale-fnmatch = { path = "../bald-locale-fnmatch" }
+libc.workspace = true

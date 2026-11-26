@@ -20,10 +20,8 @@ bald-macho-input = { path = "../bald-macho-input" }
 bald-sha256 = { path = "../bald-sha256" }
 rustc-hash.workspace = true
 bald-ar = { path = "../bald-ar" }
-bald-input-load = { path = "../bald-input-load" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-debug = { path = "../bald-macho-debug" }
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
 bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 
 [lints]
@@ -38,3 +36,5 @@ bald-input-archive = { path = "../bald-input-archive" }
 bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
 bald-macho-incr-image = { path = "../bald-macho-incr-image" }
 bald-macho-patch-saved = { path = "../bald-macho-patch-saved" }
+bald-input-load = { path = "../bald-input-load" }
+bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }

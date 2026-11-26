@@ -12,14 +12,11 @@ bald-env = { path = "../bald-env" }
 bald-macho-map = { path = "../bald-macho-map" }
 bald-macho-dependency-info = { path = "../bald-macho-dependency-info" }
 bald-input-file-name = { path = "../bald-input-file-name" }
-bald-macho-patch-proof = { path = "../bald-macho-patch-proof" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-relink-artifact = { path = "../bald-relink-artifact" }
-bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
 bald-output-retain = { path = "../bald-output-retain" }
 bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-input-types = { path = "../bald-input-types" }
@@ -59,3 +56,6 @@ workspace = true
 
 [target.'cfg(unix)'.dependencies]
 bald-macho-incr = { path = "../bald-macho-incr" }
+bald-macho-incr-imports = { path = "../bald-macho-incr-imports" }
+bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
+bald-macho-patch-proof = { path = "../bald-macho-patch-proof" }
