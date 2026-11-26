@@ -203,7 +203,8 @@ mod tests {
         let data = data(7);
         let object = bald_coff::CoffObject::parse("one", &data).unwrap();
         let archive = b"!<arch>\n";
-        let captured = Selected::capture(std::slice::from_ref(&object), &["members.lib".into()], &[archive], &[], &|_| false);
+        let captured =
+            Selected::capture(std::slice::from_ref(&object), &["members.lib".into()], &[archive], &[], &|_| false);
         assert_eq!(
             captured.objects,
             vec![("one".into(), bald_pe_write_plan::coff_bytes_digest(&data).unwrap().into())]
