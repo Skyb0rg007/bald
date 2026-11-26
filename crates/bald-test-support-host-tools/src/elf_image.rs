@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-const SHT_NOBITS: u32 = 8;
+pub const SHT_NOBITS: u32 = 8;
 pub const SHT_GROUP: u32 = 17;
 pub const SHF_ALLOC: u64 = 2;
 pub const SHF_TLS: u64 = 0x400;
@@ -17,7 +17,7 @@ pub struct Section {
     pub kind: u32,
     pub flags: u64,
     pub addr: u64,
-    offset: u64,
+    pub(crate) offset: u64,
     pub size: u64,
     pub link: u32,
     pub info: u32,
@@ -45,9 +45,9 @@ pub struct Record {
 }
 
 pub struct Image {
-    data: Vec<u8>,
-    wide: bool,
-    big: bool,
+    pub(crate) data: Vec<u8>,
+    pub(crate) wide: bool,
+    pub(crate) big: bool,
     /// Every section header in index order, the null one first.
     pub sections: Vec<Section>,
     pub segments: Vec<Segment>,
@@ -117,7 +117,7 @@ impl Image {
     }
 
     /// An unsigned `size`-byte word at file offset `at`.
-    fn word(&self, at: usize, size: usize) -> u64 {
+    pub(crate) fn word(&self, at: usize, size: usize) -> u64 {
         let bytes = &self.data[at..at + size];
         let fold = |value: u64, byte: &u8| value << 8 | u64::from(*byte);
         if self.big { bytes.iter().fold(0, fold) } else { bytes.iter().rev().fold(0, fold) }
@@ -136,7 +136,7 @@ impl Image {
     }
 
     /// The last section named `name`.
-    fn section(&self, name: &str) -> Option<&Section> {
+    pub(crate) fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().rfind(|section| section.name == name)
     }
 
