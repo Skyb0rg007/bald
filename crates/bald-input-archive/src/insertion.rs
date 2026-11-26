@@ -74,10 +74,31 @@ fn bsd_endian(data: &[u8], little: bool) -> Option<Vec<&[u8]>> {
     }
     let end = 4usize.checked_add(size)?;
     let strings = data.get(end.checked_add(4)?..end.checked_add(4)?.checked_add(word(end)?)?)?;
-    let mut names = Vec::new();
+    let mut names = Vec::with_capacity(size / 8);
+    // Rows may share or overlap strings, so scanning from each one can cost
+    // rows × string bytes. Past a few passes' worth of scanning, look each
+    // end up among the table's NULs instead.
+    let (mut scanned, mut nuls) = (0usize, None::<Vec<usize>>);
     for row in (4..end).step_by(8) {
-        let bytes = strings.get(word(row)?..)?;
-        let len = bytes.iter().position(|b| *b == 0)?;
+        let start = word(row)?;
+        let bytes = strings.get(start..)?;
+        let len = match &nuls {
+            Some(nuls) => *nuls.get(nuls.partition_point(|&nul| nul < start))? - start,
+            None => {
+                let len = bald_byte_search::find(0, bytes)?;
+                scanned += len;
+                if scanned > 4 * strings.len() {
+                    let mut found = Vec::new();
+                    let mut at = 0;
+                    while let Some(nul) = bald_byte_search::find(0, &strings[at..]) {
+                        found.push(at + nul);
+                        at += nul + 1;
+                    }
+                    nuls = Some(found);
+                }
+                len
+            }
+        };
         names.push(&bytes[..len]);
     }
     Some(names)
@@ -129,6 +150,33 @@ mod tests {
         bytes[..4].copy_from_slice(&short);
         assert!(pool.install(|| gnu(&bytes, false)).is_none());
     }
+    #[test]
+    fn bsd_rows_sharing_a_long_string_stay_linear() {
+        // Every row names somewhere inside one long string, then a short one.
+        let long = 1 << 16;
+        let rows = 20_000usize;
+        let mut bytes = ((rows * 8) as u32).to_le_bytes().to_vec();
+        for row in 0..rows {
+            let offset = if row == rows - 1 { long as u32 + 1 } else { (row % 1000) as u32 };
+            bytes.extend(offset.to_le_bytes());
+            bytes.extend(0u32.to_le_bytes());
+        }
+        bytes.extend((long as u32 + 4).to_le_bytes());
+        bytes.extend(std::iter::repeat_n(b'a', long));
+        bytes.extend(b"\0ab\0");
+        let start = std::time::Instant::now();
+        let names = bsd(&bytes).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
+        assert_eq!(names.len(), rows);
+        assert_eq!(names[0].len(), long);
+        assert_eq!(names[999].len(), long - 999);
+        assert_eq!(names[rows - 1], b"ab");
+        // An unterminated row is refused on either path.
+        let at = 4 + 8 * (rows - 1);
+        bytes[at..at + 4].copy_from_slice(&(long as u32 + 4).to_le_bytes());
+        assert!(bsd(&bytes).is_none());
+    }
+
     #[test]
     fn bsd_endianness_and_string_offsets() {
         for little in [false, true] {
