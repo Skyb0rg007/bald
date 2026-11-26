@@ -2,9 +2,10 @@
 //! one scratch directory.
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_core::{elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_lld::{Flavor, reference_lld_path};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,30 @@ impl AsmLinks {
             ".text\n.globl _start\n_start: ret\n.data\n.globl datum\ndatum: .quad 1\n.section .note.GNU-stack,\"\",@progbits\n",
         );
         links
+    }
+
+    /// A fixture on an x86-64 Linux ELF host with `tools` (and GNU ld 2.44
+    /// when `gnu`), or `None` after a `skipping:` line.
+    pub fn ready(tools: &[&str], gnu: bool) -> Option<Self> {
+        if !elf_x86_64_host() {
+            eprintln!("skipping: needs an x86-64 Linux ELF host");
+            return None;
+        }
+        if gnu && !crate::gnu_ld().is_file() {
+            eprintln!("skipping: GNU ld 2.44 is not available");
+            return None;
+        }
+        crate::have(tools).then(Self::new)
+    }
+
+    /// GNU ld 2.44 and bald, then LLD and bald as `ld.lld`.
+    pub fn pairs(&self) -> [[PathBuf; 2]; 2] {
+        [[crate::gnu_ld(), self.bald("bald")], [reference_lld_path(Flavor::LdLld), self.bald("ld.lld")]]
+    }
+
+    /// LLD as `flavor` and bald under that personality.
+    pub fn lld_pair(&self, flavor: Flavor) -> [PathBuf; 2] {
+        [reference_lld_path(flavor), self.bald(flavor.name())]
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -126,6 +151,29 @@ impl AsmLinks {
             "ld -shared",
         );
         library
+    }
+
+    /// `program <args>` in the directory with `BALD_CACHE=0`; bald runs with
+    /// `--no-fork` except as `wasm-ld`, which has no such option.
+    pub fn run(&self, program: &Path, args: &[&str]) -> Output {
+        let mut command = Command::new(program);
+        if self.is_bald(program) && program.file_stem() != Some(OsStr::new("wasm-ld")) {
+            command.arg("--no-fork");
+        }
+        command.current_dir(self.dir.path()).env("BALD_CACHE", "0").args(args);
+        command.output().unwrap_or_else(|error| panic!("cannot run {}: {error}", program.display()))
+    }
+
+    /// [`AsmLinks::run`], which must succeed.
+    pub fn run_ok(&self, program: &Path, args: &[&str]) -> Output {
+        let output = self.run(program, args);
+        assert!(
+            output.status.success(),
+            "{} {args:?}:\n{}",
+            program.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
     }
 
     /// `linker -o out <args>`, run in the directory; bald runs with `--no-fork`.
@@ -250,6 +298,24 @@ impl AsmLinks {
             .rfind(|line| line.split_whitespace().last() == Some(name))
             .map(|line| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
         row.unwrap_or_else(|| panic!("no symbol {name}"))
+    }
+
+    /// Each symbol's value in `out`'s `readelf -sW`, the last row per name.
+    pub fn symbols(&self) -> BTreeMap<String, u64> {
+        self.readelf("-sW")
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let row = fields.len() == 8 && fields[0].ends_with(':') && fields[2].parse::<u64>().is_ok();
+                row.then(|| Some((fields[7].to_owned(), u64::from_str_radix(fields[1], 16).ok()?)))?
+            })
+            .collect()
+    }
+
+    /// Section `name` of `out`, as `llvm-objcopy --dump-section` writes it.
+    pub fn dump(&self, name: &str) -> Vec<u8> {
+        self.tool("llvm-objcopy", &["--dump-section", &format!("{name}=section.bin"), "out", "inspected.o"]);
+        std::fs::read(self.path("section.bin")).unwrap()
     }
 
     pub fn symbol_value(&self, name: &str) -> u64 {

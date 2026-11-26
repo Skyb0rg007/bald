@@ -67,6 +67,7 @@ mod shared_library_warnings;
 mod support;
 mod symbol_kind_runtime;
 mod symbol_kind_runtime_other_targets;
+mod symbolic_tags_and_dynamic_markers;
 mod text_relocations;
 mod tls_across_targets;
 mod tls_layout;

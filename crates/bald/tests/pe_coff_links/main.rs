@@ -77,6 +77,7 @@ mod msvc_import_descriptors;
 mod native_bitcode_mixing;
 mod optional_include_imports;
 mod pseudo_relocation_narrow_fields;
+mod repeated_options_and_mingw_section_names;
 mod resource_content_detection;
 mod resources_and_loaders;
 mod retained_import_owners_and_zero_ranges;

@@ -26,3 +26,4 @@ mod undefined_type_precedence;
 mod undefined_version_reports_all;
 mod variant_calling_conventions;
 mod version_folding;
+mod version_script_references;

@@ -63,6 +63,7 @@ mod relocatable_weak_copies;
 mod resolution_fuzzing;
 mod retained_link_fixture;
 mod search_misses_and_dead_strippable_dylibs;
+mod sectalign_and_relocatable_commons;
 mod segment_protections;
 mod size_option_grammar;
 mod stub_and_archive_inputs;

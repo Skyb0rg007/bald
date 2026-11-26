@@ -31,6 +31,7 @@ mod merge_section_symbol_addends;
 mod merge_whole_section_aliases;
 mod mold_testsuite_findings;
 mod parallel_gc_scan;
+mod partial_gc_folding_and_merge_references;
 mod print_gc_sections_commons;
 mod print_gc_sections_skips_relocations;
 mod script_merge_section_gc;

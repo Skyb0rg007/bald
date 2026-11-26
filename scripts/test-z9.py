@@ -9,18 +9,16 @@ import struct
 import sys
 import unittest
 
-from script_support import load_script
-
-base = load_script('test-cataloged-options.py', 'z9_support')
+import elf_family_support as base
 
 
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
                      'requires the x86-64 Linux ELF toolchain')
 class Z9(unittest.TestCase):
-    setUp = base.CatalogedOptions.setUp
-    run_tool = base.CatalogedOptions.run_tool
-    obj = base.CatalogedOptions.obj
-    read = base.CatalogedOptions.read
+    setUp = base.Fixture.setUp
+    run_tool = base.Fixture.run_tool
+    obj = base.Fixture.obj
+    read = base.Fixture.read
 
     def dump(self, section):
         self.run_tool(['llvm-objcopy', '--dump-section', f'{section}=section.bin', 'out', 'inspection.elf'])

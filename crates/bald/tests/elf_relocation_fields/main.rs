@@ -29,4 +29,5 @@ mod support;
 mod tls_resolver_calls_and_markers;
 mod weak_dispatch_tables;
 mod weak_tls_instruction_forms;
+mod wide_and_got_relative_field_ranges;
 mod wrapped_branches_hints_and_ppc64_thunks;

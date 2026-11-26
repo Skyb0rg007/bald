@@ -172,10 +172,6 @@ python3 scripts/test-riscv-word-contract.py target/release/bald || exit 1
 python3 scripts/test-pe-export-address-contract.py target/release/bald || exit 1
 python3 scripts/test-pe-rva-address-contract.py target/release/bald || exit 1
 python3 scripts/test-protected-function-contract.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
 for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
@@ -188,7 +184,6 @@ uv run --managed-python --script scripts/test-correctness-f10-f22.py target/rele
 uv run --managed-python --script scripts/test-elf-common-alignment.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-nobits-relro.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-borrowed-tls.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1

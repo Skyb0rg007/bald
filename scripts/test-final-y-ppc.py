@@ -2,14 +2,17 @@
 """Final eleven Y findings: cross-format output and compatibility contracts."""
 import struct
 import os
+import platform
+import sys
 import unittest
-from script_support import load_script
 from reference_lld import reference_lld
 
-base = load_script('test-cataloged-options.py', 'final_y_base')
+import elf_family_support as base
 
 
-class FinalY(base.CatalogedOptions):
+@unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
+                     'requires x86-64 Linux and a GNU ELF reference linker')
+class FinalY(base.Fixture, unittest.TestCase):
     def dump(self, section):
         self.run_tool(['llvm-objcopy', '--dump-section', f'{section}=section.bin', 'out'])
         return (self.root / 'section.bin').read_bytes()

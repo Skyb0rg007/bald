@@ -3,16 +3,14 @@
 import re
 import unittest
 
-from script_support import load_script
-
-base = load_script('test-cataloged-options.py', 'metadata_support')
+import elf_family_support as base
 
 
 class Metadata(unittest.TestCase):
-    setUp = base.CatalogedOptions.setUp
-    run_tool = base.CatalogedOptions.run_tool
-    obj = base.CatalogedOptions.obj
-    elf_linkers = base.CatalogedOptions.elf_linkers
+    setUp = base.Fixture.setUp
+    run_tool = base.Fixture.run_tool
+    obj = base.Fixture.obj
+    elf_linkers = base.Fixture.elf_linkers
 
     def metadata(self, names, addresses=False):
         # GNU may retain a hidden global in .dynsym where Bald localizes it.

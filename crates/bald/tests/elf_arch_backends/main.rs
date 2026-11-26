@@ -86,5 +86,6 @@ mod s390x_sparc_backends;
 mod s390x_weak_plt_literals;
 mod sparc64_static_register_symbols;
 mod support;
+mod target_defaults_against_references;
 mod thumb_thunk_symbols;
 mod x86_64_backend;

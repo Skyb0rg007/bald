@@ -8,6 +8,7 @@ mod fuzzer_rerun;
 mod gc_element_and_data_segments;
 mod gc_segment_growth_dwarf;
 mod gc_types_and_signatures;
+mod hidden_weak_pic_functions;
 mod index_space_order;
 mod lto_shared_memory_tls;
 mod lto_with_pic;

@@ -9,19 +9,18 @@ import sys
 import struct
 import unittest
 from pathlib import Path
-from script_support import load_script
 
-base = load_script('test-cataloged-options.py', 'remaining_x_support')
+import elf_family_support as base
 
 
 @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
                      'requires x86-64 Linux with GNU ELF and pinned LLD references')
 class RemainingX(unittest.TestCase):
-    setUp = base.CatalogedOptions.setUp
-    run_tool = base.CatalogedOptions.run_tool
-    obj = base.CatalogedOptions.obj
-    elf_linkers = base.CatalogedOptions.elf_linkers
-    read = base.CatalogedOptions.read
+    setUp = base.Fixture.setUp
+    run_tool = base.Fixture.run_tool
+    obj = base.Fixture.obj
+    elf_linkers = base.Fixture.elf_linkers
+    read = base.Fixture.read
 
     def archive(self, name, source):
         obj = self.obj(name, source)
