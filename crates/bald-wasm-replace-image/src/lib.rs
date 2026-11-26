@@ -31,6 +31,38 @@ fn constant(bytes: &[u8], at: &mut usize) -> Option<u64> {
     Some(value & 0xffff_ffff)
 }
 
+/// A relocated field's value: a 4-byte word, or a padded 5-byte LEB,
+/// sign-extended from 35 bits when `signed`.
+pub fn decode_field(field: &[u8], width: usize, signed: bool) -> Option<i64> {
+    match width {
+        4 => Some(i64::from(u32::from_le_bytes(field.try_into().ok()?))),
+        5 => {
+            let value = bald_wasm_room::uleb(field, &mut 0)?;
+            Some(if signed && value & (1 << 34) != 0 { (value as i64) - (1 << 35) } else { value as i64 })
+        }
+        _ => None,
+    }
+}
+
+/// Data a patch replaces, by (address, size): the room a successor that
+/// keeps one of those addresses may fill.
+#[derive(Default)]
+pub struct DataRoom(Vec<(u64, u64)>);
+
+impl DataRoom {
+    pub fn new(mut data: Vec<(u64, u64)>) -> Self {
+        data.sort_unstable();
+        DataRoom(data)
+    }
+
+    /// Whether `len` bytes fit where a datum began at `address`: its
+    /// neighbours keep their own places.
+    pub fn fits(&self, address: u64, len: u64) -> bool {
+        let start = self.0.partition_point(|&(at, _)| at < address);
+        self.0[start..].iter().take_while(|&&(at, _)| at == address).any(|&(_, size)| len <= size)
+    }
+}
+
 pub struct Image<'a> {
     bytes: &'a [u8],
     pub sections: Vec<Section>,
@@ -69,10 +101,22 @@ impl<'a> Image<'a> {
 
     /// The bytes `len` long at memory `address`, if an active segment holds them.
     pub fn data(&self, address: u64, len: usize) -> Option<&'a [u8]> {
+        self.data_at(address, len).map(|at| &self.bytes[at..at + len])
+    }
+
+    /// Where in the file an active segment holds the `len` bytes at memory
+    /// `address`.
+    pub fn data_at(&self, address: u64, len: usize) -> Option<usize> {
         let index = self.segments.partition_point(|s| s.0 <= address).checked_sub(1)?;
         let (start, at, size) = self.segments[index];
         let offset = usize::try_from(address - start).ok()?;
-        (offset + len <= size).then(|| &self.bytes[at + offset..at + offset + len])
+        (offset.checked_add(len)? <= size).then_some(at + offset)
+    }
+
+    /// Whether any active segment initializes a byte of `address..+len`.
+    pub fn initializes(&self, address: u64, len: usize) -> bool {
+        let end = address.saturating_add(len as u64);
+        self.segments.iter().any(|&(start, _, size)| start < end && address < start.saturating_add(size as u64))
     }
 
     pub fn read(bytes: &'a [u8]) -> Result<Self, String> {

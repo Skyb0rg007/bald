@@ -191,3 +191,23 @@ pub fn append_data(
     writes.push((data.end as u64, tail));
     Ok(())
 }
+
+/// Give the `contents.len()` bytes at memory `address` new initial bytes:
+/// where an active segment holds them, in place; elsewhere, unless they are
+/// zeros no segment covers, by a segment in `appended`, which instantiation
+/// applies over the earlier ones.
+pub fn rewrite_data(
+    image: &Image<'_>,
+    bytes: &[u8],
+    address: u64,
+    contents: Vec<u8>,
+    writes: &mut Writes,
+    appended: &mut Vec<(u64, Vec<u8>)>,
+) {
+    match image.data_at(address, contents.len()) {
+        Some(at) if bytes[at..at + contents.len()] == contents[..] => {}
+        Some(at) => writes.push((at as u64, contents)),
+        None if contents.iter().all(|&b| b == 0) && !image.initializes(address, contents.len()) => {}
+        None => appended.push((address, contents)),
+    }
+}
