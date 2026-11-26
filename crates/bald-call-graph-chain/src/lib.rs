@@ -1,13 +1,16 @@
 #![forbid(unsafe_code)]
-use bald_call_graph_sort::{Edge, MAX_CLUSTER_SIZE, NodeId};
+#[cfg(test)]
+use bald_call_graph_sort::MAX_CLUSTER_SIZE;
+use bald_call_graph_sort::{Edge, NodeId};
 
+#[cfg(test)]
 /// Every cluster is a contiguous path interval. Equal positive sizes and
 /// nondecreasing incoming weights make a callee interval at least as dense
 /// as its caller. Unique positive incoming edges pass the weight test, so
 /// each complete path merges if its bytes fit the cap and sums do not
 /// saturate. Independent paths then use C3's final density/head-index order.
 /// All other graph shapes use the general clustering implementation.
-pub fn order(sizes: &[u64], edges: &[Edge]) -> Option<Vec<NodeId>> {
+fn order(sizes: &[u64], edges: &[Edge]) -> Option<Vec<NodeId>> {
     order_with_size(sizes, edges, MAX_CLUSTER_SIZE)
 }
 /// Use the same target-specific cluster cap as the general C3 fallback.

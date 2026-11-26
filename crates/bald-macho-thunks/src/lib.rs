@@ -68,8 +68,9 @@ pub struct BranchThunks {
 }
 
 impl BranchThunks {
+    #[cfg(test)]
     /// Routing dependencies in relocation order, including shared slots.
-    pub fn dependencies(&self, atom: AtomId, relocations: usize) -> Vec<(u32, OutputSectionId, u64, bool)> {
+    fn dependencies(&self, atom: AtomId, relocations: usize) -> Vec<(u32, OutputSectionId, u64, bool)> {
         (0..relocations)
             .filter_map(|r| {
                 let s = self.sites.get(&(atom, r as u32))?;
@@ -78,8 +79,9 @@ impl BranchThunks {
             .collect()
     }
 
+    #[cfg(test)]
     /// Disjoint thunk ranges owned by this atom, in relocation order.
-    pub fn output_ranges(&self, atom: AtomId, relocations: usize, sections: &[OutSec]) -> Vec<std::ops::Range<usize>> {
+    fn output_ranges(&self, atom: AtomId, relocations: usize, sections: &[OutSec]) -> Vec<std::ops::Range<usize>> {
         self.dependencies(atom, relocations)
             .into_iter()
             .filter(|(_, _, _, writes)| *writes)

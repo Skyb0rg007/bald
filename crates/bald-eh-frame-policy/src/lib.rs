@@ -3,7 +3,9 @@ mod partial;
 use anyhow::Result;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId};
 use bald_resolve_types::{Definition, Global, Resolution};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
+#[cfg(test)]
+use rustc_hash::FxHashSet;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Table {
@@ -153,10 +155,12 @@ pub struct HeaderPlanBuilder {
 }
 
 impl HeaderPlanBuilder {
-    pub fn new() -> Self {
+    #[cfg(test)]
+    fn new() -> Self {
         Self::default()
     }
 
+    #[cfg(test)]
     #[inline(always)]
     fn push_known(&mut self, section: usize, offset: u64, exact: bool) {
         self.push_span(1, Span { section, low: offset, high: offset }, exact, false);
@@ -220,6 +224,7 @@ impl HeaderPlanBuilder {
         HeaderPlan { table: Table::All, count: self.count, spans: self.spans, exact: self.exact || self.unordered }
     }
 
+    #[cfg(test)]
     /// Replay is requested only when coordinates were repeated or reordered.
     fn finish_with(self, replay: impl FnOnce(&mut HeaderReplay) -> Result<()>) -> Result<HeaderPlan> {
         if self.omitted {
@@ -249,18 +254,20 @@ impl HeaderPlanBuilder {
     }
 }
 
+#[cfg(test)]
 /// Second-pass state for a previously validated coordinate stream.
 /// Feed exactly the same known and unknown facts as the builder's first pass.
-pub struct HeaderReplay {
+struct HeaderReplay {
     seen: FxHashSet<(usize, u64)>,
     unknown: usize,
     spans: Vec<Span>,
     index: SpanIndex,
 }
 
+#[cfg(test)]
 impl HeaderReplay {
     #[inline(always)]
-    pub fn push_known(&mut self, section: usize, offset: u64) {
+    fn push_known(&mut self, section: usize, offset: u64) {
         self.seen.insert((section, offset));
         let slot = self.index.find(&self.spans, section).expect("validated FDE output section");
         let span = &mut self.spans[slot];
@@ -274,8 +281,9 @@ impl HeaderReplay {
     }
 }
 
+#[cfg(test)]
 /// Iterator compatibility entry point; fused callers can feed the builder directly.
-pub fn header_plan<I>(locations: I) -> Result<HeaderPlan>
+pub(crate) fn header_plan<I>(locations: I) -> Result<HeaderPlan>
 where
     I: Iterator<Item = Result<Location>> + Clone,
 {

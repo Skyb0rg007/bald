@@ -152,6 +152,7 @@ impl DenseRoutes {
         self.targets.len()
     }
 
+    #[cfg(test)]
     pub(super) fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
         self.rows.iter().enumerate().flat_map(move |(row_index, row)| {
             let mut rank = row.start as usize;

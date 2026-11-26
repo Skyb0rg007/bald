@@ -17,19 +17,25 @@ pub const R_68K_PC8: u32 = 6;
 /// PC-relative GOT entry. Code names only `_GLOBAL_OFFSET_TABLE_` with it,
 /// which makes it the GOT's own address.
 pub const R_68K_GOT32: u32 = 7;
+#[cfg(test)]
 /// A GOT slot's offset from the GOT base.
-pub const R_68K_GOT32O: u32 = 10;
-pub const R_68K_GOT16O: u32 = 11;
-pub const R_68K_PLT8O: u32 = 18;
+const R_68K_GOT32O: u32 = 10;
+#[cfg(test)]
+const R_68K_GOT16O: u32 = 11;
+#[cfg(test)]
+const R_68K_PLT8O: u32 = 18;
 pub const R_68K_COPY: u32 = 19;
 pub const R_68K_GLOB_DAT: u32 = 20;
 pub const R_68K_JMP_SLOT: u32 = 21;
 pub const R_68K_RELATIVE: u32 = 22;
 pub const R_68K_TLS_LDO32: u32 = 31;
-pub const R_68K_TLS_LDO16: u32 = 32;
-pub const R_68K_TLS_IE32: u32 = 34;
+#[cfg(test)]
+const R_68K_TLS_LDO16: u32 = 32;
+#[cfg(test)]
+const R_68K_TLS_IE32: u32 = 34;
 pub const R_68K_TLS_LE16: u32 = 38;
-pub const R_68K_TLS_LE8: u32 = 39;
+#[cfg(test)]
+const R_68K_TLS_LE8: u32 = 39;
 pub const R_68K_TLS_DTPMOD32: u32 = 40;
 pub const R_68K_TLS_DTPREL32: u32 = 41;
 pub const R_68K_TLS_TPREL32: u32 = 42;

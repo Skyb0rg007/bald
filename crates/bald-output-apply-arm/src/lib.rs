@@ -139,11 +139,12 @@ const fn insn_field(thumb: bool) -> Field {
     if thumb { Field::ThumbBranch25 } else { Field::Word }
 }
 
+#[cfg(test)]
 /// Whether a call to a place (a section or local label, which carries no
 /// Thumb bit) at `offset` lands in Thumb code: BLX changes the caller's
 /// state and BL keeps it, as written, which GNU ld and lld preserve.
 /// `None` for anything but R_ARM_CALL and R_ARM_THM_CALL.
-pub fn place_call_thumb<const BE: bool>(dst: &[u8], offset: usize, rtype: u32) -> Option<bool> {
+fn place_call_thumb<const BE: bool>(dst: &[u8], offset: usize, rtype: u32) -> Option<bool> {
     bald_elf_arm::branch::encoded_call_thumb::<BE>(dst, offset, rtype)
 }
 

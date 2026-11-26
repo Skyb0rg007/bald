@@ -129,11 +129,12 @@ impl Reach {
         self.walk(owner, section, (changed, None), None)
     }
 
+    #[cfg(test)]
     /// [`Self::holds`], asked of many sections for the same `changed`:
     /// `noted` keeps what each section on a chain came to, and a chain that
     /// meets one already asked of stops there. An edit asks of thousands
     /// of sections whose chains are long and mostly shared.
-    pub fn holds_noting(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool, noted: &mut Vec<u8>) -> bool {
+    fn holds_noting(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool, noted: &mut Vec<u8>) -> bool {
         self.holds_rescued(owner, section, (changed, &|_, _| false), noted)
     }
 

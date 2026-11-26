@@ -233,8 +233,9 @@ pub fn fde(bytes: &[u8], cie: &Cie, big: bool) -> Result<Record> {
     length(&mut record, big)?;
     Ok(record)
 }
+#[cfg(test)]
 /// Identify an input absolute PC field for the cold relocation scanner.
-pub fn field(section: &[u8], offset: usize, word: usize, big: bool) -> Result<bool> {
+pub(crate) fn field(section: &[u8], offset: usize, word: usize, big: bool) -> Result<bool> {
     let read = |at: usize| -> Option<u32> {
         let raw: [u8; 4] = section.get(at..at + 4)?.try_into().ok()?;
         Some(if big { u32::from_be_bytes(raw) } else { u32::from_le_bytes(raw) })

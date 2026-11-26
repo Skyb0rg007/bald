@@ -89,10 +89,11 @@ pub fn without_preceding_dsos<'a>(
     units
 }
 
+#[cfg(test)]
 /// Return the removed object-byte volume for the expansion's routing census.
 /// Small links avoid building a table; zero denotes an unavailable census.
 #[inline]
-pub fn repeated_members(units: &mut Vec<RawInput<'_>>, object_bytes: u64) -> u64 {
+fn repeated_members(units: &mut Vec<RawInput<'_>>, object_bytes: u64) -> u64 {
     if object_bytes < 256 << 20 {
         return 0;
     }

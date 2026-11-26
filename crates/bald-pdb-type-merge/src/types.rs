@@ -9,6 +9,7 @@ mod precomp;
 
 use crate::type_server::{Dependency, Server};
 use anyhow::{Context, Result, ensure};
+#[cfg(test)]
 use bald_pdb_model::Module;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -23,13 +24,15 @@ pub(crate) fn merge(modules: &[Module<'_>], output_dir: Option<&Path>) -> Result
     merge_timed(modules, output_dir, &mut |_| {})
 }
 
-pub fn merge_timed(modules: &[Module<'_>], output_dir: Option<&Path>, phase: &mut dyn FnMut(&str)) -> Result<Merged> {
+#[cfg(test)]
+fn merge_timed(modules: &[Module<'_>], output_dir: Option<&Path>, phase: &mut dyn FnMut(&str)) -> Result<Merged> {
     let sources: Vec<_> =
         modules.iter().map(|module| bald_pdb_model::TypeSource { name: &module.name, types: module.types }).collect();
     merge_sources_timed(&sources, output_dir, phase)
 }
 
-pub fn merge_sources_timed(
+#[cfg(test)]
+fn merge_sources_timed(
     modules: &[bald_pdb_model::TypeSource<'_>],
     output_dir: Option<&Path>,
     phase: &mut dyn FnMut(&str),

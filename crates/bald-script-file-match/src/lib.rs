@@ -104,7 +104,8 @@ impl FilePattern {
         }
     }
 
-    pub fn named_file(&self) -> Option<&str> {
+    #[cfg(test)]
+    fn named_file(&self) -> Option<&str> {
         match self {
             Self::Name(Pattern::Exact(name)) => Some(name),
             Self::Scoped(scoped) => scoped.0.named_file(),

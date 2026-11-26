@@ -122,8 +122,9 @@ pub fn gd_to_ie(dst: &mut [u8], off: usize, call: Call, got_offset: i32, positiv
     dst[start + 8..start + 12].copy_from_slice(&got_offset.to_le_bytes());
 }
 
+#[cfg(test)]
 /// Reuse an existing positive TP-offset slot (`R_386_TLS_TPOFF`).
-pub fn gd_to_ie_positive(dst: &mut [u8], off: usize, call: Call, got_offset: i32) {
+pub(crate) fn gd_to_ie_positive(dst: &mut [u8], off: usize, call: Call, got_offset: i32) {
     gd_to_ie(dst, off, call, got_offset, true);
 }
 

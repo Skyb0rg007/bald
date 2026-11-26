@@ -398,9 +398,10 @@ impl InPlace {
         self.room
     }
 
+    #[cfg(test)]
     /// Transcode the file in `buf[..len]`, with `room` bytes of zeroes after
     /// it; returns the image's length.
-    pub fn apply(self, buf: &mut [u8], len: usize) -> usize {
+    fn apply(self, buf: &mut [u8], len: usize) -> usize {
         self.apply_for(buf, len, true, false)
     }
     pub fn apply_for(self, buf: &mut [u8], len: usize, code_aliases: bool, lld: bool) -> usize {

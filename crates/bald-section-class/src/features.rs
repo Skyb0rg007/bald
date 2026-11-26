@@ -139,8 +139,9 @@ impl SectionFeatures {
         self.0 |= CG_PROFILE;
     }
 
+    #[cfg(test)]
     #[inline]
-    pub fn has_libc_atexit(self) -> bool {
+    fn has_libc_atexit(self) -> bool {
         self.0 & LIBC_ATEXIT != 0
     }
 
