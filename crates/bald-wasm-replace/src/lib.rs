@@ -27,16 +27,7 @@ pub struct Plan {
 }
 
 fn decode(field: &[u8], kind: u8) -> Option<i64> {
-    match Reloc::width_for(kind) {
-        4 => Some(i64::from(u32::from_le_bytes(field.try_into().ok()?))),
-        5 => {
-            let mut at = 0;
-            let value = bald_wasm_room::uleb(field, &mut at)?;
-            let signed = matches!(kind, 1 | 4 | 11 | 12);
-            Some(if signed && value & (1 << 34) != 0 { (value as i64) - (1 << 35) } else { value as i64 })
-        }
-        _ => None,
-    }
+    bald_wasm_replace_image::decode_field(field, Reloc::width_for(kind), matches!(kind, 1 | 4 | 11 | 12))
 }
 
 /// Where the inputs a patch replaces had their functions and data, and the
@@ -55,6 +46,8 @@ struct Old<'s> {
     locals: HashMap<&'s str, Option<u32>>,
     /// Read-only constants of the replaced inputs, by their bytes.
     constants: HashMap<&'s [u8], u64>,
+    /// The replaced inputs' named data, which successors may keep the places of.
+    room: bald_wasm_replace_image::DataRoom,
     replaced: HashSet<usize>,
 }
 
@@ -71,8 +64,10 @@ impl<'s> Old<'s> {
             owned_data: HashMap::new(),
             locals: HashMap::new(),
             constants: HashMap::new(),
+            room: Default::default(),
             replaced: HashSet::new(),
         };
+        let mut room = Vec::new();
         for (o, object) in state.objects.iter().enumerate() {
             let replacing = replaced.contains(object.name.as_str());
             if replacing {
@@ -89,6 +84,9 @@ impl<'s> Old<'s> {
                 }
             }
             for d in &object.data {
+                if replacing {
+                    room.push((d.address, d.size));
+                }
                 if !d.local {
                     old.data.entry(d.name.as_str()).or_insert(Some((d.address, o)));
                     if replacing {
@@ -102,6 +100,7 @@ impl<'s> Old<'s> {
                 }
             }
         }
+        old.room = bald_wasm_replace_image::DataRoom::new(room);
         old
     }
 }
@@ -153,27 +152,8 @@ impl Resolver<'_, '_> {
         Ok((self.image.types.len() + at) as u32)
     }
 
-    /// Function `index`'s table slot: the one it has, or a new one after the
-    /// element segment's.
     fn table_slot(&mut self, index: u32) -> Result<u32, String> {
-        if let Some(&slot) = self.image.table.get(&index) {
-            return Ok(slot);
-        }
-        // A module with no table gets one, its index 0 null as wasm-ld leaves it.
-        let (base, count) = match (self.image.elements, self.image.limits) {
-            (Some(elements), _) => elements,
-            (None, None) => (1, 0),
-            (None, Some((_, min, _))) if min <= 1 => (1, 0),
-            (None, Some(_)) => return Err("the table has no one element segment to grow".into()),
-        };
-        let at = match self.new_table.iter().position(|&f| f == index) {
-            Some(at) => at,
-            None => {
-                self.new_table.push(index);
-                self.new_table.len() - 1
-            }
-        };
-        Ok(base + count + at as u32)
+        bald_wasm_replace_image::append::table_slot(self.image, &mut self.new_table, index)
     }
 }
 

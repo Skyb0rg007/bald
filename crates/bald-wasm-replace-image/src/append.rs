@@ -147,3 +147,26 @@ pub fn sections(mut size: u64, made: Vec<(String, Vec<u8>)>, writes: &mut Writes
     }
     Ok(size)
 }
+
+/// Function `index`'s table slot: the one it has, or a new one after the
+/// element segment's, recorded in `added`.
+pub fn table_slot(image: &Image<'_>, added: &mut Vec<u32>, index: u32) -> Result<u32, String> {
+    if let Some(&slot) = image.table.get(&index) {
+        return Ok(slot);
+    }
+    // A module with no table gets one, its index 0 null as wasm-ld leaves it.
+    let (base, count) = match (image.elements, image.limits) {
+        (Some(elements), _) => elements,
+        (None, None) => (1, 0),
+        (None, Some((_, min, _))) if min <= 1 => (1, 0),
+        (None, Some(_)) => return Err("the table has no one element segment to grow".into()),
+    };
+    let at = match added.iter().position(|&f| f == index) {
+        Some(at) => at,
+        None => {
+            added.push(index);
+            added.len() - 1
+        }
+    };
+    Ok(base + count + at as u32)
+}

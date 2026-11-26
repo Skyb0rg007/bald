@@ -466,7 +466,7 @@ impl<'a> Evaluator<'a> {
             }
             Expr::Align(None, a) => {
                 let a = self.eval(a)?;
-                let value = align_n(env.dot(), alignment(a.value, self.lld)?);
+                let value = align_n(env.align_dot(), alignment(a.value, self.lld)?);
                 if self.lld { self.number(value) } else { self.rel_from_abs(value) }
             }
             Expr::Align(Some(v), a) => {

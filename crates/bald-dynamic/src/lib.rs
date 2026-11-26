@@ -395,7 +395,10 @@ impl<'link> SharedObject<'link> {
                     let strtab = validate_elf_string_table(&name, strtab, ".dynstr")?;
                     let hash = (sections.iter().find(|s| s.sh_type == SHT_GNU_HASH))
                         .and_then(|h| cast_slice::<u8>(data, h.sh_offset, usize::try_from(h.sh_size).ok()?, "").ok())
-                        .and_then(|bytes| bald_dso_gnu_hash::GnuHash::parse(bytes, count));
+                        .and_then(|bytes| {
+                            let elf32 = ehdr.e_ident[bald_elf_types::EI_WIDENED_ELF32] == bald_elf_types::ELFCLASS32;
+                            bald_dso_gnu_hash::GnuHash::parse(bytes, count, elf32)
+                        });
                     let top = verdef_names.keys().max().map_or(0, |&index| usize::from(index) + 1);
                     let mut versions = vec![None; top];
                     verdef_names.iter().for_each(|(&index, &name)| versions[usize::from(index)] = Some(name));

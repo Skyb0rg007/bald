@@ -1263,6 +1263,41 @@ fn moved_codegen_units_re_place() {
     assert_eq!(verdict(&t.link("out.wasm", &[])), "null");
 }
 
+/// Data that keeps its address across a re-place takes its new initial
+/// bytes there: a global's value, a static's, and a pointer to a constant
+/// of the same length that moved. One that grows past its place goes
+/// elsewhere or the patch is declined, never over its neighbours.
+#[test]
+fn re_placed_data_keeps_its_address_and_takes_its_new_bytes() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental"]);
+    let unit = |g: &str, h: &str, tag: &str, extra: &str| {
+        format!(
+            "{g} G = 60;\nint H = 1;\nstatic int S = 4;\nconst char *P = \"{tag}\";\nint after = 7;\n\
+             __attribute__((export_name(\"run\"))) int run(void) {{ return (int)G * 1000 + S * 100 + P[2] + after{h}{extra}; }}\n"
+        )
+    };
+    let edits = [
+        unit("int", "", "ab6", "").replace("G = 60", "G = 61"),
+        unit("int", " + H", "ab6", "").replace("G = 60", "G = 85").replace("S = 4", "S = 9"),
+        unit("int", " + H", "ab2", " + 1"),
+        unit("long long", " + H", "ab2", " + 2").replace("G = 60", "G = 123456789012"),
+    ];
+    t.inputs = vec![t.compile("u1.rcgu.c", &unit("int", "", "ab6", ""), &["-O1"]).to_string_lossy().into_owned()];
+    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    for (i, source) in edits.iter().enumerate() {
+        let name = format!("u{}.rcgu.c", i + 2);
+        t.inputs = vec![t.compile(&name, source, &["-O1"]).to_string_lossy().into_owned()];
+        let log = t.link("out.wasm", &[]);
+        verdict(&log);
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        let Some(ran) = run(&t.path("scratch/out.wasm")) else { return };
+        assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()), "edit {i}: {source}");
+    }
+}
+
 /// An edit that comes to use what an unchanged unit or an archive member
 /// defines but the link left out places it, with the data it uses, and
 /// leaves the rest out; a renumbered function of another type takes a new

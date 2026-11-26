@@ -216,6 +216,22 @@ pub fn apply_section<'link, const BE: bool>(
         }
         Ok(value)
     };
+    // `auipc %pcrel_hi`'s target, which the pass indexing high parts for
+    // their `%pcrel_lo`s and the pass writing the `auipc` must agree on:
+    // GNU ld addresses a shared object's global IFUNC through its PLT.
+    let pcrel_target = |idx: u32, addend: i64| -> Result<i64> {
+        let ifunc = !layout.lld
+            && layout.shared
+            && (idx as usize)
+                .checked_sub(obj.first_global)
+                .and_then(|i| resolution.file_globals[job.section.file().index()].get(i))
+                .is_some_and(|id| {
+                    matches!(resolution.globals[id.index()].def,
+                    bald_resolve_types::Definition::Section(origin)
+                    if layout.files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC)
+                });
+        if ifunc { Ok(call_target(idx, addend)?.wrapping_add(addend)) } else { sa(idx, addend) }
+    };
     // Conditional branches take S + A; ld.lld also routes them through a PLT.
     let branch_target = |idx: u32, addend: i64| -> Result<i64> {
         Ok(if layout.lld { call_target(idx, addend)? } else { sym_val(idx, addend)? }.wrapping_add(addend))
@@ -322,17 +338,7 @@ pub fn apply_section<'link, const BE: bool>(
             // is where the base changes from the (gone) PC to gp.
             R_RISCV_PCREL_HI20 if deleted => sa(rela.sym(), rela.r_addend)?.wrapping_sub(gp),
             R_RISCV_PCREL_HI20 => {
-                let ifunc = !layout.lld && layout.shared
-                    && (rela.sym() as usize).checked_sub(obj.first_global)
-                        .and_then(|i| resolution.file_globals[job.section.file().index()].get(i))
-                        .is_some_and(|id| matches!(resolution.globals[id.index()].def,
-                            bald_resolve_types::Definition::Section(origin)
-                            if layout.files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC));
-                let t = if ifunc {
-                    call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend)
-                } else {
-                    sa(rela.sym(), rela.r_addend)?
-                };
+                let t = pcrel_target(rela.sym(), rela.r_addend)?;
                 t.wrapping_sub(if lui_instead(t, p) { 0 } else { p })
             }
             R_RISCV_GOT_HI20 => slot_of(rela.sym(), GotEntry::Addr)?
@@ -552,7 +558,7 @@ pub fn apply_section<'link, const BE: bool>(
             // recovered from that same auipc's value.
             R_RISCV_PCREL_HI20 if deleted => {}
             R_RISCV_PCREL_HI20 => {
-                let t = sa(rela.sym(), rela.r_addend)?;
+                let t = pcrel_target(rela.sym(), rela.r_addend)?;
                 let insn = if lui_instead(t, p) {
                     // auipc rd -> lui rd
                     set_hi20((read32(dst, off) & !0x7f) | 0x37, t)
