@@ -73,7 +73,8 @@ pub(crate) fn edit_and_relink(
 pub(crate) fn scratch(names: &[&str]) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     for name in names {
-        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), temp.path().join(name)).unwrap();
+        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), temp.path().join(name))
+            .unwrap();
     }
     temp
 }
