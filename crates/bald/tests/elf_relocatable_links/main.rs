@@ -1,5 +1,6 @@
 mod emit_relocs_after_rewrites;
 mod emit_relocs_tls_rewrites;
+mod group_and_flag_restaging;
 mod kernel_style_partial_links;
 mod partial_link_final_consumer;
 mod partial_link_fuzzing;

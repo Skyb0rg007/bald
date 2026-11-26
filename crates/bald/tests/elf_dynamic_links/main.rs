@@ -60,6 +60,7 @@ mod tls_across_targets;
 mod tls_layout;
 mod tls_nobits_and_excluded_definitions;
 mod tls_runtime_matrix;
+mod tls_template_generations;
 mod undefined_weak_and_end_symbol_backlog;
 mod unusual_codegen_flags;
 mod unusual_shared_objects;

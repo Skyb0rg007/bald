@@ -1,5 +1,6 @@
 //! Incremental links and relinks of ELF outputs.
 
+mod aggregate_permissions_after_edits;
 mod archive_merging;
 mod argument_roles;
 mod binding_changes;
