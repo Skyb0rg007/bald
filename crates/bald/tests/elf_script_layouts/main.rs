@@ -7,6 +7,7 @@ mod defsym_and_assignments;
 mod defsym_and_script_alias_chains;
 mod description_splitting;
 mod discard_and_positional_insert_regressions;
+mod dynamic_relocation_claims;
 mod embedded_memory_region_fuzzing;
 mod empty_alias_overlay_members;
 mod empty_removed_sections;

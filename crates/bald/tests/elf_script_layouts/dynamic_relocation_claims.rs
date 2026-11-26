@@ -1,0 +1,312 @@
+//! Script output sections that claim an input's dynamic relocations
+//! (`*(.rela.rt)`): their records, addends and dynamic tags, compared with
+//! GNU ld 2.44 and LLD.
+
+use bald_test_support_base::elf_core::elf_x86_64_host;
+use bald_test_support_host_tools::asm_links::AsmLinks;
+use bald_test_support_host_tools::elf_image::{Image, Record, SHF_ALLOC};
+use bald_test_support_host_tools::gnu_ld;
+use bald_test_support_lld::{Flavor, reference_lld_path};
+use std::path::PathBuf;
+
+const RELA: u64 = 7;
+const RELASZ: u64 = 8;
+const RELACOUNT: u64 = 0x6fff_fff9;
+const RELR: u64 = 35;
+
+fn setup() -> Option<AsmLinks> {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: needs an x86-64 Linux ELF host");
+        return None;
+    }
+    if !gnu_ld().is_file() {
+        eprintln!("skipping: GNU ld 2.44 is not available");
+        return None;
+    }
+    Some(AsmLinks::new())
+}
+
+fn gnu_pair(t: &AsmLinks) -> [PathBuf; 2] {
+    [gnu_ld(), t.bald("bald")]
+}
+
+#[derive(Default)]
+struct Fixture {
+    i386: bool,
+    symbolic: bool,
+    unaligned: bool,
+    addend: Option<u32>,
+}
+
+impl Fixture {
+    /// `dynamic.o`: two `.rt` words and one `.data` word, each needing a
+    /// dynamic relocation in a PIE.
+    fn build(&self, t: &AsmLinks) -> String {
+        let word = if self.i386 { ".long" } else { ".quad" };
+        let first = match (self.symbolic, self.addend) {
+            (true, _) => "external".to_owned(),
+            (false, Some(addend)) => format!("_start+{addend}"),
+            (false, None) => "_start".to_owned(),
+        };
+        let source = format!(
+            ".text\n.globl _start\n_start: ret\n.section .rt,\"aw\",@progbits\n{}{}{word} {first}\n{word} tab+3\n.data\n.p2align 3\ntab: {word} _start+5\n",
+            if self.unaligned { ".byte 7\n" } else { "" },
+            if self.symbolic { ".hidden _start\n" } else { "" },
+        );
+        let target = if self.i386 { "i386-linux-gnu" } else { "x86_64-linux-gnu" };
+        t.obj_for("dynamic", target, &[], &source)
+    }
+}
+
+/// `dynamic.ld`: `.rt_rel` claims `claim`, bracketed by start and stop
+/// symbols, after the default pools, or before (`before`) a `.rela.dyn`
+/// that keeps only `.data`'s records.
+fn script(t: &AsmLinks, claim: &str, before: bool) -> String {
+    let owned = format!(".rt_rel : {{ __rt_rel_start = .; {claim} __rt_rel_stop = .; }} ");
+    let pool =
+        if before { ".rela.dyn : { *(.rela.data) } " } else { ".rela.dyn : { *(.rela*) } .rel.dyn : { *(.rel*) } " };
+    let tables = if before { format!("{pool}{owned}") } else { format!("{owned}{pool}") };
+    sections(t, "dynamic.ld", &tables)
+}
+
+fn sections(t: &AsmLinks, name: &str, tables: &str) -> String {
+    t.write(
+        name,
+        &format!(
+            "SECTIONS {{ . = 0x10000; .text : {{ *(.text*) }} .rt : {{ *(.rt) }} .data : {{ *(.data*) }} {tables} }}"
+        ),
+    );
+    name.to_owned()
+}
+
+/// Each of `linkers`' PIE of `inputs` under `script`.
+fn images(t: &AsmLinks, linkers: &[PathBuf], inputs: &[&str], script: &str, extra: &[&str]) -> Vec<Image> {
+    let mut args = vec!["-pie", "--no-dynamic-linker", "-z", "notext", "-T", script];
+    args.extend(extra);
+    args.extend(inputs);
+    linkers
+        .iter()
+        .map(|linker| {
+            t.link_ok(linker, &args);
+            Image::read(&t.path("out"))
+        })
+        .collect()
+}
+
+fn record(offset: u64, kind: u32, addend: u64) -> Record {
+    Record { offset, kind, addend }
+}
+
+#[test]
+fn claimed_rel_and_rela_records_tags_and_addends_match_gnu() {
+    let Some(t) = setup() else { return };
+    for i386 in [false, true] {
+        let object = Fixture { i386, ..Fixture::default() }.build(&t);
+        let script = script(&t, "*(.rel*.rt)", false);
+        let (stride, word, pool, [table, size, count]) = if i386 {
+            (8, 4, ".rel.dyn", [17, 18, 0x6fff_fffa])
+        } else {
+            (24, 8, ".rela.dyn", [RELA, RELASZ, RELACOUNT])
+        };
+        let extra: &[&str] = if i386 { &["-m", "elf_i386"] } else { &[] };
+        for image in images(&t, &gnu_pair(&t), &[&object], &script, extra) {
+            let symbol = |name| image.symbol(name);
+            assert_eq!(symbol("__rt_rel_stop") - symbol("__rt_rel_start"), stride * 2, "i386 {i386}");
+            let owned = image.expect(".rt_rel");
+            assert_eq!(owned.kind, if i386 { 9 } else { 4 });
+            let rt = image.expect(".rt").addr;
+            let expected = [record(rt, 8, symbol("_start")), record(rt + word, 8, symbol("tab") + 3)];
+            assert_eq!(image.records(".rt_rel"), expected, "i386 {i386}");
+            assert_eq!(image.records(pool), [record(symbol("tab"), 8, symbol("_start") + 5)], "i386 {i386}");
+            let tags = image.dynamic();
+            assert_eq!(tags[&table], owned.addr);
+            assert_eq!(tags[&size], stride * 3);
+            assert_eq!(tags.get(&count), Some(&1));
+        }
+        let mut args = vec!["-pie", "--no-dynamic-linker", "-z", "notext", "-T", &script, &object];
+        args.extend(extra);
+        for _ in 0..2 {
+            t.incremental_ok(&t.bald("bald"), &args);
+        }
+    }
+}
+
+#[test]
+fn file_qualified_claims_follow_the_first_objects_dynamic_inputs() {
+    let Some(t) = setup() else { return };
+    let first = Fixture::default().build(&t);
+    let second = t.obj("second", ".section .rt,\"aw\",@progbits\n.quad _start+9\n");
+    let script = script(&t, "*dynamic.o(.rel*.rt)", false);
+    for (inputs, claimed) in [([first.as_str(), &second], 3), ([second.as_str(), &first], 0)] {
+        // BFD's dynamic inputs belong to its first object's internal file.
+        for image in images(&t, &gnu_pair(&t), &inputs, &script, &[]) {
+            assert_eq!(image.records(".rt_rel").len(), claimed, "{inputs:?}");
+            assert_eq!(image.records(".rela.dyn").len(), 4 - claimed, "{inputs:?}");
+        }
+    }
+}
+
+#[test]
+fn claiming_or_discarding_every_record_matches_gnu() {
+    let Some(t) = setup() else { return };
+    let object = Fixture::default().build(&t);
+    let script = script(&t, "*(.rel*.rt .rel*.data)", false);
+    for image in images(&t, &gnu_pair(&t), &[&object], &script, &[]) {
+        assert_eq!(image.records(".rt_rel").len(), 3);
+        assert_eq!(image.dynamic()[&RELASZ], 72);
+        assert_eq!(image.dynamic().get(&RELACOUNT).copied().unwrap_or(0), 0);
+    }
+    let script = sections(&t, "dynamic.ld", "/DISCARD/ : { *(.rela.rt) } .rela.dyn : { *(.rela*) }");
+    for image in images(&t, &gnu_pair(&t), &[&object], &script, &[]) {
+        let expected = record(image.symbol("tab"), 8, image.symbol("_start") + 5);
+        assert_eq!(image.records(".rela.dyn"), [expected]);
+        assert_eq!(image.dynamic()[&RELASZ], 24);
+    }
+}
+
+#[test]
+fn symbolic_claim_keeps_the_default_pools_relative_prefix() {
+    let Some(t) = setup() else { return };
+    let object = Fixture { symbolic: true, ..Fixture::default() }.build(&t);
+    let script = script(&t, "*(.rel*.rt)", true);
+    for image in images(&t, &gnu_pair(&t), &[&object], &script, &["-shared"]) {
+        let mut kinds: Vec<u32> = image.records(".rt_rel").iter().map(|record| record.kind).collect();
+        kinds.sort_unstable();
+        assert_eq!(kinds, [1, 8]);
+        assert_eq!(image.dynamic().get(&RELACOUNT), Some(&1));
+        assert_eq!(image.dynamic()[&RELASZ], 72);
+    }
+}
+
+#[test]
+fn packed_relative_relocations_leave_unaligned_claimed_records() {
+    let Some(t) = setup() else { return };
+    let object = Fixture { unaligned: true, ..Fixture::default() }.build(&t);
+    let script = script(&t, "*(.rel*.rt)", false);
+    for image in images(&t, &gnu_pair(&t), &[&object], &script, &["-z", "pack-relative-relocs"]) {
+        assert_eq!(image.records(".rt_rel").len(), 2);
+        assert_eq!(image.dynamic()[&RELASZ], 48);
+        assert!(image.dynamic().get(&RELR).is_some_and(|address| *address > 0));
+    }
+}
+
+#[test]
+fn claim_survives_a_discarded_pool_and_a_coalesced_output() {
+    let Some(t) = setup() else { return };
+    let object = Fixture::default().build(&t);
+    for (tables, count) in
+        [(".rt_rel : { *(.rela.rt) } /DISCARD/ : { *(.rela*) }", 2), (".rt_rel : { *(.rela.rt) *(.rela*) }", 3)]
+    {
+        let script = sections(&t, "other.ld", tables);
+        for image in images(&t, &gnu_pair(&t), &[&object], &script, &[]) {
+            assert_eq!(image.records(".rt_rel").len(), count, "{tables}");
+            assert_eq!(image.dynamic()[&RELASZ], count as u64 * 24, "{tables}");
+            assert_eq!(image.dynamic()[&RELA], image.expect(".rt_rel").addr, "{tables}");
+        }
+    }
+}
+
+#[test]
+fn noload_claim_fails_as_gnu_does() {
+    let Some(t) = setup() else { return };
+    let object = Fixture::default().build(&t);
+    let script = script(&t, "*(.rel*.rt)", false);
+    let text = std::fs::read_to_string(t.path(&script)).unwrap();
+    t.write(&script, &text.replace(".rt_rel :", ".rt_rel (NOLOAD) :"));
+    for linker in gnu_pair(&t) {
+        t.link_fails(&linker, &["-pie", "-T", &script, &object], "no contents");
+    }
+}
+
+#[test]
+fn claimed_records_on_other_architectures_and_byte_orders() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: needs an x86-64 Linux ELF host");
+        return;
+    }
+    let t = AsmLinks::new();
+    for (target, word, instruction, relative) in [
+        ("aarch64-linux-gnu", ".quad", "ret", 1027),
+        ("aarch64_be-linux-gnu", ".quad", "ret", 1027),
+        ("riscv64-linux-gnu", ".quad", "ret", 3),
+        ("riscv32-linux-gnu", ".long", "ret", 3),
+        ("arm-linux-gnueabi", ".long", "bx lr", 23),
+    ] {
+        let source =
+            format!(".text\n.globl _start\n_start: {instruction}\n.section .rt,\"aw\",%progbits\n{word} _start+4\n");
+        let object = t.obj_for("cross", target, &[], &source);
+        let script = script(&t, "*(.rel*.rt)", false);
+        let args = ["-pie", "--no-dynamic-linker", "-T", &script, &object];
+        t.link_ok(&t.bald("bald"), &args);
+        let image = Image::read(&t.path("out"));
+        let expected = record(image.expect(".rt").addr, relative, image.symbol("_start") + 4);
+        assert_eq!(image.records(".rt_rel"), [expected], "{target}");
+        for _ in 0..2 {
+            t.incremental_ok(&t.bald("bald"), &args);
+        }
+    }
+}
+
+#[test]
+fn changed_claimed_addends_match_fresh_and_gnu() {
+    let Some(t) = setup() else { return };
+    let object = Fixture::default().build(&t);
+    let script = script(&t, "*(.rel*.rt)", false);
+    let args = ["-pie", "--no-dynamic-linker", "-z", "notext", "-T", &script, &object];
+    t.incremental_ok(&t.bald("bald"), &args);
+    for addend in [11, 19, 3] {
+        Fixture { addend: Some(addend), ..Fixture::default() }.build(&t);
+        t.incremental_ok(&t.bald("bald"), &args);
+        let warm = Image::read(&t.path("out"));
+        let mut images = images(&t, &gnu_pair(&t), &[&object], &script, &[]);
+        images.push(warm);
+        for image in images {
+            assert_eq!(image.records(".rt_rel")[0].addend, image.symbol("_start") + u64::from(addend));
+        }
+    }
+}
+
+#[test]
+fn emit_relocs_keeps_static_and_dynamic_records_apart() {
+    let Some(t) = setup() else { return };
+    let object = Fixture::default().build(&t);
+    let script = script(&t, "*(.rel*.rt)", false);
+    for image in images(&t, &gnu_pair(&t), &[&object], &script, &["--emit-relocs"]) {
+        assert_eq!(image.records(".rt_rel").len(), 2);
+        assert_eq!(image.records(".rela.dyn").len(), 1);
+        assert_eq!(image.expect(".rela.rt").flags & SHF_ALLOC, 0);
+    }
+}
+
+#[test]
+fn lld_keeps_claimed_records_in_its_pool() {
+    let Some(t) = setup() else { return };
+    let object = Fixture::default().build(&t);
+    let script = script(&t, "*(.rel*.rt)", false);
+    let linkers = [reference_lld_path(Flavor::LdLld), t.bald("ld.lld")];
+    for image in images(&t, &linkers, &[&object], &script, &[]) {
+        assert_eq!(image.symbol("__rt_rel_stop") - image.symbol("__rt_rel_start"), 0);
+        assert_eq!(image.records(".rela.dyn").len(), 3);
+    }
+}
+
+#[test]
+fn native_loader_applies_claimed_records() {
+    let Some(t) = setup() else { return };
+    let interpreter = "/lib64/ld-linux-x86-64.so.2";
+    if !std::path::Path::new(interpreter).exists() {
+        eprintln!("skipping: native x86-64 loader unavailable");
+        return;
+    }
+    let object = t.obj(
+        "runtime",
+        ".text\n.globl _start\n_start:call *pointer(%rip);mov %eax,%edi;mov $60,%eax;syscall\nanswer:mov $42,%eax;ret\n.section .rt,\"aw\",@progbits\npointer:.quad answer\n",
+    );
+    t.write("insert.ld", "SECTIONS { .rt_rel : { *(.rela.rt) } } INSERT BEFORE .rela.dyn;");
+    let dynamic_linker = format!("--dynamic-linker={interpreter}");
+    for linker in gnu_pair(&t) {
+        t.link_ok(&linker, &["-pie", &dynamic_linker, "-T", "insert.ld", &object]);
+        let run = std::process::Command::new(t.path("out")).output().unwrap();
+        assert_eq!(run.status.code(), Some(42), "{}", linker.display());
+    }
+}

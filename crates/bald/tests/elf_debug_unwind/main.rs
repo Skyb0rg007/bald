@@ -14,6 +14,7 @@ mod debug_across_formats;
 mod debug_info_corner_cases;
 mod debug_tls_values;
 mod dwarf_codeview_side_outputs;
+mod eh_frame_hdr_elf32_boundaries;
 mod eh_frame_output;
 mod eh_unwind_fuzzing;
 mod eh_unwind_tables;

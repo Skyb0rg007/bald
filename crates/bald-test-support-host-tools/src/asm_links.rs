@@ -4,6 +4,7 @@
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -45,11 +46,15 @@ impl AsmLinks {
 
     /// Assemble `source` into `<name>.o` with clang, returning that name.
     pub fn obj(&self, name: &str, source: &str) -> String {
+        self.obj_for(name, "x86_64-linux-gnu", &[], source)
+    }
+
+    /// Assemble `source` for `target` with clang `flags` into `<name>.o`.
+    pub fn obj_for(&self, name: &str, target: &str, flags: &[&str], source: &str) -> String {
         self.write(&format!("{name}.s"), source);
         let object = format!("{name}.o");
         output_ok(
-            Command::new("clang").current_dir(self.dir.path()).args([
-                "--target=x86_64-linux-gnu",
+            Command::new("clang").current_dir(self.dir.path()).arg(format!("--target={target}")).args(flags).args([
                 "-c",
                 &format!("{name}.s"),
                 "-o",
@@ -82,12 +87,62 @@ impl AsmLinks {
 
     /// `linker -o out <args>`, run in the directory; bald runs with `--no-fork`.
     pub fn link(&self, linker: &Path, args: &[&str]) -> Output {
+        self.link_to(linker, "out", args, false)
+    }
+
+    /// `linker -o <output> <args>`, with the warm cache `cache` when `warm`.
+    pub fn link_to(&self, linker: &Path, output: &str, args: &[&str], warm: bool) -> Output {
         let mut command = Command::new(linker);
-        if linker.starts_with(self.dir.path()) {
+        if self.is_bald(linker) {
             command.arg("--no-fork");
         }
-        command.current_dir(self.dir.path()).env("BALD_CACHE", "0").args(["-o", "out"]).args(args);
+        let cache = if warm { self.path("cache").into_os_string() } else { "0".into() };
+        command.current_dir(self.dir.path()).env("BALD_CACHE", cache).args(["-o", output]).args(args);
         command.output().unwrap_or_else(|error| panic!("cannot run {}: {error}", linker.display()))
+    }
+
+    pub fn link_to_ok(&self, linker: &Path, output: &str, args: &[&str], warm: bool) -> Vec<u8> {
+        let result = self.link_to(linker, output, args, warm);
+        assert!(result.status.success(), "{} {args:?}:\n{}", linker.display(), String::from_utf8_lossy(&result.stderr));
+        std::fs::read(self.path(output)).unwrap()
+    }
+
+    /// GNU ld 2.44, LLD, and bald under each of their personalities.
+    pub fn gnu_lld_and_bald(&self) -> [PathBuf; 4] {
+        [crate::gnu_ld(), reference_lld_path(Flavor::LdLld), self.bald("bald"), self.bald("ld.lld")]
+    }
+
+    pub fn is_bald(&self, linker: &Path) -> bool {
+        linker.starts_with(self.dir.path())
+    }
+
+    /// Link into `output`; a bald link must also match its retained twin.
+    pub fn checked(&self, linker: &Path, output: &str, args: &[&str]) {
+        if self.is_bald(linker) {
+            self.retained_ok(linker, output, args);
+        } else {
+            self.link_to_ok(linker, output, args, false);
+        }
+    }
+
+    /// The exit status of running `program` in the directory.
+    pub fn exit_code(&self, program: &str) -> Option<i32> {
+        Command::new(self.path(program)).current_dir(self.dir.path()).output().unwrap().status.code()
+    }
+
+    /// Link bald `linker` into `output` with the warm cache and `--stats`,
+    /// then again without a cache, and require the same bytes.
+    pub fn retained_ok(&self, linker: &Path, output: &str, args: &[&str]) {
+        let warm = self.link_to_ok(linker, output, &[args, &["--stats"]].concat(), true);
+        assert!(warm == self.link_to_ok(linker, output, args, false), "{args:?}: retained output differs from fresh");
+    }
+
+    /// Link bald `linker` incrementally into `out` with the warm cache, and
+    /// into `fresh` without one, and require the same bytes.
+    pub fn incremental_ok(&self, linker: &Path, args: &[&str]) {
+        let args = [args, &["--incremental"]].concat();
+        let warm = self.link_to_ok(linker, "out", &[&args[..], &["--stats"]].concat(), true);
+        assert!(warm == self.link_to_ok(linker, "fresh", &args, false), "{args:?}: warm output differs from fresh");
     }
 
     pub fn link_ok(&self, linker: &Path, args: &[&str]) {

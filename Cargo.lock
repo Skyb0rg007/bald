@@ -17525,6 +17525,7 @@ name = "bald-test-support-host-tools"
 version = "1.0.0"
 dependencies = [
  "bald-test-support-base",
+ "bald-test-support-lld",
  "tempfile",
 ]
 

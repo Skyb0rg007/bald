@@ -17,6 +17,7 @@ mod icf_relocation_values;
 mod icf_target_batches;
 mod icf_without_addrsig;
 mod link_order_and_markers;
+mod link_order_owner_selection;
 mod link_order_summary;
 mod lld_icf_section_names;
 mod lld_icf_separate_output_sections;
