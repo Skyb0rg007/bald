@@ -1,3 +1,4 @@
+mod absolute_address_preservation;
 mod absolute_symbol_relocations;
 mod arm64_images;
 mod coff_comdat_selection_rules;
@@ -84,6 +85,7 @@ mod msvc_import_descriptors;
 mod native_bitcode_mixing;
 mod optional_include_imports;
 mod pseudo_relocation_narrow_fields;
+mod relative_displacement_ranges;
 mod repeated_options_and_mingw_section_names;
 mod resource_content_detection;
 mod resources_and_loaders;

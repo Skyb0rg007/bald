@@ -31,6 +31,7 @@ mod pic_cfi_words;
 mod sanitizer_runtime_features;
 mod sanitizer_symbolization_order;
 mod separate_debug_file_single_debuglink;
+mod short_unwind_pointer_reach;
 mod split_debug_relocations;
 mod support;
 mod unwind_record_relocations;

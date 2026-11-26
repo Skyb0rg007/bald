@@ -86,3 +86,43 @@ fn absolute_exports_keep_the_raw_value_at_a_nonzero_image_base() {
         assert_eq!((symbol.n_type & 0x0e, symbol.n_value), (2, 0x1234), "{}", linker.display());
     }
 }
+
+#[test]
+fn absolute_export_values_and_aliases_survive_nonzero_bases_and_cached_edits() {
+    let Some(t) = AsmLinks::ready(&["clang"], false) else { return };
+    t.write(
+        "libSystem.tbd",
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n\
+         install-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ arm64-macos, x86_64-macos ]\n\
+         \x20   symbols: [ dyld_stub_binder ]\n...\n",
+    );
+    for arch in ["arm64", "x86_64"] {
+        for dylib in [false, true] {
+            let mut flags =
+                vec!["-arch", arch, "-platform_version", "macos", "13.0", "13.0", "-alias", "_abs", "_alias"];
+            if dylib {
+                flags.extend(["-dylib", "-image_base", "0x100000000", "-no_fixup_chains"]);
+            }
+            for value in [0x1234u64, 0, 0x1_0000_1234, 0x1234] {
+                let source = format!(".text\n.globl _main\n_main:ret\n.globl _abs\n_abs={value}\n");
+                let object = t.obj_for("absolute", &format!("{arch}-apple-macos13"), &[], &source);
+                std::fs::create_dir_all(t.path("fresh")).unwrap();
+                for (output, warm, extra) in
+                    [("out", true, &["--stats", "--incremental"][..]), ("fresh/out", false, &["--incremental"])]
+                {
+                    t.link_to_ok(
+                        &t.bald("ld64.lld"),
+                        output,
+                        &[&flags[..], extra, &[&object, "libSystem.tbd"]].concat(),
+                        warm,
+                    );
+                    let what = format!("{arch} dylib={dylib} {value:#x} {output}");
+                    let image = Image::read(&t.path(output));
+                    let table = exports(&image);
+                    assert_eq!((table["_abs"], table["_alias"]), ((2, value), (2, value)), "{what}");
+                    assert_eq!(image.value("_abs"), value, "{what}");
+                }
+            }
+        }
+    }
+}

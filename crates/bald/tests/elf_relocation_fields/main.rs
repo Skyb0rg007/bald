@@ -19,6 +19,7 @@ mod relative_word_addresses;
 mod relaxation_with_dynamic_sites;
 mod riscv_import_addresses;
 mod riscv_pc_relative_binding;
+mod riscv_set_sub_word_differences;
 mod riscv_zero_target_calls;
 mod runtime_weak_gd_and_call_binding;
 mod s390x_long_displacements;
