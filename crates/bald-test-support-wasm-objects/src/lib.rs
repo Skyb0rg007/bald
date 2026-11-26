@@ -1,6 +1,8 @@
 //! Raw Wasm relocatable objects for link tests, linked by bald or the
 //! reference wasm-ld and run under Node.
 
+pub mod gc_objects;
+
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::Flavor;

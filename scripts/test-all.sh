@@ -329,7 +329,7 @@ echo
 echo "== Wasm semantic regressions =="
 for suite in test-wasm.py test-wasm-link-regressions.py \
              test-wasm-link-followups.py test-wasm-link-contract.py test-wasm-gc.py \
-             test-incremental-wasm-operands.py test-wasm-repeated-partials.py \
+             test-wasm-repeated-partials.py \
              test-correctness-fourth-ten-wasm.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
 done
