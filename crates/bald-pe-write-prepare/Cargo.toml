@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-pe-script-plan = { path = "../bald-pe-script-plan" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-input-file-name = { path = "../bald-input-file-name" }

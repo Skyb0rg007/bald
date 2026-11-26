@@ -15039,6 +15039,7 @@ dependencies = [
  "bald-pe-write-sections",
  "bald-pe-write-symbols",
  "bald-pe-write-types",
+ "bald-rayon",
  "bald-relink-reuse",
  "bald-script-sections",
  "bstr",
