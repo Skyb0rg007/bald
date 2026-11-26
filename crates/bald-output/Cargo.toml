@@ -10,7 +10,6 @@ edition.workspace = true
 bald-input-name = { path = "../bald-input-name" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-reloc = { path = "../bald-reloc" }
-bald-output-retain = { path = "../bald-output-retain" }
 bald-relink-lazy-capture = { path = "../bald-relink-lazy-capture" }
 bald-output-content-tables = { path = "../bald-output-content-tables" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
@@ -68,3 +67,4 @@ workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bald-retained-build-id = { path = "../bald-retained-build-id" }
+bald-output-retain = { path = "../bald-output-retain" }

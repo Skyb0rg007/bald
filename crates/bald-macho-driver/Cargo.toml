@@ -23,7 +23,6 @@ bald-macho-incr-linkedit = { path = "../bald-macho-incr-linkedit" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-input-types = { path = "../bald-input-types" }
-bald-macho-incr = { path = "../bald-macho-incr" }
 bald-macho-patch = { path = "../bald-macho-patch" }
 rayon.workspace = true
 bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
@@ -57,3 +56,6 @@ bald-timing = { path = "../bald-timing" }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-macho-incr = { path = "../bald-macho-incr" }

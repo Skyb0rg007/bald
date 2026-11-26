@@ -10,7 +10,9 @@ edition.workspace = true
 bald-env = { path = "../bald-env" }
 bald-running-build-id = { path = "../bald-running-build-id" }
 bald-input-name = { path = "../bald-input-name" }
-bald-output-stage = { path = "../bald-output-stage" }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-output-stage = { path = "../bald-output-stage" }

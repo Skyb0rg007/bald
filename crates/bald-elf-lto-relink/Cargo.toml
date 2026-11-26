@@ -11,12 +11,10 @@ bald-env = { path = "../bald-env" }
 bald-toolchain-proof = { path = "../bald-toolchain-proof" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-lto-cache-dir = { path = "../bald-lto-cache-dir" }
-bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
-bald-input-probe = { path = "../bald-input-probe" }
 bald-llvm-locate = { path = "../bald-llvm-locate" }
 
 [dev-dependencies]
@@ -24,3 +22,7 @@ bald-input-file-name = { path = "../bald-input-file-name" }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
+bald-input-probe = { path = "../bald-input-probe" }

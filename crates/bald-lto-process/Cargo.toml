@@ -7,8 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-libc.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
+libc.workspace = true

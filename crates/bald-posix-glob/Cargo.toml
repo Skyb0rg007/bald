@@ -7,10 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-locale-fnmatch = { path = "../bald-locale-fnmatch" }
 anyhow.workspace = true
 libc.workspace = true
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-locale-fnmatch = { path = "../bald-locale-fnmatch" }

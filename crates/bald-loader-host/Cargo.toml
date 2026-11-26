@@ -9,11 +9,13 @@ edition.workspace = true
 [dependencies]
 bald-env = { path = "../bald-env" }
 anyhow.workspace = true
-bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-error = { path = "../bald-error" }
-bald-response = { path = "../bald-response" }
 libc.workspace = true
 tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-dynamic-library = { path = "../bald-dynamic-library" }
+bald-response = { path = "../bald-response" }

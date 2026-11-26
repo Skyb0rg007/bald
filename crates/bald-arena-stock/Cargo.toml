@@ -8,7 +8,9 @@ edition.workspace = true
 
 [dependencies]
 libc.workspace = true
-bald-memory-advice = { path = "../bald-memory-advice" }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-memory-advice = { path = "../bald-memory-advice" }

@@ -13,7 +13,6 @@ lto = []
 [dependencies]
 bald-lto-section-metadata = { path = "../bald-lto-section-metadata" }
 bald-input-file-name = { path = "../bald-input-file-name" }
-bald-memory-advice = { path = "../bald-memory-advice" }
 bald-error = { path = "../bald-error" }
 bald-execution = { path = "../bald-execution" }
 anyhow.workspace = true
@@ -27,5 +26,6 @@ bald-lld-lto-options = { path = "../bald-lld-lto-options" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-lto-input-fd = { path = "../bald-lto-input-fd" }
 libc.workspace = true
+bald-memory-advice = { path = "../bald-memory-advice" }
 
 tempfile.workspace = true

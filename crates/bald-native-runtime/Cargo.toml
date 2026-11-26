@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 bald-teardown-marker = { path = "../bald-teardown-marker" }
-bald-lto-index = { path = "../bald-lto-index" }
 bald-lto-process = { path = "../bald-lto-process" }
 bald-cache-path-policy = { path = "../bald-cache-path-policy" }
 bald-input-file-name = { path = "../bald-input-file-name" }
@@ -59,3 +58,6 @@ bald-alloc-pages = { path = "../bald-alloc-pages" }
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-lto-index = { path = "../bald-lto-index" }

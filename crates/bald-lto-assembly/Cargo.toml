@@ -11,7 +11,9 @@ rust-version.workspace = true
 bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 tempfile.workspace = true
-libc.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

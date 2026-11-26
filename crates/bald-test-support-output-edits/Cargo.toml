@@ -8,7 +8,9 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-bald-test-support-relink = { path = "../bald-test-support-relink" }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-test-support-relink = { path = "../bald-test-support-relink" }
