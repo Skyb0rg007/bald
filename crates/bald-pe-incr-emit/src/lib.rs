@@ -336,9 +336,19 @@ pub fn emit(
     image: &mut bald_pe_incr_image::image::Image<'_>,
 ) -> Result<Emitted, String> {
     // A full link refuses an undefined external even when no relocation
-    // uses it (`_fltused`): leave its diagnostic to one.
+    // uses it (`_fltused`): leave its diagnostic to one. Relocating resolves
+    // the names relocations use, so only the rest are looked up here.
+    let mut relocated = vec![false; object.symbols.len()];
+    for si in layout.placed.iter().map(|p| p.section).chain(layout.pdata.iter().copied()) {
+        for r in object.relocs(si) {
+            if let Some(seen) = relocated.get_mut(r.symbol.index()) {
+                *seen = true;
+            }
+        }
+    }
     for (index, symbol) in object.symbols.iter().enumerate() {
-        if symbol.section_number == 0
+        if !relocated[index]
+            && symbol.section_number == 0
             && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
             && symbol.value == 0
         {
