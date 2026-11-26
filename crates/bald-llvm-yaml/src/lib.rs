@@ -20,7 +20,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 /// LLVM has no nesting limit; this bounds the recursion of skipping a tree.
-pub const DEFAULT_MAX_DEPTH: usize = 1024;
+const DEFAULT_MAX_DEPTH: usize = 1024;
 
 /// A node of the current document.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,8 +48,8 @@ pub struct Error {
     /// The byte offset LLVM reports, when the error has one.
     pub offset: Option<usize>,
     /// One-based line and column (in characters) of `offset`.
-    pub line: usize,
-    pub column: usize,
+    line: usize,
+    column: usize,
 }
 
 impl fmt::Display for Error {
@@ -576,7 +576,7 @@ impl<'a> Stream<'a> {
 
     /// Consume the rest of a node. A collection already being walked is left
     /// as it is, like LLVM's release builds do.
-    pub fn skip(&mut self, node: NodeId) {
+    fn skip(&mut self, node: NodeId) {
         match self.kind(node) {
             NodeKind::Null | NodeKind::Scalar | NodeKind::BlockScalar | NodeKind::Alias => {}
             NodeKind::KeyValue => {

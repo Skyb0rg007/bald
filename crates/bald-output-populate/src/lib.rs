@@ -72,7 +72,7 @@ impl Control {
 
     /// The bytes the file backs, if the mapping can grow past them.
     #[cfg(any(target_os = "linux", test))]
-    pub(crate) fn file_len(&self) -> Option<usize> {
+    fn file_len(&self) -> Option<usize> {
         self.grow.is_some().then(|| self.end.load(Ordering::Acquire))
     }
 
@@ -383,7 +383,7 @@ pub fn start(
 }
 
 #[cfg(unix)]
-pub(crate) fn page_size() -> usize {
+fn page_size() -> usize {
     // SAFETY: sysconf takes no pointers.
     unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as usize
 }

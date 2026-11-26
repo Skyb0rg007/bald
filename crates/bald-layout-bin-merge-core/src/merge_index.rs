@@ -24,7 +24,7 @@ impl MergeIndex {
         Self { starts, sections }
     }
 
-    pub(crate) fn file(&self, file: usize) -> &[(u32, MergeInputId)] {
+    fn file(&self, file: usize) -> &[(u32, MergeInputId)] {
         &self.sections[self.starts[file] as usize..self.starts[file + 1] as usize]
     }
 

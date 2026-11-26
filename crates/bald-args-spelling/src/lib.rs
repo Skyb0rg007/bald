@@ -547,7 +547,7 @@ pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
 }
 
 /// Whether `program` is GNU ld's own name, `ld.bfd` (or a `<target>-ld.bfd`).
-pub(crate) fn names_ld_bfd(program: &std::ffi::OsStr) -> bool {
+fn names_ld_bfd(program: &std::ffi::OsStr) -> bool {
     program::name(Some(program)).is_some_and(|name| name == "ld.bfd" || name.ends_with("-ld.bfd"))
 }
 

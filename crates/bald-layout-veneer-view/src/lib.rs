@@ -66,7 +66,7 @@ pub fn of<'view, 'link>(
 }
 
 /// 32-bit ARM's thunk code for the merged attributes and the image.
-pub(crate) fn arm_thunk_style(layout: &Layout<'_>) -> bald_elf_arm::branch::ThunkStyle {
+fn arm_thunk_style(layout: &Layout<'_>) -> bald_elf_arm::branch::ThunkStyle {
     let (target, pic) = (&layout.target, layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer);
     bald_elf_arm::branch::ThunkStyle::new(target.arm_cpu_arch, target.arm_m_profile, pic)
         .without_literals(layout.sections.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0))

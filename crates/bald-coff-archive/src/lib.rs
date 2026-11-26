@@ -211,7 +211,7 @@ impl<'a> Archive<'a> {
 
 /// Borrow native member paths without an allocation or Unicode normalization.
 #[inline]
-pub fn thin_path(bytes: &[u8]) -> Result<&std::path::Path> {
+fn thin_path(bytes: &[u8]) -> Result<&std::path::Path> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

@@ -297,7 +297,7 @@ impl<'link> MachoObject<'link> {
     /// section-based relocation names when the assembler resolved a
     /// reference to a global defined in the same object, as it does for a
     /// compact-unwind record's personality.
-    pub fn external_symbol_at(&self, section: InputSectionId, address: u64) -> Option<SymbolId> {
+    fn external_symbol_at(&self, section: InputSectionId, address: u64) -> Option<SymbolId> {
         (self.symbols.iter().zip(&self.sym_sect))
             .position(|(symbol, &symbol_section)| {
                 symbol.is_ext()

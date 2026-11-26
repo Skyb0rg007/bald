@@ -90,7 +90,7 @@ pub struct FileCx<'a> {
     pub file: FileId,
     pub obj: &'a ObjectFile<'a>,
     /// The file's globals, by symbol index from `obj.first_global`.
-    pub(crate) globals: &'a [GlobalId],
+    globals: &'a [GlobalId],
     /// Copies of `common`'s per-relocation inputs, one load closer.
     pub global_flags: &'a [u8],
     pub shared: bool,

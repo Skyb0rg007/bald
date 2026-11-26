@@ -10,7 +10,7 @@ use std::path::PathBuf;
 /// What `handle` learnt that only the end of the command line can apply.
 #[derive(Default)]
 pub struct Pending {
-    pub(crate) in_lib: bool,
+    in_lib: bool,
     pub(crate) win_sysroot: Option<String>,
     pub(crate) vc_tools_dir: Option<String>,
     pub(crate) vc_tools_version: Option<String>,

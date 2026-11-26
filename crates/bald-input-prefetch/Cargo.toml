@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-execution = { path = "../bald-execution" }
-bald-ar = { path = "../bald-ar" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
+bald-ar = { path = "../bald-ar" }
+bald-execution = { path = "../bald-execution" }
 
 [dev-dependencies]
 tempfile.workspace = true

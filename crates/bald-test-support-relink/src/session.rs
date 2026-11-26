@@ -20,7 +20,7 @@ use bald_test_support_relink_program::rng::Rng;
 #[derive(Clone, Debug, Default)]
 pub struct LinkConfig {
     /// One entry per [`Format::link_flags`] catalog entry.
-    pub(crate) flags: Vec<bool>,
+    flags: Vec<bool>,
     /// A seed for the symbol ordering file's shuffle; `None` for no file.
     pub order: Option<u64>,
     /// Linker script variant (0 is the format's baseline).
@@ -60,7 +60,7 @@ impl Spec<'_> {
 /// One link (possibly several linker runs) into a directory.
 #[derive(Debug, Default)]
 pub struct LinkRun {
-    pub(crate) ok: bool,
+    ok: bool,
     /// Commands and diagnostics, for the repro notes.
     pub(crate) log: String,
     /// One verdict per linker run: `null`, `patch`, `replace` or `full`.
@@ -99,7 +99,7 @@ impl LinkRun {
 }
 
 /// The relink path a `--stats` diagnostic reports.
-pub(crate) fn verdict(stderr: &str) -> &'static str {
+fn verdict(stderr: &str) -> &'static str {
     // ELF's re-placing patch reports its own phase.
     if stderr.contains("replace-link") {
         return "replace";
@@ -201,7 +201,7 @@ struct Version {
 /// Verdict counts across steps.
 pub type Tally = BTreeMap<&'static str, usize>;
 
-pub(crate) struct Session<'f> {
+struct Session<'f> {
     format: &'f dyn Format,
     dir: tempfile::TempDir,
     seed: u64,
@@ -219,11 +219,11 @@ pub(crate) struct Session<'f> {
     log: Vec<String>,
     /// The latest links' commands and diagnostics.
     last_notes: String,
-    pub(crate) tally: Tally,
+    tally: Tally,
 }
 
 impl<'f> Session<'f> {
-    pub(crate) fn new(format: &'f dyn Format, seed: u64) -> Result<Self, String> {
+    fn new(format: &'f dyn Format, seed: u64) -> Result<Self, String> {
         let dir = tempfile::Builder::new().prefix("bald-relink-fuzz-").tempdir().map_err(|e| e.to_string())?;
         for sub in ["src", "obj", "in", "aux", "live", "scratch"] {
             std::fs::create_dir_all(dir.path().join(sub)).map_err(|e| e.to_string())?;
@@ -552,7 +552,7 @@ impl<'f> Session<'f> {
     }
 
     /// Link, then apply `edits` one at a time and check after each.
-    pub(crate) fn drive(&mut self, edits: impl IntoIterator<Item = Edit>) -> Result<(), String> {
+    fn drive(&mut self, edits: impl IntoIterator<Item = Edit>) -> Result<(), String> {
         self.sync()?;
         self.log.push(format!("seed {} initial: {:#?}", self.seed, self.program));
         if let Some(notes) = self.check()? {
@@ -574,7 +574,7 @@ impl<'f> Session<'f> {
         Ok(())
     }
 
-    pub(crate) fn fuzz(&mut self, steps: usize) -> Result<(), String> {
+    fn fuzz(&mut self, steps: usize) -> Result<(), String> {
         let link_edits =
             !self.format.link_flags().is_empty() || self.format.has_order() || self.format.script_variants() > 0;
         let mut rng = Rng::new(self.seed.wrapping_mul(31).wrapping_add(7));
@@ -594,7 +594,7 @@ impl<'f> Session<'f> {
     }
 
     /// Keep the directory and write the edit log into it; returns a report.
-    pub(crate) fn preserve(self, failure: &str) -> String {
+    fn preserve(self, failure: &str) -> String {
         let dir = self.dir.keep();
         let notes = format!(
             "format {}\nseed {}\n{}\n\nFAILURE:\n{failure}\n\nLAST LINKS:\n{}",

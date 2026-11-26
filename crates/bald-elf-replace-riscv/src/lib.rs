@@ -63,7 +63,7 @@ pub fn check(image: &Image<'_>, objects: &[(&Object<'_>, &Old)]) -> Result<(), S
 /// it has them, and exports that go.
 #[derive(Default)]
 pub struct Loads {
-    pub exported: Vec<(Vec<u8>, Option<bald_elf_replace_elf::Symbol>)>,
+    exported: Vec<(Vec<u8>, Option<bald_elf_replace_elf::Symbol>)>,
     pub unexported: Vec<Vec<u8>>,
 }
 

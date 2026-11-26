@@ -13,7 +13,6 @@ bald-alloc-pages = { path = "../bald-alloc-pages" }
 bald-native-types = { path = "../bald-native-types" }
 bald-env = { path = "../bald-env" }
 bald-error = { path = "../bald-error" }
-bald-output-unmap = { path = "../bald-output-unmap" }
 bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-output-stage = { path = "../bald-output-stage" }
@@ -24,3 +23,6 @@ anyhow.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-output-unmap = { path = "../bald-output-unmap" }

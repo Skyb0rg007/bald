@@ -155,7 +155,7 @@ impl AsmLinks {
         [crate::gnu_ld(), reference_lld_path(Flavor::LdLld), self.bald("bald"), self.bald("ld.lld")]
     }
 
-    pub fn is_bald(&self, linker: &Path) -> bool {
+    fn is_bald(&self, linker: &Path) -> bool {
         linker.starts_with(self.dir.path())
     }
 

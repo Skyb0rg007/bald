@@ -37,9 +37,9 @@ fn field_kind(machine: u16, kind: u32) -> Result<u32, String> {
 /// One object's bytes in a debug section: where they start, how many.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contribution {
-    pub(crate) section: Vec<u8>,
-    pub(crate) offset: u64,
-    pub(crate) size: u64,
+    section: Vec<u8>,
+    offset: u64,
+    size: u64,
 }
 
 /// The debug sections a patch may change: those whose contributions only
@@ -71,7 +71,7 @@ pub(crate) fn supported(name: &[u8]) -> bool {
 
 /// The value a full link writes for a reference to a discarded section, as
 /// `bald-output-apply-routing` chooses it.
-pub(crate) fn tombstone(section: &[u8], lld: bool) -> u64 {
+fn tombstone(section: &[u8], lld: bool) -> u64 {
     u64::from(section == b".debug_ranges" || lld && section == b".debug_loc")
 }
 

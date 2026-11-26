@@ -309,7 +309,7 @@ pub fn expression_char(b: u8, lld: bool) -> bool {
 fn pattern_for(b: u8, lld: bool) -> bool {
     if lld { pattern_char(b) } else { (pattern_char(b) || matches!(b, b'=' | b',')) && b != b'&' }
 }
-pub(crate) fn ident_char(b: u8) -> bool {
+fn ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$' | b'\\')
 }
 

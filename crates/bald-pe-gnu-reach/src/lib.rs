@@ -10,17 +10,17 @@ use bald_coff_types::{
 /// A relocation GNU ld may refuse as "truncated to fit".
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
-    pub(crate) machine: u16,
-    pub(crate) rtype: u16,
+    machine: u16,
+    rtype: u16,
     /// The field's in-place addend (BFD's B, which its check adds last).
-    pub(crate) addend: i32,
+    addend: i32,
     /// The target's RVA, or its value when absolute.
-    pub(crate) target: u64,
-    pub(crate) absolute: bool,
+    target: u64,
+    absolute: bool,
     /// An unresolved weak reference at its absolute fallback.
-    pub(crate) undefined_weak: bool,
-    pub(crate) site_rva: u64,
-    pub(crate) image_base: u64,
+    undefined_weak: bool,
+    site_rva: u64,
+    image_base: u64,
 }
 
 /// Whether GNU ld checks `rtype`'s reach on `machine` for a target that is

@@ -42,7 +42,7 @@ pub fn vec<T: AsRef<[u8]>>(items: &[T]) -> Vec<u8> {
     out
 }
 
-pub fn section(id: u8, payload: &[u8]) -> Vec<u8> {
+fn section(id: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     binary::section(&mut out, id, payload);
     out

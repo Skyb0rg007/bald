@@ -11,7 +11,7 @@ impl Span {
     pub fn new(start: usize, len: usize) -> Self {
         Self { start: start as u32, len: len as u32 }
     }
-    pub(crate) fn range(self) -> Range<usize> {
+    fn range(self) -> Range<usize> {
         self.start as usize..(self.start + self.len) as usize
     }
 }
@@ -358,7 +358,7 @@ impl Decl<'_> {
     }
 }
 /// Render decoded string-literal bytes using the executable oracle's conventions.
-pub(crate) fn literal(bytes: &mut Vec<u8>, size: i64, wide: bool, arena: &mut Arena) -> Option<Name> {
+fn literal(bytes: &mut Vec<u8>, size: i64, wide: bool, arena: &mut Arena) -> Option<Name> {
     if wide && bytes.len() as i64 > size {
         return None;
     }

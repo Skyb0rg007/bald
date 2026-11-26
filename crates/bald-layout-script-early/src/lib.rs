@@ -70,7 +70,7 @@ impl bald_script_early::Inputs for Inputs<'_> {
         }
     }
 }
-pub(crate) fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
+fn check(inputs: &PassInputs<'_>) -> bald_error::Result<()> {
     if !inputs.layout.sections.check_assignment_arithmetic {
         return Ok(());
     }

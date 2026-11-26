@@ -11,7 +11,6 @@ bald-macho-incr-data = { path = "../bald-macho-incr-data" }
 bald-macho-incr-clear = { path = "../bald-macho-incr-clear" }
 bald-macho-incr-sign = { path = "../bald-macho-incr-sign" }
 bald-macho-incr-pull = { path = "../bald-macho-incr-pull" }
-bald-macho-patch = { path = "../bald-macho-patch" }
 bald-output-clone = { path = "../bald-output-clone" }
 bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
 bald-macho-incr-body = { path = "../bald-macho-incr-body" }
@@ -43,3 +42,6 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-macho-patch = { path = "../bald-macho-patch" }

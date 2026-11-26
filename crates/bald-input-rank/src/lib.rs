@@ -38,7 +38,7 @@ pub fn rank_after(preceding: &[RawInput<'_>]) -> u32 {
 }
 
 /// A unit's rank, as `Origin::rank`.
-pub(crate) fn unit_rank(unit: &RawInput<'_>) -> u32 {
+fn unit_rank(unit: &RawInput<'_>) -> u32 {
     match unit {
         RawInput::Object(object) => object.origin.rank(),
         RawInput::Lto(unit) => unit.rank,

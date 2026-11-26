@@ -10,25 +10,18 @@ edition.workspace = true
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-macho-read = { path = "../bald-macho-read" }
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
 bald-macho-sign = { path = "../bald-macho-sign" }
 bald-execution = { path = "../bald-execution" }
 rayon.workspace = true
 memmap2.workspace = true
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
 bald-macho-input = { path = "../bald-macho-input" }
 bald-sha256 = { path = "../bald-sha256" }
 rustc-hash.workspace = true
 bald-ar = { path = "../bald-ar" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-input-load = { path = "../bald-input-load" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-debug = { path = "../bald-macho-debug" }
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
-bald-macho-patch-saved = { path = "../bald-macho-patch-saved" }
 bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 
 [lints]
@@ -36,3 +29,12 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-archive = { path = "../bald-input-archive" }
+bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
+bald-macho-incr-image = { path = "../bald-macho-incr-image" }
+bald-macho-patch-saved = { path = "../bald-macho-patch-saved" }
+bald-input-load = { path = "../bald-input-load" }
+bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }

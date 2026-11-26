@@ -96,7 +96,7 @@ pub struct ObjectState {
 impl ObjectState {
     /// The name a patch gives the slot of an object it removed. The state
     /// file stores it as the slot's name.
-    pub(crate) const REMOVED: &str = "<removed>";
+    const REMOVED: &str = "<removed>";
     /// The digest of a codegen unit a patch adds, until it is recorded.
     pub const UNRECORDED: [u8; 16] = [0; 16];
 

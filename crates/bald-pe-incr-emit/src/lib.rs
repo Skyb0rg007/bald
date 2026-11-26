@@ -3,7 +3,7 @@ use bald_coff_types::SymbolId;
 use bald_coff_types::{IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION, IMAGE_SYM_ABSOLUTE};
 
 /// A jump from `old` to `new`: `b` on ARM64, `jmp rel32` on x86-64.
-pub(crate) fn jump(arm64: bool, old: u64, new: u64) -> Result<Vec<u8>, String> {
+fn jump(arm64: bool, old: u64, new: u64) -> Result<Vec<u8>, String> {
     let delta = new as i64 - old as i64;
     if arm64 {
         if delta % 4 != 0 || !(-(1 << 27)..(1 << 27)).contains(&delta) {
@@ -46,7 +46,7 @@ pub struct Emitted {
 }
 
 /// The file offset of `rva` in the recorded output sections.
-pub(crate) fn file_offset(state: &State, rva: u64) -> Option<usize> {
+fn file_offset(state: &State, rva: u64) -> Option<usize> {
     state
         .outputs
         .iter()

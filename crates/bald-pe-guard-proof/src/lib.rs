@@ -56,7 +56,7 @@ impl Rows<'static> {
     }
 }
 impl Rows<'_> {
-    pub(crate) fn empty() -> Self {
+    fn empty() -> Self {
         Self { count: 0, hash: hash(&[]), data: Bytes::Borrowed(&[]) }
     }
     pub fn same(&self, other: &Rows<'_>) -> bool {

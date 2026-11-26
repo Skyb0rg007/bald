@@ -7,7 +7,7 @@
 pub const ABBREV: [u8; 9] = [1, 0x11, 0, 0x80, 0x40, 0x04, 0, 0, 0];
 
 /// A compile unit `len` bytes long, of DWARF `version`, holding nothing.
-pub fn unit(version: u16, address_size: u8, abbrev: u32, len: usize) -> Option<Vec<u8>> {
+fn unit(version: u16, address_size: u8, abbrev: u32, len: usize) -> Option<Vec<u8>> {
     let header = if version >= 5 { 12 } else { 11 };
     let block = len.checked_sub(header + 1 + 4)?;
     let mut unit = Vec::with_capacity(len);

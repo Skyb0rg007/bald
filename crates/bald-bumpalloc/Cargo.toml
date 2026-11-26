@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 bald-alloc-pages = { path = "../bald-alloc-pages" }
-bald-memory-advice = { path = "../bald-memory-advice" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
@@ -25,3 +24,6 @@ workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-memory-advice = { path = "../bald-memory-advice" }

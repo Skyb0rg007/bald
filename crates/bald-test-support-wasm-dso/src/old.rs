@@ -8,16 +8,16 @@ use wasm_encoder::{Encode, reencode::Reencode};
 use wasmparser::{BinaryReader, ExternalKind, TypeRef};
 
 pub struct Export {
-    pub kind: ExternalKind,
-    pub type_index: u32,
-    pub ty: u32,
-    pub flags: u32,
+    pub(crate) kind: ExternalKind,
+    pub(crate) type_index: u32,
+    pub(crate) ty: u32,
+    pub(crate) flags: u32,
 }
 pub struct Library {
-    pub name: String,
-    pub memory64: bool,
-    pub exports: BTreeMap<String, Export>,
-    pub types: bald_wasm_types::types::InputTypes,
+    pub(crate) name: String,
+    pub(crate) memory64: bool,
+    pub(crate) exports: BTreeMap<String, Export>,
+    pub(crate) types: bald_wasm_types::types::InputTypes,
 }
 fn global_type(ty: wasmparser::GlobalType) -> Result<u32> {
     ensure!(!ty.shared, "shared globals in library interfaces are unsupported");

@@ -135,7 +135,7 @@ pub fn check_tls_signature(objects: &[Object<'_>], r: (usize, usize), memory64: 
 }
 
 /// Function-index uses in live initializers cannot be served by GOT.func alone.
-pub(crate) fn initializer_functions(
+fn initializer_functions(
     objects: &[Object<'_>],
     active: &[bool],
     globals: &std::collections::BTreeSet<(usize, usize)>,

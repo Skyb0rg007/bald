@@ -141,7 +141,7 @@ pub fn build(
     build_reusing(objects, object_names, mode, flat_namespace, None)
 }
 
-pub(crate) fn build_reusing(
+fn build_reusing(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     mode: IcfMode,

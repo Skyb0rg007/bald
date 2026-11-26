@@ -32,7 +32,7 @@ impl<'a> Dependency<'a> {
         Ok(Some(Self { guid, age, name }))
     }
 
-    pub(crate) fn resolve(&self, module: &str, output_dir: Option<&Path>) -> Result<PathBuf> {
+    fn resolve(&self, module: &str, output_dir: Option<&Path>) -> Result<PathBuf> {
         self.search_paths(module, output_dir).into_iter().find(|p| p.is_file())
             .with_context(|| format!("type-server PDB `{}` was not found at its recorded path, beside `{module}`, or in the output directory", self.name))
     }

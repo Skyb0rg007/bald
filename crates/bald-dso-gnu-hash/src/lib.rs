@@ -45,12 +45,12 @@ impl<'a> GnuHash<'a> {
     }
 
     /// The first symbol index the table covers.
-    pub(crate) fn symoffset(&self) -> usize {
+    fn symoffset(&self) -> usize {
         self.symoffset as usize
     }
 
     /// Indices of the symbols whose GNU hash is `hash`, ascending.
-    pub(crate) fn candidates(&self, hash: u32) -> impl Iterator<Item = usize> + 'a {
+    fn candidates(&self, hash: u32) -> impl Iterator<Item = usize> + 'a {
         let word = self.bloom[(hash / 64) as usize % self.bloom.len()];
         let mask = (1u64 << (hash % 64)) | (1u64 << ((hash >> self.shift) % 64));
         let start = if word & mask == mask { self.buckets[(hash % self.buckets.len() as u32) as usize] } else { 0 };

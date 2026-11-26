@@ -159,7 +159,7 @@ pub struct OrphanNaming {
     pub keep_text_prefix: bool,
     pub replacing_script: bool,
     pub lld: bool,
-    pub(crate) shared: bool,
+    shared: bool,
     pub relocatable: bool,
 }
 impl OrphanNaming {

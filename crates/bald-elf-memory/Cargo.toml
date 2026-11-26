@@ -7,9 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-arena-stock = { path = "../bald-arena-stock" }
 bald-execution = { path = "../bald-execution" }
-bald-pool-topology = { path = "../bald-pool-topology" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-output-policy = { path = "../bald-output-policy" }
@@ -30,3 +28,9 @@ workspace = true
 
 [dev-dependencies]
 bald-input-arena-seed = { path = "../bald-input-arena-seed" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-arena-stock = { path = "../bald-arena-stock" }
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+bald-pool-topology = { path = "../bald-pool-topology" }

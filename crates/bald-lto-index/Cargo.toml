@@ -7,13 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lto-session-wire = { path = "../bald-lto-session-wire" }
 bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 tempfile.workspace = true
 bald-lto = { path = "../bald-lto" }
 bald-input-file-name = { path = "../bald-input-file-name" }
-bald-lto-process = { path = "../bald-lto-process" }
 bald-lto-abi = { path = "../bald-lto-abi" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
@@ -21,3 +19,7 @@ bald-lto-assembly = { path = "../bald-lto-assembly" }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-lto-process = { path = "../bald-lto-process" }
+bald-lto-session-wire = { path = "../bald-lto-session-wire" }

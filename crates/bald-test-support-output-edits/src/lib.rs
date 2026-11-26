@@ -4,7 +4,7 @@ use std::path::Path;
 
 /// Flip `path`'s byte at `at(length)` in place, keeping its size.
 #[cfg(unix)]
-pub fn flip_byte(path: &Path, at: fn(usize) -> usize) {
+fn flip_byte(path: &Path, at: fn(usize) -> usize) {
     let bytes = std::fs::read(path).unwrap();
     let index = at(bytes.len());
     let file = std::fs::File::options().write(true).open(path).unwrap();

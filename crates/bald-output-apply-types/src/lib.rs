@@ -181,7 +181,7 @@ pub struct DynamicLayout<'a> {
     /// Actual generated loader slot table, independent of script section names.
     pub plt_got_addr: u64,
     pub plt_header_size: u64,
-    pub plt_entry_size: u64,
+    plt_entry_size: u64,
     /// A loader will run: a library, or an executable with an interpreter.
     pub loader: bool,
 }
@@ -247,7 +247,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub arch: Arch,
-    pub segments: &'a [bald_layout_placement::Segment],
+    segments: &'a [bald_layout_placement::Segment],
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
     /// Discarded debug COMDAT members and their kept twins.

@@ -137,7 +137,7 @@ fn named(prepared: &Prepared<'_>, name: &[u8]) -> Option<OutputSectionId> {
     prepared.order.iter().copied().find(|id| prepared.outsecs[id.index()].name == name)
 }
 
-pub(crate) fn define<'a>(
+fn define<'a>(
     symbols: &mut Symbols<'a>,
     objects: &'a [CoffObject<'a>],
     prepared: &Prepared<'a>,

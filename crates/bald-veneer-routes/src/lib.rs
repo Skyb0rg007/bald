@@ -95,14 +95,14 @@ impl VeneerRoutes {
     /// These routes, with (file offset, veneer) routes of sites whose
     /// address OVERLAY members share (their addresses map to `ALIASED`).
     #[must_use]
-    pub(crate) fn with_aliased(self, aliased: impl IntoIterator<Item = (u64, u64)>) -> Self {
+    fn with_aliased(self, aliased: impl IntoIterator<Item = (u64, u64)>) -> Self {
         Self { aliased: aliased.into_iter().collect(), ..self }
     }
 
     /// The route of the site at address `site`, whose file offset `offset`
     /// gives is asked for only where OVERLAY members share the address.
     #[inline]
-    pub(crate) fn get_at(&self, site: u64, offset: impl FnOnce() -> u64) -> Option<u64> {
+    fn get_at(&self, site: u64, offset: impl FnOnce() -> u64) -> Option<u64> {
         match self.get(site) {
             Some(ALIASED) => self.aliased.get(&offset()).copied(),
             route => route,

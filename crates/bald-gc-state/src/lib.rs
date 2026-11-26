@@ -53,7 +53,7 @@ pub struct Live {
 }
 
 impl Live {
-    pub(crate) fn new(files: &[FileRef]) -> Self {
+    fn new(files: &[FileRef]) -> Self {
         Self::recording(files, false)
     }
     /// As [`Self::new`]; with `record`, each section's first marker is kept:

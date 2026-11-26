@@ -332,7 +332,7 @@ fn unwrap(mut bytes: &[u8]) -> Result<&[u8]> {
 /// The producer string of the IDENTIFICATION block that leads bitcode
 /// written since LLVM 3.8 (`LLVM23.1.4`): one block at the start of the
 /// file, so reading it costs nothing like a walk of the file.
-pub fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+pub(crate) fn identification(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     let bytes = unwrap(bytes)?;
     let mut cursor = Cursor { bytes, bit: 32 };
     if cursor.bits(2)? != 1 || cursor.vbr(8)? != 13 {

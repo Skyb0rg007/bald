@@ -46,7 +46,7 @@ pub fn parse_linking_bytes_with_pages(
     parse_linking_bytes_with_memory(text, load, linker_version, lld, pages, default_max_page_size, None)
 }
 
-pub fn parse_linking_bytes_with_memory(
+fn parse_linking_bytes_with_memory(
     text: &[u8],
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,

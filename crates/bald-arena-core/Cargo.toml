@@ -10,8 +10,6 @@ edition.workspace = true
 bald-arena-counter = { path = "../bald-arena-counter" }
 bytemuck.workspace = true
 libc.workspace = true
-rayon.workspace = true
-bald-memory-advice = { path = "../bald-memory-advice" }
 bald-input-name = { path = "../bald-input-name" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -22,3 +20,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+bald-memory-advice = { path = "../bald-memory-advice" }
+rayon.workspace = true

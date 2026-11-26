@@ -1,4 +1,7 @@
 //! Helpers shared by this binary's modules.
+// Most of this binary's modules run only on Linux; elsewhere their
+// helpers here go unused.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use bald_relink_cost::History;
 use bald_test_support_base::bald_as;
@@ -70,7 +73,7 @@ pub(crate) fn edit_and_relink(
 pub(crate) fn scratch(names: &[&str]) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     for name in names {
-        std::os::unix::fs::symlink(bald_test_support_base::bald_executable(), temp.path().join(name)).unwrap();
+        bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), temp.path().join(name)).unwrap();
     }
     temp
 }

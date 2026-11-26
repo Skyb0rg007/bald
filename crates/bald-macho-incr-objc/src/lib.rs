@@ -10,8 +10,8 @@ pub struct Added {
     pub stub: u64,
     pub selref: u64,
     pub string: u64,
-    pub(crate) method: Vec<u8>,
-    pub(crate) got: u64,
+    method: Vec<u8>,
+    got: u64,
     pub span: u64,
 }
 

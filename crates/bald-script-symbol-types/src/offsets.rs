@@ -63,7 +63,7 @@ pub struct DotSections {
     pub previous: Option<usize>,
     pub prefer_next: bool,
     pub found_end: bool,
-    pub(crate) pending: Vec<Vec<u8>>,
+    pending: Vec<Vec<u8>>,
     /// GNU's `section_for_dot` owners of absolute dot values. ld keeps such a
     /// symbol absolute while it evaluates the script (`update_definedness`
     /// records only the final section), so the pass reads it as absolute

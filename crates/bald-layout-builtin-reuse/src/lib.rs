@@ -124,7 +124,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
 }
 /// Reborrows every destination of `input`, so the caller keeps it after a
 /// layout that consumes the copy.
-pub(crate) fn reborrow<'b, 'opts>(input: &'b mut BuiltinLayout<'_, 'opts>) -> BuiltinLayout<'b, 'opts> {
+fn reborrow<'b, 'opts>(input: &'b mut BuiltinLayout<'_, 'opts>) -> BuiltinLayout<'b, 'opts> {
     BuiltinLayout {
         outsecs: input.outsecs,
         order: input.order,

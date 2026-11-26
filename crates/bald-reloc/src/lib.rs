@@ -296,7 +296,7 @@ pub fn irelative_site(
     }
 }
 /// Noncanonical ELFv1 slots hold the descriptor returned by the resolver.
-pub(crate) fn ifunc_got_target(
+fn ifunc_got_target(
     files: &[FileRef<'_>],
     (flags, iplt): (&[u8], &bald_layout_types::IpltTable),
     target: GotTarget,
@@ -598,20 +598,20 @@ pub fn got_target(obj: &ObjectFile, resolution: &Resolution, target: InputSymbol
 /// The exact layout state needed to discover RELR relocation sites.
 #[derive(Clone, Copy)]
 pub struct RelrLayout<'view, 'link> {
-    pub(crate) outsecs: &'view [OutputSection],
-    pub(crate) placements: &'view [&'link mut [Placement]],
-    pub(crate) synthetic: &'view bald_layout_types::SyntheticLayout,
-    pub(crate) abs64_sites: &'view [Vec<SectionRelocationId>],
-    pub(crate) global_flags: &'view [u8],
-    pub(crate) glob_dat: &'view [GlobalId],
-    pub(crate) pie: bool,
-    pub(crate) unaligned_words: bool,
-    pub(crate) lld: bool,
-    pub(crate) arch: Arch,
+    outsecs: &'view [OutputSection],
+    placements: &'view [&'link mut [Placement]],
+    synthetic: &'view bald_layout_types::SyntheticLayout,
+    abs64_sites: &'view [Vec<SectionRelocationId>],
+    global_flags: &'view [u8],
+    glob_dat: &'view [GlobalId],
+    pie: bool,
+    unaligned_words: bool,
+    lld: bool,
+    arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
-    pub(crate) word: u64,
-    pub(crate) memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
-    pub(crate) deletions: &'view Deletions,
+    word: u64,
+    memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
+    deletions: &'view Deletions,
 }
 
 /// RELR writes a whole ABI word; x86-64's accepted narrow fields stay RELA.

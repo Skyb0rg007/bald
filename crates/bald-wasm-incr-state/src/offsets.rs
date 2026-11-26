@@ -26,7 +26,7 @@ impl Reference {
             width: width as u8,
         })
     }
-    pub(crate) fn capture(image: &[u8], base: u64, at: u64, body: u64, addend: i64, width: u8) -> Option<Self> {
+    fn capture(image: &[u8], base: u64, at: u64, body: u64, addend: i64, width: u8) -> Option<Self> {
         let bytes = image.get(at as usize..(at as usize).checked_add(usize::from(width))?)?;
         let value = match width {
             4 => u64::from(u32::from_le_bytes(bytes.try_into().ok()?)),
@@ -62,7 +62,7 @@ pub fn binder<'ctx, 'data>(
 #[derive(Clone, Copy)]
 pub struct Binding {
     pub body: u32,
-    pub(crate) addend: i64,
+    addend: i64,
     pub delta: Option<i64>,
 }
 impl Binding {

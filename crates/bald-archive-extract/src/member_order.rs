@@ -28,7 +28,7 @@ where
 /// joins this pass. Sorted initial roots merge with a heap of new references,
 /// without rescanning every archive symbol for each extracted member. The
 /// scheduler places group rescans and repeated archive occurrences in input order.
-pub fn scheduled<D, I, F, S>(
+fn scheduled<D, I, F, S>(
     previous: IdState,
     defined: D,
     roots: I,

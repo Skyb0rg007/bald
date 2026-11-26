@@ -3,7 +3,7 @@
 pub struct RawPattern {
     pub bytes: Vec<u8>,
     pub exact: bool,
-    pub display: String,
+    pub(crate) display: String,
 }
 impl RawPattern {
     pub(super) fn new(mut bytes: Vec<u8>, lld: bool, literal: bool) -> Result<Self, &'static str> {
@@ -31,7 +31,7 @@ impl RawPattern {
         let display = String::from_utf8_lossy(&bytes).into_owned();
         Ok(Self { bytes, exact, display })
     }
-    pub fn matches(&self, name: &[u8]) -> bool {
+    pub(crate) fn matches(&self, name: &[u8]) -> bool {
         if self.exact { self.bytes == name } else { crate::glob_match(&self.bytes, name) }
     }
 }

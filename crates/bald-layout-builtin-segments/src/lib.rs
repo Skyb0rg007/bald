@@ -87,7 +87,7 @@ pub fn empty_rodata_start_ignored(
         })
         .is_some_and(|s| s.flags & SHF_WRITE == 0)
 }
-pub(crate) fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
+fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
     flags & SHF_TLS != 0
         || matches!(
             name,
@@ -819,7 +819,7 @@ pub fn headers_apart(
 pub fn orphan_placement(name: &[u8], section_start: &[(String, u64)]) -> bool {
     section_start.iter().any(|(n, _)| n.as_bytes() == name) && !bald_script_decls::default_script_section(name)
 }
-pub(crate) fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
+fn is_ld_relro(name: &[u8], flags: u64, now: bool) -> bool {
     is_relro(name, flags, now) || matches!(name, b".tdata" | b".tbss" | b".ctors" | b".dtors" | b".jcr")
 }
 pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
@@ -890,7 +890,7 @@ fn relro_base(
         }
     })
 }
-pub(crate) fn insert_data_position(
+fn insert_data_position(
     script: &bald_script_sections::Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],

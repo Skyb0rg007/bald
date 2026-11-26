@@ -61,7 +61,7 @@ pub fn header_loads(
 }
 
 /// Reuse the script's retention analysis across address-settling passes.
-pub fn header_loads_retained(
+fn header_loads_retained(
     outputs: &[OutputSection],
     order: &[OutputSectionId],
     rules: bald_layout_placement::SegmentRules,

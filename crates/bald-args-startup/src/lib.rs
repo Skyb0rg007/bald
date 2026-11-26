@@ -5,7 +5,7 @@ use std::path::PathBuf;
 /// Resolve GNU's explicit STARTUP before the universal CLI detects formats.
 /// Record the selected native pathname, so newly created earlier candidates
 /// invalidate reuse without changing ordinary links that have no STARTUP.
-pub(crate) fn resolve(state: &mut bald_args_state::ParseState<'_>, file: PathBuf) -> InputKind<'static> {
+fn resolve(state: &mut bald_args_state::ParseState<'_>, file: PathBuf) -> InputKind<'static> {
     let found =
         std::iter::once(file.clone())
             .chain(

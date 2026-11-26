@@ -62,7 +62,7 @@ impl CuResolver<'_> {
 }
 
 /// The compact-unwind mode that defers to an `__eh_frame` FDE.
-pub(crate) fn dwarf_mode(arch: Arch) -> u32 {
+fn dwarf_mode(arch: Arch) -> u32 {
     match arch {
         Arch::Arm64 => UNWIND_ARM64_MODE_DWARF,
         Arch::X86_64 => UNWIND_X86_64_MODE_DWARF,
@@ -148,7 +148,7 @@ fn sort_entries(entries: &mut Vec<UnwindEntry>) {
 /// gets a DWARF-mode entry naming it, and the end of each function starts
 /// an encoding-0 entry, which the next function's own entry overrides where
 /// they meet.
-pub fn complete_entries(
+fn complete_entries(
     inputs: &UnwindInfoInputs<'_>,
     mut entries: Vec<UnwindEntry>,
     mut end_off: u32,
@@ -247,7 +247,7 @@ fn finish(mut entries: Vec<UnwindEntry>, end_off: u32) -> (Vec<UnwindEntry>, u32
 
 /// The personality array: the image offset of each discovered
 /// personality's GOT slot, by its index.
-pub(crate) fn personalities(inputs: &UnwindInfoInputs<'_>) -> Result<Vec<u32>> {
+fn personalities(inputs: &UnwindInfoInputs<'_>) -> Result<Vec<u32>> {
     let &UnwindInfoInputs { imports, personality_indices: pers_idx, base, .. } = inputs;
     // The slot is the import GOT's for a
     // dylib's personality, the local GOT's for one defined here.

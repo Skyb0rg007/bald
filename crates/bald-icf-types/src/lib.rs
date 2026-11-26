@@ -118,7 +118,7 @@ impl FdeRef {
 
     /// The (first index, count) of a sorted table's relocations inside
     /// `offset..offset + len`.
-    pub fn range(relas: &Relocations<'_>, offset: u32, len: u32) -> (u32, u32) {
+    fn range(relas: &Relocations<'_>, offset: u32, len: u32) -> (u32, u32) {
         let start = u64::from(offset);
         let end = start + u64::from(len);
         let first = relas.partition_point(|rela| rela.r_offset < start);

@@ -39,7 +39,7 @@ impl FastCompletion {
         self.kind.store(Completion::Null as u8, Ordering::Relaxed);
     }
     #[inline]
-    pub(crate) fn kind(&self) -> Completion {
+    fn kind(&self) -> Completion {
         match self.kind.load(Ordering::Relaxed) {
             0 => Completion::None,
             1 => Completion::Fast,

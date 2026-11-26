@@ -491,7 +491,7 @@ impl Markers<'_> {
 
 /// Inline PLT operands name a call slot, not a general function-address slot.
 #[inline]
-pub(crate) fn inline_plt(rtype: u32) -> bool {
+fn inline_plt(rtype: u32) -> bool {
     matches!(
         rtype,
         R_PPC64_PLT16_LO

@@ -16,23 +16,23 @@ use rustc_hash::FxHashMap;
 /// A referenced section bound, defined once layout has placed the section.
 #[derive(Clone, Copy, Debug)]
 pub struct SectionBoundary {
-    pub(crate) name: NameId,
-    pub(crate) section: OutputSectionId,
-    pub(crate) end: bool,
+    name: NameId,
+    section: OutputSectionId,
+    end: bool,
 }
 
 /// A referenced segment bound, defined once layout has placed the segment.
 #[derive(Clone, Debug)]
 pub struct SegmentBoundary {
-    pub(crate) name: NameId,
-    pub(crate) segment: String,
-    pub(crate) end: bool,
+    name: NameId,
+    segment: String,
+    end: bool,
 }
 
 #[derive(Default)]
 pub struct Boundaries {
-    pub(crate) sections: Vec<SectionBoundary>,
-    pub(crate) segments: Vec<SegmentBoundary>,
+    sections: Vec<SectionBoundary>,
+    segments: Vec<SegmentBoundary>,
     deferred: Vec<(NameId, String, String, bool)>,
 }
 

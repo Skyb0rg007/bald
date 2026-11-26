@@ -32,14 +32,14 @@ fn constant(bytes: &[u8], at: &mut usize) -> Option<u64> {
 }
 
 pub struct Image<'a> {
-    pub bytes: &'a [u8],
+    bytes: &'a [u8],
     pub sections: Vec<Section>,
     /// Function imports by (module, name), in index order.
     pub imports: HashMap<(&'a str, &'a str), u32>,
     pub import_count: u32,
     pub types: bald_wasm_types::types::InputTypes,
     /// Each type's parameter count, for a plain function type.
-    pub params: Vec<Option<u32>>,
+    params: Vec<Option<u32>>,
     pub function_types: Vec<u32>,
     /// Each defined function's body: where its contents (after its size)
     /// start in the file, and how long they are.
@@ -52,7 +52,7 @@ pub struct Image<'a> {
     pub elements: Option<(u32, u32)>,
     pub globals: HashMap<&'a str, u32>,
     /// Active data segments: address, file offset of their bytes, length.
-    pub segments: Vec<(u64, usize, usize)>,
+    segments: Vec<(u64, usize, usize)>,
 }
 
 impl<'a> Image<'a> {

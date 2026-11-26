@@ -32,11 +32,11 @@ pub struct Printer<'t, 'a> {
     /// Mutable as libiberty's is: a function template's requires-clause
     /// moves after its parameters when first printed.
     pub tree: &'t mut Tree<'a>,
-    pub(crate) out: Vec<u8>,
+    out: Vec<u8>,
     llvm: bool,
     pub expression_context: bald_itanium_demangle_ast::ExpressionContext,
     last_char: u8,
-    pub(crate) failed: bool,
+    failed: bool,
     expression: fn(&mut Printer<'t, 'a>, Id),
     modifiers: Option<usize>,
     mods: Vec<Mod>,
@@ -94,7 +94,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.bytes(text.as_bytes());
     }
 
-    pub(crate) fn bytes(&mut self, text: &[u8]) {
+    fn bytes(&mut self, text: &[u8]) {
         if let Some(&last) = text.last() {
             self.last_char = last;
         }
@@ -108,7 +108,7 @@ impl<'t, 'a> Printer<'t, 'a> {
 
     /// The last character appended. Like libiberty's, it survives dropping
     /// an empty pack's ", ", which is why `X<A, B<C>>` prints `>>` there.
-    pub(crate) fn last(&self) -> u8 {
+    fn last(&self) -> u8 {
         self.last_char
     }
 
@@ -683,7 +683,7 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
     /// The template argument a template parameter names, indexing into a
     /// pack by the expansion being printed.
-    pub(crate) fn lookup(&mut self, param: Id) -> Option<Id> {
+    fn lookup(&mut self, param: Id) -> Option<Id> {
         let arg = self.lookup_raw(param)?;
         if self.kind(arg) == Kind::TemplateArgList {
             return index_arg(self.tree, Some(arg), self.pack_index);
@@ -949,7 +949,7 @@ impl<'t, 'a> Printer<'t, 'a> {
 }
 /// The `index`-th entry of a template argument list; a negative index
 /// names the whole list.
-pub(crate) fn index_arg(tree: &Tree<'_>, mut list: Option<Id>, index: i64) -> Option<Id> {
+fn index_arg(tree: &Tree<'_>, mut list: Option<Id>, index: i64) -> Option<Id> {
     if index < 0 {
         return list;
     }

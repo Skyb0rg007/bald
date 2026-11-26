@@ -227,7 +227,7 @@ fn retire_labels(path: &Path) -> Result<()> {
 }
 
 /// Unknown newly selected sources still require full linking to establish order.
-pub(crate) fn rebuild(context: &InputContext<'_>, changed: &[(&str, &[u8])]) -> Result<Option<Vec<u8>>> {
+fn rebuild(context: &InputContext<'_>, changed: &[(&str, &[u8])]) -> Result<Option<Vec<u8>>> {
     // A generic edit can change source ownership while preserving output bytes.
     // Retire that assumption before any output or input-cache commit can occur.
     invalidate_labels(context)?;

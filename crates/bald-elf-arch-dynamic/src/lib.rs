@@ -32,27 +32,27 @@ use bald_elf_types::{
 pub struct Dynamic {
     /// Dynamic relocation types: base-relative, GOT slot, PLT slot,
     /// symbolic word, copy, IFUNC resolver result.
-    pub(crate) relative: u32,
-    pub(crate) glob_dat: u32,
-    pub(crate) jump_slot: u32,
-    pub(crate) abs64: u32,
-    pub(crate) copy: u32,
-    pub(crate) irelative: u32,
+    relative: u32,
+    glob_dat: u32,
+    jump_slot: u32,
+    abs64: u32,
+    copy: u32,
+    irelative: u32,
     /// A symbol's thread-pointer-relative offset in a GOT slot
     /// (initial-exec against an imported thread-local).
-    pub(crate) tpoff: u32,
+    tpoff: u32,
     /// A 16-byte TLS descriptor (the loader installs a resolver returning
     /// the TP-relative offset); 0 or NONE where no scan asks for one.
-    pub(crate) tlsdesc: u32,
+    tlsdesc: u32,
     /// The module id and in-block offset halves of a tls_index.
-    pub(crate) dtpmod: u32,
-    pub(crate) dtpoff: u32,
+    dtpmod: u32,
+    dtpoff: u32,
     /// Bias applied to a DTV-relative TLS offset.
-    pub(crate) dtv_bias: u64,
+    dtv_bias: u64,
     /// Size of the PLT header (PLT0, the lazy-binding resolver trampoline)
     /// and of one lazy PLT entry.
-    pub(crate) plt0_size: u64,
-    pub(crate) plt_entry_size: u64,
+    plt0_size: u64,
+    plt_entry_size: u64,
 }
 
 /// What most rows share: no DTV bias and 16-byte PLT entries.
@@ -296,7 +296,7 @@ const PPC32: Dynamic = Dynamic {
 };
 
 #[inline]
-pub(crate) const fn dynamic(arch: Arch) -> &'static Dynamic {
+const fn dynamic(arch: Arch) -> &'static Dynamic {
     match arch {
         Arch::X86_64 => &X86_64,
         Arch::X86 => &I386,

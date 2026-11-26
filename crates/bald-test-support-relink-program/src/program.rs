@@ -184,7 +184,7 @@ impl Program {
         program
     }
 
-    pub(crate) fn new_name(&mut self, prefix: &str) -> String {
+    fn new_name(&mut self, prefix: &str) -> String {
         self.next_id += 1;
         format!("{prefix}{}", self.next_id)
     }
@@ -263,7 +263,7 @@ impl Program {
         names
     }
 
-    pub(crate) fn global(&self, name: &str) -> Option<&Global> {
+    fn global(&self, name: &str) -> Option<&Global> {
         self.units.iter().flat_map(|unit| unit.globals.iter()).find(|global| global.name == name)
     }
 

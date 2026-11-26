@@ -270,7 +270,7 @@ pub fn large_expansion_workers(
 
 /// Select a single pool from the full census already priced for large non-GC
 /// inputs. None denotes that this more expensive census was not collected.
-pub(crate) fn full_input_single_workers(
+fn full_input_single_workers(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
     bytes: Option<u64>,

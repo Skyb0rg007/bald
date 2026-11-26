@@ -241,7 +241,7 @@ fn live_relro(
             .then_some(bounds)
     })
 }
-pub(crate) fn assign(
+fn assign(
     inputs: AssignInputs<'_>,
     outsecs: &mut [OutputSection],
     plans: &[ScriptSecPlan],
@@ -580,9 +580,9 @@ impl InsertSymbols {
 /// Stable backend payloads and linker-added tails across address replay.
 pub struct ReplayGeometry {
     pub linker_made: Vec<bald_layout_script_types::LinkerMade>,
-    pub(crate) injected_tails: Vec<u64>,
+    injected_tails: Vec<u64>,
     /// Provisional payloads used only to predict headers before the first walk.
-    pub(crate) initial_nonempty: Vec<bool>,
+    initial_nonempty: Vec<bool>,
 }
 pub fn prepare_replay(
     (arch, omagic): (bald_elf_types::Arch, bool),

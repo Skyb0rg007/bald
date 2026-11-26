@@ -119,7 +119,7 @@ impl Cross {
         }
     }
 
-    pub(crate) fn new(prefix: &'static str, sysroot: &'static str, qemu: &'static str) -> Cross {
+    fn new(prefix: &'static str, sysroot: &'static str, qemu: &'static str) -> Cross {
         let dir = tempfile::tempdir().expect("tempdir");
         let bdir = dir.path().join("bdir");
         std::fs::create_dir_all(&bdir).unwrap();

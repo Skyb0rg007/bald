@@ -23,15 +23,15 @@ pub fn shape(object: &Object<'_>) -> u64 {
 #[derive(Default)]
 pub struct Slots<'a> {
     /// Each pair that holds a variable's module and its offset there.
-    pub(crate) pairs: FxHashMap<&'a [u8], u64>,
+    pairs: FxHashMap<&'a [u8], u64>,
     /// Each slot that holds a variable's offset from the thread pointer.
-    pub(crate) offsets: FxHashMap<&'a [u8], u64>,
+    offsets: FxHashMap<&'a [u8], u64>,
     /// The same of the variables no other module may define, which the
     /// loader is given no name for: by each one's offset in the library's
     /// own block. The pair of offset 0 holds the library's module for
     /// whatever reads its own block from the start.
-    pub(crate) own_pairs: FxHashMap<u64, u64>,
-    pub(crate) own_offsets: FxHashMap<u64, u64>,
+    own_pairs: FxHashMap<u64, u64>,
+    own_offsets: FxHashMap<u64, u64>,
     /// The thread-locals the loader has a name for: one of these is read
     /// through a slot of its name or, where the link read it another way
     /// (a GNU link reads initial-exec what any object reads so), not by a
@@ -39,7 +39,7 @@ pub struct Slots<'a> {
     pub named: FxHashSet<&'a [u8]>,
     /// Every pair, and every offset slot, of the library's own: what a
     /// template laid out afresh fills anew ([`Refills`]).
-    pub(crate) own: [Vec<u64>; 2],
+    own: [Vec<u64>; 2],
 }
 
 /// A slot of the library's own as a block laid out afresh leaves it: its
@@ -50,9 +50,9 @@ pub struct Slots<'a> {
 pub struct Own {
     pub slot: u64,
     pub pair: bool,
-    pub(crate) at: u64,
+    at: u64,
     pub made: bool,
-    pub(crate) gone: bool,
+    gone: bool,
 }
 
 /// What tells the loader of such a slot: the relocations at its address,
@@ -121,7 +121,7 @@ pub fn retell(image: &Image<'_>, own: &[Own], records: &mut Vec<Rela>, writes: &
 #[derive(Default)]
 pub struct Refills {
     given: [FxHashMap<Option<u64>, u64>; 2],
-    pub(crate) filled: Vec<Own>,
+    filled: Vec<Own>,
 }
 
 impl Refills {

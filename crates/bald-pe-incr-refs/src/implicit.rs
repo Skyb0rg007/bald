@@ -46,7 +46,7 @@ pub fn captures(object: &CoffObject<'_>, section: usize) -> Captures {
 
 /// Conservative instruction patterns, consulted only when code would move
 /// behind a public entry. Relocated operands name the retained entry normally.
-pub fn addresses(object: &CoffObject<'_>, section: usize) -> bool {
+fn addresses(object: &CoffObject<'_>, section: usize) -> bool {
     let bytes = object.section_data(&object.sections[section]);
     let relocated = bald_code_addresses::relocation_sites(
         object

@@ -21,7 +21,7 @@ pub fn parse_relocs(table: &[u8]) -> Option<Vec<(u64, u16)>> {
 }
 
 /// Whether `rva` lies in one of the sorted, disjoint `ranges`.
-pub(crate) fn in_ranges(ranges: &[(u64, u64)], rva: u64) -> bool {
+fn in_ranges(ranges: &[(u64, u64)], rva: u64) -> bool {
     let at = ranges.partition_point(|range| range.1 <= rva);
     ranges.get(at).is_some_and(|range| range.0 <= rva)
 }

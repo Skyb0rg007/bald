@@ -311,7 +311,7 @@ impl State {
         Self::staged(cache, self.stage(cache))
     }
     /// Recognize an output's state header without decoding its body.
-    pub fn identifies(bytes: &[u8], generation: &[u8; 16], output_size: u64) -> bool {
+    fn identifies(bytes: &[u8], generation: &[u8; 16], output_size: u64) -> bool {
         bytes.starts_with(MAGIC)
             && bytes.get(8..24) == Some(generation.as_slice())
             && bytes.get(24..32) == Some(output_size.to_le_bytes().as_slice())

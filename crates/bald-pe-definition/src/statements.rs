@@ -17,7 +17,7 @@ pub(crate) enum Block {
 }
 
 impl Block {
-    pub(crate) fn opened_by(token: &Token) -> Self {
+    fn opened_by(token: &Token) -> Self {
         if is_keyword(token, "EXPORTS") {
             Self::Exports
         } else if is_keyword(token, "SECTIONS") || is_keyword(token, "SEGMENTS") {

@@ -109,7 +109,7 @@ pub const FRAMING: usize = 1 + 5 + 1 + NAME.len();
 /// `len` bytes (its framing included): a quarter more and 64 KiB, rounded up
 /// to a step of quarter powers of two. A patch that grows CODE within a
 /// step leaves what follows where it was, as a full link of its objects does.
-pub fn code_span(len: usize) -> usize {
+fn code_span(len: usize) -> usize {
     let wanted = len + len / 4 + (64 << 10);
     let power = wanted.next_power_of_two() / 2;
     (4..=8).map(|quarters| power / 4 * quarters).find(|&span| span >= wanted).unwrap_or(wanted)

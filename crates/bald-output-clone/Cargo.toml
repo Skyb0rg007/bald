@@ -7,7 +7,6 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-patch-write = { path = "../bald-output-patch-write" }
 memmap2.workspace = true
 bald-output-stage = { path = "../bald-output-stage" }
 libc.workspace = true
@@ -18,3 +17,6 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+bald-output-patch-write = { path = "../bald-output-patch-write" }

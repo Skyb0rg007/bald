@@ -282,7 +282,7 @@ impl<'link> SharedObject<'link> {
     }
     /// Native script paths can name a DSO outside UTF-8; its fallback
     /// DT_NEEDED identity is an ELF byte string too.
-    pub fn parse_with_soname_bytes(
+    fn parse_with_soname_bytes(
         storage: &'link LinkStorage,
         name: String,
         fallback_soname: &[u8],

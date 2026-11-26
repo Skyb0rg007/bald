@@ -47,7 +47,7 @@ pub fn lto_unit<'link>(
     }))
 }
 /// A unit that joins the link only if it defines something still needed.
-pub(crate) fn lazy_unit<'link>(
+fn lazy_unit<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
     data: &'link [u8],
@@ -56,7 +56,7 @@ pub(crate) fn lazy_unit<'link>(
     lazy_unit_at(storage, name, data, (archive_name_len, rank), None)
 }
 /// A physical archive offset is retained only for members proven to be IR.
-pub(crate) fn lazy_unit_at<'link>(
+fn lazy_unit_at<'link>(
     storage: &'link LinkStorage,
     name: &'link str,
     data: &'link [u8],
@@ -151,7 +151,7 @@ fn lazy_scanned_unit_at<'link>(
 
 /// An object, or bitcode for an unconditional LTO unit.
 #[inline]
-pub(crate) fn eager_unit<'link>(
+fn eager_unit<'link>(
     storage: &'link LinkStorage,
     recorder: cache::CacheRecorder<'link>,
     name: &'link str,

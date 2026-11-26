@@ -877,7 +877,7 @@ impl PassInputs<'_> {
     }
     /// Removed addressed descriptions affect sizing but not following assignments.
     #[inline]
-    pub(crate) fn ignored_empty_address(&self, output: &OutputSection, stripped: bool) -> bool {
+    fn ignored_empty_address(&self, output: &OutputSection, stripped: bool) -> bool {
         !self.lld
             && stripped
             && output.size == 0
@@ -912,7 +912,7 @@ impl PassInputs<'_> {
             && bald_layout_script_types::output_description(self.layout.sections, output)
                 .is_some_and(|description| description.addr.is_none() && !self.body_symbols(description))
     }
-    pub(crate) fn retained_empty_output(&self, output: &OutputSection) -> bool {
+    fn retained_empty_output(&self, output: &OutputSection) -> bool {
         output.size == 0
             && self.lld
             && output.script_index().is_some_and(|command| self.empty_retention.keeps(self.layout.sections, command))

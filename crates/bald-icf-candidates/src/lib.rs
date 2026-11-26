@@ -93,7 +93,7 @@ impl AddressSignificance {
         let slot = self.slot(section);
         self.bits[slot / 64].fetch_or(1 << (slot % 64), Ordering::Relaxed);
     }
-    pub(crate) fn contains(&self, section: InputSectionId) -> bool {
+    fn contains(&self, section: InputSectionId) -> bool {
         let slot = self.slot(section);
         self.bits[slot / 64].load(Ordering::Relaxed) & 1 << (slot % 64) != 0
     }
@@ -507,7 +507,7 @@ fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -
 // Inline with global_target into the code loop; an unwind-record caller
 // would otherwise leave both as calls there.
 #[inline(always)]
-pub(crate) fn relocation_target(
+fn relocation_target(
     context: &RelocationContext<'_>,
     file: FileId,
     obj: &ObjectFile,

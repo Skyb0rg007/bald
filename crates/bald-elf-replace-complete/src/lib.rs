@@ -487,7 +487,7 @@ pub fn transitions<'s>(
 
 /// Whether the object `key` named `name` in the cached link or as a patch
 /// placed it.
-pub(crate) fn previously_named(shelf: &bald_elf_replace_inputs::Shelf<'_, '_, '_>, key: &str, name: &[u8]) -> bool {
+fn previously_named(shelf: &bald_elf_replace_inputs::Shelf<'_, '_, '_>, key: &str, name: &[u8]) -> bool {
     if let Some(record) = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
         return record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).any(|old| old == name);
     }

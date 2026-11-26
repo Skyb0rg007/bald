@@ -144,7 +144,7 @@ impl<'link> RawGroup<'link> {
         }
     }
 
-    pub(crate) fn pending(&mut self) -> Vec<Pending> {
+    fn pending(&mut self) -> Vec<Pending> {
         let Self::Script(_, _, scripts, _) = self else {
             return Vec::new();
         };
@@ -181,7 +181,7 @@ impl<'link> RawGroup<'link> {
         )
     }
 
-    pub(crate) fn insert(&mut self, at: usize, group: Self, last: u32) {
+    fn insert(&mut self, at: usize, group: Self, last: u32) {
         let bytes = group.object_bytes();
         let mut added = Vec::new();
         let mut directives = Vec::new();
@@ -201,7 +201,7 @@ impl<'link> RawGroup<'link> {
     }
 
     /// The last rank a script's entries took; zero for any other input.
-    pub(crate) fn last_rank(&self) -> u32 {
+    fn last_rank(&self) -> u32 {
         match self {
             RawGroup::Script(_, _, _, last) => *last,
             RawGroup::One(..) | RawGroup::Many(..) => 0,

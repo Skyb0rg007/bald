@@ -23,7 +23,7 @@ impl<'table> DefinitionSeed<'table> {
         Self { symbol: 0, reference: false, target: target.state, state }
     }
     /// A shared definition, bound only by default-visibility references.
-    pub(crate) fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: Definition) -> Self {
+    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>, state: Definition) -> Self {
         Self { symbol: 0, reference: false, target: target.shared_state(lazy), state }
     }
     pub fn read_at(&self, input: usize) -> bald_resolve_extract_queue::ReadDefinition<'table> {

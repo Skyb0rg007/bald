@@ -9,8 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-execution = { path = "../bald-execution" }
 bald-output-digest = { path = "../bald-output-digest" }
-bald-output-policy = { path = "../bald-output-policy" }
-libc.workspace = true
 rayon.workspace = true
 memmap2.workspace = true
 
@@ -19,3 +17,9 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-output-policy = { path = "../bald-output-policy" }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

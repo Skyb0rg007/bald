@@ -10,9 +10,9 @@ use anyhow::{Context, Result, bail};
 use bald_binary_read::leb128::read_uleb128;
 use bald_binary_write::write_uleb128;
 
-pub(crate) const TAG_FILE: u64 = 1;
+const TAG_FILE: u64 = 1;
 /// Tag_compatibility: a flag and a vendor name.
-pub(crate) const TAG_COMPATIBILITY: u64 = 32;
+const TAG_COMPATIBILITY: u64 = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {

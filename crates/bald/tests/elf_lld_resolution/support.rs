@@ -1,4 +1,7 @@
 //! Helpers shared by this binary's modules.
+// Most of this binary's modules run only on Linux; elsewhere their
+// helpers here go unused.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::output_ok;
@@ -70,7 +73,7 @@ impl Case {
         let dir = tmp.path().to_path_buf();
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::os::unix::fs::symlink(bald_executable(), bin.join("ld.lld")).unwrap();
+        bald_test_support_base::fs::make_file_link(bald_executable(), bin.join("ld.lld")).unwrap();
         Self { _tmp: tmp, dir, cflags }
     }
 

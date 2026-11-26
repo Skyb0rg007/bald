@@ -138,7 +138,7 @@ fn scan<'a>(oi: usize, object: &'a CoffObject<'a>, options: IcfOptions<'_>) -> R
     Ok(out)
 }
 
-pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Result<Vec<Vec<bool>>> {
+fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Result<Vec<Vec<bool>>> {
     let mut unique = Vec::with_capacity(objects.len());
     let mut section_names = Vec::with_capacity(objects.len());
     let mut aliases: FxHashMap<_, Vec<_>> = FxHashMap::default();
