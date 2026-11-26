@@ -1,7 +1,11 @@
+use crate::retained_link_fixture::{ARCHES, RetainedLinks};
+use crate::stub_reexport_reachability::{client_flags, document, library, referrer};
 use crate::support::macho_tools;
+use crate::tbd_json_target_recognition::json_schema_library;
 use bald_test_support_macho::lld_pairs::LldPairs;
 use bald_test_support_macho::macho::assert_success;
 use bald_test_support_macho::macho::ld64;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -91,6 +95,97 @@ fn client_lists_restrict_links_whatever_their_targets() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// A YAML client entry with empty `targets` applies to nothing; any entry
+/// naming targets, even foreign ones, makes the library client-restricted,
+/// with or without a YAML anchor on its install name.
+#[test]
+fn yaml_clients_ignore_empty_targets_and_keep_foreign_restrictions() {
+    if !macho_tools() {
+        return;
+    }
+    let t = RetainedLinks::new();
+    for arch in ARCHES {
+        let obj = referrer(&t, arch, "_foo");
+        for anchored in [false, true] {
+            for (clients, success) in [
+                ("  - targets: []\n    clients: [ Other ]\n", true),
+                (
+                    "  - targets: []\n    clients: [ Allowed ]\n  - targets: [ arm64-ios ]\n    clients: [ Other ]\n",
+                    false,
+                ),
+                ("  - targets: [ arm64-ios ]\n    clients: [ Allowed ]\n", true),
+                ("  - targets: [ arm64-ios ]\n    clients: [ Other ]\n", false),
+            ] {
+                let mut text = format!(
+                    "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: /root\nexports:\n  \
+                     - targets: [ {arch}-macos ]\n    symbols: [ _foo ]\nallowable-clients:\n{clients}...\n"
+                );
+                if anchored {
+                    text = text.replace("install-name: /root", "install-name: &root /root");
+                }
+                t.check_stub(&text, &[&obj], &client_flags(arch), success, None);
+            }
+        }
+    }
+}
+
+/// JSON `allowable_clients` entries with empty `targets` apply to nothing;
+/// the others restrict the whole library whatever their targets. An
+/// inlined re-exported library's own client list does not restrict its
+/// parent's clients.
+#[test]
+fn json_clients_ignore_empty_targets_and_restrict_the_library() {
+    if !macho_tools() {
+        return;
+    }
+    let t = RetainedLinks::new();
+    for arch in ARCHES {
+        let obj = referrer(&t, arch, "_foo");
+        let target = format!("{arch}-macos");
+        for (clients, success) in [
+            (json!([]), true),
+            (json!([{"clients": ["Other"]}]), false),
+            (json!([{"clients": ["Allowed"]}]), true),
+            (json!([{"targets": [], "clients": ["Other"]}]), true),
+            (json!([{"clients": ["Other"]}, {"targets": [], "clients": ["Allowed"]}]), false),
+            (json!([{"targets": ["arm64-ios"], "clients": ["Other"]}]), false),
+        ] {
+            let mut root = library("/usr/lib/libRoot.dylib", &target, Some("_foo"));
+            root["allowable_clients"] = clients;
+            t.check_stub(&document(root, vec![]), &[&obj], &client_flags(arch), success, Some("not an allowed client"));
+        }
+        for selector in [json!([]), json!(["arm64-ios"]), Value::Null, json!([17])] {
+            let mut root = library("/usr/lib/libRoot.dylib", &target, None);
+            root["reexported_libraries"] = json!([{"names": ["/usr/lib/libChild.dylib"]}]);
+            let mut child = library("/usr/lib/libChild.dylib", &target, Some("_foo"));
+            child["allowable_clients"] = json!([{"targets": selector, "clients": ["Other"]}]);
+            t.check_stub(&document(root, vec![child]), &[&obj], &client_flags(arch), true, None);
+        }
+    }
+}
+
+/// A valid JSON library restricted to client `Allowed` links only as that
+/// client, also after a denied link.
+#[test]
+fn json_client_restriction_admits_only_its_client() {
+    if !macho_tools() {
+        return;
+    }
+    let t = RetainedLinks::new();
+    for arch in ARCHES {
+        let obj = referrer(&t, arch, "_foo");
+        let mut root = json_schema_library(arch);
+        root["allowable_clients"] = json!([{"clients": ["Allowed"]}]);
+        let text = json!({"tapi_tbd_version": 5, "main_library": root}).to_string();
+        for client in ["Allowed", "Denied", "Allowed"] {
+            let mut flags = client_flags(arch);
+            flags.truncate(flags.len() - 3);
+            flags.extend(["-no_uuid", "-client_name", client]);
+            t.check_stub(&text, &[&obj], &flags, client == "Allowed", None);
         }
     }
 }
