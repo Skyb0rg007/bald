@@ -1582,8 +1582,9 @@ Bald links wasm32/wasm64 through `bald --wasm`, `bald -m wasm32`,
 links, full LTO and ThinLTO, shared memory, per-thread TLS, relocatable
 output, shared libraries and PIE main executables.
 `scripts/package-wasm-toolchain.py` builds a relocatable installation
-including the SDK's LTO runtime. With `--incremental` or a named
-`BALD_CACHE`, unchanged relinks write nothing and same-size body edits are
+including the SDK's LTO runtime. Incremental links (the default unless `-O2`
+or above or `--strip-all` is given) and links with a named `BALD_CACHE` keep
+a cache beside the output: unchanged relinks write nothing and same-size body edits are
 patched in place. See [the WebAssembly backend
 documentation](../crates/bald-wasm/README.md).
 
