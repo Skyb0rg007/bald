@@ -18,11 +18,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// What the script assigned: each symbol's address, and the section ld
 /// gives it.
 pub struct Symbols {
-    pub(crate) type_choices: Option<Box<bald_script_type_choices::Choices>>,
+    type_choices: Option<Box<bald_script_type_choices::Choices>>,
     pub memory_cursor: u64,
     pub warnings: Vec<String>,
-    pub(crate) values: FxHashMap<Vec<u8>, u64>,
-    pub(crate) sections: FxHashMap<Vec<u8>, SymbolSection>,
+    values: FxHashMap<Vec<u8>, u64>,
+    sections: FxHashMap<Vec<u8>, SymbolSection>,
     pub note_offsets: Vec<(OutputSectionId, u64, u64)>,
 }
 

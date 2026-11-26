@@ -173,7 +173,7 @@ pub fn finish_hash_stream(mut out: Vec<u8>, bitmap: [u32; 129], buckets: Vec<u8>
 }
 
 pub struct GlobalRecord<'a> {
-    pub(crate) hash: u64,
+    hash: u64,
     pub record: &'a [u8],
     pub name: &'a [u8],
     pub kind: u16,

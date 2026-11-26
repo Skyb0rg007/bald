@@ -82,7 +82,7 @@ impl CieEncoding {
         (offset != 0).then_some(offset)
     }
 }
-pub fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
+fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
     parse_cie_for(cie_bytes, absptr, false)
 }
 

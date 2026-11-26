@@ -91,7 +91,7 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     name
 }
 
-pub(crate) fn small_target(machine: u16) -> bool {
+fn small_target(machine: u16) -> bool {
     matches!(
         machine,
         bald_elf_types::EM_RISCV

@@ -101,7 +101,7 @@ pub fn fed_sections(outsecs: &[OutputSection], placements: &[&mut [Placement]]) 
 }
 
 /// Resolve explicit input ownership before implicit same-name hosting.
-pub(crate) fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], section: usize) -> Option<usize> {
+fn absorbed_into(sc: &Sections, outsecs: &[OutputSection], fed: &[bool], section: usize) -> Option<usize> {
     let o = &outsecs[section];
     if let Some(host) = outsecs[section].combined_host() {
         return Some(host.index());

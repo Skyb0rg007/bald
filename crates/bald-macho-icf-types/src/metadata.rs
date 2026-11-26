@@ -18,7 +18,7 @@ pub struct MetadataRange {
 
 impl MetadataRange {
     #[inline]
-    pub(crate) fn bytes<'a>(&self, object: &'a MachoObject) -> &'a [u8] {
+    fn bytes<'a>(&self, object: &'a MachoObject) -> &'a [u8] {
         &object.section_bytes(&object.sections[self.section.index()])[self.start as usize..self.end as usize]
     }
 
@@ -133,7 +133,7 @@ impl MetadataRange {
         Some([read_u64_le(bytes, 0)?, read_u64_le(bytes, 8)?, field | (u64::from(r.r_info & 0xff00_0000) << 32)])
     }
 
-    pub(crate) fn shape(&self, object: &MachoObject) -> u64 {
+    fn shape(&self, object: &MachoObject) -> u64 {
         let mut seed = hash(0x7d37_c013, u64::from(self.end - self.start));
         for chunk in self.chunks(object) {
             seed = hash_bytes(seed, chunk);
@@ -144,7 +144,7 @@ impl MetadataRange {
         seed
     }
 
-    pub(crate) fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
+    fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
         let (asec, bsec) = (&a.sections[self.section.index()], &b.sections[other.section.index()]);
         self.end != 0
             && other.end != 0

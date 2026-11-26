@@ -1,5 +1,5 @@
 /// A cached name or a reference introduced by an earlier patch may bind.
-pub fn may_reference(
+pub(crate) fn may_reference(
     shelf: &bald_elf_replace_inputs::Shelf<'_, '_, '_>,
     names: &rustc_hash::FxHashSet<Vec<u8>>,
 ) -> bool {
@@ -9,7 +9,7 @@ pub fn may_reference(
 }
 
 /// `previously_named` (`bald_elf_replace_complete`) for any of `keys`: the objects' names gathered once.
-pub fn named_before<'k>(
+pub(crate) fn named_before<'k>(
     shelf: &'k bald_elf_replace_inputs::Shelf<'_, '_, '_>,
     keys: impl Iterator<Item = &'k str>,
 ) -> impl Fn(&[u8]) -> bool + 'k {

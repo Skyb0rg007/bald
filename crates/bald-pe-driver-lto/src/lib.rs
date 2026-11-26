@@ -31,7 +31,7 @@ pub fn first_gcc_lto_slim<'a, T: std::ops::Deref<Target = coff::CoffObject<'a>> 
 /// A GCC `-flto` object without `-ffat-lto-objects`: GIMPLE in `.gnu.lto_*`
 /// sections, no code, and GCC's `__gnu_lto_slim` marker (`___gnu_lto_slim`
 /// on i386).
-pub fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
+fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
     (0..object.sections.len()).any(|index| object.section_name_at(index).starts_with(b".gnu.lto_"))
         && object.symbols.iter().any(|symbol| {
             let name = object.symbol_name(symbol);

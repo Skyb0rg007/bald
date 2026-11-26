@@ -32,7 +32,7 @@ pub fn supports_platform(data: &[u8], expected: u32) -> Result<bool> {
 
 /// Validate the complete declared command table before reading any command
 /// payload. The returned prefix includes the header and ends at sizeofcmds.
-pub(crate) fn load_commands<'a>(data: &'a [u8], header: &MachHeader64) -> Result<&'a [u8]> {
+fn load_commands<'a>(data: &'a [u8], header: &MachHeader64) -> Result<&'a [u8]> {
     let end = array_bounds(data, 32, header.sizeofcmds as usize, 1, "load commands")?;
     let commands = &data[..end];
     let mut offset = 32;

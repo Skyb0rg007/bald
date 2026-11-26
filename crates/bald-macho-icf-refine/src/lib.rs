@@ -7,11 +7,7 @@ use bald_macho_icf_types::{Candidates, RefinementTarget, hash};
 pub fn fold(objects: &[MachoObject], candidates: Candidates) -> Folds {
     fold_reusing(objects, candidates, None)
 }
-pub(crate) fn fold_reusing(
-    objects: &[MachoObject],
-    candidates: Candidates,
-    reuse: Option<&bald_relink_reuse::Session>,
-) -> Folds {
+fn fold_reusing(objects: &[MachoObject], candidates: Candidates, reuse: Option<&bald_relink_reuse::Session>) -> Folds {
     let Candidates { atoms, prepared, unwind } = candidates;
     let mut folds = Folds::default();
     let has_plain = unwind.iter().any(|object| !object.plain.is_empty());

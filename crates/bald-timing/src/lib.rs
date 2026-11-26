@@ -7,16 +7,16 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct PhaseSample {
-    pub(crate) name: String,
-    pub(crate) wall_ns: u64,
+    name: String,
+    wall_ns: u64,
     /// CPU charged to Bald and all reaped descendants during this phase.
-    pub(crate) cpu_ns: u64,
+    cpu_ns: u64,
     /// The descendant-only portion of `cpu_ns` (principally LTO compilers).
-    pub(crate) child_cpu_ns: u64,
+    child_cpu_ns: u64,
     /// Minor faults charged to Bald and all reaped descendants.
-    pub(crate) minor_faults: u64,
-    pub(crate) arena_bytes: u64,
-    pub(crate) total_wall_ns: u64,
+    minor_faults: u64,
+    arena_bytes: u64,
+    total_wall_ns: u64,
 }
 
 pub struct Timer {

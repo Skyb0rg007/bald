@@ -99,7 +99,7 @@ impl<'a> Cursor<'a> {
 }
 
 impl State {
-    pub fn encode(&self) -> Vec<u8> {
+    fn encode(&self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         word(&mut out, self.output.0);
         word(&mut out, self.output.1);
@@ -140,7 +140,7 @@ impl State {
     }
 
     /// `None` for anything but a complete state of this version.
-    pub fn decode(bytes: &[u8]) -> Option<Self> {
+    fn decode(bytes: &[u8]) -> Option<Self> {
         let mut input = Cursor(bytes.strip_prefix(MAGIC.as_slice())?);
         let output = (input.word()?, input.word()?);
         let memory = (input.word()?, input.word()?);
@@ -200,7 +200,7 @@ impl State {
 /// The memory room of an image whose data starts at `global_base`, or after
 /// a stack of `stack_first` bytes, or at 1024, and ends at `data_end`
 /// (`bald_wasm_room::memory_end`).
-pub fn memory_room(global_base: Option<u64>, stack_first: Option<u64>, data_end: u64) -> (u64, u64) {
+fn memory_room(global_base: Option<u64>, stack_first: Option<u64>, data_end: u64) -> (u64, u64) {
     let start = global_base.unwrap_or(stack_first.unwrap_or(1024));
     (data_end, bald_wasm_room::memory_end(start, data_end))
 }

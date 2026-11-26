@@ -10,7 +10,7 @@ pub struct RegionChecks {
 }
 impl RegionChecks {
     /// Match GNU's first failing section per region, then report final totals.
-    pub(crate) fn check(&mut self, region: &Region, index: usize, section: &[u8]) {
+    fn check(&mut self, region: &Region, index: usize, section: &[u8]) {
         let end = u128::from(region.origin) + u128::from(region.length);
         if u128::from(region.cursor) <= end {
             return;
@@ -100,7 +100,7 @@ impl RegionChecks {
     }
 }
 /// An address below the region is invalid even if its end would fit.
-pub(crate) fn check_start(region: &Region, address: u64, section: &[u8]) -> Result<()> {
+fn check_start(region: &Region, address: u64, section: &[u8]) -> Result<()> {
     if address < region.origin {
         return Err(bald_error::invalid_invocation(format!(
             "linker script: address {address:#x} of section `{}' is not within region `{}'",
@@ -158,7 +158,7 @@ pub fn implicit_region(
 /// the region its attributes select (`implicit`). A section with no script
 /// anchor (a positional script's default-owned one) takes that region before
 /// the current one, as GNU's lang_memory_default does.
-pub(crate) fn orphan_region(
+fn orphan_region(
     script: &bald_script_sections::Sections,
     regions: &[Region],
     anchor: Option<i64>,
@@ -333,7 +333,7 @@ pub fn orphan_in(
 }
 
 /// Bind a script dot using the same empty-output policy as region placement.
-pub(crate) fn bind_dot(
+fn bind_dot(
     dots: &mut bald_script_symbol_types::offsets::DotSections,
     inputs: &bald_layout_script_state::PassInputs<'_>,
     outputs: &[bald_layout_merge_types::OutputSection],
@@ -467,7 +467,7 @@ pub fn insert_entry(
 }
 
 /// Replayed GNU INSERT statements may advance the next builtin description.
-pub(crate) fn resume_default(
+fn resume_default(
     inputs: &bald_layout_script_state::PassInputs<'_>,
     outputs: &[bald_layout_merge_types::OutputSection],
     section: usize,
@@ -503,7 +503,7 @@ pub(crate) fn resume_default(
 }
 
 /// Transfer a group's final dot statement to the following builtin output.
-pub(crate) fn trailing_insert_dot(
+fn trailing_insert_dot(
     inputs: &bald_layout_script_state::PassInputs<'_>,
     outputs: &[bald_layout_merge_types::OutputSection],
     section: usize,
@@ -555,7 +555,7 @@ fn text_prefix(
 }
 
 /// GNU advances a load-region cursor only for addresses within that region.
-pub(crate) fn contains_address(region: &Region, address: u64) -> bool {
+fn contains_address(region: &Region, address: u64) -> bool {
     (region.origin..region.origin.saturating_add(region.length)).contains(&address)
 }
 
@@ -583,7 +583,7 @@ pub fn load_history(
     })
 }
 /// LLD spends the load region independently of an inherited LMA offset.
-pub(crate) fn load_cursor(
+fn load_cursor(
     section: &bald_layout_merge_types::OutputSection,
     output: Option<&bald_script_sections::OutputSection>,
     region: &bald_script_symbol_types::snapshots::Region,

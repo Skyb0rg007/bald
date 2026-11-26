@@ -67,7 +67,7 @@ pub fn selected(script: &Sections) -> bool {
 
 /// One owning input matched by the default selector already fits the single
 /// block allocator. Keep it there, including large file-qualified scripts.
-pub(crate) fn requires_storage(script: &Sections, files: &[FileRef], resolution: &Resolution) -> bool {
+fn requires_storage(script: &Sections, files: &[FileRef], resolution: &Resolution) -> bool {
     if class_common(script) {
         return true;
     }
@@ -147,7 +147,7 @@ fn script_commons(script: &Sections, resolution: &Resolution) -> Vec<(GlobalId, 
 }
 
 /// Materialize selected COMMON and original storage read by script self assignments.
-pub(crate) fn materialize<'link>(
+fn materialize<'link>(
     storage: &'link LinkStorage,
     script: Option<&Sections>,
     files: &mut Vec<FileRef<'link>>,

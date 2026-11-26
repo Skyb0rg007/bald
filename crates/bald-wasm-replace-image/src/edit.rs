@@ -6,7 +6,7 @@ use bald_wasm_room::uleb;
 /// Bytes to write: (file offset, bytes).
 pub type Writes = Vec<(u64, Vec<u8>)>;
 
-pub fn leb(out: &mut Vec<u8>, mut value: u64) {
+pub(crate) fn leb(out: &mut Vec<u8>, mut value: u64) {
     loop {
         let byte = (value & 0x7f) as u8;
         value >>= 7;

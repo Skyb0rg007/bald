@@ -146,7 +146,7 @@ pub struct Header<'a> {
     pub parent_label: u32,
     pub parent_name: u32,
     pub cu_name: u32,
-    pub(crate) offsets: [usize; 9],
+    offsets: [usize; 9],
     pub payload: Cow<'a, [u8]>,
 }
 

@@ -3,7 +3,7 @@
 pub mod allocator;
 pub mod build;
 pub mod bundle;
-pub(crate) mod flags;
+mod flags;
 pub mod options;
 pub mod sdk;
 pub mod sources;

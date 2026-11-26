@@ -217,7 +217,7 @@ fn symbol_key(elf: &Elf<'_>, table: &Symbols, i: usize) -> String {
     )
 }
 
-pub(crate) fn model(data: &[u8]) -> Result<Model> {
+fn model(data: &[u8]) -> Result<Model> {
     let elf = Elf::parse(data)?;
     let mut m = Model::default();
     let mut seen: FxHashMap<&str, usize> = FxHashMap::default();

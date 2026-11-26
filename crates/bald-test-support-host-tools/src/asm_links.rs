@@ -112,7 +112,7 @@ impl AsmLinks {
         [crate::gnu_ld(), reference_lld_path(Flavor::LdLld), self.bald("bald"), self.bald("ld.lld")]
     }
 
-    pub fn is_bald(&self, linker: &Path) -> bool {
+    fn is_bald(&self, linker: &Path) -> bool {
         linker.starts_with(self.dir.path())
     }
 
@@ -170,7 +170,7 @@ impl AsmLinks {
         assert!(observed.windows(2).all(|pair| pair[0] == pair[1]), "{linkers:?} {args:?}: {observed:?}");
     }
 
-    pub fn readelf(&self, flags: &str) -> String {
+    fn readelf(&self, flags: &str) -> String {
         readelf_stdout(&[flags], &self.path("out"))
     }
 

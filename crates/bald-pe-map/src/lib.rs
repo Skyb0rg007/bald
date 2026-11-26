@@ -111,7 +111,7 @@ struct Line<'a> {
 
 /// The map text. `names` are `display_names`; `guard_cf` raises code
 /// alignment as the layout did.
-pub(crate) fn write<'a>(
+fn write<'a>(
     objects: &'a [CoffObject<'a>],
     names: &[String],
     prepared: &Prepared<'_>,

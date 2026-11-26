@@ -45,9 +45,9 @@ pub struct EndbrLayout<'a, 'link> {
 /// runs while the image is being written.
 #[derive(Default)]
 pub struct References {
-    pub(crate) kept: Vec<usize>,
-    pub(crate) hard: Vec<usize>,
-    pub(crate) owners: Vec<Vec<bald_elf_incr_endbr_codec::Reference>>,
+    kept: Vec<usize>,
+    hard: Vec<usize>,
+    owners: Vec<Vec<bald_elf_incr_endbr_codec::Reference>>,
 }
 fn referenced(layout: EndbrLayout<'_, '_>, record: bool) -> References {
     if !record {

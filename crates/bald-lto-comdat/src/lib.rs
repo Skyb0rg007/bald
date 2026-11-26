@@ -44,7 +44,7 @@ pub struct IrInput<'a> {
     pub keys: &'a [(usize, Vec<u8>)],
 }
 impl<'a> IrInput<'a> {
-    pub(crate) fn key(&self, symbol: usize) -> &'a [u8] {
+    fn key(&self, symbol: usize) -> &'a [u8] {
         self.keys
             .binary_search_by_key(&symbol, |(index, _)| *index)
             .map_or_else(|_| self.symbols[symbol].name.as_slice(), |at| self.keys[at].1.as_slice())

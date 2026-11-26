@@ -186,7 +186,7 @@ pub fn import_stream(machine: u16, dll: &str, thunks: &[ImportThunk]) -> Result<
 }
 
 /// Each DBI module's name and stream.
-pub fn modules(dbi: &[u8]) -> Result<Vec<(String, u16)>> {
+pub(crate) fn modules(dbi: &[u8]) -> Result<Vec<(String, u16)>> {
     let count = bald_pdb_incremental_edits::edits::module_count(dbi)?;
     let mut out = Vec::with_capacity(count);
     let mut at = 64;
@@ -202,7 +202,7 @@ pub fn modules(dbi: &[u8]) -> Result<Vec<(String, u16)>> {
 
 /// Whether module `i` of `modules` is an import thunks' one: `Import:<dll>`,
 /// or the stream-less `<dll>` before it.
-pub(crate) fn is_import(modules: &[(String, u16)], i: usize) -> bool {
+fn is_import(modules: &[(String, u16)], i: usize) -> bool {
     let (name, stream) = &modules[i];
     name.starts_with("Import:")
         || (*stream == u16::MAX

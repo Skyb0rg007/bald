@@ -14,7 +14,7 @@ use bald_elf_types::{
 
 pub struct Object<'a> {
     pub elf: Elf<'a>,
-    pub(crate) symtab: usize,
+    symtab: usize,
     pub symbols: Vec<Symbol>,
     /// Each section's relocation table, if it has one.
     pub relocations: Vec<Option<usize>>,

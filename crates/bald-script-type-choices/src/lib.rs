@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 pub type Choices = FxHashMap<AssignId, Option<Name>>;
 
 #[expect(clippy::wildcard_enum_match_arm)]
-pub(crate) fn needed(expr: &Expr) -> bool {
+fn needed(expr: &Expr) -> bool {
     match expr {
         Expr::Cond(..) | Expr::SegmentStart(..) => true,
         Expr::Absolute(inner) | Expr::Align(Some(inner), _) => needed(inner),

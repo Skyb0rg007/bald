@@ -17,7 +17,7 @@ pub fn parse(text: &str) -> bald_error::Result<Script> {
 }
 
 /// Parse a script, resolving `INCLUDE "file"` through `load`.
-pub fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
+fn parse_with(text: &str, load: Option<&IncludeLoader<'_>>) -> bald_error::Result<Script> {
     bald_script_parse::parse_with(text, load)
 }
 

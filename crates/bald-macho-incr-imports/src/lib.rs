@@ -29,10 +29,10 @@ type Contents = (Vec<(u64, Vec<u8>)>, Vec<(u64, Fixup)>);
 
 /// Where the link found dylibs: the SDK, and `-dylib_file` overrides.
 pub struct DylibSearch<'a> {
-    pub(crate) syslibroot: &'a [PathBuf],
-    pub(crate) implicit_dylibs: bool,
+    syslibroot: &'a [PathBuf],
+    implicit_dylibs: bool,
     pub platform: u32,
-    pub(crate) overrides: &'a [(String, PathBuf)],
+    overrides: &'a [(String, PathBuf)],
     min_os: Option<u32>,
     loader: Option<&'a std::path::Path>,
     recorded: std::cell::OnceCell<FxHashMap<String, Option<PathBuf>>>,
@@ -380,7 +380,7 @@ pub fn unexported(
 }
 
 /// Each of `names` with the ordinal of the dylib it binds to.
-pub(crate) fn providers(
+fn providers(
     context: &InputContext<'_>,
     image: &OutputImage,
     search: &DylibSearch<'_>,

@@ -8,7 +8,7 @@ use bald_layout_script_types::OutSecs;
 use rustc_hash::FxHashMap;
 
 pub const FLAG: u64 = 0x0100_0000;
-pub(crate) const SEGMENT_BASE: u32 = 0x6474_e555;
+const SEGMENT_BASE: u32 = 0x6474_e555;
 
 type GroupKey<'a> = (&'a [u8], u64, u32, u16, Option<OutputSectionId>);
 #[derive(Default)]

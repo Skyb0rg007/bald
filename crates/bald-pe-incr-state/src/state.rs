@@ -239,7 +239,7 @@ impl<'proof> State<'proof> {
 
     /// Whether anything but its definer may use the name: conservatively
     /// true for names patches defined.
-    pub(crate) fn is_used(&self, key: u128) -> bool {
+    fn is_used(&self, key: u128) -> bool {
         if self.referenced.binary_search_by_key(&key, |r| r.0).is_ok()
             || self.added.binary_search_by_key(&key, |entry| entry.key).is_ok()
         {

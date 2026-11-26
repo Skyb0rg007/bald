@@ -187,7 +187,7 @@ impl MemoryPolicy {
         index < 64
     }
 
-    pub(crate) fn layout_prepopulate_mib(self, total_input_bytes: u64) -> usize {
+    fn layout_prepopulate_mib(self, total_input_bytes: u64) -> usize {
         let predicted_mib = total_input_bytes
             .saturating_div(4)
             .saturating_add(total_input_bytes.saturating_div(8))

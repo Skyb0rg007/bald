@@ -13,7 +13,7 @@ fn sleb(bytes: &[u8], at: &mut usize) -> Option<i64> {
 }
 
 /// Every rebased location, as (segment, offset).
-pub(crate) fn decode_rebases(stream: &[u8]) -> Option<Vec<(u8, u64)>> {
+fn decode_rebases(stream: &[u8]) -> Option<Vec<(u8, u64)>> {
     let mut out = Vec::new();
     let (mut at, mut segment, mut offset) = (0, 0u8, 0u64);
     while at < stream.len() {

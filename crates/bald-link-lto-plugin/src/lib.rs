@@ -34,7 +34,7 @@ impl OutputKind {
     pub fn is_relocatable(self) -> bool {
         matches!(self, Self::Relocatable)
     }
-    pub(crate) fn is_final_executable(self) -> bool {
+    fn is_final_executable(self) -> bool {
         matches!(self, Self::Executable | Self::Pie)
     }
 }
@@ -82,7 +82,7 @@ pub fn requested(input_context: &InputContext<'_>, raw: &[RawInput<'_>], config:
 /// environment that compiler drivers normally supply on our behalf. `None`
 /// when no plugin was named and every IR input also has machine code, or
 /// the plugin found for it declined to load.
-pub(crate) fn load_plugin<'link>(
+fn load_plugin<'link>(
     input_context: &InputContext<'link>,
     raw: &[RawInput<'link>],
     config: PluginOptions<'_>,

@@ -40,7 +40,7 @@ impl Relocations {
     pub fn is_compact(&self) -> bool {
         matches!(self.0, Storage::Compact(_))
     }
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
 

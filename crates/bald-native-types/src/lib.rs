@@ -21,7 +21,7 @@ impl CliFailure {
         Self::new(bald_error::categorize(kind, error)).with_exit_code(exit_code)
     }
 
-    pub(crate) fn with_exit_code(self, exit_code: i32) -> Self {
+    fn with_exit_code(self, exit_code: i32) -> Self {
         Self { exit_code, ..self }
     }
 

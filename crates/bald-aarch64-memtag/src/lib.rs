@@ -7,9 +7,9 @@ use bald_layout_placement::Placement;
 use bald_layout_script_types::{OutSecs, ScriptWrite};
 use bald_resolve_types::Resolution;
 
-pub(crate) const STATIC: u32 = 0x7000_0007;
-pub(crate) const DYNAMIC: u32 = 0x7000_0008;
-pub(crate) const NAME: &[u8] = b".memtag.globals.dynamic";
+const STATIC: u32 = 0x7000_0007;
+const DYNAMIC: u32 = 0x7000_0008;
+const NAME: &[u8] = b".memtag.globals.dynamic";
 #[derive(Clone)]
 pub struct State {
     pub section: OutputSectionId,

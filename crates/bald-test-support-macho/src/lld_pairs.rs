@@ -17,7 +17,7 @@ pub const N_OSO: u8 = 0x66;
 
 /// A linked image, read from its bytes.
 pub struct Image {
-    pub data: Vec<u8>,
+    data: Vec<u8>,
 }
 
 impl Image {
@@ -123,7 +123,7 @@ impl LldPairs {
 
     /// A TAPI v4 stub installed as `/usr/lib/libZ6.dylib` for `targets`,
     /// with `body` after its install name.
-    pub fn stub_for(&self, targets: &str, body: &str) -> PathBuf {
+    fn stub_for(&self, targets: &str, body: &str) -> PathBuf {
         let path = self.path(&format!("lib{}.tbd", self.next()));
         let text = format!(
             "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {targets} ]\ninstall-name: /usr/lib/libZ6.dylib\n{body}...\n"

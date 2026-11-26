@@ -11,7 +11,7 @@ pub mod needed;
 /// boundary bytes, mixed with one multiply. Deliberately NOT a full-name
 /// hash: most DSO names cannot match a regular definition.
 #[inline]
-pub(crate) fn quick_tag(name: &[u8]) -> u64 {
+fn quick_tag(name: &[u8]) -> u64 {
     let n = name.len();
     let (a, b) = if n >= 8 {
         (u64::from_le_bytes(name[..8].try_into().unwrap()), u64::from_le_bytes(name[n - 8..].try_into().unwrap()))

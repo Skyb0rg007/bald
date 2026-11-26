@@ -18,14 +18,14 @@ const MAGIC: &[u8; 8] = b"BALDKEPT";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     /// The addresses (start, size) of the sections on a chain, sorted.
-    pub(crate) ranges: Vec<(u64, u64)>,
+    ranges: Vec<(u64, u64)>,
     /// Objects on a chain by a section with no address of its own (one the
     /// link folded into another, or an empty one), or by none of their
     /// sections: each by the first `.symtab` entry of its local symbols.
-    pub(crate) owners: Vec<u32>,
+    owners: Vec<u32>,
     /// Where each table the chains are for starts, sorted: a table the
     /// image has that is not among them was not looked at.
-    pub(crate) tables: Vec<u64>,
+    tables: Vec<u64>,
 }
 
 fn path(cache: &Path) -> PathBuf {

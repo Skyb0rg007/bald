@@ -7,7 +7,7 @@ use std::sync::Mutex;
 #[derive(Debug)]
 pub struct Saved {
     directory: tempfile::TempDir,
-    pub(crate) output: PathBuf,
+    output: PathBuf,
     target: PathBuf,
     modules: Mutex<Vec<(PathBuf, PathBuf)>>,
     rounds: Mutex<Vec<PathBuf>>,

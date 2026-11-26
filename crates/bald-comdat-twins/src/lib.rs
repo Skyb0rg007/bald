@@ -96,7 +96,7 @@ pub fn twins<'link>(
 pub mod placed;
 
 /// BFD follows discarded copies only when their defined symbol names agree.
-pub fn matching_symbols(a: FileRef<'_>, ai: usize, b: FileRef<'_>, bi: usize) -> bool {
+fn matching_symbols(a: FileRef<'_>, ai: usize, b: FileRef<'_>, bi: usize) -> bool {
     fn names(file: FileRef<'_>, section: usize) -> Vec<(&[u8], u8, u8)> {
         let mut names: Vec<_> = file
             .symbols

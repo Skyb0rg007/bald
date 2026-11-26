@@ -6,7 +6,7 @@ use bald_wasm_binary::binary::{Reader, uint};
 use hashbrown::HashSet;
 use wasm_encoder::{Encode, reencode::Reencode};
 
-pub struct Remap<F>(pub F);
+pub struct Remap<F>(F);
 impl<F: FnMut(u32) -> Result<u32, String>> Reencode for Remap<F> {
     type Error = String;
     fn type_index(&mut self, index: u32) -> Result<u32, wasm_encoder::reencode::Error<String>> {
@@ -48,10 +48,10 @@ fn encode_group(group: &[wasmparser::SubType], remap: &mut impl Reencode<Error =
 pub struct InputTypes {
     groups: Vec<Group>,
     positions: Vec<(usize, usize)>,
-    pub modern: bool,
+    pub(crate) modern: bool,
 }
 impl InputTypes {
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.positions.len()
     }
     pub fn is_empty(&self) -> bool {
@@ -114,7 +114,7 @@ impl InputTypes {
         Ok(())
     }
 
-    pub fn equivalent(&self, index: u32, other: &Self, other_index: u32) -> bool {
+    pub(crate) fn equivalent(&self, index: u32, other: &Self, other_index: u32) -> bool {
         let Some(&(ga, ma)) = self.positions.get(index as usize) else {
             return false;
         };
@@ -155,7 +155,7 @@ impl InputTypes {
         true
     }
 
-    pub fn function(&self, index: u32) -> Result<&wasmparser::FuncType> {
+    pub(crate) fn function(&self, index: u32) -> Result<&wasmparser::FuncType> {
         let &(group, member) = self.positions.get(index as usize).context("invalid function type index")?;
         match &self.groups[group].members[member].composite_type.inner {
             wasmparser::CompositeInnerType::Func(ty) => Ok(ty),
@@ -167,7 +167,7 @@ impl InputTypes {
         }
     }
 
-    pub fn section(&self) -> Result<Vec<u8>> {
+    pub(crate) fn section(&self) -> Result<Vec<u8>> {
         self.shifted_section(0)
     }
     pub fn shifted_section(&self, base: u32) -> Result<Vec<u8>> {

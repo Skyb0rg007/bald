@@ -276,7 +276,7 @@ pub fn incremental_slot_of(size: u64) -> u64 {
 pub const INCREMENTAL_ARM64_CODE: u64 = 120 << 20;
 
 /// The room levels code slots take, roomiest first.
-pub const INCREMENTAL_CODE_LEVELS: u8 = 4;
+const INCREMENTAL_CODE_LEVELS: u8 = 4;
 // bald-env refuses a forced level past the last.
 const _: () = assert!(bald_env::MAX_INCREMENTAL_CODE_LEVEL == INCREMENTAL_CODE_LEVELS - 1);
 

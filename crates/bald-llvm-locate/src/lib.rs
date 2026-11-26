@@ -16,7 +16,7 @@ pub mod compatibility;
 /// One LLVM installation: a prefix holding `bin` and `lib`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Install {
-    pub(crate) major: u32,
+    major: u32,
     pub root: PathBuf,
 }
 
@@ -241,7 +241,7 @@ pub fn installs(major: u32) -> Vec<Install> {
 /// The first of `files` (relative to an installation's prefix, such as
 /// `lib/LLVMgold.so`) in the nearest installation of LLVM `major` or newer
 /// that has one.
-pub(crate) fn find(major: u32, files: &[&str]) -> Option<Found> {
+fn find(major: u32, files: &[&str]) -> Option<Found> {
     find_in_at_least(&installs(major), files, major)
 }
 

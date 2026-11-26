@@ -113,10 +113,7 @@ impl<'a> Reader<'a> {
         Ok(WriteBack { len: output.len(), writes: vec![(0, output)], how: Rewrite::Repack })
     }
 
-    pub(crate) fn replace_streams(
-        &self,
-        mut updates: std::collections::BTreeMap<usize, Vec<u8>>,
-    ) -> Result<Vec<Vec<u8>>> {
+    fn replace_streams(&self, mut updates: std::collections::BTreeMap<usize, Vec<u8>>) -> Result<Vec<Vec<u8>>> {
         // Updates past the last stream add streams; any gap is empty.
         let count = updates.keys().next_back().map_or(0, |&last| last + 1).max(self.streams.len());
         (0..count)

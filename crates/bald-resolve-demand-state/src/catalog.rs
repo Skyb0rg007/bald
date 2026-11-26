@@ -4,8 +4,8 @@ use rustc_hash::FxHashMap;
 #[derive(Clone)]
 pub struct Names {
     pub slots: FxHashMap<(u64, usize), usize>,
-    pub(crate) bloom: Vec<u64>,
-    pub(crate) mask: u64,
+    bloom: Vec<u64>,
+    mask: u64,
     pub track_weak: bool,
 }
 impl Names {

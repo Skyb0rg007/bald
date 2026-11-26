@@ -225,7 +225,7 @@ fn bytes<'a>(elf: &'a [u8], piece: &Piece) -> Result<&'a [u8]> {
 }
 
 /// The staged ELF's entry point.
-pub(crate) fn entry(elf: &[u8]) -> u64 {
+fn entry(elf: &[u8]) -> u64 {
     let little = elf.get(5) == Some(&1);
     let read = |range: std::ops::Range<usize>| {
         let mut bytes = [0u8; 8];

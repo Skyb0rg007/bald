@@ -8,4 +8,4 @@
 pub mod coarse_mount;
 pub mod exec;
 pub mod session;
-pub(crate) mod timing;
+mod timing;

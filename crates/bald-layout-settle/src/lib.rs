@@ -144,7 +144,7 @@ pub fn settle<'link>(
 /// pointer, or an FDE's address or function, is beyond a signed 32-bit
 /// offset from it. Every one lies in an allocated section, so an image
 /// spanning less than that needs no look at the FDEs.
-pub(crate) fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<bool> {
+fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<bool> {
     let synthetic = &layout.synthetic;
     let (Some(eh_sec), Some(hdr_sec)) = (synthetic.eh_sec, synthetic.eh_hdr_sec) else {
         return Ok(false);

@@ -38,7 +38,7 @@ pub struct Inputs<'a> {
 }
 
 /// lld-link's import thunk: `jmp [slot]`, or ARM64's three instructions.
-pub(crate) fn thunk_size(arm64: bool) -> u16 {
+fn thunk_size(arm64: bool) -> u16 {
     if arm64 { 12 } else { 6 }
 }
 

@@ -15,8 +15,8 @@ pub struct Library {
 /// every member. One block at the start of each file says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Producers {
-    pub(crate) inputs: Option<u32>,
-    pub(crate) archives: Option<u32>,
+    inputs: Option<u32>,
+    archives: Option<u32>,
 }
 
 impl Producers {
@@ -124,7 +124,7 @@ fn find_for(
 
 /// Search each PATH entry before moving to the next. Direct library names are
 /// format policy; resolved clang locations use the established common order.
-pub(crate) fn find(
+fn find(
     paths: &OsStr,
     direct_names: &[&str],
     mut is_file: impl FnMut(&Path) -> bool,

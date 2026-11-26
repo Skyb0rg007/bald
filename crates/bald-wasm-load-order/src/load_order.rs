@@ -53,7 +53,7 @@ pub struct Symbol {
     pub id: u32,
     pub index: u32,
     pub definition: bool,
-    pub(crate) weak: bool,
+    weak: bool,
 }
 impl Symbol {
     pub fn with_weak(mut self, weak: bool) -> Self {

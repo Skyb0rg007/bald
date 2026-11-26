@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 
 /// A literal nonzero divisor cannot acquire an early zero diagnostic.
 #[expect(clippy::wildcard_enum_match_arm)]
-pub(crate) fn needs_check(expr: &Expr) -> bool {
+fn needs_check(expr: &Expr) -> bool {
     expr.any(&|node| match node {
         Expr::Bin(BinOp::Div | BinOp::Mod, _, divisor) => !matches!(divisor.as_ref(), Expr::Num(value) if *value != 0),
         Expr::Chain(_, tail) => tail.iter().any(|(op, divisor)| {

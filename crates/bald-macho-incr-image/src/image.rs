@@ -43,7 +43,7 @@ pub struct Section {
     pub offset: u32,
     pub flags: u32,
     pub reserved1: u32,
-    pub(crate) reserved2: u32,
+    reserved2: u32,
     /// Its 1-based number, as symbols' `n_sect` names it.
     pub number: u8,
 }

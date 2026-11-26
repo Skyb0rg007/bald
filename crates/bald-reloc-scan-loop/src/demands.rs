@@ -8,7 +8,7 @@ use bald_reloc_scan::{ScanResult, TlsForm, import_filter::ImportFilter, pic_erro
 /// One file's demands, in relocation order.
 #[allow(clippy::box_collection, reason = "an absent list is one pointer, keeping the asserted size")]
 pub struct Demands {
-    pub(crate) gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
+    gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub got: Vec<GotEntry>,
     pub gnu_relaxed_got: Option<Box<Vec<GlobalId>>>,
     pub relaxable_got: bool,

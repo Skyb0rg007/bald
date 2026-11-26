@@ -254,7 +254,7 @@ pub fn shadowed(
 }
 
 /// Whether a member to pull in has directives a patch cannot follow.
-pub(crate) fn has_directives(object: &CoffObject<'_>) -> bool {
+fn has_directives(object: &CoffObject<'_>) -> bool {
     (0..object.sections.len()).any(|si| {
         object.section_name_at(si) == b".drectve"
             && !object.section_data(&object.sections[si]).iter().all(|b| b.is_ascii_whitespace() || *b == 0)

@@ -42,7 +42,7 @@ pub struct Kept<'a> {
     pub loaded: Vec<bool>,
     /// The entries a kept library needs and nothing answers: the name, and
     /// the needing library's `name`.
-    pub(crate) missing: Vec<(&'a [u8], &'a str)>,
+    missing: Vec<(&'a [u8], &'a str)>,
 }
 
 impl Kept<'_> {

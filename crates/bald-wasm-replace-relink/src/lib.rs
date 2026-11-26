@@ -81,7 +81,7 @@ pub fn record(
 /// Re-place `changes` into the output, or say why the link runs in full;
 /// `current` gives the link's direct inputs, which a patch may pull unused
 /// definitions from. Nothing is written unless the whole patch is planned.
-pub fn relink<'a>(
+fn relink<'a>(
     cache: bald_input_cache_state::CacheCommit<'_>,
     opts: &bald_wasm_options::Options,
     changes: &bald_fast_relink_plan::ForeignChanges,

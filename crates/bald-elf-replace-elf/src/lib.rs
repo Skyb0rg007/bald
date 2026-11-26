@@ -7,8 +7,8 @@ pub struct Header {
     pub machine: u16,
     pub phoff: u64,
     pub shoff: u64,
-    pub(crate) phnum: usize,
-    pub(crate) shnum: usize,
+    phnum: usize,
+    shnum: usize,
     pub shstrndx: usize,
 }
 
@@ -171,7 +171,7 @@ impl Writes {
     /// image writes a hundred megabytes, most of it in a few pieces no
     /// other write touches: those go on every core, some megabytes each,
     /// and the ones that overlap after them, in their order.
-    pub(crate) fn store(&self, put: &(dyn Fn(&[u8], u64) -> std::io::Result<()> + Sync)) -> std::io::Result<()> {
+    fn store(&self, put: &(dyn Fn(&[u8], u64) -> std::io::Result<()> + Sync)) -> std::io::Result<()> {
         use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
         const PIECE: usize = 2 << 20;
         let mut by_place: Vec<usize> = (0..self.bytes.len()).collect();
@@ -260,7 +260,7 @@ pub const RELA_SIZE: usize = 24;
 pub const DYN_SIZE: usize = 16;
 
 impl Segment {
-    pub(crate) fn read(data: &[u8], at: usize) -> Option<Self> {
+    fn read(data: &[u8], at: usize) -> Option<Self> {
         Some(Self {
             kind: u32_at(data, at)?,
             flags: u32_at(data, at + 4)?,

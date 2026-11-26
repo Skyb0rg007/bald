@@ -344,9 +344,9 @@ pub fn merge(
 /// contributor population the merge follows.
 #[derive(Clone, Copy)]
 pub struct Target {
-    pub(crate) x86: bool,
-    pub(crate) aarch64: bool,
-    pub(crate) lld: bool,
+    x86: bool,
+    aarch64: bool,
+    lld: bool,
 }
 
 impl Target {
@@ -507,7 +507,7 @@ pub fn aarch64_features(properties: &[GnuProperty]) -> u32 {
 }
 
 /// The merged PAuth platform and schema, including an explicit invalid (0,0).
-pub(crate) fn aarch64_pauth(properties: &[GnuProperty]) -> Option<(u64, u64)> {
+fn aarch64_pauth(properties: &[GnuProperty]) -> Option<(u64, u64)> {
     properties
         .iter()
         .find(|property| property.kind == pauth::PROPERTY && property.size == 16)

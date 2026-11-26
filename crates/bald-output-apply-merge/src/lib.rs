@@ -8,8 +8,8 @@ use bald_output_apply_types::{Job, RelocationLayout};
 
 #[derive(Clone, Copy)]
 pub struct GlobalSections<'a> {
-    pub(crate) globals: &'a [bald_resolve_types::Global<'a>],
-    pub(crate) files: &'a [&'a mut [bald_input_types::GlobalId]],
+    globals: &'a [bald_resolve_types::Global<'a>],
+    files: &'a [&'a mut [bald_input_types::GlobalId]],
 }
 
 #[derive(Clone, Copy)]

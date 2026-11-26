@@ -152,7 +152,7 @@ pub fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FileIdentity(pub(crate) u64, pub(crate) u64);
+pub struct FileIdentity(u64, u64);
 
 /// The process's file mode creation mask, read once. Linux reports it in
 /// `/proc`; elsewhere reading it means setting it, which a thread creating

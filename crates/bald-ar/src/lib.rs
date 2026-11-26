@@ -148,7 +148,7 @@ fn decimal_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
 
 /// GNU long-name references permit suffixes after the initial digits.
 #[inline]
-pub(crate) fn leading_decimal(bytes: &[u8]) -> Option<usize> {
+fn leading_decimal(bytes: &[u8]) -> Option<usize> {
     decimal_prefix(bytes).map(|(value, _)| value)
 }
 

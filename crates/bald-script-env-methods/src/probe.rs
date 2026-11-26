@@ -7,9 +7,9 @@ use bald_script_relro_types::RelroAdjustment;
 use std::cell::RefCell;
 
 /// The name and section argument every probe query uses.
-pub(crate) const NAME: &[u8] = b"probe";
+const NAME: &[u8] = b"probe";
 
-pub(crate) fn section() -> SectionRef {
+fn section() -> SectionRef {
     SectionRef::Name(NAME.into())
 }
 
@@ -25,7 +25,7 @@ pub struct Distinct {
 
 impl Distinct {
     /// Answer `query` with the probe arguments.
-    pub(crate) fn observe(&self, env: &dyn Env, query: Query) -> Option<serde_json::Value> {
+    fn observe(&self, env: &dyn Env, query: Query) -> Option<serde_json::Value> {
         observe(env, query, Some(NAME), Some(&section()))
     }
 

@@ -3,7 +3,7 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_state::State;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHN_LORESERVE, SHT_PROGBITS};
 
-pub(crate) const AREA_NAMES: [&[u8]; 3] = [b".bald.text", b".bald.rodata", b".bald.data"];
+const AREA_NAMES: [&[u8]; 3] = [b".bald.text", b".bald.rodata", b".bald.data"];
 
 /// Rebuilt symbol and string tables.
 pub struct Symbols {

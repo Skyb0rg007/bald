@@ -230,7 +230,7 @@ impl<'a> Tree<'a> {
         node.kind == Kind::Builtin && node.num == i64::from(letter - b'a')
     }
 
-    pub(crate) fn push(&mut self, node: Node) -> Id {
+    fn push(&mut self, node: Node) -> Id {
         self.nodes.push(node);
         (self.nodes.len() - 1) as Id
     }

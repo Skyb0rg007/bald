@@ -202,7 +202,7 @@ pub fn digest_partials_but(data: &[u8], zeros: &[usize]) -> Vec<DigestPartial> {
     data.par_chunks(DIGEST_CHUNK).enumerate().map(partial).collect()
 }
 
-pub(crate) fn digest_partials_from(data: &[u8], first_chunk: usize) -> Vec<DigestPartial> {
+fn digest_partials_from(data: &[u8], first_chunk: usize) -> Vec<DigestPartial> {
     data.par_chunks(DIGEST_CHUNK).enumerate().map(|(k, chunk)| digest_chunk_partial(first_chunk + k, chunk)).collect()
 }
 
@@ -251,7 +251,7 @@ pub fn digest_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> [u8; DIGES
 }
 
 /// The chunk partials behind [`digest_zeroing`].
-pub fn partials_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> Vec<DigestPartial> {
+fn partials_zeroing(data: &[u8], zeroed: std::ops::Range<usize>) -> Vec<DigestPartial> {
     (data.par_chunks(DIGEST_CHUNK).enumerate())
         .map(|(k, chunk)| {
             let start = k * DIGEST_CHUNK;

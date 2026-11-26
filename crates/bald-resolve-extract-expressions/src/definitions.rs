@@ -7,7 +7,7 @@ use bald_script_name::Name;
 type Definition = (Vec<u8>, usize, bool);
 
 /// Whether an input has already introduced a name; unselected members do not.
-pub fn observations<'link, T: ExtractionInput<'link>>(
+fn observations<'link, T: ExtractionInput<'link>>(
     files: &[T],
     live: Option<&[bool]>,
     name: &[u8],

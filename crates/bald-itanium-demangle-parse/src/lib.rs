@@ -63,7 +63,7 @@ impl<'a> Parser<'a> {
     pub fn expression(&mut self) -> R<Id> {
         (self.hooks.expression)(self)
     }
-    pub(crate) fn expr_primary(&mut self) -> R<Id> {
+    fn expr_primary(&mut self) -> R<Id> {
         (self.hooks.expr_primary)(self)
     }
     pub fn rest(&self) -> &'a [u8] {
@@ -265,7 +265,7 @@ impl<'a> Parser<'a> {
         self.check(b'E').then_some(ret)
     }
     /// Wrap `inner` in the qualifier chain `qualifiers`, outermost first.
-    pub(crate) fn wrap(&mut self, qualifiers: Vec<(Kind, Option<Id>)>, inner: Id) -> Id {
+    fn wrap(&mut self, qualifiers: Vec<(Kind, Option<Id>)>, inner: Id) -> Id {
         let mut ret = inner;
         for (kind, right) in qualifiers.into_iter().rev() {
             ret = self.add(kind, Some(ret), right);
@@ -283,7 +283,7 @@ impl<'a> Parser<'a> {
     }
     /// `[r] [V] [K]` and the `D` qualifiers, outermost first.
     #[expect(clippy::wildcard_enum_match_arm)]
-    pub(crate) fn cv_qualifiers(&mut self, member_fn: bool) -> R<Vec<(Kind, Option<Id>)>> {
+    fn cv_qualifiers(&mut self, member_fn: bool) -> R<Vec<(Kind, Option<Id>)>> {
         let mut out = Vec::new();
         loop {
             let c = self.peek();

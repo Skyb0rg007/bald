@@ -373,8 +373,8 @@ pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
 }
 
 pub const DATA_START_ORDER: u16 = bald_gnu_default_order::DATA_START_ORDER;
-pub(crate) const DATA_ORDER: u16 = bald_gnu_default_order::DATA_ORDER + 1;
-pub(crate) const GOT_ORDER: u16 = bald_gnu_default_order::GOT_ORDER + 1;
+const DATA_ORDER: u16 = bald_gnu_default_order::DATA_ORDER + 1;
+const GOT_ORDER: u16 = bald_gnu_default_order::GOT_ORDER + 1;
 #[inline]
 pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
     let rank = bald_gnu_default_order::default_order(name, flags, sh_type);

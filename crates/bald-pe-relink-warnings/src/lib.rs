@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BPEWARNS";
 
-pub(crate) fn path(cache: &Path) -> PathBuf {
+fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".pe-warnings")
 }
 

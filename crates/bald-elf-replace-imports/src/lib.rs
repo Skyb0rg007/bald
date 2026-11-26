@@ -5,7 +5,7 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
 pub mod kept;
-pub mod named;
+mod named;
 #[cfg(test)]
 mod tests;
 /// Undefined weak names resolved to zero may have no output symbol at all.

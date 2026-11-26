@@ -27,7 +27,7 @@ fn group(mut members: Vec<(&str, [u8; 16])>) -> [u8; 16] {
     }
     key.finish()
 }
-pub(crate) fn recorded<'a>(
+fn recorded<'a>(
     cache: CacheRecorder<'_>,
     records: &[Option<CacheRecordId>],
     members: impl Iterator<Item = &'a str>,

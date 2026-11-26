@@ -12,7 +12,7 @@ use bald_wasm_object::object::{Chunk, Object};
 /// section and its relocations are left to [`relocations`] per function,
 /// since a body's size moves every later function's relocation offsets.
 /// Zero when the object cannot be patched.
-pub(crate) fn structure(object: &Object<'_>) -> u64 {
+fn structure(object: &Object<'_>) -> u64 {
     // Validated typed-reference operands have explicit type relocations.
     // Equal type metadata proves their saved output values remain valid.
     if object.file.is_empty() {

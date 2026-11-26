@@ -19,7 +19,7 @@ const IDATA_7_KEY: u64 = u64::from_be_bytes(*b".idata$7");
 /// Sections whose contributions follow GNU import groups (header, members,
 /// tail): the import tables, and binutils 2.46 `dlltool -y`'s delay-import
 /// tables in `.didat$N`, whose descriptor points at the header's markers.
-pub(crate) fn grouped_import_key(key: u64) -> bool {
+fn grouped_import_key(key: u64) -> bool {
     matches!(key, IDATA_2_KEY | IDATA_4_KEY | IDATA_5_KEY | IDATA_6_KEY | IDATA_7_KEY)
         || matches!(
             &key.to_be_bytes(),

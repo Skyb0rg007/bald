@@ -675,7 +675,7 @@ fn import_publics(
 }
 
 /// lld-link's pdbMakeAbsolute() of `path` under `base`.
-pub(crate) fn source_path(base: &str, path: &str) -> String {
+fn source_path(base: &str, path: &str) -> String {
     bald_pe_write_types::pdb_absolute_path(base, path)
 }
 
@@ -730,7 +730,7 @@ fn tls_directory(
 }
 
 /// The TLS directory's Characteristics carry the largest input TLS alignment.
-pub(crate) fn set_tls_alignment(
+fn set_tls_alignment(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
     prepared: &Prepared<'_>,

@@ -158,7 +158,7 @@ impl HeaderPlanBuilder {
     }
 
     #[inline(always)]
-    pub fn push_known(&mut self, section: usize, offset: u64, exact: bool) {
+    fn push_known(&mut self, section: usize, offset: u64, exact: bool) {
         self.push_span(1, Span { section, low: offset, high: offset }, exact, false);
     }
 
@@ -207,7 +207,7 @@ impl HeaderPlanBuilder {
         self.omitted = true;
     }
 
-    pub(crate) fn omit(self) -> HeaderPlan {
+    fn omit(self) -> HeaderPlan {
         HeaderPlan { table: Table::Omit, count: 0, spans: Vec::new(), exact: false }
     }
 
@@ -221,7 +221,7 @@ impl HeaderPlanBuilder {
     }
 
     /// Replay is requested only when coordinates were repeated or reordered.
-    pub fn finish_with(self, replay: impl FnOnce(&mut HeaderReplay) -> Result<()>) -> Result<HeaderPlan> {
+    fn finish_with(self, replay: impl FnOnce(&mut HeaderReplay) -> Result<()>) -> Result<HeaderPlan> {
         if self.omitted {
             return Ok(self.omit());
         }
@@ -269,7 +269,7 @@ impl HeaderReplay {
     }
 
     #[inline(always)]
-    pub fn push_unknown(&mut self) {
+    fn push_unknown(&mut self) {
         self.unknown += 1;
     }
 }

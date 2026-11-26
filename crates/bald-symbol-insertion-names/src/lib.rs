@@ -26,7 +26,7 @@ impl Insertion {
 }
 /// Steering bits: a name loads its first defining member once it is both
 /// available lazily and demanded by a strong reference.
-pub(crate) const AVAILABLE: u8 = 1;
+const AVAILABLE: u8 = 1;
 pub const DEMANDED: u8 = 2;
 pub const LOADS: u8 = AVAILABLE | DEMANDED;
 pub fn kind(undefined: bool, weak: bool) -> Insertion {

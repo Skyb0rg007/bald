@@ -291,7 +291,7 @@ impl Record {
         }
     }
 
-    pub(crate) fn linked(mut self, took: Duration) {
+    fn linked(mut self, took: Duration) {
         self.full = u32::try_from(took.as_millis()).unwrap_or(u32::MAX).max(1);
         self.write();
     }

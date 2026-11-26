@@ -54,7 +54,7 @@ fn seal(mut bytes: Vec<u8>) -> Vec<u8> {
 /// name, which survives a rebuild that moves members), its short-import
 /// records and its bitcode. Native members the link left out may change
 /// freely as long as this does not.
-pub(crate) fn archive_digest(data: &[u8]) -> Option<[u8; 16]> {
+fn archive_digest(data: &[u8]) -> Option<[u8; 16]> {
     archive_digest_of(&bald_coff_archive::Archive::parse(data).ok()?)
 }
 

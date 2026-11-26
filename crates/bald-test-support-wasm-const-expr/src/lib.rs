@@ -14,7 +14,7 @@ pub struct Expression {
     // Function/global operands become symbol indices after bind(). Type operands
     // remain object-local until output. This survives wrapping and typed stubs.
     bytes: Vec<u8>,
-    pub symbols: Vec<(u8, u32)>,
+    symbols: Vec<(u8, u32)>,
 }
 
 struct Remap<T, S> {

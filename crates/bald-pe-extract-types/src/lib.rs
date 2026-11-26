@@ -306,7 +306,7 @@ pub fn cached_archive_symbols_all<'a>(
 /// Per-object symbol summaries, plus plans made ahead of selection.
 #[derive(Default)]
 pub struct SymbolCache<'a> {
-    pub(crate) summaries: rustc_hash::FxHashMap<(usize, u64), Arc<ArchiveSymbols>>,
+    summaries: rustc_hash::FxHashMap<(usize, u64), Arc<ArchiveSymbols>>,
     pub planned: rustc_hash::FxHashMap<(usize, u64), PlannedSymbols<'a>>,
 }
 

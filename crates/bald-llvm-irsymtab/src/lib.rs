@@ -6,7 +6,7 @@ pub mod bitstream;
 /// Bytes in storage::Header.
 pub const HEADER_SIZE: usize = 76;
 /// Bytes in one storage::Symbol.
-pub(crate) const SYMBOL_SIZE: usize = 24;
+const SYMBOL_SIZE: usize = 24;
 /// Versions 3 and 4 share the header, module and symbol fields read here.
 /// Version 4 adds COMDAT selection kinds; these readers do not decode COMDATs.
 /// Other versions must still go through LLVM's reconstruction path.

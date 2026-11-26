@@ -50,7 +50,7 @@ impl DynamicList {
         }
         Ok(())
     }
-    pub fn add(&mut self, pattern: Pattern) {
+    fn add(&mut self, pattern: Pattern) {
         match pattern.into_exact() {
             Ok(name) => _ = self.exact.insert(name),
             Err(glob) => self.globs.push(glob),

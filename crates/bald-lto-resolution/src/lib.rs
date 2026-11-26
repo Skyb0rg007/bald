@@ -15,7 +15,7 @@ use bald_lto_abi::{
 use bald_lto_comdat::{Place, Selection};
 use bald_resolve_types::merge_visibility;
 
-pub(crate) const RANK_WEAK: u8 = bald_lto_abi::RANK_WEAK;
+const RANK_WEAK: u8 = bald_lto_abi::RANK_WEAK;
 pub const RANK_COMMON: u8 = bald_lto_abi::RANK_COMMON;
 pub const RANK_STRONG: u8 = bald_lto_abi::RANK_STRONG;
 

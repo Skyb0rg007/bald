@@ -61,7 +61,7 @@ pub fn validate(container: &Container, limits: Limits) -> Result<()> {
 
 /// Validate separately scoped input containers against a cumulative budget.
 /// Parent names resolve only within the container that declares the child.
-pub fn validate_many<'a>(containers: impl IntoIterator<Item = &'a Container>, limits: Limits) -> Result<()> {
+fn validate_many<'a>(containers: impl IntoIterator<Item = &'a Container>, limits: Limits) -> Result<()> {
     validate_many_usage(containers, limits).map(|_| ())
 }
 
