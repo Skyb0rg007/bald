@@ -2,7 +2,7 @@
 //! legacy table32 import: LLVM 19 moved wasm64 `call_indirect` to table64,
 //! and these fixtures mix that ABI with table32 producers.
 
-use bald_test_support_wasm_objects::{Linker, Scratch, execute, read_u};
+use bald_test_support_wasm_objects::{Linker, Scratch, execute, node_runs_wasm64, read_u};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -121,6 +121,9 @@ fn modern(t: &Scratch, compiler: &str) -> (PathBuf, PathBuf) {
 #[test]
 fn table64_code_links_with_table32_data_in_both_orders() {
     let Some(compiler) = clang19() else { return };
+    if !node_runs_wasm64() {
+        return;
+    }
     let Some(t) = Scratch::new(&[], true) else { return };
     let (data, code) = modern(&t, &compiler);
     for order in [[&data, &code], [&code, &data]] {
@@ -134,6 +137,9 @@ fn table64_code_links_with_table32_data_in_both_orders() {
 #[test]
 fn partial_links_of_mixed_table_widths_keep_the_table64_abi() {
     let Some(compiler) = clang19() else { return };
+    if !node_runs_wasm64() {
+        return;
+    }
     let Some(t) = Scratch::new(&[], true) else { return };
     let (data, code) = modern(&t, &compiler);
     for order in [[&data, &code], [&code, &data]] {
@@ -150,6 +156,9 @@ fn partial_links_of_mixed_table_widths_keep_the_table64_abi() {
 #[test]
 fn legacy_table32_callers_run_and_only_live_ones_conflict_with_table64() {
     let Some(compiler) = clang19() else { return };
+    if !node_runs_wasm64() {
+        return;
+    }
     let Some(t) = Scratch::new(&[], false) else { return };
     let data = compile(&t, &compiler, "d", "int h(int); int (*hp)(int)=h; int (*oldhp)(int)=h;");
     let code = compile(&t, &compiler, "u", CODE);
