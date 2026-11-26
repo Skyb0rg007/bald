@@ -1,18 +1,7 @@
 #![cfg(target_os = "linux")]
 use crate::support::Case;
+use crate::support::have_lto;
 use bald_test_support_base::elf_tools::available;
-use std::path::Path;
-use std::process::Command;
-
-fn have_lto() -> bool {
-    available("clang")
-        && available("llvm-ar")
-        && (Path::new("/usr/lib/llvm-18/lib/LLVMgold.so").exists()
-            || Command::new("llvm-config").arg("--libdir").output().is_ok_and(|output| {
-                output.status.success()
-                    && Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("LLVMgold.so").exists()
-            }))
-}
 
 /// An unrelated bitcode object: its presence alone makes the link LTO.
 const UNRELATED_IR: &str = "int lto_unrelated(void) { return 3; }\n";

@@ -1,26 +1,14 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use crate::support::symbols;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld};
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
 const BSS: &str = ".bss\n.balign 32\n.globl buf\nbuf: .space 64\n.section .note.GNU-stack,\"\",@progbits\n";
 const TEXT: &str = ".text\n.globl _start\n_start: ret\n";
 const DATA: &str = ".data\n.globl data\ndata: .long 3\n";
-fn symbols(path: &Path) -> BTreeMap<String, u64> {
-    let output = output_ok(Command::new("nm").arg(path), "nm");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let value = u64::from_str_radix(fields.next()?, 16).ok()?;
-            fields.next()?;
-            Some((fields.next()?.to_owned(), value))
-        })
-        .collect()
-}
 fn geometry(path: &Path) -> (u64, Vec<u64>, Vec<Vec<u64>>) {
     let bytes = std::fs::read(path).unwrap();
     let u16_at = |at| u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap()) as usize;

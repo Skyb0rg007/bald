@@ -4,22 +4,10 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::wasm_setup;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::{bald_as, bald_executable};
 use bald_test_support_lld::{Flavor, reference_lld_path};
-
-/// A scratch directory, when clang and the reference wasm-ld exist.
-fn wasm_setup() -> Option<tempfile::TempDir> {
-    if !available("clang") {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
-}
 
 /// Compiles C `source` at -O2 for wasm32 into `dir/name.o`.
 fn wasm_compile(dir: &Path, name: &str, source: &str) -> PathBuf {

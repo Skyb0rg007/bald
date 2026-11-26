@@ -2,8 +2,10 @@
 
 use bald_test_support_base::bald_as;
 use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::available;
 use bald_test_support_drivers::bald_bin;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -144,4 +146,17 @@ pub(crate) fn tool_dir(t: &TestDir, name: &str, program: &Path) -> String {
         std::os::unix::fs::symlink(program, dir.join(tool)).unwrap();
     }
     format!("-B{}/", dir.display())
+}
+
+pub(crate) fn symbols(path: &Path) -> BTreeMap<String, u64> {
+    let output = output_ok(Command::new("nm").arg(path), "nm");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let value = u64::from_str_radix(fields.next()?, 16).ok()?;
+            fields.next()?;
+            Some((fields.next()?.to_owned(), value))
+        })
+        .collect()
 }

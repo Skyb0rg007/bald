@@ -1,22 +1,10 @@
 #![cfg(target_os = "linux")]
+use crate::support::symbols;
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, output_ok};
 use bald_test_support_lld::{Flavor, reference_lld};
-use std::collections::BTreeMap;
 use std::process::Command;
 
-fn symbols(path: &std::path::Path) -> BTreeMap<String, u64> {
-    let output = output_ok(Command::new("nm").arg(path), "nm");
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let value = u64::from_str_radix(fields.next()?, 16).ok()?;
-            fields.next()?;
-            Some((fields.next()?.to_owned(), value))
-        })
-        .collect()
-}
 fn compare(source: &str, flags: &[&str], lld: bool) {
     let t = TestDir::new();
     std::fs::write(t.path("input.s"), source).unwrap();

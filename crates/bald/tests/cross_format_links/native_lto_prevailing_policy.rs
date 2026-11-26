@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::wasm_setup;
 use crate::support::{bald_as, cc_pe};
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
@@ -63,19 +64,6 @@ fn ld64_lto_weak_ir_definition_prevails_over_a_native_common() {
         "bald lets a native common displace the bitcode weak definition (counter is zero-filled):\n{}",
         wrong.join("\n")
     );
-}
-
-/// A scratch directory, when clang and the reference wasm-ld exist.
-fn wasm_setup() -> Option<tempfile::TempDir> {
-    if !has("clang") {
-        eprintln!("skipping: clang not available");
-        return None;
-    }
-    if !reference_lld_path(Flavor::WasmLd).exists() {
-        eprintln!("skipping: reference wasm-ld not available");
-        return None;
-    }
-    Some(tempfile::tempdir().unwrap())
 }
 
 /// Compiles C `source` for wasm32 at -O1 (plus `flags`) into `dir/name.o`.

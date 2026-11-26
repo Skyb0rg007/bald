@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::support::full_script;
 use bald_test_support_base::bald_executable;
 use bald_test_support_host_tools::{gnu_ld, have, ok};
 use std::path::PathBuf;
@@ -261,18 +262,6 @@ fn gnu_provide_taken_in_a_group_pass_keeps_its_value_over_a_rescan_member() {
         Ok("default_hook\n"),
         "the PROVIDE was taken in the first group pass; board.o arrives later"
     );
-}
-
-/// GNU ld 2.44's own default PIE script (`ld --verbose -pie`) with
-/// `statement` added at the top of its `SECTIONS` block.
-fn full_script(statement: &str) -> String {
-    let out = ok(Command::new(gnu_ld()).args(["--verbose", "-pie"]), "ld --verbose");
-    let text = String::from_utf8_lossy(&out.stdout);
-    let body: Vec<&str> = text.split("==================================================").collect();
-    assert!(body.len() >= 3, "ld --verbose prints its default script");
-    let script: String =
-        body[1].lines().filter(|line| !line.contains("SEARCH_DIR")).map(|line| format!("{line}\n")).collect();
-    script.replacen("SECTIONS\n{\n", &format!("SECTIONS\n{{\n  {statement}\n"), 1)
 }
 
 /// GNU ld parses each `-T` script at its own command-line position: the

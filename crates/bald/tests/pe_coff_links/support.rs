@@ -329,3 +329,19 @@ pub(crate) fn bald_lld_link_ok(t: &P, args: &[&str]) -> String {
     assert!(output.status.success(), "bald lld-link failed: {stderr}");
     stderr
 }
+
+pub(crate) fn lto_link_both(t: &P, tag: &str, inputs: &[&Path]) -> [(std::process::Output, PathBuf); 2] {
+    let mut bald = bald_as_lld_link(t.dir.path());
+    bald.env("BALD_CACHE", "0");
+    [(reference_lld(Flavor::LldLink), "ref"), (bald, "bald")].map(|(mut command, who)| {
+        let image = t.path(&format!("{tag}.{who}.exe"));
+        let output = command
+            .current_dir(t.dir.path())
+            .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
+            .arg(format!("/out:{}", image.display()))
+            .args(inputs)
+            .output()
+            .unwrap();
+        (output, image)
+    })
+}

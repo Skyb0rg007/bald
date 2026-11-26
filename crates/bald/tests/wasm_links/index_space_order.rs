@@ -1,4 +1,5 @@
 #![cfg(target_os = "linux")]
+use crate::support::imports;
 use crate::support::{compile, link_both, names, setup_with};
 use bald_test_support_wasm_reader::{leb, name, section};
 use std::path::{Path, PathBuf};
@@ -23,40 +24,6 @@ fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     object
-}
-
-/// The import section as `module.field` strings, in order.
-fn imports(module: &[u8]) -> Vec<String> {
-    let payload = section(module, 2, "");
-    let mut at = 0;
-    let count = leb(&payload, &mut at);
-    let mut imports = Vec::new();
-    for _ in 0..count {
-        let module_name = name(&payload, &mut at);
-        let field = name(&payload, &mut at);
-        let kind = payload[at];
-        at += 1;
-        match kind {
-            0 => {
-                leb(&payload, &mut at);
-            }
-            1 | 2 => {
-                if kind == 1 {
-                    at += 1;
-                }
-                let flags = payload[at];
-                at += 1;
-                leb(&payload, &mut at);
-                if flags & 1 != 0 {
-                    leb(&payload, &mut at);
-                }
-            }
-            3 => at += 2,
-            _ => panic!("unexpected import kind {kind}"),
-        }
-        imports.push(format!("{module_name}.{field}"));
-    }
-    imports
 }
 
 /// The names in the `linking` section's symbol table, in order (unnamed
