@@ -123,3 +123,21 @@ fn lld_mingw_frontend_keeps_lld_directive_and_weak_semantics() {
         assert!(pe_section(&image, b".data").1[..8].iter().any(|&byte| byte != 0));
     }
 }
+
+#[test]
+fn pe_environment_channels_do_not_change_gnu_links() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.assemble("elf", "x86_64-linux-gnu", ".text\n.globl _start\n_start:ret\n");
+    let image = t.path("elf");
+    let link = |environment: &[(&str, &str)]| {
+        let mut command = Command::new(bald_as(t.dir.path(), "ld"));
+        command.env("BALD_CACHE", "0").env_remove("LINK").env_remove("_LINK_").envs(environment.iter().copied());
+        run(command.arg("--no-fork").arg(&object).arg("-o").arg(&image));
+        std::fs::read(&image).unwrap()
+    };
+    let before = link(&[]);
+    assert_eq!(link(&[("LINK", "@missing-should-not-be-opened"), ("_LINK_", "/unsupported-pe-option")]), before);
+}
