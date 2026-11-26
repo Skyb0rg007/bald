@@ -2,9 +2,8 @@
 """Wasm relocation and partial-link regressions; Node 22+, no compiler needed."""
 import unittest
 
-from script_support import load_script
+import wasm_link_support as f
 
-f = load_script('test-wasm-link-audit.py', 'wasm_followup_fixtures')
 u, name, vec = f.u, f.name, f.vec
 PAD, I32_RESULT = f.f.PAD, f.f.I32_RESULT
 

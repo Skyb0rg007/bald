@@ -27,8 +27,7 @@ invocation of the binary.
 
 Also run with a binary argument: `scripts/test-wasm-relink.py`,
 `test-wasm-link-contract.py` (Node's validator), and
-`test-wasm-link-regressions.py` / `test-wasm-link-audit.py` (binary fixtures,
-Node 22+, no compiler).
+`test-wasm-link-regressions.py` (binary fixtures, Node 22+, no compiler).
 
 ## GC and typed references
 

@@ -62,6 +62,7 @@ mod wasm_input_offsets;
 mod wasm_partial_proofs;
 mod wasm_relink_fuzzing;
 mod wasm_relocation_tuples;
+mod wasm_warm_edit_histories;
 mod weak_input_order;
 mod window_proofs;
 mod window_runs;

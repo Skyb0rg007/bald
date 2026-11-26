@@ -340,10 +340,10 @@ uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py t
 echo
 
 echo "== Wasm semantic regressions =="
-for suite in test-wasm.py test-wasm-link-regressions.py test-wasm-link-audit.py \
+for suite in test-wasm.py test-wasm-link-regressions.py \
              test-wasm-link-followups.py test-wasm-link-contract.py test-wasm-gc.py \
              test-incremental-wasm-operands.py test-wasm-repeated-partials.py \
-             test-correctness-third-ten-wasm.py test-correctness-fourth-ten-wasm.py; do
+             test-correctness-fourth-ten-wasm.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
 done
 echo

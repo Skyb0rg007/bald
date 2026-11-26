@@ -98,7 +98,6 @@ jobs:
           source /tmp/bald-emsdk/emsdk_env.sh
           export NODE="$EMSDK_NODE"
           uv run --managed-python --script scripts/test-wasm-link-regressions.py target/ci-test/bald-wasm
-          uv run --managed-python --script scripts/test-wasm-link-audit.py target/ci-test/bald-wasm
           uv run --managed-python --script scripts/test-wasm-link-followups.py target/ci-test/bald-wasm
           for width in 0 1; do
             BALD_WASM_TEST_MEMORY64="$width" uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm

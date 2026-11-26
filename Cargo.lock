@@ -87,6 +87,7 @@ dependencies = [
  "bald-test-support-pe",
  "bald-test-support-relink",
  "bald-test-support-relink-program",
+ "bald-test-support-wasm-objects",
  "bald-test-support-wasm-reader",
  "bald-wasm-binary",
  "bald-wasm-frontend",
@@ -17677,6 +17678,17 @@ dependencies = [
  "bald-wasm-instructions",
  "wasm-encoder",
  "wasmparser",
+]
+
+[[package]]
+name = "bald-test-support-wasm-objects"
+version = "1.0.0"
+dependencies = [
+ "bald-test-support-base",
+ "bald-test-support-lld",
+ "bald-wasm-binary",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
