@@ -150,10 +150,8 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-uv run --managed-python --script scripts/test-elf-link-regressions.py target/release/bald-elf || exit 1
 uv run --managed-python --script scripts/test-elf-relro-packing.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-load-address-boundaries.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
 for suite in test-correctness-fourth-ten-elf.py \

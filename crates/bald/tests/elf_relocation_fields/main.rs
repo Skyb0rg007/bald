@@ -26,5 +26,7 @@ mod s390x_weak_address_addends;
 mod size_gotoff_and_pc_relative_binding;
 mod sparc_rela_immediates;
 mod support;
+mod tls_resolver_calls_and_markers;
 mod weak_dispatch_tables;
 mod weak_tls_instruction_forms;
+mod wrapped_branches_hints_and_ppc64_thunks;

@@ -156,7 +156,7 @@ impl Image {
     }
 
     /// `.symtab` values by name, the last of a repeated name winning.
-    fn symbols(&self) -> HashMap<String, u64> {
+    pub fn symbols(&self) -> HashMap<String, u64> {
         let table = self.expect(".symtab");
         let strings = &self.sections[table.link as usize];
         let entsize = if self.wide { 24 } else { 16 };
@@ -173,6 +173,12 @@ impl Image {
 
     pub fn symbol(&self, name: &str) -> u64 {
         *self.symbols().get(name).unwrap_or_else(|| panic!("no symbol {name}"))
+    }
+
+    /// The 4-byte words of section `name`, in the image's byte order.
+    pub fn words(&self, name: &str) -> Vec<u32> {
+        let section = self.expect(name);
+        (0..section.size as usize / 4).map(|n| self.word(section.offset as usize + 4 * n, 4) as u32).collect()
     }
 
     /// `.dynamic` values by tag.
