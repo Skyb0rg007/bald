@@ -267,15 +267,3 @@ runs the Wasm suite.
 
 [The backend guide](../crates/bald-wasm/README.md) describes scope, and
 [WASM-BENCHMARKS.md](WASM-BENCHMARKS.md) the benchmark procedure.
-
-`test-wasm.py`'s advanced LTO tests need an on-disk helper even when the
-linker embeds one (`BALD_LTO_ADAPTER`, else beside the tested binary):
-
-```sh
-cargo build --release --locked -p bald-wasm
-cargo run --locked -p bald-lto-build -- --output target/release/libbald-lto.so
-uv run --managed-python --script scripts/test-wasm.py target/release/bald-wasm
-```
-
-macOS uses `libbald-lto.dylib` and Windows `bald-lto.dll`. Without a helper
-the advanced tests skip; check the skip count.
