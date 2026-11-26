@@ -15,6 +15,7 @@ mod commons_shared_weak_visibility;
 mod commons_with_lto_members;
 mod debug_only_undefined_references;
 mod defined_override_idioms;
+mod definition_provider_histories;
 mod demand_cache_fuzzing;
 mod discovery_closure;
 mod dropped_as_needed_undefined_reports;

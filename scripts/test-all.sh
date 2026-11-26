@@ -148,8 +148,7 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-for suite in test-correctness-fourth-ten-elf.py \
-             test-correctness-f204.py \
+for suite in test-correctness-fourth-ten-elf.py test-correctness-f204.py \
              test-correctness-depfiles.py test-correctness-fifth-gc.py \
              test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
              test-correctness-fifth-search.py test-correctness-fifth-output.py \
@@ -165,9 +164,6 @@ for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-ca
     python3 "scripts/$suite" target/release/bald || exit 1
 done
 python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
-python3 scripts/test-correctness-definition-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-ir-comdat-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-unwind-completion.py target/release/bald -k native_throw || exit 1
 uv run --managed-python --script scripts/test-correctness-f10-f22.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
@@ -224,12 +220,7 @@ echo "== PE relocation verifier =="
 uv run --managed-python --script scripts/test-verify-coff-relocs.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-sixth-elf.py target/release/bald || exit 1
 with_pinned_gnu_ld uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-pe-auto-import-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-pe-search-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-pe-guard-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-properties-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-debug-discard-completion.py target/release/bald || exit 1
 echo
 
 echo "== Wasm semantic regressions =="

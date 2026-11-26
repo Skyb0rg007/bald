@@ -2,6 +2,7 @@ mod accepted_inputs_and_spellings;
 mod custom_section_relocations;
 mod differential_harness;
 mod emit_relocs_symbol_table;
+mod emitted_debug_data_locations;
 mod export_options_sweep;
 mod external_validation_contract;
 mod fuzzer_rerun;
