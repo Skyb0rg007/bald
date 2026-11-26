@@ -79,6 +79,7 @@ mod script_symbol_values;
 mod script_walker_repair_sweep;
 mod scripts_with_dynamic_outputs;
 mod sdk_bootloader_kernel_scripts;
+mod section_start_regions_and_entry_fallback;
 mod silent_wrong_layouts;
 mod sizeof_headers_thresholds;
 mod sizeof_inside_section_bodies;

@@ -335,6 +335,16 @@ pub fn emit(
     layouts: &[Layout],
     image: &mut bald_pe_incr_image::image::Image<'_>,
 ) -> Result<Emitted, String> {
+    // A full link refuses an undefined external even when no relocation
+    // uses it (`_fltused`): leave its diagnostic to one.
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        if symbol.section_number == 0
+            && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+            && symbol.value == 0
+        {
+            resolve(state, object, layout, index, false)?;
+        }
+    }
     let mut emitted = Emitted::default();
     for p in &layout.placed {
         let o = &state.outputs[p.out as usize];

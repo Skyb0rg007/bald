@@ -1140,6 +1140,29 @@ fn tls_directory_carries_the_tls_alignment() {
     assert!(flags(&ours)[1].contains("IMAGE_SCN_ALIGN_64BYTES"), "{:?}", flags(&ours));
 }
 
+/// An uninitialized `_tls_used` has no directory bytes to patch: lld-link
+/// rejects it, and patching its alignment field would write into whatever
+/// section follows in the file. Here `.bss` merges after a `.data` that
+/// fills one file block, so the field lands past `.data`'s raw bytes.
+#[test]
+fn uninitialized_tls_directory_is_rejected() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc(
+        "tls.c",
+        "int _tls_index;\n\
+         char _tls_used[40];\n\
+         __declspec(thread) long long tv = 5;\n\
+         int counter[128] = {1};\n\
+         int entry(void) { return (int)tv + counter[0]; }\n",
+    );
+    let error = run_err(&mut bald_msvc("entry", &t.path("tls.exe")).arg(&object));
+    assert!(error.contains("TLS directory"), "{error}");
+}
+
 /// The PDB as lld-link writes it: publics for each import's `__imp_` slot
 /// (data) and thunk (function); an archive member's module named for the
 /// member, its object for the absolute archive path; a plain object's

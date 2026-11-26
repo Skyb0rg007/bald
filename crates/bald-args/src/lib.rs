@@ -625,7 +625,11 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
     // GNU ld's lang_end lists the entry as an undefined -u name, except in
     // -r output and for an implicit entry of -shared output.
     let elf_gnu = !state.common.lld && !pe_gnu && !state.pe.lld_link && !state.macho.ld64_syntax;
-    let entry_listed = state.common.entry_explicit || state.common.entry_from_script || !state.common.shared;
+    // A replacing script without ENTRY falls back on `start`, which lang_end
+    // only looks up: after_parse_default lists no entry it was not given.
+    let fallback_entry = (state.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none());
+    let entry_listed =
+        state.common.entry_explicit || state.common.entry_from_script || !state.common.shared && !fallback_entry;
     if elf_gnu && entry_listed && !state.common.relocatable {
         let name = state.common.entry_native.as_deref().unwrap_or(state.common.entry.as_bytes()).to_vec();
         if !name.is_empty() && !state.elf_dynamic.undefined.iter().any(|known| known.as_bytes() == name) {

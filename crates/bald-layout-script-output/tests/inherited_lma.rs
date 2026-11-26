@@ -19,7 +19,7 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
                 &[],
                 (None, None, true),
                 (None, Some((0x8000, 0x1001)), None),
-                (false, true, false),
+                (false, true, false, false),
                 (0, 1),
             ),
             section.addr
@@ -36,7 +36,7 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
                     &[],
                     (None, None, false),
                     (None, Some((0x8000, 0x1001)), None),
-                    (false, flavor, false),
+                    (false, flavor, false, false),
                     (0, 1)
                 ),
                 expected
@@ -49,7 +49,7 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
                     &[],
                     (None, None, false),
                     (Some(0x9001), Some((0x8000, 0x1001)), None),
-                    (false, flavor, false),
+                    (false, flavor, false, false),
                     (0, 1)
                 ),
                 0x9001
@@ -79,7 +79,7 @@ fn lld_inherits_the_exact_delta_while_gnu_aligns_and_resets_backwards() {
                     std::slice::from_ref(&region),
                     (None, Some(0), true),
                     (None, None, None),
-                    (false, false, false),
+                    (false, false, false, false),
                     (3, 8),
                 ),
                 if align_with_input { 0x8000036 } else { 0x8000038 },

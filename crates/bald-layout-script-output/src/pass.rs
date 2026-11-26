@@ -129,6 +129,10 @@ fn note_load(
     }
     loads.previous = Some((effective, load));
 }
+/// Whether `--section-start` places `section`.
+pub fn started(section: &OutputSection, script: &bald_script_sections::Sections) -> bool {
+    section.script_name_primary && script.overrides().section(&section.name).is_some()
+}
 /// The LMA rule is independent of address-walk mutation and byte replay.
 pub fn load_address(
     (section, output): (&OutputSection, Option<&bald_script_sections::OutputSection>),
@@ -136,11 +140,17 @@ pub fn load_address(
     regions: &[bald_script_symbol_types::snapshots::Region],
     (vma_region, lma_region, previous_load): (Option<usize>, Option<usize>, bool),
     (at_value, last, last_end): (Option<u64>, Option<(u64, u64)>, Option<u64>),
-    (partial, lld, insert): (bool, bool, bool),
+    (partial, lld, insert, started): (bool, bool, bool, bool),
     (padding, declared_align): (u64, u64),
 ) -> u64 {
     use bald_arithmetic::align_up_pow2 as align_up;
     let (address, size) = (section.addr, section.size);
+    // GNU gives a section `--section-start` places, with no AT or AT> of its
+    // own, its address as its LMA: an `addr_tree` stops the previous
+    // section's VMA-to-LMA delta from carrying over.
+    if started && !lld && at_value.is_none() && output.is_none_or(|o| o.lma_region.is_none()) {
+        return address;
+    }
     let allocated = section.flags & SHF_ALLOC != 0;
     let in_overlay = output.and_then(|o| o.overlay).is_some_and(|group| Some(group) == overlay.group);
     let at = output.and_then(|o| o.at.as_ref());

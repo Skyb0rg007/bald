@@ -332,6 +332,16 @@ pub fn orphan_in(
     orphan_region(inputs.layout.sections, regions, inputs.anchors.get(section).copied(), (current, implicit))
 }
 
+/// The region of an orphan `--section-start` places: none for GNU; LLD's
+/// continues the previous region, wherever it starts.
+pub fn started_orphan_in(
+    inputs: &bald_layout_script_state::PassInputs<'_>,
+    regions: &[Region],
+    placement: (usize, Option<usize>, Option<usize>),
+) -> Result<Option<usize>> {
+    if inputs.lld { orphan_in(inputs, regions, placement) } else { Ok(None) }
+}
+
 /// Bind a script dot using the same empty-output policy as region placement.
 fn bind_dot(
     dots: &mut bald_script_symbol_types::offsets::DotSections,

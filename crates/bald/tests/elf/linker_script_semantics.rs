@@ -334,6 +334,76 @@ fn none_phdr_puts_a_section_in_no_segment() {
     assert!(phdrs.contains("01     .data .bss"), "{phdrs}");
 }
 
+/// LOADs as `readelf -lW` prints them: (flags, file size).
+fn loads(exe: &Path) -> Vec<(String, u64)> {
+    let phdrs = readelf_ok(&["-lW"], exe);
+    phdrs
+        .lines()
+        .filter(|line| line.trim_start().starts_with("LOAD"))
+        .map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let size = u64::from_str_radix(fields[4].trim_start_matches("0x"), 16).unwrap();
+            (fields[6..fields.len() - 1].concat(), size)
+        })
+        .collect()
+}
+
+/// Two RW sections in different MEMORY regions get separate LOADs even
+/// when the first region's range overlaps the second's: the LOAD follows
+/// the declared `> REGION`, not the first region containing the address,
+/// so no LOAD pads the gap between them.
+#[test]
+fn lld_loads_follow_declared_regions_that_overlap() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n\
+         .section .data.rel.ro,\"aw\"\n.quad 2\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let exe = link_ok(
+        &t,
+        "overlap",
+        "MEMORY { ROM (rwx) : ORIGIN = 0x1000, LENGTH = 1M\n RAM (rwx) : ORIGIN = 0x100000, LENGTH = 64K }\n\
+         SECTIONS { .text : { *(.text) } > ROM .data : { *(.data) } > ROM\n\
+         .data.rel.ro : { *(.data.rel.ro) } > RAM /DISCARD/ : { *(.note*) *(.comment) } }\n",
+        &["--personality=lld", "--no-fork"],
+    );
+    let loads = loads(&exe);
+    assert!(loads.iter().all(|&(_, size)| size < 0x1000), "{loads:?}");
+    assert_eq!(section_table(&exe).iter().find(|s| s.0 == ".data.rel.ro").map(|s| s.1), Some(0x100000));
+}
+
+/// A backwards section order does not merge code with the RW data that
+/// directly follows it on the same page: lld gives them separate LOADs,
+/// and the code stays non-writable.
+#[test]
+fn lld_backwards_order_keeps_code_out_of_writable_loads() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.quad 1\n\
+         .section .data.rel.ro,\"aw\"\n.quad 2\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let exe = link_ok(
+        &t,
+        "backwards",
+        "SECTIONS { .text 0x2000 : { *(.text) } .data.rel.ro : { *(.data.rel.ro) }\n\
+         .data 0x1000 : { *(.data) } /DISCARD/ : { *(.note*) *(.comment) } }\n",
+        &["--personality=lld", "--no-fork"],
+    );
+    let loads = loads(&exe);
+    assert!(loads.iter().all(|(flags, _)| !(flags.contains('W') && flags.contains('E'))), "{loads:?}");
+    assert!(loads.iter().any(|(flags, _)| flags == "RE"), "{loads:?}");
+}
+
 /// A LOAD's `AT` moves its sections' load addresses, so the PT_TLS and
 /// PT_NOTE over them carry the moved address as p_paddr, as in GNU ld (BFD
 /// tools derive `.tdata`'s load address from PT_TLS too).

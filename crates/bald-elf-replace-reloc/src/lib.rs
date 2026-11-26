@@ -308,6 +308,12 @@ pub fn apply(
         {
             Err("a thread-local access to a shared library's variable needs a full link".into())
         }
+        // Outside code a full link writes `x@dtpoff` from the TLS block's
+        // start, which the patch is not given; in code it rewrites the
+        // local-dynamic sequence to read the thread pointer instead.
+        R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 if !executable => {
+            Err("a thread-local offset in data needs a full link".into())
+        }
         R_X86_64_TPOFF32 | R_X86_64_DTPOFF32 => {
             write32(section, at, tpoff32(tpoff(context, s.wrapping_add(addend))?)?)?;
             Ok(None)

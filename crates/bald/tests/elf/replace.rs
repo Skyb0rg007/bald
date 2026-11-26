@@ -138,6 +138,27 @@ fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
     for name in ["lib", "lib64", "usr"] {
         std::os::unix::fs::symlink(format!("/{name}"), t.path(&format!("sysroot/{name}"))).unwrap();
     }
+    // An unused --as-needed library whose dependency only the configuration
+    // finds: a library on the line is found at its own path instead.
+    std::fs::create_dir_all(t.path("sysroot/private")).unwrap();
+    std::fs::write(t.path("sysroot/etc/ld.so.conf.d/private.conf"), "/private\n").unwrap();
+    let shared = |t: &mut TestDir, name: &str, source: &str, needed: &[&std::path::Path]| {
+        let object = t.obj(&format!("{name}.c"), source, &["-fPIC"]);
+        let library = t.path(&format!("sysroot/private/lib{name}.so"));
+        output_ok(
+            Command::new(bald_test_support_base::bald_executable())
+                .args(["--personality=gnu", "-shared", "-soname", &format!("lib{name}.so"), "-o"])
+                .arg(&library)
+                .arg(object)
+                .args(needed),
+            "bald -shared",
+        );
+        library
+    };
+    let inner = shared(&mut t, "inner", "int inner(void) { return 1; }", &[]);
+    let outer = shared(&mut t, "outer", "int inner(void);\nint outer(void) { return inner(); }", &[&inner]);
+    std::fs::rename(&outer, t.path("libouter.so")).unwrap();
+    let outer = t.path("libouter.so");
     let main = t.obj("main.c", MAIN, FLAGS);
     let greet = t.obj("greet.c", "const char *greet(void) { return \"hello\"; }", FLAGS);
     let value = t.obj("value.c", "int value(int x) { return x; }", FLAGS);
@@ -149,6 +170,7 @@ fn ld_so_conf_directory_notes_do_not_disable_structural_replacement() {
             .arg("-o")
             .arg(t.path("out"))
             .args([&main, &greet, &value])
+            .args(["-Wl,--as-needed".as_ref(), outer.as_os_str()])
             .env("BALD_CACHE", t.path("cache"));
         let out = command.output().unwrap();
         assert_success(&out);

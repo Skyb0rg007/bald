@@ -1,5 +1,5 @@
-use bald_test_support_base::elf_tools::available;
 use bald_test_support_base::bald_as;
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::path::PathBuf;

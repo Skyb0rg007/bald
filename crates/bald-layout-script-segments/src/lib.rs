@@ -160,8 +160,6 @@ fn layout_retained(
     let mut padding = policy.relro_padding.filter(|&(from, to)| from < to);
     let mut last_region = None;
     let mut last_lma_region = None;
-    let region_of =
-        |address: u64| (policy.regions.iter()).position(|r| address >= r.origin && address - r.origin < r.length);
     for &(position, s) in &sections {
         let o = &outsecs[s];
         // TLS NOBITS occupies the thread block, not the process image. It
@@ -180,11 +178,9 @@ fn layout_retained(
             }
             continue;
         }
-        let region = if policy.rules.lld.is_none() {
-            policy.assigned_regions.get(s).copied().flatten()
-        } else {
-            region_of(o.addr)
-        };
+        // The region the walk placed the section in, as both linkers compare
+        // it: an address can lie in several overlapping regions.
+        let region = policy.assigned_regions.get(s).copied().flatten();
         let lma_region = o
             .script_index()
             .filter(|_| policy.script.lld)

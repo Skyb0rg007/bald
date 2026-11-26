@@ -416,6 +416,8 @@ fn build_impl<const ABSOLUTE: bool>(
                 for s in starts {
                     seg_infos.extend_from_slice(&s.to_le_bytes());
                 }
+                // The next record's u64 `segment_offset` must stay 8-aligned.
+                seg_infos.resize(seg_infos.len().next_multiple_of(8), 0);
             }
         }
     }

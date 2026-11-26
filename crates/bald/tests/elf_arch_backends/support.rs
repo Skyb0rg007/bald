@@ -181,7 +181,8 @@ impl Case {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         for name in ["ld", "ld.lld"] {
-            bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), dir.join(name)).unwrap();
+            bald_test_support_base::fs::make_file_link(bald_test_support_base::bald_executable(), dir.join(name))
+                .unwrap();
         }
         Self { _tmp: tmp, dir }
     }

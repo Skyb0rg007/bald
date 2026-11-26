@@ -217,6 +217,23 @@ pub fn sort_execute_only(sections: &[OutputSection], order: &mut [OutputSectionI
     sort_read_only_first(sections, order);
 }
 
+/// A headerless LLD image's order: allocated sections first, read-only,
+/// then code, then writable code, then writable data.
+pub fn sort_headerless(sections: &[OutputSection], order: &mut [OutputSectionId]) {
+    order.sort_by_key(|&id| {
+        let flags = sections[id].flags;
+        (
+            flags & SHF_ALLOC == 0,
+            match (flags & SHF_WRITE != 0, flags & SHF_EXECINSTR != 0) {
+                (false, false) => 0,
+                (false, true) => 1,
+                (true, true) => 2,
+                (true, false) => 3,
+            },
+        )
+    });
+}
+
 /// Keep read-only tables before code when LOADs share file pages. Consumers
 /// must not discover the unwind tables through a later alias of the RX page.
 pub fn sort_read_only_first(sections: &[OutputSection], order: &mut [OutputSectionId]) {
