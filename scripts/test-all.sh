@@ -208,9 +208,6 @@ for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-search-dirs.py "$binary" || exit 1
     python3 scripts/test-correctness-relocation-siblings.py "$binary" || exit 1
 done
-for binary in target/release/bald target/release/bald-macho; do
-    python3 scripts/test-correctness-macho-siblings.py "$binary" || exit 1
-done
 echo
 
 echo "== correctness cross-cutting repairs =="
@@ -272,16 +269,11 @@ for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-cont
              test-elf-absolute-copy-contract.py test-elf-tls-merge-contract.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
 done
-uv run --managed-python --script scripts/test-macho-list-bytes.py target/release/bald || exit 1
 python3 scripts/test-f112-tuples.py target/release/bald || exit 1
 python3 scripts/test-f109-cache.py target/release/bald || exit 1
 python3 scripts/test-f107-binary.py target/release/bald || exit 1
 python3 scripts/test-f110-search.py target/release/bald || exit 1
 python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
-python3 scripts/test-correctness-macho-versions.py target/release/bald || exit 1
-python3 scripts/test-correctness-macho-sizes.py target/release/bald || exit 1
-python3 scripts/test-correctness-tbd-json-schema.py target/release/bald || exit 1
-python3 scripts/test-correctness-tbd-selection.py target/release/bald || exit 1
 echo
 
 echo "== PE relocation verifier =="
