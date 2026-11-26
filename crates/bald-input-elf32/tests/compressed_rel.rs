@@ -4,14 +4,12 @@ use bald_input_elf32::transcode;
 use bald_input_storage::LinkStorage;
 use std::process::Command;
 
-#[test]
-fn rel_addends_are_read_from_inflated_debug_contents() {
+fn rel_addends(name: &str, source: &str, compressions: &[&str]) {
     let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let root = std::env::temp_dir().join(format!("bald-rel-addends-{}-{unique}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("bald-rel-addends-{name}-{}-{unique}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
-    std::fs::write(root.join("input.s"),
-        ".section .debug_info,\"\",@progbits\n.long .Lstr+123\n.zero 1024\n.section .debug_str,\"MS\",@progbits,1\n.Lstr:\n.asciz \"hello\"\n.zero 1024\n").unwrap();
-    for compression in ["none", "zlib-gabi", "zlib-gnu"] {
+    std::fs::write(root.join("input.s"), source).unwrap();
+    for compression in compressions {
         let result = Command::new("as")
             .args(["--32", &format!("--compress-debug-sections={compression}"), "input.s", "-o", "input.o"])
             .current_dir(&root)
@@ -37,4 +35,24 @@ fn rel_addends_are_read_from_inflated_debug_contents() {
         assert_eq!(addends, [123], "compression {compression}");
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rel_addends_are_read_from_inflated_debug_contents() {
+    rel_addends(
+        "debug",
+        ".section .debug_info,\"\",@progbits\n.long .Lstr+123\n.zero 1024\n.section .debug_str,\"MS\",@progbits,1\n.Lstr:\n.asciz \"hello\"\n.zero 1024\n",
+        &["none", "zlib-gabi", "zlib-gnu"],
+    );
+}
+
+/// A `.zdebug_` section without its "ZLIB" header is raw, as bfd reads it,
+/// so its in-place addends are kept.
+#[test]
+fn rel_addends_are_read_from_a_raw_zdebug_section() {
+    rel_addends(
+        "zdebug",
+        ".section .zdebug_info,\"\",@progbits\n.long .Lstr+123\n.section .zdebug_str,\"\",@progbits\n.Lstr:\n.asciz \"hello\"\n",
+        &["none"],
+    );
 }

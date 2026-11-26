@@ -78,6 +78,19 @@ fn thread_local_accesses_become_local_exec() {
     assert_eq!(apply(&mut code, 0x1000, (R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 4, 0), &target, &context), Ok(None));
     // movz x3, #0, lsl #16; movk x3, #0x14
     assert_eq!(read(&code), [0xd2a0_0003, 0xf280_0283]);
+    // In either order: the second relocation sees the first's rewrite.
+    let mut code = words(&[0x9000_0003, 0xf940_0063]);
+    assert_eq!(apply(&mut code, 0x1000, (R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 4, 0), &target, &context), Ok(None));
+    assert_eq!(apply(&mut code, 0x1000, (R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 0, 0), &target, &context), Ok(None));
+    assert_eq!(read(&code), [0xd2a0_0003, 0xf280_0283]);
+    // adrp x1, :gottprel:v; ldr x0, [x1, :gottprel_lo12:v] loads into another
+    // register, which `movz x1`/`movk x0` would leave half-written: the full
+    // link keeps its slot, so a patch declines.
+    let mut code = words(&[0x9000_0001, 0xf940_0020]);
+    for (kind, at) in [(R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 0), (R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 4)] {
+        assert!(apply(&mut code, 0x1000, (kind, at, 0), &target, &context).is_err());
+    }
+    assert_eq!(read(&code), [0x9000_0001, 0xf940_0020]);
     // adrp x0, :tlsdesc:v; ldr x1, [x0, :tlsdesc_lo12:v]; add x0, x0, :tlsdesc_lo12:v; blr x1
     let mut code = words(&[0x9000_0000, 0xf940_0001, 0x9100_0000, 0xd63f_0020]);
     let kinds =

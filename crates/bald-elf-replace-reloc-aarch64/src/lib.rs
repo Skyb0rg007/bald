@@ -89,6 +89,23 @@ fn word(section: &mut [u8], at: usize) -> Result<&mut [u8], String> {
         .ok_or_else(|| "a relocation is outside its section".into())
 }
 
+/// The one register an initial-exec `adrp xN` / `ldr xN, [xN, #lo12]` pair
+/// at `at` (the `adrp` when `page`, else the `ldr`) uses, as the full link
+/// requires before writing `movz xN` / `movk xN`. Either word may already be
+/// the `movz`/`movk` its own relocation wrote.
+fn initial_exec_register(section: &[u8], at: usize, page: bool) -> Result<u32, String> {
+    const DECLINED: &str = "an initial-exec access not written as one register's adrp/ldr pair needs a full link";
+    let start = if page { Some(at) } else { at.checked_sub(4) };
+    let pair = start.and_then(|start| section.get(start..start.checked_add(8)?)).ok_or(DECLINED)?;
+    let first = u32::from_le_bytes([pair[0], pair[1], pair[2], pair[3]]);
+    let second = u32::from_le_bytes([pair[4], pair[5], pair[6], pair[7]]);
+    let register = first & 31;
+    let first_ok = first & 0x9f00_0000 == 0x9000_0000 || first & 0xffe0_0000 == 0xd2a0_0000;
+    let second_ok =
+        (second & 0xffc0_0000 == 0xf940_0000 && (second >> 5) & 31 == register) || second & 0xffe0_0000 == 0xf280_0000;
+    (first_ok && second_ok && second & 31 == register && register != 31).then_some(register).ok_or(DECLINED.into())
+}
+
 /// Apply one relocation to `section`, whose first byte loads at `base`.
 /// Returns the dynamic relocation its field needs, if any.
 pub fn apply(
@@ -221,8 +238,8 @@ pub fn apply(
         R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC => {
             let offset = s.wrapping_sub(thread_pointer()? as i64).wrapping_add(addend);
             let offset = u32::try_from(offset).map_err(|_| "a thread-local offset is out of range")?;
+            let register = initial_exec_register(section, at, kind == R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21)?;
             let field = word(section, at)?;
-            let register = u32::from_le_bytes([field[0], field[1], field[2], field[3]]) & 31;
             let instruction = if kind == R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 {
                 // movz xN, #(offset >> 16), lsl #16
                 0xd2a0_0000 | ((offset >> 16) << 5)

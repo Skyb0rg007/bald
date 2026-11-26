@@ -72,6 +72,9 @@ struct SymbolTables<'link> {
     symbol_features: bald_input_facts::symbol_features::SymbolFeatures,
     has_merge_symbol: bool,
     has_large_common: bool,
+    /// lld dropped a reference's `@@V` suffix, so names no longer match a
+    /// scan of the raw symbol table.
+    renamed_references: bool,
 }
 #[derive(Clone, Copy)]
 struct CacheLookup<'link> {
@@ -340,10 +343,22 @@ fn parse_symbol_tables<'link, const LLD: bool>(
         let common = symbols.iter().find(|symbol| symbol.is_common());
         common.inspect(|symbol| symbol_features.observe(symbol));
     }
+    let mut renamed_references = false;
     if LLD {
+        let raw = strtab;
         (symbols, strtab) = bald_input_scan::lld_reference_names(storage, symbols, strtab);
+        renamed_references = !std::ptr::eq(raw, strtab);
     }
-    Ok(SymbolTables { has_large_common, symbols, strtab, shndx_ext, first_global, symbol_features, has_merge_symbol })
+    Ok(SymbolTables {
+        has_large_common,
+        symbols,
+        strtab,
+        shndx_ext,
+        first_global,
+        symbol_features,
+        has_merge_symbol,
+        renamed_references,
+    })
 }
 fn reject_slim_lto(
     storage: &LinkStorage,
@@ -409,6 +424,8 @@ fn global_symbol_metadata<'link>(
     if let Some(tables) = lookup.tables {
         return tables.globals;
     }
+    // An archive scan measured the raw names, before lld renamed references.
+    let prehashed_globals = prehashed_globals.filter(|_| !symbols.renamed_references);
     if let Some(metadata) = prehashed_globals.filter(|metadata| metadata.len() == nglobals) {
         return metadata;
     }

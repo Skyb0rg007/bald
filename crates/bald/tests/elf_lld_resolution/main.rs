@@ -1,5 +1,6 @@
 mod archive_extraction_fuzzing;
 mod commons_lto_partial_groups;
+mod default_version_archive_reference;
 mod default_version_bitcode;
 mod dropped_as_needed_weak_import_type;
 mod extraction_phases;
