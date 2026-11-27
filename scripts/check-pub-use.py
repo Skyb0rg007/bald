@@ -6,7 +6,8 @@ embeddable linker crates can re-export the types their `link` signature names.
 Only those crates may mention the lint, and only as a crate-level
 `#![expect(clippy::pub_use, reason = ...)]` (clippy ignores lint attributes on
 `use` items). Every other crate must import items from their defining crate,
-and a manifest may only tighten the lint to forbid.
+and a manifest may only tighten the lint to forbid. Re-exports name each item:
+the public crates may not `pub use` a glob, not even a prelude.
 """
 
 import re
@@ -17,6 +18,7 @@ PUBLIC_LINK_CRATES = {"bald-lib", "bald-elf-lib", "bald-macho-lib", "bald-pe-lib
 MENTION = re.compile(r"clippy\s*::\s*pub_use")
 ALLOWED = re.compile(r"^#!\[expect\(clippy::pub_use, reason = \"[^\"]+\"\)\]\s*$")
 DENIED = re.compile(r"#!?\[\s*forbid\(clippy::pub_use\)\]")
+GLOB = re.compile(r"\bpub\s+use\b[^;]*::\s*\*")
 
 
 def crate_of(root: Path, source: Path) -> str | None:
@@ -43,7 +45,12 @@ def main() -> int:
             if "target" in source.relative_to(root).parts:
                 continue
             public = crate_of(root, source) in PUBLIC_LINK_CRATES
-            for number, line in enumerate(source.read_text("utf-8").split("\n"), 1):
+            text = source.read_text("utf-8")
+            if public:
+                for glob in GLOB.finditer(text):
+                    number = text.count("\n", 0, glob.start()) + 1
+                    found.append(f"{source.relative_to(root)}:{number}: re-export items by name, not with *")
+            for number, line in enumerate(text.split("\n"), 1):
                 if not MENTION.search(line) or DENIED.search(line):
                     continue
                 if public and ALLOWED.match(line):
