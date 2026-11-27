@@ -56,7 +56,7 @@ fn defined<'o>(object: &'o Object<'_>) -> impl Iterator<Item = (&'o str, bool)> 
 
 /// The global names an object's record places, each with whether it is a
 /// strong definition.
-fn strengths<'o>(o: &'o bald_wasm_replace_state::Object) -> impl Iterator<Item = (&'o str, bool)> {
+fn strengths(o: &bald_wasm_replace_state::Object) -> impl Iterator<Item = (&str, bool)> {
     let functions = o.functions.iter().filter(|f| !f.local).map(|f| (f.name.as_str(), !f.weak));
     functions.chain(o.data.iter().filter(|d| !d.local).map(|d| (d.name.as_str(), !d.weak)))
 }
