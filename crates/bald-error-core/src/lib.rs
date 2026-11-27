@@ -13,7 +13,7 @@ use std::fmt;
 /// Each kind says what the caller can do about a failure, and must make sense
 /// for every output format. Detail specific to one failure or one format
 /// belongs on [`Error`], never in a new kind.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum ErrorKind {
     /// The command line or another user-supplied operation request is invalid.
@@ -85,9 +85,13 @@ impl std::error::Error for Categorized {
 
 /// A failure that is guaranteed to carry a stable [`ErrorKind`].
 ///
-/// The field is private so an uncategorized chain cannot cross a typed
-/// operation boundary. The transparent representation keeps this the same
-/// size and ABI shape as `anyhow::Error`.
+/// Only [`kind`](Self::kind) is stable. The message text, and the types in
+/// the [`source`](std::error::Error::source) chain, are for display and may
+/// change in any release, so do not match on them.
+//
+// The field is private so an uncategorized chain cannot cross a typed
+// operation boundary. The transparent representation keeps this the same
+// size and ABI shape as `anyhow::Error`.
 #[repr(transparent)]
 pub struct Error(anyhow::Error);
 
