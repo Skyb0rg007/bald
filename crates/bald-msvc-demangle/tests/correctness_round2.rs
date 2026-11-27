@@ -7,7 +7,7 @@ fn llvm_23_missing_grammar_and_rendering_contracts() {
     let mut state = Demangler::new();
     for line in include_str!("data/correctness-round2.tsv").lines() {
         let (mangled, expected) = line.split_once('\t').unwrap();
-        assert_eq!(demangle(mangled.as_bytes()).unwrap(), expected.as_bytes(), "{mangled}");
+        assert_eq!(demangle(mangled.as_bytes()).unwrap(), expected, "{mangled}");
         let mut output = b"prefix".to_vec();
         assert!(state.demangle(mangled.as_bytes(), &mut output), "{mangled}");
         assert_eq!(&output[6..], expected.as_bytes(), "{mangled}");

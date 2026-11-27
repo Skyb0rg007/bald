@@ -39,7 +39,7 @@ pub fn llvm(name: &[u8]) -> Option<String> {
         if !name.starts_with(b"?") && !name.starts_with(b".?") {
             return None;
         }
-        String::from_utf8(bald_msvc_demangle::demangle(name)?).ok()
+        bald_msvc_demangle::demangle(name)
     })
 }
 

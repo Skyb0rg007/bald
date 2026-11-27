@@ -4,7 +4,7 @@ use bald_msvc_demangle::demangle;
 
 fn check(cases: &[(&str, Option<&str>)]) {
     for &(name, expected) in cases {
-        let got = demangle(name.as_bytes()).map(|v| String::from_utf8(v).unwrap());
+        let got = demangle(name.as_bytes());
         assert_eq!(got.as_deref(), expected, "{name}");
     }
 }
