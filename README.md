@@ -109,15 +109,9 @@ bald -o <output> [-e <entry>] [-L <dir>] [-l <name>] [--stats] <objects/archives
 
 `--stats` prints per-phase wall times to stderr.
 
-Links leave room in the output for later relinks to patch it in place, unless
-the command line looks like a release build (`-O1` and above, an LTO level of
-1 and above, `-s`, ICF, `-r`, or a GCC driver given `-O1` and above, `-Os`,
-`-Oz` or `-Ofast`) or places sections itself (`-T`, `--section-start`).
-Otherwise the link's own objects decide: compiled with `-g`, the link leaves
-room; without debug information, it does not. `--no-incremental`
-(`/INCREMENTAL:NO`) turns this off and `--incremental` turns it on, for
-example for an optimized build you relink often; see
+Links are incremental by default except for release builds; see
 [incremental layout](clanker-docs/compatibility.md#incremental-layout).
+`--no-incremental` and `--incremental` override that.
 
 Prefer a command-line option where one exists. Bald reads these environment
 variables:
