@@ -4,7 +4,7 @@
 use crate::lld_link_fixture::Fixture;
 use crate::lld_link_fixture::LINKERS;
 use crate::lld_link_fixture::available;
-use crate::lld_link_fixture::section;
+use bald_test_support_pe::coff_object::section;
 use std::ffi::OsStr;
 
 #[test]

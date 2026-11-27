@@ -3,78 +3,30 @@
 //! compare: defined addresses, symbol bodies and bind opcodes.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_macho::image::{le32, le64, segments, symbol_table};
+use bald_test_support_macho::image::{le32, symbol_table};
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::{Md, ld64, objdump};
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 pub(crate) const ARCHES: [&str; 2] = ["arm64", "x86_64"];
 
-/// A section's `(address, size, file offset)` by `(segment, section)`.
-pub(crate) type Sections = BTreeMap<(String, String), (u64, u64, u64)>;
-
-pub(crate) struct Image {
-    pub(crate) data: Vec<u8>,
-    pub(crate) sections: Sections,
-    /// The non-stab symbols' values, the last of a repeated name winning.
-    pub(crate) symbols: BTreeMap<String, u64>,
+/// The first `name` symbol's address when it is defined in a section and
+/// lies inside one.
+pub(crate) fn defined_address(image: &Image, name: &str) -> Option<u64> {
+    let symbol = symbol_table(&image.data).into_iter().find(|s| s.n_type & 0xe0 == 0 && s.name == name)?;
+    let inside = image.file_offset(symbol.n_value, 1).is_some();
+    (symbol.n_type & 0x0e == 0x0e && symbol.n_sect != 0 && inside).then_some(symbol.n_value)
 }
 
-impl Image {
-    pub(crate) fn read(path: &Path) -> Self {
-        let data = std::fs::read(path).unwrap();
-        let sections = segments(&data)
-            .into_iter()
-            .flat_map(|segment| segment.sections)
-            .map(|s| ((s.segment, s.name), (s.address, s.size, u64::from(s.file_offset))))
-            .collect();
-        let symbols =
-            symbol_table(&data).into_iter().filter(|s| s.n_type & 0xe0 == 0).map(|s| (s.name, s.n_value)).collect();
-        Image { data, sections, symbols }
-    }
-
-    /// The `size` bytes at `address`, in whichever section holds it.
-    pub(crate) fn bytes(&self, address: u64, size: usize) -> &[u8] {
-        let (start, _, offset) = self
-            .sections
-            .values()
-            .find(|(start, extent, _)| *start <= address && address < start + extent)
-            .unwrap_or_else(|| panic!("unmapped address {address:#x}"));
-        let at = (offset + address - start) as usize;
-        &self.data[at..at + size]
-    }
-
-    /// The first `name` symbol's address when it is defined in a section and
-    /// lies inside one.
-    pub(crate) fn defined_address(&self, name: &str) -> Option<u64> {
-        let symbol = symbol_table(&self.data).into_iter().find(|s| s.n_type & 0xe0 == 0 && s.name == name)?;
-        let inside = self.sections.values().any(|(base, length, _)| (*base..base + length).contains(&symbol.n_value));
-        (symbol.n_type & 0x0e == 0x0e && symbol.n_sect != 0 && inside).then_some(symbol.n_value)
-    }
-
-    /// The first instruction bytes of defined `name`: 8 on arm64, 6 on x86-64.
-    pub(crate) fn body(&self, name: &str) -> Option<Vec<u8>> {
-        let address = self.defined_address(name)?;
-        let width = if u32::from_le_bytes(self.data[4..8].try_into().unwrap()) == 0x0100_000c { 8 } else { 6 };
-        let (base, _, offset) = self
-            .sections
-            .values()
-            .find(|(base, size, _)| *base <= address && address + width <= base + size)
-            .unwrap_or_else(|| panic!("{name} at {address:#x} is in no section"));
-        let at = (offset + address - base) as usize;
-        Some(self.data[at..at + width as usize].to_vec())
-    }
-
-    pub(crate) fn u64(&self, address: u64) -> u64 {
-        le64(self.bytes(address, 8), 0)
-    }
-
-    pub(crate) fn u32(&self, address: u64) -> u32 {
-        le32(self.bytes(address, 4), 0)
-    }
+/// The first instruction bytes of defined `name`: 8 on arm64, 6 on x86-64.
+pub(crate) fn body(image: &Image, name: &str) -> Option<Vec<u8>> {
+    let address = defined_address(image, name)?;
+    let width = if le32(&image.data, 4) == 0x0100_000c { 8 } else { 6 };
+    let at = image.file_offset(address, width).unwrap_or_else(|| panic!("{name} at {address:#x} is in no section"));
+    Some(image.data[at..at + width as usize].to_vec())
 }
 
 /// `llvm-objdump --bind` and `--weak-bind` rows naming `symbol`, with each
@@ -89,7 +41,7 @@ pub(crate) fn binding_program(path: &Path, symbol: &str) -> Vec<(&'static str, V
                 continue;
             }
             if let Some(address) = words.get(2).and_then(|word| word.strip_prefix("0x")) {
-                let base = image.sections[&(words[0].clone(), words[1].clone())].0;
+                let base = image.section(&words[0], &words[1]).unwrap().address;
                 let offset = u64::from_str_radix(address, 16).unwrap() - base;
                 words = [vec![words[1].clone(), offset.to_string()], words[3..].to_vec()].concat();
             }

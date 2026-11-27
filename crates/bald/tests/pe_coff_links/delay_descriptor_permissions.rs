@@ -1,34 +1,20 @@
 //! Delay descriptors are read-only; the handle and IAT are writable on every PE target.
+use crate::lld_link_fixture::Image;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{P, bald_as_lld_link, read_at_rva, read_u32, run, tools};
 use std::path::Path;
 
 fn directory(image: &Path, index: usize) -> (u32, u32) {
-    let bytes = std::fs::read(image).unwrap();
-    let optional = read_u32(&bytes, 0x3c) as usize + 24;
-    let base = match u16::from_le_bytes(bytes[optional..optional + 2].try_into().unwrap()) {
-        0x10b => 96,
-        0x20b => 112,
-        magic => panic!("invalid PE optional header: {magic:#x}"),
-    };
-    let at = optional + base + index * 8;
-    (read_u32(&bytes, at), read_u32(&bytes, at + 4))
+    let image = Image::read(image);
+    let magic = u16::from_le_bytes(image.data[image.optional..image.optional + 2].try_into().unwrap());
+    assert!(matches!(magic, 0x10b | 0x20b), "invalid PE optional header: {magic:#x}");
+    image.directory(index)
 }
 
 fn characteristics(image: &Path, rva: u32) -> u32 {
-    let bytes = std::fs::read(image).unwrap();
-    let pe = read_u32(&bytes, 0x3c) as usize;
-    let sections = u16::from_le_bytes(bytes[pe + 6..pe + 8].try_into().unwrap());
-    let optional = u16::from_le_bytes(bytes[pe + 20..pe + 22].try_into().unwrap()) as usize;
-    for index in 0..sections as usize {
-        let at = pe + 24 + optional + index * 40;
-        let base = read_u32(&bytes, at + 12);
-        let size = read_u32(&bytes, at + 8);
-        if base <= rva && rva - base < size {
-            return read_u32(&bytes, at + 36);
-        }
-    }
-    panic!("RVA {rva:#x} is not in an output section");
+    let image = Image::read(image);
+    let section = image.sections.iter().find(|s| s.rva <= rva && rva - s.rva < s.size);
+    section.unwrap_or_else(|| panic!("RVA {rva:#x} is not in an output section")).characteristics
 }
 
 #[test]

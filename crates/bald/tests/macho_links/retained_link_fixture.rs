@@ -5,6 +5,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::fs::make_file_link;
+use bald_test_support_host_tools::asm_links::warm_and_fresh;
 use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::{Md, ld64};
 use std::cell::Cell;
@@ -141,26 +142,20 @@ impl RetainedLinks {
         log
     }
 
-    /// bald's retained and fresh links, which must both succeed or fail as
-    /// `success`: on success with the same bytes, on failure leaving any
-    /// earlier `out` as it was. The retained image and its stderr.
+    /// bald's retained link to `out` and fresh one to `fresh/out`, as
+    /// [`warm_and_fresh`] checks them. The retained image and its stderr.
     pub(crate) fn compare<S: AsRef<OsStr>>(&self, inputs: &[&Path], flags: &[S], success: bool) -> (PathBuf, String) {
-        let out = self.path("out");
-        let old = std::fs::read(&out).ok();
+        let (out, fresh) = (self.path("out"), self.path("fresh/out"));
         let flags = args(flags);
         let linker = self.path("ld64.lld");
-        let retained =
-            self.run(&linker, &["--no-fork", "--threads=1", "--stats", "--incremental"], inputs, &flags, &out, true);
-        let cold = self.path("fresh/out");
-        let fresh = self.run(&linker, &["--no-fork", "--threads=1", "--incremental"], inputs, &flags, &cold, false);
-        let stderr = String::from_utf8_lossy(&retained.stderr).into_owned();
-        assert_eq!(retained.status.success(), success, "retained {flags:?}:\n{stderr}");
-        assert_eq!(fresh.status.success(), success, "fresh {flags:?}:\n{}", String::from_utf8_lossy(&fresh.stderr));
-        if success {
-            assert!(std::fs::read(&out).unwrap() == std::fs::read(&cold).unwrap(), "retained != fresh {flags:?}");
-        } else if let (Some(old), Ok(now)) = (old, std::fs::read(&out)) {
-            assert!(old == now, "a failed link changed the previous output {flags:?}");
-        }
+        let stderr = warm_and_fresh(&out, &fresh, success, &flags, |warm| {
+            let (process, output): (&[&str], _) = if warm {
+                (&["--no-fork", "--threads=1", "--stats", "--incremental"], &out)
+            } else {
+                (&["--no-fork", "--threads=1", "--incremental"], &fresh)
+            };
+            self.run(&linker, process, inputs, &flags, output, warm)
+        });
         (out, stderr)
     }
 }

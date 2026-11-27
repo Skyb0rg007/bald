@@ -3,6 +3,7 @@
 //! mode, GNU-style options, `/nodefaultlib` spellings, undersized load
 //! configurations under `/WX` and the default timestamp.
 
+use crate::lld_link_fixture::{Image, u32_at};
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_lld::Flavor;
 use std::process::Command;
@@ -22,15 +23,10 @@ fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
-}
-
 /// The COFF file header of `out`.
 fn coff_header(t: &AsmLinks) -> Vec<u8> {
-    let image = std::fs::read(t.path("out")).unwrap();
-    let pe = u32_at(&image, 60) as usize;
-    image[pe + 4..pe + 24].to_vec()
+    let image = Image::read(&t.path("out"));
+    image.data[image.optional - 20..image.optional].to_vec()
 }
 
 /// Librarian mode needs `/lib` as the first argument, so this runs the

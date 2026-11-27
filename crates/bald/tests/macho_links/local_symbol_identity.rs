@@ -3,12 +3,13 @@
 //! equally named local personalities keep separate GOT slots, as in
 //! ld64.lld.
 
-use crate::dylib_link_fixture::{ARCHES, DylibLinks, Image};
+use crate::dylib_link_fixture::{ARCHES, DylibLinks};
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::have_tools;
 
 fn got(image: &Image) -> (u64, u64) {
-    let (address, size, _) = image.sections[&("__DATA_CONST".to_owned(), "__got".to_owned())];
-    (address, size)
+    let got = image.section("__DATA_CONST", "__got").unwrap();
+    (got.address, got.size)
 }
 
 #[test]
@@ -24,7 +25,7 @@ fn local_symbol_name_does_not_reach_another_objects_global() {
         for reference in [true, false] {
             let flags = ["-dead_strip", "-exported_symbol", "_entry"];
             let image = Image::read(&t.link(arch, &[&local, &global], &flags, reference, false));
-            assert_eq!(image.u64(image.u64(image.symbols["_entry"])), 123, "{arch} reference={reference}");
+            assert_eq!(image.u64(image.u64(image.value("_entry"))), 123, "{arch} reference={reference}");
         }
     }
 }
@@ -40,11 +41,11 @@ fn private_common_can_be_dead_stripped_from_a_dylib() {
         let obj = t.cc(arch, ".text\n.globl _f\n_f:ret\n.private_extern _hidden\n.comm _hidden,4096,4\n");
         for reference in [true, false] {
             let image = Image::read(&t.link(arch, &[&obj], &["-dead_strip"], reference, false));
-            assert!(!image.symbols.contains_key("_hidden"), "{arch} reference={reference}");
-            assert!(!image.sections.contains_key(&("__DATA".to_owned(), "__common".to_owned())), "{arch} {reference}");
+            assert!(!image.has("_hidden"), "{arch} reference={reference}");
+            assert!(image.section("__DATA", "__common").is_none(), "{arch} {reference}");
         }
         let image = Image::read(&t.link(arch, &[&obj], &["-dead_strip", "-u", "_hidden"], false, false));
-        assert!(image.symbols.contains_key("_hidden"), "{arch}");
+        assert!(image.has("_hidden"), "{arch}");
     }
 }
 
@@ -76,7 +77,7 @@ fn local_personalities_keep_their_object_identity() {
             let (first, second) = (image.u64(got), image.u64(got + 8));
             assert!(first > 0 && second > 0 && first != second, "{arch} reference={reference}: {first:#x} {second:#x}");
             // Each compact-unwind personality array entry names its own slot.
-            let unwind = image.sections[&("__TEXT".to_owned(), "__unwind_info".to_owned())].0;
+            let unwind = image.section("__TEXT", "__unwind_info").unwrap().address;
             let offset = u64::from(image.u32(unwind + 12));
             let count = u64::from(image.u32(unwind + 16));
             if arch == "arm64" || count != 0 {
@@ -86,7 +87,7 @@ fn local_personalities_keep_their_object_identity() {
             } else {
                 // x86 CFI personalities may stay encoded in __eh_frame;
                 // their GOT pointers above must still remain distinct.
-                assert!(image.sections.contains_key(&("__TEXT".to_owned(), "__eh_frame".to_owned())), "{arch}");
+                assert!(image.section("__TEXT", "__eh_frame").is_some(), "{arch}");
             }
         }
         t.link(arch, &inputs, &flags, false, true);

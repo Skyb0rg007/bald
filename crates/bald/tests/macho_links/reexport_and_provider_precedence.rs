@@ -2,7 +2,8 @@
 //! lists, private re-exported weak copies, dylib-only inputs and TAPI
 //! entry targets, fresh and retained, as in ld64.lld.
 
-use crate::dylib_link_fixture::{ARCHES, DylibLinks, Image};
+use crate::dylib_link_fixture::{ARCHES, DylibLinks};
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::{exports_text, have_tools, nm_with};
 
 fn exports(arch: &str, symbols: &str) -> String {
@@ -37,7 +38,7 @@ fn wildcard_reexports_include_unreferenced_dependency_exports() {
                 assert!(!listed.contains("_bar"), "{what:?}: {listed}");
                 let path = t.link(arch, &[&obj, &common, dependency], &["-exported_symbol", "_f*"], reference, false);
                 assert!(!exports_text(&path).contains("[re-export] _foo"), "{what:?}");
-                assert!(Image::read(&path).symbols.contains_key("_foo"), "{what:?}");
+                assert!(Image::read(&path).has("_foo"), "{what:?}");
             }
         }
     }

@@ -3,7 +3,8 @@
 //! (strong, weak, archived, aliased or imported) and yield to explicit
 //! selector definitions, in retained and fresh links as in ld64.lld.
 
-use crate::dylib_link_fixture::{ARCHES, DylibLinks, Image, binding_program, branch, returning};
+use crate::dylib_link_fixture::{ARCHES, DylibLinks, binding_program, body, branch, defined_address, returning};
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::have_tools;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,23 +16,21 @@ type Signature = (BTreeSet<Vec<u8>>, u64, Vec<&'static str>, Vec<(&'static str, 
 /// GOT capacity; the dispatcher is the only named slot in these fixtures.
 fn signature(path: &Path) -> Signature {
     let image = Image::read(path);
-    let section = |name: &str| image.sections.get(&("__TEXT".to_owned(), name.to_owned()));
+    let section = |name: &str| image.section("__TEXT", name);
     let names = section("__objc_methname")
-        .map_or(&[][..], |&(_, size, offset)| &image.data[offset as usize..(offset + size) as usize]);
+        .map_or(&[][..], |s| &image.data[s.file_offset as usize..s.file_offset as usize + s.size as usize]);
     let end = names.iter().rposition(|&b| b != 0).map_or(0, |at| at + 1);
     let names = names[..end].split(|&b| b == 0).map(<[u8]>::to_vec).collect();
-    let stubs = section("__objc_stubs").map_or(0, |&(_, size, _)| size);
-    let dispatcher = image.defined_address("_objc_msgSend");
-    let raw = image.symbols.get("_objc_msgSend").copied().unwrap_or(0);
+    let stubs = section("__objc_stubs").map_or(0, |s| s.size);
+    let dispatcher = defined_address(&image, "_objc_msgSend");
+    let raw = image.symbols().get("_objc_msgSend").copied().unwrap_or(0);
     let bindings = binding_program(path, "_objc_msgSend");
     let bound = bindings.iter().any(|(_, row)| row.len() > 1 && row[0] == "__got" && row[1] == "0");
     let mut slots = Vec::new();
-    for ((_, name), &(_, size, offset)) in &image.sections {
-        if name != "__got" {
-            continue;
-        }
-        for at in (0..size).step_by(8) {
-            let value = u64::from_le_bytes(image.data[(offset + at) as usize..][..8].try_into().unwrap());
+    for got in image.sections().into_iter().filter(|s| s.name == "__got") {
+        for at in (0..got.size).step_by(8) {
+            let value =
+                u64::from_le_bytes(image.data[(u64::from(got.file_offset) + at) as usize..][..8].try_into().unwrap());
             assert!(
                 value == 0 || Some(value) == dispatcher || value == raw,
                 "{}: {value:#x} {dispatcher:?}",
@@ -48,7 +47,7 @@ fn signature(path: &Path) -> Signature {
     }
     assert!(!slots.is_empty(), "{}", path.display());
     slots.truncate(1);
-    (names, stubs, slots, bindings, image.body("_objc_msgSend"))
+    (names, stubs, slots, bindings, body(&image, "_objc_msgSend"))
 }
 
 /// ld64.lld's image. LLD 23 can discard the local dispatcher and publish its
@@ -58,14 +57,14 @@ fn signature(path: &Path) -> Signature {
 fn reference(t: &DylibLinks, arch: &str, inputs: &[&Path], flags: &[&str], native: bool) -> PathBuf {
     let path = t.reference(arch, inputs, flags);
     let image = Image::read(&path);
-    if !native || image.defined_address("_objc_msgSend").is_some() {
+    if !native || defined_address(&image, "_objc_msgSend").is_some() {
         return path;
     }
     assert!(flags.contains(&"-dead_strip"), "{flags:?}");
-    assert_eq!(image.symbols.get("_objc_msgSend"), Some(&0xf000_0000_0000_0000));
+    assert_eq!(image.symbols().get("_objc_msgSend"), Some(&0xf000_0000_0000_0000));
     let kept: Vec<&str> = flags.iter().copied().filter(|flag| *flag != "-dead_strip").collect();
     let path = t.reference(arch, inputs, &kept);
-    assert!(Image::read(&path).defined_address("_objc_msgSend").is_some());
+    assert!(defined_address(&Image::read(&path), "_objc_msgSend").is_some());
     path
 }
 
@@ -129,13 +128,13 @@ fn selector_stubs_follow_dispatcher_winners_and_explicit_selector_definitions() 
                     assert_eq!(signature(&warm), signature(&fresh), "{what:?}");
                     if !aliases.is_empty() {
                         for linked in [&warm, &expected, &fresh] {
-                            let symbols = Image::read(linked).symbols;
+                            let symbols = Image::read(linked).symbols();
                             assert_eq!(symbols["_objc_msgSend"], symbols["_implementation"], "{what:?}");
                         }
                     }
                     if !over.is_empty() {
                         let image = Image::read(&warm);
-                        let at = image.symbols["_objc_msgSend$first"];
+                        let at = image.value("_objc_msgSend$first");
                         let ret: &[u8] = if arch == "arm64" { &[0xc0, 0x03, 0x5f, 0xd6] } else { &[0xc3] };
                         assert_eq!(image.bytes(at, ret.len()), ret, "{what:?}");
                     }
@@ -194,10 +193,10 @@ fn selector_stubs_can_call_a_dispatcher_in_the_same_object() {
             for reference in [true, false] {
                 let image = Image::read(&t.link(arch, &[&obj], flags, reference, false));
                 let what = (arch, flags, reference);
-                let got = image.sections[&("__DATA_CONST".to_owned(), "__got".to_owned())].0;
-                assert_eq!(image.u64(got), image.symbols["_objc_msgSend"], "{what:?}");
-                assert!(image.symbols["_objc_msgSend"] > 0, "{what:?}");
-                assert!(image.sections.contains_key(&("__TEXT".to_owned(), "__objc_stubs".to_owned())), "{what:?}");
+                let got = image.section("__DATA_CONST", "__got").unwrap().address;
+                assert_eq!(image.u64(got), image.value("_objc_msgSend"), "{what:?}");
+                assert!(image.value("_objc_msgSend") > 0, "{what:?}");
+                assert!(image.section("__TEXT", "__objc_stubs").is_some(), "{what:?}");
             }
         }
     }

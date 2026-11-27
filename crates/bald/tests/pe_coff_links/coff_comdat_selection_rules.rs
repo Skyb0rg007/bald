@@ -3,18 +3,18 @@
 //! eager archive members, against lld-link.
 
 use crate::lld_link_fixture::Arch;
-use crate::lld_link_fixture::COMDAT;
-use crate::lld_link_fixture::DATA;
 use crate::lld_link_fixture::Fixture;
 use crate::lld_link_fixture::LINKERS;
 use crate::lld_link_fixture::Linker;
-use crate::lld_link_fixture::READ;
-use crate::lld_link_fixture::TEXT;
 use crate::lld_link_fixture::available;
 use crate::lld_link_fixture::le;
-use crate::lld_link_fixture::section;
-use crate::lld_link_fixture::section_aux;
-use crate::lld_link_fixture::sym;
+use bald_test_support_pe::coff_object::COMDAT;
+use bald_test_support_pe::coff_object::DATA;
+use bald_test_support_pe::coff_object::READ;
+use bald_test_support_pe::coff_object::TEXT;
+use bald_test_support_pe::coff_object::section;
+use bald_test_support_pe::coff_object::section_aux;
+use bald_test_support_pe::coff_object::sym;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 

@@ -6,6 +6,7 @@ use crate::lld_link_fixture::Image;
 use crate::lld_link_fixture::le;
 use bald_test_support_host_tools::asm_links::AsmLinks;
 use bald_test_support_lld::Flavor;
+use std::path::Path;
 
 #[test]
 fn optional_header_values_reset_with_each_option() {
@@ -22,8 +23,7 @@ fn optional_header_values_reset_with_each_option() {
     for linker in t.lld_pair(Flavor::LldLink) {
         t.run_ok(&linker, &[&["/entry:mainCRTStartup", "/out:out", &obj], &options[..]].concat());
         let image = Image::read(&t.path("out"));
-        let optional = le(&image.data[60..64]) as usize + 24;
-        let field = |at: usize, size: usize| le(&image.data[optional + at..optional + at + size]);
+        let field = |at: usize, size: usize| le(&image.data[image.optional + at..image.optional + at + size]);
         assert_eq!((field(48, 2), field(50, 2)), (6, 0), "{}", linker.display());
         assert_eq!(
             [72, 80, 88, 96].map(|at| field(at, 8)),
@@ -83,9 +83,8 @@ fn mingw_merges_dotted_section_names_into_their_prefix() {
 }
 
 fn optional_header(image: &str, ranges: &[std::ops::Range<usize>]) -> Vec<Vec<u8>> {
-    let data = std::fs::read(image).unwrap();
-    let optional = le(&data[60..64]) as usize + 24;
-    ranges.iter().map(|range| data[optional + range.start..optional + range.end].to_vec()).collect()
+    let image = Image::read(Path::new(image));
+    ranges.iter().map(|range| image.data[image.optional + range.start..image.optional + range.end].to_vec()).collect()
 }
 
 const SEQUENCES: [&str; 3] = ["0x200000,0x2000", "0x300000", "0x400000,0x4000"];

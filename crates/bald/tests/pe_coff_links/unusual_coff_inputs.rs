@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::lld_link_fixture::Image;
 use crate::support::header_section_names;
 use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section, read_u32};
 use std::path::{Path, PathBuf};
@@ -492,9 +493,7 @@ fn a34_coffin_13_only_the_last_directive_section_counts() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let file = std::fs::read(&image).unwrap();
-    let coff = read_u32(&file, 0x3c) as usize + 4;
-    let export_rva = read_u32(&file, coff + 20 + 112) as u64;
+    let export_rva = u64::from(Image::read(&image).directory(0).0);
     let (rdata, contents) = pe_section(&image, b".rdata");
     let directory = (export_rva - rdata) as usize;
     assert_eq!(read_u32(&contents, directory + 24), 1, "LLD 23 exports only `bar`");
@@ -575,17 +574,7 @@ fn a34_coffin_17_split_data_sections_do_not_crash_the_symbol_table() {
 
 /// Count the section headers called `name`.
 fn section_count(image: &Path, name: &[u8]) -> usize {
-    let file = std::fs::read(image).unwrap();
-    let coff = read_u32(&file, 0x3c) as usize + 4;
-    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
-    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
-    (0..count)
-        .map(|index| coff + 20 + optional + 40 * index)
-        .filter(|&header| {
-            let raw = &file[header..header + 8];
-            &raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)] == name
-        })
-        .count()
+    Image::read(image).sections.iter().filter(|section| section.name == name).count()
 }
 
 /// GNU ld's default i386pep script places input sections by name (`.data : {
@@ -673,18 +662,7 @@ fn a34_coffin_19_gnu_orphans_follow_the_section_of_their_kind() {
 
 /// VirtualSize of the first section header called `name`.
 fn virtual_size(image: &Path, name: &[u8]) -> u32 {
-    let file = std::fs::read(image).unwrap();
-    let coff = read_u32(&file, 0x3c) as usize + 4;
-    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
-    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
-    (0..count)
-        .map(|index| coff + 20 + optional + 40 * index)
-        .find(|&header| {
-            let raw = &file[header..header + 8];
-            &raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)] == name
-        })
-        .map(|header| read_u32(&file, header + 8))
-        .unwrap()
+    Image::read(image).find(name).unwrap().size
 }
 
 /// LLD adds ARM64 range-extension thunks only for branches that are actually

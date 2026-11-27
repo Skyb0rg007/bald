@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
 
+use crate::lld_link_fixture::Image;
 use crate::support::bald_lld_link_ok;
 use crate::support::x64;
 use bald_test_support_lld::{Flavor, reference_lld};
@@ -24,19 +25,9 @@ fn link(t: &P, out: &str, inputs: &[&Path], extra: &[&str]) -> PathBuf {
 
 /// `(VirtualAddress, VirtualSize)` of the section header named `name`.
 fn section_extent(image: &Path, name: &[u8]) -> (u32, u32) {
-    let file = std::fs::read(image).unwrap();
-    let coff = read_u32(&file, 0x3c) as usize + 4;
-    let count = u16::from_le_bytes([file[coff + 2], file[coff + 3]]) as usize;
-    let optional = u16::from_le_bytes([file[coff + 16], file[coff + 17]]) as usize;
-    let headers = coff + 20 + optional;
-    (0..count)
-        .map(|index| headers + index * 40)
-        .find(|&header| {
-            let raw = &file[header..header + 8];
-            &raw[..raw.iter().position(|&byte| byte == 0).unwrap_or(8)] == name
-        })
-        .map(|header| (read_u32(&file, header + 12), read_u32(&file, header + 8)))
-        .unwrap_or_else(|| panic!("no section {}", String::from_utf8_lossy(name)))
+    let image = Image::read(image);
+    let section = image.find(name).unwrap_or_else(|| panic!("no section {}", String::from_utf8_lossy(name)));
+    (section.rva, section.size)
 }
 
 const MAIN: &str = ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n";
@@ -391,11 +382,9 @@ fn a34_lldlinkopts_15_i386_delay_handles_and_terminators_are_8_bytes() {
 
 /// PE32 data directory `index` as `(rva, size)`.
 fn pe_data_directory_32(image: &Path, index: usize) -> (u32, u32) {
-    let file = std::fs::read(image).unwrap();
-    let optional = read_u32(&file, 0x3c) as usize + 24;
-    assert_eq!(&file[optional..optional + 2], &0x10bu16.to_le_bytes());
-    let at = optional + 96 + index * 8;
-    (read_u32(&file, at), read_u32(&file, at + 4))
+    let image = Image::read(image);
+    assert!(image.pe32);
+    image.directory(index)
 }
 
 /// The identical nonleaf resolver adjusts SP by224 and calls

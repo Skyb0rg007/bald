@@ -69,7 +69,7 @@ fn optional(image: &Image) -> usize {
     for section in &image.sections {
         assert!((section.offset + section.raw) as usize <= image.data.len(), "{:?} overruns the file", section.name);
     }
-    u32_at(&image.data, 60) as usize + 24
+    image.optional
 }
 
 /// SectionAlignment and FileAlignment.

@@ -3,7 +3,8 @@
 //! `/nodefaultlib` suppresses, checked through the selected provider's bytes
 //! against the reference lld-link and across warm incremental links.
 
-use crate::warm_fresh_links::{Loaded, Twins};
+use crate::lld_link_fixture::Image;
+use crate::warm_fresh_links::Twins;
 use bald_test_support_base::fs::make_file_link;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
@@ -62,8 +63,8 @@ impl Search {
 
 /// The `value` the pointer at the start of `.data` reaches.
 fn provided(image: &Path) -> u32 {
-    let image = Loaded::read(image);
-    let target = image.pointer(image.section(b".data").1) - image.base;
+    let image = Image::load(image);
+    let target = image.pointer_at(image.find(b".data").unwrap().rva) - image.base;
     image.integer(target as u32, 4) as u32
 }
 

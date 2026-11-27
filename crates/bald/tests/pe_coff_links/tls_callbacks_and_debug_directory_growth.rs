@@ -4,17 +4,18 @@
 //! alignment domain; scripts/test-correctness-pe-coordinates-completion.py
 //! also runs these images under an emulator.
 
-use crate::warm_fresh_links::{Loaded, Twins};
+use crate::lld_link_fixture::{Image, Section};
+use crate::warm_fresh_links::Twins;
 
 /// Check `image`'s section extents, debug directory and TLS directory;
 /// its TLS template, every byte of which is `fill`.
 fn coordinates(twins: &Twins, image: &str, fill: u8, callback: bool) -> Vec<u8> {
-    let pe = Loaded::read(&twins.path(image));
+    let pe = Image::load(&twins.path(image));
     let mut extents = Vec::new();
-    for &(_, _, rva, size, raw) in &pe.sections {
+    for &Section { rva, raw: size, offset: raw, .. } in &pe.sections {
         if size > 0 {
-            assert_eq!(pe.offset(rva, size), raw, "{image}");
-            if pe.alignment < 4096 {
+            assert_eq!(pe.backing(rva, size), raw, "{image}");
+            if pe.alignment() < 4096 {
                 assert_eq!(raw, rva, "{image}");
             }
             extents.push((raw, raw + size));
@@ -27,7 +28,7 @@ fn coordinates(twins: &Twins, image: &str, fill: u8, callback: bool) -> Vec<u8> 
     let mut codeview = 0;
     for at in (debug..debug + size).step_by(28) {
         let [kind, length, rva, pointer] = [12, 16, 20, 24].map(|field| pe.integer(at + field, 4) as u32);
-        assert_eq!(pointer, pe.offset(rva, length), "{image}");
+        assert_eq!(pointer, pe.backing(rva, length), "{image}");
         let (pointer, rva, length) = (pointer as usize, rva as usize, length as usize);
         assert_eq!(pe.data[pointer..pointer + length], pe.memory[rva..rva + length], "{image}");
         if kind == 2 {
@@ -37,13 +38,13 @@ fn coordinates(twins: &Twins, image: &str, fill: u8, callback: bool) -> Vec<u8> 
     }
     assert_eq!(codeview, 1, "{image}");
     let (tls, length) = pe.directory(9);
-    assert_eq!(length, if pe.wide { 40 } else { 24 }, "{image}");
-    let width = if pe.wide { 8 } else { 4 };
-    let [start, end, _, callbacks] = [0, 1, 2, 3].map(|index| pe.pointer(tls + index * width) - pe.base);
+    assert_eq!(length, if pe.pe32 { 24 } else { 40 }, "{image}");
+    let width = if pe.pe32 { 4 } else { 8 };
+    let [start, end, _, callbacks] = [0, 1, 2, 3].map(|index| pe.pointer_at(tls + index * width) - pe.base);
     let template = pe.memory[start as usize..end as usize].to_vec();
     assert!(template.iter().all(|&byte| byte == fill), "{image}: {template:?}");
     if callback {
-        assert_ne!(pe.pointer(callbacks as u32), 0, "{image}");
+        assert_ne!(pe.pointer_at(callbacks as u32), 0, "{image}");
     }
     template
 }
