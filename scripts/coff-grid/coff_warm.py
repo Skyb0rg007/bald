@@ -5,11 +5,9 @@ describes the procedure; this module supplies the COFF cells, edits, link
 commands and Wine runs, and shares its sampling, judging and report
 (scripts/reloc-grid/warmcore.py). See README.md (Warm mode).
 
-The repo's definition of equal is byte-identical (docs/compatibility.md,
-"Incremental relinking": "Supported cases are tested against scratch links
-with the same incremental layout"), except for a re-placing patch, whose
-"output matches a full link in behaviour, not bytes": there only the run
-result is compared (rule DOC-pe-replace in warm-known-differences.toml).
+The repo's definition of equal is byte-identical, except for a re-placing
+patch, whose output matches a full link in behaviour, not bytes: there only
+the run result is compared (rule DOC-pe-replace in warm-known-differences.toml).
 """
 
 import importlib.util

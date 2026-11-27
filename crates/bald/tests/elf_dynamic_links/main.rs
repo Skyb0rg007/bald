@@ -22,6 +22,7 @@ mod dynamic_tls_eh_refuzz;
 mod excluded_definition_shared_references;
 mod executable_symver_version_nodes;
 mod forced_dso_roots_and_positional_demand;
+mod forced_weak_reference_without_provider;
 mod generated_dynamic_fuzzing;
 mod generated_program_fuzzing;
 mod glibc_dynamic_semantics;

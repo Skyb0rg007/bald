@@ -56,7 +56,7 @@ fn an_oversized_candidate_rebuilds_without_bypassing_the_byte_limit() {
     assert_eq!(output, fs::read(dir.join("fresh")).unwrap());
     let unchanged = link(false);
     // The inspection budget bounds candidate bytes, not metadata-proved null
-    // reuse (docs/compatibility.md, "Parse cache and incremental relinking").
+    // reuse.
     // A filesystem with coarse timestamps may still require inspection.
     assert!(unchanged.contains("null-link:") || unchanged.contains("exceeds the 67108864-byte budget"), "{unchanged}");
     assert!(!unchanged.contains("patch-link"));

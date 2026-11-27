@@ -1,12 +1,6 @@
 # bald
 
-Bald is a linker for ELF, Mach-O, PE/COFF, and WebAssembly, with parallel
-linking and incremental relink support.
-
-## License
-
-Bald's original code is licensed under [MIT](LICENSE). Vendored dependencies
-retain their own licenses and notices.
+Bald is the world's most aerodynamic linker. It supports ELF, Mach-O, PE/COFF, and WebAssembly. Bald supports incremental linking, but even without incremental linking it is faster than the competition by considerable margins.
 
 ## Supported formats
 
@@ -124,7 +118,7 @@ variables:
 
 | Variable | Effect |
 |---|---|
-| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only (see [parse cache and incremental relinking](docs/compatibility.md#parse-cache-and-incremental-relinking)). |
+| `BALD_CACHE` | Unset: the per-output cache `<output>.bald-cache`. `0`: no cache. A path: keep the cache there; outputs sharing a path reuse parse tables only. |
 | `BALD_PERSONALITY` | `gnu` or `lld`; see [Using it from a compiler](#using-it-from-a-compiler). |
 | `BALD_THREADS` | Worker-pool size when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | LLVM LTO helper path, like `--lto-adapter=PATH` (see [advanced overrides](crates/bald-wasm/LTO.md#advanced-overrides)). |
