@@ -18110,6 +18110,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-gnu-defaults",
  "bald-args-spelling",
+ "bald-debug-probe",
  "bald-env",
  "bald-error",
  "bald-lld-lto-options",

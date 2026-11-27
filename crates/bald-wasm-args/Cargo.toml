@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-debug-probe = { path = "../bald-debug-probe" }
 bald-env = { path = "../bald-env" }
 bald-error = { path = "../bald-error" }
 bald-native-argv = { path = "../bald-native-argv" }

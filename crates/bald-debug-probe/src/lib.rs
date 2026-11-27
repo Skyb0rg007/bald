@@ -30,7 +30,8 @@ const WHOLE_NAMES: u64 = 64 << 10;
 const TAIL_SECTIONS: u64 = 128;
 
 /// Whether the first [`SAMPLE`] readable objects among `paths` (in order,
-/// startup objects skipped) carry DWARF or CodeView debug information:
+/// startup objects skipped) carry DWARF or CodeView debug information
+/// (ELF, Mach-O, COFF and WebAssembly objects):
 /// `Some(true)` if one does, `Some(false)` if some were read and none does,
 /// `None` if none could be read. Unreadable files and other formats are
 /// passed over; the link reports them itself.
@@ -102,6 +103,8 @@ pub fn object_debug_info(file: &mut (impl Read + Seek)) -> Option<bool> {
     let head = &head[..len];
     if head.starts_with(b"\x7fELF") {
         elf(file, head)
+    } else if head.starts_with(b"\0asm\x01\0\0\0") {
+        wasm(file)
     } else if let Some(magic) = head.get(..4) {
         match u32::from_le_bytes(magic.try_into().ok()?) {
             0xfeed_facf => macho(file, head, true),
@@ -267,6 +270,44 @@ fn coff(file: &mut (impl Read + Seek), head: &[u8]) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+/// A WebAssembly object keeps DWARF in custom sections; its few dozen
+/// section headers are read in turn, skipping their contents.
+fn wasm(file: &mut (impl Read + Seek)) -> Option<bool> {
+    let end = file.seek(SeekFrom::End(0)).ok()?;
+    let mut at = 8u64;
+    // Room for a section's id, its size and a custom section's name.
+    let mut header = [0u8; 1 + 5 + 5 + 12];
+    while at < end {
+        file.seek(SeekFrom::Start(at)).ok()?;
+        let len = read_up_to(file, &mut header)?;
+        let header = &header[..len];
+        let (&id, rest) = header.split_first()?;
+        let (size, used) = leb128(rest)?;
+        if id == 0 {
+            let (name_len, name_used) = leb128(&rest[used..])?;
+            let name = rest.get(used + name_used..)?;
+            if name_len == 11 && name.starts_with(b".debug_info") {
+                return Some(true);
+            }
+        }
+        at = at.checked_add(1 + used as u64)?.checked_add(size)?;
+    }
+    (at == end).then_some(false)
+}
+
+/// An unsigned LEB128 of up to five bytes, as wasm section sizes are, and
+/// how many bytes it took.
+fn leb128(bytes: &[u8]) -> Option<(u64, usize)> {
+    let mut value = 0u64;
+    for (index, &byte) in bytes.iter().take(5).enumerate() {
+        value |= u64::from(byte & 0x7f) << (7 * index);
+        if byte & 0x80 == 0 {
+            return Some((value, index + 1));
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy)]

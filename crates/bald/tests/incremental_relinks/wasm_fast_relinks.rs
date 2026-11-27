@@ -441,44 +441,55 @@ fn incremental_bodies_grow_and_shrink_in_place() {
     relink(&t, &[], "patch");
 }
 
-/// A plain link is incremental by default and keeps a cache beside its
-/// output; with `--no-incremental` and no named cache it keeps none, so a
-/// one-off link pays nothing and leaves nothing beside its output.
+/// A plain link of objects with debug information is incremental by
+/// default and keeps a cache beside its output; one of objects without, or
+/// with `--no-incremental`, keeps none, so a one-off link pays nothing and
+/// leaves nothing beside its output.
 #[test]
-fn only_non_incremental_links_keep_no_cache() {
+fn only_incremental_links_keep_a_cache() {
     if skip() {
         return;
     }
-    let t = two_objects(&[]);
-    let names = |stem: &str, flags: &[&str]| {
-        let mut verdicts = Vec::new();
-        for _ in 0..2 {
-            let out = Command::new(bald_test_support_base::bald_executable())
-                .env_remove("BALD_CACHE")
-                .env_remove("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL")
-                .args(["--wasm", "--stats", "--no-entry", "-o"])
-                .arg(t.path(&format!("{stem}.wasm")))
-                .args(flags)
-                .args(&t.inputs)
-                .output()
-                .unwrap();
-            verdicts.push(verdict(&out));
+    for debug in [false, true] {
+        let mut t = Relink::new(&[]);
+        let cflags: &[&str] = if debug { &["-O1", "-g"] } else { &["-O1"] };
+        t.add("value.c", VALUE_C, &[cflags, &["-DVALUE=42"]].concat());
+        t.add("main.c", MAIN_C, cflags);
+        let names = |stem: &str, flags: &[&str]| {
+            let mut verdicts = Vec::new();
+            for _ in 0..2 {
+                let out = Command::new(bald_test_support_base::bald_executable())
+                    .env_remove("BALD_CACHE")
+                    .env_remove("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL")
+                    .args(["--wasm", "--stats", "--no-entry", "-o"])
+                    .arg(t.path(&format!("{stem}.wasm")))
+                    .args(flags)
+                    .args(&t.inputs)
+                    .output()
+                    .unwrap();
+                verdicts.push(verdict(&out));
+            }
+            let mut names: Vec<_> = std::fs::read_dir(t.dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.starts_with(&format!("{stem}.")))
+                .collect();
+            names.sort();
+            (verdicts, names)
+        };
+        let (verdicts, kept) = names("full", &["--no-incremental"]);
+        assert_eq!(verdicts, ["full", "full"]);
+        assert_eq!(kept, ["full.wasm"]);
+        let (verdicts, kept) = names("default", &[]);
+        assert_eq!(verdicts[0], "full");
+        if debug {
+            assert_ne!(verdicts[1], "full", "an unchanged default relink reuses its cache");
+            assert!(kept.len() > 1, "{kept:?}");
+        } else {
+            assert_eq!(verdicts[1], "full");
+            assert_eq!(kept, ["default.wasm"]);
         }
-        let mut names: Vec<_> = std::fs::read_dir(t.dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name.starts_with(&format!("{stem}.")))
-            .collect();
-        names.sort();
-        (verdicts, names)
-    };
-    let (verdicts, kept) = names("full", &["--no-incremental"]);
-    assert_eq!(verdicts, ["full", "full"]);
-    assert_eq!(kept, ["full.wasm"]);
-    let (verdicts, kept) = names("default", &[]);
-    assert_eq!(verdicts[0], "full");
-    assert_ne!(verdicts[1], "full", "an unchanged default relink reuses its cache");
-    assert!(kept.len() > 1, "{kept:?}");
+    }
 }
 
 /// A patch writes the output in place; another name for the same file

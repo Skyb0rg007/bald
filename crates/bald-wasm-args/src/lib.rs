@@ -144,16 +144,32 @@ enum Named {
     Path(PathBuf),
     Library(String),
 }
+/// Whether objects at these paths carry debug information; `None` when none
+/// could be read (see `bald_debug_probe::sample`).
+pub type DebugProbe = fn(&[&std::path::Path]) -> Option<bool>;
+
 pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
-    parse_link(args, process_lifetime, true)
+    parse_with(args, process_lifetime, true, None)
 }
 
 /// A link's parse: [`parse`], with the incremental layout by default only
-/// when `default_incremental` (see `bald_env::default_incremental`).
+/// when `default_incremental` (see `bald_env::default_incremental`), and
+/// then, when the command line does not decide, only if the link's objects
+/// carry debug information. [`parse`] reads no input to decide.
 pub fn parse_link(
     args: &[&str],
     process_lifetime: bool,
     default_incremental: bool,
+) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
+    let probe: DebugProbe = |paths| bald_debug_probe::sample(paths.iter().copied());
+    parse_with(args, process_lifetime, default_incremental, Some(probe))
+}
+
+fn parse_with(
+    args: &[&str],
+    process_lifetime: bool,
+    default_incremental: bool,
+    debug_info: Option<DebugProbe>,
 ) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let mut opts =
         Options { reproduce: bald_env::get(bald_env::Var::LldReproduce).map(PathBuf::from), ..Options::default() };
@@ -675,9 +691,22 @@ pub fn parse_link(
     opts.gc = explicit_gc.unwrap_or(!relocatable);
     // On unless the link looks like a release build: wasm-ld's own default
     // is -O1, and rustc passes -O2 and above for release profiles; an LTO
-    // level of 1 and above counts too.
+    // level of 1 and above counts too. clang passes wasm-ld no level, so
+    // otherwise its objects decide, as for ELF: on with debug information.
     let release = opts.strip_all || opts.optimize >= 2 || opts.lto_optimization.is_some_and(|level| level > 0);
-    opts.incremental = explicit_incremental.unwrap_or(default_incremental && !release);
+    opts.incremental = explicit_incremental.unwrap_or_else(|| {
+        default_incremental
+            && !release
+            && debug_info.is_none_or(|probe| {
+                let paths: Vec<_> = (inputs.iter())
+                    .filter_map(|(input, _)| match input {
+                        Named::Path(path) => Some(path.as_path()),
+                        Named::Library(_) => None,
+                    })
+                    .collect();
+                probe(&paths) != Some(false)
+            })
+    });
     opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!relocatable);
     // wasm-ld's default entry of a shared library is its constructors.
     if !explicit_entry && relocatable {
@@ -864,6 +893,26 @@ mod tests {
         assert!(incremental(&["--lto-O0"]));
         assert!(!incremental(&["--lto-O2"]));
         assert!(!incremental(&["--no-incremental"]));
+    }
+    #[test]
+    fn objects_decide_when_nothing_else_does() {
+        let incremental = |flags: &[&str], probe: super::DebugProbe| {
+            let args: Vec<_> = ["-o", "test.wasm"].into_iter().chain(flags.iter().copied()).chain(["a.o"]).collect();
+            super::parse_with(&args, false, true, Some(probe)).unwrap().unwrap().0.incremental
+        };
+        let debug: super::DebugProbe = |_| Some(true);
+        let release: super::DebugProbe = |_| Some(false);
+        let unread: super::DebugProbe = |_| None;
+        assert!(incremental(&[], debug));
+        assert!(!incremental(&[], release));
+        assert!(incremental(&[], unread));
+        assert!(incremental(&["--incremental"], release));
+        assert!(!incremental(&["-O2"], debug));
+        let paths: super::DebugProbe = |paths| {
+            assert_eq!(paths, [std::path::Path::new("b.o"), std::path::Path::new("a.o")]);
+            Some(false)
+        };
+        assert!(!incremental(&["b.o"], paths));
     }
     #[test]
     fn link_mode_applies_to_later_inputs() {

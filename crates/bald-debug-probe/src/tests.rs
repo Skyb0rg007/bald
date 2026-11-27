@@ -40,6 +40,8 @@ fn every_object_format_reports_its_debug_information() {
         ("arm64-apple-macos11", "-g"),
         ("x86_64-w64-mingw32", "-g"),
         ("x86_64-pc-windows-msvc", "-gcodeview"),
+        ("wasm32-unknown-unknown", "-g"),
+        ("wasm64-unknown-unknown", "-g"),
     ] {
         let name = target.replace('-', "_");
         let (Some(with), Some(without)) =

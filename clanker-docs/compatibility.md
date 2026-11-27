@@ -764,8 +764,9 @@ Bald follows wasm-ld 23; older releases are not a target. Notable behaviour:
   relocatable output with `dylink.0`.
 - The stack comes first in memory unless `--no-stack-first`.
 - A link is incremental unless `-O2` and above, `--lto-O1` and above or
-  `--strip-all` is given, or `--no-incremental`; an incremental link keeps a
-  cache beside its output.
+  `--strip-all` is given, or `--no-incremental`, and otherwise only if its
+  objects have debug information (clang passes wasm-ld no `-O`); an
+  incremental link keeps a cache beside its output.
 - `--export` naming no definition is an error unless undefined symbols are
   allowed. `--export-all` exports what wasm-ld defines; a PIC `__tls_base` is
   set at startup where wasm-ld 23 miscomputes it (see the [parity
