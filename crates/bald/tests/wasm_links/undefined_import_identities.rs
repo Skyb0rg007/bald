@@ -69,8 +69,10 @@ fn unresolved_table_imports_of_one_symbol_must_agree_on_type() {
     assert_eq!(import_names(&out, host).len(), 2);
 }
 
+/// Partial links check every import kind; final links check nonfunction
+/// imports.
 #[test]
-fn partial_links_check_import_modules_and_names() {
+fn partial_and_final_links_check_import_modules_and_names() {
     let Some(t) = Scratch::new(&[], false) else { return };
     for (kind, ty, _) in NONFUNCTION_IMPORTS {
         let types: &[&[u8]] = &[b"\x60\0\0"];
@@ -83,8 +85,13 @@ fn partial_links_check_import_modules_and_names() {
                 "module-b",
                 &Object { types, imports: &[("same", kind, module, field, ty)], ..Object::default() },
             );
-            let error = t.link_error(&[a.clone(), b], &["-r"]);
-            assert!(error.contains(diagnostic), "kind {kind}: {error}");
+            for flags in [&["-r"][..], &["--allow-undefined", "--no-gc-sections"]] {
+                if kind == 0 && flags[0] != "-r" {
+                    continue;
+                }
+                let error = t.link_error(&[a.clone(), b.clone()], flags);
+                assert!(error.contains(diagnostic), "kind {kind} {flags:?}: {error}");
+            }
         }
     }
 }
@@ -121,7 +128,7 @@ fn undefined_symbols_of_different_kinds_conflict() {
                     let reference = t.try_link(Linker::Lld, &inputs, flags, "ref.wasm");
                     assert_eq!(reference.status.success(), !(reverse && ka == 0), "{context}");
                     let error = t.link_error(&inputs, flags);
-                    assert!(error.contains("same"), "{context}: {error}");
+                    assert!(error.contains("symbol kind mismatch") && error.contains("same"), "{context}: {error}");
                 }
             }
         }
@@ -215,4 +222,16 @@ fn nonshared_thread_local_pointer_to_an_import_gets_a_dynamic_fixup() {
         let out = t.link_with(linker, std::slice::from_ref(&object), &flags, "out.wasm");
         assert_eq!(execute(&out, expression, C_HOST), 23, "{linker:?}");
     }
+}
+
+/// A partial link keeps two imports of one field that differ only in type.
+#[test]
+fn partial_import_identity_includes_the_type() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let imports = [("one", 0, "env", "host", &b"\0"[..]), ("two", 0, "env", "host", b"\x01")];
+    let obj = t
+        .object("imports", &Object { types: &[I32_RESULT, b"\x60\0\x01\x7e"], imports: &imports, ..Object::default() });
+    let partial = t.link(&[obj], &["-r"], "partial.o");
+    let out = t.link(&[partial], &["--no-gc-sections", "--allow-undefined"], "out.wasm");
+    assert_eq!(import_names(&out, "{env:{host:()=>0}}").len(), 2);
 }

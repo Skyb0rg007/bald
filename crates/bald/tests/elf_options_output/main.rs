@@ -3,6 +3,7 @@
 mod accept_reject_warn;
 mod archive_search_semantics;
 mod backend_dependent_options;
+mod binary_input_names;
 mod boundary_and_scale;
 mod concurrent_why_extract;
 mod configure_probes;

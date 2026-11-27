@@ -235,3 +235,60 @@ fn padded_initializer_dependencies_survive_repeated_partial_links() {
         }
     }
 }
+
+/// A PIC module's function reference to an undefined symbol, in a global
+/// initializer or an element segment, imports a real function.
+#[test]
+fn pic_function_references_import_real_functions() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let host = "{env:{host:()=>42,__memory_base:0,__table_base:0,memory:new WebAssembly.Memory({initial:1}),\
+                __stack_pointer:new WebAssembly.Global({value:\"i32\",mutable:true},0),\
+                __indirect_function_table:new WebAssembly.Table({initial:8,element:\"anyfunc\"})}}";
+    for global in [true, false] {
+        let globals: &[(&str, &[u8], &[u8])] = if global { &[("value", b"\x70\0", b"\xd2\0\x0b")] } else { &[] };
+        let elements: &[&[u8]] = if global { &[] } else { &[b"\x05\x70\x01\xd2\0\x0b"] };
+        let features: &[&str] = if global { &[] } else { &["gc", "reference-types"] };
+        let obj = t.object(
+            "reference",
+            &Object {
+                types: &[I32_RESULT],
+                imports: &[("host", 0, "env", "host", b"\0")],
+                globals,
+                elements,
+                features,
+                ..Object::default()
+            },
+        );
+        let out = t.link(&[obj], &["--shared", "--allow-undefined", "--no-gc-sections"], "out.wasm");
+        let imports = execute(&out, "WebAssembly.Module.imports(m)", host);
+        let function = serde_json::json!({"module": "env", "name": "host", "kind": "function"});
+        assert!(imports.as_array().unwrap().contains(&function), "global {global}: {imports}");
+    }
+}
+
+/// A typed function reference in a global keeps its signature when the
+/// provider's differs: a warning (an error with `--fatal-warnings`), and a
+/// trap when called.
+#[test]
+fn typed_global_function_references_recover_from_signature_mismatches() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let obj = t.object(
+        "global",
+        &Object {
+            types: &[I32_RESULT],
+            imports: &[("host", 0, "env", "host", b"\0")],
+            globals: &[("value", b"\x64\0\0", b"\xd2\0\x0b")],
+            features: &["gc", "reference-types"],
+            ..Object::default()
+        },
+    );
+    let provider = t.object(
+        "provider",
+        &Object { types: &[b"\x60\x01\x7f\x01\x7f"], functions: &[("host", 0, b"\0\x20\0\x0b")], ..Object::default() },
+    );
+    let objects = [obj, provider];
+    let error = t.link_error(&objects, &["--export=value", "--fatal-warnings"]);
+    assert!(error.contains("function signature mismatch"), "{error}");
+    let out = t.link(&objects, &["--export=value"], "out.wasm");
+    assert!(traps(&out, "e.value.value()", "{}"));
+}
