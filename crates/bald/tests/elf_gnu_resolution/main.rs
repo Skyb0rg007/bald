@@ -41,6 +41,7 @@ mod post_lto_library_rescans;
 mod provide_after_definition_regression;
 mod provide_defined_root_neighbours;
 mod provide_demand_folding;
+mod provide_rhs_archive_demand;
 mod refuzz_after_commit_wave;
 mod resolution_chronology;
 mod resolution_lto_partial_sweep;
