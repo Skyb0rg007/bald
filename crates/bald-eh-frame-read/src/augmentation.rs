@@ -43,12 +43,9 @@ pub enum CieErrorKind {
     UnsupportedAugmentation(u8),
     /// A personality pointer encoding this parser cannot skip.
     UnsupportedPointerEncoding(u8),
-    /// A LEB128 value does not fit in 64 bits.
-    Leb128Overflow,
-    /// A LEB128 value has more bytes than a 64-bit value needs.
-    Leb128TooLong,
-    /// The FDE encoding's offset does not fit in 32 bits.
-    OffsetOutOfRange,
+    /// A LEB128 value does not fit in 64 bits, or has more bytes than a
+    /// 64-bit value needs.
+    MalformedLeb128,
 }
 
 impl CieErrorKind {
@@ -73,9 +70,7 @@ impl fmt::Display for CieError {
             CieErrorKind::UnsupportedPointerEncoding(encoding) => {
                 write!(f, "eh_frame: unsupported pointer encoding 0x{encoding:02x}")
             }
-            CieErrorKind::Leb128Overflow => f.write_str("eh_frame: LEB128 value exceeds 64 bits"),
-            CieErrorKind::Leb128TooLong => f.write_str("eh_frame: LEB128 value is too long"),
-            CieErrorKind::OffsetOutOfRange => f.write_str("eh_frame: CIE augmentation offset exceeds u32"),
+            CieErrorKind::MalformedLeb128 => f.write_str("eh_frame: malformed LEB128 value"),
         }
     }
 }
@@ -136,8 +131,7 @@ impl<'a> Reader<'a> {
     fn leb_error(&self, error: Leb128Error) -> CieError {
         self.fail(match error {
             Leb128Error::Truncated => CieErrorKind::Truncated,
-            Leb128Error::Overflow => CieErrorKind::Leb128Overflow,
-            Leb128Error::TooLong => CieErrorKind::Leb128TooLong,
+            Leb128Error::Overflow | Leb128Error::TooLong => CieErrorKind::MalformedLeb128,
         })
     }
 }
@@ -148,8 +142,9 @@ pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
     Ok(parse_cie(cie_bytes, absptr)?.fde())
 }
 
-/// The encoding and optional byte site share one word, keeping the ordinary
-/// parser's Result in registers. Explicit augmentation sites are never zero.
+/// The encoding (low byte) and the optional site of an absolute FDE encoding
+/// (the other 56 bits, beyond any addressable CIE) share one word, keeping
+/// the ordinary parser's Result in registers. Explicit sites are never zero.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct CieEncoding(u64);
 impl CieEncoding {
@@ -159,8 +154,8 @@ impl CieEncoding {
     }
     #[cfg(test)]
     #[inline]
-    fn absolute_at(self) -> Option<u32> {
-        let offset = (self.0 >> 8) as u32;
+    fn absolute_at(self) -> Option<u64> {
+        let offset = self.0 >> 8;
         (offset != 0).then_some(offset)
     }
 }
@@ -200,7 +195,7 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncod
         r.uleb()?;
     }
     let mut fde_enc = DW_EH_PE_ABSPTR;
-    let mut absolute_at = None;
+    let mut absolute_at = 0;
     // Without the 'z' length prefix the data follows inline, as LLD reads it.
     let sized = aug.first() == Some(&b'z');
     let mut augmentation = if sized {
@@ -223,11 +218,7 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncod
             b'R' => {
                 let position = augmentation.position();
                 fde_enc = augmentation.u8()?;
-                absolute_at = if fde_enc == DW_EH_PE_ABSPTR {
-                    Some(u32::try_from(position).map_err(|_| augmentation.fail(CieErrorKind::OffsetOutOfRange))?)
-                } else {
-                    None
-                };
+                absolute_at = if fde_enc == DW_EH_PE_ABSPTR { position as u64 } else { 0 };
                 if lld {
                     break;
                 }
@@ -236,7 +227,7 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncod
             c => return Err(augmentation.fail(CieErrorKind::UnsupportedAugmentation(c))),
         }
     }
-    Ok(CieEncoding(u64::from(fde_enc) | (u64::from(absolute_at.unwrap_or(0)) << 8)))
+    Ok(CieEncoding(u64::from(fde_enc) | (absolute_at << 8)))
 }
 
 #[cfg(test)]
@@ -302,7 +293,7 @@ mod tests {
             let position = cie.len() - 1;
             let encoding = parse_cie(&cie, 8).unwrap();
             assert_eq!(encoding.fde(), 0);
-            assert_eq!(encoding.absolute_at(), Some(position as u32));
+            assert_eq!(encoding.absolute_at(), Some(position as u64));
             cie[position] = 0x1c;
             assert!(parse_cie(&cie, 8).unwrap().absolute_at().is_none());
         }
@@ -333,11 +324,11 @@ mod tests {
         let mut unsigned = [0x80; 10];
         unsigned[9] = 0x02;
         let error = Reader::new(&unsigned, 0).uleb().unwrap_err();
-        assert_eq!(error.kind(), CieErrorKind::Leb128Overflow, "{error}");
+        assert_eq!(error.kind(), CieErrorKind::MalformedLeb128, "{error}");
 
         let mut signed = [0x80; 10];
         signed[9] = 0x01;
         let error = Reader::new(&signed, 0).sleb().unwrap_err();
-        assert_eq!(error.kind(), CieErrorKind::Leb128Overflow, "{error}");
+        assert_eq!(error.kind(), CieErrorKind::MalformedLeb128, "{error}");
     }
 }
