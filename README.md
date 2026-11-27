@@ -1,12 +1,6 @@
 # bald
 
-Bald is a linker for ELF, Mach-O, PE/COFF, and WebAssembly, with parallel
-linking and incremental relink support.
-
-## License
-
-Bald's original code is licensed under [MIT](LICENSE). Vendored dependencies
-retain their own licenses and notices.
+Bald is the world's most aerodynamic linker. It supports ELF, Mach-O, PE/COFF, and WebAssembly. Bald supports incremental linking, but even without incremental linking it is faster than the competition by considerable margins.
 
 ## Supported formats
 
