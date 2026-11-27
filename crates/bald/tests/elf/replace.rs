@@ -5535,3 +5535,45 @@ fn a_re_placed_unit_describes_its_folded_function_at_its_twin() {
     };
     assert_eq!(described("out"), described("fresh"), "{log}");
 }
+
+/// An object a patch re-placed with its own copy of an inline function the
+/// image keeps another object's copy of holds that copy spare. When the
+/// other object stops defining the function, the spare copy is what a link
+/// has: the function is still named, and the program runs as a fresh link.
+#[test]
+fn an_inline_function_whose_kept_copy_goes_stays_for_its_spare_copy() {
+    if !elf_x86_64_host() || !available("g++") {
+        return;
+    }
+    let t = TestDir::new();
+    let compile = |name: &str, source: &str| {
+        std::fs::write(t.path(&format!("{name}.cpp")), source).unwrap();
+        let mut command = Command::new("g++");
+        command.args(["-c", "-o"]).arg(t.path(&format!("{name}.o"))).arg(t.path(&format!("{name}.cpp")));
+        assert_success(&command.output().unwrap());
+    };
+    let uses = |name: &str| compile(name, &format!("inline int f() {{ return 10; }} int {name}() {{ return f(); }}\n"));
+    let plain = |name: &str, value: i32| compile(name, &format!("int {name}() {{ return {value}; }}\n"));
+    let link = |image: &str| {
+        let mut command = driver(&t, "c++");
+        command.args(["-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+        command.args(["m.o", "ua.o", "ub.o"].map(|o| t.path(o)));
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        let run = Command::new(t.path(image)).output().unwrap();
+        (String::from_utf8_lossy(&run.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    compile(
+        "m",
+        "#include <cstdio>\nint ua(); int ub();\nint main() { int a = ua(); std::printf(\"%d %d\\n\", a, ub()); }\n",
+    );
+    plain("ua", 7);
+    uses("ub");
+    link("out");
+    uses("ua");
+    link("out");
+    plain("ub", 8);
+    let (output, log) = link("out");
+    assert_eq!(output, "10 8\n", "{log}");
+}

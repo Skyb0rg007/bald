@@ -192,7 +192,9 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             })
             .collect();
         for object in self.state.iter().flat_map(|state| &state.objects).filter(|object| !keys.contains(&object.key)) {
-            let all = object.undefined.iter().chain(object.names.iter().map(|name| &name.name));
+            // A copy it holds spare, the image's being another object's,
+            // names it too: that copy is what a link without the other has.
+            let all = object.undefined.iter().chain(object.names.iter().map(|name| &name.name)).chain(&object.spare);
             named.extend(all.filter(|name| names.contains(*name)).cloned());
         }
         named

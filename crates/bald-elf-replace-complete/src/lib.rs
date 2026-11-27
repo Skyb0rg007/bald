@@ -495,7 +495,12 @@ pub fn transitions<'s>(
 /// placed it.
 fn previously_named(shelf: &bald_elf_replace_inputs::Shelf<'_, '_, '_>, key: &str, name: &[u8]) -> bool {
     if let Some(record) = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
-        return record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).any(|old| old == name);
+        return record
+            .undefined
+            .iter()
+            .chain(record.names.iter().map(|n| &n.name))
+            .chain(&record.spare)
+            .any(|old| old == name);
     }
     let hash = bald_input_name::name_bytes_hash(name);
     let confirm = bald_input_name::name_confirm(shelf.keys, name);
