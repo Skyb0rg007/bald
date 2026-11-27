@@ -1,6 +1,8 @@
 //! Synchronous embedded wasm32/wasm64 linking.
 #![expect(clippy::pub_use, reason = "re-export the types `link` names so users need only this crate")]
+#[doc(inline)]
 pub use bald_error_core::{Error, ErrorKind, Result};
+#[doc(inline)]
 pub use bald_link_api::LinkOptions;
 
 pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {

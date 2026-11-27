@@ -1,5 +1,7 @@
 #![expect(clippy::pub_use, reason = "re-export the types `link` names so users need only this crate")]
+#[doc(inline)]
 pub use bald_error_core::{Error, ErrorKind, Result};
+#[doc(inline)]
 pub use bald_link_api::LinkOptions;
 
 pub fn link(argv: &[&str], options: &LinkOptions) -> Result<()> {
