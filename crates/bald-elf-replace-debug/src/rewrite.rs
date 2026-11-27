@@ -205,7 +205,8 @@ pub fn rewrite(
                 }
                 // A section that stays folded is where its twin is, as a
                 // full link describes it, though the patch writes none of it.
-                let placed = |section| laid.live.get(section).copied().unwrap_or(false) || laid.verify.contains(&section);
+                let placed =
+                    |section| laid.live.get(section).copied().unwrap_or(false) || laid.verify.contains(&section);
                 if let Some(address) = (laid.address.get(section).copied().flatten()).filter(|_| placed(section)) {
                     return Ok(Resolved::Address(address + symbol.value));
                 }
