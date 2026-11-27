@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
-bald-input-name = { path = "../bald-input-name" }
-bald-version-script = { path = "../bald-version-script" }
+bald-input-name.workspace = true
+bald-version-script.workspace = true
 
 [lints]
 workspace = true

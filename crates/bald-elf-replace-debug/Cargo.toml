@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-dwarf-read = { path = "../bald-dwarf-read" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-object = { path = "../bald-elf-replace-object" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
-bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
-bald-elf-replace-reloc-riscv64 = { path = "../bald-elf-replace-reloc-riscv64" }
-bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+bald-symbol-pattern.workspace = true
+bald-dwarf-read.workspace = true
+bald-elf-types.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-object.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-plan.workspace = true
+bald-elf-replace-reloc.workspace = true
+bald-elf-replace-reloc-riscv64.workspace = true
+bald-elf-replace-state.workspace = true
 
 [lints]
 workspace = true

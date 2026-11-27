@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-llvm-locate = { path = "../bald-llvm-locate" }
+bald-llvm-irsymtab.workspace = true
+bald-llvm-locate.workspace = true
 
 [lints]
 workspace = true

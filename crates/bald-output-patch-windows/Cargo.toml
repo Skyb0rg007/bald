@@ -7,8 +7,8 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-output-patch-validate = { path = "../bald-output-patch-validate" }
-bald-output-bytes = { path = "../bald-output-bytes" }
+bald-output-patch-validate.workspace = true
+bald-output-bytes.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]

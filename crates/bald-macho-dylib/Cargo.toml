@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-macho-tbd-policy = { path = "../bald-macho-tbd-policy" }
-bald-macho-tbd-json-schema = { path = "../bald-macho-tbd-json-schema" }
-bald-macho-export-trie = { path = "../bald-macho-export-trie" }
-bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
-bald-macho-read = { path = "../bald-macho-read" }
+bald-error-core.workspace = true
+bald-macho-tbd-policy.workspace = true
+bald-macho-tbd-json-schema.workspace = true
+bald-macho-export-trie.workspace = true
+bald-macho-tbd-syntax.workspace = true
+bald-macho-read.workspace = true
 bytemuck.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-fat = { path = "../bald-macho-fat" }
+bald-error.workspace = true
+bald-macho-types.workspace = true
+bald-macho-fat.workspace = true
 memchr.workspace = true
 serde_json = "1"
 

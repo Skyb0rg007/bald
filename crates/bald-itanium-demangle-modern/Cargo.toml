@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-itanium-demangle-ast = { path = "../bald-itanium-demangle-ast" }
-bald-itanium-demangle-parse = { path = "../bald-itanium-demangle-parse" }
-bald-itanium-demangle-print = { path = "../bald-itanium-demangle-print" }
+bald-itanium-demangle-ast.workspace = true
+bald-itanium-demangle-parse.workspace = true
+bald-itanium-demangle-print.workspace = true
 
 [lints]
 workspace = true

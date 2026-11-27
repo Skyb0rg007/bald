@@ -7,12 +7,12 @@ description.workspace = true
 include.workspace = true
 [dependencies]
 anyhow.workspace = true
-bald-got-types = { path = "../bald-got-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-got-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-types.workspace = true
+bald-resolve-types.workspace = true
+bald-elf-types.workspace = true
+bald-reloc-scan.workspace = true
 rustc-hash.workspace = true
 [lints]
 workspace = true

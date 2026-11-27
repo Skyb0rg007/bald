@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-coff-directive-option = { path = "../bald-coff-directive-option" }
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-pe-resource-values = { path = "../bald-pe-resource-values" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-binary-read = { path = "../bald-binary-read" }
+bald-error-core.workspace = true
+bald-coff-directive-option.workspace = true
+bald-pe-warning.workspace = true
+bald-pe-resource-values.workspace = true
+bald-input-cache-io.workspace = true
+bald-binary-read.workspace = true
 tempfile.workspace = true
 anyhow.workspace = true
-bald-args-pe = { path = "../bald-args-pe" }
-bald-coff = { path = "../bald-coff" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-args-pe.workspace = true
+bald-coff.workspace = true
+bald-input-cache-state.workspace = true
 rayon.workspace = true
 twox-hash.workspace = true
 

@@ -7,24 +7,24 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
-bald-fast-relink-inspect = { path = "../bald-fast-relink-inspect" }
-bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
-bald-chroot = { path = "../bald-chroot" }
-bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-output-retain = { path = "../bald-output-retain" }
+bald-elf-replace-spaced.workspace = true
+bald-fast-relink-inspect.workspace = true
+bald-input-patch-bytes.workspace = true
+bald-chroot.workspace = true
+bald-elf-archive-patch.workspace = true
+bald-input-cache-notes.workspace = true
+bald-output-retain.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-fast-relink-plan.workspace = true
+bald-input-cache-patch.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-name.workspace = true
+bald-input-file-name.workspace = true
+bald-performance-policy.workspace = true
 
 [lints]
 workspace = true

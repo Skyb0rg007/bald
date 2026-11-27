@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-notes = { path = "../bald-elf-replace-notes" }
+bald-elf-replace-notes.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
-bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-arch = { path = "../bald-elf-replace-arch" }
+bald-elf-types.workspace = true
+bald-elf-replace-folds.workspace = true
+bald-elf-replace-kept.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-arch.workspace = true
 memchr.workspace = true
 rustc-hash.workspace = true
 

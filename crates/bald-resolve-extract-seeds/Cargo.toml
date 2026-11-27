@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
-bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
+bald-resolve-extract-seed-inputs.workspace = true
+bald-resolve-extract-shadows.workspace = true
+bald-resolve-extract-queue.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-types.workspace = true
+bald-resolve-extract-demand.workspace = true
 
 [dev-dependencies]
 bald-resolve-demand-state = { path = "../bald-resolve-demand-state" }

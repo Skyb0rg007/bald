@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
 crc32fast.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-section-table = { path = "../bald-elf-section-table" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-binary-read.workspace = true
+bald-elf-section-table.workspace = true
+bald-elf-types.workspace = true
 
 [dev-dependencies]
 bald-test-support-elf-rewrite = { path = "../bald-test-support-elf-rewrite" }

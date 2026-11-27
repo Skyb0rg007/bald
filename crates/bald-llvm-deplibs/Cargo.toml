@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
+bald-llvm-irsymtab.workspace = true
 
 [dev-dependencies]
 bald-test-support-bitcode = { path = "../bald-test-support-bitcode" }

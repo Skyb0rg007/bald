@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-pdb-model.workspace = true
 
 [dev-dependencies]
 

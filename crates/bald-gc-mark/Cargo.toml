@@ -7,24 +7,24 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-gc-unwind = { path = "../bald-gc-unwind" }
-bald-section-class = { path = "../bald-section-class" }
-bald-script-gc-roots = { path = "../bald-script-gc-roots" }
-bald-script-name = { path = "../bald-script-name" }
-bald-gc-state = { path = "../bald-gc-state" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-gc-edges = { path = "../bald-gc-edges" }
-bald-resolve-shards = { path = "../bald-resolve-shards" }
-bald-version-script = { path = "../bald-version-script" }
+bald-gc-unwind.workspace = true
+bald-section-class.workspace = true
+bald-script-gc-roots.workspace = true
+bald-script-name.workspace = true
+bald-gc-state.workspace = true
+bald-parallel-write.workspace = true
+bald-gc-edges.workspace = true
+bald-resolve-shards.workspace = true
+bald-version-script.workspace = true
 bytemuck.workspace = true
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-resolve-types.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-gc-pre = { path = "../bald-gc-pre" }
-bald-gc-start-stop = { path = "../bald-gc-start-stop" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-elf-types.workspace = true
+bald-gc-pre.workspace = true
+bald-gc-start-stop.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

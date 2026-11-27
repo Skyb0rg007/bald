@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-reloc-scan-loop = { path = "../bald-reloc-scan-loop" }
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-elf-abi.workspace = true
+bald-reloc-scan-loop.workspace = true
 anyhow.workspace = true
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
-bald-error = { path = "../bald-error" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-elf-sparc64.workspace = true
+bald-error.workspace = true
+bald-input-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-types.workspace = true
+bald-reloc-scan.workspace = true
 
 [lints]
 workspace = true

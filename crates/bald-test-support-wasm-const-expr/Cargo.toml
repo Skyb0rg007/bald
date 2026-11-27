@@ -10,9 +10,9 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 hashbrown.workspace = true
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-binary.workspace = true
+bald-wasm-const-expr.workspace = true
+bald-wasm-value-types.workspace = true
 wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }
 wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
 

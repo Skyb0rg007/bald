@@ -8,21 +8,21 @@ edition.workspace = true
 
 [dependencies]
 memmap2.workspace = true
-bald-x86-got-relax = { path = "../bald-x86-got-relax" }
-bald-icf-unwind = { path = "../bald-icf-unwind" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-icf-prefilter = { path = "../bald-icf-prefilter" }
-bald-icf-merge-targets = { path = "../bald-icf-merge-targets" }
-bald-reloc = { path = "../bald-reloc" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-icf-relocations = { path = "../bald-icf-relocations" }
-bald-icf-types = { path = "../bald-icf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-x86-got-relax.workspace = true
+bald-icf-unwind.workspace = true
+bald-reloc-records.workspace = true
+bald-icf-prefilter.workspace = true
+bald-icf-merge-targets.workspace = true
+bald-reloc.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-parallel-write.workspace = true
+bald-binary-read.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-icf-relocations.workspace = true
+bald-icf-types.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

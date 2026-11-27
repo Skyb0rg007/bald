@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 bytemuck.workspace = true
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-lto-abi.workspace = true
+bald-input-types.workspace = true
+bald-input-name.workspace = true
+bald-input-storage.workspace = true
+bald-input-parse.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
 
 [lints]
 workspace = true

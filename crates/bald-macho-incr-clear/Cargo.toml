@@ -8,11 +8,11 @@ edition.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-incr-image.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-incr-state.workspace = true
+bald-macho-types.workspace = true
+bald-macho-core.workspace = true
 
 [lints]
 workspace = true

@@ -7,42 +7,42 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-env = { path = "../bald-env" }
-bald-args-ordering-fragment = { path = "../bald-args-ordering-fragment" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-script-inserts = { path = "../bald-script-inserts" }
-bald-args-pe-defaults = { path = "../bald-args-pe-defaults" }
-bald-args-parser = { path = "../bald-args-parser" }
-bald-driver-options = { path = "../bald-driver-options" }
-bald-args-implicit-directives = { path = "../bald-args-implicit-directives" }
-bald-script-targets = { path = "../bald-script-targets" }
-bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
-bald-args-build-elf = { path = "../bald-args-build-elf" }
-bald-args-defsym-order = { path = "../bald-args-defsym-order" }
-bald-native-argv = { path = "../bald-native-argv" }
-bald-args-startup = { path = "../bald-args-startup" }
-bald-args-incremental = { path = "../bald-args-incremental" }
-bald-args-lto = { path = "../bald-args-lto" }
-bald-args-script = { path = "../bald-args-script" }
-bald-script-sort-section = { path = "../bald-script-sort-section" }
-bald-script-wrap = { path = "../bald-script-wrap" }
-bald-chroot = { path = "../bald-chroot" }
-bald-args-pe-gnu = { path = "../bald-args-pe-gnu" }
-bald-args-pe-options = { path = "../bald-args-pe-options" }
-bald-args-pe-compat = { path = "../bald-args-pe-compat" }
+bald-error-core.workspace = true
+bald-env.workspace = true
+bald-args-ordering-fragment.workspace = true
+bald-script-expr.workspace = true
+bald-script-sections.workspace = true
+bald-script-inserts.workspace = true
+bald-args-pe-defaults.workspace = true
+bald-args-parser.workspace = true
+bald-driver-options.workspace = true
+bald-args-implicit-directives.workspace = true
+bald-script-targets.workspace = true
+bald-args-gnu-defaults.workspace = true
+bald-args-build-elf.workspace = true
+bald-args-defsym-order.workspace = true
+bald-native-argv.workspace = true
+bald-args-startup.workspace = true
+bald-args-incremental.workspace = true
+bald-args-lto.workspace = true
+bald-args-script.workspace = true
+bald-script-sort-section.workspace = true
+bald-script-wrap.workspace = true
+bald-chroot.workspace = true
+bald-args-pe-gnu.workspace = true
+bald-args-pe-options.workspace = true
+bald-args-pe-compat.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-args-types = { path = "../bald-args-types" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-state = { path = "../bald-args-state" }
-bald-args-values = { path = "../bald-args-values" }
-bald-llvm-glob = { path = "../bald-llvm-glob" }
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-version-script = { path = "../bald-version-script" }
+bald-error.workspace = true
+bald-args-common.workspace = true
+bald-args-elf.workspace = true
+bald-args-types.workspace = true
+bald-args-diagnostics.workspace = true
+bald-args-state.workspace = true
+bald-args-values.workspace = true
+bald-llvm-glob.workspace = true
+bald-args-spelling.workspace = true
+bald-version-script.workspace = true
 
 [dev-dependencies]
 bald-args-targets = { path = "../bald-args-targets" }

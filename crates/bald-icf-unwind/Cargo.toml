@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-icf-types = { path = "../bald-icf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
+bald-eh-frame-read.workspace = true
+bald-elf-abi.workspace = true
+bald-icf-types.workspace = true
+bald-input-types.workspace = true
+bald-reloc-records.workspace = true
 rustc-hash.workspace = true
 
 [lints]

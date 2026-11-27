@@ -7,51 +7,51 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-user-placement = { path = "../bald-layout-user-placement" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-layout-control = { path = "../bald-layout-control" }
-bald-layout-assign-link-order = { path = "../bald-layout-assign-link-order" }
-bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
-bald-script-rejected = { path = "../bald-script-rejected" }
-bald-script-symbol-types = { path = "../bald-script-symbol-types" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-elf-cross-refs = { path = "../bald-elf-cross-refs" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-layout-user-placement.workspace = true
+bald-args-elf.workspace = true
+bald-layout-control.workspace = true
+bald-layout-assign-link-order.workspace = true
+bald-elf-reserved-symbols.workspace = true
+bald-script-rejected.workspace = true
+bald-script-symbol-types.workspace = true
+bald-layout-script-state.workspace = true
+bald-elf-cross-refs.workspace = true
+bald-input-cache-state.workspace = true
+bald-relink-reuse.workspace = true
 
-bald-args-common = { path = "../bald-args-common" }
-bald-layout-script-merge = { path = "../bald-layout-script-merge" }
-bald-layout-assign-locals = { path = "../bald-layout-assign-locals" }
-bald-folded-sections = { path = "../bald-folded-sections" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-assign-records = { path = "../bald-layout-assign-records" }
-bald-layout-assign-values = { path = "../bald-layout-assign-values" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-args-common.workspace = true
+bald-layout-script-merge.workspace = true
+bald-layout-assign-locals.workspace = true
+bald-folded-sections.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-assign-records.workspace = true
+bald-layout-assign-values.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-arm-cmse = { path = "../bald-arm-cmse" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-arm-cmse.workspace = true
+bald-args-diagnostics.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-assign-state = { path = "../bald-layout-assign-state" }
-bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
-bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
-bald-layout-assign-relocs = { path = "../bald-layout-assign-relocs" }
-bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
-bald-layout-dyn = { path = "../bald-layout-dyn" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-version-script = { path = "../bald-version-script" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-storage.workspace = true
+bald-process-lifetime.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-assign-state.workspace = true
+bald-layout-assign-sections.workspace = true
+bald-layout-assign-finish.workspace = true
+bald-layout-assign-relocs.workspace = true
+bald-layout-assign-symbols.workspace = true
+bald-layout-dyn.workspace = true
+bald-layout-types.workspace = true
+bald-version-script.workspace = true
+bald-performance-policy.workspace = true
 
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-env = { path = "../bald-script-env" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-layout-segments = { path = "../bald-layout-segments" }
+bald-script-expr.workspace = true
+bald-script-env.workspace = true
+bald-script-sections.workspace = true
+bald-layout-segments.workspace = true
 
 [lints]
 workspace = true

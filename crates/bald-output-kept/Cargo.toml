@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
-bald-elf-replace-reach = { path = "../bald-elf-replace-reach" }
-bald-elf-replace-room = { path = "../bald-elf-replace-room" }
-bald-elf-replace-zeroed = { path = "../bald-elf-replace-zeroed" }
-bald-layout-unloaded = { path = "../bald-layout-unloaded" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-output-build = { path = "../bald-output-build" }
+bald-elf-replace-kept.workspace = true
+bald-elf-replace-reach.workspace = true
+bald-elf-replace-room.workspace = true
+bald-elf-replace-zeroed.workspace = true
+bald-layout-unloaded.workspace = true
+bald-layout-merge-types.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-types.workspace = true
+bald-resolve-types.workspace = true
+bald-output-build.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

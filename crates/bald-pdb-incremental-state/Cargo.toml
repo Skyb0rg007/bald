@@ -8,9 +8,9 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-codeview-types = { path = "../bald-codeview-types" }
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-cache-codec.workspace = true
+bald-codeview-types.workspace = true
+bald-pdb-model.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

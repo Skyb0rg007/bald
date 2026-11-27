@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-default-names = { path = "../bald-layout-default-names" }
-bald-section-hints = { path = "../bald-section-hints" }
-bald-input-policy = { path = "../bald-input-policy" }
-bald-elf-section-contracts = { path = "../bald-elf-section-contracts" }
-bald-layout-input-placement = { path = "../bald-layout-input-placement" }
-bald-merge-eligibility = { path = "../bald-merge-eligibility" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-bin-chunks = { path = "../bald-layout-bin-chunks" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-error = { path = "../bald-error" }
+bald-layout-default-names.workspace = true
+bald-section-hints.workspace = true
+bald-input-policy.workspace = true
+bald-elf-section-contracts.workspace = true
+bald-layout-input-placement.workspace = true
+bald-merge-eligibility.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-bin-chunks.workspace = true
+bald-arithmetic.workspace = true
+bald-error.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-layout-bin-script = { path = "../bald-layout-bin-script" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-elf-types.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-names.workspace = true
+bald-layout-bin-script.workspace = true
+bald-layout-types.workspace = true
+bald-parallel-write.workspace = true
+bald-script-sections.workspace = true
+bald-performance-policy.workspace = true
 
 [lints]
 workspace = true

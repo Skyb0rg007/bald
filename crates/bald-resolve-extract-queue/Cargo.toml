@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-lazy-providers.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
 
 [lints]
 workspace = true

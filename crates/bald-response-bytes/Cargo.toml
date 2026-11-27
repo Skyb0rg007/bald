@@ -9,7 +9,7 @@ edition.workspace = true
 [dependencies]
 libc.workspace = true
 anyhow.workspace = true
-bald-native-argv = { path = "../bald-native-argv" }
+bald-native-argv.workspace = true
 
 [lints]
 workspace = true

@@ -8,14 +8,14 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
+bald-error-core.workspace = true
 anyhow.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-section-class = { path = "../bald-section-class" }
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-section-class.workspace = true
 
 [lints]
 workspace = true

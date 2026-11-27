@@ -7,24 +7,24 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-relink-null = { path = "../bald-relink-null" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-cache-path-policy = { path = "../bald-cache-path-policy" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-name = { path = "../bald-input-name" }
-bald-relink-cost = { path = "../bald-relink-cost" }
-bald-args-types = { path = "../bald-args-types" }
-bald-input-format = { path = "../bald-input-format" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-load = { path = "../bald-input-load" }
-bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
-bald-timing = { path = "../bald-timing" }
+bald-atomic-write.workspace = true
+bald-args-elf.workspace = true
+bald-input-cache-io.workspace = true
+bald-relink-null.workspace = true
+bald-input-storage.workspace = true
+bald-cache-path-policy.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-name.workspace = true
+bald-relink-cost.workspace = true
+bald-args-types.workspace = true
+bald-input-format.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-store.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-load.workspace = true
+bald-cache-metadata-types.workspace = true
+bald-timing.workspace = true
 tempfile.workspace = true
 
 [lints]

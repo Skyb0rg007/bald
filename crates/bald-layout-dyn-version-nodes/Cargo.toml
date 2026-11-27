@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-resolve-defsym = { path = "../bald-resolve-defsym" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-layout-types.workspace = true
+bald-reloc-scan.workspace = true
+bald-resolve-defsym.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

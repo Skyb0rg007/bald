@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-execution = { path = "../bald-execution" }
+bald-execution.workspace = true
 
 [lints]
 workspace = true

@@ -6,13 +6,13 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-script-name = { path = "../bald-script-name" }
+bald-script-name.workspace = true
 rayon.workspace = true
-bald-input-note = { path = "../bald-input-note" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-input-note.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-relink-reuse.workspace = true
 [lints]
 workspace = true

@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-icf-relocations = { path = "../bald-icf-relocations" }
-bald-input-types = { path = "../bald-input-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-reloc-records.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-icf-relocations.workspace = true
+bald-input-types.workspace = true
+bald-parallel-write.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

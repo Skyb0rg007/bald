@@ -14,4 +14,4 @@ workspace = true
 [target.'cfg(unix)'.dependencies]
 anyhow.workspace = true
 libc.workspace = true
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-input-file-name.workspace = true

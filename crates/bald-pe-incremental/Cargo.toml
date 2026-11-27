@@ -7,27 +7,27 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-relocation-routing = { path = "../bald-pe-relocation-routing" }
-bald-pe-guid = { path = "../bald-pe-guid" }
-bald-pe-guid-policy = { path = "../bald-pe-guid-policy" }
-bald-pe-incremental-proof = { path = "../bald-pe-incremental-proof" }
-bald-pe-incr-image = { path = "../bald-pe-incr-image" }
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pdb-incremental = { path = "../bald-pdb-incremental" }
-bald-pdb-model = { path = "../bald-pdb-model" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-incremental-debug = { path = "../bald-pe-incremental-debug" }
-bald-pe-image-layout = { path = "../bald-pe-image-layout" }
-bald-cache-codec = { path = "../bald-cache-codec" }
+bald-pe-relocation-routing.workspace = true
+bald-pe-guid.workspace = true
+bald-pe-guid-policy.workspace = true
+bald-pe-incremental-proof.workspace = true
+bald-pe-incr-image.workspace = true
+bald-relink-reason.workspace = true
+bald-coff-types.workspace = true
+bald-pdb-incremental.workspace = true
+bald-pdb-model.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-incremental-debug.workspace = true
+bald-pe-image-layout.workspace = true
+bald-cache-codec.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-pdb = { path = "../bald-pe-pdb" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-pdb.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-prepare.workspace = true
+bald-pe-write-types.workspace = true
 twox-hash.workspace = true
 
 [lints]

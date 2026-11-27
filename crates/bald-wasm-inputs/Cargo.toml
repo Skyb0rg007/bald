@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-ar = { path = "../bald-ar" }
-bald-wasm-reports = { path = "../bald-wasm-reports" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-ar.workspace = true
+bald-wasm-reports.workspace = true
+bald-wasm-parse.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-archive.workspace = true
+bald-wasm-options.workspace = true
 rayon.workspace = true
 anyhow.workspace = true
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-pool = { path = "../bald-pool" }
-bald-process-lifetime = { path = "../bald-process-lifetime" }
-bald-env = { path = "../bald-env" }
+bald-input-load.workspace = true
+bald-input-storage.workspace = true
+bald-input-archive.workspace = true
+bald-input-cache-state.workspace = true
+bald-pool.workspace = true
+bald-process-lifetime.workspace = true
+bald-env.workspace = true
 
 [lints]
 workspace = true

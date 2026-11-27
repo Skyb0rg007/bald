@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-input-types = { path = "../bald-input-types" }
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-lto-resolution = { path = "../bald-lto-resolution" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-origin.workspace = true
+bald-input-types.workspace = true
+bald-lto-abi.workspace = true
+bald-lto-resolution.workspace = true
+bald-resolve-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

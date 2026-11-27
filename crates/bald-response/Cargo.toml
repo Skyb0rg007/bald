@@ -10,13 +10,13 @@ edition.workspace = true
 fuzzing = []
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-env = { path = "../bald-env" }
-bald-response-bytes = { path = "../bald-response-bytes" }
-bald-native-argv = { path = "../bald-native-argv" }
+bald-error-core.workspace = true
+bald-env.workspace = true
+bald-response-bytes.workspace = true
+bald-native-argv.workspace = true
 anyhow.workspace = true
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-error = { path = "../bald-error" }
+bald-args-spelling.workspace = true
+bald-error.workspace = true
 libc.workspace = true
 
 [lints]

@@ -6,12 +6,12 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-elf64-view = { path = "../bald-elf64-view" }
+bald-elf64-view.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-scan-order.workspace = true
 [dev-dependencies]
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-storage = { path = "../bald-input-storage" }

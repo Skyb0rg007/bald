@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 bstr.workspace = true
-bald-pe-export-request = { path = "../bald-pe-export-request" }
+bald-pe-export-request.workspace = true
 
 [lints]
 workspace = true

@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-macho-sign-reuse = { path = "../bald-macho-sign-reuse" }
-bald-input-copy-hash = { path = "../bald-input-copy-hash" }
-bald-name-table = { path = "../bald-name-table" }
-bald-macho-read = { path = "../bald-macho-read" }
+bald-error-core.workspace = true
+bald-macho-sign-reuse.workspace = true
+bald-input-copy-hash.workspace = true
+bald-name-table.workspace = true
+bald-macho-read.workspace = true
 bytemuck.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-ids = { path = "../bald-macho-ids" }
+bald-error.workspace = true
+bald-binary-read.workspace = true
+bald-macho-types.workspace = true
+bald-macho-ids.workspace = true
 memchr.workspace = true
 
 [lints]

@@ -8,13 +8,13 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rayon.workspace = true
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-scan = { path = "../bald-input-scan" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
+bald-dynamic.workspace = true
+bald-input-parse.workspace = true
+bald-input-scan.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

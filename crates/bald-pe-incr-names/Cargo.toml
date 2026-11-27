@@ -7,8 +7,8 @@ edition.workspace = true
 
 [dependencies]
 twox-hash.workspace = true
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-cache-codec.workspace = true
+bald-pe-incr-model.workspace = true
 
 [lints]
 workspace = true

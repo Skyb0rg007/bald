@@ -7,24 +7,24 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-resolve-group-growing = { path = "../bald-resolve-group-growing" }
-bald-script-name = { path = "../bald-script-name" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-link-lto-generated = { path = "../bald-link-lto-generated" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-lto-symbols = { path = "../bald-lto-symbols" }
+bald-lto-abi.workspace = true
+bald-dynamic.workspace = true
+bald-resolve-group-growing.workspace = true
+bald-script-name.workspace = true
+bald-elf-types.workspace = true
+bald-link-lto-generated.workspace = true
+bald-args-diagnostics.workspace = true
+bald-lto-symbols.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-input-load = { path = "../bald-input-load" }
-bald-input-types = { path = "../bald-input-types" }
-bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-elf-reports = { path = "../bald-elf-reports" }
-bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
-bald-lto-index = { path = "../bald-lto-index" }
-bald-input-scan = { path = "../bald-input-scan" }
+bald-input-load.workspace = true
+bald-input-types.workspace = true
+bald-link-lto-plugin.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-elf-reports.workspace = true
+bald-lto-extraction-history.workspace = true
+bald-lto-index.workspace = true
+bald-input-scan.workspace = true
 
 [lints]
 workspace = true

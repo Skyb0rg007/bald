@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-section-order = { path = "../bald-pe-section-order" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-section-plan = { path = "../bald-pe-section-plan" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-pe-section-order.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-pe-section-plan.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

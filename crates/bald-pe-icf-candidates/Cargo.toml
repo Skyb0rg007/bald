@@ -8,13 +8,13 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-icf-partition = { path = "../bald-icf-partition" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-icf-types = { path = "../bald-pe-icf-types" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-relink-reuse.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-icf-partition.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-icf-types.workspace = true
+bald-pe-write-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

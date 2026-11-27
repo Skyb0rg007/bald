@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
-bald-elf-replace-reloc-aarch64 = { path = "../bald-elf-replace-reloc-aarch64" }
-bald-elf-replace-reloc-riscv64 = { path = "../bald-elf-replace-reloc-riscv64" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-reloc.workspace = true
+bald-elf-replace-reloc-aarch64.workspace = true
+bald-elf-replace-reloc-riscv64.workspace = true
+bald-elf-types.workspace = true
 
 [lints]
 workspace = true

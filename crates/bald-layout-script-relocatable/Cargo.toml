@@ -7,31 +7,31 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-script-symbol-types = { path = "../bald-script-symbol-types" }
-bald-script-type-choices = { path = "../bald-script-type-choices" }
-bald-script-object-values = { path = "../bald-script-object-values" }
-bald-layout-script-phdr = { path = "../bald-layout-script-phdr" }
-bald-script-early = { path = "../bald-script-early" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-layout-script-pass = { path = "../bald-layout-script-pass" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-script-flags = { path = "../bald-layout-script-flags" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-bin-script = { path = "../bald-layout-bin-script" }
+bald-error-core.workspace = true
+bald-script-symbol-types.workspace = true
+bald-script-type-choices.workspace = true
+bald-script-object-values.workspace = true
+bald-layout-script-phdr.workspace = true
+bald-script-early.workspace = true
+bald-relink-reuse.workspace = true
+bald-layout-script-pass.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-script-flags.workspace = true
+bald-layout-script-types.workspace = true
+bald-elf-types.workspace = true
+bald-layout-bin-script.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-error = { path = "../bald-error" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-order = { path = "../bald-layout-script-order" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-layout-script-walk = { path = "../bald-layout-script-walk" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-input-types = { path = "../bald-input-types" }
+bald-error.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-order.workspace = true
+bald-layout-script-state.workspace = true
+bald-layout-script-walk.workspace = true
+bald-script-expr.workspace = true
+bald-script-sections.workspace = true
+bald-resolve-types.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

@@ -6,13 +6,13 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-output-rel-copy = { path = "../bald-output-rel-copy" }
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-output-rel-copy.workspace = true
 [lints]
 workspace = true
 

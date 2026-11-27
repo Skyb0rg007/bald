@@ -8,12 +8,12 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-unwind = { path = "../bald-macho-unwind" }
+bald-binary-read.workspace = true
+bald-eh-frame-read.workspace = true
+bald-macho-types.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-unwind.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

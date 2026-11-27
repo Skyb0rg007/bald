@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-i386 = { path = "../bald-elf-i386" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-elf-m68k = { path = "../bald-elf-m68k" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-s390x = { path = "../bald-elf-s390x" }
-bald-elf-sh4 = { path = "../bald-elf-sh4" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
-bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
+bald-aarch64-pauth.workspace = true
+bald-elf-types.workspace = true
+bald-elf-arm.workspace = true
+bald-elf-i386.workspace = true
+bald-elf-loongarch.workspace = true
+bald-elf-m68k.workspace = true
+bald-elf-ppc32.workspace = true
+bald-elf-ppc64.workspace = true
+bald-elf-s390x.workspace = true
+bald-elf-sh4.workspace = true
+bald-elf-sparc64.workspace = true
+bald-elf-x86-64.workspace = true
 
 [lints]
 workspace = true

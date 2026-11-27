@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-coff-directive-option = { path = "../bald-coff-directive-option" }
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-pe-common-chunks = { path = "../bald-pe-common-chunks" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-pe-symbol-declarations = { path = "../bald-pe-symbol-declarations" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
+bald-error.workspace = true
+bald-coff-directive-option.workspace = true
+bald-pe-warning.workspace = true
+bald-pe-common-chunks.workspace = true
+bald-input-file-name.workspace = true
+bald-script-sections.workspace = true
+bald-pe-symbol-declarations.workspace = true
+bald-pe-export-request.workspace = true
 bstr.workspace = true
-bald-pe-weak = { path = "../bald-pe-weak" }
-bald-pe-section-plan = { path = "../bald-pe-section-plan" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-names = { path = "../bald-pe-names" }
+bald-pe-weak.workspace = true
+bald-pe-section-plan.workspace = true
+bald-coff-types.workspace = true
+bald-pe-names.workspace = true
 rayon.workspace = true
-bald-arithmetic = { path = "../bald-arithmetic" }
+bald-arithmetic.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-import = { path = "../bald-pe-import" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-import.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-types.workspace = true
 
 [lints]
 workspace = true

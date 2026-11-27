@@ -8,11 +8,11 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-ragged-table = { path = "../bald-ragged-table" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-types.workspace = true
+bald-ragged-table.workspace = true
+bald-eh-frame-read.workspace = true
 
 [lints]
 workspace = true

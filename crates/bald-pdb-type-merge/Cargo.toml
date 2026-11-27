@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pdb-type-parallel = { path = "../bald-pdb-type-parallel" }
-bald-pdb-type-server = { path = "../bald-pdb-type-server" }
-bald-codeview-types = { path = "../bald-codeview-types" }
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-pdb-type-parallel.workspace = true
+bald-pdb-type-server.workspace = true
+bald-codeview-types.workspace = true
+bald-pdb-model.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

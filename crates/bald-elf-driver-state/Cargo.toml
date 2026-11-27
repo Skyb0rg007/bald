@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-script-early = { path = "../bald-script-early" }
-bald-script-name = { path = "../bald-script-name" }
-bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
-bald-output-prepopulate = { path = "../bald-output-prepopulate" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-gc-pre = { path = "../bald-gc-pre" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
-bald-link-lto = { path = "../bald-link-lto" }
-bald-pool-policy = { path = "../bald-pool-policy" }
-bald-symbol-insertion-names = { path = "../bald-symbol-insertion-names" }
+bald-lto-abi.workspace = true
+bald-script-early.workspace = true
+bald-script-name.workspace = true
+bald-link-lto-plugin.workspace = true
+bald-output-prepopulate.workspace = true
+bald-dynamic.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-gc-pre.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-merge-scan.workspace = true
+bald-link-lto.workspace = true
+bald-pool-policy.workspace = true
+bald-symbol-insertion-names.workspace = true
 
 [lints]
 workspace = true

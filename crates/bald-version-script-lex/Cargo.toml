@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 bstr.workspace = true
-bald-llvm-glob = { path = "../bald-llvm-glob" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-llvm-glob.workspace = true
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

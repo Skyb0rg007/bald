@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
+bald-binary-read.workspace = true
 miniz_oxide.workspace = true
-bald-temporal-text = { path = "../bald-temporal-text" }
+bald-temporal-text.workspace = true
 
 [[bench]]
 name = "raw_profile"

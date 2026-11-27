@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
-bald-pauth-data = { path = "../bald-pauth-data" }
-bald-output-apply-aarch64-auth = { path = "../bald-output-apply-aarch64-auth" }
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-aarch64-got-relax = { path = "../bald-aarch64-got-relax" }
-bald-veneer-routes = { path = "../bald-veneer-routes" }
+bald-aarch64-encoding.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-types.workspace = true
+bald-elf-abi.workspace = true
+bald-aarch64-pauth.workspace = true
+bald-pauth-data.workspace = true
+bald-output-apply-aarch64-auth.workspace = true
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-aarch64-got-relax.workspace = true
+bald-veneer-routes.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
-bald-output-apply-aarch64-rare = { path = "../bald-output-apply-aarch64-rare" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-reloc = { path = "../bald-reloc" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-aarch64.workspace = true
+bald-output-apply-aarch64-rare.workspace = true
+bald-output-apply-routing.workspace = true
+bald-output-apply-types.workspace = true
+bald-reloc.workspace = true
 
 [lints]
 workspace = true

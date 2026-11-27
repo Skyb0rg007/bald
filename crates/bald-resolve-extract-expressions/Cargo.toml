@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
-bald-resolve-extract-globs = { path = "../bald-resolve-extract-globs" }
-bald-resolve-extract-wrap = { path = "../bald-resolve-extract-wrap" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-resolve-load-order = { path = "../bald-resolve-load-order" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-script-name = { path = "../bald-script-name" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-name = { path = "../bald-input-name" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-extract-seed-inputs.workspace = true
+bald-resolve-extract-globs.workspace = true
+bald-resolve-extract-wrap.workspace = true
+bald-dynamic.workspace = true
+bald-resolve-load-order.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-input-types.workspace = true
+bald-script-name.workspace = true
+bald-input-storage.workspace = true
+bald-input-name.workspace = true
+bald-resolve-extract-queue.workspace = true
+bald-resolve-lazy-table.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 

@@ -8,15 +8,15 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-got-types = { path = "../bald-got-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-apply-aarch64 = { path = "../bald-output-apply-aarch64" }
-bald-output-apply-aarch64-rare = { path = "../bald-output-apply-aarch64-rare" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
+bald-aarch64-pauth.workspace = true
+bald-aarch64-encoding.workspace = true
+bald-elf-types.workspace = true
+bald-got-types.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-output-apply-aarch64.workspace = true
+bald-output-apply-aarch64-rare.workspace = true
+bald-output-apply-routing.workspace = true
 
 [lints]
 workspace = true

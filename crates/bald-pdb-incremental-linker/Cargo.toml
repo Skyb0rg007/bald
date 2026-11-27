@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
-bald-codeview-types = { path = "../bald-codeview-types" }
-bald-pdb-incremental-edits = { path = "../bald-pdb-incremental-edits" }
-bald-pdb-linker = { path = "../bald-pdb-linker" }
-bald-pdb-model = { path = "../bald-pdb-model" }
-bald-pdb-dbi = { path = "../bald-pdb-dbi" }
-bald-pdb-msf = { path = "../bald-pdb-msf" }
-bald-pdb-sections = { path = "../bald-pdb-sections" }
+bald-codeview-types.workspace = true
+bald-pdb-incremental-edits.workspace = true
+bald-pdb-linker.workspace = true
+bald-pdb-model.workspace = true
+bald-pdb-dbi.workspace = true
+bald-pdb-msf.workspace = true
+bald-pdb-sections.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]

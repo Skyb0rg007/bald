@@ -7,26 +7,26 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-import-names = { path = "../bald-wasm-import-names" }
-bald-wasm-used-types = { path = "../bald-wasm-used-types" }
-bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
+bald-wasm-import-names.workspace = true
+bald-wasm-used-types.workspace = true
+bald-wasm-incr-state.workspace = true
 rayon.workspace = true
-bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
-bald-wasm-image-sections = { path = "../bald-wasm-image-sections" }
-bald-wasm-image-code = { path = "../bald-wasm-image-code" }
-bald-wasm-patch = { path = "../bald-wasm-patch" }
-bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-image-prefix = { path = "../bald-wasm-image-prefix" }
-bald-wasm-finish = { path = "../bald-wasm-finish" }
-bald-wasm-shared = { path = "../bald-wasm-shared" }
-bald-wasm-segments = { path = "../bald-wasm-segments" }
-bald-wasm-runtime = { path = "../bald-wasm-runtime" }
-bald-wasm-output = { path = "../bald-wasm-output" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-emit = { path = "../bald-wasm-emit" }
-bald-wasm-compress = { path = "../bald-wasm-compress" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-incr-snapshot.workspace = true
+bald-wasm-image-sections.workspace = true
+bald-wasm-image-code.workspace = true
+bald-wasm-patch.workspace = true
+bald-wasm-image-layout.workspace = true
+bald-wasm-resolution.workspace = true
+bald-wasm-image-prefix.workspace = true
+bald-wasm-finish.workspace = true
+bald-wasm-shared.workspace = true
+bald-wasm-segments.workspace = true
+bald-wasm-runtime.workspace = true
+bald-wasm-output.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-emit.workspace = true
+bald-wasm-compress.workspace = true
+bald-wasm-binary.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

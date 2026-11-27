@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-input-types = { path = "../bald-input-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
+bald-eh-frame-read.workspace = true
+bald-input-types.workspace = true
+bald-reloc-records.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]

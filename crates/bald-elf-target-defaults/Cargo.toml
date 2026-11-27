@@ -8,13 +8,13 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-input-types = { path = "../bald-input-types" }
+bald-elf-arm.workspace = true
+bald-args-elf.workspace = true
+bald-args-diagnostics.workspace = true
+bald-elf-types.workspace = true
+bald-elf-loongarch.workspace = true
+bald-dynamic.workspace = true
+bald-input-types.workspace = true
 
 [dev-dependencies]
 bald-args = { path = "../bald-args" }

@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lto-control = { path = "../bald-lto-control" }
+bald-lto-control.workspace = true
 anyhow.workspace = true
 
 [lints]

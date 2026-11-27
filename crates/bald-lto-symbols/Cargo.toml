@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lto-initial-bindings = { path = "../bald-lto-initial-bindings" }
-bald-lto-common-order = { path = "../bald-lto-common-order" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-lto-resolution = { path = "../bald-lto-resolution" }
-bald-lto-comdat = { path = "../bald-lto-comdat" }
+bald-lto-initial-bindings.workspace = true
+bald-lto-common-order.workspace = true
+bald-script-sections.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-dynamic.workspace = true
+bald-lto-abi.workspace = true
+bald-lto-resolution.workspace = true
+bald-lto-comdat.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-scan = { path = "../bald-input-scan" }
-bald-lto-wrap = { path = "../bald-lto-wrap" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-input-parse.workspace = true
+bald-input-scan.workspace = true
+bald-lto-wrap.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

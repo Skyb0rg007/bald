@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-macho-dylib.workspace = true
+bald-input-cache-state.workspace = true
 rustc-hash.workspace = true
 
 [lints]

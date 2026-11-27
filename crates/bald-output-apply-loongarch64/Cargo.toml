@@ -7,24 +7,24 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
-bald-reloc = { path = "../bald-reloc" }
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
+bald-output-debug-relocs.workspace = true
+bald-reloc.workspace = true
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-output-apply-routing.workspace = true
+bald-output-apply-util.workspace = true
 anyhow.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-reloc-scan-loongarch64 = { path = "../bald-reloc-scan-loongarch64" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-binary-read.workspace = true
+bald-binary-write.workspace = true
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-loongarch.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-reloc-scan.workspace = true
+bald-reloc-scan-loongarch64.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

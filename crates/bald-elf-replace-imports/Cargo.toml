@@ -7,21 +7,21 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-cache-format.workspace = true
+bald-input-cache-fingerprint.workspace = true
 rayon.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-input-name = { path = "../bald-input-name" }
-bald-elf-replace-object = { path = "../bald-elf-replace-object" }
-bald-elf-replace-drops = { path = "../bald-elf-replace-drops" }
-bald-elf-replace-old = { path = "../bald-elf-replace-old" }
-bald-elf-replace = { path = "../bald-elf-replace" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-reach = { path = "../bald-elf-replace-reach" }
-bald-elf-replace-resolve = { path = "../bald-elf-replace-resolve" }
+bald-input-types.workspace = true
+bald-input-name.workspace = true
+bald-elf-replace-object.workspace = true
+bald-elf-replace-drops.workspace = true
+bald-elf-replace-old.workspace = true
+bald-elf-replace.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-inputs.workspace = true
+bald-elf-types.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-reach.workspace = true
+bald-elf-replace-resolve.workspace = true
 rustc-hash.workspace = true
 
 [lints]

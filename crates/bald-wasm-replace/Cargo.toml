@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-replace-check = { path = "../bald-wasm-replace-check" }
-bald-wasm-replace-image = { path = "../bald-wasm-replace-image" }
-bald-input-name = { path = "../bald-input-name" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-patch = { path = "../bald-wasm-patch" }
-bald-wasm-replace-state = { path = "../bald-wasm-replace-state" }
-bald-wasm-room = { path = "../bald-wasm-room" }
+bald-wasm-replace-check.workspace = true
+bald-wasm-replace-image.workspace = true
+bald-input-name.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-parse.workspace = true
+bald-wasm-patch.workspace = true
+bald-wasm-replace-state.workspace = true
+bald-wasm-room.workspace = true
 hashbrown.workspace = true
 
 [lints]

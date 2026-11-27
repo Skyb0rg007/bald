@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 serde = { version = "1", features = ["derive"] }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-input-archive.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-resolution.workspace = true
+bald-wasm-options.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

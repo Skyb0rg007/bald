@@ -11,15 +11,15 @@ name = "bald-elf-equiv"
 path = "src/main.rs"
 
 [dependencies]
-bald-env = { path = "../bald-env" }
+bald-env.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-icf-relocations = { path = "../bald-icf-relocations" }
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-icf-relocations.workspace = true
 
 [lints]
 workspace = true

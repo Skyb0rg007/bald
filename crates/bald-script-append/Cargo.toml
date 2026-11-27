@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-types = { path = "../bald-script-types" }
-bald-script-assignments = { path = "../bald-script-assignments" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-decls = { path = "../bald-script-decls" }
+bald-script-types.workspace = true
+bald-script-assignments.workspace = true
+bald-script-sections.workspace = true
+bald-script-expr.workspace = true
+bald-script-decls.workspace = true
 
 [lints]
 workspace = true

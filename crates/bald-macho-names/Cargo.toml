@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-name-table = { path = "../bald-name-table" }
-bald-demangle = { path = "../bald-demangle" }
+bald-name-table.workspace = true
+bald-demangle.workspace = true
 hashbrown.workspace = true
-bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-ids.workspace = true
 
 [lints]
 workspace = true

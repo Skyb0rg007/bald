@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-script-name = { path = "../bald-script-name" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-script-name.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-scan-order.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

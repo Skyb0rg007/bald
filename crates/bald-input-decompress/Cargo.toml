@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rustc-hash.workspace = true
 anyhow.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
+bald-binary-read.workspace = true
 miniz_oxide.workspace = true
 ruzstd.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-storage = { path = "../bald-input-storage" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-storage.workspace = true
 
 [lints]
 workspace = true

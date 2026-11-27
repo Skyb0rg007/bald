@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
+bald-input-storage.workspace = true
 
 [lints]
 workspace = true

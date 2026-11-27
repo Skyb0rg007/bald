@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-ctf-relabel = { path = "../bald-ctf-relabel" }
+bald-env.workspace = true
+bald-input-cache-format.workspace = true
+bald-ctf-relabel.workspace = true
 memmap2.workspace = true
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
-bald-elf-replace = { path = "../bald-elf-replace" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-storage = { path = "../bald-input-storage" }
+bald-elf64-view.workspace = true
+bald-atomic-write.workspace = true
+bald-elf-archive-patch.workspace = true
+bald-elf-replace.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-patch.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-load.workspace = true
+bald-input-parse.workspace = true
+bald-input-storage.workspace = true
 anyhow.workspace = true
-bald-ctf-types = { path = "../bald-ctf-types" }
-bald-ctf-read = { path = "../bald-ctf-read" }
-bald-ctf-link = { path = "../bald-ctf-link" }
-bald-ctf-write = { path = "../bald-ctf-write" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
+bald-ctf-types.workspace = true
+bald-ctf-read.workspace = true
+bald-ctf-link.workspace = true
+bald-ctf-write.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

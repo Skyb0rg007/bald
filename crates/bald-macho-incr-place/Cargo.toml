@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
-bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
+bald-symbol-pattern.workspace = true
+bald-relink-reason.workspace = true
+bald-macho-incr-refs.workspace = true
+bald-macho-incr-changed.workspace = true
 rayon.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-eh-prune = { path = "../bald-macho-eh-prune" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-incr-live = { path = "../bald-macho-incr-live" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
-bald-macho-section-renames = { path = "../bald-macho-section-renames" }
+bald-macho-types.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-core.workspace = true
+bald-macho-eh-prune.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-incr-live.workspace = true
+bald-macho-incr-state.workspace = true
+bald-macho-input.workspace = true
+bald-macho-names.workspace = true
+bald-macho-reloc-target.workspace = true
+bald-macho-section-renames.workspace = true
 rustc-hash.workspace = true
 
 [lints]

@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-write-inputs = { path = "../bald-macho-write-inputs" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-aliases = { path = "../bald-macho-aliases" }
-bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
+bald-binary-read.workspace = true
+bald-macho-write-inputs.workspace = true
+bald-input-file-name.workspace = true
+bald-macho-finish-emit.workspace = true
+bald-symbol-pattern.workspace = true
+bald-macho-incr-refs.workspace = true
+bald-macho-core.workspace = true
+bald-macho-aliases.workspace = true
+bald-macho-incr-slots.workspace = true
 rayon.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-linkedit = { path = "../bald-macho-linkedit" }
-bald-macho-debug = { path = "../bald-macho-debug" }
-bald-macho-dyld = { path = "../bald-macho-dyld" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-macho-write = { path = "../bald-macho-write" }
+bald-macho-types.workspace = true
+bald-macho-linkedit.workspace = true
+bald-macho-debug.workspace = true
+bald-macho-dyld.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-incr-image.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-incr-state.workspace = true
+bald-macho-write.workspace = true
 rustc-hash.workspace = true
 
 [lints]

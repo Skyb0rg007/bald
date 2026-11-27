@@ -11,13 +11,13 @@ default = []
 lto = ["bald-lto-built/lto"]
 
 [dependencies]
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-lto-built = { path = "../bald-lto-built" }
-bald-llvm-lto-capi = { path = "../bald-llvm-lto-capi" }
-bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
-bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
-bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+bald-llvm-irsymtab.workspace = true
+bald-lto-built.workspace = true
+bald-llvm-lto-capi.workspace = true
+bald-llvm-lto-bridge.workspace = true
+bald-llvm-lto-core.workspace = true
+bald-llvm-lto-adapter.workspace = true
+bald-llvm-lto-types.workspace = true
 anyhow = { workspace = true }
 
 [dev-dependencies]

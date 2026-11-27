@@ -7,47 +7,47 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-coff-directive-option = { path = "../bald-coff-directive-option" }
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-pe-option-warnings = { path = "../bald-pe-option-warnings" }
-bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
-bald-pe-driver-extract = { path = "../bald-pe-driver-extract" }
-bald-pe-definition-types = { path = "../bald-pe-definition-types" }
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-coff-directive-option.workspace = true
+bald-pe-warning.workspace = true
+bald-pe-option-warnings.workspace = true
+bald-pe-command-symbols.workspace = true
+bald-pe-driver-extract.workspace = true
+bald-pe-definition-types.workspace = true
+bald-input-file-name.workspace = true
 bstr.workspace = true
-bald-pe-auto-export = { path = "../bald-pe-auto-export" }
-bald-pe-driver-relink-commit = { path = "../bald-pe-driver-relink-commit" }
-bald-execution = { path = "../bald-execution" }
-bald-pe-incr-files = { path = "../bald-pe-incr-files" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-pe-option-files = { path = "../bald-pe-option-files" }
-bald-error = { path = "../bald-error" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-pe = { path = "../bald-args-pe" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-pe-section-order = { path = "../bald-pe-section-order" }
-bald-input-name = { path = "../bald-input-name" }
+bald-pe-auto-export.workspace = true
+bald-pe-driver-relink-commit.workspace = true
+bald-execution.workspace = true
+bald-pe-incr-files.workspace = true
+bald-relink-reuse.workspace = true
+bald-pe-option-files.workspace = true
+bald-error.workspace = true
+bald-args-common.workspace = true
+bald-args-pe.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-io.workspace = true
+bald-pe-section-order.workspace = true
+bald-input-name.workspace = true
 rustc-hash.workspace = true
-bald-input-probe = { path = "../bald-input-probe" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-input-load = { path = "../bald-input-load" }
-bald-output-io = { path = "../bald-output-io" }
-bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
-bald-pe-driver-types = { path = "../bald-pe-driver-types" }
-bald-pe-implib = { path = "../bald-pe-implib" }
-bald-pe-gnu-defaults = { path = "../bald-pe-gnu-defaults" }
-bald-pe-map = { path = "../bald-pe-map" }
-bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
-bald-pe-incr-archive = { path = "../bald-pe-incr-archive" }
-bald-response = { path = "../bald-response" }
-bald-pe-pdb = { path = "../bald-pe-pdb" }
-bald-pe-resources = { path = "../bald-pe-resources" }
-bald-pe-write-link = { path = "../bald-pe-write-link" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
-bald-timing = { path = "../bald-timing" }
+bald-input-probe.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-input-load.workspace = true
+bald-output-io.workspace = true
+bald-pe-driver-directives.workspace = true
+bald-pe-driver-types.workspace = true
+bald-pe-implib.workspace = true
+bald-pe-gnu-defaults.workspace = true
+bald-pe-map.workspace = true
+bald-pe-relink-warnings.workspace = true
+bald-pe-incr-archive.workspace = true
+bald-response.workspace = true
+bald-pe-pdb.workspace = true
+bald-pe-resources.workspace = true
+bald-pe-write-link.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-types.workspace = true
+bald-timing.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 

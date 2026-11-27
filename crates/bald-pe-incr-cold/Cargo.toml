@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
-bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }
+bald-pe-incr-roots.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-incr-model.workspace = true
+bald-pe-incr-refs.workspace = true
+bald-pe-incr-state.workspace = true
+bald-pe-incr-ordered-state.workspace = true
 rustc-hash.workspace = true
 
 [lints]

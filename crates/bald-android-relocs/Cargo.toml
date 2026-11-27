@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-binary-write = { path = "../bald-binary-write" }
+bald-binary-read.workspace = true
+bald-binary-write.workspace = true
 anyhow.workspace = true
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-merge-types.workspace = true
 
 [[bench]]
 name = "aps2"

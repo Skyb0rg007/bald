@@ -7,14 +7,14 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-script-clause-policy = { path = "../bald-script-clause-policy" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-name = { path = "../bald-script-name" }
-bald-script-operators = { path = "../bald-script-operators" }
-bald-script-parse-expr = { path = "../bald-script-parse-expr" }
-bald-script-parse-state = { path = "../bald-script-parse-state" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-script-types = { path = "../bald-script-types" }
+bald-script-clause-policy.workspace = true
+bald-script-expr.workspace = true
+bald-script-name.workspace = true
+bald-script-operators.workspace = true
+bald-script-parse-expr.workspace = true
+bald-script-parse-state.workspace = true
+bald-script-sections.workspace = true
+bald-script-types.workspace = true
 
 [lints]
 workspace = true

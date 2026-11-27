@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-relink-reuse.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-options.workspace = true
 rayon.workspace = true
-bald-demangle = { path = "../bald-demangle" }
+bald-demangle.workspace = true
 hashbrown.workspace = true
 
 [lints]

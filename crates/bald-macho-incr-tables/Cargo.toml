@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-incr-data = { path = "../bald-macho-incr-data" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-incr-chain-pages = { path = "../bald-macho-incr-chain-pages" }
-bald-macho-incr-chain-imports = { path = "../bald-macho-incr-chain-imports" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-dyld = { path = "../bald-macho-dyld" }
-bald-macho-finish-relocate = { path = "../bald-macho-finish-relocate" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
-bald-macho-incr-thunks = { path = "../bald-macho-incr-thunks" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-link-util = { path = "../bald-macho-link-util" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-thunks = { path = "../bald-macho-thunks" }
-bald-macho-unwind = { path = "../bald-macho-unwind" }
-bald-macho-unwind-write = { path = "../bald-macho-unwind-write" }
+bald-macho-types.workspace = true
+bald-macho-incr-data.workspace = true
+bald-macho-input.workspace = true
+bald-macho-incr-chain-pages.workspace = true
+bald-macho-incr-chain-imports.workspace = true
+bald-binary-read.workspace = true
+bald-macho-chain-encoding.workspace = true
+bald-macho-core.workspace = true
+bald-macho-dyld.workspace = true
+bald-macho-finish-relocate.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-incr-image.workspace = true
+bald-macho-incr-thunks.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-link-util.workspace = true
+bald-macho-names.workspace = true
+bald-macho-thunks.workspace = true
+bald-macho-unwind.workspace = true
+bald-macho-unwind-write.workspace = true
 memmap2.workspace = true
 rustc-hash.workspace = true
 

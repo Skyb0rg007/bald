@@ -7,30 +7,30 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-why-replay = { path = "../bald-wasm-why-replay" }
-bald-archive-providers = { path = "../bald-archive-providers" }
-bald-archive-extract = { path = "../bald-archive-extract" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-env = { path = "../bald-env" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-timing = { path = "../bald-timing" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
-bald-wasm-archive-index = { path = "../bald-wasm-archive-index" }
-bald-wasm-archive-lto = { path = "../bald-wasm-archive-lto" }
-bald-wasm-archive-prefetch = { path = "../bald-wasm-archive-prefetch" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
-bald-wasm-inputs = { path = "../bald-wasm-inputs" }
-bald-wasm-load-order = { path = "../bald-wasm-load-order" }
-bald-wasm-lto = { path = "../bald-wasm-lto" }
-bald-wasm-names = { path = "../bald-wasm-names" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-reports = { path = "../bald-wasm-reports" }
-bald-wasm-select = { path = "../bald-wasm-select" }
-bald-wasm-variants = { path = "../bald-wasm-variants" }
-bald-wasm-wrap = { path = "../bald-wasm-wrap" }
+bald-wasm-why-replay.workspace = true
+bald-archive-providers.workspace = true
+bald-archive-extract.workspace = true
+bald-args-diagnostics.workspace = true
+bald-env.workspace = true
+bald-input-storage.workspace = true
+bald-llvm-lto.workspace = true
+bald-timing.workspace = true
+bald-wasm-archive.workspace = true
+bald-wasm-archive-index.workspace = true
+bald-wasm-archive-lto.workspace = true
+bald-wasm-archive-prefetch.workspace = true
+bald-wasm-definitions.workspace = true
+bald-wasm-inputs.workspace = true
+bald-wasm-load-order.workspace = true
+bald-wasm-lto.workspace = true
+bald-wasm-names.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-parse.workspace = true
+bald-wasm-reports.workspace = true
+bald-wasm-select.workspace = true
+bald-wasm-variants.workspace = true
+bald-wasm-wrap.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

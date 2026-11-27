@@ -7,27 +7,27 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-apply-merge = { path = "../bald-output-apply-merge" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
-bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
-bald-ppc64-calls = { path = "../bald-ppc64-calls" }
-bald-ppc64-toc-setup = { path = "../bald-ppc64-toc-setup" }
+bald-output-apply-merge.workspace = true
+bald-output-apply-util.workspace = true
+bald-output-debug-relocs.workspace = true
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-output-apply-routing.workspace = true
+bald-elf-ppc64-abi.workspace = true
+bald-ppc64-calls.workspace = true
+bald-ppc64-toc-setup.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-reloc = { path = "../bald-reloc" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-ppc32.workspace = true
+bald-elf-ppc64.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-types.workspace = true
+bald-reloc.workspace = true
+bald-reloc-scan.workspace = true
+bald-reloc-scan-ppc64.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

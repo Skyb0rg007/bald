@@ -8,22 +8,22 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-bin-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-script-types.workspace = true
 tempfile.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-error = { path = "../bald-error" }
-bald-script-targets = { path = "../bald-script-targets" }
-bald-args-common = { path = "../bald-args-common" }
-bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
-bald-script-name = { path = "../bald-script-name" }
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-error.workspace = true
+bald-script-targets.workspace = true
+bald-args-common.workspace = true
+bald-output-rel-metadata.workspace = true
+bald-script-name.workspace = true
 anyhow.workspace = true
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-resolve-types.workspace = true
+bald-args-elf.workspace = true
+bald-elf-types.workspace = true
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

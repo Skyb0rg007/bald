@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-relink-reuse.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 twox-hash = { workspace = true, features = ["xxhash3_64"] }

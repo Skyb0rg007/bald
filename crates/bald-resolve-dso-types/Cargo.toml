@@ -6,21 +6,21 @@ license.workspace = true
 description.workspace = true
 edition.workspace = true
 [dependencies]
-bald-input-name = { path = "../bald-input-name" }
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-version-script = { path = "../bald-version-script" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
-bald-args-elf = { path = "../bald-args-elf" }
+bald-input-name.workspace = true
+bald-lto-abi.workspace = true
+bald-version-script.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-dso-selection-policy.workspace = true
+bald-args-elf.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-resolve-dso-commons = { path = "../bald-resolve-dso-commons" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-error = { path = "../bald-error" }
+bald-resolve-dso-commons.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-error.workspace = true
 [dev-dependencies]
 bald-input-storage = { path = "../bald-input-storage" }
 [lints]

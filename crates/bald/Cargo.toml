@@ -17,13 +17,13 @@ default = ["lto"]
 lto = ["bald-lib/lto"]
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-lib = { path = "../bald-lib", default-features = false }
-bald-wasm-frontend = { path = "../bald-wasm-frontend" }
-bald-native-dispatch = { path = "../bald-native-dispatch" }
-bald-native-process = { path = "../bald-native-process" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
-bald-memory-advice = { path = "../bald-memory-advice" }
+bald-env.workspace = true
+bald-lib = { path = "../bald-lib", version = "1.0.0", default-features = false }
+bald-wasm-frontend.workspace = true
+bald-native-dispatch.workspace = true
+bald-native-process.workspace = true
+bald-bumpalloc.workspace = true
+bald-memory-advice.workspace = true
 
 [dev-dependencies]
 bald-error-core = { path = "../bald-error-core" }
@@ -461,7 +461,7 @@ libc.workspace = true
 mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
 
 [build-dependencies]
-bald-lto-build-lib = { path = "../bald-lto-build-lib" }
+bald-lto-build-lib.workspace = true
 
 [[test]]
 name = "elf_plain_cie_reuse"

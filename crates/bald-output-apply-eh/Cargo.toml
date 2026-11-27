@@ -7,34 +7,34 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-plt-unwind = { path = "../bald-plt-unwind" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-output-eh-reloc = { path = "../bald-output-eh-reloc" }
-bald-reloc = { path = "../bald-reloc" }
-bald-got-types = { path = "../bald-got-types" }
-bald-eh-personality = { path = "../bald-eh-personality" }
-bald-output-compare = { path = "../bald-output-compare" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-bucket-sort = { path = "../bald-bucket-sort" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-error-core.workspace = true
+bald-plt-unwind.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-output-eh-reloc.workspace = true
+bald-reloc.workspace = true
+bald-got-types.workspace = true
+bald-eh-personality.workspace = true
+bald-output-compare.workspace = true
+bald-reloc-records.workspace = true
+bald-binary-write.workspace = true
+bald-bucket-sort.workspace = true
+bald-layout-placement.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
-bald-error = { path = "../bald-error" }
-bald-eh-frame = { path = "../bald-eh-frame" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
-bald-elf-byteorder = { path = "../bald-elf-byteorder" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-types = { path = "../bald-input-cache-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error.workspace = true
+bald-eh-frame.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-reloc-names.workspace = true
+bald-elf-byteorder.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-reloc-scan.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

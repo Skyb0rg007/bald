@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-binary-read.workspace = true
+bald-elf-replace-elf.workspace = true
 rustc-hash.workspace = true
 
 [lints]

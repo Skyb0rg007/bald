@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-atomic-write.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-fingerprint.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

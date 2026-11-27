@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
-bald-macho-aliases = { path = "../bald-macho-aliases" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-dyld = { path = "../bald-macho-dyld" }
-bald-macho-exports = { path = "../bald-macho-exports" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+bald-binary-read.workspace = true
+bald-symbol-pattern.workspace = true
+bald-macho-incr-refs.workspace = true
+bald-macho-aliases.workspace = true
+bald-macho-core.workspace = true
+bald-macho-dyld.workspace = true
+bald-macho-exports.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-incr-state.workspace = true
 rustc-hash.workspace = true
 
 [[bench]]

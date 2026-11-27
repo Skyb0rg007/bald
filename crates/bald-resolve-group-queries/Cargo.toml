@@ -8,13 +8,13 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
 hashbrown.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-types.workspace = true
 
 [lints]
 workspace = true

@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-sha256 = { path = "../bald-sha256" }
+bald-llvm-lto-types.workspace = true
+bald-sha256.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

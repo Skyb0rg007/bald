@@ -11,22 +11,22 @@ default = []
 lto = []
 
 [dependencies]
-bald-lto-control = { path = "../bald-lto-control" }
-bald-lto-section-metadata = { path = "../bald-lto-section-metadata" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-error = { path = "../bald-error" }
-bald-execution = { path = "../bald-execution" }
+bald-lto-control.workspace = true
+bald-lto-section-metadata.workspace = true
+bald-input-file-name.workspace = true
+bald-error.workspace = true
+bald-execution.workspace = true
 anyhow.workspace = true
-bald-lto-abi = { path = "../bald-lto-abi" }
+bald-lto-abi.workspace = true
 
 [lints]
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-lld-lto-options = { path = "../bald-lld-lto-options" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
-bald-lto-input-fd = { path = "../bald-lto-input-fd" }
+bald-lld-lto-options.workspace = true
+bald-dynamic-library.workspace = true
+bald-lto-input-fd.workspace = true
 libc.workspace = true
-bald-memory-advice = { path = "../bald-memory-advice" }
+bald-memory-advice.workspace = true
 
 tempfile.workspace = true

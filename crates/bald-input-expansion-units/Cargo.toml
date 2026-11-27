@@ -6,23 +6,23 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-input-shared = { path = "../bald-input-shared" }
-bald-error = { path = "../bald-error" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-input-shared.workspace = true
+bald-error.workspace = true
+bald-input-archive.workspace = true
+bald-performance-policy.workspace = true
 rayon.workspace = true
-bald-ar = { path = "../bald-ar" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-ar.workspace = true
+bald-binary-read.workspace = true
+bald-elf-types.workspace = true
 anyhow.workspace = true
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-scan = { path = "../bald-input-scan" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-expansion-group = { path = "../bald-input-expansion-group" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-binary-object = { path = "../bald-input-binary-object" }
+bald-input-cache-state.workspace = true
+bald-input-parse.workspace = true
+bald-input-scan.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-expansion-group.workspace = true
+bald-input-load.workspace = true
+bald-input-binary-object.workspace = true
 [lints]
 workspace = true

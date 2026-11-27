@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-early = { path = "../bald-script-early" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf-formats = { path = "../bald-args-elf-formats" }
-bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
+bald-script-early.workspace = true
+bald-args-common.workspace = true
+bald-args-elf-formats.workspace = true
+bald-aarch64-errata-types.workspace = true
 rustc-hash.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-call-graph-types = { path = "../bald-call-graph-types" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-control = { path = "../bald-layout-control" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-version-script = { path = "../bald-version-script" }
+bald-args-elf.workspace = true
+bald-call-graph-types.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-elf-types.workspace = true
+bald-layout-control.workspace = true
+bald-script-sections.workspace = true
+bald-symbol-pattern.workspace = true
+bald-version-script.workspace = true
 
-bald-balanced-order-types = { path = "../bald-balanced-order-types" }
+bald-balanced-order-types.workspace = true
 
 [lints]
 workspace = true

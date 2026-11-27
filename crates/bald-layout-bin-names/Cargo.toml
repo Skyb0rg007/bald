@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
-bald-layout-script-empty = { path = "../bald-layout-script-empty" }
-bald-input-policy = { path = "../bald-input-policy" }
-bald-aarch64-pauth = { path = "../bald-aarch64-pauth" }
-bald-layout-default-names = { path = "../bald-layout-default-names" }
-bald-script-linker-made = { path = "../bald-script-linker-made" }
+bald-layout-script-input-order.workspace = true
+bald-layout-script-empty.workspace = true
+bald-input-policy.workspace = true
+bald-aarch64-pauth.workspace = true
+bald-layout-default-names.workspace = true
+bald-script-linker-made.workspace = true
 anyhow.workspace = true
-bald-input-origin = { path = "../bald-input-origin" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
+bald-input-origin.workspace = true
+bald-layout-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-input-storage.workspace = true
+bald-script-sections.workspace = true
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

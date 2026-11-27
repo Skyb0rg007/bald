@@ -8,12 +8,12 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-tlsdesc-types = { path = "../bald-tlsdesc-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-got-types = { path = "../bald-got-types" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-tlsdesc-types.workspace = true
+bald-layout-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-got-types.workspace = true
+bald-elf-types.workspace = true
 
 [dev-dependencies]
 bald-input-types = { path = "../bald-input-types" }

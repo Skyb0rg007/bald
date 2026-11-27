@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-pe-driver-entry = { path = "../bald-pe-driver-entry" }
-bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
-bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
-bald-execution = { path = "../bald-execution" }
-bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
-bald-output-io = { path = "../bald-output-io" }
-bald-pe-driver-types = { path = "../bald-pe-driver-types" }
-bald-error = { path = "../bald-error" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-load = { path = "../bald-input-load" }
-bald-pe-driver-finish = { path = "../bald-pe-driver-finish" }
-bald-pe-driver-load = { path = "../bald-pe-driver-load" }
-bald-pool = { path = "../bald-pool" }
-bald-timing = { path = "../bald-timing" }
+bald-error-core.workspace = true
+bald-pe-driver-entry.workspace = true
+bald-pe-driver-relink.workspace = true
+bald-pe-incr-selection.workspace = true
+bald-execution.workspace = true
+bald-pe-relink-artifact.workspace = true
+bald-output-io.workspace = true
+bald-pe-driver-types.workspace = true
+bald-error.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-load.workspace = true
+bald-pe-driver-finish.workspace = true
+bald-pe-driver-load.workspace = true
+bald-pool.workspace = true
+bald-timing.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 

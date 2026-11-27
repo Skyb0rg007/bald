@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-atomic-write = { path = "../bald-atomic-write" }
+bald-atomic-write.workspace = true
 anyhow.workspace = true
-bald-input-load = { path = "../bald-input-load" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-output-io = { path = "../bald-output-io" }
+bald-input-load.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-fingerprint.workspace = true
+bald-output-io.workspace = true
 
 [lints]
 workspace = true

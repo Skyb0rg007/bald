@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-insert-contract.workspace = true
+bald-script-sections.workspace = true
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
 
 [lints]
 workspace = true

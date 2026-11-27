@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-check = { path = "../bald-input-cache-check" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-check.workspace = true
+bald-input-cache-io.workspace = true
 memmap2.workspace = true
 
 [lints]

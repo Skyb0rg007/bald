@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dso-definitions = { path = "../bald-dso-definitions" }
+bald-dso-definitions.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-resolve-section-names = { path = "../bald-resolve-section-names" }
-bald-resolve-shard-state = { path = "../bald-resolve-shard-state" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
-bald-byte-search = { path = "../bald-byte-search" }
+bald-args-elf.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-resolve-section-names.workspace = true
+bald-resolve-shard-state.workspace = true
+bald-script-sections.workspace = true
+bald-dynamic.workspace = true
+bald-elf-reserved-symbols.workspace = true
+bald-byte-search.workspace = true
 
 [dev-dependencies]
 bald-input-storage = { path = "../bald-input-storage" }

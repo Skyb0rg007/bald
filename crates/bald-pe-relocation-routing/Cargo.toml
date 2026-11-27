@@ -6,14 +6,14 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-coff-types = { path = "../bald-coff-types" }
+bald-error.workspace = true
+bald-coff-types.workspace = true
 anyhow.workspace = true
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-pe-range-thunks = { path = "../bald-pe-range-thunks" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
-bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-parallel-write.workspace = true
+bald-pe-range-thunks.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-prepare.workspace = true
+bald-pe-write-reloc.workspace = true
+bald-pe-write-types.workspace = true
 [lints]
 workspace = true

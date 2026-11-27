@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-eh-frame-rewrite = { path = "../bald-eh-frame-rewrite" }
-bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-gnu-section-policy = { path = "../bald-gnu-section-policy" }
-bald-script-sort-kind = { path = "../bald-script-sort-kind" }
-bald-script-name = { path = "../bald-script-name" }
-bald-layout-section-init = { path = "../bald-layout-section-init" }
-bald-layout-default-names = { path = "../bald-layout-default-names" }
+bald-eh-frame-rewrite.workspace = true
+bald-plt-unwind-types.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-gnu-section-policy.workspace = true
+bald-script-sort-kind.workspace = true
+bald-script-name.workspace = true
+bald-layout-section-init.workspace = true
+bald-layout-default-names.workspace = true
 hashbrown.workspace = true
 rustc-hash.workspace = true
-bald-id = { path = "../bald-id" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-script-expr = { path = "../bald-script-expr" }
+bald-id.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-script-expr.workspace = true
 
-bald-script-sections = { path = "../bald-script-sections" }
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

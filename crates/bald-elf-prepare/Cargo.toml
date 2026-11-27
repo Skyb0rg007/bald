@@ -7,51 +7,51 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-args-common = { path = "../bald-args-common" }
-bald-elf-gc-backrefs = { path = "../bald-elf-gc-backrefs" }
+bald-error-core.workspace = true
+bald-args-common.workspace = true
+bald-elf-gc-backrefs.workspace = true
 rayon.workspace = true
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-elf-extraction-dependencies = { path = "../bald-elf-extraction-dependencies" }
-bald-symbol-insertion-names = { path = "../bald-symbol-insertion-names" }
-bald-elf-common-policy = { path = "../bald-elf-common-policy" }
-bald-link-lto-generated = { path = "../bald-link-lto-generated" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-elf-expression-demand = { path = "../bald-elf-expression-demand" }
-bald-elf-provide-facts = { path = "../bald-elf-provide-facts" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-script = { path = "../bald-input-script" }
+bald-parallel-write.workspace = true
+bald-elf-extraction-dependencies.workspace = true
+bald-symbol-insertion-names.workspace = true
+bald-elf-common-policy.workspace = true
+bald-link-lto-generated.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-elf-expression-demand.workspace = true
+bald-elf-provide-facts.workspace = true
+bald-layout-placement.workspace = true
+bald-script-expr.workspace = true
+bald-script-sections.workspace = true
+bald-input-storage.workspace = true
+bald-input-script.workspace = true
 rustc-hash.workspace = true
-bald-script-early = { path = "../bald-script-early" }
-bald-script-name = { path = "../bald-script-name" }
-bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
-bald-elf-lto-relink = { path = "../bald-elf-lto-relink" }
-bald-error = { path = "../bald-error" }
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-elf-needed = { path = "../bald-elf-needed" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-output-prepopulate = { path = "../bald-output-prepopulate" }
-bald-args-elf = { path = "../bald-args-elf" }
+bald-script-early.workspace = true
+bald-script-name.workspace = true
+bald-link-lto-plugin.workspace = true
+bald-elf-lto-relink.workspace = true
+bald-error.workspace = true
+bald-resolve-extract-demand.workspace = true
+bald-layout-bin-names.workspace = true
+bald-elf-needed.workspace = true
+bald-args-diagnostics.workspace = true
+bald-output-prepopulate.workspace = true
+bald-args-elf.workspace = true
 anyhow.workspace = true
-bald-arm-cmse = { path = "../bald-arm-cmse" }
-bald-elf-archive-prepare = { path = "../bald-elf-archive-prepare" }
-bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
-bald-elf-driver-state = { path = "../bald-elf-driver-state" }
-bald-elf-reports = { path = "../bald-elf-reports" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-materialize = { path = "../bald-input-materialize" }
-bald-input-types = { path = "../bald-input-types" }
-bald-link-lto = { path = "../bald-link-lto" }
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
-bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-output-io = { path = "../bald-output-io" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-timing = { path = "../bald-timing" }
+bald-arm-cmse.workspace = true
+bald-elf-archive-prepare.workspace = true
+bald-elf-driver-inputs.workspace = true
+bald-elf-driver-state.workspace = true
+bald-elf-reports.workspace = true
+bald-elf-types.workspace = true
+bald-input-load.workspace = true
+bald-input-materialize.workspace = true
+bald-input-types.workspace = true
+bald-link-lto.workspace = true
+bald-llvm-irsymtab.workspace = true
+bald-resolve-extract.workspace = true
+bald-output-io.workspace = true
+bald-performance-policy.workspace = true
+bald-timing.workspace = true
 
 [dev-dependencies]
 

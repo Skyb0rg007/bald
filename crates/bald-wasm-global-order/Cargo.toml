@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-binary.workspace = true
+bald-wasm-object.workspace = true
 hashbrown.workspace = true
 
 [lints]

@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-macho = { path = "../bald-args-macho" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-native-argv = { path = "../bald-native-argv" }
+bald-args-macho.workspace = true
+bald-input-file-name.workspace = true
+bald-native-argv.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
-bald-chroot = { path = "../bald-chroot" }
-bald-output-io = { path = "../bald-output-io" }
-bald-response = { path = "../bald-response" }
+bald-chroot.workspace = true
+bald-output-io.workspace = true
+bald-response.workspace = true
 
 [lints]
 workspace = true

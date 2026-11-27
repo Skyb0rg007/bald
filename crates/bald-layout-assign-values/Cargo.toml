@@ -7,29 +7,29 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-resolve-defsym = { path = "../bald-resolve-defsym" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
-bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
-bald-got-types = { path = "../bald-got-types" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-env = { path = "../bald-script-env" }
-bald-folded-sections = { path = "../bald-folded-sections" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error.workspace = true
+bald-resolve-defsym.workspace = true
+bald-elf-ppc64.workspace = true
+bald-elf-reserved-symbols.workspace = true
+bald-layout-symbol-range.workspace = true
+bald-got-types.workspace = true
+bald-script-expr.workspace = true
+bald-script-env.workspace = true
+bald-folded-sections.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-assign-state = { path = "../bald-layout-assign-state" }
-bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-input-types.workspace = true
+bald-layout-assign-state.workspace = true
+bald-layout-assign-symbols.workspace = true
+bald-parallel-write.workspace = true
+bald-layout-types.workspace = true
+bald-script-sections.workspace = true
 
-bald-script-rejected = { path = "../bald-script-rejected" }
+bald-script-rejected.workspace = true
 
 [lints]
 workspace = true

@@ -8,11 +8,11 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-veneer-calls = { path = "../bald-veneer-calls" }
+bald-aarch64-encoding.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-veneer-calls.workspace = true
 rayon.workspace = true
 
 [lints]

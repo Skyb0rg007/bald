@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-error = { path = "../bald-error" }
-bald-macho-ids = { path = "../bald-macho-ids" }
+bald-error-core.workspace = true
+bald-error.workspace = true
+bald-macho-ids.workspace = true
 
 [lints]
 workspace = true

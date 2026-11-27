@@ -7,24 +7,24 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-error = { path = "../bald-error" }
+bald-env.workspace = true
+bald-error.workspace = true
 serde = { version = "1", features = ["derive"] }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-llvm-lto-adapter = { path = "../bald-llvm-lto-adapter" }
-bald-llvm-wasm-metadata = { path = "../bald-llvm-wasm-metadata" }
-bald-wasm-names = { path = "../bald-wasm-names" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-archive-extract = { path = "../bald-archive-extract" }
+bald-input-archive.workspace = true
+bald-llvm-lto-bridge.workspace = true
+bald-llvm-lto-types.workspace = true
+bald-llvm-lto-adapter.workspace = true
+bald-llvm-wasm-metadata.workspace = true
+bald-wasm-names.workspace = true
+bald-wasm-options.workspace = true
+bald-archive-extract.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
+bald-args-diagnostics.workspace = true
+bald-llvm-lto.workspace = true
 hashbrown.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-loader-host = { path = "../bald-loader-host" }
+bald-loader-host.workspace = true
 
 [lints]
 workspace = true

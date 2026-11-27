@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-wasm-definition-cache = { path = "../bald-wasm-definition-cache" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-wasm-inputs = { path = "../bald-wasm-inputs" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-variants = { path = "../bald-wasm-variants" }
-bald-wasm-values = { path = "../bald-wasm-values" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-names = { path = "../bald-wasm-names" }
-bald-wasm-lto = { path = "../bald-wasm-lto" }
-bald-wasm-definitions = { path = "../bald-wasm-definitions" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-options = { path = "../bald-wasm-options" }
+bald-error.workspace = true
+bald-wasm-definition-cache.workspace = true
+bald-input-archive.workspace = true
+bald-wasm-inputs.workspace = true
+bald-wasm-resolution.workspace = true
+bald-wasm-variants.workspace = true
+bald-wasm-values.workspace = true
+bald-wasm-parse.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-names.workspace = true
+bald-wasm-lto.workspace = true
+bald-wasm-definitions.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-options.workspace = true
 rayon.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-diagnostics.workspace = true
 hashbrown.workspace = true
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-pool = { path = "../bald-pool" }
-bald-env = { path = "../bald-env" }
+bald-arithmetic.workspace = true
+bald-input-storage.workspace = true
+bald-pool.workspace = true
+bald-env.workspace = true
 
 [lints]
 workspace = true

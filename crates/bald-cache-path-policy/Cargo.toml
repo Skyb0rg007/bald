@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-snapshots = { path = "../bald-input-snapshots" }
-bald-input-storage = { path = "../bald-input-storage" }
+bald-input-snapshots.workspace = true
+bald-input-storage.workspace = true
 memmap2.workspace = true
-bald-input-io = { path = "../bald-input-io" }
+bald-input-io.workspace = true
 memchr.workspace = true
 libc.workspace = true
-bald-input-name = { path = "../bald-input-name" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-name.workspace = true
+bald-input-cache-io.workspace = true
 anyhow.workspace = true
-bald-env = { path = "../bald-env" }
-bald-args-types = { path = "../bald-args-types" }
-bald-args-common = { path = "../bald-args-common" }
-bald-chroot = { path = "../bald-chroot" }
-bald-special-output = { path = "../bald-special-output" }
+bald-env.workspace = true
+bald-args-types.workspace = true
+bald-args-common.workspace = true
+bald-chroot.workspace = true
+bald-special-output.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Globalization"] }

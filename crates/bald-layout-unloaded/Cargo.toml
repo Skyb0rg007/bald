@@ -8,11 +8,11 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-error.workspace = true
+bald-address-domains.workspace = true
+bald-arithmetic.workspace = true
+bald-elf-types.workspace = true
+bald-layout-merge-types.workspace = true
 
 [lints]
 workspace = true

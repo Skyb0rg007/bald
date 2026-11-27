@@ -9,17 +9,17 @@ description.workspace = true
 [dependencies]
 anyhow.workspace = true
 memmap2.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-name = { path = "../bald-input-name" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-relink-lazy-layout = { path = "../bald-relink-lazy-layout" }
-bald-output-io = { path = "../bald-output-io" }
+bald-args-elf.workspace = true
+bald-fast-relink-cache.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-probe.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-name.workspace = true
+bald-elf64-view.workspace = true
+bald-relink-lazy-layout.workspace = true
+bald-output-io.workspace = true
 
 [lints]
 workspace = true

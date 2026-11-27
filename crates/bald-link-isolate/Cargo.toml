@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-link-api = { path = "../bald-link-api" }
-bald-error = { path = "../bald-error" }
-bald-native-argv = { path = "../bald-native-argv" }
+bald-error-core.workspace = true
+bald-link-api.workspace = true
+bald-error.workspace = true
+bald-native-argv.workspace = true
 
 [lints]
 workspace = true

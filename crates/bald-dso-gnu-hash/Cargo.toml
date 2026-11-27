@@ -9,9 +9,9 @@ edition.workspace = true
 [dependencies]
 bytemuck.workspace = true
 memchr.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-hash = { path = "../bald-elf-hash" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-abi.workspace = true
+bald-elf-hash.workspace = true
+bald-elf-types.workspace = true
 
 [lints]
 workspace = true

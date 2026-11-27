@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-binary.workspace = true
+bald-wasm-value-types.workspace = true
 
 [dev-dependencies]
 bald-test-support-wasm-instructions = { path = "../bald-test-support-wasm-instructions" }

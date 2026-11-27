@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-cache-codec.workspace = true
+bald-relink-reuse.workspace = true
 serde_json = "1"
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-parallel-write.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

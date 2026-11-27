@@ -8,9 +8,9 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-cache-codec = { path = "../bald-cache-codec" }
+bald-binary-read.workspace = true
+bald-binary-write.workspace = true
+bald-cache-codec.workspace = true
 
 [lints]
 workspace = true

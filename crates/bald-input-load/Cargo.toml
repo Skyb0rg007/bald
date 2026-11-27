@@ -7,39 +7,39 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wrap-rename = { path = "../bald-wrap-rename" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-input-snapshots = { path = "../bald-input-snapshots" }
-bald-args-values = { path = "../bald-args-values" }
-bald-error = { path = "../bald-error" }
-bald-cache-path-policy = { path = "../bald-cache-path-policy" }
-bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-script-types = { path = "../bald-script-types" }
-bald-script-targets = { path = "../bald-script-targets" }
-bald-args-common = { path = "../bald-args-common" }
-bald-input-io = { path = "../bald-input-io" }
-bald-input-note = { path = "../bald-input-note" }
-bald-script-text = { path = "../bald-script-text" }
-bald-execution = { path = "../bald-execution" }
-bald-memory-advice = { path = "../bald-memory-advice" }
+bald-wrap-rename.workspace = true
+bald-args-diagnostics.workspace = true
+bald-input-types.workspace = true
+bald-input-origin.workspace = true
+bald-resolve-types.workspace = true
+bald-input-snapshots.workspace = true
+bald-args-values.workspace = true
+bald-error.workspace = true
+bald-cache-path-policy.workspace = true
+bald-args-gnu-defaults.workspace = true
+bald-elf-types.workspace = true
+bald-script-types.workspace = true
+bald-script-targets.workspace = true
+bald-args-common.workspace = true
+bald-input-io.workspace = true
+bald-input-note.workspace = true
+bald-script-text.workspace = true
+bald-execution.workspace = true
+bald-memory-advice.workspace = true
 anyhow.workspace = true
 libc.workspace = true
 memmap2.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-chroot = { path = "../bald-chroot" }
-bald-special-output = { path = "../bald-special-output" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-name = { path = "../bald-input-name" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-be64 = { path = "../bald-input-be64" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-chroot.workspace = true
+bald-special-output.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-name.workspace = true
+bald-performance-policy.workspace = true
+bald-input-storage.workspace = true
+bald-input-be64.workspace = true
+bald-input-fingerprint.workspace = true
 
 [dev-dependencies]
 bald-env = { path = "../bald-env" }

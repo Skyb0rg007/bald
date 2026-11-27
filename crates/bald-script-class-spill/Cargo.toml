@@ -6,9 +6,9 @@ include.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
-bald-script-sections = { path = "../bald-script-sections" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-script-sections.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
 [lints]
 workspace = true

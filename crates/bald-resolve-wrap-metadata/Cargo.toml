@@ -7,13 +7,13 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-types.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-input-name = { path = "../bald-input-name" }
-bald-name-routes = { path = "../bald-name-routes" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-types.workspace = true
+bald-input-name.workspace = true
+bald-name-routes.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

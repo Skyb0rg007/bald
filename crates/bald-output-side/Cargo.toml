@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-name = { path = "../bald-input-name" }
+bald-atomic-write.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-name.workspace = true
 memmap2.workspace = true
 
 [lints]

@@ -9,7 +9,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-error-core = { path = "../bald-error-core" }
+bald-error-core.workspace = true
 
 [lints]
 workspace = true

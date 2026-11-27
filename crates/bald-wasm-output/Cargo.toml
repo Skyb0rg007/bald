@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-output-stage = { path = "../bald-output-stage" }
-bald-special-output = { path = "../bald-special-output" }
-bald-output-bytes = { path = "../bald-output-bytes" }
-bald-wasm-segments = { path = "../bald-wasm-segments" }
-bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
+bald-error.workspace = true
+bald-output-stage.workspace = true
+bald-special-output.workspace = true
+bald-output-bytes.workspace = true
+bald-wasm-segments.workspace = true
+bald-wasm-incr-snapshot.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
 

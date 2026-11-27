@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-name = { path = "../bald-input-name" }
-bald-elf-replace-settle = { path = "../bald-elf-replace-settle" }
-bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-object = { path = "../bald-elf-replace-object" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
-bald-elf-replace-relr = { path = "../bald-elf-replace-relr" }
-bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
-bald-elf-replace-arch = { path = "../bald-elf-replace-arch" }
-bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }
+bald-input-name.workspace = true
+bald-elf-replace-settle.workspace = true
+bald-elf-reserved-symbols.workspace = true
+bald-elf-types.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-object.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-plan.workspace = true
+bald-elf-replace-relr.workspace = true
+bald-elf-replace-reloc.workspace = true
+bald-elf-replace-arch.workspace = true
+bald-elf-replace-tls.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

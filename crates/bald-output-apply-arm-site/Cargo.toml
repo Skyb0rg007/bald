@@ -8,19 +8,19 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-arm-symbol-state = { path = "../bald-arm-symbol-state" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-got-types = { path = "../bald-got-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-output-apply-arm = { path = "../bald-output-apply-arm" }
-bald-output-apply-errors = { path = "../bald-output-apply-errors" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-reloc = { path = "../bald-reloc" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-args-elf.workspace = true
+bald-arm-symbol-state.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-arm.workspace = true
+bald-elf-types.workspace = true
+bald-got-types.workspace = true
+bald-input-types.workspace = true
+bald-output-apply-arm.workspace = true
+bald-output-apply-errors.workspace = true
+bald-output-apply-routing.workspace = true
+bald-output-apply-types.workspace = true
+bald-reloc.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

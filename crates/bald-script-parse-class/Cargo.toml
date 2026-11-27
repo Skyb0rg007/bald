@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-class-state = { path = "../bald-script-class-state" }
-bald-script-parse-state = { path = "../bald-script-parse-state" }
-bald-script-parse-expr = { path = "../bald-script-parse-expr" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-script-class-state.workspace = true
+bald-script-parse-state.workspace = true
+bald-script-parse-expr.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

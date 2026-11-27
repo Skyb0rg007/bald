@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-common = { path = "../bald-args-common" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
+bald-args-common.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

@@ -6,22 +6,22 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-control = { path = "../bald-layout-control" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-segments = { path = "../bald-layout-segments" }
+bald-layout-insert-contract.workspace = true
+bald-script-sections.workspace = true
+bald-address-domains.workspace = true
+bald-output-section-bits.workspace = true
+bald-args-diagnostics.workspace = true
+bald-args-elf.workspace = true
+bald-arithmetic.workspace = true
+bald-elf-types.workspace = true
+bald-layout-control.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-segments.workspace = true
 anyhow.workspace = true
 serde_json = "1"
-bald-layout-builtin-segments = { path = "../bald-layout-builtin-segments" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-layout-builtin-segments.workspace = true
+bald-layout-placement.workspace = true
+bald-relink-reuse.workspace = true
 [lints]
 workspace = true
 

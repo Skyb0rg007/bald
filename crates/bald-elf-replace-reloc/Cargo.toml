@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-x86-got-relax = { path = "../bald-x86-got-relax" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-x86-got-relax.workspace = true
+bald-elf-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

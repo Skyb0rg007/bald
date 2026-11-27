@@ -8,7 +8,7 @@ license.workspace = true
 description.workspace = true
 include.workspace = true
 [build-dependencies]
-bald-demangle-tables = { path = "../bald-demangle-tables" }
+bald-demangle-tables.workspace = true
 
 [lints]
 workspace = true

@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
+bald-input-types.workspace = true
+bald-layout-bin-attrs.workspace = true
 
 [dev-dependencies]
 bald-input-parse = { path = "../bald-input-parse" }

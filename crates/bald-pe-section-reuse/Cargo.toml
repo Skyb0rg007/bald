@@ -6,14 +6,14 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-icf-partition = { path = "../bald-icf-partition" }
+bald-icf-partition.workspace = true
 serde_json = "1"
 rustc-hash.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-icf-candidates = { path = "../bald-pe-icf-candidates" }
+bald-coff.workspace = true
+bald-pe-write-types.workspace = true
+bald-relink-reuse.workspace = true
+bald-coff-types.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-icf-candidates.workspace = true
 [lints]
 workspace = true

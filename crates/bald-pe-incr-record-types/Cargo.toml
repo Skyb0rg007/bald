@@ -7,14 +7,14 @@ edition.workspace = true
 
 [dependencies]
 bstr.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
-bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
-bald-pe-incr-synthetic = { path = "../bald-pe-incr-synthetic" }
-bald-pe-names = { path = "../bald-pe-names" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-prepare.workspace = true
+bald-pe-incr-refs.workspace = true
+bald-pe-incr-synthetic.workspace = true
+bald-pe-names.workspace = true
+bald-pe-incr-model.workspace = true
 rustc-hash.workspace = true
 
 [lints]

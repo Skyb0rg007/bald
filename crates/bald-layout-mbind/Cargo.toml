@@ -9,10 +9,10 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
 
 [lints]
 workspace = true

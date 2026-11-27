@@ -10,29 +10,29 @@ edition.workspace = true
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-read = { path = "../bald-macho-read" }
-bald-macho-sign = { path = "../bald-macho-sign" }
+bald-input-file-name.workspace = true
+bald-binary-read.workspace = true
+bald-macho-read.workspace = true
+bald-macho-sign.workspace = true
 rayon.workspace = true
 memmap2.workspace = true
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-sha256 = { path = "../bald-sha256" }
+bald-input-cache-io.workspace = true
+bald-input-fingerprint.workspace = true
+bald-macho-input.workspace = true
+bald-sha256.workspace = true
 rustc-hash.workspace = true
-bald-ar = { path = "../bald-ar" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-archive = { path = "../bald-input-archive" }
-bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
-bald-macho-patch-saved = { path = "../bald-macho-patch-saved" }
-bald-input-load = { path = "../bald-input-load" }
-bald-macho-patch-snapshot = { path = "../bald-macho-patch-snapshot" }
-bald-execution = { path = "../bald-execution" }
-bald-macho-debug = { path = "../bald-macho-debug" }
+bald-ar.workspace = true
+bald-macho-types.workspace = true
+bald-rustc-unit-name.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-archive.workspace = true
+bald-macho-finish-emit.workspace = true
+bald-macho-incr-image.workspace = true
+bald-macho-patch-saved.workspace = true
+bald-input-load.workspace = true
+bald-macho-patch-snapshot.workspace = true
+bald-execution.workspace = true
+bald-macho-debug.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 tempfile.workspace = true

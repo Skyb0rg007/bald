@@ -7,36 +7,36 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-warning = { path = "../bald-pe-warning" }
+bald-pe-warning.workspace = true
 rayon.workspace = true
-bald-pe-script-plan = { path = "../bald-pe-script-plan" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-pe-script-plan.workspace = true
+bald-script-sections.workspace = true
+bald-input-file-name.workspace = true
 bstr.workspace = true
-bald-pe-weak = { path = "../bald-pe-weak" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-pe-export-request = { path = "../bald-pe-export-request" }
-bald-pe-section-plan = { path = "../bald-pe-section-plan" }
-bald-pe-section-placement = { path = "../bald-pe-section-placement" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-section-gc = { path = "../bald-pe-section-gc" }
-bald-pe-section-icf = { path = "../bald-pe-section-icf" }
-bald-pe-write-symbols = { path = "../bald-pe-write-symbols" }
-bald-arithmetic = { path = "../bald-arithmetic" }
+bald-pe-weak.workspace = true
+bald-relink-reuse.workspace = true
+bald-pe-export-request.workspace = true
+bald-pe-section-plan.workspace = true
+bald-pe-section-placement.workspace = true
+bald-coff-types.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-section-gc.workspace = true
+bald-pe-section-icf.workspace = true
+bald-pe-write-symbols.workspace = true
+bald-arithmetic.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-pdb-model = { path = "../bald-pdb-model" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-pe-export = { path = "../bald-pe-export" }
-bald-pe-write-exports = { path = "../bald-pe-write-exports" }
-bald-pe-import = { path = "../bald-pe-import" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-pe-write-sections = { path = "../bald-pe-write-sections" }
-bald-pe-section-discovery = { path = "../bald-pe-section-discovery" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
-bald-pe-range-thunks = { path = "../bald-pe-range-thunks" }
+bald-coff.workspace = true
+bald-pdb-model.workspace = true
+bald-coff-archive.workspace = true
+bald-pe-export.workspace = true
+bald-pe-write-exports.workspace = true
+bald-pe-import.workspace = true
+bald-pe-write-plan.workspace = true
+bald-pe-write-sections.workspace = true
+bald-pe-section-discovery.workspace = true
+bald-pe-write-types.workspace = true
+bald-pe-range-thunks.workspace = true
 
 [lints]
 workspace = true

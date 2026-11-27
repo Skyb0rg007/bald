@@ -6,9 +6,9 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-macho-input.workspace = true
+bald-macho-names.workspace = true
+bald-macho-ids.workspace = true
+bald-ragged-table.workspace = true
 [lints]
 workspace = true

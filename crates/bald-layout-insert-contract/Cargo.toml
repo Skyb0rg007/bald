@@ -7,12 +7,12 @@ include.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-gnu-default-order = { path = "../bald-gnu-default-order" }
+bald-gnu-default-order.workspace = true
 rustc-hash.workspace = true
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-merge-types.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-elf-types.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-name-table = { path = "../bald-name-table" }
+bald-error.workspace = true
+bald-name-table.workspace = true
 hashbrown.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-binary-write = { path = "../bald-binary-write" }
-bald-eh-frame-read = { path = "../bald-eh-frame-read" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-debug = { path = "../bald-macho-debug" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-types.workspace = true
+bald-binary-write.workspace = true
+bald-eh-frame-read.workspace = true
+bald-macho-core.workspace = true
+bald-macho-debug.workspace = true
+bald-macho-input.workspace = true
+bald-macho-ids.workspace = true
 
 [[bench]]
 name = "strtab"

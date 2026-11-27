@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-incr-endbr-codec = { path = "../bald-elf-incr-endbr-codec" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-elf-incr-cet-state = { path = "../bald-elf-incr-cet-state" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-elf-incr-endbr = { path = "../bald-elf-incr-endbr" }
+bald-elf-incr-endbr-codec.workspace = true
+bald-reloc-scan.workspace = true
+bald-elf-incr-cet-state.workspace = true
+bald-layout-bin-names.workspace = true
+bald-relink-reuse.workspace = true
+bald-input-cache-state.workspace = true
+bald-elf-incr-endbr.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-types = { path = "../bald-layout-types" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-types.workspace = true
 
 [lints]
 workspace = true

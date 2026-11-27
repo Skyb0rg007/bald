@@ -7,8 +7,8 @@ description.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
 
 [lints]
 workspace = true

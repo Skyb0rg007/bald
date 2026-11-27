@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-stage = { path = "../bald-output-stage" }
+bald-output-stage.workspace = true
 tempfile.workspace = true
 
 [lints]

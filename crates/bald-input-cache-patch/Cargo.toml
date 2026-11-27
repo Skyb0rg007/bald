@@ -7,22 +7,22 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-patch-bytes = { path = "../bald-input-patch-bytes" }
-bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
-bald-elf-incr-route = { path = "../bald-elf-incr-route" }
-bald-input-patch-compare = { path = "../bald-input-patch-compare" }
-bald-elf-code-fill = { path = "../bald-elf-code-fill" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-input-patch-spans = { path = "../bald-input-patch-spans" }
-bald-code-rewrite = { path = "../bald-code-rewrite" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-drift = { path = "../bald-elf-drift" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-types = { path = "../bald-input-types" }
+bald-input-cache-format.workspace = true
+bald-input-patch-bytes.workspace = true
+bald-input-patch-relocs.workspace = true
+bald-elf-incr-route.workspace = true
+bald-input-patch-compare.workspace = true
+bald-elf-code-fill.workspace = true
+bald-elf64-view.workspace = true
+bald-input-patch-spans.workspace = true
+bald-code-rewrite.workspace = true
+bald-input-name.workspace = true
+bald-input-fingerprint.workspace = true
+bald-elf-types.workspace = true
+bald-elf-drift.workspace = true
+bald-binary-read.workspace = true
+bald-input-cache-fingerprint.workspace = true
+bald-input-types.workspace = true
 
 [lints]
 workspace = true

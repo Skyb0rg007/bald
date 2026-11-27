@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-load = { path = "../bald-input-load" }
-bald-elf-ctf = { path = "../bald-elf-ctf" }
-bald-section-class = { path = "../bald-section-class" }
-bald-layout-common-storage = { path = "../bald-layout-common-storage" }
-bald-layout-script-flags = { path = "../bald-layout-script-flags" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-input-load.workspace = true
+bald-elf-ctf.workspace = true
+bald-section-class.workspace = true
+bald-layout-common-storage.workspace = true
+bald-layout-script-flags.workspace = true
+bald-args-diagnostics.workspace = true
+bald-resolve-types.workspace = true
+bald-script-sections.workspace = true
 anyhow.workspace = true
 memchr.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-error = { path = "../bald-error" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-error.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-names.workspace = true
 
 [lints]
 workspace = true

@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-script-state.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
+bald-input-types.workspace = true
+bald-script-sections.workspace = true
+bald-elf-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

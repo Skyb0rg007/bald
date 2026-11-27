@@ -22,14 +22,14 @@ default = ["lto"]
 lto = ["bald-lto-built/lto"]
 
 [dependencies]
-bald-lto-built = { path = "../bald-lto-built", default-features = false }
-bald-wasm-frontend = { path = "../bald-wasm-frontend" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-lto-built = { path = "../bald-lto-built", version = "1.0.0", default-features = false }
+bald-wasm-frontend.workspace = true
+bald-bumpalloc.workspace = true
 anyhow.workspace = true
-bald-response = { path = "../bald-response" }
+bald-response.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-loader-host = { path = "../bald-loader-host" }
+bald-loader-host.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
@@ -38,4 +38,4 @@ mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extend
 workspace = true
 
 [build-dependencies]
-bald-lto-build-lib = { path = "../bald-lto-build-lib" }
+bald-lto-build-lib.workspace = true

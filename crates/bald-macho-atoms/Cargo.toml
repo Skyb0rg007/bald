@@ -9,10 +9,10 @@ edition.workspace = true
 [dependencies]
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
+bald-binary-read.workspace = true
+bald-macho-types.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
 
 [lints]
 workspace = true

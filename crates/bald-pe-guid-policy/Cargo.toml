@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-guid = { path = "../bald-pe-guid" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-guid.workspace = true
+bald-pe-write-plan.workspace = true
+bald-coff-archive.workspace = true
 
 [lints]
 workspace = true

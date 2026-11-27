@@ -6,12 +6,12 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-dynamic = { path = "../bald-dynamic" }
+bald-resolve-types.workspace = true
+bald-elf-types.workspace = true
+bald-dynamic.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
 [lints]
 workspace = true

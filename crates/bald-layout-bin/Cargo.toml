@@ -7,57 +7,57 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-symbol-order = { path = "../bald-symbol-order" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
-bald-args-package-metadata = { path = "../bald-args-package-metadata" }
-bald-arm-purecode = { path = "../bald-arm-purecode" }
-bald-layout-common-storage = { path = "../bald-layout-common-storage" }
-bald-script-linker-made = { path = "../bald-script-linker-made" }
-bald-layout-bin-sframe = { path = "../bald-layout-bin-sframe" }
-bald-args-elf-formats = { path = "../bald-args-elf-formats" }
-bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
-bald-layout-script-pass = { path = "../bald-layout-script-pass" }
-bald-layout-script-flags = { path = "../bald-layout-script-flags" }
+bald-symbol-order.workspace = true
+bald-dynamic.workspace = true
+bald-performance-policy.workspace = true
+bald-layout-orphan-diagnostics.workspace = true
+bald-args-package-metadata.workspace = true
+bald-arm-purecode.workspace = true
+bald-layout-common-storage.workspace = true
+bald-script-linker-made.workspace = true
+bald-layout-bin-sframe.workspace = true
+bald-args-elf-formats.workspace = true
+bald-layout-script-input-order.workspace = true
+bald-layout-script-pass.workspace = true
+bald-layout-script-flags.workspace = true
 rayon.workspace = true
-bald-ppc32-attributes = { path = "../bald-ppc32-attributes" }
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
-bald-arm-attributes = { path = "../bald-arm-attributes" }
-bald-arm-exidx = { path = "../bald-arm-exidx" }
-bald-layout-bin-ordering = { path = "../bald-layout-bin-ordering" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-ppc32-attributes.workspace = true
+bald-aarch64-encoding.workspace = true
+bald-arm-attributes.workspace = true
+bald-arm-exidx.workspace = true
+bald-layout-bin-ordering.workspace = true
+bald-layout-placement.workspace = true
+bald-arithmetic.workspace = true
+bald-input-storage.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-call-graph-types = { path = "../bald-call-graph-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
-bald-gnu-properties = { path = "../bald-gnu-properties" }
-bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
-bald-layout-bin-core = { path = "../bald-layout-bin-core" }
-bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
-bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
-bald-layout-bin-merge-finish = { path = "../bald-layout-bin-merge-finish" }
-bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-layout-bin-order = { path = "../bald-layout-bin-order" }
-bald-layout-bin-script = { path = "../bald-layout-bin-script" }
-bald-layout-script-merge = { path = "../bald-layout-script-merge" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-output-io = { path = "../bald-output-io" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-args-diagnostics.workspace = true
+bald-args-elf.workspace = true
+bald-call-graph-types.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-input-cache-state.workspace = true
+bald-layout-bin-attrs.workspace = true
+bald-gnu-properties.workspace = true
+bald-layout-bin-classify.workspace = true
+bald-layout-bin-core.workspace = true
+bald-layout-bin-merge-core.workspace = true
+bald-layout-bin-merge-dedup.workspace = true
+bald-layout-bin-merge-finish.workspace = true
+bald-layout-bin-merge-scan.workspace = true
+bald-layout-bin-names.workspace = true
+bald-layout-bin-order.workspace = true
+bald-layout-bin-script.workspace = true
+bald-layout-script-merge.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-output-io.workspace = true
+bald-layout-merge-types.workspace = true
+bald-script-sections.workspace = true
 
-bald-balanced-order-types = { path = "../bald-balanced-order-types" }
-bald-balanced-order = { path = "../bald-balanced-order" }
+bald-balanced-order-types.workspace = true
+bald-balanced-order.workspace = true
 
 [lints]
 workspace = true

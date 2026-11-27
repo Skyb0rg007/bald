@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wasm-import-names = { path = "../bald-wasm-import-names" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-types = { path = "../bald-wasm-types" }
-bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-import-names.workspace = true
+bald-wasm-value-types.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-types.workspace = true
+bald-wasm-object.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

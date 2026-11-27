@@ -6,26 +6,26 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-incr-weak-placement = { path = "../bald-pe-incr-weak-placement" }
-bald-pe-incr-weak-users = { path = "../bald-pe-incr-weak-users" }
-bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
-bald-pe-incr-root-patch = { path = "../bald-pe-incr-root-patch" }
-bald-pe-incr-place = { path = "../bald-pe-incr-place" }
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-pe-incr-model = { path = "../bald-pe-incr-model" }
-bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
-bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
-bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
-bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-pe-incr-weak-frontier = { path = "../bald-pe-incr-weak-frontier" }
-bald-pe-weak = { path = "../bald-pe-weak" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-relink-frontier = { path = "../bald-relink-frontier" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-relink-state-map = { path = "../bald-relink-state-map" }
+bald-pe-incr-weak-placement.workspace = true
+bald-pe-incr-weak-users.workspace = true
+bald-pe-incr-selection.workspace = true
+bald-pe-incr-root-patch.workspace = true
+bald-pe-incr-place.workspace = true
+bald-cache-codec.workspace = true
+bald-coff.workspace = true
+bald-coff-types.workspace = true
+bald-input-cache-state.workspace = true
+bald-pe-incr-model.workspace = true
+bald-pe-incr-record-types.workspace = true
+bald-pe-incr-refs.workspace = true
+bald-pe-incr-source-state.workspace = true
+bald-pe-incr-state.workspace = true
+bald-pe-incr-weak-frontier.workspace = true
+bald-pe-weak.workspace = true
+bald-pe-write-plan.workspace = true
+bald-relink-frontier.workspace = true
+bald-relink-reuse.workspace = true
+bald-relink-state-map.workspace = true
 rustc-hash.workspace = true
 
 [lints]

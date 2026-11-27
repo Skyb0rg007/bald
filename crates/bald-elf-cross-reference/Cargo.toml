@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-demangle = { path = "../bald-demangle" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-demangle.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-input-file-name.workspace = true
 rustc-hash.workspace = true
 
 [lints]

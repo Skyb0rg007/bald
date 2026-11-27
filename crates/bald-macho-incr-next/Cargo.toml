@@ -7,17 +7,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-id = { path = "../bald-id" }
-bald-macho-incr-slots-state = { path = "../bald-macho-incr-slots-state" }
-bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
-bald-macho-incr-live = { path = "../bald-macho-incr-live" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-slots = { path = "../bald-macho-incr-slots" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+bald-id.workspace = true
+bald-macho-incr-slots-state.workspace = true
+bald-macho-incr-refs.workspace = true
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-incr-changed.workspace = true
+bald-macho-incr-live.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-incr-slots.workspace = true
+bald-macho-incr-state.workspace = true
+bald-macho-reloc-target.workspace = true
 rustc-hash.workspace = true
 
 [lints]

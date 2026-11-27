@@ -7,30 +7,30 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-reloc = { path = "../bald-reloc" }
-bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
-bald-output-dyn-records = { path = "../bald-output-dyn-records" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-output-reloc-order = { path = "../bald-output-reloc-order" }
-bald-got-types = { path = "../bald-got-types" }
-bald-output-dyn-relocs = { path = "../bald-output-dyn-relocs" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-android-relocs = { path = "../bald-android-relocs" }
-bald-elf-byteorder = { path = "../bald-elf-byteorder" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-output-dyn-tables = { path = "../bald-output-dyn-tables" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-reloc.workspace = true
+bald-layout-dyn-claims.workspace = true
+bald-output-dyn-records.workspace = true
+bald-layout-script-types.workspace = true
+bald-output-reloc-order.workspace = true
+bald-got-types.workspace = true
+bald-output-dyn-relocs.workspace = true
+bald-relink-reuse.workspace = true
+bald-android-relocs.workspace = true
+bald-elf-byteorder.workspace = true
+bald-layout-placement.workspace = true
+bald-output-dyn-tables.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-output-dyn-meta = { path = "../bald-output-dyn-meta" }
-bald-output-dyn-symbols = { path = "../bald-output-dyn-symbols" }
-bald-output-plt = { path = "../bald-output-plt" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-input-cache-state.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-types.workspace = true
+bald-output-dyn-meta.workspace = true
+bald-output-dyn-symbols.workspace = true
+bald-output-plt.workspace = true
 
-bald-tlsdesc = { path = "../bald-tlsdesc" }
+bald-tlsdesc.workspace = true
 
 [lints]
 workspace = true

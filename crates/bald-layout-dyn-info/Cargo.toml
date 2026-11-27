@@ -7,32 +7,32 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dso-definitions = { path = "../bald-dso-definitions" }
-bald-layout-import-flags = { path = "../bald-layout-import-flags" }
-bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }
-bald-error = { path = "../bald-error" }
-bald-reloc-recovery-records = { path = "../bald-reloc-recovery-records" }
+bald-dso-definitions.workspace = true
+bald-layout-import-flags.workspace = true
+bald-dso-selection-policy.workspace = true
+bald-error.workspace = true
+bald-reloc-recovery-records.workspace = true
 
-bald-script-sections = { path = "../bald-script-sections" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-layout-dyn-strings = { path = "../bald-layout-dyn-strings" }
-bald-layout-dyn-copies = { path = "../bald-layout-dyn-copies" }
-bald-layout-dyn-imports = { path = "../bald-layout-dyn-imports" }
-bald-layout-dyn-gnu-order = { path = "../bald-layout-dyn-gnu-order" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-sections.workspace = true
+bald-elf-abi.workspace = true
+bald-layout-dyn-strings.workspace = true
+bald-layout-dyn-copies.workspace = true
+bald-layout-dyn-imports.workspace = true
+bald-layout-dyn-gnu-order.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-version-script = { path = "../bald-version-script" }
+bald-args-diagnostics.workspace = true
+bald-args-elf.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-dyn-common.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-parallel-write.workspace = true
+bald-performance-policy.workspace = true
+bald-version-script.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

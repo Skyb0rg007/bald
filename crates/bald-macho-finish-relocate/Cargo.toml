@@ -7,24 +7,24 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
-bald-macho-loh = { path = "../bald-macho-loh" }
+bald-error.workspace = true
+bald-macho-reloc-target.workspace = true
+bald-macho-loh.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-reloc = { path = "../bald-macho-reloc" }
-bald-macho-thunks = { path = "../bald-macho-thunks" }
-bald-macho-unwind = { path = "../bald-macho-unwind" }
-bald-macho-unwind-write = { path = "../bald-macho-unwind-write" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-output-field = { path = "../bald-output-field" }
+bald-macho-types.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-core.workspace = true
+bald-macho-input.workspace = true
+bald-macho-names.workspace = true
+bald-macho-reloc.workspace = true
+bald-macho-thunks.workspace = true
+bald-macho-unwind.workspace = true
+bald-macho-unwind-write.workspace = true
+bald-parallel-write.workspace = true
+bald-output-field.workspace = true
 
 [lints]
 workspace = true

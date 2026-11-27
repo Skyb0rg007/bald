@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-lto-abi = { path = "../bald-lto-abi" }
-bald-lto-resolution = { path = "../bald-lto-resolution" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
-bald-elf-reports = { path = "../bald-elf-reports" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-lto-abi.workspace = true
+bald-lto-resolution.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-input-origin.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-scan-order.workspace = true
+bald-elf-reports.workspace = true
+bald-args-diagnostics.workspace = true
 rustc-hash.workspace = true
 
 [lints]

@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 [dependencies]
 rustc-hash.workspace = true
-bald-script-rejected = { path = "../bald-script-rejected" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-env = { path = "../bald-script-env" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-script-rejected.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-script-expr.workspace = true
+bald-script-env.workspace = true
+bald-script-sections.workspace = true
 [lints]
 workspace = true

@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-ar = { path = "../bald-ar" }
-bald-args-common = { path = "../bald-args-common" }
-bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-input-name = { path = "../bald-input-name" }
+bald-ar.workspace = true
+bald-args-common.workspace = true
+bald-fast-relink-cache.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-fast-relink-probe.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-manifest.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-store.workspace = true
+bald-input-name.workspace = true
 memmap2.workspace = true
 rustc-hash.workspace = true
 

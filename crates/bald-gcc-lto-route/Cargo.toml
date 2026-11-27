@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-env = { path = "../bald-env" }
-bald-binary-read = { path = "../bald-binary-read" }
-bald-gcc-lto-policy = { path = "../bald-gcc-lto-policy" }
+bald-env.workspace = true
+bald-binary-read.workspace = true
+bald-gcc-lto-policy.workspace = true
 
 [lints]
 workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 memmap2.workspace = true
-bald-pool-topology = { path = "../bald-pool-topology" }
+bald-pool-topology.workspace = true
 libc.workspace = true

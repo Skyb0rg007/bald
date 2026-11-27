@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-error.workspace = true
+bald-arithmetic.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-relocations = { path = "../bald-input-relocations" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-section-class = { path = "../bald-section-class" }
+bald-args-elf.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-input-relocations.workspace = true
+bald-resolve-types.workspace = true
+bald-script-sections.workspace = true
+bald-section-class.workspace = true
 
 [lints]
 workspace = true

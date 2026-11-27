@@ -7,8 +7,8 @@ repository.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-types.workspace = true
+bald-layout-merge-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-wrap-rename = { path = "../bald-wrap-rename" }
-bald-input-name = { path = "../bald-input-name" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-resolve-load-order = { path = "../bald-resolve-load-order" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-wrap = { path = "../bald-script-wrap" }
-bald-input-types = { path = "../bald-input-types" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-script-linker-made = { path = "../bald-script-linker-made" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-driver-state = { path = "../bald-elf-driver-state" }
-bald-input-script = { path = "../bald-input-script" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-script-early = { path = "../bald-script-early" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-wrap-rename.workspace = true
+bald-input-name.workspace = true
+bald-elf-types.workspace = true
+bald-resolve-load-order.workspace = true
+bald-script-expr.workspace = true
+bald-script-wrap.workspace = true
+bald-input-types.workspace = true
+bald-dynamic.workspace = true
+bald-script-linker-made.workspace = true
+bald-args-elf.workspace = true
+bald-elf-driver-state.workspace = true
+bald-input-script.workspace = true
+bald-input-storage.workspace = true
+bald-script-early.workspace = true
+bald-script-sections.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

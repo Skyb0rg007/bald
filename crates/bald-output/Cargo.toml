@@ -7,59 +7,59 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-input-name = { path = "../bald-input-name" }
-bald-elf-replace-state = { path = "../bald-elf-replace-state" }
-bald-reloc = { path = "../bald-reloc" }
-bald-relink-lazy-capture = { path = "../bald-relink-lazy-capture" }
-bald-output-content-tables = { path = "../bald-output-content-tables" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-pauth-relr = { path = "../bald-pauth-relr" }
-bald-android-relocs = { path = "../bald-android-relocs" }
-bald-execution = { path = "../bald-execution" }
-bald-output-record-copy = { path = "../bald-output-record-copy" }
-bald-output-compare-policy = { path = "../bald-output-compare-policy" }
-bald-elf-reuse = { path = "../bald-elf-reuse" }
-bald-output-header-layout = { path = "../bald-output-header-layout" }
+bald-error-core.workspace = true
+bald-input-name.workspace = true
+bald-elf-replace-state.workspace = true
+bald-reloc.workspace = true
+bald-relink-lazy-capture.workspace = true
+bald-output-content-tables.workspace = true
+bald-args-diagnostics.workspace = true
+bald-pauth-relr.workspace = true
+bald-android-relocs.workspace = true
+bald-execution.workspace = true
+bald-output-record-copy.workspace = true
+bald-output-compare-policy.workspace = true
+bald-elf-reuse.workspace = true
+bald-output-header-layout.workspace = true
 
-bald-join = { path = "../bald-join" }
-bald-output-prepopulate = { path = "../bald-output-prepopulate" }
-bald-output-synthetic = { path = "../bald-output-synthetic" }
-bald-output-image-edits = { path = "../bald-output-image-edits" }
-bald-output-unmap = { path = "../bald-output-unmap" }
-bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-output-policy = { path = "../bald-output-policy" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-join.workspace = true
+bald-output-prepopulate.workspace = true
+bald-output-synthetic.workspace = true
+bald-output-image-edits.workspace = true
+bald-output-unmap.workspace = true
+bald-cache-metadata-types.workspace = true
+bald-layout-placement.workspace = true
+bald-output-policy.workspace = true
+bald-arithmetic.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 libc.workspace = true
 rayon.workspace = true
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-output-apply-eh = { path = "../bald-output-apply-eh" }
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-build = { path = "../bald-output-build" }
-bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
-bald-output-kept = { path = "../bald-output-kept" }
-bald-output-content = { path = "../bald-output-content" }
-bald-output-dyn = { path = "../bald-output-dyn" }
-bald-output-plt = { path = "../bald-output-plt" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-patch = { path = "../bald-output-patch" }
-bald-build-id-ledger = { path = "../bald-build-id-ledger" }
-bald-layout-unloaded = { path = "../bald-layout-unloaded" }
-bald-output-digest = { path = "../bald-output-digest" }
-bald-output-prepare = { path = "../bald-output-prepare" }
-bald-output-tail = { path = "../bald-output-tail" }
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-args-elf.workspace = true
+bald-elf-types.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-types.workspace = true
+bald-output-apply-eh.workspace = true
+bald-output-apply-types.workspace = true
+bald-output-build.workspace = true
+bald-elf-replace-folds.workspace = true
+bald-output-kept.workspace = true
+bald-output-content.workspace = true
+bald-output-dyn.workspace = true
+bald-output-plt.workspace = true
+bald-output-io.workspace = true
+bald-output-patch.workspace = true
+bald-build-id-ledger.workspace = true
+bald-layout-unloaded.workspace = true
+bald-output-digest.workspace = true
+bald-output-prepare.workspace = true
+bald-output-tail.workspace = true
+bald-parallel-write.workspace = true
 
 [dev-dependencies]
 bald-output-binary = { path = "../bald-output-binary" }
@@ -67,5 +67,5 @@ bald-output-binary = { path = "../bald-output-binary" }
 workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-retained-build-id = { path = "../bald-retained-build-id" }
-bald-output-retain = { path = "../bald-output-retain" }
+bald-retained-build-id.workspace = true
+bald-output-retain.workspace = true

@@ -8,15 +8,15 @@ edition.workspace = true
 
 [dependencies]
 bstr.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-coff-archive = { path = "../bald-coff-archive" }
-bald-coff-types = { path = "../bald-coff-types" }
-bald-pdb-model = { path = "../bald-pdb-model" }
-bald-pe-pdb-chunks = { path = "../bald-pe-pdb-chunks" }
-bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-coff.workspace = true
+bald-coff-archive.workspace = true
+bald-coff-types.workspace = true
+bald-pdb-model.workspace = true
+bald-pe-pdb-chunks.workspace = true
+bald-pe-write-prepare.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
-bald-pe-write-types = { path = "../bald-pe-write-types" }
+bald-pe-write-types.workspace = true
 
 [dev-dependencies]
 

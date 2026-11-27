@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-assign-symbols = { path = "../bald-layout-assign-symbols" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-assign-symbols.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-script-types.workspace = true
 
 [lints]
 workspace = true

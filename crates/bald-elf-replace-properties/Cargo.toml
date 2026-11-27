@@ -7,24 +7,24 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-elf-replace = { path = "../bald-elf-replace" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
-bald-elf-replace-notes = { path = "../bald-elf-replace-notes" }
-bald-elf-replace-state = { path = "../bald-elf-replace-state" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-parse = { path = "../bald-input-parse" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-script = { path = "../bald-input-script" }
-bald-gnu-properties = { path = "../bald-gnu-properties" }
-bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
-bald-elf-needed = { path = "../bald-elf-needed" }
+bald-elf-types.workspace = true
+bald-args-elf.workspace = true
+bald-args-diagnostics.workspace = true
+bald-elf-replace.workspace = true
+bald-elf-replace-elf.workspace = true
+bald-elf-replace-image.workspace = true
+bald-elf-replace-notes.workspace = true
+bald-elf-replace-state.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-load.workspace = true
+bald-input-parse.workspace = true
+bald-input-types.workspace = true
+bald-input-script.workspace = true
+bald-gnu-properties.workspace = true
+bald-layout-bin-attrs.workspace = true
+bald-elf-needed.workspace = true
 
 [lints]
 workspace = true

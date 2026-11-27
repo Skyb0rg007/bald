@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-got-types = { path = "../bald-got-types" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-got-types.workspace = true
+bald-reloc-records.workspace = true
+bald-reloc-scan.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-relax-drift = { path = "../bald-layout-relax-drift" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc-scan-loongarch64 = { path = "../bald-reloc-scan-loongarch64" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-elf-types.workspace = true
+bald-elf-loongarch.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-relax-drift.workspace = true
+bald-layout-types.workspace = true
+bald-reloc-scan-loongarch64.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

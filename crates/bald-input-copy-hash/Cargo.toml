@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-ar = { path = "../bald-ar" }
+bald-input-fingerprint.workspace = true
+bald-elf64-view.workspace = true
+bald-elf-types.workspace = true
+bald-ar.workspace = true
 twox-hash.workspace = true
 
 [lints]
@@ -20,7 +20,7 @@ workspace = true
 libc.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-bald-macho-copy-shape = { path = "../bald-macho-copy-shape" }
+bald-macho-copy-shape.workspace = true
 twox-hash = { workspace = true, features = ["std"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
@@ -28,4 +28,4 @@ tempfile.workspace = true
 memmap2.workspace = true
 
 [target.'cfg(any(all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
-bald-input-archive-copy-proof = { path = "../bald-input-archive-copy-proof" }
+bald-input-archive-copy-proof.workspace = true

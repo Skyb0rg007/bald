@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-code-addresses = { path = "../bald-code-addresses" }
+bald-code-addresses.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-riscv-encoding = { path = "../bald-riscv-encoding" }
-bald-elf-crel = { path = "../bald-elf-crel" }
-bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-types.workspace = true
+bald-riscv-encoding.workspace = true
+bald-elf-crel.workspace = true
+bald-elf-replace-elf.workspace = true
 
 [lints]
 workspace = true

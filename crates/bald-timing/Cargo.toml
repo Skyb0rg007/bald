@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-arena-counter = { path = "../bald-arena-counter" }
+bald-arena-counter.workspace = true
 anyhow.workspace = true
 libc.workspace = true
-bald-output-io = { path = "../bald-output-io" }
+bald-output-io.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [

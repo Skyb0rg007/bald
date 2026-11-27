@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-binary-read = { path = "../bald-binary-read" }
+bald-cache-codec.workspace = true
+bald-binary-read.workspace = true
 twox-hash.workspace = true
 
 [lints]

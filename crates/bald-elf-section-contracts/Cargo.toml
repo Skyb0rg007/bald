@@ -7,15 +7,15 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-diagnostics.workspace = true
 rayon.workspace = true
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-merge-types.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-names.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

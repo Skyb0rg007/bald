@@ -7,11 +7,11 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
-bald-elf-loongarch = { path = "../bald-elf-loongarch" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
+bald-elf-types.workspace = true
+bald-elf-sparc64.workspace = true
+bald-elf-loongarch.workspace = true
+bald-elf-ppc64.workspace = true
+bald-elf-ppc32.workspace = true
 
 [lints]
 workspace = true

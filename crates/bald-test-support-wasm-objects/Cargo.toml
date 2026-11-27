@@ -8,9 +8,9 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-bald-test-support-base = { path = "../bald-test-support-base" }
-bald-test-support-lld = { path = "../bald-test-support-lld" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-test-support-base.workspace = true
+bald-test-support-lld.workspace = true
+bald-wasm-binary.workspace = true
 serde_json = "1"
 tempfile.workspace = true
 

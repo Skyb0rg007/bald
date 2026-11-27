@@ -12,5 +12,5 @@ edition.workspace = true
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
-bald-memory-advice = { path = "../bald-memory-advice" }
+bald-memory-advice.workspace = true
 libc.workspace = true

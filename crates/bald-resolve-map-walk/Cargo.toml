@@ -8,16 +8,16 @@ edition.workspace = true
 
 [dependencies]
 hashbrown.workspace = true
-bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-resolve-script-opening = { path = "../bald-resolve-script-opening" }
-bald-script-name = { path = "../bald-script-name" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-resolve-extract-demand.workspace = true
+bald-elf-types.workspace = true
+bald-resolve-script-opening.workspace = true
+bald-script-name.workspace = true
+bald-input-name.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract-queue.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-lazy-table.workspace = true
+bald-resolve-scan-order.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 

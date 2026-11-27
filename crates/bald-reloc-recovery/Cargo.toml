@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-apply-types = { path = "../bald-output-apply-types" }
-bald-output-apply-routing = { path = "../bald-output-apply-routing" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-reloc-recovery-records = { path = "../bald-reloc-recovery-records" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-relocations = { path = "../bald-input-relocations" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-output-apply-types.workspace = true
+bald-output-apply-routing.workspace = true
+bald-args-diagnostics.workspace = true
+bald-input-storage.workspace = true
+bald-reloc-recovery-records.workspace = true
+bald-reloc-scan.workspace = true
+bald-input-types.workspace = true
+bald-input-relocations.workspace = true
+bald-layout-types.workspace = true
+bald-layout-placement.workspace = true
+bald-resolve-types.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 

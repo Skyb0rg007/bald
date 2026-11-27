@@ -6,6 +6,6 @@ license.workspace = true
 description.workspace = true
 edition.workspace = true
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
+bald-binary-read.workspace = true
 [lints]
 workspace = true

@@ -7,21 +7,21 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-error = { path = "../bald-error" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-env = { path = "../bald-env" }
-bald-elf-estimate = { path = "../bald-elf-estimate" }
-bald-layout-options = { path = "../bald-layout-options" }
-bald-pool-policy = { path = "../bald-pool-policy" }
-bald-input-load = { path = "../bald-input-load" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-output-io = { path = "../bald-output-io" }
-bald-args-types = { path = "../bald-args-types" }
-bald-timing = { path = "../bald-timing" }
-bald-input-format = { path = "../bald-input-format" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-error-core.workspace = true
+bald-input-file-name.workspace = true
+bald-error.workspace = true
+bald-input-storage.workspace = true
+bald-env.workspace = true
+bald-elf-estimate.workspace = true
+bald-layout-options.workspace = true
+bald-pool-policy.workspace = true
+bald-input-load.workspace = true
+bald-args-diagnostics.workspace = true
+bald-output-io.workspace = true
+bald-args-types.workspace = true
+bald-timing.workspace = true
+bald-input-format.workspace = true
+bald-input-cache-state.workspace = true
 anyhow.workspace = true
 
 [lints]

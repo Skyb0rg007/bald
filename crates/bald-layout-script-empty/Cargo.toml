@@ -8,9 +8,9 @@ include.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-script-symbol-types = { path = "../bald-script-symbol-types" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-elf-types.workspace = true
+bald-script-symbol-types.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

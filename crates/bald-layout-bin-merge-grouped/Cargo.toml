@@ -8,12 +8,12 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
-bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-merge-core.workspace = true
+bald-layout-bin-merge-scan.workspace = true
+bald-layout-merge-types.workspace = true
+bald-parallel-write.workspace = true
 rayon.workspace = true
 
 [lints]

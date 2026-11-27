@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-file-name = { path = "../bald-input-file-name" }
+bald-input-file-name.workspace = true
 anyhow.workspace = true
 memchr.workspace = true
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-pdb-model.workspace = true
 
 [lints]
 workspace = true

@@ -10,7 +10,7 @@ edition.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
-bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-io.workspace = true
 
 [lints]
 workspace = true

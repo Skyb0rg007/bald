@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-got-types = { path = "../bald-got-types" }
-bald-arm-symbol-state = { path = "../bald-arm-symbol-state" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-id = { path = "../bald-id" }
+bald-got-types.workspace = true
+bald-arm-symbol-state.workspace = true
+bald-elf-ppc32.workspace = true
+bald-elf-ppc64.workspace = true
+bald-id.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-ppc64-calls = { path = "../bald-ppc64-calls" }
-bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-veneer-bins = { path = "../bald-veneer-bins" }
-bald-layout-local-value = { path = "../bald-layout-local-value" }
+bald-elf-types.workspace = true
+bald-elf-arm.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-types.workspace = true
+bald-ppc64-calls.workspace = true
+bald-reloc-scan-ppc32.workspace = true
+bald-resolve-types.workspace = true
+bald-veneer-bins.workspace = true
+bald-layout-local-value.workspace = true
 rayon.workspace = true
 
 [lints]

@@ -5,29 +5,29 @@ edition.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-pe-warning = { path = "../bald-pe-warning" }
-bald-relink-reason = { path = "../bald-relink-reason" }
-bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
-bald-input-load = { path = "../bald-input-load" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-output-retain = { path = "../bald-output-retain" }
-bald-output-side = { path = "../bald-output-side" }
-bald-pe-driver-types = { path = "../bald-pe-driver-types" }
-bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
-bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
-bald-input-name = { path = "../bald-input-name" }
-bald-pe-incremental = { path = "../bald-pe-incremental" }
-bald-pdb-uses = { path = "../bald-pdb-uses" }
-bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
-bald-timing = { path = "../bald-timing" }
-bald-error = { path = "../bald-error" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-patch-write = { path = "../bald-output-patch-write" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
+bald-error-core.workspace = true
+bald-pe-warning.workspace = true
+bald-relink-reason.workspace = true
+bald-input-cache-manifest.workspace = true
+bald-input-load.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-io.workspace = true
+bald-output-retain.workspace = true
+bald-output-side.workspace = true
+bald-pe-driver-types.workspace = true
+bald-pe-relink-artifact.workspace = true
+bald-pe-incr-source-state.workspace = true
+bald-input-name.workspace = true
+bald-pe-incremental.workspace = true
+bald-pdb-uses.workspace = true
+bald-cache-metadata-types.workspace = true
+bald-timing.workspace = true
+bald-error.workspace = true
+bald-input-cache-format.workspace = true
+bald-output-io.workspace = true
+bald-output-patch-write.workspace = true
+bald-fast-relink-commit.workspace = true
+bald-pe-relink-warnings.workspace = true
 anyhow.workspace = true
 [lints]
 workspace = true

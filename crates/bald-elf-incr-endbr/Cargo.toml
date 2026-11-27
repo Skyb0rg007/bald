@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-apply-util = { path = "../bald-output-apply-util" }
-bald-elf-incr-loader = { path = "../bald-elf-incr-loader" }
-bald-elf-incr-endbr-scalar = { path = "../bald-elf-incr-endbr-scalar" }
-bald-elf-image-headers = { path = "../bald-elf-image-headers" }
-bald-elf-incr-endbr-codec = { path = "../bald-elf-incr-endbr-codec" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-elf-incr-cet-state = { path = "../bald-elf-incr-cet-state" }
-bald-output-patch = { path = "../bald-output-patch" }
-bald-relink-state-map = { path = "../bald-relink-state-map" }
-bald-elf-incr-geometry = { path = "../bald-elf-incr-geometry" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-types = { path = "../bald-input-types" }
-bald-code-rewrite = { path = "../bald-code-rewrite" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-output-apply-util.workspace = true
+bald-elf-incr-loader.workspace = true
+bald-elf-incr-endbr-scalar.workspace = true
+bald-elf-image-headers.workspace = true
+bald-elf-incr-endbr-codec.workspace = true
+bald-elf64-view.workspace = true
+bald-elf-incr-cet-state.workspace = true
+bald-output-patch.workspace = true
+bald-relink-state-map.workspace = true
+bald-elf-incr-geometry.workspace = true
+bald-input-cache-fingerprint.workspace = true
+bald-input-types.workspace = true
+bald-code-rewrite.workspace = true
+bald-elf-types.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-patch.workspace = true
+bald-input-cache-state.workspace = true
+bald-relink-reuse.workspace = true
 memmap2.workspace = true
 
 [lints]

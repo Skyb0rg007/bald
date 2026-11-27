@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-prepare = { path = "../bald-input-cache-prepare" }
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-output-stage = { path = "../bald-output-stage" }
-bald-input-snapshots = { path = "../bald-input-snapshots" }
-bald-input-cache-check = { path = "../bald-input-cache-check" }
-bald-input-cache-refresh = { path = "../bald-input-cache-refresh" }
-bald-input-cache-types = { path = "../bald-input-cache-types" }
-bald-execution = { path = "../bald-execution" }
-bald-chroot = { path = "../bald-chroot" }
-bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-name = { path = "../bald-input-name" }
+bald-input-cache-prepare.workspace = true
+bald-atomic-write.workspace = true
+bald-output-stage.workspace = true
+bald-input-snapshots.workspace = true
+bald-input-cache-check.workspace = true
+bald-input-cache-refresh.workspace = true
+bald-input-cache-types.workspace = true
+bald-execution.workspace = true
+bald-chroot.workspace = true
+bald-elf-archive-patch.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-name.workspace = true
 memmap2.workspace = true
-bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-cache-gc-codec.workspace = true
+bald-input-fingerprint.workspace = true
 bytemuck.workspace = true
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-member-hashes = { path = "../bald-input-member-hashes" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-types = { path = "../bald-input-types" }
+bald-input-cache-fingerprint.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-member-hashes.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-types.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

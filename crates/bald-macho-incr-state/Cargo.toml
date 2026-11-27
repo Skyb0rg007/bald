@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-id = { path = "../bald-id" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-macho-incr-slots-state = { path = "../bald-macho-incr-slots-state" }
+bald-id.workspace = true
+bald-input-cache-io.workspace = true
+bald-atomic-write.workspace = true
+bald-macho-incr-slots-state.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 twox-hash.workspace = true

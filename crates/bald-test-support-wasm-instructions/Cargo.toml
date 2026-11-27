@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-bald-wasm-instructions = { path = "../bald-wasm-instructions" }
+bald-wasm-instructions.workspace = true
 wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }
 wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
 

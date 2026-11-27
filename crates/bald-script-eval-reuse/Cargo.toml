@@ -6,15 +6,15 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-script-name = { path = "../bald-script-name" }
-bald-script-relro-types = { path = "../bald-script-relro-types" }
+bald-error-core.workspace = true
+bald-script-name.workspace = true
+bald-script-relro-types.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-env = { path = "../bald-script-env" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-script-env-methods = { path = "../bald-script-env-methods" }
+bald-script-expr.workspace = true
+bald-script-env.workspace = true
+bald-relink-reuse.workspace = true
+bald-script-env-methods.workspace = true
 [dev-dependencies]
 bald-script-env-methods = { path = "../bald-script-env-methods", features = ["probe"] }
 bald-script-operators = { path = "../bald-script-operators" }

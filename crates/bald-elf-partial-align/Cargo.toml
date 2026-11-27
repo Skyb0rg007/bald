@@ -8,13 +8,13 @@ edition.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
-bald-output-rel-copy = { path = "../bald-output-rel-copy" }
+bald-output-rel-copy.workspace = true
 anyhow.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-arithmetic = { path = "../bald-arithmetic" }
+bald-input-types.workspace = true
+bald-elf-types.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-arithmetic.workspace = true
 
 [lints]
 workspace = true

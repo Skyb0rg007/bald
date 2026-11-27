@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-targets = { path = "../bald-args-targets" }
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-script-text = { path = "../bald-script-text" }
-bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
-bald-script-clause-policy = { path = "../bald-script-clause-policy" }
-bald-script-types = { path = "../bald-script-types" }
-bald-input-script = { path = "../bald-input-script" }
-bald-native-argv = { path = "../bald-native-argv" }
+bald-args-targets.workspace = true
+bald-args-spelling.workspace = true
+bald-script-text.workspace = true
+bald-args-gnu-defaults.workspace = true
+bald-script-clause-policy.workspace = true
+bald-script-types.workspace = true
+bald-input-script.workspace = true
+bald-native-argv.workspace = true
 anyhow.workspace = true
-bald-script-name = { path = "../bald-script-name" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-args-elf-formats = { path = "../bald-args-elf-formats" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-args-macho = { path = "../bald-args-macho" }
-bald-args-pe = { path = "../bald-args-pe" }
-bald-layout-control = { path = "../bald-layout-control" }
-bald-call-graph-types = { path = "../bald-call-graph-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-version-script = { path = "../bald-version-script" }
+bald-script-name.workspace = true
+bald-elf-types.workspace = true
+bald-args-elf-formats.workspace = true
+bald-args-common.workspace = true
+bald-args-elf.workspace = true
+bald-args-macho.workspace = true
+bald-args-pe.workspace = true
+bald-layout-control.workspace = true
+bald-call-graph-types.workspace = true
+bald-script-sections.workspace = true
+bald-version-script.workspace = true
 
-bald-balanced-order-types = { path = "../bald-balanced-order-types" }
+bald-balanced-order-types.workspace = true
 
 [lints]
 workspace = true

@@ -7,30 +7,30 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-bin-script = { path = "../bald-layout-bin-script" }
-bald-layout-script-replay = { path = "../bald-layout-script-replay" }
-bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-output-apply-eh = { path = "../bald-output-apply-eh" }
-bald-pauth-relr = { path = "../bald-pauth-relr" }
-bald-aarch64-auth-relr = { path = "../bald-aarch64-auth-relr" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-join = { path = "../bald-join" }
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-error-core.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-bin-script.workspace = true
+bald-layout-script-replay.workspace = true
+bald-plt-unwind-types.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-output-apply-eh.workspace = true
+bald-pauth-relr.workspace = true
+bald-aarch64-auth-relr.workspace = true
+bald-args-diagnostics.workspace = true
+bald-join.workspace = true
+bald-layout-placement.workspace = true
 rayon.workspace = true
 anyhow.workspace = true
-bald-eh-frame = { path = "../bald-eh-frame" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-error = { path = "../bald-error" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc = { path = "../bald-reloc" }
-bald-reloc-records = { path = "../bald-reloc-records" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-eh-frame.workspace = true
+bald-elf-types.workspace = true
+bald-error.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-types.workspace = true
+bald-reloc.workspace = true
+bald-reloc-records.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

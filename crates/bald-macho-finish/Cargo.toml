@@ -7,25 +7,25 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-types = { path = "../bald-macho-types" }
-bald-execution = { path = "../bald-execution" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-types.workspace = true
+bald-execution.workspace = true
+bald-relink-reuse.workspace = true
+bald-macho-link-synthetics.workspace = true
+bald-macho-dylib.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-dyld = { path = "../bald-macho-dyld" }
-bald-macho-exports = { path = "../bald-macho-exports" }
-bald-macho-finish-dyld = { path = "../bald-macho-finish-dyld" }
-bald-macho-finish-emit = { path = "../bald-macho-finish-emit" }
-bald-macho-finish-relocate = { path = "../bald-macho-finish-relocate" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-thunks = { path = "../bald-macho-thunks" }
+bald-macho-atoms.workspace = true
+bald-macho-core.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-dyld.workspace = true
+bald-macho-exports.workspace = true
+bald-macho-finish-dyld.workspace = true
+bald-macho-finish-emit.workspace = true
+bald-macho-finish-relocate.workspace = true
+bald-macho-input.workspace = true
+bald-macho-names.workspace = true
+bald-macho-thunks.workspace = true
 
 [lints]
 workspace = true

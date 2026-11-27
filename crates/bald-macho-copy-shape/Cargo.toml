@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-read = { path = "../bald-macho-read" }
-bald-ar = { path = "../bald-ar" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-binary-read.workspace = true
+bald-macho-read.workspace = true
+bald-ar.workspace = true
+bald-macho-types.workspace = true
 
 [lints]
 workspace = true

@@ -8,15 +8,15 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-shards = { path = "../bald-resolve-shards" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-error = { path = "../bald-error" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-script-flags = { path = "../bald-layout-script-flags" }
+bald-input-types.workspace = true
+bald-resolve-shards.workspace = true
+bald-script-sections.workspace = true
+bald-error.workspace = true
+bald-layout-placement.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-script-flags.workspace = true
 
 [lints]
 workspace = true

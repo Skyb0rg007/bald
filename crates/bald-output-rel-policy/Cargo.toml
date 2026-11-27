@@ -8,13 +8,13 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 anyhow.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-types.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-placement.workspace = true
+bald-output-rel-metadata.workspace = true
+bald-resolve-types.workspace = true
 rustc-hash.workspace = true
 
 [lints]

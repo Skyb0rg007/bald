@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-script-assignments = { path = "../bald-script-assignments" }
-bald-args-defsym-lex = { path = "../bald-args-defsym-lex" }
-bald-script-linker-made = { path = "../bald-script-linker-made" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-script-sort-section = { path = "../bald-script-sort-section" }
-bald-args-values = { path = "../bald-args-values" }
-bald-script-wrap = { path = "../bald-script-wrap" }
-bald-input-script = { path = "../bald-input-script" }
+bald-script-assignments.workspace = true
+bald-args-defsym-lex.workspace = true
+bald-script-linker-made.workspace = true
+bald-args-elf.workspace = true
+bald-script-sort-section.workspace = true
+bald-args-values.workspace = true
+bald-script-wrap.workspace = true
+bald-input-script.workspace = true
 anyhow.workspace = true
-bald-args-state = { path = "../bald-args-state" }
-bald-script = { path = "../bald-script" }
-bald-script-decls = { path = "../bald-script-decls" }
-bald-script-expr = { path = "../bald-script-expr" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-args-state.workspace = true
+bald-script.workspace = true
+bald-script-decls.workspace = true
+bald-script-expr.workspace = true
+bald-script-sections.workspace = true
 rustc-hash.workspace = true
 
 [lints]

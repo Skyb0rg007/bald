@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-binary-read.workspace = true
+bald-wasm-binary.workspace = true
 
 [dev-dependencies]
 wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }

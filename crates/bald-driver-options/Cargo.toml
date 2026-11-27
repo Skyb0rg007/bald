@@ -7,7 +7,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
-bald-args-spelling = { path = "../bald-args-spelling" }
+bald-args-spelling.workspace = true
 
 [lints]
 workspace = true

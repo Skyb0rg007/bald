@@ -7,20 +7,20 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-layout-types = { path = "../bald-layout-types" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-types.workspace = true
+bald-script-sections.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
 rayon.workspace = true
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-performance-policy.workspace = true
 rustc-hash.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
-bald-got-types = { path = "../bald-got-types" }
-bald-version-script = { path = "../bald-version-script" }
-bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
+bald-input-types.workspace = true
+bald-input-origin.workspace = true
+bald-resolve-types.workspace = true
+bald-reloc-scan.workspace = true
+bald-got-types.workspace = true
+bald-version-script.workspace = true
+bald-layout-dyn-common.workspace = true
 
 [lints]
 workspace = true

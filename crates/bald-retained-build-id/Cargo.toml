@@ -15,10 +15,10 @@ workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-output-digest = { path = "../bald-output-digest" }
-bald-input-name = { path = "../bald-input-name" }
+bald-atomic-write.workspace = true
+bald-input-cache-format.workspace = true
+bald-output-digest.workspace = true
+bald-input-name.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

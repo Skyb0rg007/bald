@@ -7,35 +7,35 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-types = { path = "../bald-input-types" }
-bald-macho-order-file = { path = "../bald-macho-order-file" }
-bald-macho-profile-chain = { path = "../bald-macho-profile-chain" }
-bald-call-graph-chain = { path = "../bald-call-graph-chain" }
-bald-call-graph-sort = { path = "../bald-call-graph-sort" }
-bald-error = { path = "../bald-error" }
-bald-macho-init-offsets = { path = "../bald-macho-init-offsets" }
-bald-macho-section-renames = { path = "../bald-macho-section-renames" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
-bald-macho-live-state = { path = "../bald-macho-live-state" }
-bald-macho-symbol-plan = { path = "../bald-macho-symbol-plan" }
-bald-macho-why-live = { path = "../bald-macho-why-live" }
-bald-macho-dylib-plan = { path = "../bald-macho-dylib-plan" }
+bald-input-types.workspace = true
+bald-macho-order-file.workspace = true
+bald-macho-profile-chain.workspace = true
+bald-call-graph-chain.workspace = true
+bald-call-graph-sort.workspace = true
+bald-error.workspace = true
+bald-macho-init-offsets.workspace = true
+bald-macho-section-renames.workspace = true
+bald-symbol-pattern.workspace = true
+bald-macho-live-state.workspace = true
+bald-macho-symbol-plan.workspace = true
+bald-macho-why-live.workspace = true
+bald-macho-dylib-plan.workspace = true
 rayon.workspace = true
-bald-macho-eh-prune = { path = "../bald-macho-eh-prune" }
-bald-macho-literal-fold = { path = "../bald-macho-literal-fold" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-eh-prune.workspace = true
+bald-macho-literal-fold.workspace = true
+bald-macho-dylib.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-atoms = { path = "../bald-macho-atoms" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-coalesce = { path = "../bald-macho-coalesce" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-icf = { path = "../bald-macho-icf" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-live = { path = "../bald-macho-live" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
+bald-macho-types.workspace = true
+bald-macho-atoms.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-coalesce.workspace = true
+bald-macho-core.workspace = true
+bald-macho-icf.workspace = true
+bald-macho-input.workspace = true
+bald-macho-live.workspace = true
+bald-macho-names.workspace = true
+bald-macho-link-synthetics.workspace = true
 
 [lints]
 workspace = true

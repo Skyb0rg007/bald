@@ -7,28 +7,28 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-dynamic = { path = "../bald-dynamic" }
-bald-got-types = { path = "../bald-got-types" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-arm-errata = { path = "../bald-arm-errata" }
-bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
-bald-folded-sections = { path = "../bald-folded-sections" }
-bald-aarch64-errata = { path = "../bald-aarch64-errata" }
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-arm-a8 = { path = "../bald-arm-a8" }
-bald-veneer-routes = { path = "../bald-veneer-routes" }
-bald-veneer-calls = { path = "../bald-veneer-calls" }
-bald-error = { path = "../bald-error" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic.workspace = true
+bald-got-types.workspace = true
+bald-elf-ppc32.workspace = true
+bald-reloc-scan-ppc32.workspace = true
+bald-layout-bin-names.workspace = true
+bald-arm-errata.workspace = true
+bald-aarch64-errata-types.workspace = true
+bald-folded-sections.workspace = true
+bald-aarch64-errata.workspace = true
+bald-arithmetic.workspace = true
+bald-arm-a8.workspace = true
+bald-veneer-routes.workspace = true
+bald-veneer-calls.workspace = true
+bald-error.workspace = true
+bald-elf-types.workspace = true
+bald-elf-arm.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-types.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 

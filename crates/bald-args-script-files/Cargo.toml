@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-script = { path = "../bald-input-script" }
-bald-script-types = { path = "../bald-script-types" }
-bald-args-common = { path = "../bald-args-common" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-script-text = { path = "../bald-script-text" }
+bald-input-script.workspace = true
+bald-script-types.workspace = true
+bald-args-common.workspace = true
+bald-script-sections.workspace = true
+bald-script-text.workspace = true
 rustc-hash.workspace = true
 anyhow.workspace = true
-bald-chroot = { path = "../bald-chroot" }
-bald-args-values = { path = "../bald-args-values" }
+bald-chroot.workspace = true
+bald-args-values.workspace = true
 
 [lints]
 workspace = true

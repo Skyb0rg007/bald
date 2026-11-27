@@ -7,24 +7,24 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-relink-lazy-layout = { path = "../bald-relink-lazy-layout" }
-bald-cache-session-config = { path = "../bald-cache-session-config" }
-bald-cache-path-policy = { path = "../bald-cache-path-policy" }
-bald-args-types = { path = "../bald-args-types" }
-bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
-bald-input-name = { path = "../bald-input-name" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-format = { path = "../bald-input-format" }
-bald-env = { path = "../bald-env" }
-bald-driver-reports = { path = "../bald-driver-reports" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-atomic-write.workspace = true
+bald-relink-lazy-layout.workspace = true
+bald-cache-session-config.workspace = true
+bald-cache-path-policy.workspace = true
+bald-args-types.workspace = true
+bald-cache-metadata-types.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-cache-store.workspace = true
+bald-input-cache-notes.workspace = true
+bald-input-fingerprint.workspace = true
+bald-input-name.workspace = true
+bald-input-storage.workspace = true
+bald-input-format.workspace = true
+bald-env.workspace = true
+bald-driver-reports.workspace = true
+bald-fast-relink-plan.workspace = true
 tempfile.workspace = true
 
 [lints]

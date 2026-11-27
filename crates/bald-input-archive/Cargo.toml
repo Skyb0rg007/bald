@@ -7,20 +7,20 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-state.workspace = true
 rustc-hash.workspace = true
-bald-byte-search = { path = "../bald-byte-search" }
-bald-error = { path = "../bald-error" }
-bald-input-origin = { path = "../bald-input-origin" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-script-text = { path = "../bald-script-text" }
-bald-memory-advice = { path = "../bald-memory-advice" }
-bald-ar = { path = "../bald-ar" }
+bald-byte-search.workspace = true
+bald-error.workspace = true
+bald-input-origin.workspace = true
+bald-input-file-name.workspace = true
+bald-script-text.workspace = true
+bald-memory-advice.workspace = true
+bald-ar.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
-bald-input-load = { path = "../bald-input-load" }
-bald-performance-policy = { path = "../bald-performance-policy" }
-bald-input-storage = { path = "../bald-input-storage" }
+bald-input-load.workspace = true
+bald-performance-policy.workspace = true
+bald-input-storage.workspace = true
 
 [lints]
 workspace = true

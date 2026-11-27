@@ -7,35 +7,35 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-macho-reexport-memo = { path = "../bald-macho-reexport-memo" }
-bald-macho-dylib-search = { path = "../bald-macho-dylib-search" }
-bald-macho-dylib-retain = { path = "../bald-macho-dylib-retain" }
-bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-name = { path = "../bald-input-name" }
-bald-macho-dylib-directives = { path = "../bald-macho-dylib-directives" }
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-sha256 = { path = "../bald-sha256" }
-bald-macho-tbd-cache = { path = "../bald-macho-tbd-cache" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-error-core.workspace = true
+bald-macho-reexport-memo.workspace = true
+bald-macho-dylib-search.workspace = true
+bald-macho-dylib-retain.workspace = true
+bald-macho-driver-paths.workspace = true
+bald-input-cache-io.workspace = true
+bald-input-name.workspace = true
+bald-macho-dylib-directives.workspace = true
+bald-cache-codec.workspace = true
+bald-sha256.workspace = true
+bald-macho-tbd-cache.workspace = true
+bald-symbol-pattern.workspace = true
 
-bald-macho-dylib-merge = { path = "../bald-macho-dylib-merge" }
-bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
-bald-input-probe = { path = "../bald-input-probe" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-load-types = { path = "../bald-macho-load-types" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-input-load = { path = "../bald-input-load" }
+bald-macho-dylib-merge.workspace = true
+bald-macho-tbd-syntax.workspace = true
+bald-input-probe.workspace = true
+bald-macho-types.workspace = true
+bald-macho-load-types.workspace = true
+bald-macho-dylib.workspace = true
+bald-input-load.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 rayon.workspace = true
-bald-name-table = { path = "../bald-name-table" }
+bald-name-table.workspace = true
 rustc-hash.workspace = true
-bald-input-storage = { path = "../bald-input-storage" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-input-storage.workspace = true
+bald-macho-core.workspace = true
+bald-macho-input.workspace = true
+bald-performance-policy.workspace = true
 
 [lints]
 workspace = true

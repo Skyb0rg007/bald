@@ -7,14 +7,14 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-script-name = { path = "../bald-script-name" }
-bald-script-relro-types = { path = "../bald-script-relro-types" }
-bald-script-env = { path = "../bald-script-env" }
-bald-script-operators = { path = "../bald-script-operators" }
+bald-error-core.workspace = true
+bald-script-name.workspace = true
+bald-script-relro-types.workspace = true
+bald-script-env.workspace = true
+bald-script-operators.workspace = true
 serde = { version = "1", features = ["derive"] }
-bald-error = { path = "../bald-error" }
-bald-id = { path = "../bald-id" }
+bald-error.workspace = true
+bald-id.workspace = true
 
 [lints]
 workspace = true

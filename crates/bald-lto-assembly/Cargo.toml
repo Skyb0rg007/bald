@@ -8,8 +8,8 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-lto-control = { path = "../bald-lto-control" }
-bald-error = { path = "../bald-error" }
+bald-lto-control.workspace = true
+bald-error.workspace = true
 anyhow.workspace = true
 tempfile.workspace = true
 

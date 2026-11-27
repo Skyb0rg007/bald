@@ -8,17 +8,17 @@ edition.workspace = true
 
 [dependencies]
 gimli.workspace = true
-bald-output-debug-relocs = { path = "../bald-output-debug-relocs" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-eh-frame-live = { path = "../bald-eh-frame-live" }
+bald-output-debug-relocs.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-resolve-types.workspace = true
+bald-eh-frame-live.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-layout-script-flags = { path = "../bald-layout-script-flags" }
-bald-script-sections = { path = "../bald-script-sections" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-bin-names.workspace = true
+bald-layout-script-flags.workspace = true
+bald-script-sections.workspace = true
 
 [lints]
 workspace = true

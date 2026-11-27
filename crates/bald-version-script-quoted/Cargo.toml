@@ -8,8 +8,8 @@ edition.workspace = true
 
 [dependencies]
 bstr.workspace = true
-bald-demangle = { path = "../bald-demangle" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-demangle.workspace = true
+bald-symbol-pattern.workspace = true
 
 [lints]
 workspace = true

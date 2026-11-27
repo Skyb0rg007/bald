@@ -9,9 +9,9 @@ edition.workspace = true
 
 [dependencies]
 bstr.workspace = true
-bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
-bald-call-graph-types = { path = "../bald-call-graph-types" }
+bald-llvm-lto-types.workspace = true
+bald-pe-write-types.workspace = true
+bald-call-graph-types.workspace = true
 
 [lints]
 workspace = true

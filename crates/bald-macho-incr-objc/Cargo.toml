@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-read = { path = "../bald-binary-read" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-incr-image = { path = "../bald-macho-incr-image" }
-bald-macho-incr-place = { path = "../bald-macho-incr-place" }
-bald-macho-incr-state = { path = "../bald-macho-incr-state" }
-bald-macho-incr-tables = { path = "../bald-macho-incr-tables" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-link-image = { path = "../bald-macho-link-image" }
-bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
-bald-macho-names = { path = "../bald-macho-names" }
+bald-binary-read.workspace = true
+bald-macho-core.workspace = true
+bald-macho-incr-image.workspace = true
+bald-macho-incr-place.workspace = true
+bald-macho-incr-state.workspace = true
+bald-macho-incr-tables.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-link-image.workspace = true
+bald-macho-link-synthetics.workspace = true
+bald-macho-names.workspace = true
 rustc-hash.workspace = true
 
 [lints]

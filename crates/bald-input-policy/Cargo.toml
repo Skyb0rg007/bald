@@ -8,9 +8,9 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-origin = { path = "../bald-input-origin" }
+bald-elf-abi.workspace = true
+bald-elf-types.workspace = true
+bald-input-origin.workspace = true
 
 [lints]
 workspace = true

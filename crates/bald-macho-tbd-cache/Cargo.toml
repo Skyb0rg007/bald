@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-macho-types = { path = "../bald-macho-types" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-atomic-write = { path = "../bald-atomic-write" }
-bald-cache-codec = { path = "../bald-cache-codec" }
-bald-input-cache-format = { path = "../bald-input-cache-format" }
-bald-input-load = { path = "../bald-input-load" }
-bald-macho-dylib = { path = "../bald-macho-dylib" }
-bald-output-side = { path = "../bald-output-side" }
-bald-sha256 = { path = "../bald-sha256" }
+bald-error-core.workspace = true
+bald-macho-types.workspace = true
+bald-input-cache-io.workspace = true
+bald-atomic-write.workspace = true
+bald-cache-codec.workspace = true
+bald-input-cache-format.workspace = true
+bald-input-load.workspace = true
+bald-macho-dylib.workspace = true
+bald-output-side.workspace = true
+bald-sha256.workspace = true
 
 [lints]
 workspace = true

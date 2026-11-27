@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-state-map = { path = "../bald-relink-state-map" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-arm-be8 = { path = "../bald-arm-be8" }
+bald-relink-state-map.workspace = true
+bald-relink-reuse.workspace = true
+bald-input-cache-state.workspace = true
+bald-arm-be8.workspace = true
 anyhow.workspace = true
-bald-arm-exidx = { path = "../bald-arm-exidx" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-output-endbr = { path = "../bald-output-endbr" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-arm-exidx.workspace = true
+bald-input-types.workspace = true
+bald-layout-types.workspace = true
+bald-output-endbr.workspace = true
+bald-resolve-types.workspace = true
 
 [lints]
 workspace = true

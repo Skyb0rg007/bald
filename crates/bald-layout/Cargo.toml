@@ -7,61 +7,61 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-layout-relax-drift = { path = "../bald-layout-relax-drift" }
-bald-plt-unwind-types = { path = "../bald-plt-unwind-types" }
-bald-layout-dyn-claims = { path = "../bald-layout-dyn-claims" }
-bald-eh-dynamic = { path = "../bald-eh-dynamic" }
-bald-layout-script-merge = { path = "../bald-layout-script-merge" }
-bald-plt-unwind = { path = "../bald-plt-unwind" }
-bald-eh-frame-policy = { path = "../bald-eh-frame-policy" }
-bald-layout-unwind = { path = "../bald-layout-unwind" }
-bald-script-type-choices = { path = "../bald-script-type-choices" }
-bald-reloc-recovery = { path = "../bald-reloc-recovery" }
-bald-layout-dyn-version-nodes = { path = "../bald-layout-dyn-version-nodes" }
-bald-layout-script-regions = { path = "../bald-layout-script-regions" }
-bald-gnu-properties = { path = "../bald-gnu-properties" }
-bald-got-types = { path = "../bald-got-types" }
-bald-join = { path = "../bald-join" }
-bald-arm-exidx = { path = "../bald-arm-exidx" }
-bald-veneer-calls = { path = "../bald-veneer-calls" }
-bald-layout-relax-loongarch64 = { path = "../bald-layout-relax-loongarch64" }
-bald-elf-arm = { path = "../bald-elf-arm" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-error = { path = "../bald-error" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-error-core.workspace = true
+bald-layout-relax-drift.workspace = true
+bald-plt-unwind-types.workspace = true
+bald-layout-dyn-claims.workspace = true
+bald-eh-dynamic.workspace = true
+bald-layout-script-merge.workspace = true
+bald-plt-unwind.workspace = true
+bald-eh-frame-policy.workspace = true
+bald-layout-unwind.workspace = true
+bald-script-type-choices.workspace = true
+bald-reloc-recovery.workspace = true
+bald-layout-dyn-version-nodes.workspace = true
+bald-layout-script-regions.workspace = true
+bald-gnu-properties.workspace = true
+bald-got-types.workspace = true
+bald-join.workspace = true
+bald-arm-exidx.workspace = true
+bald-veneer-calls.workspace = true
+bald-layout-relax-loongarch64.workspace = true
+bald-elf-arm.workspace = true
+bald-layout-placement.workspace = true
+bald-error.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-diagnostics.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-layout-bin = { path = "../bald-layout-bin" }
-bald-layout-bin-core = { path = "../bald-layout-bin-core" }
-bald-layout-bin-types = { path = "../bald-layout-bin-types" }
-bald-layout-assign = { path = "../bald-layout-assign" }
-bald-layout-dyn = { path = "../bald-layout-dyn" }
-bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
-bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
-bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
-bald-layout-relax = { path = "../bald-layout-relax" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-retain = { path = "../bald-layout-retain" }
-bald-layout-settle = { path = "../bald-layout-settle" }
-bald-reloc = { path = "../bald-reloc" }
-bald-layout-options = { path = "../bald-layout-options" }
-bald-output-io = { path = "../bald-output-io" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-layout-veneer = { path = "../bald-layout-veneer" }
-bald-layout-veneer-view = { path = "../bald-layout-veneer-view" }
-bald-layout-errata = { path = "../bald-layout-errata" }
-bald-arm-mapping = { path = "../bald-arm-mapping" }
-bald-layout-build-options = { path = "../bald-layout-build-options" }
-bald-branch-chain = { path = "../bald-branch-chain" }
-bald-bb-jumps = { path = "../bald-bb-jumps" }
-bald-got-reach = { path = "../bald-got-reach" }
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
+bald-input-cache-state.workspace = true
+bald-dynamic.workspace = true
+bald-layout-bin.workspace = true
+bald-layout-bin-core.workspace = true
+bald-layout-bin-types.workspace = true
+bald-layout-assign.workspace = true
+bald-layout-dyn.workspace = true
+bald-layout-dyn-inputs.workspace = true
+bald-layout-dyn-scan.workspace = true
+bald-layout-dyn-options.workspace = true
+bald-layout-relax.workspace = true
+bald-layout-types.workspace = true
+bald-layout-retain.workspace = true
+bald-layout-settle.workspace = true
+bald-reloc.workspace = true
+bald-layout-options.workspace = true
+bald-output-io.workspace = true
+bald-layout-merge-types.workspace = true
+bald-layout-veneer.workspace = true
+bald-layout-veneer-view.workspace = true
+bald-layout-errata.workspace = true
+bald-arm-mapping.workspace = true
+bald-layout-build-options.workspace = true
+bald-branch-chain.workspace = true
+bald-bb-jumps.workspace = true
+bald-got-reach.workspace = true
 rustc-hash.workspace = true
 
 [lints]

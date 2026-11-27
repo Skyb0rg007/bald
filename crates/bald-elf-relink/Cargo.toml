@@ -7,37 +7,37 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-ctf = { path = "../bald-elf-ctf" }
-bald-relink-lazy-patch = { path = "../bald-relink-lazy-patch" }
-bald-elf-replace-relink = { path = "../bald-elf-replace-relink" }
-bald-elf-replace-state = { path = "../bald-elf-replace-state" }
-bald-elf-replace-old = { path = "../bald-elf-replace-old" }
-bald-relink-state-map = { path = "../bald-relink-state-map" }
-bald-chroot = { path = "../bald-chroot" }
-bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
-bald-input-types = { path = "../bald-input-types" }
-bald-elf-image-headers = { path = "../bald-elf-image-headers" }
+bald-elf-ctf.workspace = true
+bald-relink-lazy-patch.workspace = true
+bald-elf-replace-relink.workspace = true
+bald-elf-replace-state.workspace = true
+bald-elf-replace-old.workspace = true
+bald-relink-state-map.workspace = true
+bald-chroot.workspace = true
+bald-input-cache-fingerprint.workspace = true
+bald-input-types.workspace = true
+bald-elf-image-headers.workspace = true
 memmap2.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-layout-bin-names = { path = "../bald-layout-bin-names" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-elf-incr-errata = { path = "../bald-elf-incr-errata" }
-bald-elf-incr-endbr = { path = "../bald-elf-incr-endbr" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-args-diagnostics.workspace = true
+bald-layout-bin-names.workspace = true
+bald-script-sections.workspace = true
+bald-relink-reuse.workspace = true
+bald-elf-incr-errata.workspace = true
+bald-elf-incr-endbr.workspace = true
+bald-elf-types.workspace = true
+bald-elf64-view.workspace = true
+bald-input-cache-patch.workspace = true
 anyhow.workspace = true
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-fast-relink = { path = "../bald-fast-relink" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-load = { path = "../bald-input-load" }
-bald-output-io = { path = "../bald-output-io" }
-bald-relink-artifact = { path = "../bald-relink-artifact" }
-bald-timing = { path = "../bald-timing" }
+bald-args-common.workspace = true
+bald-args-elf.workspace = true
+bald-fast-relink.workspace = true
+bald-fast-relink-plan.workspace = true
+bald-fast-relink-probe.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-load.workspace = true
+bald-output-io.workspace = true
+bald-relink-artifact.workspace = true
+bald-timing.workspace = true
 rayon.workspace = true
 
 [lints]

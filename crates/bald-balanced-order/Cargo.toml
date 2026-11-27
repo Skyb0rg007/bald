@@ -7,19 +7,19 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-placement.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-balanced-partition = { path = "../bald-balanced-partition" }
-bald-balanced-order-types = { path = "../bald-balanced-order-types" }
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-layout-bin-order = { path = "../bald-layout-bin-order" }
-bald-layout-bin-script = { path = "../bald-layout-bin-script" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-balanced-partition.workspace = true
+bald-balanced-order-types.workspace = true
+bald-args-diagnostics.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-resolve-types.workspace = true
+bald-layout-bin-order.workspace = true
+bald-layout-bin-script.workspace = true
+bald-layout-script-types.workspace = true
 
 [lints]
 workspace = true

@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-unwind-graph = { path = "../bald-macho-unwind-graph" }
-bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
-bald-macho-live-state = { path = "../bald-macho-live-state" }
+bald-macho-unwind-graph.workspace = true
+bald-macho-reloc-target.workspace = true
+bald-macho-live-state.workspace = true
 rayon.workspace = true
-bald-macho-types = { path = "../bald-macho-types" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-names = { path = "../bald-macho-names" }
-bald-ragged-table = { path = "../bald-ragged-table" }
+bald-macho-types.workspace = true
+bald-macho-ids.workspace = true
+bald-macho-input.workspace = true
+bald-macho-names.workspace = true
+bald-ragged-table.workspace = true
 
 [lints]
 workspace = true

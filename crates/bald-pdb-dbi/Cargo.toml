@@ -7,10 +7,10 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error = { path = "../bald-error" }
-bald-input-file-name = { path = "../bald-input-file-name" }
-bald-pdb-linker = { path = "../bald-pdb-linker" }
-bald-pdb-model = { path = "../bald-pdb-model" }
+bald-error.workspace = true
+bald-input-file-name.workspace = true
+bald-pdb-linker.workspace = true
+bald-pdb-model.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
 

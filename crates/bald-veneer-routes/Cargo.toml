@@ -14,4 +14,4 @@ rustc-hash.workspace = true
 workspace = true
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
-bald-pool-topology = { path = "../bald-pool-topology" }
+bald-pool-topology.workspace = true

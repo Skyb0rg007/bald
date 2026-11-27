@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-ar = { path = "../bald-ar" }
-bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-ar.workspace = true
+bald-input-fingerprint.workspace = true
 twox-hash.workspace = true
 
 [lints]

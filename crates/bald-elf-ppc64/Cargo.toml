@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-indexed-names = { path = "../bald-indexed-names" }
-bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
+bald-indexed-names.workspace = true
+bald-elf-ppc64-abi.workspace = true
 
 [lints]
 workspace = true

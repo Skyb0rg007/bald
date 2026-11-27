@@ -7,9 +7,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-ids = { path = "../bald-macho-ids" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-macho-input.workspace = true
+bald-macho-ids.workspace = true
+bald-symbol-pattern.workspace = true
 rustc-hash.workspace = true
 
 [lints]

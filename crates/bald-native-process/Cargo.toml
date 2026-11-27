@@ -7,23 +7,23 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-lto-index = { path = "../bald-lto-index" }
-bald-alloc-pages = { path = "../bald-alloc-pages" }
-bald-native-types = { path = "../bald-native-types" }
-bald-env = { path = "../bald-env" }
-bald-error = { path = "../bald-error" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
-bald-dynamic-library = { path = "../bald-dynamic-library" }
-bald-output-stage = { path = "../bald-output-stage" }
-bald-memory-advice = { path = "../bald-memory-advice" }
-bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
-bald-response = { path = "../bald-response" }
+bald-error-core.workspace = true
+bald-args-spelling.workspace = true
+bald-lto-index.workspace = true
+bald-alloc-pages.workspace = true
+bald-native-types.workspace = true
+bald-env.workspace = true
+bald-error.workspace = true
+bald-bumpalloc.workspace = true
+bald-dynamic-library.workspace = true
+bald-output-stage.workspace = true
+bald-memory-advice.workspace = true
+bald-gcc-lto-route.workspace = true
+bald-response.workspace = true
 anyhow.workspace = true
 
 [lints]
 workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-output-unmap = { path = "../bald-output-unmap" }
+bald-output-unmap.workspace = true

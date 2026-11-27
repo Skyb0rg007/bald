@@ -7,12 +7,12 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-compress = { path = "../bald-wasm-compress" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-partial-types = { path = "../bald-wasm-partial-types" }
-bald-wasm-values = { path = "../bald-wasm-values" }
+bald-relink-reuse.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-compress.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-partial-types.workspace = true
+bald-wasm-values.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

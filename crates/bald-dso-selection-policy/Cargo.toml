@@ -8,13 +8,13 @@ edition.workspace = true
 
 [dependencies]
 rayon.workspace = true
-bald-layout-dyn-demand = { path = "../bald-layout-dyn-demand" }
+bald-layout-dyn-demand.workspace = true
 anyhow.workspace = true
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-input-types.workspace = true
+bald-resolve-types.workspace = true
+bald-symbol-pattern.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]

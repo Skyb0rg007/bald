@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 [dependencies]
 anyhow.workspace = true
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-arithmetic.workspace = true
+bald-relink-reuse.workspace = true
 [lints]
 workspace = true
 

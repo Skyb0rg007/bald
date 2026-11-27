@@ -7,13 +7,13 @@ license.workspace = true
 description.workspace = true
 
 [dependencies]
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-types = { path = "../bald-input-cache-types" }
-bald-input-types = { path = "../bald-input-types" }
-bald-elf64-view = { path = "../bald-elf64-view" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-relink-lazy-layout = { path = "../bald-relink-lazy-layout" }
+bald-input-cache-state.workspace = true
+bald-input-cache-types.workspace = true
+bald-input-types.workspace = true
+bald-elf64-view.workspace = true
+bald-elf-types.workspace = true
+bald-layout-types.workspace = true
+bald-relink-lazy-layout.workspace = true
 
 [lints]
 workspace = true

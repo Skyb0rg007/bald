@@ -11,9 +11,9 @@ rayon.workspace = true
 libc.workspace = true
 anyhow.workspace = true
 rustc-hash.workspace = true
-bald-coff = { path = "../bald-coff" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-input-name = { path = "../bald-input-name" }
+bald-coff.workspace = true
+bald-script-sections.workspace = true
+bald-input-name.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

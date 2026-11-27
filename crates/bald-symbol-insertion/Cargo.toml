@@ -7,11 +7,11 @@ description.workspace = true
 [dependencies]
 rustc-hash.workspace = true
 rayon.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-resolve-types = { path = "../bald-resolve-types" }
-bald-name-routes = { path = "../bald-name-routes" }
-bald-symbol-insertion-names = { path = "../bald-symbol-insertion-names" }
+bald-input-types.workspace = true
+bald-input-storage.workspace = true
+bald-resolve-types.workspace = true
+bald-name-routes.workspace = true
+bald-symbol-insertion-names.workspace = true
 [lints]
 workspace = true
 

@@ -6,7 +6,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-relink-reuse.workspace = true
 
 [lints]
 workspace = true

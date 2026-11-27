@@ -7,18 +7,18 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-elf = { path = "../bald-args-elf" }
+bald-args-elf.workspace = true
 anyhow.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-gc-edges = { path = "../bald-gc-edges" }
-bald-gc-pre = { path = "../bald-gc-pre" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-materialize = { path = "../bald-input-materialize" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-resolve-extract = { path = "../bald-resolve-extract" }
-bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
-bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+bald-elf-types.workspace = true
+bald-gc-edges.workspace = true
+bald-gc-pre.workspace = true
+bald-input-cache-state.workspace = true
+bald-input-materialize.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-resolve-extract.workspace = true
+bald-resolve-extract-types.workspace = true
+bald-resolve-scan-order.workspace = true
 rustc-hash.workspace = true
 
 [lints]

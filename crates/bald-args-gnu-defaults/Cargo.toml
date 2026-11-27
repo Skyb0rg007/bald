@@ -7,8 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-args-spelling = { path = "../bald-args-spelling" }
-bald-elf-types = { path = "../bald-elf-types" }
+bald-args-spelling.workspace = true
+bald-elf-types.workspace = true
 
 [lints]
 workspace = true

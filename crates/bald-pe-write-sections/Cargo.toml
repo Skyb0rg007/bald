@@ -7,15 +7,15 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-pe-section-reuse = { path = "../bald-pe-section-reuse" }
-bald-coff = { path = "../bald-coff" }
-bald-pe-comdat = { path = "../bald-pe-comdat" }
-bald-pe-section-discovery = { path = "../bald-pe-section-discovery" }
-bald-pe-section-gc = { path = "../bald-pe-section-gc" }
-bald-pe-section-icf = { path = "../bald-pe-section-icf" }
-bald-pe-section-order = { path = "../bald-pe-section-order" }
-bald-pe-section-placement = { path = "../bald-pe-section-placement" }
-bald-pe-section-plan = { path = "../bald-pe-section-plan" }
+bald-pe-section-reuse.workspace = true
+bald-coff.workspace = true
+bald-pe-comdat.workspace = true
+bald-pe-section-discovery.workspace = true
+bald-pe-section-gc.workspace = true
+bald-pe-section-icf.workspace = true
+bald-pe-section-order.workspace = true
+bald-pe-section-placement.workspace = true
+bald-pe-section-plan.workspace = true
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

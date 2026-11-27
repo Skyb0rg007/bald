@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [build-dependencies]
-bald-demangle-tables = { path = "../bald-demangle-tables" }
+bald-demangle-tables.workspace = true
 
 [lints]
 workspace = true

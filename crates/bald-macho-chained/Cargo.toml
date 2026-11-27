@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
+bald-macho-chain-encoding.workspace = true
 rustc-hash.workspace = true
 
 [lints]

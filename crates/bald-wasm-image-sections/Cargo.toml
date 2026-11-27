@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-binary-write = { path = "../bald-binary-write" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-compress = { path = "../bald-wasm-compress" }
-bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
-bald-wasm-patch = { path = "../bald-wasm-patch" }
-bald-wasm-object = { path = "../bald-wasm-object" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-wrap = { path = "../bald-wasm-wrap" }
-bald-wasm-tables = { path = "../bald-wasm-tables" }
-bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-binary-write.workspace = true
+bald-wasm-binary.workspace = true
+bald-wasm-compress.workspace = true
+bald-wasm-const-expr.workspace = true
+bald-wasm-patch.workspace = true
+bald-wasm-object.workspace = true
+bald-wasm-options.workspace = true
+bald-wasm-wrap.workspace = true
+bald-wasm-tables.workspace = true
+bald-wasm-value-types.workspace = true
 anyhow.workspace = true
 hashbrown.workspace = true
 

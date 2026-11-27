@@ -8,23 +8,23 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bald-error-core = { path = "../bald-error-core" }
+bald-error-core.workspace = true
 anyhow.workspace = true
-bald-pe-input-policy = { path = "../bald-pe-input-policy" }
-bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
+bald-pe-input-policy.workspace = true
+bald-pe-command-symbols.workspace = true
 rayon.workspace = true
-bald-native-runtime = { path = "../bald-native-runtime" }
-bald-native-types = { path = "../bald-native-types" }
-bald-input-format = { path = "../bald-input-format" }
-bald-error = { path = "../bald-error" }
-bald-pe-driver = { path = "../bald-pe-driver" }
-bald-pe-driver-types = { path = "../bald-pe-driver-types" }
-bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-estimate = { path = "../bald-elf-estimate" }
-bald-pool = { path = "../bald-pool" }
+bald-native-runtime.workspace = true
+bald-native-types.workspace = true
+bald-input-format.workspace = true
+bald-error.workspace = true
+bald-pe-driver.workspace = true
+bald-pe-driver-types.workspace = true
+bald-pe-driver-relink.workspace = true
+bald-pe-write-plan.workspace = true
+bald-args-common.workspace = true
+bald-args-elf.workspace = true
+bald-elf-estimate.workspace = true
+bald-pool.workspace = true
 
 [lints]
 workspace = true

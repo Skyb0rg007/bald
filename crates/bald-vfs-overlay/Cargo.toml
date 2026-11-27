@@ -8,7 +8,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bald-llvm-yaml = { path = "../bald-llvm-yaml" }
+bald-llvm-yaml.workspace = true
 
 [lints]
 workspace = true

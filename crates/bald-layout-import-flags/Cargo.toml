@@ -6,15 +6,15 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
-bald-got-types = { path = "../bald-got-types" }
-bald-dynamic = { path = "../bald-dynamic" }
-bald-elf-types = { path = "../bald-elf-types" }
-bald-reloc = { path = "../bald-reloc" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-got-types.workspace = true
+bald-dynamic.workspace = true
+bald-elf-types.workspace = true
+bald-reloc.workspace = true
+bald-resolve-types.workspace = true
 rayon.workspace = true
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-input-types.workspace = true
+bald-layout-dyn-select.workspace = true
+bald-layout-types.workspace = true
+bald-reloc-scan.workspace = true
 [lints]
 workspace = true

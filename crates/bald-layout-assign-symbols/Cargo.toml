@@ -7,33 +7,33 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-arithmetic = { path = "../bald-arithmetic" }
-bald-layout-user-placement = { path = "../bald-layout-user-placement" }
-bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
-bald-script-sections = { path = "../bald-script-sections" }
-bald-got-types = { path = "../bald-got-types" }
-bald-address-domains = { path = "../bald-address-domains" }
-bald-output-section-bits = { path = "../bald-output-section-bits" }
-bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-layout-segments = { path = "../bald-layout-segments" }
-bald-elf-ppc32 = { path = "../bald-elf-ppc32" }
-bald-layout-placement = { path = "../bald-layout-placement" }
-bald-layout-common-storage = { path = "../bald-layout-common-storage" }
-bald-resolve-types = { path = "../bald-resolve-types" }
+bald-arithmetic.workspace = true
+bald-layout-user-placement.workspace = true
+bald-layout-insert-contract.workspace = true
+bald-script-sections.workspace = true
+bald-got-types.workspace = true
+bald-address-domains.workspace = true
+bald-output-section-bits.workspace = true
+bald-layout-script-types.workspace = true
+bald-layout-segments.workspace = true
+bald-elf-ppc32.workspace = true
+bald-layout-placement.workspace = true
+bald-layout-common-storage.workspace = true
+bald-resolve-types.workspace = true
 anyhow.workspace = true
-bald-error = { path = "../bald-error" }
+bald-error.workspace = true
 rayon.workspace = true
-bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-types = { path = "../bald-input-types" }
-bald-layout-types = { path = "../bald-layout-types" }
-bald-layout-merge-types = { path = "../bald-layout-merge-types" }
-bald-parallel-write = { path = "../bald-parallel-write" }
-bald-performance-policy = { path = "../bald-performance-policy" }
+bald-elf-types.workspace = true
+bald-elf-abi.workspace = true
+bald-elf-ppc64.workspace = true
+bald-input-storage.workspace = true
+bald-input-types.workspace = true
+bald-layout-types.workspace = true
+bald-layout-merge-types.workspace = true
+bald-parallel-write.workspace = true
+bald-performance-policy.workspace = true
 
-bald-layout-symbol-range = { path = "../bald-layout-symbol-range" }
+bald-layout-symbol-range.workspace = true
 
 [lints]
 workspace = true

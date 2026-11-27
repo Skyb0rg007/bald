@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 tempfile.workspace = true
-bald-test-support-base = { path = "../bald-test-support-base" }
+bald-test-support-base.workspace = true
 
 [lints]
 workspace = true

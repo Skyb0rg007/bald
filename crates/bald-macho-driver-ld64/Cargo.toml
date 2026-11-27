@@ -7,16 +7,16 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-output-stage = { path = "../bald-output-stage" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-output-stage.workspace = true
+bald-symbol-pattern.workspace = true
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-bald-args-macho = { path = "../bald-args-macho" }
-bald-macho-core = { path = "../bald-macho-core" }
-bald-macho-input = { path = "../bald-macho-input" }
-bald-macho-types = { path = "../bald-macho-types" }
+bald-args-diagnostics.workspace = true
+bald-args-macho.workspace = true
+bald-macho-core.workspace = true
+bald-macho-input.workspace = true
+bald-macho-types.workspace = true
 
-bald-macho-dylib = { path = "../bald-macho-dylib" }
+bald-macho-dylib.workspace = true
 
 [lints]
 workspace = true
