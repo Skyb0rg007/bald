@@ -216,3 +216,49 @@ fn a_patch_keeps_the_full_link_dependency_order() {
     assert!(stderr(&t, &bald, &args, &cache).contains("patch-link"));
     assert_eq!(read(&t, "deps"), before);
 }
+
+#[test]
+fn special_dependency_paths_replay_through_null_and_edited_links() {
+    let Some(t) = AsmLinks::ready(&["clang", "make"], false) else { return };
+    let base = t.obj("main", ".text\n.globl _start\n_start:mov $60,%eax;xor %edi,%edi;syscall\n");
+    t.write("generated #$.map", "{ global: *; };");
+    for (index, input) in ["object space.o", "obj#$.o", "tab\t.o", "tail\\", r"colon\:name.o"].into_iter().enumerate() {
+        std::fs::copy(t.path(&base), t.path(input)).unwrap();
+        t.obj("aux", ".data\n.long 42\n");
+        std::fs::rename(t.path("aux.o"), t.path("generated #$.o")).unwrap();
+        let output = format!("out:put{index}");
+        let args = [
+            "--stats",
+            "--incremental",
+            "--version-script=generated #$.map",
+            input,
+            "generated #$.o",
+            "generated #$.o",
+            "--dependency-file=deps.mk",
+            "-o",
+            &output,
+        ];
+        let cache = t.path(&format!("cache{index}"));
+        let mut original = None;
+        for stage in ["cold", "null", "edited"] {
+            if stage == "edited" {
+                t.obj("aux", ".data\n.long 43\n");
+                std::fs::rename(t.path("aux.o"), t.path("generated #$.o")).unwrap();
+            }
+            let _ = std::fs::remove_file(t.path("deps.mk"));
+            stderr(&t, &t.bald("bald"), &args, &cache);
+            let report = read(&t, "deps.mk");
+            let count = |needle: &[u8]| report.windows(needle.len()).filter(|window| *window == needle).count();
+            assert_eq!(count(b"generated\\ \\#$$.o"), 2, "{input:?} {stage}");
+            assert_eq!(count(b"generated\\ \\#$$.map"), 2, "{input:?} {stage}");
+            let original = original.get_or_insert_with(|| report.clone());
+            assert!(*original == report, "{input:?} {stage}: dependency order changed");
+            t.tool("make", &["-rR", "-n", "-f", "deps.mk", &output]);
+        }
+        let before = read(&t, &output);
+        stderr(&t, &t.bald("bald"), &args, "0");
+        assert!(before == read(&t, &output), "{input:?}: cached output differs from fresh");
+        assert!(original.unwrap() == read(&t, "deps.mk"), "{input:?}: fresh dependency file differs");
+        t.tool(t.path(&output), &[]);
+    }
+}

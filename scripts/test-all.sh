@@ -36,13 +36,6 @@ FULL=0
 # runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
 FUZZ_SECS=${FUZZ_SECS:-20}
 
-# GNU rows of some harnesses expect the pinned GNU ld 2.44 (scripts/setup.sh).
-# Not gate-wide: that build is x86_64-only, and others need the host's emulations.
-PINNED_GNU_LD=${BALD_REFERENCE_GNU_LD:-${BALD_TEST_PREFIX:-/opt/bald-test}/binutils-2.44/bin/ld}
-with_pinned_gnu_ld() {
-    if [ -x "$PINNED_GNU_LD" ]; then PATH="$(dirname "$PINNED_GNU_LD"):$PATH" "$@"; else "$@"; fi
-}
-
 LOG=
 TEST_TMPDIR_BASE=
 cleanup_test_all() {
@@ -148,24 +141,7 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-for suite in test-correctness-f204.py test-correctness-depfiles.py; do
-    uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
-done
-python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
-for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py; do
-    python3 "scripts/$suite" target/release/bald || exit 1
-done
-python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-f10-f22.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
-echo
-
-echo "== correctness cross-cutting repairs =="
-# Test both the dispatcher and the shipping format-specific drivers.
-for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-locale-cache.py "$binary" || exit 1
-done
-
 echo
 
 echo "== required native LTO helper =="
@@ -190,14 +166,11 @@ echo
 
 echo "== PE relocation verifier =="
 uv run --managed-python --script scripts/test-verify-coff-relocs.py target/release/bald || exit 1
-with_pinned_gnu_ld uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
 echo
 
 echo "== Wasm semantic regressions =="
-for suite in test-wasm-lto-companion.py; do
-    uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
-done
+uv run --managed-python --script scripts/test-wasm-lto-companion.py target/release/bald-wasm || exit 1
 echo
 
 echo "== test suite =="

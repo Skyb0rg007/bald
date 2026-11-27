@@ -937,3 +937,47 @@ fn edited_fat_objects_recompile_the_embedded_bitcode() {
         );
     }
 }
+
+#[test]
+fn fat_object_ir_with_transitive_bitcode_edits_matches_fresh_links() {
+    let Some(library) = library() else { return };
+    let target = "x86_64-windows-gnu";
+    let t = P::new();
+    let entry = t.cc_flags(target, "entry.c", "int value(void); int entry(void){return value();}", &[]);
+    let native = t.cc_flags(target, "native.c", "int value(void){return 41;}", &[]);
+    for mode in ["-flto=full", "-flto=thin"] {
+        for storage in [None, Some(false), Some(true)] {
+            for value in [42, 43, 44] {
+                let ir = t.cc_flags(
+                    target,
+                    "ir.c",
+                    &format!("int dependency(void); int value(void){{return dependency()+{};}}", value % 2),
+                    &[mode],
+                );
+                let dependency =
+                    t.cc_flags(target, "dep.c", &format!("int dependency(void){{return {value};}}"), &[mode]);
+                let fat = t.path("fat.obj");
+                run(Command::new("llvm-objcopy")
+                    .arg(format!("--add-section=.llvm.lto={}", ir.display()))
+                    .args(["--set-section-flags", ".llvm.lto=exclude"])
+                    .arg(&native)
+                    .arg(&fat));
+                let input = storage.map_or(fat, |thin| {
+                    let _ = fs::remove_file(t.path("fat.lib"));
+                    archive(&t, "fat", &[&t.path("fat.obj")], thin)
+                });
+                let mut cmd = command(&t, &library, "x64");
+                cmd.args(["--threads=1", "/fat-lto-objects"]).arg(&entry).arg(&input).arg(&dependency);
+                cmd.env("BALD_CACHE", t.path("cache"));
+                let what = format!("{mode} {storage:?} {value}");
+                assert!(link_log(&mut cmd).contains("pe-lto:"), "{what}");
+                let image = fs::read(t.path("app.exe")).unwrap();
+                let pdb = fs::read(t.path("app.pdb")).unwrap();
+                assert!(link_log(&mut cmd).contains("null-link:"), "{what}");
+                run(cmd.env("BALD_CACHE", "0"));
+                assert!(image == fs::read(t.path("app.exe")).unwrap(), "{what}: image differs from a fresh link");
+                assert!(pdb == fs::read(t.path("app.pdb")).unwrap(), "{what}: PDB differs from a fresh link");
+            }
+        }
+    }
+}

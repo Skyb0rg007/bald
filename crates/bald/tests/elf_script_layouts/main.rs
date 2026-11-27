@@ -103,3 +103,4 @@ mod target_harness;
 mod tls_vma_overlap_lma_checks;
 mod top_level_commands;
 mod vdso_and_firmware_scripts;
+mod zero_valued_and_discarded_definitions;

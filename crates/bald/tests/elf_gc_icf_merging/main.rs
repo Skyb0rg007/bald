@@ -24,6 +24,7 @@ mod link_order_summary;
 mod lld_icf_section_names;
 mod lld_icf_separate_output_sections;
 mod lld_script_tail_merge_needs_o2;
+mod marker_gc_against_references;
 mod marker_reachability;
 mod merge_end_labels;
 mod merge_gc_prescan;

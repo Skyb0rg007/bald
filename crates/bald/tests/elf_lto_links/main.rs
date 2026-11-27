@@ -23,6 +23,7 @@ mod lto_archive_member_identity;
 mod lto_common_symbols;
 mod lto_on_other_targets;
 mod lto_plumbing_rewrites;
+mod lto_roots_file_limits_and_exports;
 mod lto_section_retention;
 mod lto_symbol_versioning;
 mod lto_with_scripts_fuzzing;

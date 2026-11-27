@@ -81,3 +81,79 @@ fn mingw_merges_dotted_section_names_into_their_prefix() {
         }
     }
 }
+
+fn optional_header(image: &str, ranges: &[std::ops::Range<usize>]) -> Vec<Vec<u8>> {
+    let data = std::fs::read(image).unwrap();
+    let optional = le(&data[60..64]) as usize + 24;
+    ranges.iter().map(|range| data[optional + range.start..optional + range.end].to_vec()).collect()
+}
+
+const SEQUENCES: [&str; 3] = ["0x200000,0x2000", "0x300000", "0x400000,0x4000"];
+
+fn triples(values: [&'static str; 3]) -> impl Iterator<Item = [&'static str; 3]> {
+    (0..27).map(move |index| [values[index % 3], values[index / 3 % 3], values[index / 9]])
+}
+
+#[test]
+fn three_compound_header_options_match_lld_link() {
+    let Some(t) = AsmLinks::ready(&["clang"], false) else { return };
+    let obj = t.obj_for("w", "x86_64-windows-msvc", &[], ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n");
+    for (name, values) in [
+        ("stack", SEQUENCES),
+        ("heap", SEQUENCES),
+        ("subsystem", ["console,10.2", "windows", "console,6.1"]),
+        ("base", ["0x180000000,0x200000", "0x190000000", "0x1a0000000,0x400000"]),
+    ] {
+        for sequence in triples(values) {
+            let flags = sequence.map(|value| format!("/{name}:{value}"));
+            for response in [false, true] {
+                let headers: Vec<_> = t
+                    .lld_pair(Flavor::LldLink)
+                    .iter()
+                    .map(|linker| {
+                        let mut args = ["/entry:mainCRTStartup", "/subsystem:console", "/out:pe", &obj]
+                            .map(str::to_owned)
+                            .to_vec();
+                        args.extend(flags.iter().cloned());
+                        if response {
+                            t.write("args.rsp", &args.join(" "));
+                            args = vec!["@args.rsp".into()];
+                        }
+                        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                        let linked = t.run(linker, &args).status.success();
+                        linked.then(|| {
+                            optional_header(&t.path("pe").display().to_string(), &[24..32, 48..52, 68..70, 72..104])
+                        })
+                    })
+                    .collect();
+                assert_eq!(headers[0], headers[1], "{name}: {sequence:?} response={response}");
+            }
+        }
+    }
+}
+
+#[test]
+fn directive_subfields_inherit_across_channels_like_lld_link() {
+    let Some(t) = AsmLinks::ready(&["clang"], false) else { return };
+    for (name, values, command_line) in [
+        ("stack", SEQUENCES, "/stack:0x500000,0x5000"),
+        ("subsystem", ["console,10.2", "windows", "console,6.1"], "/subsystem:console,8.1"),
+    ] {
+        for sequence in triples(values) {
+            let directives = sequence.map(|value| format!("/{name}:{value}")).join(" ");
+            let source = format!(
+                ".text\n.globl mainCRTStartup\nmainCRTStartup: ret\n.section .drectve,\"yn\"\n.ascii \" {directives}\"\n"
+            );
+            let obj = t.obj_for("w", "x86_64-windows-msvc", &[], &source);
+            let headers: Vec<_> = t
+                .lld_pair(Flavor::LldLink)
+                .iter()
+                .map(|linker| {
+                    t.run_ok(linker, &["/entry:mainCRTStartup", "/subsystem:console", command_line, &obj, "/out:pe"]);
+                    optional_header(&t.path("pe").display().to_string(), &[40..52, 68..70, 72..88])
+                })
+                .collect();
+            assert_eq!(headers[0], headers[1], "{name}: {sequence:?}");
+        }
+    }
+}
