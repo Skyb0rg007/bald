@@ -43,7 +43,7 @@ pub fn validate(
             if gnu && matches!(name, b"heap" | b"attr") {
                 continue;
             }
-            use bald_coff::DirectiveOption as Directive;
+            use bald_coff_directive_option::DirectiveOption as Directive;
             // Image settings (`entry`, `subsystem`, `stack`, `release`) are
             // taken by `image_settings`; `exclude-symbols` are MinGW
             // auto-export exclusions, as emitted by rustc; `aligncomm` applies
@@ -142,7 +142,7 @@ pub fn image_settings<'o, 'a: 'o>(
     for object in objects {
         for (name, value) in object.directives() {
             // Read on every extraction round: decide without allocating.
-            use bald_coff::DirectiveOption as Directive;
+            use bald_coff_directive_option::DirectiveOption as Directive;
             let Some(kind) = [Directive::Entry, Directive::Subsystem, Directive::Stack, Directive::Release]
                 .into_iter()
                 .find(|kind| kind.is(name))
@@ -171,7 +171,25 @@ pub fn image_settings<'o, 'a: 'o>(
                         settings.stack_commit = commit;
                     }
                 }
-                _ => settings.release = true,
+                Directive::Include
+                | Directive::Export
+                | Directive::AlternateName
+                | Directive::DefaultLib
+                | Directive::NoDefaultLib
+                | Directive::FailIfMismatch
+                | Directive::ManifestDependency
+                | Directive::Section
+                | Directive::Merge
+                | Directive::DisallowLib
+                | Directive::Release
+                | Directive::ExcludeSymbols
+                | Directive::AlignComm
+                | Directive::EditAndContinue
+                | Directive::GuardSym
+                | Directive::ThrowingNew
+                | Directive::InferAsanLibs
+                | Directive::Heap
+                | Directive::Attr => settings.release = true,
             }
         }
     }
@@ -182,7 +200,7 @@ pub fn image_settings<'o, 'a: 'o>(
 /// as LLD does for MinGW objects.
 pub fn excluded_symbols(objects: &[bald_coff::CoffObject<'_>], symbols: &mut Vec<String>) {
     for object in objects {
-        for value in object.directive_values(bald_coff::DirectiveOption::ExcludeSymbols) {
+        for value in object.directive_values(bald_coff_directive_option::DirectiveOption::ExcludeSymbols) {
             symbols.extend(
                 value
                     .split(|&byte| byte == b',')
@@ -276,11 +294,11 @@ mod tests {
         let parsed =
             bald_coff::CoffObject::parse(bald_coff_types::SyntheticObject::CommandLine.name(), &bytes).unwrap();
         assert_eq!(
-            parsed.directive_values(bald_coff::DirectiveOption::Include).collect::<Vec<_>>(),
+            parsed.directive_values(bald_coff_directive_option::DirectiveOption::Include).collect::<Vec<_>>(),
             [b"root".as_slice(), b"after"]
         );
         assert_eq!(
-            parsed.directive_values(bald_coff::DirectiveOption::DefaultLib).collect::<Vec<_>>(),
+            parsed.directive_values(bald_coff_directive_option::DirectiveOption::DefaultLib).collect::<Vec<_>>(),
             [b"C:\\Program Files\\a.lib".as_slice(), b"dir\\"]
         );
     }

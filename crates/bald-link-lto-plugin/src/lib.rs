@@ -132,7 +132,7 @@ fn load_plugin<'link>(
         .file_name()
         .and_then(|file| file.to_str())
         .is_some_and(|file| file.contains("lto_plugin"));
-    let mut options = Control::without(&config.arguments, &[Kind::SaveTemps]);
+    let mut options = Control::without(config.arguments, &[Kind::SaveTemps]);
     let mut resolution_file = None;
     let mut gcc_wrapper = None;
     if gcc {

@@ -14,6 +14,7 @@ bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-copies = { path = "../bald-elf-replace-copies" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-elf-replace-notes = { path = "../bald-elf-replace-notes" }
 bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }
 bald-elf-replace-spans = { path = "../bald-elf-replace-spans" }
 bald-elf-replace-own = { path = "../bald-elf-replace-own" }

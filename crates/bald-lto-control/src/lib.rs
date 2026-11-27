@@ -88,10 +88,8 @@ impl<'a> Control<'a> {
                     Self::UnifiedLto(LtoMode::parse(mode)?)
                 } else if let Some(section) = option.strip_prefix(USED_SECTION) {
                     Self::UsedSection(section)
-                } else if let Some(stage) = option.strip_prefix(SAVE_TEMPS) {
-                    Self::SaveTemps(stage)
                 } else {
-                    return None;
+                    Self::SaveTemps(option.strip_prefix(SAVE_TEMPS)?)
                 }
             }
         })

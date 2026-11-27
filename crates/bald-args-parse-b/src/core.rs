@@ -383,13 +383,9 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         }
         return Ok(());
     }
-    use bald_args_spelling::targets::TargetOption as Target;
-    if let Some(name) = bald_args_spelling::targets::option(value)
-        && (!lld
-            || !matches!(
-                name.family(),
-                bald_args_spelling::targets::Family::X86 | bald_args_spelling::targets::Family::X86_64
-            ))
+    use bald_args_targets::TargetOption as Target;
+    if let Some(name) = bald_args_targets::option(value)
+        && (!lld || !matches!(name.family(), bald_args_targets::Family::X86 | bald_args_targets::Family::X86_64))
         && (lld
             || !matches!(
                 name,

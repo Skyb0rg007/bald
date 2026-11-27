@@ -42,7 +42,7 @@ pub(crate) fn bindings(object: &CoffObject<'_>, managed: &BTreeSet<u128>) -> Opt
 }
 pub(crate) fn alignments(object: &CoffObject<'_>, managed: &BTreeSet<u128>) -> Vec<Alignment> {
     let mut values = BTreeMap::<u128, u64>::new();
-    for value in object.directive_values(bald_coff::DirectiveOption::AlignComm) {
+    for value in object.directive_values(bald_coff_directive_option::DirectiveOption::AlignComm) {
         if let Some((name, alignment)) =
             bald_pe_write_symbols::symbols::common_alignment(value).filter(|(name, _)| eligible(managed, name))
         {

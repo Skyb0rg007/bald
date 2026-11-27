@@ -183,7 +183,10 @@ pub fn refresh_metadata<'a>(
         .filter(|w| match w {
             Warning::LoadConfig(LoadConfig::MissingLoadConfig | LoadConfig::NoDependentLoadFlags) => !configured,
             Warning::LoadConfig(LoadConfig::MissingGuardConfig | LoadConfig::NoGuardField(_)) => !guard[0],
-            _ => true,
+            Warning::LocalImport { .. }
+            | Warning::DuplicateWeak { .. }
+            | Warning::MissingDebug { .. }
+            | Warning::Other(_) => true,
         })
         .cloned()
         .collect();

@@ -89,7 +89,7 @@ pub fn cached(
     let compression = bald_debug_compress::reuse::Cache::new(
         cache.0,
         cache.1,
-        bald_debug_compress::reuse::ReuseStore::ElfPartialCompression,
+        bald_relink_reuse::ReuseStore::ElfPartialCompression,
         cache.2,
     );
     compress_impl(image, scheme, &compression, lld)

@@ -179,7 +179,7 @@ pub fn noname_requires_ordinal(noname: bool, ordinal: Option<u16>) -> Result<()>
 pub fn collect_exports(objects: &[CoffObject], explicit: &[ExportRequest]) -> Result<Vec<ExportRequest>> {
     let mut out = Vec::new();
     for object in objects {
-        for value in object.directive_values(bald_coff::DirectiveOption::Export) {
+        for value in object.directive_values(bald_coff_directive_option::DirectiveOption::Export) {
             let request = parse_export(value, &object.name)?;
             // Only a module-definition file names an import.
             if let Some(import) = request.import_name() {

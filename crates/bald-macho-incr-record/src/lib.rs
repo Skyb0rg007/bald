@@ -210,7 +210,18 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 .collect(),
                 8,
             ),
-            _ => continue,
+            bald_macho_types::SectionKind::CompactUnwind
+            | bald_macho_types::SectionKind::EhFrame
+            | bald_macho_types::SectionKind::ObjcImageInfo
+            | bald_macho_types::SectionKind::ModInitFunc
+            | bald_macho_types::SectionKind::ModTermFunc
+            | bald_macho_types::SectionKind::InitOffsets
+            | bald_macho_types::SectionKind::CgProfile
+            | bald_macho_types::SectionKind::StubHelper
+            | bald_macho_types::SectionKind::ObjcStubs
+            | bald_macho_types::SectionKind::ThreadPtrs
+            | bald_macho_types::SectionKind::UnwindInfo
+            | bald_macho_types::SectionKind::Other => continue,
         };
         cursor[index] = slots.iter().map(|&slot| slot - section.addr + width).max().unwrap_or(0);
     }

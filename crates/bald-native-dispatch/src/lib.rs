@@ -17,5 +17,3 @@ impl NativeBackend for Universal {
         }
     }
 }
-
-pub use bald_args_spelling::program::is_wasm_invocation;

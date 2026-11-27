@@ -1,4 +1,4 @@
-use bald_native_dispatch::is_wasm_invocation;
+use bald_args_spelling::program::is_wasm_invocation;
 use std::ffi::OsStr;
 
 #[test]

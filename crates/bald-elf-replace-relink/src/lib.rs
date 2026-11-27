@@ -3,8 +3,9 @@ use bald_elf_replace_complete as complete;
 mod exports;
 pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
-use bald_elf_replace::{Changed, Options, Refused};
+use bald_elf_replace::{Changed, Options};
 use bald_elf_replace_object::Object;
+use bald_elf_replace_refused::Refused;
 use bald_elf_replace_state::{State, beside as state_path};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, ForeignVerdict};
 use bald_input_cache_state::{CacheCommit, CacheRead};
@@ -533,7 +534,7 @@ fn place(
                 continue;
             }
             Err(Refused::Reason(reason)) => return Err(reason),
-            Err(Refused::GnuProperties) => return Err(bald_elf_replace_image::GNU_PROPERTIES.into()),
+            Err(Refused::GnuProperties) => return Err(bald_elf_replace_notes::GNU_PROPERTIES.into()),
             Err(Refused::Retry) => continue,
             Err(Refused::Moves(_)) if round == 3 => return Err("moved data keeps reaching more objects".into()),
             // The entry and the initializers are where the image's headers

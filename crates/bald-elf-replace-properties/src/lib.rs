@@ -38,7 +38,7 @@ pub fn verify(
     lld: bool,
 ) -> Result<(), String> {
     if image.elf.header.machine != bald_elf_types::EM_X86_64 {
-        return Err(bald_elf_replace_image::GNU_PROPERTIES.into());
+        return Err(bald_elf_replace_notes::GNU_PROPERTIES.into());
     }
     let context = population.context;
     let sources = population.sources(changed, &options.donors)?;

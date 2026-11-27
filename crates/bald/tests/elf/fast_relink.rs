@@ -5,10 +5,11 @@ use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::{available, readelf_stdout};
 use bald_test_support_dynamic::elf_dynamic::clang_llvmgold_available;
 use bald_test_support_elf::elf_cache::{
-    DRIFT_F_BASE, DRIFT_F_EDIT, DRIFT_MAIN, FAST_A_ASM, FAST_START_ASM, Verdict, assert_verdict,
+    DRIFT_F_BASE, DRIFT_F_EDIT, DRIFT_MAIN, FAST_A_ASM, FAST_START_ASM, assert_verdict,
 };
 use bald_test_support_elf::elf_harness::{assert_success, driver, link_image, write_file, x86_64_host};
 use bald_test_support_host_tools::asm_links::AsmLinks;
+use bald_test_support_verdict::Verdict;
 use std::process::Command;
 
 const DRIFT_FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];

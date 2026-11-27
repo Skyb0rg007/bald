@@ -7,7 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
-bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-elf-replace-notes = { path = "../bald-elf-replace-notes" }
 
 [lints]
 workspace = true

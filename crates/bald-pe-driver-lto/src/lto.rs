@@ -523,9 +523,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         if roots.export_all
             || (roots.auto_export
                 && roots.exports.is_empty()
-                && objects
-                    .iter()
-                    .all(|object| object.directive_values(bald_coff::DirectiveOption::Export).next().is_none()))
+                && objects.iter().all(|object| {
+                    object.directive_values(bald_coff_directive_option::DirectiveOption::Export).next().is_none()
+                }))
         {
             // GNU auto-export sees codegen definitions as regular objects;
             // --exclude-libs/--exclude-modules-for-implib cannot hide them.

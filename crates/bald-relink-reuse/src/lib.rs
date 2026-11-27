@@ -1,14 +1,10 @@
 //! Persistent, dependency-keyed relocation results for structural relinks.
 //! Planning is refreshed; a hit skips the actual transformation of a chunk.
 //! Only successful chunk transformations enter the sealed derived-result store.
-mod phase;
-mod store;
-pub use phase::PlanPhase;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-pub use store::ReuseStore;
 
 use bald_relink_store::{LIMIT, Store};
 type Entries = BTreeMap<[u8; 16], Payload>;
@@ -427,6 +423,115 @@ impl Session {
             sum(|s| &s.relocated),
             sum(|s| &s.lookups).saturating_sub(hits)
         ));
+    }
+}
+
+// The phases whose plan reuse a session counts and reports. Phases order
+// by name, as reports list them: the variants are declared in that order,
+// so comparing them compares integers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PlanPhase {
+    AddressRegions,
+    AddressRuns,
+    ArchiveClosure,
+    ArchiveOrder,
+    Compression,
+    DebugCuRanges,
+    DebugCuSymbols,
+    DebugIndex,
+    Definitions,
+    ExportMetadata,
+    Gc,
+    Icf,
+    IcfCandidates,
+    Layout,
+    MachoIcfComponents,
+    PeGcNodes,
+    PeIcfComponents,
+    ScriptExpressions,
+}
+impl PlanPhase {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AddressRegions => "address-regions",
+            Self::AddressRuns => "address-runs",
+            Self::ArchiveClosure => "archive-closure",
+            Self::ArchiveOrder => "archive-order",
+            Self::Compression => "compression",
+            Self::DebugCuRanges => "debug-cu-ranges",
+            Self::DebugCuSymbols => "debug-cu-symbols",
+            Self::DebugIndex => "debug-index",
+            Self::Definitions => "definitions",
+            Self::ExportMetadata => "export-metadata",
+            Self::Gc => "gc",
+            Self::Icf => "icf",
+            Self::IcfCandidates => "icf-candidates",
+            Self::Layout => "layout",
+            Self::MachoIcfComponents => "macho-icf-components",
+            Self::PeGcNodes => "pe-gc-nodes",
+            Self::PeIcfComponents => "pe-icf-components",
+            Self::ScriptExpressions => "script-expressions",
+        }
+    }
+}
+impl std::fmt::Display for PlanPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+// The reuse stores beside a relink cache, one file each.
+
+/// Which reuse store a session opens: `<cache>.<name>-reuse`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReuseStore {
+    Elf,
+    ElfArchives,
+    ElfCompression,
+    ElfDebugIndex,
+    ElfDebugNameCompression,
+    ElfLayout,
+    ElfPartial,
+    ElfPartialCompression,
+    ElfPartialScript,
+    Macho,
+    MachoArchives,
+    MachoPartial,
+    Pe,
+    Wasm,
+    WasmArchiveOrder,
+    /// A store a test or benchmark keeps to itself.
+    Scratch(&'static str),
+}
+
+impl ReuseStore {
+    /// [`crate::Session::open_proven`] for this store.
+    pub fn open_proven(self, cache: bald_input_cache_state::CacheRead<'_>) -> Option<std::sync::Arc<crate::Session>> {
+        crate::Session::open_proven(cache, self)
+    }
+    /// [`crate::Session::open_derived`] for this store.
+    pub fn open_derived(self, cache: bald_input_cache_state::CacheRead<'_>) -> Option<std::sync::Arc<crate::Session>> {
+        crate::Session::open_derived(cache, self)
+    }
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Elf => "elf",
+            Self::ElfArchives => "elf-archives",
+            Self::ElfCompression => "elf-compression",
+            Self::ElfDebugIndex => "elf-debug-index",
+            Self::ElfDebugNameCompression => "elf-debug-name-compression",
+            Self::ElfLayout => "elf-layout",
+            Self::ElfPartial => "elf-partial",
+            Self::ElfPartialCompression => "elf-partial-compression",
+            Self::ElfPartialScript => "elf-partial-script",
+            Self::Macho => "macho",
+            Self::MachoArchives => "macho-archives",
+            Self::MachoPartial => "macho-partial",
+            Self::Pe => "pe",
+            Self::Wasm => "wasm",
+            Self::WasmArchiveOrder => "wasm-archive-order",
+            Self::Scratch(name) => name,
+        }
     }
 }
 

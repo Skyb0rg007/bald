@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-coff-directive-option = { path = "../bald-coff-directive-option" }
 bald-pe-warning = { path = "../bald-pe-warning" }
 bald-pe-section-symbols = { path = "../bald-pe-section-symbols" }
 bald-error = { path = "../bald-error" }

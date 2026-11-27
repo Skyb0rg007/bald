@@ -34,8 +34,9 @@ pub fn collect<'a>(
                 b"___ImageBase" if i386 || leading_underscore => 2,
                 _ => 0,
             };
-            let mut header_refs =
-                object.directive_values(bald_coff::DirectiveOption::Include).fold(0, |bits, name| bits | header(name));
+            let mut header_refs = object
+                .directive_values(bald_coff_directive_option::DirectiveOption::Include)
+                .fold(0, |bits, name| bits | header(name));
             for symbol in &object.symbols {
                 if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
                     && !(weak_lists && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)

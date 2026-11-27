@@ -18,7 +18,7 @@ fn pauth_report_has_strict_lld_values_last_wins_and_target_policy() {
         };
         assert_eq!(args.elf.linking.z_flags.cet.pauth_report, expected);
         assert_eq!(
-            args.elf.linking.target_options.contains(&bald_args_spelling::targets::TargetOption::PauthReport),
+            args.elf.linking.target_options.contains(&bald_args_targets::TargetOption::PauthReport),
             expected != CetReport::None
         );
     }
@@ -47,6 +47,6 @@ fn gnu_driver_ignores_pauth_report_once_without_enabling_target_policy() {
         panic!("expected link arguments")
     };
     assert_eq!(args.elf.linking.z_flags.cet.pauth_report, CetReport::None);
-    assert!(!args.elf.linking.target_options.contains(&bald_args_spelling::targets::TargetOption::PauthReport));
+    assert!(!args.elf.linking.target_options.contains(&bald_args_targets::TargetOption::PauthReport));
     assert_eq!(diagnostics.warnings(), 1);
 }

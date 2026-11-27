@@ -337,7 +337,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         dependent_load_flags: inputs.options.dependent_load_flags,
         fail_if_mismatch: Some({
             let mut pairs: Vec<(Vec<u8>, Vec<u8>)> = (inputs.objects.iter())
-                .flat_map(|object| object.directive_values(bald_coff::DirectiveOption::FailIfMismatch))
+                .flat_map(|object| object.directive_values(bald_coff_directive_option::DirectiveOption::FailIfMismatch))
                 .filter_map(|argument| {
                     let equal = argument.iter().position(|&byte| byte == b'=')?;
                     Some((argument[..equal].to_vec(), argument[equal + 1..].to_vec()))
@@ -352,7 +352,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             || (inputs.options.auto_export_all
                 && inputs.options.exports.is_empty()
                 && (inputs.objects.iter())
-                    .all(|o| o.directive_values(bald_coff::DirectiveOption::Export).next().is_none())),
+                    .all(|o| o.directive_values(bald_coff_directive_option::DirectiveOption::Export).next().is_none())),
         names,
         roots: roots.roots,
         added: roots.added.into_iter().map(bald_pe_incr_names::dynamic::Binding::direct).collect(),
@@ -555,7 +555,8 @@ fn chain_bits<'o>(object: &'o CoffObject<'_>, names: &FxHashSet<&[u8]>) -> impl 
 fn exporters(inputs: &Inputs<'_, '_>, refs: &[(u64, u32)]) -> Vec<bald_pe_incr_state::state::Exporter> {
     (inputs.objects.iter().enumerate())
         .filter(|(_, object)| {
-            object.name.ends_with(')') && object.directive_values(bald_coff::DirectiveOption::Export).next().is_some()
+            object.name.ends_with(')')
+                && object.directive_values(bald_coff_directive_option::DirectiveOption::Export).next().is_some()
         })
         .map(|(oi, object)| {
             let names: Vec<&[u8]> = (object.symbols.iter())

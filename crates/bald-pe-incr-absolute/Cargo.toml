@@ -5,6 +5,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-coff-directive-option = { path = "../bald-coff-directive-option" }
 bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
 bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
 bald-pe-incr-provider-facts = { path = "../bald-pe-incr-provider-facts" }

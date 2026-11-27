@@ -19,6 +19,7 @@ MENTION = re.compile(r"clippy\s*::\s*pub_use")
 ALLOWED = re.compile(r"^#!\[expect\(clippy::pub_use, reason = \"[^\"]+\"\)\]\s*$")
 DENIED = re.compile(r"#!?\[\s*forbid\(clippy::pub_use\)\]")
 GLOB = re.compile(r"\bpub\s+use\b[^;]*::\s*\*")
+REEXPORT = re.compile(r"^\s*pub\s+use\b", re.M)
 
 
 def crate_of(root: Path, source: Path) -> str | None:
@@ -46,6 +47,10 @@ def main() -> int:
                 continue
             public = crate_of(root, source) in PUBLIC_LINK_CRATES
             text = source.read_text("utf-8")
+            if not public:
+                for reexport in REEXPORT.finditer(text):
+                    number = text.count("\n", 0, reexport.start()) + 1
+                    found.append(f"{source.relative_to(root)}:{number}: import from the defining crate, not a re-export")
             if public:
                 for glob in GLOB.finditer(text):
                     number = text.count("\n", 0, glob.start()) + 1

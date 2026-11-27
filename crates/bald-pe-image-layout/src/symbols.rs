@@ -63,9 +63,9 @@ pub fn resolve_with_synthetics<'a>(
     // still resolves precedence and reproduces duplicate diagnostics.
     let collect_aliases = (options.coff_symbols || prepared.debug_plan.as_ref().is_some_and(|p| p.has_pdb()))
         && !prepared.directive_aliases.is_empty()
-        && objects
-            .iter()
-            .any(|object| object.directive_values(bald_coff::DirectiveOption::AlternateName).next().is_some());
+        && objects.iter().any(|object| {
+            object.directive_values(bald_coff_directive_option::DirectiveOption::AlternateName).next().is_some()
+        });
     let pending: Vec<_> = objects
         .par_iter()
         .enumerate()

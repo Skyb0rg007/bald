@@ -3,7 +3,7 @@ use std::process::Output;
 
 use crate::elf_tools::readelf_stdout;
 
-pub use bald_test_support_verdict::Verdict;
+use bald_test_support_verdict::Verdict;
 
 pub fn relink_verdict(out: &Output) -> Verdict {
     let err = String::from_utf8_lossy(&out.stderr);

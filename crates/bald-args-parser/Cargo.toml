@@ -7,6 +7,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-targets = { path = "../bald-args-targets" }
 bald-env = { path = "../bald-env" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-args-pe-defaults = { path = "../bald-args-pe-defaults" }

@@ -57,7 +57,7 @@ pub fn compress_sections<'link>(
     let compression = bald_debug_compress::reuse::Cache::new(
         cache.0.read(),
         cache.1,
-        bald_debug_compress::reuse::ReuseStore::ElfCompression,
+        bald_relink_reuse::ReuseStore::ElfCompression,
         cache.2,
     );
     // What to do with one output section: `--compress-debug-sections` speaks

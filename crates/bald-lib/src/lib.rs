@@ -6,7 +6,7 @@ pub fn link(argv: &[&str], options: &LinkOptions) -> Result<()> {
     if options.isolated_linker().is_some() {
         return bald_link_isolate::link(argv, options);
     }
-    if bald_native_dispatch::is_wasm_invocation(argv, options.program()) {
+    if bald_args_spelling::program::is_wasm_invocation(argv, options.program()) {
         return bald_wasm_lib::link(argv, options);
     }
     // lld's leading `-flavor NAME` picks the personality argv[0] would.

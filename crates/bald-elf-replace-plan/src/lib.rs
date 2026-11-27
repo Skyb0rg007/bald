@@ -216,7 +216,7 @@ pub fn plan(
     objects: &[(&Object<'_>, &Old)],
     areas: &mut Areas,
     options: &Options,
-) -> Result<Plan, bald_elf_replace_image::MetadataRefusal> {
+) -> Result<Plan, bald_elf_replace_notes::Refusal> {
     // Patches recognize only exact .eh_frame, unlike full links.
     for (object, old) in objects {
         if old.present.is_none() {

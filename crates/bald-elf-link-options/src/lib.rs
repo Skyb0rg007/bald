@@ -547,7 +547,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,
         s390_pgste: arch == Arch::S390x
-            && args.elf.linking.target_options.contains(&bald_args_spelling::targets::TargetOption::S390Pgste),
+            && args.elf.linking.target_options.contains(&bald_args_targets::TargetOption::S390Pgste),
         gnu_stack: (!args.elf.linking.z_flags.nognustack && gnu_stack.is_none_or(|stack| stack.header))
             .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),
@@ -795,7 +795,7 @@ fn validate_target_options(
     arch: Arch,
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<()> {
-    use bald_args_spelling::targets::{Family, TargetOption};
+    use bald_args_targets::{Family, TargetOption};
     if args.elf.layout.pack_relative_relocs
         && !args.elf.linking.ld_lld
         && !matches!(

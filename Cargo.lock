@@ -277,6 +277,7 @@ dependencies = [
  "bald-args-spelling",
  "bald-args-startup",
  "bald-args-state",
+ "bald-args-targets",
  "bald-args-types",
  "bald-args-values",
  "bald-chroot",
@@ -370,7 +371,7 @@ dependencies = [
  "bald-aarch64-errata-types",
  "bald-args-common",
  "bald-args-elf-formats",
- "bald-args-spelling",
+ "bald-args-targets",
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
@@ -511,6 +512,7 @@ dependencies = [
  "bald-args-script-files",
  "bald-args-spelling",
  "bald-args-state",
+ "bald-args-targets",
  "bald-args-values",
  "bald-driver-options",
  "bald-elf-types",
@@ -582,6 +584,7 @@ dependencies = [
  "bald-args-script-command",
  "bald-args-spelling",
  "bald-args-state",
+ "bald-args-targets",
  "bald-args-values",
  "bald-driver-options",
  "bald-env",
@@ -753,7 +756,6 @@ dependencies = [
 name = "bald-args-spelling"
 version = "1.0.0"
 dependencies = [
- "bald-args-targets",
  "bald-env",
 ]
 
@@ -780,6 +782,7 @@ dependencies = [
  "bald-args-macho",
  "bald-args-pe",
  "bald-args-spelling",
+ "bald-args-targets",
  "bald-balanced-order-types",
  "bald-call-graph-types",
  "bald-elf-types",
@@ -2470,6 +2473,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-args-spelling",
+ "bald-args-targets",
  "bald-arm-attributes",
  "bald-call-graph-types",
  "bald-dynamic",
@@ -3342,6 +3346,7 @@ dependencies = [
  "bald-elf-replace-eh",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
+ "bald-elf-replace-notes",
  "bald-elf-replace-object",
  "bald-elf-replace-own",
  "bald-elf-replace-reloc",
@@ -3364,6 +3369,7 @@ dependencies = [
  "bald-elf-replace",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
+ "bald-elf-replace-notes",
  "bald-elf-replace-state",
  "bald-elf-types",
  "bald-fast-relink-plan",
@@ -3400,7 +3406,7 @@ dependencies = [
 name = "bald-elf-replace-refused"
 version = "1.0.0"
 dependencies = [
- "bald-elf-replace-image",
+ "bald-elf-replace-notes",
 ]
 
 [[package]]
@@ -3429,11 +3435,13 @@ dependencies = [
  "bald-elf-replace-loads",
  "bald-elf-replace-localized",
  "bald-elf-replace-needed",
+ "bald-elf-replace-notes",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-plan",
  "bald-elf-replace-properties",
  "bald-elf-replace-reach",
+ "bald-elf-replace-refused",
  "bald-elf-replace-resolve",
  "bald-elf-replace-room",
  "bald-elf-replace-spaced",
@@ -7927,6 +7935,7 @@ dependencies = [
 name = "bald-lib"
 version = "1.0.0"
 dependencies = [
+ "bald-args-spelling",
  "bald-error",
  "bald-link-api",
  "bald-link-isolate",
@@ -11237,6 +11246,7 @@ dependencies = [
  "bald-output-bytes",
  "bald-parallel-write",
  "bald-rayon",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "bald-symbol-pattern",
  "bytemuck",
@@ -12076,6 +12086,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-cache-state",
  "bald-rayon",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -12706,6 +12717,7 @@ dependencies = [
  "anyhow",
  "bald-bumpalloc",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-script-expr",
  "bald-script-fold",
@@ -12788,6 +12800,7 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -12843,6 +12856,7 @@ dependencies = [
  "bald-args-pe",
  "bald-args-pe-values",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-directives",
  "bald-coff-types",
  "bald-input-file-name",
@@ -12878,6 +12892,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-error",
  "bald-input-file-name",
@@ -12900,6 +12915,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-pe",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-error",
  "bald-execution",
@@ -12949,6 +12965,7 @@ dependencies = [
  "bald-args-pe",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-env",
  "bald-error",
@@ -12987,6 +13004,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-env",
  "bald-error",
@@ -13019,6 +13037,7 @@ dependencies = [
  "bald-args-common",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-error",
  "bald-input-cache-state",
@@ -13153,6 +13172,7 @@ dependencies = [
  "anyhow",
  "bald-args-spelling",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-error",
  "bald-pe-write-types",
  "bstr",
@@ -13216,6 +13236,7 @@ dependencies = [
  "bald-archive-extract",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-input-file-name",
  "bald-input-name",
@@ -13382,6 +13403,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-error",
  "bald-layout-sequence",
@@ -13556,6 +13578,7 @@ name = "bald-pe-incr-absolute"
 version = "1.0.0"
 dependencies = [
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-input-cache-state",
  "bald-pe-incr-common",
@@ -13926,6 +13949,7 @@ name = "bald-pe-incr-place"
 version = "1.0.0"
 dependencies = [
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-input-types",
  "bald-pe-comdat",
@@ -14035,6 +14059,7 @@ version = "1.0.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-env",
  "bald-pdb-incremental-edits",
@@ -14734,6 +14759,7 @@ dependencies = [
  "bald-binary-read",
  "bald-bumpalloc",
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-error",
  "bald-input-cache-io",
  "bald-input-cache-state",
@@ -14964,6 +14990,7 @@ name = "bald-pe-symbol-declarations"
 version = "1.0.0"
 dependencies = [
  "bald-coff",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-pe-names",
  "bald-pe-write-plan",
@@ -15099,6 +15126,7 @@ dependencies = [
  "anyhow",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-execution",
  "bald-pdb-model",
@@ -15153,6 +15181,7 @@ dependencies = [
  "bald-call-graph-types",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-error",
  "bald-input-types",
@@ -15246,6 +15275,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",
+ "bald-coff-directive-option",
  "bald-coff-types",
  "bald-input-file-name",
  "bald-pe-common-chunks",

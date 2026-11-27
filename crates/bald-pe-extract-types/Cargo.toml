@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-coff-directive-option = { path = "../bald-coff-directive-option" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-pe-export-request = { path = "../bald-pe-export-request" }
 memchr.workspace = true

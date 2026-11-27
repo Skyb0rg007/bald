@@ -140,7 +140,10 @@ impl Fixups {
         let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
         let mut directives = Vec::new();
         let roots: Vec<&[u8]> = if self.undecorated_only {
-            objects.iter().flat_map(|object| object.directive_values(bald_coff::DirectiveOption::Include)).collect()
+            objects
+                .iter()
+                .flat_map(|object| object.directive_values(bald_coff_directive_option::DirectiveOption::Include))
+                .collect()
         } else {
             Vec::new()
         };

@@ -1,9 +1,10 @@
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
-use bald_test_support_elf::elf_cache::{FAST_A_ASM, FAST_START_ASM, Verdict, assert_verdict, relink_verdict};
+use bald_test_support_elf::elf_cache::{FAST_A_ASM, FAST_START_ASM, assert_verdict, relink_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 use bald_test_support_relink::coarse_mount::CoarseMount;
+use bald_test_support_verdict::Verdict;
 use std::process::Command;
 
 const UNCACHED: &[(&str, &str)] = &[("BALD_CACHE", "0")];

@@ -24,7 +24,7 @@ fn semantic(name: &str) -> bool {
 /// symbols like an input, but no frontend selection contains it: it is
 /// made after archive selection, from inputs selection cannot change.
 pub fn linker_made(name: &str) -> bool {
-    bald_coff_types::SyntheticObject::Resources.is(&name)
+    bald_coff_types::SyntheticObject::Resources.is(name)
 }
 impl<'a> Selected<'a> {
     pub fn owner_names(&self) -> impl Iterator<Item = &str> {

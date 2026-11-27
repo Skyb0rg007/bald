@@ -200,7 +200,17 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
                     syms.push((section.addr, section.size, 0, "stub helper".into()));
                     continue;
                 }
-                _ => continue,
+                bald_macho_types::SectionKind::CompactUnwind
+                | bald_macho_types::SectionKind::EhFrame
+                | bald_macho_types::SectionKind::ObjcImageInfo
+                | bald_macho_types::SectionKind::ModInitFunc
+                | bald_macho_types::SectionKind::ModTermFunc
+                | bald_macho_types::SectionKind::InitOffsets
+                | bald_macho_types::SectionKind::CgProfile
+                | bald_macho_types::SectionKind::StubHelper
+                | bald_macho_types::SectionKind::ObjcStubs
+                | bald_macho_types::SectionKind::UnwindInfo
+                | bald_macho_types::SectionKind::Other => continue,
             };
         for (index, name) in slots.into_iter().enumerate() {
             syms.push((

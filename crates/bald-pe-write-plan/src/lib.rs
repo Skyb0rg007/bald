@@ -613,7 +613,7 @@ pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>], gnu: bool) -> R
     let mut out = Vec::new();
     let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
     for object in objects {
-        for name in object.directive_values(bald_coff::DirectiveOption::Include) {
+        for name in object.directive_values(bald_coff_directive_option::DirectiveOption::Include) {
             if name.is_empty() {
                 bail!("{}: /INCLUDE directive has an empty symbol", object.name);
             }
@@ -622,7 +622,7 @@ pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>], gnu: bool) -> R
             }
         }
         if !gnu {
-            for name in object.directive_values(bald_coff::DirectiveOption::Entry) {
+            for name in object.directive_values(bald_coff_directive_option::DirectiveOption::Entry) {
                 if name.is_empty() {
                     bail!("{}: /ENTRY directive has an empty symbol", object.name);
                 }

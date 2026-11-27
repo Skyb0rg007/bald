@@ -112,7 +112,7 @@ impl Roots {
             if cache.names.lookup(target.as_bytes()).and_then(|id| cache.definers.get(id)).is_some_and(Option::is_some)
             {
                 // A native wrapper's archive provides its body, not an IAT slot.
-                pending.commands.push(bald_coff::DirectiveOption::Include.spell_str(&target));
+                pending.commands.push(bald_coff_directive_option::DirectiveOption::Include.spell_str(&target));
                 pending.restart = true;
             } else {
                 let original = format!("__imp_{prefix}{name}");

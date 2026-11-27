@@ -370,7 +370,7 @@ pub struct LinkingArgs {
     /// `--print-gc-sections`: report each section `--gc-sections` removed.
     pub print_gc_sections: bool,
     pub print_gc_sections_file: Option<std::path::PathBuf>,
-    pub target_options: Vec<bald_args_spelling::targets::TargetOption>,
+    pub target_options: Vec<bald_args_targets::TargetOption>,
     /// The `-z` requests that carry a value: loader flag bits and the stack
     /// size.
     pub z_flags: ZFlags,

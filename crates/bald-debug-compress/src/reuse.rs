@@ -25,7 +25,6 @@ pub struct Cache<'link> {
     minimum: usize,
     stats: bool,
 }
-pub use bald_relink_reuse::ReuseStore;
 impl<'link> Cache<'link> {
     /// Enable by the caller's incremental option, independent of raw patch slots.
     /// Every key proves the complete transformed bytes and codec parameters.

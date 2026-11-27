@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
+use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_verdict::Verdict;
 
 fn tools() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

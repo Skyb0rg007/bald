@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-targets = { path = "../bald-args-targets" }
 bald-lto-control = { path = "../bald-lto-control" }
 bald-error = { path = "../bald-error" }
 bald-args-script-files = { path = "../bald-args-script-files" }

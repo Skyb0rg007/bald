@@ -191,8 +191,9 @@ pub fn default_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<Str
             xml.push_str(part);
         }
     }
-    let directives =
-        objects.iter().flat_map(|object| object.directive_values(bald_coff::DirectiveOption::ManifestDependency));
+    let directives = objects
+        .iter()
+        .flat_map(|object| object.directive_values(bald_coff_directive_option::DirectiveOption::ManifestDependency));
     // Each dependency once, as link.exe and lld-link write them: every
     // object of a program can carry the same directive.
     let mut seen = Vec::new();
@@ -226,7 +227,7 @@ fn lld_manifest(objects: &[CoffObject<'_>], opts: &PeArgs) -> Result<String> {
     for dependency in opts.manifest_dependencies.iter().map(|value| Ok(value.as_str())).chain(
         objects
             .iter()
-            .flat_map(|object| object.directive_values(bald_coff::DirectiveOption::ManifestDependency))
+            .flat_map(|object| object.directive_values(bald_coff_directive_option::DirectiveOption::ManifestDependency))
             .map(|value| std::str::from_utf8(value).context("manifest dependency is not UTF-8")),
     ) {
         let dependency = dependency?;

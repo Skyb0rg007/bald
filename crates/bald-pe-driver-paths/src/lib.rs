@@ -216,7 +216,8 @@ pub fn next_pe_default_library(
     'objects: for object in objects {
         let deferred = object.name == COMMAND_LINE;
         for (option, value) in object.directives() {
-            if bald_coff::DirectiveOption::NoDefaultLib.is(option) || bald_coff::DirectiveOption::DisallowLib.is(option)
+            if bald_coff_directive_option::DirectiveOption::NoDefaultLib.is(option)
+                || bald_coff_directive_option::DirectiveOption::DisallowLib.is(option)
             {
                 let Some(name) = value else {
                     bail!("{}: /NODEFAULTLIB is not allowed without a library name in .drectve", object.name);
@@ -241,7 +242,7 @@ pub fn next_pe_default_library(
                 suppressed.insert(spelling);
                 continue;
             }
-            if !bald_coff::DirectiveOption::DefaultLib.is(option) {
+            if !bald_coff_directive_option::DirectiveOption::DefaultLib.is(option) {
                 continue;
             }
             // lld-link loads nothing for an empty name.

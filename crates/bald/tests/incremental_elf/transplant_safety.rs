@@ -2,8 +2,9 @@
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
+use bald_test_support_elf::elf_cache::assert_verdict;
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
+use bald_test_support_verdict::Verdict;
 
 const FLAGS: &[&str] = &["--no-fork", "--stats", "--incremental"];
 

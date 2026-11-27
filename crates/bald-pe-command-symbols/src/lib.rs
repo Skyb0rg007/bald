@@ -61,7 +61,7 @@ pub fn append_alias_directives(output: &mut Vec<String>, aliases: &[(String, Str
     for (name, target) in aliases {
         output.push(format!("/alternatename:{name}={target}"));
         if gnu {
-            output.push(bald_coff::DirectiveOption::Include.spell_str(target));
+            output.push(bald_coff_directive_option::DirectiveOption::Include.spell_str(target));
         }
     }
 }

@@ -1,6 +1,6 @@
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, made, string, u64_at};
-pub use bald_elf_replace_notes::{GNU_PROPERTIES, Refusal as MetadataRefusal};
+use bald_elf_replace_notes::Refusal as MetadataRefusal;
 use bald_elf_types::{
     DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, SHN_UNDEF,
     SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,

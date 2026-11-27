@@ -1,7 +1,6 @@
 pub mod program;
 
 pub mod numbers;
-pub use bald_args_targets as targets;
 
 include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
 include!(concat!(env!("OUT_DIR"), "/driver_options.rs"));

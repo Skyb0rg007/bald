@@ -61,7 +61,7 @@ pub struct Options<'a> {
 pub type Kept<'a> = &'a dyn Fn(&[(&Object<'_>, &Old)], &bald_elf_replace_plan::Plan) -> Result<(), Refused>;
 /// Whether the image's export of a name stands without the changed objects.
 pub type Stands<'a> = &'a dyn Fn(&[u8]) -> Result<bool, String>;
-pub use bald_elf_replace_refused::Refused;
+use bald_elf_replace_refused::Refused;
 pub struct Patched {
     pub writes: Writes,
     pub gnu_call_deltas: Vec<(u32, i32, Option<bald_elf_replace_state::calls::Identity>)>,

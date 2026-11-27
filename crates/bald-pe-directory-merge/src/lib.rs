@@ -230,7 +230,7 @@ fn repack_native(
     if prepared.common_out == Some(source) {
         let mut alignments = rustc_hash::FxHashMap::<u64, u64>::default();
         for object in objects {
-            for value in object.directive_values(bald_coff::DirectiveOption::AlignComm) {
+            for value in object.directive_values(bald_coff_directive_option::DirectiveOption::AlignComm) {
                 let Some(comma) = value.iter().rposition(|&b| b == b',') else {
                     continue;
                 };

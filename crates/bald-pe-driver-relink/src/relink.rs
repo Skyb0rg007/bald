@@ -139,7 +139,11 @@ fn attempt(
                 mark_hot(context, &miss.changed);
                 if let Some(section) = miss.causes().into_iter().find_map(|cause| match cause {
                     bald_relink_reason::Cause::ReserveFull(section) => Some(section),
-                    _ => None,
+                    bald_relink_reason::Cause::Other
+                    | bald_relink_reason::Cause::ArchiveSelectionChanged
+                    | bald_relink_reason::Cause::ArchiveMayReselect
+                    | bald_relink_reason::Cause::NewImportChangesBuildId
+                    | bald_relink_reason::Cause::InputManifest => None,
                 }) {
                     grow_reserve(context, section);
                 }

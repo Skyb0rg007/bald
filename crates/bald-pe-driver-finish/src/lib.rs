@@ -624,9 +624,12 @@ pub fn finish<'link>(
     let manifest = bald_pe_driver_types::manifest_path(pe_args, name).or_else(|| {
         (pe_args.lld_link
             && !pe_args.manifest_explicit
-            && objects
-                .iter()
-                .any(|object| object.directive_values(bald_coff::DirectiveOption::ManifestDependency).next().is_some()))
+            && objects.iter().any(|object| {
+                object
+                    .directive_values(bald_coff_directive_option::DirectiveOption::ManifestDependency)
+                    .next()
+                    .is_some()
+            }))
         .then(|| bald_pe_driver_types::dependency_manifest_path(pe_args, name))
         .flatten()
     });

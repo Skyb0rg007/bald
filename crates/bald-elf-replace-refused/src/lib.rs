@@ -20,9 +20,9 @@ impl From<String> for Refused {
         Refused::Reason(reason)
     }
 }
-impl From<bald_elf_replace_image::MetadataRefusal> for Refused {
-    fn from(refusal: bald_elf_replace_image::MetadataRefusal) -> Self {
-        use bald_elf_replace_image::MetadataRefusal as Metadata;
+impl From<bald_elf_replace_notes::Refusal> for Refused {
+    fn from(refusal: bald_elf_replace_notes::Refusal) -> Self {
+        use bald_elf_replace_notes::Refusal as Metadata;
         match refusal {
             Metadata::GnuProperties => Refused::GnuProperties,
             Metadata::Other(reason) => Refused::Reason(reason),

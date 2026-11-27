@@ -315,7 +315,7 @@ impl<'o, 'a> LazyTable<'o, 'a> {
                 self.refer(object.symbol_name(symbol));
             }
         }
-        for name in object.directive_values(bald_coff::DirectiveOption::Include) {
+        for name in object.directive_values(bald_coff_directive_option::DirectiveOption::Include) {
             self.refer(name);
         }
     }
@@ -459,7 +459,7 @@ fn allocate_commons<'a>(
 pub fn common_alignments<'a>(objects: &'a [CoffObject<'a>]) -> Result<FxHashMap<&'a [u8], u64>> {
     let mut alignments = FxHashMap::default();
     for object in objects {
-        for value in object.directive_values(bald_coff::DirectiveOption::AlignComm) {
+        for value in object.directive_values(bald_coff_directive_option::DirectiveOption::AlignComm) {
             let parsed = common_alignment(value);
             let Some((name, align)) = parsed else {
                 bail!("{}: invalid /ALIGNCOMM value `{}`", object.name, String::from_utf8_lossy(value));

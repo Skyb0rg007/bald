@@ -1,7 +1,7 @@
 mod gnu;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
-pub use bald_coff_directive_option::DirectiveOption;
+use bald_coff_directive_option::DirectiveOption;
 use bald_coff_types::{
     FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
     IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,

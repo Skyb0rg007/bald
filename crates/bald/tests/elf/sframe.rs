@@ -301,8 +301,9 @@ start:
 /// edit only while every table stays the same.
 #[test]
 fn relinks_patch_only_edits_that_keep_the_tables() {
-    use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
+    use bald_test_support_elf::elf_cache::assert_verdict;
     use bald_test_support_elf::elf_harness::link_image;
+    use bald_test_support_verdict::Verdict;
     let mut t = TestDir::new();
     if !gsframe(&t) {
         eprintln!("skipping: the assembler does not emit SFrame");

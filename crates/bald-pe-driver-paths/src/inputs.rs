@@ -261,7 +261,7 @@ pub fn retain_optional_definitions<'a, 'root>(
     let directives: Vec<_> = optional
         .into_iter()
         .filter(|name| imported.contains(name.as_slice()) || native.contains(name.as_slice()))
-        .map(|name| bald_coff::DirectiveOption::Include.spell(name))
+        .map(|name| bald_coff_directive_option::DirectiveOption::Include.spell(name))
         .collect();
     if !directives.is_empty() {
         let machine = objects

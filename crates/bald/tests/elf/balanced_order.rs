@@ -1,8 +1,9 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, sym_addr};
-use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
+use bald_test_support_elf::elf_cache::assert_verdict;
 use bald_test_support_elf::elf_harness::{assert_success, touch_future, write_file};
+use bald_test_support_verdict::Verdict;
 use std::path::Path;
 use std::process::Command;
 

@@ -2,6 +2,7 @@ use anyhow::{Context, Result, bail};
 use bald_args_common::InputKind;
 use bald_coff as coff;
 use bald_coff_archive as coff_archive;
+use bald_coff_directive_option::DirectiveOption;
 use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_UNKNOWN};
 use bald_error::implementation::anyhow_context_message as ctx;
 use bald_input_format::is_module_definition_input;
@@ -11,14 +12,12 @@ use bald_pe_definition::parse_module_definition;
 use bald_pe_definition_types::ModuleDefinition;
 use bald_pe_driver_directives as directives;
 use bald_pe_driver_entry::{i386_entry, infer_subsystem, main_definitions, mangled_entry};
-use bald_pe_driver_extract::extract_coff_inputs;
-use bald_pe_driver_extract::{auto_import, stdcall};
+use bald_pe_driver_extract::{auto_import, extract_coff_inputs, stdcall};
 use bald_pe_driver_lto::lto;
 use bald_pe_driver_paths::inputs::{self, InputMode};
 use bald_pe_driver_paths::machine::{library_data_machine, library_file_machine, library_file_mismatch};
 use bald_pe_driver_paths::{DefaultLibraryCache, load_unique_inputs, next_pe_default_library};
-use bald_pe_driver_types::LinkRequest;
-use bald_pe_driver_types::{LoadedInputs, is_gui_subsystem};
+use bald_pe_driver_types::{LinkRequest, LoadedInputs, is_gui_subsystem};
 use bald_pe_extract_types::{
     COMPACT_INPUT_ARENA_BLOCK, COMPACT_INPUT_ARENA_MIN_FILES, CompletedExtraction, ExportRoots, ExtractionCache,
     MemberRewrite,
@@ -471,14 +470,14 @@ pub fn load<'link>(
         } else {
             request.entry.to_owned()
         };
-        command_directives.push(bald_coff::DirectiveOption::Include.spell_str(&root));
+        command_directives.push(DirectiveOption::Include.spell_str(&root));
     }
     let mut whole_directives = Vec::new();
     if !request.gc_sections {
         for import in &whole_imports {
-            whole_directives.push(bald_coff::DirectiveOption::Include.spell([b"__imp_", &import.name[..]].concat()));
+            whole_directives.push(DirectiveOption::Include.spell([b"__imp_", &import.name[..]].concat()));
             if import.import_type == coff_archive::IMPORT_TYPE_CODE {
-                whole_directives.push(bald_coff::DirectiveOption::Include.spell(&import.name));
+                whole_directives.push(DirectiveOption::Include.spell(&import.name));
             }
         }
     }
@@ -487,9 +486,9 @@ pub fn load<'link>(
     }
     if !pe_args.delay_load.is_empty() {
         command_directives.push(if i386 {
-            bald_coff::DirectiveOption::Include.spell_str("___delayLoadHelper2@8")
+            DirectiveOption::Include.spell_str("___delayLoadHelper2@8")
         } else {
-            bald_coff::DirectiveOption::Include.spell_str("__delayLoadHelper2")
+            DirectiveOption::Include.spell_str("__delayLoadHelper2")
         });
     }
     let optional_start = command_directives.len();
@@ -505,11 +504,11 @@ pub fn load<'link>(
         if pe_args.lld_link || request.ld_lld {
             late_includes.push(name);
         } else {
-            whole_directives.push(bald_coff::DirectiveOption::Include.spell(&name));
+            whole_directives.push(DirectiveOption::Include.spell(&name));
         }
     }
     for name in require_defined {
-        command_directives.push(bald_coff::DirectiveOption::Include.spell_str(&name));
+        command_directives.push(DirectiveOption::Include.spell_str(name));
     }
     bald_pe_command_symbols::append_alias_directives(&mut command_directives, defsym_aliases, gnu);
     let source_input_count = paths.len();

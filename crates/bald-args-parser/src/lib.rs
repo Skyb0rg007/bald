@@ -139,11 +139,11 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         if arg.starts_with("--")
-            && let Some(name) = bald_args_spelling::targets::option(arg)
+            && let Some(name) = bald_args_targets::option(arg)
         {
             state.elf_link.target_options.push(name);
         }
-        if let Some(name) = bald_args_spelling::targets::negative_option(arg) {
+        if let Some(name) = bald_args_targets::negative_option(arg) {
             state.elf_link.target_options.retain(|&item| item != name);
         }
         state.input.lld_options |= bald_args_spelling::lld_only_option(arg);
