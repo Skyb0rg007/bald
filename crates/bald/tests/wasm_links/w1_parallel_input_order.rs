@@ -1,7 +1,7 @@
 //! Parallel parsing of objects and archives: output bytes, trace order and
 //! the first input's diagnostic stay those of a serial link.
 
-use crate::w1_support::{W, argv, os};
+use crate::harness::{W, argv, execute_flags, execute_with, os};
 use bald_test_support_wasm_objects::Linker;
 use serde_json::json;
 use std::ffi::OsString;
@@ -42,7 +42,7 @@ fn name_of(path: &Path) -> String {
 fn fails_naming(t: &W, args: &[OsString], output: &Path, needle: &str) -> String {
     std::fs::write(output, b"previous output").unwrap();
     let result = t.run(BALD, args);
-    assert!(!result.ok, "{args:?}");
+    assert!(!result.ok(), "{args:?}");
     assert!(result.stderr.contains(needle), "{needle}: {}", result.stderr);
     assert_eq!(std::fs::read(output).unwrap(), b"previous output");
     result.stderr
@@ -93,7 +93,7 @@ fn archive_provider_ids_preserve_order_and_errors() {
             let mut args = flags.clone();
             args.extend(argv(&[&threads, &"-o", &output]));
             t.run_ok(BALD, &args);
-            assert_eq!(t.execute(&output, "e.result()", "{}"), json!(42));
+            assert_eq!(execute_with(&output, "e.result()", "{}"), json!(42));
             let bytes = std::fs::read(&output).unwrap();
             assert_eq!(expected.get_or_insert_with(|| bytes.clone()), &bytes, "{threads}");
         }
@@ -101,7 +101,7 @@ fn archive_provider_ids_preserve_order_and_errors() {
         args.extend(archives.iter().rev().map(OsString::from));
         args.extend(argv(&[&"--threads=8", &"-o", &output]));
         t.run_ok(BALD, &args);
-        assert_eq!(t.execute(&output, "e.result()", "{}"), json!(49));
+        assert_eq!(execute_with(&output, "e.result()", "{}"), json!(49));
         for (index, version) in [(0, 3u8), (7, 4)] {
             let damaged_path = if thin { &members[index] } else { &archives[index] };
             let damaged = std::fs::read(damaged_path).unwrap();
@@ -158,7 +158,7 @@ fn eager_parse_batch_order_and_errors() {
     let mut expected = None;
     for threads in THREADS {
         let out = t.link(&[&a, &b], &["--export=result", threads], BALD);
-        assert_eq!(t.execute(&out, "e.result()", "{}"), json!(42));
+        assert_eq!(execute_with(&out, "e.result()", "{}"), json!(42));
         let bytes = std::fs::read(&out).unwrap();
         assert_eq!(expected.get_or_insert_with(|| bytes.clone()), &bytes);
         let trace = trace_lines(&t, threads, &[a.clone(), b.clone()], &out, &["--trace-symbol=a"]);
@@ -192,7 +192,7 @@ fn eager_parse_batch_order_and_errors() {
         let mut expected = None;
         for threads in THREADS {
             let out = t.link(&inputs, &["--export=result", threads], BALD);
-            assert_eq!(t.execute(&out, "e.result()", "{}"), json!(42));
+            assert_eq!(execute_with(&out, "e.result()", "{}"), json!(42));
             let bytes = std::fs::read(&out).unwrap();
             assert_eq!(expected.get_or_insert_with(|| bytes.clone()), &bytes);
             assert_eq!(trace_lines(&t, threads, &inputs, &out, &["--trace-symbol=a"]), reference, "{inputs:?}");
@@ -247,7 +247,7 @@ fn parallel_lazy_archive_scan_order_and_errors() {
         let mut expected = None;
         for threads in THREADS {
             let out = t.link(&[&main, &archive], &["--export=result", threads], BALD);
-            assert_eq!(t.execute(&out, "e.result()", "{}"), json!(42));
+            assert_eq!(execute_with(&out, "e.result()", "{}"), json!(42));
             let bytes = std::fs::read(&out).unwrap();
             assert_eq!(expected.get_or_insert_with(|| bytes.clone()), &bytes);
         }
@@ -323,7 +323,7 @@ fn archive_parse_frontier_preserves_new_dependency_order() {
             args.extend(inputs(&archive));
             args.extend(argv(&[&"-o", &out]));
             let trace = t.run_ok(BALD, &args).stdout;
-            assert_eq!(t.execute(&out, "e.result()", "{}"), json!(42));
+            assert_eq!(execute_with(&out, "e.result()", "{}"), json!(42));
             let lines: Vec<&str> = trace.lines().collect();
             assert_eq!(lines[..2], [main.display().to_string(), helpers.display().to_string()]);
             assert_eq!(lines.len(), 5, "{trace}");
@@ -351,7 +351,7 @@ fn archive_parse_frontier_preserves_new_dependency_order() {
             args.extend(inputs(&archive));
             args.extend(argv(&[&"-o", &out]));
             let error = t.run(BALD, &args);
-            assert!(!error.ok);
+            assert!(!error.ok());
             assert!(error.stderr.contains(&name_of(&c)), "{}", error.stderr);
             assert!(error.stderr.contains("invalid relocation section index"), "{}", error.stderr);
             assert!(!error.stderr.contains(&name_of(&b)), "{}", error.stderr);
@@ -378,7 +378,7 @@ fn parallel_code_patching_matches_serial() {
             &format!("extern int a(void),value; int result(void){{{padding}return a()+value;}}"),
             target,
         );
-        let node: &[&str] = if wide { crate::w1_support::memory64_node_flags() } else { &[] };
+        let node: &[&str] = if wide { crate::harness::memory64_node_flags() } else { &[] };
         for mode in [&[][..], &["--emit-relocs"], &["--compress-relocations", "--strip-debug"]] {
             let mut flags = vec!["--export=result"];
             if wide {
@@ -386,11 +386,11 @@ fn parallel_code_patching_matches_serial() {
             }
             flags.extend(mode);
             let reference = t.link(&[&a, &b], &flags, Linker::Lld);
-            assert_eq!(t.execute_with(node, &reference, "e.result()", "{}"), json!(42));
+            assert_eq!(execute_flags(node, &reference, "e.result()", "{}"), json!(42));
             let mut expected = None;
             for threads in THREADS {
                 let out = t.link(&[&a, &b], &[&flags[..], &[threads]].concat(), BALD);
-                assert_eq!(t.execute_with(node, &out, "e.result()", "{}"), json!(42));
+                assert_eq!(execute_flags(node, &out, "e.result()", "{}"), json!(42));
                 let bytes = std::fs::read(&out).unwrap();
                 assert_eq!(expected.get_or_insert_with(|| bytes.clone()), &bytes, "{wide} {mode:?} {threads}");
             }

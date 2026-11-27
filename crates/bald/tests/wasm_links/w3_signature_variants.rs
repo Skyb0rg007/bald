@@ -2,7 +2,7 @@
 //! mismatches of definitions and imports, compared with wasm-ld.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{W, linkers, p, wide_flag, widths};
+use crate::harness::{W, differential_linkers, execute, execute_with, p, wide_flag, widths};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 use std::path::PathBuf;
@@ -47,7 +47,7 @@ fn duplicate_and_signature_errors_preserve_output() {
 fn variant_diagnostics_precede_ordinary_duplicates() {
     let Some(t) = W::new() else { return };
     for wide in widths() {
-        let target = [&["-O0"], crate::w3_support::wide_target(wide)].concat();
+        let target = [&["-O0"], crate::harness::wide_target(wide)].concat();
         let flags = wide_flag(wide);
         let a = t.obj("precedence_a", "int early(void){return 1;} int late(int x){return x;}", &target);
         let b = t.obj("precedence_b", "int early(void){return 2;} int late(void){return 3;}", &target);
@@ -72,7 +72,7 @@ fn variant_diagnostics_precede_ordinary_duplicates() {
                 }
                 let runtime =
                     if partial { t.link(&[&out], &[flags, &["--export=early"]].concat(), BALD) } else { out.clone() };
-                assert_eq!(t.execute(&runtime, "e.early()"), expected, "{wide} {partial} {policy}");
+                assert_eq!(execute(&runtime, "e.early()"), expected, "{wide} {partial} {policy}");
             }
         }
     }
@@ -119,7 +119,7 @@ fn competing_signature_definitions_match_wasm_ld() {
                 let results: Vec<_> = LINKERS
                     .map(|linker| {
                         let out = t.link(&inputs, &flags, linker);
-                        t.execute(
+                        execute(
                             &out,
                             "[... [\"good\",\"bad\",\"caller\"].filter(n=>e[n]).map(n=>{try{return e[n]()}catch(x){\
                              return x instanceof WebAssembly.RuntimeError?\"trap\":\"other\"}}),typeof e.value]",
@@ -190,7 +190,7 @@ fn competing_signature_pointers_and_three_variants_match_wasm_ld() {
                         let linked = t
                             .run(linker, &[&["--no-entry", "--export-all"], flags, &inputs, &["-o", p(&out)]].concat());
                         if linked.ok() {
-                            t.execute(
+                            execute(
                                 &out,
                                 "[... [\"a\",\"b\",\"c\"].map(n=>{try{return e[n]()}catch(x){return \"trap\"}}),\
                                  e.a_address(),e.b_address(),e.c_address()]",
@@ -228,13 +228,13 @@ fn signature_mismatch_stubs_keep_valid_callers() {
             let inputs = [p(&definition), p(&good), p(&bad), p(&other), "-o", p(&out)];
             let result = t.run_ok(linker, &[&["--no-entry"], &exports[..], flags, &inputs].concat());
             assert!(result.stderr.contains("function signature mismatch"), "{}", result.stderr);
-            assert_eq!(t.execute(&out, &expression), json!([42, 42, 0, true, true, true]), "{linker:?} {flags:?}");
+            assert_eq!(execute(&out, &expression), json!([42, 42, 0, true, true, true]), "{linker:?} {flags:?}");
         }
     }
     let result =
         t.run_ok(BALD, &["--no-entry", "--export=bad", "--no-warnings", p(&definition), p(&bad), "-o", p(&out)]);
     assert!(!result.stderr.contains("warning:"), "{}", result.stderr);
-    assert_eq!(t.execute(&out, &format!("[e.bad].{TRAPS}[0]")), true);
+    assert_eq!(execute(&out, &format!("[e.bad].{TRAPS}[0]")), true);
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn signature_mismatch_stubs_with_lto_and_partial_inputs() {
         let definition = t.obj("definition_lto", "int value(int x){return x+1;}", lto);
         for caller in [&bad, &bad_partial] {
             let out = t.link(&[&definition, caller], &["--export=value", "--export=bad"], BALD);
-            assert_eq!(t.execute(&out, &format!("[e.value(41),[e.bad].{TRAPS}[0]]")), json!([42, true]), "{lto:?}");
+            assert_eq!(execute(&out, &format!("[e.value(41),[e.bad].{TRAPS}[0]]")), json!([42, true]), "{lto:?}");
         }
     }
 }
@@ -266,16 +266,16 @@ fn signature_mismatch_partial_links_recover_in_final_links() {
         );
         let partial = t.path("signature-partial.o");
         let inputs = [p(&definition), p(&bad), "-o", p(&partial)];
-        for producer in linkers(wide) {
+        for producer in differential_linkers(wide) {
             let result = t.run_ok(producer, &[&["-r"], link_flags, &inputs].concat());
             assert!(result.stderr.contains("function signature mismatch"), "{}", result.stderr);
-            for consumer in linkers(wide) {
+            for consumer in differential_linkers(wide) {
                 for flags in STRIP {
                     let exports =
                         ["--export=value", "--export=bad", "--export=indirect", "--export=address", "--fatal-warnings"];
                     let out = t.link(&[&partial], &[link_flags, flags, &exports].concat(), consumer);
                     assert_eq!(
-                        t.execute(&out, &format!("[e.value(41),e.address(),... [e.bad,e.indirect].{TRAPS}]")),
+                        execute(&out, &format!("[e.value(41),e.address(),... [e.bad,e.indirect].{TRAPS}]")),
                         json!([42, 1, true, true]),
                         "{wide} {producer:?} {consumer:?} {flags:?}"
                     );
@@ -303,7 +303,7 @@ fn signature_mismatch_stubs_in_shared_modules_of_both_widths() {
             "extern int value(void); int bad(void){return value();} int (*p)(void)=value; int indirect(void){return p();}",
             &pic(wide),
         );
-        for linker in linkers(wide) {
+        for linker in differential_linkers(wide) {
             let out = t.link(
                 &[&definition, &bad],
                 &[&["--shared", "--export=__wasm_call_ctors"], wide_flag(wide)].concat(),
@@ -313,7 +313,9 @@ fn signature_mismatch_stubs_in_shared_modules_of_both_widths() {
                 t.shared_execute(
                     &out,
                     &format!("[a.value(41),b.value(41),... [a.bad,a.indirect,b.bad,b.indirect].{TRAPS}]"),
-                    wide
+                    "{}",
+                    wide,
+                    0,
                 ),
                 json!([42, 42, true, true, true, true]),
                 "{wide} {linker:?}"
@@ -341,13 +343,13 @@ fn address_only_signature_mismatch_is_no_mismatch() {
                     [&["--no-entry", "--fatal-warnings"], &flags[..], extra, &strs(&inputs), &["-o", p(&out)]].concat();
                 let result = t.run_ok(linker, &args);
                 assert!(!result.stderr.contains("signature mismatch"), "{}", result.stderr);
-                assert_eq!(t.execute(&out, expression), json!([42, true]), "{linker:?} {extra:?}");
+                assert_eq!(execute(&out, expression), json!([42, true]), "{linker:?} {extra:?}");
             }
             let partial = t.path("address-partial.o");
             t.run_ok(linker, &[&["-r", "--fatal-warnings"], &strs(&inputs)[..], &["-o", p(&partial)]].concat());
             for final_linker in LINKERS {
                 let out = t.link(&[&partial], &[&flags[..], &["--fatal-warnings"]].concat(), final_linker);
-                assert_eq!(t.execute(&out, expression), json!([42, true]), "{linker:?} {final_linker:?}");
+                assert_eq!(execute(&out, expression), json!([42, true]), "{linker:?} {final_linker:?}");
             }
         }
     }
@@ -359,7 +361,7 @@ fn address_only_signature_mismatch_in_shared_modules_of_both_widths() {
     for wide in widths() {
         let definition = t.obj("address_pic_def", "int value(int x){return x+1;}", &pic(wide));
         let caller = t.obj("address_pic_user", ADDRESS_USER, &pic(wide));
-        for linker in linkers(wide) {
+        for linker in differential_linkers(wide) {
             let out = t.path("address-shared.wasm");
             let args = [
                 &["--no-entry", "--shared", "--export=__wasm_call_ctors"],
@@ -370,7 +372,7 @@ fn address_only_signature_mismatch_in_shared_modules_of_both_widths() {
             let result = t.run_ok(linker, &args);
             assert!(!result.stderr.contains("signature mismatch"), "{}", result.stderr);
             assert_eq!(
-                t.shared_execute(&out, "[a.indirect(),b.indirect(),a.address()>0,b.address()>0]", wide),
+                t.shared_execute(&out, "[a.indirect(),b.indirect(),a.address()>0,b.address()>0]", "{}", wide, 0),
                 json!([42, 42, true, true]),
                 "{wide} {linker:?}"
             );
@@ -411,16 +413,12 @@ fn address_only_import_takes_the_direct_call_signature() {
     for inputs in [[&address, &same, &direct], [&direct, &same, &address], [&same, &direct, &address]] {
         for linker in LINKERS {
             let out = t.link(&inputs, &flags, linker);
-            assert_eq!(t.execute_with(&out, expression, imports), json!([42, 42, 42]), "{linker:?}");
+            assert_eq!(execute_with(&out, expression, imports), json!([42, 42, 42]), "{linker:?}");
             let partial = t.path("import-address-partial.o");
             t.run_ok(linker, &[&["-r", "--fatal-warnings"], &strs(&inputs)[..], &["-o", p(&partial)]].concat());
             for final_linker in LINKERS {
                 let out = t.link(&[&partial], &flags, final_linker);
-                assert_eq!(
-                    t.execute_with(&out, expression, imports),
-                    json!([42, 42, 42]),
-                    "{linker:?} {final_linker:?}"
-                );
+                assert_eq!(execute_with(&out, expression, imports), json!([42, 42, 42]), "{linker:?} {final_linker:?}");
             }
         }
     }
@@ -448,7 +446,7 @@ fn address_only_imports_without_direct_calls_take_the_first_signature() {
             for objects in [inputs.to_vec(), vec![&partial]] {
                 let flags = ["--allow-undefined", "--export=integer", "--export=empty", "--fatal-warnings"];
                 let out = t.link(&objects, &flags, linker);
-                assert_eq!(t.execute_with(&out, expression, "{env:{host:()=>42}}"), expected, "{linker:?}");
+                assert_eq!(execute_with(&out, expression, "{env:{host:()=>42}}"), expected, "{linker:?}");
             }
         }
     }
@@ -467,7 +465,7 @@ fn address_only_imports_in_shared_modules_of_both_widths() {
             &pic(wide),
         );
         for inputs in [[&address, &direct], [&direct, &address]] {
-            for linker in linkers(wide) {
+            for linker in differential_linkers(wide) {
                 let partial = t.path("callback-partial.o");
                 t.run_ok(linker, &[&["-r"], wide_flag(wide), &strs(&inputs), &["-o", p(&partial)]].concat());
                 for objects in [inputs.to_vec(), vec![&partial]] {
@@ -478,7 +476,7 @@ fn address_only_imports_in_shared_modules_of_both_widths() {
                     .concat();
                     let out = t.link(&objects, &flags, linker);
                     assert_eq!(
-                        t.shared_execute(&out, "[a.direct(),a.indirect(),b.direct(),b.indirect()]", wide),
+                        t.shared_execute(&out, "[a.direct(),a.indirect(),b.direct(),b.indirect()]", "{}", wide, 0),
                         json!([42, 42, 42, 42]),
                         "{wide} {linker:?}"
                     );
@@ -531,7 +529,7 @@ fn noinhibit_exec_keeps_the_last_duplicate_unless_multiple_definitions_are_allow
             ]
             .concat();
             let result = t.run_ok(linker, &args);
-            assert_eq!(t.execute(&out, "e.result()"), expected, "{linker:?} {extra:?}");
+            assert_eq!(execute(&out, "e.result()"), expected, "{linker:?} {extra:?}");
             assert_eq!(result.stderr.contains("duplicate symbol"), extra.is_empty(), "{linker:?} {extra:?}");
         }
         let result = t.run(linker, &["--no-entry", "--export=result", "--noinhibit-exec", p(&caller), "-o", p(&out)]);

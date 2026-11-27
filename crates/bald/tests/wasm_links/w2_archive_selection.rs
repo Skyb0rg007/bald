@@ -1,14 +1,15 @@
 #![cfg(target_os = "linux")]
 
-use crate::w2_support::{BALD, LLD, W, execute, execute_with, function_names, lto_helper, read};
+use crate::harness::{BALD, LLD, W, execute, execute_with, function_names, lto_helper, p, read};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 #[test]
 fn start_lib_lazy_native_and_bitcode() {
-    let Some(w) = W::new(&[]) else { return };
-    let mut entry = String::new();
+    let Some(w) = W::new() else { return };
+    let mut entry = PathBuf::new();
     for mode in [&[][..], &["-flto=full"], &["-flto=thin"]] {
         entry = w.obj("entry", "extern int middle(void); int result(void){return middle();}", mode);
         let middle = w.obj("middle", "extern int last(void); int middle(void){return last();}", mode);
@@ -22,29 +23,29 @@ fn start_lib_lazy_native_and_bitcode() {
                 if end {
                     inputs.push("--end-lib".into());
                 }
-                let inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
+                let inputs: Vec<&str> = inputs.iter().map(|input| p(input)).collect();
                 let combined = w.path("startlib.o");
                 let inputs = if partial {
-                    w.run(linker, &[&["-r"][..], &inputs, &["-o", &combined]].concat());
-                    vec![combined.as_str()]
+                    w.run_ok(linker, &[&["-r"][..], &inputs, &["-o", p(&combined)]].concat());
+                    vec![p(&combined)]
                 } else {
                     inputs
                 };
                 let out = w.path("startlib.wasm");
-                w.run(linker, &[&["--no-entry", "--export=result"][..], &inputs, &["-o", &out]].concat());
+                w.run_ok(linker, &[&["--no-entry", "--export=result"][..], &inputs, &["-o", p(&out)]].concat());
                 assert_eq!(execute(&out, "e.result()"), json!(42), "{mode:?} {linker:?} {partial} {end}");
             }
         }
     }
     for linker in [BALD, LLD] {
-        let stray = w.fail(linker, &[&entry, "--end-lib", "-o", &w.path("stray.wasm")]);
+        let stray = w.fail(linker, &[p(&entry), "--end-lib", "-o", p(&w.path("stray.wasm"))]);
         assert!(stray.stderr.contains("stray --end-lib"), "{linker:?}: {}", stray.stderr);
     }
 }
 
 #[test]
 fn lazy_archive_transitive_and_unused_member() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let a = w.obj("a", "extern int middle(void); int result(void) { return middle(); }", &[]);
     let b = w.obj("b", "extern int last(void); int middle(void) { return last(); }", &[]);
     let c = w.obj("long_archive_member_name", "int last(void) { return 42; }", &[]);
@@ -60,7 +61,7 @@ const HOOK_IMPORTS: &str = "(()=>{globalThis.calls=[];return {env:{hook:v=>calls
 /// them.
 #[test]
 fn archive_member_constructors_need_a_live_definition() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let lib = w.obj(
         "ctor_lib",
         "int def_fn(void); int lib_func(void) { return 1; } int unused_lib_func(void) { return def_fn(); }",
@@ -75,18 +76,18 @@ fn archive_member_constructors_need_a_live_definition() {
     let archive = w.archive("libctors.a", &[&lib, &ctor]);
     let only_lib = "int lib_func(void); int result(void) { return lib_func(); }";
     for (source, inputs, expected) in [
-        (only_lib, &[archive.as_str()][..], json!([1, []])),
-        (only_lib, &["--whole-archive", &archive, "--no-whole-archive"], json!([1, [99]])),
+        (only_lib, &[p(&archive)][..], json!([1, []])),
+        (only_lib, &["--whole-archive", p(&archive), "--no-whole-archive"], json!([1, [99]])),
         (
             "int lib_func(void), def_fn(void); int result(void) { return lib_func() + def_fn(); }",
-            &[&archive],
+            &[p(&archive)],
             json!([3, [99]]),
         ),
     ] {
         let main = w.obj("ctor_main", source, &[]);
         for linker in [BALD, LLD] {
             let out = w.link(
-                &[&[main.as_str()][..], inputs].concat(),
+                &[&[p(&main)][..], inputs].concat(),
                 &["--export=result", "--export=__wasm_call_ctors", "--allow-undefined"],
                 linker,
             );
@@ -101,7 +102,7 @@ fn archive_member_constructors_need_a_live_definition() {
 /// keeps that static only once the member is live.
 #[test]
 fn local_no_strip_does_not_make_archive_member_live() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let lib = w.obj(
         "used_lib",
         "int dead_fn(void); int lib_func(void) { return 1; } int unused_lib_func(void) { return dead_fn(); }",
@@ -142,7 +143,7 @@ fn local_no_strip_does_not_make_archive_member_live() {
 /// does not keep NAME alive for garbage collection.
 #[test]
 fn undefined_option_extracts_without_rooting() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let caller = w.obj("u_caller", "int result(void) { return 42; }", &[]);
     let member = w.obj(
         "u_member",
@@ -153,7 +154,7 @@ fn undefined_option_extracts_without_rooting() {
     let archive = w.archive("u.a", &[&member]);
     for inputs in [[&caller, &archive], [&caller, &member]] {
         for linker in [BALD, LLD] {
-            let out = w.link(&inputs.map(String::as_str), &["--export=result", "-u", "helper"], linker);
+            let out = w.link(&inputs, &["--export=result", "-u", "helper"], linker);
             assert_eq!(execute(&out, "[e.result(), e.extracted()]"), json!([42, 21]), "{linker:?} {inputs:?}");
             assert!(!function_names(&out).values().any(|name| name == "helper"), "{linker:?} {inputs:?}");
         }
@@ -162,13 +163,13 @@ fn undefined_option_extracts_without_rooting() {
 
 #[test]
 fn archive_member_order_with_multiple_unresolved_symbols() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let caller =
         w.obj("caller", "extern int a(void),b(void),chosen(void); int result(void){return a()+b()+chosen();}", &[]);
     let a = w.obj("first", "__attribute__((weak,noinline)) int chosen(void){return 21;} int a(void){return 21;}", &[]);
     let b = w.obj("second", "__attribute__((weak,noinline)) int chosen(void){return 99;} int b(void){return 0;}", &[]);
     for (index, (members, expected)) in [([&a, &b], 42), ([&b, &a], 120)].into_iter().enumerate() {
-        let archive = w.archive(&format!("order{index}.a"), &members.map(String::as_str));
+        let archive = w.archive(&format!("order{index}.a"), &members);
         // Several members are eligible at once. A symbol index must retain
         // bald's member encounter order, including weak-definition choice.
         for roots in [&[][..], &["-ua", "-ub"], &["-ub", "-ua"]] {
@@ -180,12 +181,12 @@ fn archive_member_order_with_multiple_unresolved_symbols() {
 
 #[test]
 fn bsd_and_thin_archives() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let a = w.obj("a", "extern int helper(void); int result(void) { return helper(); }", &[]);
     let b = w.obj("helper_with_a_long_member_name", "int helper(void) { return 42; }", &[]);
     for (style, flags) in [("bsd", &["--format=bsd", "rcs"][..]), ("thin", &["rcsT"])] {
         let archive = w.path(&format!("{style}.a"));
-        w.ar(&[flags, &[&archive, &b]].concat());
+        w.llvm_ar(&[flags, &[p(&archive), p(&b)]].concat());
         w.compare(&[&a, &archive], &["--export=result"], "e.result()", json!(42));
     }
 }
@@ -194,11 +195,11 @@ fn bsd_and_thin_archives() {
 /// requiring a large compiler workload. Only one helper is extracted.
 #[test]
 fn shared_archive_pool_extracts_one_of_many_members() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let a = w.obj("a", "extern int helper(void); int result(void) { return helper(); }", &[]);
     let b = w.obj("b", "int helper(void) { return 42; }", &[]);
     let archive = w.path("many.a");
-    w.ar(&[&["qc", archive.as_str()][..], &vec![b.as_str(); 70]].concat());
+    w.llvm_ar(&[&["qc", p(&archive)][..], &vec![p(&b); 70]].concat());
     for threads in ["--threads=1", "--threads=2"] {
         let out = w.link(&[&a, &archive], &["--export=result", threads], BALD);
         assert_eq!(execute(&out, "e.result()"), json!(42));
@@ -213,7 +214,7 @@ fn shared_archive_pool_extracts_one_of_many_members() {
 /// variables, and against a native definition.
 #[test]
 fn equally_weak_definitions_keep_the_first_met() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let sources = [
         (
             "first",
@@ -235,7 +236,7 @@ fn equally_weak_definitions_keep_the_first_met() {
     ];
     let mut results = Vec::new();
     for bitcode in [&[][..], &["main"], &["first", "second"], &["second"], &["main", "first", "second"]] {
-        let objects: BTreeMap<&str, String> = sources
+        let objects: BTreeMap<&str, PathBuf> = sources
             .iter()
             .map(|&(name, source)| {
                 let lto = bitcode.contains(&name);
@@ -245,11 +246,11 @@ fn equally_weak_definitions_keep_the_first_met() {
             .collect();
         let (first, second, main) = (&objects["first"], &objects["second"], &objects["main"]);
         for members in [[first, second], [second, first]] {
-            let archive = w.archive("weak_met.a", &members.map(String::as_str));
+            let archive = w.archive("weak_met.a", &members);
             for inputs in [
-                vec![main.as_str(), &archive],
-                vec![&archive, main],
-                vec![main, "--start-lib", members[0], members[1], "--end-lib"],
+                vec![p(main), p(&archive)],
+                vec![p(&archive), p(main)],
+                vec![p(main), "--start-lib", p(members[0]), p(members[1]), "--end-lib"],
             ] {
                 let expected = execute(&w.link(&inputs, &["--export=result"], LLD), "e.result()");
                 let out = w.link(&inputs, &["--export=result"], BALD);
@@ -279,7 +280,7 @@ fn lazy_variants(
     variants.push(names.clone());
     let mut results = BTreeSet::new();
     for bitcode in &variants {
-        let objects: BTreeMap<&str, String> = sources
+        let objects: BTreeMap<&str, PathBuf> = sources
             .iter()
             .map(|&(name, source)| {
                 let lto = bitcode.contains(&name);
@@ -287,19 +288,19 @@ fn lazy_variants(
                 (name, w.obj(&label, source, if lto { &["-flto"] } else { &[] }))
             })
             .collect();
-        let member_paths: Vec<&str> = members.iter().map(|m| objects[m].as_str()).collect();
+        let member_paths: Vec<&str> = members.iter().map(|m| p(&objects[m])).collect();
         let archive = w.archive(&format!("{prefix}.a"), &member_paths);
         for order in orders {
             let mut inputs: Vec<&str> = Vec::new();
             for name in *order {
                 match *name {
-                    "lib" => inputs.push(&archive),
+                    "lib" => inputs.push(p(&archive)),
                     "start-lib" => {
                         inputs.push("--start-lib");
                         inputs.extend(&member_paths);
                         inputs.push("--end-lib");
                     }
-                    name => inputs.push(&objects[name]),
+                    name => inputs.push(p(&objects[name])),
                 }
             }
             let expected = execute(&w.link(&inputs, &["--export=result"], LLD), "e.result()");
@@ -323,7 +324,7 @@ fn lazy_variants(
 /// extract.
 #[test]
 fn reference_extracts_before_a_later_weak_definition() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let sources = [
         ("member", "int value(void) { return 1; } int data = 2;"),
         ("main", "int value(void); extern int data; int result(void) { return value() * 10 + data; }"),
@@ -348,7 +349,7 @@ fn reference_extracts_before_a_later_weak_definition() {
 /// defines `x`, whether or not a weak `y` comes later.
 #[test]
 fn member_extracted_first_leaves_other_providers_lazy() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let sources = [
         ("p", "int x(void) { return 10; }"),
         ("n", "int y(void) { return 1; } int x(void) { return 20; }"),
@@ -366,7 +367,7 @@ fn member_extracted_first_leaves_other_providers_lazy() {
 /// traps the bitcode module's mismatched call.
 #[test]
 fn weak_native_definition_wins_over_mismatched_bitcode() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     if !lto_helper() {
         return;
     }
@@ -382,7 +383,7 @@ fn weak_native_definition_wins_over_mismatched_bitcode() {
     );
     let expression = "[(()=>{try{return e.narrow()}catch(_){return \"trap\"}})(),e.wide()]";
     for order in [[&bitcode, &native], [&native, &bitcode]] {
-        let out = w.link(&order.map(String::as_str), &["--export=narrow", "--export=wide"], BALD);
+        let out = w.link(&order, &["--export=narrow", "--export=wide"], BALD);
         assert_eq!(execute(&out, expression), json!(["trap", 103]), "{order:?}");
     }
 }

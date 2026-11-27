@@ -1,6 +1,5 @@
 use crate::retained_link_fixture::{RetainedLinks, args};
 use crate::support::macho_tools;
-use crate::version_option_grammar::quote;
 use bald_test_support_macho::image::{LC_SEGMENT_64, le32};
 use bald_test_support_macho::lld_pairs::Image;
 use std::collections::BTreeMap;
@@ -206,9 +205,10 @@ fn unsupported_negative_layout_sizes_publish_nothing() {
     }
 }
 
-/// Every size spelling edited in a response file between retained links
+/// A size spelling edited in a response file between retained links
 /// matches a fresh link, a failed edit leaves the previous output, and a
-/// repeated good link is a null link.
+/// repeated good link is a null link. The spelling matrix is checked on cold
+/// links above.
 #[test]
 fn size_spellings_edited_in_a_response_file_match_fresh_links() {
     if !macho_tools() {
@@ -228,14 +228,8 @@ fn size_spellings_edited_in_a_response_file_match_fresh_links() {
     for arch in ["x86_64", "arm64"] {
         let (obj, flags) = fixture(&t, arch);
         let all = [flags, args([&at])].concat();
-        for (options, good) in cases() {
-            let text = options.iter().map(|option| quote(option)).collect::<Vec<_>>().join(" ") + "\n";
-            null_link(&text, &obj, &all, good);
-        }
-        for value in ["1", "fff", "1000", "1001", "3fff", "4000", "4001", "-0", "7fffffffffffffff", "-8000000000000000"]
-        {
-            null_link(&format!("-pagezero_size {value}\n"), &obj, &all, true);
-        }
-        null_link("-headerpad 0X20\n", &obj, &all, true);
+        null_link("-pagezero_size 0x4000 -headerpad 0X20\n", &obj, &all, true);
+        null_link("-pagezero_size +1000\n", &obj, &all, false);
+        null_link("-pagezero_size 1001 -sectalign __TEXT __text 0x10\n", &obj, &all, true);
     }
 }

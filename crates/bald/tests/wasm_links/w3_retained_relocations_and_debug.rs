@@ -2,7 +2,7 @@
 //! data-segment merging and debug-string merging, compared with wasm-ld.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{W, names_by_index, p, run_command, tool, wide_flag, wide_target, widths};
+use crate::harness::{W, execute, execute_with, function_names, p, run_command, tool, wide_flag, wide_target, widths};
 use bald_test_support_wasm_objects::{LINKERS, Linker, custom, read_u};
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -63,7 +63,7 @@ fn emit_relocs_lists_shared_undefined_symbols_once() {
             let count = dump.lines().filter(|l| l.starts_with(char::is_whitespace) && l.trim_start() == wanted).count();
             assert_eq!(count, 1, "{linker:?} {symbol}");
         }
-        assert_eq!(t.execute_with(&out, "e.a(20)", "{env:{ext:x=>1}}"), 22);
+        assert_eq!(execute_with(&out, "e.a(20)", "{env:{ext:x=>1}}"), 22);
     }
 }
 
@@ -99,7 +99,7 @@ fn linking_metadata(out: &std::path::Path, listing: &str) -> BTreeMap<u8, Linkin
         sections.insert(6, Linking::InitFuncs(init));
     }
     if let Some(Linking::Raw(encoded)) = sections.get(&7) {
-        let names = names_by_index(out);
+        let names = function_names(out);
         let (count, mut pos) = read_u(encoded, 0);
         let mut groups = BTreeMap::new();
         for _ in 0..count {
@@ -206,7 +206,7 @@ fn emit_relocs_outputs_stay_readable_by_llvm() {
                     &[&["--export=result", "--emit-relocs"], wide_flag(wide), flags].concat(),
                     linker,
                 );
-                assert_eq!(t.execute(&out, "e.result()"), 42);
+                assert_eq!(execute(&out, "e.result()"), 42);
                 let probe = run_command(Command::new("llvm-readobj").args(["--relocations", "--symbols", p(&out)]));
                 if linker == LLD && wide && !flags.is_empty() && !probe.ok() {
                     // The reference retains invalid compressed memory64 offsets.
@@ -237,7 +237,7 @@ fn emit_relocs_outputs_stay_readable_by_llvm() {
                 t.link(&[&pic], &[&["--shared", "--export-all", "--emit-relocs"], wide_flag(wide)].concat(), linker);
             readobj(&out);
             tool("obj2yaml", &[p(&out)]);
-            assert_eq!(t.shared_execute(&out, "a.result()", wide), 42, "{wide} {linker:?}");
+            assert_eq!(t.shared_execute(&out, "a.result()", "{}", wide, 0), 42, "{wide} {linker:?}");
         }
     }
 }
@@ -258,7 +258,7 @@ fn partial_links_keep_data_segments_separate_unless_the_last_option_merges() {
             let partial = t.partial(&[&obj], flags, linker);
             for consumer in LINKERS {
                 let out = t.link(&[&partial], &["--export=result", "--strip-all"], consumer);
-                assert_eq!(t.execute(&out, "e.result()"), 42);
+                assert_eq!(execute(&out, "e.result()"), 42);
                 sizes.insert((label, consumer == LLD), std::fs::metadata(&out).unwrap().len());
             }
         }
@@ -281,7 +281,7 @@ fn debug_strings_merge_at_higher_optimization_levels() {
         let mut sizes = Vec::new();
         for level in ["-O0", "-O1", "-O2"] {
             let out = t.link(&[&a, &b], &["--export=result", level], linker);
-            assert_eq!(t.execute(&out, "e.result()"), 42);
+            assert_eq!(execute(&out, "e.result()"), 42);
             assert!(tool("llvm-dwarfdump", &["--verify", p(&out)]).stdout.contains("No errors."));
             let dump = tool("llvm-dwarfdump", &["--debug-info", p(&out)]).stdout;
             assert!(dump.contains("twice") && dump.contains("result"), "{linker:?} {level}");
@@ -292,7 +292,7 @@ fn debug_strings_merge_at_higher_optimization_levels() {
         for consumer in LINKERS {
             let out = t.link(&[&partial], &["--export=result"], consumer);
             assert!(tool("llvm-dwarfdump", &["--verify", p(&out)]).stdout.contains("No errors."));
-            assert_eq!(t.execute(&out, "e.result()"), 42);
+            assert_eq!(execute(&out, "e.result()"), 42);
         }
     }
 }

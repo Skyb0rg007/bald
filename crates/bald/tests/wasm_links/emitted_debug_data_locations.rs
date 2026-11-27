@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-use crate::w4_support::W4;
+use crate::harness::W;
 use bald_test_support_wasm_objects::Linker;
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -28,7 +28,7 @@ fn locations(out: &std::path::Path) -> BTreeMap<String, u64> {
 /// warm incremental bald link follows; collected data takes the tombstone.
 #[test]
 fn debug_locations_of_kept_and_collected_data_match_wasm_ld() {
-    let Some(t) = W4::new(&["llvm-dwarfdump"]) else { return };
+    let Some(t) = W::with(&["llvm-dwarfdump"]) else { return };
     let cache = t.path("cache");
     for wide in [false, true] {
         let target = if wide { "--target=wasm64-unknown-unknown" } else { "--target=wasm32-unknown-unknown" };

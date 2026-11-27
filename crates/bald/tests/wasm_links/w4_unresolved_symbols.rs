@@ -2,14 +2,15 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
+use crate::harness::{W, diagnostics, execute_with, run_command, trapped};
 use crate::support::names;
-use crate::w4_support::{LINKERS, W4, diagnostics, execute, stderr, trapped};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::{Linker, node_runs_wasm64};
 use serde_json::{Value, json};
 
 #[test]
 fn unresolved_symbol_policies() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "missing",
         "extern int absent; extern int missing(void); int *pointer=&absent+3; \
@@ -20,16 +21,16 @@ fn unresolved_symbol_policies() {
     let flags = ["--export=address", "--export=call"];
     let with = |extra: &'static str| [&flags[..], &[extra]].concat();
     let expression = format!("[e.address(),{}]", trapped("e.call()"));
-    t.compare(&inputs, &with("--unresolved-symbols=ignore-all"), &expression, json!([0, true]), "{}");
+    t.compare_with(&inputs, &with("--unresolved-symbols=ignore-all"), &expression, json!([0, true]), "{}");
     let host = "{env:{missing:()=>42}}";
-    t.compare(&inputs, &with("--allow-undefined"), "[e.address(),e.call()]", json!([0, 42]), host);
+    t.compare_with(&inputs, &with("--allow-undefined"), "[e.address(),e.call()]", json!([0, 42]), host);
     let failed = t.try_link(Linker::Bald, &inputs, &with("--import-undefined"), &t.path("bad.wasm"));
-    assert!(!failed.status.success());
-    assert!(stderr(&failed).contains("undefined symbol: absent"));
+    assert!(!failed.ok());
+    assert!(failed.stderr.contains("undefined symbol: absent"));
     let allowed = t.path("allowed.txt");
     std::fs::write(&allowed, "missing\nabsent\n").unwrap();
     let file = format!("--allow-undefined-file={}", allowed.display());
-    t.compare(&inputs, &[&flags[..], &[&file]].concat(), "[e.address(),e.call()]", json!([0, 42]), host);
+    t.compare_with(&inputs, &[&flags[..], &[&file]].concat(), "[e.address(),e.call()]", json!([0, 42]), host);
 }
 
 /// As in wasm-ld, an ignored strong reference's address is a table slot
@@ -37,7 +38,7 @@ fn unresolved_symbol_policies() {
 /// it, even weakly; a weak-only one stays null.
 #[test]
 fn ignored_undefined_function_addresses() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "ignored_a",
         "__attribute__((weak)) int x(void); __attribute__((weak)) int wk(void); long pa(void) { return (long)&x; } \
@@ -59,14 +60,24 @@ fn ignored_undefined_function_addresses() {
         for inputs in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
             let mut flags: Vec<&str> = exports.iter().map(String::as_str).collect();
             flags.push(policy);
-            let results: Vec<Value> =
-                LINKERS.iter().map(|&linker| execute(&t.link(&inputs, &flags, linker), expression, "{}")).collect();
+            let results: Vec<Value> = LINKERS
+                .iter()
+                .map(|&linker| execute_with(&t.link(&inputs, &flags, linker), expression, "{}"))
+                .collect();
             assert_eq!(results[0], results[1], "{policy} {inputs:?}");
             let bald = results[0].as_array().unwrap();
             assert_eq!(bald[1], 0);
             assert!([0, 2, 3, 4, 5].iter().all(|&i| bald[i].as_i64().unwrap() > 0), "{bald:?}");
             assert_eq!(bald[0], bald[2]);
             assert_eq!(bald[6..], [json!(true), json!(true)]);
+        }
+    }
+    // Two strong references from different objects share one address.
+    let c = t.obj("ignored_c", "int x(void); long pc(void) { return (long)&x; }", &[]);
+    for policy in ["--unresolved-symbols=ignore-all", "--warn-unresolved-symbols"] {
+        for linker in LINKERS {
+            let out = t.link(&[b.clone(), c.clone()], &["--export=pb", "--export=pc", policy], linker);
+            assert_eq!(execute_with(&out, "e.pb()===e.pc()", "{}"), true, "{linker:?} {policy}");
         }
     }
     // wasm-ld names these stubs for what they are, not for the symbol.
@@ -85,7 +96,7 @@ fn ignored_undefined_function_addresses() {
 /// its address is then null everywhere.
 #[test]
 fn ignored_undefined_function_slot_follows_scan_order() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let one = t.obj("scan_one", "int f(void); int cg(void){return f();} long pa(void){return (long)&f;}", &[]);
     let call = t.obj("scan_call", "int f(void); int cc(void){return f();}", &[]);
     let weak = t.obj("scan_weak", "__attribute__((weak)) int f(void); int cw(void){return f?f():-1;}", &[]);
@@ -116,8 +127,10 @@ fn ignored_undefined_function_slot_follows_scan_order() {
         for (inputs, expected) in &cases {
             let mut flags: Vec<&str> = exports.iter().map(String::as_str).collect();
             flags.push(policy);
-            let results: Vec<Value> =
-                LINKERS.iter().map(|&linker| execute(&t.link(inputs, &flags, linker), &expression, "{}")).collect();
+            let results: Vec<Value> = LINKERS
+                .iter()
+                .map(|&linker| execute_with(&t.link(inputs, &flags, linker), &expression, "{}"))
+                .collect();
             assert_eq!(results[0], results[1], "{policy} {inputs:?}");
             for (key, value) in expected.as_object().unwrap() {
                 assert_eq!(&results[0][key], value, "{policy} {inputs:?} {key}");
@@ -132,7 +145,7 @@ fn ignored_undefined_function_slot_follows_scan_order() {
 /// elsewhere shares its import and its address, as in wasm-ld.
 #[test]
 fn weak_reference_to_imported_function() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "weak_import_a",
         "__attribute__((weak)) int x(void); long pa(void) { return (long)&x; } int ca(void) { return &x ? x() : 0; }",
@@ -148,7 +161,7 @@ fn weak_reference_to_imported_function() {
     for policy in policies {
         for inputs in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
             let flags = [&["--export=pa", "--export=pb", "--export=pd", "--export=ca"], policy].concat();
-            t.compare(&inputs, &flags, "[e.pa(),e.pb(),e.pd(),e.ca()]", json!([1, 1, 1, 42]), "{env:{x:()=>42}}");
+            t.compare_with(&inputs, &flags, "[e.pa(),e.pb(),e.pd(),e.ca()]", json!([1, 1, 1, 42]), "{env:{x:()=>42}}");
         }
     }
 }
@@ -157,7 +170,7 @@ fn weak_reference_to_imported_function() {
 /// strongly, even from code that garbage collection then drops.
 #[test]
 fn dead_strong_reference_makes_symbol_strong() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let weak = t.obj(
         "dead_strong_weak",
         "__attribute__((weak)) int f(void); long pa(void){return (long)&f;} int ca(void){return &f ? f() : -1;}",
@@ -171,7 +184,7 @@ fn dead_strong_reference_makes_symbol_strong() {
             let flags = ["--export=pa", "--export=ca", "--export=live", policy];
             let results: Vec<Value> = LINKERS
                 .iter()
-                .map(|&linker| execute(&t.link(&inputs, &flags, linker), expression, "{env:{f:()=>7}}"))
+                .map(|&linker| execute_with(&t.link(&inputs, &flags, linker), expression, "{env:{f:()=>7}}"))
                 .collect();
             assert_eq!(results[0], results[1], "{policy} {inputs:?}");
             assert!(results[0][0].as_i64().unwrap() > 0, "{policy} {inputs:?}");
@@ -189,8 +202,8 @@ fn dead_strong_reference_makes_symbol_strong() {
             &["--export=pd", "--export=live"],
             &t.path("dead_strong.wasm"),
         );
-        assert!(!result.status.success(), "{linker:?}");
-        assert!(stderr(&result).contains("undefined symbol: d"), "{linker:?}");
+        assert!(!result.ok(), "{linker:?}");
+        assert!(result.stderr.contains("undefined symbol: d"), "{linker:?}");
     }
 }
 
@@ -198,7 +211,7 @@ fn dead_strong_reference_makes_symbol_strong() {
 /// imports; globals, tables and tags still follow the unresolved policy.
 #[test]
 fn import_undefined_covers_only_functions() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let body = ".functype run () -> (i32)\n.section .text.run,\"\",@\n.globl run\n.type run,@function\nrun:\n\
                 .functype run () -> (i32)\n";
     let cases: [(&str, &str, &str, &str, &[&str]); 3] = [
@@ -218,9 +231,9 @@ fn import_undefined_covers_only_functions() {
             for (flags, success, warning) in variants {
                 let all = [&["--export=run"], flags].concat();
                 let result = t.try_link(linker, std::slice::from_ref(&obj), &all, &t.path("undefined.wasm"));
-                let text = stderr(&result);
+                let text = &result.stderr;
                 let context = format!("{kind} {linker:?} {flags:?}: {text}");
-                assert_eq!(result.status.success(), success, "{context}");
+                assert_eq!(result.ok(), success, "{context}");
                 if warning || !success {
                     assert!(text.contains(&format!("undefined symbol: {symbol}")), "{context}");
                 }
@@ -232,7 +245,7 @@ fn import_undefined_covers_only_functions() {
 
 #[test]
 fn unresolved_warnings_and_fatal_output_preservation() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.obj(
         "warning",
         "extern int missing(void); extern int absent; int call(void){return missing();} \
@@ -245,27 +258,27 @@ fn unresolved_warnings_and_fatal_output_preservation() {
     let with = |extra: &[&'static str]| [&flags[..], extra].concat();
     for linker in LINKERS {
         let result = t.try_link(linker, &inputs, &flags, &out);
-        assert!(result.status.success(), "{linker:?}");
-        let text = stderr(&result);
+        assert!(result.ok(), "{linker:?}");
+        let text = result.stderr;
         for needle in ["warning:", "undefined symbol: missing", "undefined symbol: absent"] {
             assert!(text.contains(needle), "{linker:?}: {text}");
         }
-        assert_eq!(execute(&out, &format!("[e.address(),{}]", trapped("e.call()")), "{}"), json!([0, true]));
+        assert_eq!(execute_with(&out, &format!("[e.address(),{}]", trapped("e.call()")), "{}"), json!([0, true]));
         std::fs::write(&out, b"previous output").unwrap();
         let failed = t.try_link(linker, &inputs, &with(&["--fatal-warnings"]), &out);
-        assert!(!failed.status.success(), "{linker:?}");
+        assert!(!failed.ok(), "{linker:?}");
         assert_eq!(std::fs::read(&out).unwrap(), b"previous output");
         let result = t.try_link(linker, &inputs, &with(&["--fatal-warnings", "--no-fatal-warnings"]), &out);
-        assert!(result.status.success(), "{linker:?}");
+        assert!(result.ok(), "{linker:?}");
     }
     let result = t.try_link(Linker::Bald, &inputs, &with(&["--fatal-warnings", "--no-warnings"]), &out);
-    assert!(result.status.success());
-    assert!(!stderr(&result).contains("warning:"));
+    assert!(result.ok());
+    assert!(!result.stderr.contains("warning:"));
 }
 
 #[test]
 fn warning_policy_precedence() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.obj("policy_warning", "extern int missing(void); int call(void){return missing();}", &[]);
     let cases: [(&[&str], bool, bool); 9] = [
         (&["--warn-unresolved-symbols"], true, true),
@@ -282,16 +295,16 @@ fn warning_policy_precedence() {
         for (flags, success, warning) in cases {
             let all = [&["--export=call"], flags].concat();
             let result = t.try_link(linker, std::slice::from_ref(&obj), &all, &t.path("policy.wasm"));
-            let context = format!("{linker:?} {flags:?}: {}", stderr(&result));
-            assert_eq!(result.status.success(), success, "{context}");
-            assert_eq!(stderr(&result).contains("warning:"), warning, "{context}");
+            let context = format!("{linker:?} {flags:?}: {}", result.stderr);
+            assert_eq!(result.ok(), success, "{context}");
+            assert_eq!(result.stderr.contains("warning:"), warning, "{context}");
         }
     }
 }
 
 #[test]
 fn allow_undefined_overrides_warning_policy() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj =
         t.obj("allow_warning", "extern int absent; unsigned long address(void){return (unsigned long)&absent;}", &[]);
     for linker in LINKERS {
@@ -302,16 +315,16 @@ fn allow_undefined_overrides_warning_policy() {
             let out = t.path("allow.wasm");
             let flags = [&["--export=address", "--warn-unresolved-symbols", "--fatal-warnings"][..], &order].concat();
             let result = t.try_link(linker, std::slice::from_ref(&obj), &flags, &out);
-            assert!(result.status.success(), "{linker:?} {order:?}");
-            assert!(!stderr(&result).contains("warning:"), "{linker:?} {order:?}");
-            assert_eq!(execute(&out, "e.address()", "{}"), 0);
+            assert!(result.ok(), "{linker:?} {order:?}");
+            assert!(!result.stderr.contains("warning:"), "{linker:?} {order:?}");
+            assert_eq!(execute_with(&out, "e.address()", "{}"), 0);
         }
     }
 }
 
 #[test]
 fn warning_liveness_and_allow_lists() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.obj(
         "warning_live",
         "extern int dead(void); int unused(void){return dead();}
@@ -326,15 +339,15 @@ fn warning_liveness_and_allow_lists() {
         let out = t.path("allowed.wasm");
         let flags = ["--export=result", "--warn-unresolved-symbols", "--fatal-warnings", &file];
         let result = t.try_link(linker, std::slice::from_ref(&obj), &flags, &out);
-        assert!(result.status.success(), "{linker:?}: {}", stderr(&result));
-        assert!(!stderr(&result).contains("warning:"), "{linker:?}");
-        assert_eq!(execute(&out, "e.result()", "{env:{host:()=>42}}"), 42);
+        assert!(result.ok(), "{linker:?}: {}", result.stderr);
+        assert!(!result.stderr.contains("warning:"), "{linker:?}");
+        assert_eq!(execute_with(&out, "e.result()", "{env:{host:()=>42}}"), 42);
     }
 }
 
 #[test]
 fn warning_lto_partial_and_memory64() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     for flags in [&[][..], &["-flto"], &["-flto=thin"], &["--target=wasm64-unknown-unknown"]] {
         let wide = flags.first().is_some_and(|flag| flag.starts_with("--target"));
         if wide && !node_runs_wasm64() {
@@ -346,9 +359,9 @@ fn warning_lto_partial_and_memory64() {
             let out = t.path("mode.wasm");
             let all = [width, &["--export=call", "--warn-unresolved-symbols"]].concat();
             let result = t.try_link(Linker::Bald, &inputs, &all, &out);
-            assert!(result.status.success(), "{flags:?}");
-            assert_eq!(stderr(&result).matches("undefined symbol: missing").count(), 1, "{flags:?} {inputs:?}");
-            assert_eq!(execute(&out, &trapped("e.call()"), "{}"), true, "{flags:?}");
+            assert!(result.ok(), "{flags:?}");
+            assert_eq!(result.stderr.matches("undefined symbol: missing").count(), 1, "{flags:?} {inputs:?}");
+            assert_eq!(execute_with(&out, &trapped("e.call()"), "{}"), true, "{flags:?}");
         }
     }
 }
@@ -358,7 +371,7 @@ fn warning_lto_partial_and_memory64() {
 /// fails otherwise. A missing entry is an error under every policy.
 #[test]
 fn missing_export_follows_the_unresolved_symbol_policy() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj("missing_export", "int f(int x) { return x + 1; }", &[]);
     let cases: [(&[&str], bool); 7] = [
         (&["--allow-undefined"], true),
@@ -374,23 +387,23 @@ fn missing_export_follows_the_unresolved_symbol_policy() {
         for linker in LINKERS {
             let all = [&["--export=f", "--export=absent"], flags].concat();
             let p = t.try_link(linker, std::slice::from_ref(&a), &all, &out);
-            let context = format!("{flags:?} {linker:?}: {}", stderr(&p));
-            assert_eq!(p.status.success(), linked, "{context}");
+            let context = format!("{flags:?} {linker:?}: {}", p.stderr);
+            assert_eq!(p.ok(), linked, "{context}");
             if linked {
-                assert_eq!(execute(&out, "['f' in e, 'absent' in e]", "{}"), json!([true, false]), "{context}");
-                assert_eq!(flags.contains(&"--warn-unresolved-symbols"), stderr(&p).contains("absent"), "{context}");
+                assert_eq!(execute_with(&out, "['f' in e, 'absent' in e]", "{}"), json!([true, false]), "{context}");
+                assert_eq!(flags.contains(&"--warn-unresolved-symbols"), p.stderr.contains("absent"), "{context}");
             } else {
-                assert!(stderr(&p).contains("symbol exported via --export not found: absent"), "{context}");
+                assert!(p.stderr.contains("symbol exported via --export not found: absent"), "{context}");
             }
             let mut args: Vec<&OsStr> = vec![OsStr::new("--entry=absent")];
             args.extend(flags.iter().map(OsStr::new));
             args.extend([a.as_os_str(), OsStr::new("-o"), out.as_os_str()]);
-            let p = linker.command().args(args).output().unwrap();
-            assert!(!p.status.success(), "{flags:?} {linker:?}");
+            let p = run_command(linker.command().args(args));
+            assert!(!p.ok(), "{flags:?} {linker:?}");
             assert!(
-                stderr(&p).contains("entry symbol not defined (pass --no-entry to suppress): absent"),
+                p.stderr.contains("entry symbol not defined (pass --no-entry to suppress): absent"),
                 "{flags:?} {linker:?}: {}",
-                stderr(&p)
+                p.stderr
             );
         }
     }
@@ -404,7 +417,7 @@ fn missing_export_follows_the_unresolved_symbol_policy() {
 /// trapping call. The messages are wasm-ld's.
 #[test]
 fn undefined_calls_with_conflicting_signatures() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let weak_int = t.obj(
         "conflict_weak_int",
         "__attribute__((weak)) extern int f(int); int a(void) { return f ? f(1) : 7; }",
@@ -475,7 +488,7 @@ fn undefined_calls_with_conflicting_signatures() {
             .iter()
             .map(|&linker| {
                 let p = t.try_link(linker, &inputs, &flags, &t.path("conflict.wasm"));
-                assert_eq!(p.status.success(), linked, "{inputs:?} {flags:?} {linker:?}: {}", stderr(&p));
+                assert_eq!(p.ok(), linked, "{inputs:?} {flags:?} {linker:?}: {}", p.stderr);
                 diagnostics(&p)
             })
             .collect();

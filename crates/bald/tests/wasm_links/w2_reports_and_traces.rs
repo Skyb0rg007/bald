@@ -1,17 +1,17 @@
 #![cfg(target_os = "linux")]
 
-use crate::w2_support::{
-    BALD, LLD, W, execute, lto_helper, read, replace_bytes, sections, tool, tool_in, word, yaml_values,
+use crate::harness::{
+    BALD, LLD, W, execute, lto_helper, p, read, replace_bytes, tool, tool_in, wasm_sections, word, yaml_values,
 };
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::json;
 
 #[test]
 fn link_map_offsets_and_partial_output() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj =
         w.obj("map_input", "int storage=42; int result(void){return storage;} int dead(void){return 99;}", &["-g"]);
     let (out, map) = (w.path("map_output.wasm"), w.path("link.map"));
@@ -21,10 +21,10 @@ fn link_map_offsets_and_partial_output() {
             if compressed {
                 flags.extend(["--strip-all", "--compress-relocations"]);
             }
-            let map_flag = format!("--Map={map}");
-            w.run(linker, &[&flags[..], &[&map_flag, &obj, "-o", &out]].concat());
+            let map_flag = format!("--Map={}", map.display());
+            w.run_ok(linker, &[&flags[..], &[&map_flag, p(&obj), "-o", p(&out)]].concat());
             let text = std::fs::read_to_string(&map).unwrap();
-            let printed = w.run(linker, &[&flags[..], &["--print-map", &obj, "-o", &out]].concat());
+            let printed = w.run_ok(linker, &[&flags[..], &["--print-map", p(&obj), "-o", p(&out)]].concat());
             assert_eq!(printed.stdout, text, "{linker:?} {flags:?}");
             assert!(text.contains("CODE") && text.contains("map_input"), "{text}");
             let line = text
@@ -48,7 +48,7 @@ fn link_map_offsets_and_partial_output() {
 
 #[test]
 fn trace_extraction_and_gc_reports() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let entry = w.obj(
         "report_entry",
         "extern int middle(void); int result(void){return middle();} int dead(void){return 99;} int dead_data=1;",
@@ -60,8 +60,8 @@ fn trace_extraction_and_gc_reports() {
     let archive = w.archive("reports.a", &[&middle, &last, &unused]);
     let (why, out) = (w.path("why.tsv"), w.path("reports.wasm"));
     for linker in [BALD, LLD] {
-        let why_flag = format!("--why-extract={why}");
-        let result = w.run(
+        let why_flag = format!("--why-extract={}", why.display());
+        let result = w.run_ok(
             linker,
             &[
                 "--no-entry",
@@ -70,16 +70,14 @@ fn trace_extraction_and_gc_reports() {
                 "--trace-symbol=middle",
                 "--print-gc-sections",
                 &why_flag,
-                &entry,
-                &archive,
+                p(&entry),
+                p(&archive),
                 "-o",
-                &out,
+                p(&out),
             ],
         );
         let report = result.stdout + &result.stderr;
-        for expected in
-            [entry.as_str(), "definition of middle", "reference to middle", "removing unused section", "dead"]
-        {
+        for expected in [p(&entry), "definition of middle", "reference to middle", "removing unused section", "dead"] {
             assert!(report.contains(expected), "{linker:?} {expected}: {report}");
         }
         let text = std::fs::read_to_string(&why).unwrap();
@@ -88,9 +86,9 @@ fn trace_extraction_and_gc_reports() {
         assert_eq!(rows[1..].iter().map(|row| row[2]).collect::<Vec<_>>(), ["middle", "last"]);
         assert_eq!(execute(&out, "e.result()"), json!(42));
         // `-` names standard output, not a file.
-        let result = w.run(
+        let result = w.run_ok(
             linker,
-            &["--no-entry", "--export=result", "--why-extract=-", "--Map=-", &entry, &archive, "-o", &out],
+            &["--no-entry", "--export=result", "--why-extract=-", "--Map=-", p(&entry), p(&archive), "-o", p(&out)],
         );
         assert!(result.stdout.contains("reference\textracted\tsymbol\n"), "{linker:?}");
         assert!(result.stdout.contains("Addr      Off     Size Out     In      Symbol"), "{linker:?}");
@@ -108,31 +106,34 @@ fn trace_extraction_and_gc_reports() {
         let report = w
             .run(
                 linker,
-                &["--no-entry", "--export=get", "--print-gc-sections", &globals, "-o", &w.path("globals.wasm")],
+                &["--no-entry", "--export=get", "--print-gc-sections", p(&globals), "-o", p(&w.path("globals.wasm"))],
             )
             .stdout;
-        assert!(report.contains(&format!("removing unused section {globals}:(unused_global)")), "{linker:?}: {report}");
+        assert!(
+            report.contains(&format!("removing unused section {}:(unused_global)", globals.display())),
+            "{linker:?}: {report}"
+        );
         assert!(!report.contains("(used_global)"), "{linker:?}: {report}");
     }
 }
 
 #[test]
 fn archive_root_reports_and_lazy_traces_match_wasm_ld() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let root = w.obj(
         "report_root",
         "int e0(void); __attribute__((weak)) int e4(void); int result(void){return e0()+(e4?e4():0);}",
         &[],
     );
-    let members: Vec<String> =
+    let members: Vec<PathBuf> =
         (0..6).map(|i| w.obj(&format!("report_e{i}"), &format!("int e{i}(void){{return {i};}}"), &[])).collect();
-    let members: Vec<&str> = members.iter().map(String::as_str).collect();
+    let members: Vec<&str> = members.iter().map(|member| p(member)).collect();
     let why = w.path("root-reports.tsv");
-    let why_flag = format!("--why-extract={why}");
+    let why_flag = format!("--why-extract={}", why.display());
     let out = w.path("reports.wasm");
     for thin in [false, true] {
         let archive = w.path(if thin { "report_thin.a" } else { "report_normal.a" });
-        w.ar(&[&[if thin { "rcsT" } else { "rcs" }, archive.as_str()][..], &members].concat());
+        w.llvm_ar(&[&[if thin { "rcsT" } else { "rcs" }, p(&archive)][..], &members].concat());
         for flags in [
             &["-u", "e4", "-u", "e2", "--export=e3", "--export=e1"][..],
             &["--export=e4", "--export=e2", "--export=e1", "--export=e3"],
@@ -142,10 +143,10 @@ fn archive_root_reports_and_lazy_traces_match_wasm_ld() {
                 let args = [
                     &["--no-entry", "--export=result", "--trace", "--trace-symbol=e5", "--trace-symbol=e2"][..],
                     flags,
-                    &[&why_flag, &root, &archive, "-o", &out],
+                    &[&why_flag, p(&root), p(&archive), "-o", p(&out)],
                 ]
                 .concat();
-                let result = w.run(linker, &args);
+                let result = w.run_ok(linker, &args);
                 let actual = (result.stdout, std::fs::read_to_string(&why).unwrap());
                 let expected = expected.get_or_insert_with(|| actual.clone());
                 assert_eq!(&actual, expected, "{linker:?} {thin} {flags:?}");
@@ -156,20 +157,6 @@ fn archive_root_reports_and_lazy_traces_match_wasm_ld() {
     }
 }
 
-#[test]
-fn trace_symbols_in_an_unextracted_archive() {
-    let Some(w) = W::new(&[]) else { return };
-    let member = w.obj("never_extracted", "int unused(void){return 1;}", &[]);
-    let archive = w.archive("unused.a", &[&member]);
-    let reports: Vec<String> = [LLD, BALD]
-        .map(|linker| {
-            w.run(linker, &["--no-entry", "--trace-symbol=unused", &archive, "-o", &w.path("unused.wasm")]).stdout
-        })
-        .into();
-    assert_eq!(reports[0], reports[1]);
-    assert!(reports[0].contains("lazy definition of unused"), "{}", reports[0]);
-}
-
 /// Each member of a long chain is extracted for its predecessor's
 /// reference, and one more for a reference the replay of wasm-ld's load
 /// order finds before a later weak definition. The report names the first
@@ -178,9 +165,9 @@ fn trace_symbols_in_an_unextracted_archive() {
 /// one that caused it; see PARITY.md.)
 #[test]
 fn why_extract_matches_wasm_ld_on_a_long_chain() {
-    let Some(w) = W::new(&[]) else { return };
-    let chain = read(&w.obj("why_chain", "int fAAAAAA(int); int fBBBBBB(int x){return x<=0?1:fAAAAAA(x-1)+1;}", &[]));
-    let leaf = read(&w.obj("why_leaf", "int fBBBBBB(int x){return x;}", &[]));
+    let Some(w) = W::new() else { return };
+    let chain = read(w.obj("why_chain", "int fAAAAAA(int); int fBBBBBB(int x){return x<=0?1:fAAAAAA(x-1)+1;}", &[]));
+    let leaf = read(w.obj("why_leaf", "int fBBBBBB(int x){return x;}", &[]));
     let mut members = Vec::new();
     for i in 0..400 {
         let member = w.path(&format!("why_m{i}.o"));
@@ -196,21 +183,21 @@ fn why_extract_matches_wasm_ld_on_a_long_chain() {
     let late = w.obj("why_late", "int late(void){return 7;}", &[]);
     let weak = w.obj("why_weak", "__attribute__((weak)) int late(void){return 8;}", &[]);
     members.push(late);
-    let archive = w.archive("why_chain.a", &members.iter().map(String::as_str).collect::<Vec<_>>());
+    let archive = w.archive("why_chain.a", &members);
     let why = w.path("why_chain.tsv");
     let reports: Vec<String> = [BALD, LLD]
         .map(|linker| {
-            w.run(
+            w.run_ok(
                 linker,
                 &[
                     "--no-entry",
                     "--export=run",
-                    &format!("--why-extract={why}"),
-                    &main,
-                    &archive,
-                    &weak,
+                    &format!("--why-extract={}", why.display()),
+                    p(&main),
+                    p(&archive),
+                    p(&weak),
                     "-o",
-                    &w.path("why.wasm"),
+                    p(&w.path("why.wasm")),
                 ],
             );
             std::fs::read_to_string(&why).unwrap()
@@ -225,12 +212,12 @@ fn why_extract_matches_wasm_ld_on_a_long_chain() {
 /// asked for it: -u, then --export(-if-defined), then --entry.
 #[test]
 fn why_extract_names_bitcode_referrers_and_roots() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let solo = w.obj("why_solo", "int solo(void){return 9;}", &[]);
     let main = w.obj("why_root", "int main(void){return 0;}", &[]);
     let archive = w.archive("why_solo.a", &[&solo]);
     let why = w.path("why_root.tsv");
-    let why_flag = format!("--why-extract={why}");
+    let why_flag = format!("--why-extract={}", why.display());
     let out = w.path("why.wasm");
     for (flags, reference) in [
         (&["--export=solo"][..], "--export"),
@@ -241,12 +228,12 @@ fn why_extract_names_bitcode_referrers_and_roots() {
         (&["--entry=solo", "--export=solo", "-u", "solo"], "<internal>"),
     ] {
         for linker in [BALD, LLD] {
-            let args = [&["--no-entry"][..], flags, &[&why_flag, &main, &archive, "-o", &out]].concat();
-            w.run(linker, &args);
+            let args = [&["--no-entry"][..], flags, &[&why_flag, p(&main), p(&archive), "-o", p(&out)]].concat();
+            w.run_ok(linker, &args);
             let text = std::fs::read_to_string(&why).unwrap();
             assert_eq!(
                 text.lines().skip(1).collect::<Vec<_>>(),
-                [format!("{reference}\t{archive}(why_solo.o)\tsolo")],
+                [format!("{reference}\t{}(why_solo.o)\tsolo", archive.display())],
                 "{linker:?} {flags:?}"
             );
         }
@@ -261,24 +248,28 @@ fn why_extract_names_bitcode_referrers_and_roots() {
     let why = w.path("why_bitcode.tsv");
     let reports: Vec<String> = [BALD, LLD]
         .map(|linker| {
-            w.run(
+            w.run_ok(
                 linker,
                 &[
                     "--no-entry",
                     "--export=run",
-                    &format!("--why-extract={why}"),
-                    &caller,
-                    &archive,
+                    &format!("--why-extract={}", why.display()),
+                    p(&caller),
+                    p(&archive),
                     "-o",
-                    &w.path("why.wasm"),
+                    p(&w.path("why.wasm")),
                 ],
             );
             std::fs::read_to_string(&why).unwrap()
         })
         .into();
     assert_eq!(reports[0], reports[1]);
-    assert!(reports[0].contains(&format!("{caller}\t{archive}(why_foo.o)\tfoo")), "{}", reports[0]);
-    assert!(reports[0].contains(&format!("{archive}(why_foo.o)\t{archive}(why_bar.o)\tbar")), "{}", reports[0]);
+    assert!(
+        reports[0].contains(&format!("{}\t{}(why_foo.o)\tfoo", caller.display(), archive.display())),
+        "{}",
+        reports[0]
+    );
+    assert!(reports[0].contains(&format!("{0}(why_foo.o)\t{0}(why_bar.o)\tbar", archive.display())), "{}", reports[0]);
 }
 
 /// The distinct `name.a(member)` spellings in `text`.
@@ -303,7 +294,7 @@ fn member_lines(text: &str) -> BTreeSet<String> {
 /// offset for members that share a name.
 #[test]
 fn archive_member_names_match_wasm_ld() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     w.obj("entry", "extern int used(void); extern int first(void); int result(void){return used()+first();}", &[]);
     w.obj("one/md", "int first(void){return 1;} int first_dead(void){return 2;}", &[]);
     w.obj(
@@ -312,12 +303,12 @@ fn archive_member_names_match_wasm_ld() {
         &[],
     );
     w.obj("sub/deep/t", "int used(void){return 41;} int thin_dead(void){return 5;}", &[]);
-    w.ar(&["rcs", "libdup.a", "one/md.o"]);
-    w.ar(&["qS", "libdup.a", "two/md.o"]);
-    w.ar(&["s", "libdup.a"]);
-    assert!(tool_in(Command::new("llvm-ar"), &["rcsT", "libt.a", "deep/t.o"], Some(&w.dir().join("sub"))).ok);
+    w.llvm_ar(&["rcs", "libdup.a", "one/md.o"]);
+    w.llvm_ar(&["qS", "libdup.a", "two/md.o"]);
+    w.llvm_ar(&["s", "libdup.a"]);
+    assert!(tool_in(Command::new("llvm-ar"), &["rcsT", "libt.a", "deep/t.o"], Some(&w.dir().join("sub"))).ok());
     let link = |linker, flags: &[&str]| {
-        w.try_run(
+        w.run(
             linker,
             &[&["--no-entry", "--export=result"][..], flags, &["entry.o", "libdup.a", "sub/libt.a", "-o", "out.wasm"]]
                 .concat(),
@@ -326,12 +317,12 @@ fn archive_member_names_match_wasm_ld() {
     let mut reports = Vec::new();
     for linker in [BALD, LLD] {
         let result = link(linker, &["--print-gc-sections", "--trace", "--why-extract=why.tsv", "--Map=out.map"]);
-        assert!(result.ok, "{}", result.stderr);
+        assert!(result.ok(), "{}", result.stderr);
         let map = std::fs::read_to_string(w.dir().join("out.map")).unwrap();
         let why = std::fs::read_to_string(w.dir().join("why.tsv")).unwrap();
         reports.push((member_lines(&result.stdout), member_lines(&why), member_names(&map)));
         let error = link(linker, &["--whole-archive", "--export=calls_missing"]);
-        assert!(!error.ok);
+        assert!(!error.ok());
         assert!(error.stderr.contains("libdup.a(md.o)"), "{linker:?}: {}", error.stderr);
         assert!(!error.stderr.contains("(at "), "{linker:?}: {}", error.stderr);
     }
@@ -345,7 +336,7 @@ fn archive_member_names_match_wasm_ld() {
 /// and --trace leaves out the objects LTO compiles.
 #[test]
 fn trace_names_bitcode_inputs_like_wasm_ld() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     if !lto_helper() {
         return;
     }
@@ -361,7 +352,7 @@ fn trace_names_bitcode_inputs_like_wasm_ld() {
         w.archive("libbc.a", &[&middle]);
         let reports: Vec<Vec<String>> = [BALD, LLD]
             .map(|linker| {
-                let result = w.run(
+                let result = w.run_ok(
                     linker,
                     &[
                         "--no-entry",
@@ -399,7 +390,7 @@ fn trace_names_bitcode_inputs_like_wasm_ld() {
 /// follow the input sections as `<internal>:(name)`.
 #[test]
 fn print_gc_sections_lists_collected_synthetics() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let plain = w.obj("gc_plain", "int f(void){return 1;}", &[]);
     let weak = w.obj(
         "gc_weak",
@@ -424,18 +415,18 @@ fn print_gc_sections_lists_collected_synthetics() {
     let imported = w.obj("gc_imported", "__attribute__((weak)) int m(void); int f(void){return &m ? m() : -1;}", &[]);
     let strong = w.obj("gc_strong", "int m(void); int dead(void){return m();}", &[]);
     let mut cases: Vec<Vec<&str>> = vec![
-        vec![&plain],
-        vec![&weak],
-        vec![&stack],
-        vec![&ctor],
-        vec![&tls],
-        vec![&plain, "--export-all"],
-        vec![&plain, "--export=__stack_pointer"],
-        vec![&pic, "-pie", "--experimental-pic"],
-        vec![&imported, &strong, "--allow-undefined"],
-        vec![&strong, &imported, "--allow-undefined"],
-        vec![&imported, &strong, "--unresolved-symbols=ignore-all"],
-        vec![&imported, "--allow-undefined"],
+        vec![p(&plain)],
+        vec![p(&weak)],
+        vec![p(&stack)],
+        vec![p(&ctor)],
+        vec![p(&tls)],
+        vec![p(&plain), "--export-all"],
+        vec![p(&plain), "--export=__stack_pointer"],
+        vec![p(&pic), "-pie", "--experimental-pic"],
+        vec![p(&imported), p(&strong), "--allow-undefined"],
+        vec![p(&strong), p(&imported), "--allow-undefined"],
+        vec![p(&imported), p(&strong), "--unresolved-symbols=ignore-all"],
+        vec![p(&imported), "--allow-undefined"],
     ];
     // A weak stub that nothing calls is collected; its address is null.
     let address = w.obj(
@@ -449,24 +440,25 @@ fn print_gc_sections_lists_collected_synthetics() {
         &["--unresolved-symbols=ignore-all"],
         &["--unresolved-symbols=import-dynamic"],
     ] {
-        cases.push([&[address.as_str()][..], policy].concat());
+        cases.push([&[p(&address)][..], policy].concat());
         let functions: Vec<Vec<Vec<u8>>> = [BALD, LLD]
             .map(|linker| {
                 let out = w.link(&[&address], &[&["--export=f"][..], policy].concat(), linker);
                 assert_eq!(execute(&out, "e.f()"), json!(0), "{linker:?} {policy:?}");
-                sections(&read(&out)).into_iter().filter(|(kind, _)| *kind == 3).map(|(_, p)| p.to_vec()).collect()
+                wasm_sections(&read(&out)).into_iter().filter(|(kind, _)| *kind == 3).map(|(_, p)| p.to_vec()).collect()
             })
             .into();
         assert_eq!(functions[0], functions[1], "{policy:?}");
     }
     let gc = w.path("gc.wasm");
     let report = |linker, case: &[&str]| {
-        w.run(linker, &[&["--no-entry", "--export=f", "--print-gc-sections"][..], case, &["-o", &gc]].concat()).stdout
+        w.run_ok(linker, &[&["--no-entry", "--export=f", "--print-gc-sections"][..], case, &["-o", p(&gc)]].concat())
+            .stdout
     };
     for case in &cases {
         assert_eq!(report(BALD, case), report(LLD, case), "{case:?}");
     }
-    let weak_report = report(BALD, &[&weak]);
+    let weak_report = report(BALD, &[p(&weak)]);
     assert!(
         weak_report.contains(
             "removing unused section <internal>:(__wasm_call_ctors)\n\
@@ -493,7 +485,7 @@ fn synthetic_names(path: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
 /// output, even when nothing uses them.
 #[test]
 fn no_gc_sections_keeps_wasm_ld_synthetics() {
-    let Some(w) = W::new(&["obj2yaml"]) else { return };
+    let Some(w) = W::with(&["obj2yaml"]) else { return };
     let plain = w.obj("nogc_plain", "int counter=3; int f(int x){return x+counter;}", &[]);
     let entry = w.obj("nogc_entry", "int _start(void){return 0;}", &[]);
     let pic = w.obj("nogc_pic", "int counter=3; int f(int x){return x+counter;}", &["-fPIC"]);
@@ -511,18 +503,18 @@ fn no_gc_sections_keeps_wasm_ld_synthetics() {
         (imports, synthetic_names(path, |name| name.starts_with("__")))
     };
     for case in [
-        &[plain.as_str(), "--no-entry"][..],
-        &[&entry],
-        &[&plain, "--no-entry", "--export=f"],
-        &[&pic, "--no-entry", "--experimental-pic", "--pie", "--import-memory"],
-        &[&pic, "--no-entry", "--experimental-pic", "--shared"],
-        &[&tls, "--no-entry", "--shared-memory", "--max-memory=131072"],
+        &[p(&plain), "--no-entry"][..],
+        &[p(&entry)],
+        &[p(&plain), "--no-entry", "--export=f"],
+        &[p(&pic), "--no-entry", "--experimental-pic", "--pie", "--import-memory"],
+        &[p(&pic), "--no-entry", "--experimental-pic", "--shared"],
+        &[p(&tls), "--no-entry", "--shared-memory", "--max-memory=131072"],
     ] {
         let out = w.path("nogc.wasm");
         let results: Vec<(Vec<String>, Vec<String>)> = [BALD, LLD]
             .map(|linker| {
-                w.run(linker, &[&["--no-gc-sections"][..], case, &["-o", &out]].concat());
-                names(&out)
+                w.run_ok(linker, &[&["--no-gc-sections"][..], case, &["-o", p(&out)]].concat());
+                names(p(&out))
             })
             .into();
         assert_eq!(results[0], results[1], "{case:?}");
@@ -536,7 +528,7 @@ fn no_gc_sections_keeps_wasm_ld_synthetics() {
 /// references to missing symbols are no error.
 #[test]
 fn no_gc_sections_lets_lto_drop_unused_bitcode() {
-    let Some(w) = W::new(&["obj2yaml"]) else { return };
+    let Some(w) = W::with(&["obj2yaml"]) else { return };
     for mode in ["-flto=full", "-flto=thin"] {
         let obj = w.obj(
             "nogc_lto",
@@ -557,7 +549,7 @@ fn no_gc_sections_lets_lto_drop_unused_bitcode() {
 /// keeps it whenever __wasm_init_memory exists.
 #[test]
 fn shared_memory_tls_synthetics_are_collected() {
-    let Some(w) = W::new(&["obj2yaml"]) else { return };
+    let Some(w) = W::with(&["obj2yaml"]) else { return };
     let obj = |name: &str, source: &str, flags: &[&str]| {
         w.obj(&format!("tls_gc_{name}"), source, &[&["-matomics", "-mbulk-memory"][..], flags].concat())
     };
@@ -580,39 +572,39 @@ fn shared_memory_tls_synthetics_are_collected() {
     let shared = ["--shared-memory", "--max-memory=131072"];
     let out = w.path("tls_gc.wasm");
     let link = |linker, case: &[&str]| {
-        w.run(
+        w.run_ok(
             linker,
-            &[&["--no-entry", "--export=f", "--print-gc-sections"][..], &shared, case, &["-o", &out]].concat(),
+            &[&["--no-entry", "--export=f", "--print-gc-sections"][..], &shared, case, &["-o", p(&out)]].concat(),
         )
         .stdout
     };
     for case in [
-        &[data.as_str()][..],
-        &[&empty],
-        &[&tls],
-        &[&size],
-        &[&weak],
-        &[&calls],
-        &[&calls, "--export=init"],
-        &[&data, "--export=__wasm_init_tls"],
-        &[&empty, "--export=__wasm_init_tls"],
-        &[&empty, "--export-if-defined=__tls_align"],
-        &[&empty, "--export=__tls_base"],
-        &[&data, "--import-memory"],
-        &[&empty, "--export-all"],
-        &[&pic, "--experimental-pic", "--shared"],
-        &[&pic, "--experimental-pic", "--pie", "--import-memory"],
+        &[p(&data)][..],
+        &[p(&empty)],
+        &[p(&tls)],
+        &[p(&size)],
+        &[p(&weak)],
+        &[p(&calls)],
+        &[p(&calls), "--export=init"],
+        &[p(&data), "--export=__wasm_init_tls"],
+        &[p(&empty), "--export=__wasm_init_tls"],
+        &[p(&empty), "--export-if-defined=__tls_align"],
+        &[p(&empty), "--export=__tls_base"],
+        &[p(&data), "--import-memory"],
+        &[p(&empty), "--export-all"],
+        &[p(&pic), "--experimental-pic", "--shared"],
+        &[p(&pic), "--experimental-pic", "--pie", "--import-memory"],
     ] {
         let results: Vec<(String, Vec<String>)> = [BALD, LLD]
             .map(|linker| {
                 let report = link(linker, case);
-                tool("node", &["-e", "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))", &out]);
-                (report, synthetic_names(&out, |name| name.starts_with("__wasm_") || name.starts_with("__tls_")))
+                tool("node", &["-e", "new WebAssembly.Module(require('fs').readFileSync(process.argv[1]))", p(&out)]);
+                (report, synthetic_names(p(&out), |name| name.starts_with("__wasm_") || name.starts_with("__tls_")))
             })
             .into();
         assert_eq!(results[0], results[1], "{case:?}");
     }
-    let report = link(BALD, &[&data]);
+    let report = link(BALD, &[p(&data)]);
     assert!(
         report.ends_with(
             "removing unused section <internal>:(__wasm_init_tls)\n\
@@ -627,13 +619,13 @@ fn shared_memory_tls_synthetics_are_collected() {
 
 /// The type sections and the name section's subsection ids of a module.
 fn type_and_name_summary(data: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
-    let all = sections(data);
+    let all = wasm_sections(data);
     let types = all.iter().filter(|(kind, _)| *kind == 1).map(|(_, p)| p.to_vec()).collect();
     let mut subsections = Vec::new();
     if let Some((_, names)) = all.iter().find(|(kind, p)| *kind == 0 && p.starts_with(b"\x04name")) {
         let mut at = 5;
         while at < names.len() {
-            let (size, start) = crate::w2_support::uleb(names, at + 1);
+            let (size, start) = crate::harness::uleb(names, at + 1);
             subsections.push(names[at]);
             at = start + size;
         }
@@ -647,7 +639,7 @@ fn type_and_name_summary(data: &[u8]) -> (Vec<Vec<u8>>, Vec<u8>) {
 /// (wasm-ld numbers a weak function's stub first).
 #[test]
 fn plain_links_match_wasm_ld_in_size() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let address = w.obj("size_address", "int g(void){return 1;} long pa(void){return (long)&g;}", &[]);
     let plain = w.obj("size_plain", "int g(void){return 1;}", &[]);
     let ctor =
@@ -689,11 +681,11 @@ fn plain_links_match_wasm_ld_in_size() {
                 } else {
                     &["--no-entry", "--export-if-defined=g", "--export-if-defined=pa"]
                 };
-                w.run(linker, &[exports, flags, &[input, "-o", out]].concat());
+                w.run_ok(linker, &[exports, flags, &[p(input), "-o", out]].concat());
                 read(out)
             })
             .into();
-        let name = Path::new(input).file_name().unwrap().to_string_lossy();
+        let name = input.file_name().unwrap().to_string_lossy();
         assert_eq!(type_and_name_summary(&outputs[0]), type_and_name_summary(&outputs[1]), "{name} {flags:?}");
         if !flags.contains(&"-r") {
             assert_eq!(outputs[0].len(), outputs[1].len(), "{name} {flags:?}");

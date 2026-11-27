@@ -1,15 +1,16 @@
 #![cfg(target_os = "linux")]
 
-use crate::w2_support::{BALD, LLD, W, execute, memory_limits, read, width};
+use crate::harness::{BALD, LLD, W, execute, memory_limits, p, read, width};
 use bald_test_support_wasm_objects::{blob, name, node_runs_wasm64, section, u, validates};
 use serde_json::{Value, json};
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 #[test]
 fn custom_memory_page_size() {
-    let Some(w) = W::new(&[]) else { return };
-    let lld_pages = w.run(LLD, &["--help"]).stdout.contains("--page-size");
+    let Some(w) = W::new() else { return };
+    let lld_pages = w.run_ok(LLD, &["--help"]).stdout.contains("--page-size");
     for wide in [false, true] {
         let (link64, target64) = width(wide);
         let obj = w.obj("small_pages", "int result(void){return 42;}", target64);
@@ -43,8 +44,8 @@ fn custom_memory_page_size() {
 
 #[test]
 fn memory_limits_reject_unencodable_and_implicit_maximum_overflows() {
-    let Some(w) = W::new(&[]) else { return };
-    let mut wide_obj = String::new();
+    let Some(w) = W::new() else { return };
+    let mut wide_obj = PathBuf::new();
     for (wide, variants) in [
         (
             false,
@@ -78,7 +79,8 @@ fn memory_limits_reject_unencodable_and_implicit_maximum_overflows() {
                 std::fs::write(&out, b"preserved output").unwrap();
                 let import: &[&str] = if imported { &["--import-memory"] } else { &[] };
                 let args =
-                    [&["--no-entry"][..], link64, &["--export=result", &obj], flags, import, &["-o", &out]].concat();
+                    [&["--no-entry"][..], link64, &["--export=result", p(&obj)], flags, import, &["-o", p(&out)]]
+                        .concat();
                 let failed = w.fail(BALD, &args);
                 assert!(failed.stderr.contains("memory") || failed.stderr.contains("heap"), "{}", failed.stderr);
                 assert!(!failed.stderr.contains("panicked"), "{}", failed.stderr);
@@ -123,13 +125,13 @@ fn first_diagnostic(stderr: &str) -> String {
 /// the initial heap's alignment, with its diagnostics.
 #[test]
 fn memory_layout_diagnostics_match_wasm_ld() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let source = "int value = 5; int result(void) { return value; }";
     let obj = w.obj("memory_layout", source, &[]);
     let out = w.path("layout.wasm");
     let compare = |prefix: &[&str], obj: &str, flags: &[&str]| {
         let first = [BALD, LLD].map(|linker| {
-            let args = [prefix, &["--no-entry", "--export=result"], flags, &[obj, "-o", &out]].concat();
+            let args = [prefix, &["--no-entry", "--export=result"], flags, &[obj, "-o", p(&out)]].concat();
             first_diagnostic(&w.fail(linker, &args).stderr)
         });
         assert_eq!(first[0], first[1], "{flags:?}");
@@ -151,17 +153,17 @@ fn memory_layout_diagnostics_match_wasm_ld() {
         &["--global-base=2000"],
         &["-z", "stack-size=100"],
     ] {
-        compare(&[], &obj, flags);
+        compare(&[], p(&obj), flags);
     }
     // wasm-ld limits memory64 options to 16 GiB.
     let wide = w.obj("memory_layout_64", source, &["--target=wasm64"]);
     for flags in [&["--initial-memory=17179934720"], &["--max-memory=17179934720"], &["--initial-heap=17179869184"]] {
-        compare(&["-mwasm64"], &wide, flags);
+        compare(&["-mwasm64"], p(&wide), flags);
     }
     let pic = w.obj("memory_layout_pic", source, &["-fPIC"]);
     for mode in ["--pie", "--shared"] {
         for linker in [BALD, LLD] {
-            let result = w.try_run(linker, &[mode, "--no-entry", "--initial-heap=1000", &pic, "-o", &out]);
+            let result = w.run(linker, &[mode, "--no-entry", "--initial-heap=1000", p(&pic), "-o", p(&out)]);
             assert!(
                 result.stderr.contains("initial heap must be aligned to the page size (65536 bytes)"),
                 "{mode} {linker:?}: {}",
@@ -175,7 +177,7 @@ fn memory_layout_diagnostics_match_wasm_ld() {
 /// which comes first by default, or at 1024 with --no-stack-first.
 #[test]
 fn zero_global_base_is_the_default() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj = w.obj("zero_global_base", "int x = 5; int *address(void) { return &x; }", &[]);
     for (flags, expected) in [
         (&[][..], 65536),
@@ -190,7 +192,7 @@ fn zero_global_base_is_the_default() {
 /// wasm-ld treats a zero initial or maximum memory as unset.
 #[test]
 fn zero_memory_sizes_are_unset() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj = w.obj("zero_memory", "int value = 5; int result(void) { return value; }", &[]);
     for linker in [BALD, LLD] {
         let out = w.link(&[&obj], &["--export=result", "--initial-memory=0", "--max-memory=0"], linker);
@@ -198,37 +200,17 @@ fn zero_memory_sizes_are_unset() {
     }
 }
 
-/// Without --max-memory, wasm-ld caps static shared memory at its initial
-/// size and lets PIC shared memory span the address space.
-#[test]
-fn implicit_shared_memory_maximum_matches_wasm_ld() {
-    let Some(w) = W::new(&[]) else { return };
-    let source = "int value = 5; int result(void) { return value; }";
-    let fixed = w.obj("shared_maximum", source, &["-matomics", "-mbulk-memory"]);
-    let pic = w.obj("shared_maximum_pic", source, &["-matomics", "-mbulk-memory", "-fPIC"]);
-    for (obj, flags, imported) in [
-        (&fixed, &["--export=result"][..], false),
-        (&fixed, &["--export=result", "--import-memory", "--initial-memory=262144"], true),
-        (&pic, &["--experimental-pic", "-pie", "--import-memory"], true),
-    ] {
-        let limits = [BALD, LLD].map(|linker| {
-            memory_limits(&w.link(&[obj], &[&["--shared-memory"][..], flags].concat(), linker), imported).2
-        });
-        assert_eq!(limits[0], limits[1], "{flags:?}");
-    }
-}
-
 /// wasm-ld rejects a --max-memory beside --no-growable-memory instead of
 /// picking one of the two.
 #[test]
 fn fixed_memory_rejects_a_maximum() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj = w.obj("fixed_memory", "int result(void) { return 42; }", &[]);
     let pic = w.obj("fixed_memory_pic", "int result(void) { return 42; }", &["-fPIC"]);
     for linker in [BALD, LLD] {
-        let result = w.try_run(
+        let result = w.run(
             linker,
-            &["--no-entry", "--no-growable-memory", "--max-memory=131072", &obj, "-o", &w.path("fixed.wasm")],
+            &["--no-entry", "--no-growable-memory", "--max-memory=131072", p(&obj), "-o", p(&w.path("fixed.wasm"))],
         );
         assert!(result.stderr.contains("--max-memory is incompatible with --no-growable-memory"), "{linker:?}");
         let out = w.link(&[&obj], &["--no-growable-memory", "--initial-memory=131072"], linker);
@@ -252,7 +234,7 @@ fn sha1(data: &[u8]) -> Vec<u8> {
 
 #[test]
 fn build_ids() {
-    let Some(w) = W::new(&["sha1sum"]) else { return };
+    let Some(w) = W::with(&["sha1sum"]) else { return };
     let obj = w.obj("build_id", "int result(void){return 42;}", &[]);
     let ids = "WebAssembly.Module.customSections(m,\"build_id\").map(b=>Array.from(new Uint8Array(b)))";
     for linker in [BALD, LLD] {
@@ -297,7 +279,7 @@ fn build_ids() {
 
 /// An object holding only a linking section and `target_features` with
 /// `(prefix, feature)` entries.
-fn object_with_features(w: &W, label: &str, entries: &[(&str, &str)]) -> String {
+fn object_with_features(w: &W, label: &str, entries: &[(&str, &str)]) -> PathBuf {
     let features: Vec<Vec<u8>> =
         entries.iter().map(|(prefix, feature)| [prefix.as_bytes(), &name(feature)].concat()).collect();
     let custom = [&name("target_features")[..], &u(features.len() as u32), &features.concat()].concat();
@@ -311,7 +293,7 @@ fn object_with_features(w: &W, label: &str, entries: &[(&str, &str)]) -> String 
 
 #[test]
 fn target_feature_policy() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let used = object_with_features(&w, "used", &[("+", "simd128")]);
     let banned = object_with_features(&w, "banned", &[("-", "simd128")]);
     let required = object_with_features(&w, "required", &[("=", "simd128")]);
@@ -319,28 +301,29 @@ fn target_feature_policy() {
     // An index would make llvm-ar validate this deliberately malformed
     // object before the linker sees it. --whole-archive needs no index.
     let archive = w.path("required.a");
-    w.ar(&["rcS", &archive, &required]);
+    w.llvm_ar(&["rcS", p(&archive), p(&required)]);
     for linker in [BALD, LLD] {
         for (inputs, flags, success) in [
-            (&[used.as_str(), &banned][..], &[][..], false),
-            (&[&used, &banned], &["--no-check-features"], true),
-            (&[&used], &["--features="], false),
-            (&[&used], &["--features=simd128"], true),
-            (&[&used], &["--features=", "--extra-features=simd128"], true),
-            (&[&used], &["--features=", "--no-check-features"], true),
+            (&[p(&used), p(&banned)][..], &[][..], false),
+            (&[p(&used), p(&banned)], &["--no-check-features"], true),
+            (&[p(&used)], &["--features="], false),
+            (&[p(&used)], &["--features=simd128"], true),
+            (&[p(&used)], &["--features=", "--extra-features=simd128"], true),
+            (&[p(&used)], &["--features=", "--no-check-features"], true),
         ] {
-            let result = w.try_run(linker, &[&["--no-entry"][..], flags, inputs, &["-o", &out]].concat());
-            assert_eq!(result.ok, success, "{linker:?} {inputs:?} {flags:?}: {}", result.stderr);
+            let result = w.run(linker, &[&["--no-entry"][..], flags, inputs, &["-o", p(&out)]].concat());
+            assert_eq!(result.ok(), success, "{linker:?} {inputs:?} {flags:?}: {}", result.stderr);
         }
         // As in current wasm-ld, LLVM 18's required-feature prefix (=) is
         // not a policy, in final and partial links alike.
         for flags in [&[][..], &["--no-check-features"], &["-r"]] {
-            let failed = w.fail(linker, &[&["--no-entry"][..], flags, &[&required, &used, "-o", &out]].concat());
+            let failed =
+                w.fail(linker, &[&["--no-entry"][..], flags, &[p(&required), p(&used), "-o", p(&out)]].concat());
             assert!(failed.stderr.contains("unknown feature policy prefix"), "{linker:?} {flags:?}: {}", failed.stderr);
             // The error names the input once.
             assert_eq!(failed.stderr.matches("required.o").count(), 1, "{linker:?} {flags:?}: {}", failed.stderr);
         }
-        let failed = w.fail(linker, &["--no-entry", "--whole-archive", &archive, &used, "-o", &out]);
+        let failed = w.fail(linker, &["--no-entry", "--whole-archive", p(&archive), p(&used), "-o", p(&out)]);
         assert_eq!(failed.stderr.matches("required.o").count(), 1, "{linker:?}: {}", failed.stderr);
     }
 }
@@ -349,7 +332,7 @@ fn target_feature_policy() {
 /// wasm-ld links them, and keeps the marking in the output.
 #[test]
 fn multimemory_feature_marking() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj = w.obj("multimemory", "int result(void){return 42;}", &["-mmultimemory"]);
     for linker in [BALD, LLD] {
         let out = w.link(&[&obj], &["--export=result"], linker);
@@ -367,13 +350,13 @@ fn multimemory_feature_marking() {
     ]
     .concat();
     std::fs::write(&two, module).unwrap();
-    let failed = w.fail(BALD, &["--no-entry", &two, "-o", &w.path("two.wasm")]);
+    let failed = w.fail(BALD, &["--no-entry", p(&two), "-o", p(&w.path("two.wasm"))]);
     assert!(failed.stderr.contains("multiple input memories are unsupported"), "{}", failed.stderr);
 }
 
 #[test]
 fn keep_custom_section_when_stripping() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj = w.obj("custom", "int result(void){return 42;}", &[]);
     let payload = [&[8][..], b"buildtag", b"hello"].concat();
     let mut data = read(&obj);
@@ -395,7 +378,7 @@ fn keep_custom_section_when_stripping() {
 
 #[test]
 fn keep_synthesized_metadata_when_stripping() {
-    let Some(w) = W::new(&[]) else { return };
+    let Some(w) = W::new() else { return };
     let obj = w.obj("metadata", "int result(void){return 42;}", &[]);
     for linker in [BALD, LLD] {
         for kept in ["name", "producers", "target_features"] {

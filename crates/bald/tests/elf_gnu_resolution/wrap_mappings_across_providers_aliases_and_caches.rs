@@ -86,16 +86,16 @@ fn wrapped_calls_and_aliases_match_references_across_providers_orders_and_caches
             assert_eq!(actual, expected, "lld {lld} {alias}");
             let aliased = if target == "foo" { "__wrap_foo" } else { "foo" };
             assert_eq!(symbols["alias"], symbols[aliased], "lld {lld} {alias}");
-            // Toggle wrapping on the same output/cache; retained answers
-            // must match an uncached link under the same option history.
-            for wraps in [&[][..], &["--wrap=foo"], &[], &["--wrap=foo"]] {
-                let base = [&["--gc-sections", "--defsym=alias=foo"], wraps].concat();
-                let (warm, _) = link(&t, &candidate, &objects, &base, true);
-                let (repeated, _) = link(&t, &candidate, &objects, &base, true);
-                assert_eq!(repeated, warm, "lld {lld} {wraps:?}");
-                let (fresh, _) = link(&t, &candidate, &objects, &base, false);
-                assert_eq!(warm, fresh, "lld {lld} {wraps:?}");
-            }
+        }
+        // Toggle wrapping on the same output/cache; retained answers
+        // must match an uncached link under the same option history.
+        for wraps in [&[][..], &["--wrap=foo"], &[], &["--wrap=foo"]] {
+            let base = [&["--gc-sections", "--defsym=alias=foo"], wraps].concat();
+            let (warm, _) = link(&t, &candidate, &objects, &base, true);
+            let (repeated, _) = link(&t, &candidate, &objects, &base, true);
+            assert_eq!(repeated, warm, "lld {lld} {wraps:?}");
+            let (fresh, _) = link(&t, &candidate, &objects, &base, false);
+            assert_eq!(warm, fresh, "lld {lld} {wraps:?}");
         }
         // Removing the actual wrapper provider must fail without
         // publishing a stale successful image; restoring it is usable.

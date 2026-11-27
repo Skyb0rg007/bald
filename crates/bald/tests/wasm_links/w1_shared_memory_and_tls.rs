@@ -2,7 +2,7 @@
 //! instances, concurrent workers and the features shared and mutable
 //! imports need, against wasm-ld.
 
-use crate::w1_support::{W, argv, memory64_node_flags, node, tool};
+use crate::harness::{W, argv, execute_flags, execute_with, memory64_node_flags, node, tool};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 
@@ -26,7 +26,7 @@ fn shared_memory_initializes_once() {
             extra,
         ]
         .concat();
-        t.compare(
+        t.compare_with(
             &[&obj],
             &flags,
             "(() => {
@@ -68,7 +68,7 @@ fn shared_tls_allocations_and_template_reuse() {
         "--initial-memory=262144",
         "--max-memory=524288",
     ];
-    t.compare(
+    t.compare_with(
         &[&obj],
         &flags,
         "(() => {
@@ -161,13 +161,13 @@ fn dynamic_local_tls() {
                     flags.extend(extra);
                     let out = t.link(&[&input], &flags, linker);
                     assert_eq!(
-                        t.execute_with(node_flags, &out, expression, &imports),
+                        execute_flags(node_flags, &out, expression, &imports),
                         json!([42, 42, 42, 20, 42, 19, 19, 7, 19, 19, 7, 196608, 131072, 64, true, 42, 0]),
                         "{wide} {linker:?} {extra:?}"
                     );
                     if extra.is_empty() {
                         for (name, offset) in [("value", 0), ("zero", 64)] {
-                            let dump = tool("llvm-dwarfdump", &argv(&[&format!("--name={name}"), &out]));
+                            let dump = tool("llvm-dwarfdump", &argv(&[&format!("--name={name}"), &out])).stdout;
                             assert!(
                                 dump.contains(&format!("DW_OP_addr 0x{offset:x},")),
                                 "{wide} {linker:?} {name}: {dump}"
@@ -240,7 +240,7 @@ fn shared_memory_empty_tls_and_feature_errors() {
     let out = t.path("preserved.wasm");
     std::fs::write(&out, b"previous output").unwrap();
     let p = t.run(BALD, &argv(&[&"--no-entry", &"--shared-memory", &"--export=get", &plain, &"-o", &out]));
-    assert!(!p.ok);
+    assert!(!p.ok());
     assert!(p.stderr.contains("--shared-memory"), "{}", p.stderr);
     assert_eq!(std::fs::read(&out).unwrap(), b"previous output");
     let obj = t.obj("empty_tls", "_Thread_local int unused = 42; int get(void) { return 42; }", THREADS);
@@ -253,7 +253,7 @@ fn shared_memory_empty_tls_and_feature_errors() {
         "--export=__tls_size",
         "--export=__tls_align",
     ];
-    t.compare(
+    t.compare_with(
         &[&obj],
         &flags,
         "[e.get(), e.__wasm_init_tls(80000) === undefined, e.__tls_size.value, e.__tls_align.value, \
@@ -263,7 +263,7 @@ fn shared_memory_empty_tls_and_feature_errors() {
     );
     let out = t.link(&[&obj], &["--shared-memory", "--no-growable-memory", "--export=get"], BALD);
     let grows =
-        t.execute(&out, "(() => { try { e.memory.grow(1); return false; } catch (_) { return true; } })()", "{}");
+        execute_with(&out, "(() => { try { e.memory.grow(1); return false; } catch (_) { return true; } })()", "{}");
     assert_eq!(grows, json!(true));
 }
 
@@ -290,7 +290,7 @@ fn mutable_global_imports_and_exports_need_the_feature() {
             args.extend(flags.iter().map(Into::into));
             args.extend(argv(&[obj, &"-o", &t.path("mutable.wasm")]));
             let p = t.run(linker, &args);
-            assert!(!p.ok, "{linker:?}");
+            assert!(!p.ok(), "{linker:?}");
             let expected = format!("{message} but 'mutable-globals' feature not present in inputs");
             assert!(p.stderr.contains(&expected), "{linker:?}: {}", p.stderr);
             for allow in ["--extra-features=mutable-globals", "--no-check-features"] {
@@ -306,7 +306,7 @@ fn shared_memory_assembly_feature_policy() {
     let source = "\n.globl helper\nhelper:\n  .functype helper () -> (i32)\n  i32.const 42\n  end_function\n";
     let helper = t.assembled("helper", source, &[]);
     let caller = t.obj("caller", "extern int helper(void); int get(void) { return helper(); }", THREADS);
-    t.compare(&[&caller, &helper], &["--shared-memory", "--export=get"], "e.get()", json!(42), "{}");
+    t.compare_with(&[&caller, &helper], &["--shared-memory", "--export=get"], "e.get()", json!(42), "{}");
     // A disallowed shared-mem policy must still reject the combined link.
     let disallowing = format!(
         "{source}\n.section .custom_section.target_features,\"\",@\n.int8 1\n.int8 45\n.int8 10\n.ascii \"shared-mem\"\n"
@@ -317,7 +317,7 @@ fn shared_memory_assembly_feature_policy() {
             linker,
             &argv(&[&"--no-entry", &"--shared-memory", &"--export=get", &caller, &helper, &"-o", &t.path("bad.wasm")]),
         );
-        assert!(!p.ok, "{linker:?}");
+        assert!(!p.ok(), "{linker:?}");
         assert!(p.stderr.contains("disallowed"), "{linker:?}: {}", p.stderr);
     }
 }
@@ -331,7 +331,7 @@ fn shared_memory_tls_lto() {
             "_Thread_local volatile int x = 42; int get(void) { return x; }",
             &[THREADS, &[mode]].concat(),
         );
-        t.compare(
+        t.compare_with(
             &[&obj],
             &["--shared-memory", "--export=get", "--export=__wasm_init_tls"],
             "[e.get(), (e.__wasm_init_tls(80000), e.get())]",

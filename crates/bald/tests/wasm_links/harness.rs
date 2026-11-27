@@ -1,8 +1,12 @@
-//! A harness over C objects linked by bald and the reference wasm-ld and
-//! run under Node: side-module loading and readers of linked modules.
+//! A scratch harness of C and assembly objects compiled by clang, linked by
+//! bald and the reference wasm-ld and run under Node, with the readers of
+//! linked modules its tests share.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use bald_test_support_base::elf_tools::available;
-use bald_test_support_wasm_objects::{Linker, Scratch};
+use bald_test_support_lld::Flavor;
+use bald_test_support_lld::reference_lld_path;
+use bald_test_support_wasm_objects::{LINKERS, Linker, node_runs_wasm64, parts};
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -11,39 +15,87 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-/// Arguments of mixed path and string types.
-pub(crate) fn argv(items: &[&dyn AsRef<OsStr>]) -> Vec<OsString> {
-    items.iter().map(|item| item.as_ref().to_owned()).collect()
-}
+pub(crate) const BALD: Linker = Linker::Bald;
+pub(crate) const LLD: Linker = Linker::Lld;
 
 /// `--unresolved-symbols=import-dynamic`: like wasm-ld, bald reports
 /// undefined symbols in `--shared` and `--pie` links; tests that expect the
 /// loader to supply them ask for it.
 pub(crate) const IMPORT_DYNAMIC: &str = "--unresolved-symbols=import-dynamic";
 
-/// A finished command's status and text.
-pub(crate) struct Run {
-    pub(crate) ok: bool,
+/// A JS function expression that calls `f` and returns "trap" when it traps.
+pub(crate) const TRAP_OR: &str =
+    "(f=>{try{return f()}catch(x){return x instanceof WebAssembly.RuntimeError?\"trap\":String(x)}})";
+
+/// A JS expression that calls `call` and reports whether it trapped.
+pub(crate) fn trapped(call: &str) -> String {
+    format!("(()=>{{try{{{call};return false}}catch(x){{return x instanceof WebAssembly.RuntimeError}}}})()")
+}
+
+/// Arguments of mixed path and string types.
+pub(crate) fn argv(items: &[&dyn AsRef<OsStr>]) -> Vec<OsString> {
+    items.iter().map(|item| item.as_ref().to_owned()).collect()
+}
+
+pub(crate) fn os(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
+}
+
+pub(crate) fn p(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+
+pub(crate) fn read(path: impl AsRef<Path>) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+
+/// A finished command: its exit code (None when killed), stdout and stderr.
+pub(crate) struct Out {
+    pub(crate) code: Option<i32>,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
 }
 
-pub(crate) fn command(mut command: Command) -> Run {
+impl Out {
+    pub(crate) fn ok(&self) -> bool {
+        self.code == Some(0)
+    }
+
+    /// Did the command fail with an error exit, rather than crash?
+    pub(crate) fn failed(&self) -> bool {
+        self.code.is_some_and(|code| code > 0)
+    }
+}
+
+pub(crate) fn run_command(command: &mut Command) -> Out {
     let output = command.env("LLVM_DISABLE_SYMBOLIZATION", "1").output().unwrap();
-    Run {
-        ok: output.status.success(),
+    Out {
+        code: output.status.code(),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
 }
 
-/// Runs `program` with `args`, which must succeed, and returns its stdout.
-pub(crate) fn tool<A: AsRef<OsStr>>(program: &str, args: &[A]) -> String {
-    let mut c = Command::new(program);
-    c.args(args);
-    let result = command(c);
-    assert!(result.ok, "{program}: {}", result.stderr);
-    result.stdout
+/// Runs `command`, which must succeed.
+pub(crate) fn run_ok(command: &mut Command) -> Out {
+    let shown = format!("{command:?}");
+    let out = run_command(command);
+    assert!(out.ok(), "{shown}:\n{}\n{}", out.stdout, out.stderr);
+    out
+}
+
+/// Runs `program` with `args`, which must succeed.
+pub(crate) fn tool<A: AsRef<OsStr>>(program: &str, args: &[A]) -> Out {
+    run_ok(Command::new(program).args(args))
+}
+
+/// Runs `command` with `args` in `cwd` (or the current directory).
+pub(crate) fn tool_in(mut command: Command, args: &[&str], cwd: Option<&Path>) -> Out {
+    command.args(args);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    run_command(&mut command)
 }
 
 /// Node's flags for memory64 modules, and the memory descriptor and initial
@@ -51,7 +103,7 @@ pub(crate) fn tool<A: AsRef<OsStr>>(program: &str, args: &[A]) -> String {
 fn memory64() -> &'static (Vec<&'static str>, String, String) {
     static MEMORY64: OnceLock<(Vec<&'static str>, String, String)> = OnceLock::new();
     MEMORY64.get_or_init(|| {
-        let flags = if tool("node", &["--v8-options"]).contains("--experimental-wasm-memory64") {
+        let flags = if tool("node", &["--v8-options"]).stdout.contains("--experimental-wasm-memory64") {
             vec!["--experimental-wasm-memory64"]
         } else {
             Vec::new()
@@ -67,7 +119,7 @@ fn memory64() -> &'static (Vec<&'static str>, String, String) {
             throw Error('Node cannot instantiate imported wasm64 memory')";
         let mut args: Vec<&str> = flags.clone();
         args.extend(["-e", probe]);
-        let value: Value = serde_json::from_str(&tool("node", &args)).unwrap();
+        let value: Value = serde_json::from_str(&tool("node", &args).stdout).unwrap();
         (flags, format!("{}:'i64'", value[0].as_str().unwrap()), value[1].as_str().unwrap().to_owned())
     })
 }
@@ -86,11 +138,7 @@ pub(crate) fn memory64_initial() -> &'static str {
 
 /// Runs `js` under Node with `flags` and script arguments `args`.
 pub(crate) fn node<A: AsRef<OsStr>>(flags: &[&str], js: &str, args: &[A]) -> String {
-    let mut c = Command::new("node");
-    c.args(flags).arg("-e").arg(js).args(args);
-    let result = command(c);
-    assert!(result.ok, "node: {}", result.stderr);
-    result.stdout
+    run_ok(Command::new("node").args(flags).arg("-e").arg(js).args(args)).stdout
 }
 
 pub(crate) fn node_json<A: AsRef<OsStr>>(flags: &[&str], js: &str, args: &[A]) -> Value {
@@ -113,128 +161,200 @@ pub(crate) fn json_strings(value: &Value) -> Vec<String> {
     value.as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect()
 }
 
-/// A scratch directory of C objects and outputs.
+/// The module's function imports as `module.name`.
+pub(crate) fn function_imports(path: &Path) -> Vec<String> {
+    let js = "console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(\
+              require('fs').readFileSync(process.argv[1]))).filter(i=>i.kind==='function').map(i=>i.module+'.'+i.name)))";
+    serde_json::from_value(node_json(&[], js, &[path])).unwrap()
+}
+
+/// `module.name:kind` of each import, in order, and the sorted export names.
+pub(crate) fn listing(path: &Path) -> (Vec<String>, Vec<String>) {
+    let js = "const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
+              console.log(JSON.stringify([WebAssembly.Module.imports(m).map(i=>i.module+'.'+i.name+':'+i.kind),\
+              WebAssembly.Module.exports(m).map(e=>e.name).sort()]))";
+    serde_json::from_value(node_json(&[], js, &[path])).unwrap()
+}
+
+/// `name:kind` of each export, sorted.
+pub(crate) fn export_kinds(path: &Path) -> Vec<String> {
+    let js = "console.log(JSON.stringify(WebAssembly.Module.exports(new WebAssembly.Module(\
+              require('fs').readFileSync(process.argv[1]))).map(e=>e.name+':'+e.kind).sort()))";
+    serde_json::from_value(node_json(&[], js, &[path])).unwrap()
+}
+
+/// The JSON value of `expression` after validating and instantiating
+/// `path`; it sees the module as `m` and exports as `e`.
+pub(crate) fn execute(path: &Path, expression: &str) -> Value {
+    execute_flags(&[], path, expression, "{}")
+}
+
+/// `execute` with the JS `imports`.
+pub(crate) fn execute_with(path: &Path, expression: &str, imports: &str) -> Value {
+    execute_flags(&[], path, expression, imports)
+}
+
+/// `execute_with` under Node `flags`.
+pub(crate) fn execute_flags(flags: &[&str], path: &Path, expression: &str, imports: &str) -> Value {
+    let js = format!(
+        "const bytes=require('fs').readFileSync(process.argv[1]);\
+         if(!WebAssembly.validate(bytes))throw Error('invalid module');\
+         const m=new WebAssembly.Module(bytes);\
+         const e=new WebAssembly.Instance(m,{imports}).exports;\
+         console.log(JSON.stringify({expression}));"
+    );
+    node_json(flags, &js, &[path])
+}
+
+/// A scratch directory of C and assembly objects and outputs.
 pub(crate) struct W {
-    scratch: Scratch,
+    dir: tempfile::TempDir,
     partials: Cell<usize>,
 }
 
 impl W {
-    /// The harness, when clang, llvm-ar, the LLVM tools and the reference
-    /// wasm-ld exist.
+    /// The harness, when clang, llvm-ar, Node and the reference wasm-ld
+    /// exist.
     pub(crate) fn new() -> Option<W> {
         Self::with(&[])
     }
 
+    /// `new`, when `tools` also exist.
     pub(crate) fn with(tools: &[&str]) -> Option<W> {
-        let scratch = Scratch::new(&["clang", "llvm-ar"], true)?;
-        for tool in tools {
+        for tool in ["clang", "llvm-ar", "node"].iter().chain(tools) {
             if !available(tool) {
                 eprintln!("skipping: {tool} not available");
                 return None;
             }
         }
-        Some(W { scratch, partials: Cell::new(0) })
+        if !reference_lld_path(Flavor::WasmLd).exists() {
+            eprintln!("skipping: reference wasm-ld not available");
+            return None;
+        }
+        Some(W { dir: tempfile::tempdir().unwrap(), partials: Cell::new(0) })
+    }
+
+    /// `with`, when Node also runs memory64 modules.
+    pub(crate) fn wide(tools: &[&str]) -> Option<W> {
+        let scratch = W::with(tools)?;
+        node_runs_wasm64().then_some(scratch)
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        self.dir.path()
     }
 
     pub(crate) fn path(&self, name: &str) -> PathBuf {
-        self.scratch.path(name)
+        self.dir.path().join(name)
     }
 
-    /// Compiles C `source` at -O1 with function and data sections into
-    /// `name.o`.
+    /// Compiles `source`, written to `file`, with `compiler` and `args`
+    /// into an object named after the file.
+    pub(crate) fn compile_with(&self, compiler: &str, file: &str, source: &str, args: &[&str]) -> PathBuf {
+        let path = self.path(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, source).unwrap();
+        let object = path.with_extension("o");
+        run_ok(Command::new(compiler).args(args).arg("-c").arg(&path).arg("-o").arg(&object));
+        object
+    }
+
+    /// `compile_with` clang.
+    pub(crate) fn compile(&self, file: &str, source: &str, args: &[&str]) -> PathBuf {
+        self.compile_with("clang", file, source, args)
+    }
+
+    /// Compiles C `source` at -O1 for wasm32 with function and data
+    /// sections into `name.o`; later `flags` win.
     pub(crate) fn obj(&self, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-        let c = self.path(&format!("{name}.c"));
-        std::fs::write(&c, source).unwrap();
-        let o = c.with_extension("o");
-        let mut args =
-            argv(&[&"--target=wasm32-unknown-unknown", &"-O1", &"-ffunction-sections", &"-fdata-sections", &"-c"]);
-        args.extend(argv(&[&c, &"-o", &o]));
-        args.extend(flags.iter().map(OsString::from));
-        tool("clang", &args);
-        o
+        self.obj_with("clang", name, source, flags)
+    }
+
+    pub(crate) fn obj_with(&self, compiler: &str, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+        let base = ["--target=wasm32-unknown-unknown", "-O1", "-ffunction-sections", "-fdata-sections"];
+        self.compile_with(compiler, &format!("{name}.c"), source, &[&base[..], flags].concat())
     }
 
     /// Assembles `source` for wasm32 with `flags` into `name.o`.
     pub(crate) fn assembled(&self, name: &str, source: &str, flags: &[&str]) -> PathBuf {
-        let s = self.path(&format!("{name}.s"));
-        std::fs::write(&s, source).unwrap();
-        let o = s.with_extension("o");
-        let mut args = argv(&[&"--target=wasm32"]);
-        args.extend(flags.iter().map(OsString::from));
-        args.extend(argv(&[&"-c", &s, &"-o", &o]));
-        tool("clang", &args);
-        o
+        self.compile(&format!("{name}.s"), source, &[&["--target=wasm32"][..], flags].concat())
+    }
+
+    /// Runs llvm-ar with `args` in the scratch directory.
+    pub(crate) fn llvm_ar(&self, args: &[&str]) {
+        let out = tool_in(Command::new("llvm-ar"), args, Some(self.dir()));
+        assert!(out.ok(), "llvm-ar {args:?}: {}", out.stderr);
     }
 
     /// Archives `members` into `name` with llvm-ar `operation`, replacing
     /// any earlier archive.
-    pub(crate) fn ar(&self, operation: &str, name: &str, members: &[PathBuf]) -> PathBuf {
+    pub(crate) fn ar<A: AsRef<OsStr>>(&self, operation: &str, name: &str, members: &[A]) -> PathBuf {
         let archive = self.path(name);
         let _ = std::fs::remove_file(&archive);
-        let mut args = argv(&[&operation, &archive]);
-        args.extend(members.iter().map(OsString::from));
-        tool("llvm-ar", &args);
+        tool("llvm-ar", &[&[OsStr::new(operation), archive.as_os_str()][..], &os_args(members)].concat());
         archive
     }
 
+    /// Archives `members` into a fresh `name` with `llvm-ar rcs`.
+    pub(crate) fn archive<A: AsRef<OsStr>>(&self, name: &str, members: &[A]) -> PathBuf {
+        self.ar("rcs", name, members)
+    }
+
     /// Runs `linker` with `args` in the scratch directory.
-    pub(crate) fn run<A: AsRef<OsStr>>(&self, linker: Linker, args: &[A]) -> Run {
-        let mut c = linker.command();
-        c.current_dir(self.path("")).args(args);
-        command(c)
+    pub(crate) fn run<A: AsRef<OsStr>>(&self, linker: Linker, args: &[A]) -> Out {
+        run_command(linker.command().current_dir(self.dir()).args(args))
     }
 
     /// Runs `linker` with `args`, which must succeed.
-    pub(crate) fn run_ok<A: AsRef<OsStr>>(&self, linker: Linker, args: &[A]) -> Run {
-        let result = self.run(linker, args);
-        assert!(result.ok, "{linker:?} {:?}: {}", args.iter().map(AsRef::as_ref).collect::<Vec<_>>(), result.stderr);
-        result
+    pub(crate) fn run_ok<A: AsRef<OsStr>>(&self, linker: Linker, args: &[A]) -> Out {
+        let out = self.run(linker, args);
+        assert!(out.ok(), "{linker:?} {:?}: {}", os_args(args), out.stderr);
+        out
+    }
+
+    /// Runs `linker` with `args`, which must fail.
+    pub(crate) fn fail<A: AsRef<OsStr>>(&self, linker: Linker, args: &[A]) -> Out {
+        let out = self.run(linker, args);
+        assert!(!out.ok(), "{linker:?} {:?} succeeded", os_args(args));
+        out
+    }
+
+    /// Runs `linker --no-entry flags inputs -o output`.
+    pub(crate) fn try_link<A: AsRef<OsStr>>(&self, linker: Linker, inputs: &[A], flags: &[&str], output: &Path) -> Out {
+        let args = [
+            &[OsStr::new("--no-entry")][..],
+            &os_args(flags),
+            &os_args(inputs),
+            &[OsStr::new("-o"), output.as_os_str()],
+        ];
+        self.run(linker, &args.concat())
     }
 
     /// Links `--no-entry`, `flags`, then `inputs` into bald.wasm or lld.wasm.
     pub(crate) fn link<A: AsRef<OsStr>>(&self, inputs: &[A], flags: &[&str], linker: Linker) -> PathBuf {
-        let out = self.path(if linker == Linker::Bald { "bald.wasm" } else { "lld.wasm" });
-        let mut args = argv(&[&"--no-entry"]);
-        args.extend(flags.iter().map(OsString::from));
-        args.extend(inputs.iter().map(|i| i.as_ref().to_owned()));
-        args.extend(argv(&[&"-o", &out]));
-        self.run_ok(linker, &args);
+        let out = self.path(if linker == BALD { "bald.wasm" } else { "lld.wasm" });
+        let result = self.try_link(linker, inputs, flags, &out);
+        assert!(result.ok(), "{linker:?} {flags:?} {:?}: {}", os_args(inputs), result.stderr);
         out
     }
 
-    /// Links `-r` into a new partial object.
+    /// Links `-r`, `flags`, then `inputs` into a new partial object.
     pub(crate) fn partial<A: AsRef<OsStr>>(&self, inputs: &[A], flags: &[&str], linker: Linker) -> PathBuf {
         let index = self.partials.replace(self.partials.get() + 1);
         let out = self.path(&format!("partial{index}.o"));
-        let mut args = argv(&[&"-r"]);
-        args.extend(flags.iter().map(OsString::from));
-        args.extend(inputs.iter().map(|i| i.as_ref().to_owned()));
-        args.extend(argv(&[&"-o", &out]));
-        self.run_ok(linker, &args);
+        let args = [&[OsStr::new("-r")][..], &os_args(flags), &os_args(inputs), &[OsStr::new("-o"), out.as_os_str()]];
+        self.run_ok(linker, &args.concat());
         out
-    }
-
-    /// The JSON value of `expression` after validating and instantiating
-    /// `path` with `imports`; it sees the module as `m` and exports as `e`.
-    pub(crate) fn execute(&self, path: &Path, expression: &str, imports: &str) -> Value {
-        self.execute_with(&[], path, expression, imports)
-    }
-
-    pub(crate) fn execute_with(&self, flags: &[&str], path: &Path, expression: &str, imports: &str) -> Value {
-        let js = format!(
-            "const bytes=require('fs').readFileSync(process.argv[1]);\
-             if(!WebAssembly.validate(bytes))throw Error('invalid module');\
-             const m=new WebAssembly.Module(bytes);\
-             const e=new WebAssembly.Instance(m,{imports}).exports;\
-             console.log(JSON.stringify({expression}));"
-        );
-        node_json(flags, &js, &[path])
     }
 
     /// Links `inputs` with `flags` by each linker; each output's
     /// `expression` must be `expected`.
-    pub(crate) fn compare<A: AsRef<OsStr>>(
+    pub(crate) fn compare<A: AsRef<OsStr>>(&self, inputs: &[A], flags: &[&str], expression: &str, expected: Value) {
+        self.compare_with(inputs, flags, expression, expected, "{}");
+    }
+
+    /// `compare` with the JS `imports`.
+    pub(crate) fn compare_with<A: AsRef<OsStr>>(
         &self,
         inputs: &[A],
         flags: &[&str],
@@ -242,9 +362,22 @@ impl W {
         expected: Value,
         imports: &str,
     ) {
-        for linker in [Linker::Bald, Linker::Lld] {
+        self.compare_on(&LINKERS, inputs, flags, expression, expected, imports);
+    }
+
+    /// `compare_with` by `linkers`.
+    pub(crate) fn compare_on<A: AsRef<OsStr>>(
+        &self,
+        linkers: &[Linker],
+        inputs: &[A],
+        flags: &[&str],
+        expression: &str,
+        expected: Value,
+        imports: &str,
+    ) {
+        for &linker in linkers {
             let out = self.link(inputs, flags, linker);
-            assert_eq!(self.execute(&out, expression, imports), expected, "{linker:?} {flags:?}");
+            assert_eq!(execute_with(&out, expression, imports), expected, "{linker:?} {flags:?}");
         }
     }
 
@@ -253,7 +386,8 @@ impl W {
     /// value of `expression`. The host serves `callback` (doubling) at table
     /// slot 1 and the word 10 at address 1024 (`external`); `overrides`
     /// gives GOT.mem values by name. Other GOT.func imports take new slots
-    /// from 100, and missing ones 0.
+    /// from 100, and missing ones 0; other function imports return 0. The
+    /// memory starts filled with `initial_fill`.
     pub(crate) fn shared_execute(
         &self,
         path: &Path,
@@ -266,7 +400,7 @@ impl W {
         std::fs::copy(path, &saved).unwrap();
         let helper = self.obj("host_callback", "int callback(int x) { return x*2; }", &[]);
         let host = self.path("host-callback.wasm");
-        self.run_ok(Linker::Lld, &argv(&[&"--no-entry", &"--export=callback", &helper, &"-o", &host]));
+        self.run_ok(LLD, &argv(&[&"--no-entry", &"--export=callback", &helper, &"-o", &host]));
         let table64 = indirect_table_is_64(&saved);
         let js = SHARED_LOADER
             .replace("EXPRESSION", expression)
@@ -281,9 +415,15 @@ impl W {
         node_json(flags, &js, &[saved, host])
     }
 
+    /// `shared_execute` of a wasm32 module, with no overrides, in zeroed
+    /// memory.
     pub(crate) fn shared(&self, path: &Path, expression: &str) -> Value {
         self.shared_execute(path, expression, "{}", false, 0)
     }
+}
+
+fn os_args<A: AsRef<OsStr>>(items: &[A]) -> Vec<&OsStr> {
+    items.iter().map(AsRef::as_ref).collect()
 }
 
 const SHARED_LOADER: &str = r"const fs = require('fs');
@@ -321,19 +461,18 @@ const a=load(4096,16),b=load(8192,32);
 console.log(JSON.stringify(EXPRESSION));";
 
 /// The LEB128 value at `pos`, and the position after it.
-pub(crate) fn leb(data: &[u8], mut pos: usize) -> (u64, usize) {
-    let (mut value, mut shift) = (0u64, 0);
-    loop {
-        let byte = data[pos];
-        pos += 1;
-        value |= u64::from(byte & 127) << shift;
-        shift += 7;
-        if byte < 128 {
-            return (value, pos);
-        }
-    }
+pub(crate) fn leb(data: &[u8], pos: usize) -> (u64, usize) {
+    let mut at = pos;
+    (bald_test_support_wasm_reader::leb(data, &mut at), at)
 }
 
+/// `leb` as a length or index.
+pub(crate) fn uleb(data: &[u8], pos: usize) -> (usize, usize) {
+    let (value, pos) = leb(data, pos);
+    (value as usize, pos)
+}
+
+/// The signed LEB128 value at `pos`, and the position after it.
 pub(crate) fn sleb(data: &[u8], mut pos: usize) -> (i64, usize) {
     let (mut value, mut shift) = (0i64, 0);
     loop {
@@ -350,18 +489,13 @@ pub(crate) fn sleb(data: &[u8], mut pos: usize) -> (i64, usize) {
     }
 }
 
-fn len(data: &[u8], pos: usize) -> (usize, usize) {
-    let (value, pos) = leb(data, pos);
-    (value as usize, pos)
-}
-
 /// `(id, payload)` for each section of a binary module.
 pub(crate) fn wasm_sections(data: &[u8]) -> Vec<(u8, &[u8])> {
     let mut pos = 8;
     let mut result = Vec::new();
     while pos < data.len() {
         let kind = data[pos];
-        let (size, start) = len(data, pos + 1);
+        let (size, start) = uleb(data, pos + 1);
         result.push((kind, &data[start..start + size]));
         pos = start + size;
     }
@@ -370,19 +504,31 @@ pub(crate) fn wasm_sections(data: &[u8]) -> Vec<(u8, &[u8])> {
 
 /// The payload after the name of custom section `label`.
 pub(crate) fn custom_payload(data: &[u8], label: &str) -> Option<Vec<u8>> {
-    wasm_sections(data).into_iter().find_map(|(kind, payload)| {
-        if kind != 0 {
-            return None;
-        }
-        let (size, pos) = len(payload, 0);
-        (&payload[pos..pos + size] == label.as_bytes()).then(|| payload[pos + size..].to_vec())
-    })
+    bald_test_support_wasm_reader::sections(data)
+        .into_iter()
+        .find(|(id, name, _)| *id == 0 && name == label)
+        .map(|(_, _, payload)| payload.to_vec())
+}
+
+/// The custom sections of `path` by name.
+pub(crate) fn custom_sections(path: &Path) -> BTreeMap<String, Vec<u8>> {
+    let data = read(path);
+    bald_test_support_wasm_reader::sections(&data)
+        .into_iter()
+        .filter(|(id, _, _)| *id == 0)
+        .map(|(_, name, payload)| (name, payload.to_vec()))
+        .collect()
+}
+
+/// The payload of the first section `id` of `path`, which must exist.
+pub(crate) fn payload(path: &Path, id: u8) -> Vec<u8> {
+    parts(path).into_iter().find(|(kind, _)| *kind == id).unwrap().1
 }
 
 /// The kind of the import at `pos`, and the position after it.
 pub(crate) fn skip_import(payload: &[u8], mut pos: usize) -> (u8, usize) {
     for _ in 0..2 {
-        let (length, next) = len(payload, pos);
+        let (length, next) = uleb(payload, pos);
         pos = next + length;
     }
     let kind = payload[pos];
@@ -407,9 +553,10 @@ pub(crate) fn skip_import(payload: &[u8], mut pos: usize) -> (u8, usize) {
     (kind, pos)
 }
 
-/// `(flags, minimum, maximum, page exponent)` of the module's memory.
+/// `(flags, minimum, maximum, page exponent)` of the module's (imported)
+/// memory.
 pub(crate) fn memory_limits(path: &Path, imported: bool) -> (u64, u64, Option<u64>, u64) {
-    let data = std::fs::read(path).unwrap();
+    let data = read(path);
     for (kind, payload) in wasm_sections(&data) {
         if kind != if imported { 2 } else { 5 } {
             continue;
@@ -420,7 +567,7 @@ pub(crate) fn memory_limits(path: &Path, imported: bool) -> (u64, u64, Option<u6
             for _ in 0..count {
                 let mut at = pos;
                 for _ in 0..2 {
-                    let (length, next) = len(payload, at);
+                    let (length, next) = uleb(payload, at);
                     at = next + length;
                 }
                 if payload[at] == 2 {
@@ -450,7 +597,7 @@ pub(crate) fn memory_limits(path: &Path, imported: bool) -> (u64, u64, Option<u6
 
 /// Whether the imported `__indirect_function_table` is a table64.
 pub(crate) fn indirect_table_is_64(path: &Path) -> bool {
-    let data = std::fs::read(path).unwrap();
+    let data = read(path);
     for (kind, payload) in wasm_sections(&data) {
         if kind != 2 {
             continue;
@@ -460,7 +607,7 @@ pub(crate) fn indirect_table_is_64(path: &Path) -> bool {
             let mut entry = pos;
             let mut field = &payload[..0];
             for _ in 0..2 {
-                let (length, next) = len(payload, entry);
+                let (length, next) = uleb(payload, entry);
                 field = &payload[next..next + length];
                 entry = next + length;
             }
@@ -494,7 +641,7 @@ pub(crate) fn constant(payload: &[u8], mut pos: usize) -> (i64, usize) {
 pub(crate) type Layout = (BTreeMap<String, i64>, usize, Vec<u8>);
 
 pub(crate) fn data_layout(path: &Path) -> Layout {
-    let data = std::fs::read(path).unwrap();
+    let data = read(path);
     let (mut imported, mut globals, mut exports, mut image) = (0, Vec::new(), BTreeMap::new(), Vec::new());
     for (kind, payload) in wasm_sections(&data) {
         if ![2, 6, 7, 11].contains(&kind) {
@@ -514,10 +661,10 @@ pub(crate) fn data_layout(path: &Path) -> Layout {
                     pos = next;
                 }
                 7 => {
-                    let (length, next) = len(payload, pos);
+                    let (length, next) = uleb(payload, pos);
                     let name = String::from_utf8(payload[next..next + length].to_vec()).unwrap();
                     let export = payload[next + length];
-                    let (index, next) = len(payload, next + length + 1);
+                    let (index, next) = uleb(payload, next + length + 1);
                     if export == 3 && index >= imported {
                         exports.insert(name, globals[index - imported]);
                     }
@@ -534,7 +681,7 @@ pub(crate) fn data_layout(path: &Path) -> Layout {
                         address = Some(value as usize);
                         next = after;
                     }
-                    let (length, next) = len(payload, next);
+                    let (length, next) = uleb(payload, next);
                     if let Some(address) = address {
                         if image.len() < address + length {
                             image.resize(address + length, 0);
@@ -553,40 +700,26 @@ pub(crate) fn data_layout(path: &Path) -> Layout {
 
 /// The function subsection of the module's name section.
 pub(crate) fn function_names(path: &Path) -> BTreeMap<u64, String> {
-    let data = std::fs::read(path).unwrap();
-    let Some(payload) = custom_payload(&data, "name") else {
-        return BTreeMap::new();
-    };
-    let mut pos = 0;
-    while pos < payload.len() {
-        let subsection = payload[pos];
-        let (size, start) = len(&payload, pos + 1);
-        if subsection == 1 {
-            let mut names = BTreeMap::new();
-            let (count, mut at) = leb(&payload, start);
-            for _ in 0..count {
-                let (index, next) = leb(&payload, at);
-                let (length, next) = len(&payload, next);
-                names.insert(index, String::from_utf8(payload[next..next + length].to_vec()).unwrap());
-                at = next + length;
-            }
-            return names;
-        }
-        pos = start + size;
-    }
-    BTreeMap::new()
+    bald_test_support_wasm_reader::function_names(&read(path)).into_iter().collect()
+}
+
+/// The sorted names in `path`'s `name` function subsection.
+pub(crate) fn sorted_function_names(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = function_names(path).into_values().collect();
+    names.sort();
+    names
 }
 
 /// The subsections of `dylink.0` as `(kind, payload)`.
 pub(crate) fn dylink_subsections(path: &Path) -> Vec<(u8, Vec<u8>)> {
-    let data = std::fs::read(path).unwrap();
+    let data = read(path);
     assert_eq!(data[8], 0, "dylink.0 comes first");
     let payload = custom_payload(&data, "dylink.0").expect("dylink.0");
     let mut pos = 0;
     let mut result = Vec::new();
     while pos < payload.len() {
         let kind = payload[pos];
-        let (size, start) = len(&payload, pos + 1);
+        let (size, start) = uleb(&payload, pos + 1);
         result.push((kind, payload[start..start + size].to_vec()));
         pos = start + size;
     }
@@ -594,8 +727,9 @@ pub(crate) fn dylink_subsections(path: &Path) -> Vec<(u8, Vec<u8>)> {
 }
 
 fn string(data: &[u8], pos: usize) -> (String, usize) {
-    let (size, pos) = len(data, pos);
-    (String::from_utf8(data[pos..pos + size].to_vec()).unwrap(), pos + size)
+    let mut at = pos;
+    let name = bald_test_support_wasm_reader::name(data, &mut at);
+    (name, at)
 }
 
 /// The strings of `dylink.0` subsection `kind` (2: needed libraries, 5:
@@ -645,12 +779,150 @@ pub(crate) fn dylink_memory_info(path: &Path) -> [u64; 4] {
     info
 }
 
+/// The major version of `tool --version` (LLD or clang).
+fn llvm_major(tool: &str) -> u32 {
+    let text = run_ok(Command::new(tool).arg("--version")).stdout;
+    let at = text.find("LLD ").map(|i| i + 4).or_else(|| text.find("clang version ").map(|i| i + 14)).unwrap();
+    text[at..].split('.').next().unwrap().parse().unwrap()
+}
+
+/// The major version of the clang on PATH.
+pub(crate) fn clang_major() -> u32 {
+    static MAJOR: OnceLock<u32> = OnceLock::new();
+    *MAJOR.get_or_init(|| llvm_major("clang"))
+}
+
+/// The major version of the reference wasm-ld.
+pub(crate) fn lld_major() -> u32 {
+    static MAJOR: OnceLock<u32> = OnceLock::new();
+    *MAJOR.get_or_init(|| llvm_major(reference_lld_path(Flavor::WasmLd).to_str().unwrap()))
+}
+
+/// A clang of at least `major`: the one on PATH, else the newest `clang-N`.
+pub(crate) fn clang_at_least(major: u32) -> Option<String> {
+    if clang_major() >= major {
+        return Some("clang".into());
+    }
+    let found = (major..=30).rev().map(|n| format!("clang-{n}")).find(|name| available(name));
+    if found.is_none() {
+        eprintln!("skipping: needs clang {major} or newer");
+    }
+    found
+}
+
+/// The linkers whose wasm32 or wasm64 output a test can compare. LLVM 19
+/// made wasm64 indirect function tables 64-bit in clang and wasm-ld
+/// together; an older clang still wraps call_indirect indices to i32, so
+/// the reference wasm-ld turns its objects into invalid wasm64 modules.
+pub(crate) fn differential_linkers(wide: bool) -> Vec<Linker> {
+    if wide && clang_major() < 19 { vec![BALD] } else { LINKERS.to_vec() }
+}
+
+/// The memory widths to run: wasm32, then memory64 where Node runs it.
+pub(crate) fn widths() -> Vec<bool> {
+    if node_runs_wasm64() { vec![false, true] } else { vec![false] }
+}
+
+/// The `-mwasm64` link flag for `wide`.
+pub(crate) fn wide_flag(wide: bool) -> &'static [&'static str] {
+    if wide { &["-mwasm64"] } else { &[] }
+}
+
+/// The `--target=wasm64` compile flag for `wide`.
+pub(crate) fn wide_target(wide: bool) -> &'static [&'static str] {
+    if wide { &["--target=wasm64"] } else { &[] }
+}
+
+/// `wide_flag` and `wide_target`.
+pub(crate) fn width(wide: bool) -> (&'static [&'static str], &'static [&'static str]) {
+    (wide_flag(wide), wide_target(wide))
+}
+
+/// The values after `key:` on the lines of `text` that hold one.
+pub(crate) fn yaml_values<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
+    let key = format!("{key}:");
+    text.lines()
+        .filter_map(|line| line.trim_start().strip_prefix(key.as_str()))
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map(str::trim)
+        .collect()
+}
+
+/// The leading run of word characters of `text`.
+pub(crate) fn word(text: &str) -> &str {
+    &text[..text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(text.len())]
+}
+
+/// `data` with every `from` replaced by `to`.
+pub(crate) fn replace_bytes(data: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        if data[at..].starts_with(from) {
+            out.extend_from_slice(to);
+            at += from.len();
+        } else {
+            out.push(data[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+/// The sorted files of `dir` whose names start with `prefix` and end with
+/// `suffix`.
+pub(crate) fn files(dir: &Path, prefix: &str, suffix: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with(prefix) && name.ends_with(suffix)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// How many `--time-trace` events of `trace` are named `name`.
+pub(crate) fn trace_events(trace: &Path, name: &str) -> usize {
+    let events: Value = serde_json::from_str(&std::fs::read_to_string(trace).unwrap()).unwrap();
+    events["traceEvents"].as_array().unwrap().iter().filter(|event| event["name"] == name).count()
+}
+
+/// Diagnostics with the linker-name and severity prefixes removed.
+pub(crate) fn diagnostics(output: &Out) -> Vec<String> {
+    output
+        .stderr
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut rest = line;
+            for prefix in ["wasm-ld: ", "bald-wasm: ", "bald: "] {
+                if let Some(stripped) = rest.strip_prefix(prefix) {
+                    rest = stripped;
+                    if (rest.starts_with("error") || rest.starts_with("warning"))
+                        && let Some((severity, message)) = rest.split_once(": ")
+                        && !severity.contains(':')
+                    {
+                        rest = message;
+                    }
+                    break;
+                }
+            }
+            rest.to_owned()
+        })
+        .collect()
+}
+
 /// The native LTO adapter beside bald, when it is built.
 pub(crate) fn lto_adapter() -> Option<PathBuf> {
     let path = bald_test_support_base::bald_executable().with_file_name(bald_test_support_lto::HELPER_FILE_NAME);
     path.is_file().then_some(path)
 }
 
-pub(crate) fn os(items: &[&str]) -> Vec<OsString> {
-    items.iter().map(OsString::from).collect()
+/// Whether bald finds the LLVM resolution worker (the native LTO helper),
+/// building it beside bald when an LLVM toolchain allows.
+pub(crate) fn lto_helper() -> bool {
+    bald_test_support_lto::helper::native_helper(&bald_test_support_base::bald_executable()).is_some()
 }
