@@ -38,3 +38,4 @@ mod support;
 mod thinlto_index_only_outputs;
 mod thinlto_side_outputs;
 mod versioned_as_needed_roots;
+mod wrapped_ir_and_native_providers;

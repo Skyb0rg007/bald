@@ -17,7 +17,7 @@ pub struct Section {
     pub kind: u32,
     pub flags: u64,
     pub addr: u64,
-    pub(crate) offset: u64,
+    pub offset: u64,
     pub size: u64,
     pub link: u32,
     pub info: u32,

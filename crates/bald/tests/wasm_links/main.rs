@@ -28,6 +28,7 @@ mod realistic_programs;
 mod relocatable_name_section;
 mod resolution_fuzzing;
 mod shared_pie_threads;
+mod stream_output_destinations;
 mod support;
 mod symbol_order_neighbours;
 mod synthetic_and_mismatched_signatures;
