@@ -203,9 +203,10 @@ pub fn rewrite(
                 if let Some(j) = sections[k].iter().position(|&i| i == section) {
                     return Ok(Resolved::Offset(starts[k][j].1 + symbol.value));
                 }
-                if let Some(address) = (laid.address.get(section).copied().flatten())
-                    .filter(|_| laid.live.get(section).copied().unwrap_or(false))
-                {
+                // A section that stays folded is where its twin is, as a
+                // full link describes it, though the patch writes none of it.
+                let placed = |section| laid.live.get(section).copied().unwrap_or(false) || laid.verify.contains(&section);
+                if let Some(address) = (laid.address.get(section).copied().flatten()).filter(|_| placed(section)) {
                     return Ok(Resolved::Address(address + symbol.value));
                 }
             }

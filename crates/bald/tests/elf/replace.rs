@@ -5485,3 +5485,53 @@ fn an_input_that_moves_between_directories_relinks_as_a_fresh_link_would() {
     assert_eq!(output, link("b", "fresh").0, "{log}");
 }
 
+/// A function identical code folding put at its twin's address keeps that
+/// address in its unit's debug information when a patch re-places the
+/// unit: it is not a dropped section.
+#[test]
+fn a_re_placed_unit_describes_its_folded_function_at_its_twin() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let big =
+        |name: &str| format!("int {name}(int x) {{ volatile int r = x; r = r * 3 + 1; r = r * 5 + 2; return r; }}\n");
+    let unit = |unit: &str, source: &str| {
+        std::fs::write(t.path(&format!("{unit}.c")), source).unwrap();
+        let object = t.path(&format!("prog-0123456789abcdef.{unit}.rcgu.o"));
+        let mut command = Command::new("cc");
+        command.args(FLAGS).args(["-g", "-c", "-o"]).arg(&object).arg(t.path(&format!("{unit}.c")));
+        assert_success(&command.output().unwrap());
+        object
+    };
+    let main = "#include <stdio.h>\nint a_f(int), c_f(int);\nint main(void) { printf(\"%d %d\\n\", a_f(1), c_f(2)); return 0; }\n";
+    let inputs = [
+        unit("m", main),
+        unit("a", &(big("a_big") + "int a_f(int x) { return a_big(x) + 5; }\n")),
+        unit("c", &(big("c_big") + "int c_f(int x) { return c_big(x) + 2; }\n")),
+    ];
+    let link = |image: &str| {
+        let mut command = driver(&t, "cc");
+        command.args(["-pie", "-Wl,--icf=all", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    link("out");
+    unit("a", &(big("a_big") + "int a_f(int x) { return a_big(x) + 6; }\n"));
+    let log = link("out");
+    assert_eq!(route(&log), "replace", "{log}");
+    link("fresh");
+    // The address of each description of `a_big` that has one.
+    let described = |image: &str| {
+        let info = bald_test_support_base::elf_tools::readelf_stdout(&["-wi"], &t.path(image));
+        let lines: Vec<&str> = info.lines().collect();
+        let starts = lines.iter().enumerate().filter(|(_, l)| l.contains("DW_AT_name") && l.ends_with(": a_big"));
+        let low = starts.filter_map(|(i, _)| {
+            lines[i..].iter().take_while(|l| !l.contains("Abbrev Number")).find(|l| l.contains("DW_AT_low_pc"))
+        });
+        low.map(|l| l.rsplit(':').next().unwrap().trim().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(described("out"), described("fresh"), "{log}");
+}
