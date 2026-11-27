@@ -291,3 +291,43 @@ fn a_moved_name_inside_a_re_placed_atom_reaches_its_own_code() {
         assert_eq!(reached(&image, "_g", g), reached(&fresh, "_g", g), "{context}");
     });
 }
+
+/// The assembler picks among `SIGNED`, `SIGNED_1`, `_2` and `_4` by the
+/// field's value, not by what the instruction has after it:
+/// `movl $7, _helper+3(%rip)` is `SIGNED_1` with -1, like `cmpb $0, _helper(%rip)`.
+/// Only the instruction tells the displacement, and a nonzero one keeps
+/// the body where the unchanged reference finds it.
+#[test]
+fn rip_relative_references_past_trailing_immediates_reach_the_body() {
+    if !have_tools() {
+        return;
+    }
+    for (store, offset) in
+        [("movl $7, _helper+3(%rip)", 3), ("movl $7, _helper+4(%rip)", 4), ("movb $1, _helper+1(%rip)", 1)]
+    {
+        for chained in [false, true] {
+            let p = Project::new("x86_64", chained);
+            p.helper(false, None);
+            p.anchor();
+            p.object("caller.s", &format!(".text\n.globl _caller\n_caller:\n{store}\nret\n.subsections_via_symbols\n"));
+            p.link(false);
+            p.helper(true, None);
+            let (image, stats) = p.link(false);
+            let bytes = std::fs::read(&image).unwrap();
+            let at = |address: u64| {
+                let segment = segments(&bytes)
+                    .into_iter()
+                    .find(|s| address >= s.vmaddr && address - s.vmaddr < s.filesize)
+                    .unwrap();
+                (segment.fileoff + address - segment.vmaddr) as usize
+            };
+            // Both stores are a two-byte opcode and ModRM, the field, and
+            // the immediate.
+            let site = sym_addr(&image, "_caller");
+            let length = if store.starts_with("movl") { 10 } else { 7 };
+            let target = site.wrapping_add_signed(length + i64::from(le32(&bytes, at(site) + 2) as i32));
+            // `_helper`'s body starts with eight `nop`s; a thunk with a jump.
+            assert_eq!(bytes[at(target - offset)], 0x90, "{store} chained={chained}: {stats}");
+        }
+    }
+}
