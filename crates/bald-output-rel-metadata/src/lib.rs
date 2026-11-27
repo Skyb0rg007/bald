@@ -1,4 +1,5 @@
 use bald_error::implementation::integer_context as integer;
+mod record_span;
 pub mod registers;
 pub mod script;
 pub mod symbol_bounds;
