@@ -86,18 +86,38 @@ pub enum Entry<'a> {
     Terminator { offset: usize },
 }
 
+/// Why a record cannot be framed, and the section offset of that record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Error {
     offset: usize,
     kind: ErrorKind,
 }
 
+impl Error {
+    /// Offset of the failing record in the section.
+    #[inline]
+    pub const fn offset(&self) -> usize {
+        self.offset
+    }
+
+    #[inline]
+    pub const fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum ErrorKind {
+    /// Fewer than four bytes remain for the initial length.
     TruncatedLength,
+    /// Fewer than eight bytes remain for a DWARF64 extended length.
     TruncatedExtendedLength,
+    /// The initial length is one of DWARF's reserved values.
     ReservedInitialLength(u32),
+    /// The record is too short to hold its CIE id or CIE pointer.
     RecordTooShort { length: u64, id_size: usize },
+    /// The record runs past the end of the section.
     RecordOverrun { length: u64 },
 }
 

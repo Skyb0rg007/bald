@@ -1643,9 +1643,7 @@ dependencies = [
 name = "bald-eh-frame-read"
 version = "1.0.0"
 dependencies = [
- "anyhow",
  "bald-binary-read",
- "bald-error",
 ]
 
 [[package]]

@@ -574,7 +574,7 @@ fn parse_records<'link, const HEADER: bool>(
         }
         if cie_ptr == 0 {
             let absptr = if obj.elf32 { 4 } else { 8 };
-            let encoding = parse_cie_for(bytes, absptr, policy.lld)?;
+            let encoding = parse_cie_for(bytes, absptr, policy.lld).map_err(cie_error)?;
             let raw = encoding.fde();
             let native = matches!(raw & 15, 0 | 8)
                 || if obj.elf32 { matches!(raw & 15, 3 | 11) } else { matches!(raw & 15, 4 | 12) };
@@ -864,6 +864,11 @@ pub fn decode_pc_begin_in(bytes: &[u8], enc: u8, field_addr: u64, absptr: usize,
     // land above 4 GiB.
     Ok((if absptr == 4 { pc & 0xffff_ffff } else { pc }, empty))
 }
+/// Keep an unsupported CIE's category at the next typed boundary.
+#[cold]
+fn cie_error(error: bald_eh_frame_read::augmentation::CieError) -> anyhow::Error {
+    if error.kind().is_unsupported() { bald_error::unsupported(error.to_string()) } else { anyhow::Error::new(error) }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -871,6 +876,15 @@ mod tests {
     fn truncated_pc_begin_is_an_error() {
         let error = decode_pc_begin_in(&[0; 3], DW_EH_PE_UDATA4, 0, 8, false).unwrap_err();
         assert!(error.to_string().contains("truncated pc_begin"));
+    }
+    #[test]
+    fn unsupported_cies_keep_their_category() {
+        let category = |body: &[u8]| {
+            let error = parse_cie_for(&[&[0; 8][..], body].concat(), 8, false).unwrap_err();
+            bald_error::categorize(bald_error_core::ErrorKind::MalformedInput, cie_error(error)).kind()
+        };
+        assert_eq!(category(&[2, 0]), bald_error_core::ErrorKind::UnsupportedFeature);
+        assert_eq!(category(&[1, b'z']), bald_error_core::ErrorKind::MalformedInput);
     }
     #[test]
     fn cie_augmentation_cannot_consume_instructions() {
