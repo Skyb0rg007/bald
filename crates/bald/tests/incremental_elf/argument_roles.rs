@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 use std::process::Command;
 
@@ -25,11 +25,11 @@ fn option_spelled_entry_names_do_not_alias() {
         assert!(std::fs::read(image).unwrap() == link_image(&t, "scratch", &flags, &[("BALD_CACHE", "0")]));
         // Real statistics/fork switches remain absent from the key.
         t.link_ok(&["--no-fork", "-e", entry]);
-        assert_verdict(&t.link(&flags).1, "null");
-        assert_verdict(&t.link(&["--stats", "-e", entry]).1, "null");
+        assert_verdict(&t.link(&flags).1, Verdict::Null);
+        assert_verdict(&t.link(&["--stats", "-e", entry]).1, Verdict::Null);
         let mut repeated = vec!["--stats"; 8];
         repeated.extend(["--no-fork", "-e", entry]);
-        assert_verdict(&t.link(&repeated).1, "null");
+        assert_verdict(&t.link(&repeated).1, Verdict::Null);
     }
 }
 

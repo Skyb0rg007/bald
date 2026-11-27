@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 use std::process::Command;
 
@@ -20,7 +20,7 @@ fn agrees_with_scratch(t: &TestDir, flags: &[&str], exit: Option<i32>) {
         String::from_utf8_lossy(&output.stderr)
     );
     let (_, output) = t.link(flags);
-    assert_verdict(&output, "null");
+    assert_verdict(&output, Verdict::Null);
 }
 
 #[test]
@@ -120,12 +120,12 @@ fn changed_gnu_warning_sections_report_current_messages() {
             assert!(!stderr.contains(other), "{stderr}");
             agrees_with_scratch(&t, flags, Some(0));
             let (_, output) = t.link(flags);
-            assert_verdict(&output, "null");
+            assert_verdict(&output, Verdict::Null);
             assert!(String::from_utf8_lossy(&output.stderr).contains(message), "unchanged relink lost its GNU warning");
             t.objects.pop();
             t.compile("defs.s", &source(message, 1), &[]);
             let (_, output) = t.link(flags);
-            assert_verdict(&output, "patch");
+            assert_verdict(&output, Verdict::Patch);
             assert!(String::from_utf8_lossy(&output.stderr).contains(message));
             agrees_with_scratch(&t, flags, Some(0));
         }
@@ -187,7 +187,7 @@ fn oversized_changed_inputs_keep_full_link_fallback_and_current_code() {
     );
     let flags = ["--no-fork", "--stats", "--incremental", "--strip-debug"];
     let (image, output) = t.link(&flags);
-    assert_verdict(&output, "full");
+    assert_verdict(&output, Verdict::Full);
     assert_eq!(run(&image).status.code(), Some(0));
     // Change executable bytes without changing the file's size or mtime.
     // A missing content digest must never bless this as an unchanged input.
@@ -206,7 +206,7 @@ fn oversized_changed_inputs_keep_full_link_fallback_and_current_code() {
         std::fs::write(&object, &bytes).unwrap();
         std::fs::File::open(&object).unwrap().set_modified(mtime).unwrap();
         let (image, output) = t.link(&flags);
-        assert_verdict(&output, "full");
+        assert_verdict(&output, Verdict::Full);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("candidate bytes exceeds"), "{stderr}");
         assert_eq!(run(&image).status.code(), Some(exit as i32));

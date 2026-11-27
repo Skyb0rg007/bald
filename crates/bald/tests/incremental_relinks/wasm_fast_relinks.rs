@@ -1,3 +1,4 @@
+use bald_test_support_verdict::Verdict;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -101,26 +102,26 @@ fn run(path: &Path) -> Option<String> {
 }
 
 #[track_caller]
-fn verdict(out: &Output) -> &'static str {
+fn verdict(out: &Output) -> Verdict {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     if err.contains("replace-link") {
-        "replace"
+        Verdict::Replace
     } else if err.contains("patch-link") {
-        "patch"
+        Verdict::Patch
     } else if err.contains("null-link") {
-        "null"
+        Verdict::Null
     } else {
-        "full"
+        Verdict::Full
     }
 }
 
 /// Relink into `out.wasm` expecting `want`, and check the image against a
 /// scratch link of the same inputs.
 #[track_caller]
-fn relink(t: &Relink, extra: &[&str], want: &str) {
+fn relink(t: &Relink, extra: &[&str], want: Verdict) {
     assert_eq!(verdict(&t.link("out.wasm", extra)), want);
-    assert_eq!(verdict(&t.link("scratch/out.wasm", extra)), "full");
+    assert_eq!(verdict(&t.link("scratch/out.wasm", extra)), Verdict::Full);
     let read = |name| std::fs::read(t.path(name)).unwrap();
     assert!(read("out.wasm") == read("scratch/out.wasm"), "relinked output differs from a scratch link");
 }
@@ -142,18 +143,18 @@ fn unchanged_relinks_leave_the_output_alone() {
         return;
     }
     let t = two_objects(&[]);
-    relink(&t, &[], "full");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Full);
+    relink(&t, &[], Verdict::Null);
     // A rebuild to the same bytes is still unchanged.
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=42"]);
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Null);
     // The next link after a full or patch one proves against the new inputs.
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=7"]);
-    assert_ne!(verdict(&t.link("out.wasm", &[])), "null");
-    relink(&t, &[], "null");
+    assert_ne!(verdict(&t.link("out.wasm", &[])), Verdict::Null);
+    relink(&t, &[], Verdict::Null);
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=1000"]);
-    relink(&t, &[], "patch");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Patch);
+    relink(&t, &[], Verdict::Null);
 }
 
 #[test]
@@ -162,26 +163,26 @@ fn edited_outputs_relink_and_deleted_maps_are_restored() {
         return;
     }
     let t = two_objects(&[]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     // Someone else wrote the output.
     std::fs::write(t.path("out.wasm"), b"\0asm\x01\0\0\0").unwrap();
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     // A sealed map is restored even when the build system deleted it.
     let map = t.path("map.txt");
     let map = map.to_str().unwrap();
-    relink(&t, &[&format!("--Map={map}")], "full");
+    relink(&t, &[&format!("--Map={map}")], Verdict::Full);
     let expected = std::fs::read(map).unwrap();
     std::fs::remove_file(map).unwrap();
-    relink(&t, &[&format!("--Map={map}")], "null");
+    relink(&t, &[&format!("--Map={map}")], Verdict::Null);
     assert_eq!(std::fs::read(map).unwrap(), expected);
     std::fs::write(map, b"edited by someone else").unwrap();
-    relink(&t, &[&format!("--Map={map}")], "null");
+    relink(&t, &[&format!("--Map={map}")], Verdict::Null);
     assert_eq!(std::fs::read(map).unwrap(), expected);
     // A corrupted retained record cannot vouch for the map.
     let artifact = t.path("out.wasm.cache.relink-map");
     std::fs::write(&artifact, b"invalid map proof").unwrap();
-    relink(&t, &[&format!("--Map={map}")], "full");
-    relink(&t, &[&format!("--Map={map}")], "null");
+    relink(&t, &[&format!("--Map={map}")], Verdict::Full);
+    relink(&t, &[&format!("--Map={map}")], Verdict::Null);
 }
 
 #[test]
@@ -190,8 +191,8 @@ fn output_edits_that_restore_the_mtime_relink_in_full() {
         return;
     }
     let t = two_objects(&[]);
-    relink(&t, &[], "full");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Full);
+    relink(&t, &[], Verdict::Null);
     // One byte changed in place, the mtime put back (`touch -r`): only the
     // ctime tells (Windows keeps none in the metadata bald reads; see the
     // PE test of the same name).
@@ -206,8 +207,8 @@ fn output_edits_that_restore_the_mtime_relink_in_full() {
     file.set_modified(mtime).unwrap();
     drop(file);
     if cfg!(unix) {
-        relink(&t, &[], "full");
-        relink(&t, &[], "null");
+        relink(&t, &[], Verdict::Full);
+        relink(&t, &[], Verdict::Null);
     }
 }
 
@@ -230,11 +231,11 @@ fn a_library_found_earlier_on_the_search_path_relinks() {
     }
     let search = [format!("-L{}", t.path("first").display()), format!("-L{}", t.path("second").display())];
     let args = [search[0].as_str(), search[1].as_str(), "-lmain"];
-    relink(&t, &args, "full");
-    relink(&t, &args, "null");
+    relink(&t, &args, Verdict::Full);
+    relink(&t, &args, Verdict::Null);
     std::fs::copy(&archive, t.path("first/libmain.a")).unwrap();
-    relink(&t, &args, "full");
-    relink(&t, &args, "null");
+    relink(&t, &args, Verdict::Full);
+    relink(&t, &args, Verdict::Null);
 }
 
 /// `calls` is zero-filled BSS, which no data segment holds.
@@ -269,14 +270,14 @@ fn same_size_code_and_data_edits_patch() {
         t.add("main.c", MAIN_C, &["-O1"]);
         compile(&t, 42, "1,2,3,4");
         t.inputs.push(t.path("value.o").to_string_lossy().into_owned());
-        relink(&t, &[], "full");
+        relink(&t, &[], Verdict::Full);
         compile(&t, 43, "1,2,3,4");
-        relink(&t, &[], "patch");
+        relink(&t, &[], Verdict::Patch);
         assert_eq!(run(&t.path("out.wasm")).as_deref().unwrap_or("55"), "55");
         compile(&t, 43, "5,6,7,8");
-        relink(&t, &[], "patch");
+        relink(&t, &[], Verdict::Patch);
         assert_eq!(run(&t.path("out.wasm")).as_deref().unwrap_or("59"), "59");
-        relink(&t, &[], "null");
+        relink(&t, &[], Verdict::Null);
     }
 }
 
@@ -307,17 +308,17 @@ fn archive_members_patch() {
         return;
     }
     t.inputs.push(archive.to_string_lossy().into_owned());
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     t.compile("value.c", TABLE_C, &["-O1", "-DVALUE=2", "-DTABLE=1,2,3,4"]);
     assert!(pack());
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     t.compile("unused.c", unused, &["-O1", "-DUNUSED=2"]);
     assert!(pack());
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     // Now it defines another name, which could change what the link selects.
     t.compile("unused.c", "int unused2(int x) { return x; }\n", &["-O1"]);
     assert!(pack());
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
 }
 
 /// Archive members are known by name and position, not by offset: a member
@@ -347,12 +348,12 @@ fn archive_members_moved_by_an_earlier_member_patch() {
         return;
     }
     t.inputs.push(archive.to_string_lossy().into_owned());
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     // The unlinked first member grows; the linked one after it moves.
     t.compile("unused.c", &unused("int y = x * 3; return y * y + x / 7;"), &["-O1"]);
     t.compile("value.c", TABLE_C, &["-O1", "-DVALUE=2", "-DTABLE=1,2,3,4"]);
     assert!(pack());
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
 }
 
 /// Rehash content-derived IDs over patched output, including chained edits
@@ -364,12 +365,12 @@ fn content_build_ids_follow_patches() {
     }
     for id in ["--build-id=fast", "--build-id=sha1", "--build-id=0x1234"] {
         let t = two_objects(&[id]);
-        relink(&t, &[], "full");
-        relink(&t, &[], "null");
+        relink(&t, &[], Verdict::Full);
+        relink(&t, &[], Verdict::Null);
         for value in [43, 44, 42, 43] {
             t.compile("value.c", VALUE_C, &["-O1", &format!("-DVALUE={value}")]);
-            relink(&t, &[], "patch");
-            relink(&t, &[], "null");
+            relink(&t, &[], Verdict::Patch);
+            relink(&t, &[], Verdict::Null);
             if let Some(result) = run(&t.path("out.wasm")) {
                 assert_eq!(result, (value + 10).to_string());
             }
@@ -394,11 +395,11 @@ fn pic_code_and_data_patch() {
         let options: Vec<&str> = options.iter().map(String::as_str).collect();
         t.add("value.c", TABLE_C, &options);
         t.add("main.c", MAIN_C, &["-O1", "-fPIC"]);
-        relink(&t, &[], "full");
+        relink(&t, &[], Verdict::Full);
         let options = pic(2, "5,6,7,8");
         let options: Vec<&str> = options.iter().map(String::as_str).collect();
         t.compile("value.c", TABLE_C, &options);
-        relink(&t, &[], "patch");
+        relink(&t, &[], Verdict::Patch);
     }
 }
 
@@ -421,24 +422,24 @@ fn incremental_bodies_grow_and_shrink_in_place() {
     t.add("main.c", MAIN_C, &["-O1"]);
     grow(&t, "");
     t.inputs.push(t.path("value.o").to_string_lossy().into_owned());
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     grow(&t, "a += x;");
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     assert_eq!(run(&t.path("out.wasm")).as_deref().unwrap_or("55"), "55");
     grow(&t, "");
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     // A new canonical slot reframes CODE and moves following data safely.
     grow(&t, &"a = a * 3 + x;".repeat(12));
-    relink(&t, &[], "patch");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Patch);
+    relink(&t, &[], Verdict::Null);
     // A named cache can also reframe unpadded bodies without --incremental.
     let mut t = Relink::new(&[]);
     t.add("main.c", MAIN_C, &["-O1"]);
     grow(&t, "");
     t.inputs.push(t.path("value.o").to_string_lossy().into_owned());
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     grow(&t, "a += x;");
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
 }
 
 /// A plain link of objects with debug information is incremental by
@@ -478,15 +479,15 @@ fn only_incremental_links_keep_a_cache() {
             (verdicts, names)
         };
         let (verdicts, kept) = names("full", &["--no-incremental"]);
-        assert_eq!(verdicts, ["full", "full"]);
+        assert_eq!(verdicts, [Verdict::Full, Verdict::Full]);
         assert_eq!(kept, ["full.wasm"]);
         let (verdicts, kept) = names("default", &[]);
-        assert_eq!(verdicts[0], "full");
+        assert_eq!(verdicts[0], Verdict::Full);
         if debug {
-            assert_ne!(verdicts[1], "full", "an unchanged default relink reuses its cache");
+            assert_ne!(verdicts[1], Verdict::Full, "an unchanged default relink reuses its cache");
             assert!(kept.len() > 1, "{kept:?}");
         } else {
-            assert_eq!(verdicts[1], "full");
+            assert_eq!(verdicts[1], Verdict::Full);
             assert_eq!(kept, ["default.wasm"]);
         }
     }
@@ -501,15 +502,15 @@ fn shared_outputs_relink_in_full() {
         return;
     }
     let t = two_objects(&[]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     std::fs::hard_link(t.path("out.wasm"), t.path("deployed.wasm")).unwrap();
     let deployed = std::fs::read(t.path("deployed.wasm")).unwrap();
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     assert_eq!(std::fs::read(t.path("deployed.wasm")).unwrap(), deployed);
     // The full link replaced the file, so it is no longer shared.
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=44"]);
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
 }
 
 /// An object given twice links as two objects with one name; a placement
@@ -524,9 +525,9 @@ fn inputs_given_twice_relink_in_full() {
     t.add("value.c", VALUE_C, &["-O1", "-DVALUE=42"]);
     let value = t.inputs[1].clone();
     t.inputs.push(value);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
 }
 
 /// `--emit-relocs` lists each relocation's output offset, so a body may
@@ -540,14 +541,14 @@ fn emitted_relocations_follow_their_moved_fields() {
     t.add("main.c", MAIN_C, &["-O1"]);
     grow(&t, "");
     t.inputs.push(t.path("value.o").to_string_lossy().into_owned());
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     // Growth before the call moves its relocation.
     let moved = GROW_C.replace("helper(x) + 40", "helper(x * 3) + 40");
     t.compile("value.c", &moved.replace("GROW", "a ^= 5;"), &["-O1"]);
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     // Growth after it does not.
     t.compile("value.c", &moved.replace("GROW", "a ^= 5; a ^= 7;"), &["-O1"]);
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
 }
 
 /// A FIFO output is written through; with the cache on, the link must not
@@ -658,16 +659,16 @@ fn coarse_times_prove_the_output_by_the_digest_it_was_written_with() {
         std::os::unix::fs::FileExt::write_all_at(&file, &[bytes[last] ^ 1], last as u64).unwrap();
     };
     bald_test_support_relink::coarse_mount::CoarseMount::start_of_second();
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     flip_last_byte();
-    relink(&t, &[], "full");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Full);
+    relink(&t, &[], Verdict::Null);
     bald_test_support_relink::coarse_mount::CoarseMount::start_of_second();
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=7"]);
-    relink(&t, &[], "patch");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Patch);
+    relink(&t, &[], Verdict::Null);
     flip_last_byte();
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
 }
 
 #[test]
@@ -680,14 +681,14 @@ fn resized_bodies_refresh_build_ids_and_following_data_offsets() {
         t.add("value.c", &GROW_C.replace("GROW", ""), &["-O1"]);
         t.add("main.c", MAIN_C, &["-O1"]);
         t.add("data.c", "volatile int table[3] = {1, 2, 3};", &["-O1"]);
-        relink(&t, &[], "full");
+        relink(&t, &[], Verdict::Full);
         for count in [12, 40, 1, 0, 20, 0] {
             grow(&t, &"a = a * 3 + x;".repeat(count));
             let helper = format!("int a = x * 2; {} return a;", "a = a * 3 + x;".repeat(count / 2));
             t.compile("main.c", &MAIN_C.replace("return x * 2;", &helper), &["-O1"]);
             t.compile("data.c", &format!("volatile int table[3] = {{{}, 2, 3}};", count + 1), &["-O1"]);
-            relink(&t, &[], "patch");
-            relink(&t, &[], "null");
+            relink(&t, &[], Verdict::Patch);
+            relink(&t, &[], Verdict::Null);
         }
     }
 }
@@ -698,11 +699,11 @@ fn relocatable_wasm_relinks_keep_relocation_records_valid() {
         return;
     }
     let t = two_objects(&["-r"]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     for value in [43, 44, 42] {
         t.compile("value.c", VALUE_C, &["-O1", &format!("-DVALUE={value}")]);
-        relink(&t, &[], "patch");
-        relink(&t, &[], "null");
+        relink(&t, &[], Verdict::Patch);
+        relink(&t, &[], Verdict::Null);
     }
 }
 
@@ -721,7 +722,7 @@ fn maps_follow_code_reframing_and_are_retained_after_resizing() {
     let map = t.path("actual.map");
     let flag = format!("--Map={}", map.display());
     let scratch = format!("--Map={}", t.path("scratch.map").display());
-    assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "full");
+    assert_eq!(verdict(&t.link("out.wasm", &[&flag])), Verdict::Full);
     let initial_image = std::fs::read(t.path("out.wasm")).unwrap();
     let node = Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success());
     if !node {
@@ -732,7 +733,7 @@ fn maps_follow_code_reframing_and_are_retained_after_resizing() {
         let helper = format!("{} return x * 2;", nops(count / 2));
         t.compile("main.c", &MAIN_C.replace("return x * 2;", &helper), &["-O1"]);
         t.compile("data.c", &format!("volatile int table[3] = {{{}, 2, 3}};", count + 1), &["-O1"]);
-        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "patch");
+        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), Verdict::Patch);
         let written = std::fs::read(&map).unwrap();
         let image = std::fs::read(t.path("out.wasm")).unwrap();
         if count == 12_000 {
@@ -744,11 +745,11 @@ fn maps_follow_code_reframing_and_are_retained_after_resizing() {
         if node {
             assert_eq!(run(&t.path("out.wasm")).as_deref(), Some("50"));
         }
-        assert_eq!(verdict(&t.link("scratch/out.wasm", &[&scratch])), "full");
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[&scratch])), Verdict::Full);
         assert_eq!(std::fs::read(t.path("out.wasm")).unwrap(), std::fs::read(t.path("scratch/out.wasm")).unwrap());
         assert_eq!(written, std::fs::read(t.path("scratch.map")).unwrap());
         std::fs::remove_file(&map).unwrap();
-        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "null");
+        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), Verdict::Null);
         assert_eq!(std::fs::read(&map).unwrap(), written);
     }
 }
@@ -771,16 +772,16 @@ fn emitted_and_partial_relocations_follow_reframed_code_and_moved_fields() {
         let map = t.path("actual.map");
         let actual = format!("--Map={}", map.display());
         let scratch = format!("--Map={}", t.path("scratch.map").display());
-        assert_eq!(verdict(&t.link("out.wasm", &[&actual])), "full");
+        assert_eq!(verdict(&t.link("out.wasm", &[&actual])), Verdict::Full);
         for count in [1, 80, 160, 0, 12_000, 0] {
             t.compile("value.c", &source(count), &["-O1"]);
-            assert_eq!(verdict(&t.link("out.wasm", &[&actual])), "patch");
-            assert_eq!(verdict(&t.link("scratch/out.wasm", &[&scratch])), "full");
+            assert_eq!(verdict(&t.link("out.wasm", &[&actual])), Verdict::Patch);
+            assert_eq!(verdict(&t.link("scratch/out.wasm", &[&scratch])), Verdict::Full);
             assert_eq!(std::fs::read(t.path("out.wasm")).unwrap(), std::fs::read(t.path("scratch/out.wasm")).unwrap());
             let expected = std::fs::read(t.path("scratch.map")).unwrap();
             assert_eq!(std::fs::read(&map).unwrap(), expected);
             std::fs::remove_file(&map).unwrap();
-            assert_eq!(verdict(&t.link("out.wasm", &[&actual])), "null");
+            assert_eq!(verdict(&t.link("out.wasm", &[&actual])), Verdict::Null);
             assert_eq!(std::fs::read(&map).unwrap(), expected);
             if options.contains(&"-r") {
                 let out = Command::new(bald_test_support_base::bald_executable())
@@ -812,12 +813,12 @@ fn structural_replans_reuse_bindings_and_rebuild_current_metadata() {
     };
     t.add("value.c", &source(false, 2, false), &["-O1", "-g"]);
     t.add("main.c", MAIN_C, &["-O1", "-g"]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     for (added, size, call) in [(true, 2, false), (true, 16, true), (false, 16, false), (false, 2, false)] {
         t.compile("value.c", &source(added, size, call), &["-O1", "-g"]);
         let output = t.link("out.wasm", &[]);
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), Verdict::Full);
         assert_eq!(std::fs::read(t.path("out.wasm")).unwrap(), std::fs::read(t.path("scratch/out.wasm")).unwrap());
         assert_eq!(
             run(&t.path("out.wasm")).as_deref().unwrap_or(if call { "60" } else { "52" }),
@@ -971,18 +972,18 @@ ptr:
             &[],
         );
         function_offset_data(&t.path("offsets.o"), wide);
-        relink(&t, &[], "full");
+        relink(&t, &[], Verdict::Full);
         // The reference-bearing object never changes. A small edit fits the
         // same slot and must retain the fast patch path.
         t.compile("grow.s", &grow_source.replace("GROW", "nop"), &[]);
         let small = t.link("out.wasm", &[]);
         assert_eq!(
             verdict(&small),
-            "patch",
+            Verdict::Patch,
             "mode={mode} wide={wide} tls={tls}: {}",
             String::from_utf8_lossy(&small.stderr)
         );
-        relink(&t, &[], "null");
+        relink(&t, &[], Verdict::Null);
         for count in [100, 1, 512, 0] {
             t.compile("grow.s", &grow_source.replace("GROW", &"nop\n".repeat(count)), &[]);
             let linked = t.link("out.wasm", &[]);
@@ -996,8 +997,8 @@ ptr:
                 let expected = named_function_offset(&image, "target");
                 assert_eq!(run(&t.path("out.wasm")), Some(expected.to_string()));
             }
-            relink(&t, &[], "null"); // compare cached output with a scratch link
-            assert_eq!(verdict(&linked), "patch", "mode={mode} wide={wide} tls={tls} count={count}");
+            relink(&t, &[], Verdict::Null); // compare cached output with a scratch link
+            assert_eq!(verdict(&linked), Verdict::Patch, "mode={mode} wide={wide} tls={tls} count={count}");
         }
     }
 }
@@ -1069,7 +1070,7 @@ fn reference_types_functions_remain_declared_after_final_and_partial_links() {
             assert_eq!(run(&path).as_deref(), Some("0"));
             t.inputs = vec![path.to_string_lossy().into_owned()];
         }
-        relink(&t, &[], "full");
+        relink(&t, &[], Verdict::Full);
         assert_eq!(run(&t.path("out.wasm")).as_deref(), Some("0"));
     }
 }
@@ -1084,7 +1085,7 @@ fn reference_types_code_edits_refresh_function_declarations() {
     let object = t.path("reference.o");
     std::fs::write(&object, reference_types_object(false)).unwrap();
     t.inputs.push(object.to_string_lossy().into_owned());
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     assert_eq!(run(&t.path("out.wasm")).as_deref(), Some("42"));
     for reference in [true, false, true] {
         std::fs::write(&object, reference_types_object(reference)).unwrap();
@@ -1092,7 +1093,7 @@ fn reference_types_code_edits_refresh_function_declarations() {
         let linked = t.link("out.wasm", &[]);
         verdict(&linked);
         assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(if reference { "0" } else { "42" }));
-        relink(&t, &[], "null");
+        relink(&t, &[], Verdict::Null);
     }
 }
 
@@ -1130,17 +1131,17 @@ fn large_archive_hashes_keep_member_order_through_edits() {
         return;
     }
     t.inputs.push(archive.to_string_lossy().into_owned());
-    relink(&t, &[], "full");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Full);
+    relink(&t, &[], Verdict::Null);
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
     assert!(pack());
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     if let Some(value) = run(&t.path("out.wasm")) {
         assert_eq!(value, "53");
     }
     t.compile("padding0.c", &source(0, 2), &["-O1"]);
     assert!(pack());
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
 }
 
 /// A crash after a patch wrote everything but the final output identity
@@ -1153,9 +1154,9 @@ fn a_crash_before_the_commit_marker_forces_a_full_link() {
         return;
     }
     let t = two_objects(&[]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=7"]);
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=1000"]);
     let crashed = t.link_with_env("out.wasm", &[], &[("BALD_INTERNAL_TEST_COMMIT_CRASH", "1")]);
     assert_eq!(
@@ -1164,8 +1165,8 @@ fn a_crash_before_the_commit_marker_forces_a_full_link() {
         "the patch did not reach its commit: {}",
         String::from_utf8_lossy(&crashed.stderr)
     );
-    relink(&t, &[], "full");
-    relink(&t, &[], "null");
+    relink(&t, &[], Verdict::Full);
+    relink(&t, &[], Verdict::Null);
 }
 
 /// An `--incremental` image keeps room for a re-placing patch after CODE,
@@ -1180,7 +1181,7 @@ fn incremental_images_reserve_room_after_code_data_and_debug_sections() {
     let mut t = Relink::new(&["--incremental"]);
     t.add("value.c", &VALUE_C.replace("VALUE", "8"), &["-O1", "-g"]);
     t.add("main.c", MAIN_C, &["-O1", "-g"]);
-    relink(&t, &[], "full");
+    relink(&t, &[], Verdict::Full);
     let image = std::fs::read(t.path("out.wasm")).unwrap();
     let mut at = 8;
     let mut order = Vec::new();
@@ -1222,13 +1223,13 @@ fn incremental_images_reserve_room_after_code_data_and_debug_sections() {
     }
     assert_eq!(after(".debug_info"), Some("bald.room"), "{order:?}");
     assert_eq!(order[order.iter().position(|l| l == "10").unwrap() - 1], "bald.room", "{order:?}");
-    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), Verdict::Full);
     assert_eq!(run(&t.path("out.wasm")), run(&t.path("scratch/out.wasm")));
     // A patch leaves the image a full link of its objects writes.
     t.compile("value.c", &VALUE_C.replace("VALUE", "9"), &["-O1", "-g"]);
-    relink(&t, &[], "patch");
+    relink(&t, &[], Verdict::Patch);
     let patched = std::fs::read(t.path("out.wasm")).unwrap();
-    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), Verdict::Full);
     assert_eq!(patched, std::fs::read(t.path("scratch/out.wasm")).unwrap());
 }
 
@@ -1255,7 +1256,7 @@ fn moved_codegen_units_re_place() {
         }
     };
     units(&mut t, &[("a1.rcgu.c", format!("{}{}", helper(1), value(1, "")))]);
-    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    assert_eq!(verdict(&t.link("out.wasm", &[])), Verdict::Full);
     let edits = [
         // The unit is renamed and grows a function.
         vec![("a2.rcgu.c", format!("{}{}", helper(1), value(2, "int spare(int y) { return y * 3; }\n")))],
@@ -1278,13 +1279,13 @@ fn moved_codegen_units_re_place() {
     for edit in edits {
         units(&mut t, &edit);
         let log = t.link("out.wasm", &[]);
-        assert_eq!(verdict(&log), "replace", "{}", String::from_utf8_lossy(&log.stderr));
-        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        assert_eq!(verdict(&log), Verdict::Replace, "{}", String::from_utf8_lossy(&log.stderr));
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), Verdict::Full);
         if let Some(ran) = run(&t.path("scratch/out.wasm")) {
             assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()));
         }
     }
-    assert_eq!(verdict(&t.link("out.wasm", &[])), "null");
+    assert_eq!(verdict(&t.link("out.wasm", &[])), Verdict::Null);
 }
 
 /// Data that keeps its address across a re-place takes its new initial
@@ -1310,13 +1311,13 @@ fn re_placed_data_keeps_its_address_and_takes_its_new_bytes() {
         unit("long long", " + H", "ab2", " + 2").replace("G = 60", "G = 123456789012"),
     ];
     t.inputs = vec![t.compile("u1.rcgu.c", &unit("int", "", "ab6", ""), &["-O1"]).to_string_lossy().into_owned()];
-    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    assert_eq!(verdict(&t.link("out.wasm", &[])), Verdict::Full);
     for (i, source) in edits.iter().enumerate() {
         let name = format!("u{}.rcgu.c", i + 2);
         t.inputs = vec![t.compile(&name, source, &["-O1"]).to_string_lossy().into_owned()];
         let log = t.link("out.wasm", &[]);
         verdict(&log);
-        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), Verdict::Full);
         let Some(ran) = run(&t.path("scratch/out.wasm")) else { return };
         assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()), "edit {i}: {source}");
     }
@@ -1356,7 +1357,7 @@ fn re_places_pull_in_what_the_link_left_out() {
     };
     let value = "int helper(int);\nint loaded(int);\nint value(int x) { return helper(x) + loaded(x); }\n";
     units(&mut t, "a1.rcgu.c", &format!("__attribute__((noinline)) int f(int x) {{ return x + 1; }}\n{value}"));
-    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    assert_eq!(verdict(&t.link("out.wasm", &[])), Verdict::Full);
     let edits = [
         // `spare` and `bump` were left out; `other` stays out.
         (
@@ -1383,8 +1384,8 @@ fn re_places_pull_in_what_the_link_left_out() {
     for (name, source) in edits {
         units(&mut t, name, &source);
         let log = t.link("out.wasm", &[]);
-        assert_eq!(verdict(&log), "replace", "{}", String::from_utf8_lossy(&log.stderr));
-        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        assert_eq!(verdict(&log), Verdict::Replace, "{}", String::from_utf8_lossy(&log.stderr));
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), Verdict::Full);
         if let Some(ran) = run(&t.path("scratch/out.wasm")) {
             assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()));
         }
@@ -1425,19 +1426,19 @@ fn reordered_rlibs_re_place_unless_they_define_a_name_alike() {
         t.inputs.extend(archives.iter().map(|a| (*a).clone()));
     };
     units(&mut t, "value.rcgu.c", 1, &[&a, &b, &c]);
-    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    assert_eq!(verdict(&t.link("out.wasm", &[])), Verdict::Full);
     // a and b define nothing alike.
     units(&mut t, "value.rcgu.c", 2, &[&b, &a, &c]);
     let log = t.link("out.wasm", &[]);
-    assert_eq!(verdict(&log), "replace", "{}", String::from_utf8_lossy(&log.stderr));
-    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+    assert_eq!(verdict(&log), Verdict::Replace, "{}", String::from_utf8_lossy(&log.stderr));
+    assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), Verdict::Full);
     if let Some(ran) = run(&t.path("scratch/out.wasm")) {
         assert_eq!(run(&t.path("out.wasm")).as_deref(), Some(ran.as_str()));
     }
     // b and c both define from_b: which one a link takes follows the order.
     units(&mut t, "value.rcgu.c", 3, &[&c, &a, &b]);
     let log = t.link("out.wasm", &[]);
-    assert_eq!(verdict(&log), "full", "{}", String::from_utf8_lossy(&log.stderr));
+    assert_eq!(verdict(&log), Verdict::Full, "{}", String::from_utf8_lossy(&log.stderr));
     assert!(String::from_utf8_lossy(&log.stderr).contains("define a name alike"));
 }
 

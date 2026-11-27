@@ -87,6 +87,7 @@ dependencies = [
  "bald-test-support-pe",
  "bald-test-support-relink",
  "bald-test-support-relink-program",
+ "bald-test-support-verdict",
  "bald-test-support-wasm-objects",
  "bald-test-support-wasm-reader",
  "bald-wasm-binary",
@@ -17644,6 +17645,7 @@ name = "bald-test-support-elf"
 version = "1.0.0"
 dependencies = [
  "bald-test-support-base",
+ "bald-test-support-verdict",
  "tempfile",
 ]
 
@@ -17708,6 +17710,7 @@ name = "bald-test-support-output-edits"
 version = "1.0.0"
 dependencies = [
  "bald-test-support-relink",
+ "bald-test-support-verdict",
 ]
 
 [[package]]
@@ -17757,6 +17760,7 @@ version = "1.0.0"
 dependencies = [
  "bald-test-support-base",
  "bald-test-support-relink-program",
+ "bald-test-support-verdict",
  "serde_json",
  "tempfile",
 ]
@@ -17782,6 +17786,10 @@ dependencies = [
  "bald-input-storage",
  "bald-relink-reuse",
 ]
+
+[[package]]
+name = "bald-test-support-verdict"
+version = "1.0.0"
 
 [[package]]
 name = "bald-test-support-wasm-const-expr"

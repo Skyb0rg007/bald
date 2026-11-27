@@ -8,6 +8,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+bald-test-support-verdict = { path = "../bald-test-support-verdict" }
 tempfile.workspace = true
 serde_json = "1"
 bald-test-support-base = { path = "../bald-test-support-base" }

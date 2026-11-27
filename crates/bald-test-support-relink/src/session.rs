@@ -6,6 +6,7 @@
 //! matches only in behaviour, under the format's own comparison and in what
 //! the program prints.
 
+use bald_test_support_verdict::Verdict;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -63,8 +64,8 @@ pub struct LinkRun {
     ok: bool,
     /// Commands and diagnostics, for the repro notes.
     pub(crate) log: String,
-    /// One verdict per linker run: `null`, `patch`, `replace` or `full`.
-    pub(crate) verdicts: Vec<&'static str>,
+    /// One verdict per linker run.
+    pub(crate) verdicts: Vec<Verdict>,
     /// Outputs to compare, as file names inside the output directory.
     pub outputs: Vec<String>,
     /// Wall time of the linker runs, driver included.
@@ -99,24 +100,23 @@ impl LinkRun {
 }
 
 /// The relink path a `--stats` diagnostic reports.
-fn verdict(stderr: &str) -> &'static str {
+fn verdict(stderr: &str) -> Verdict {
     // ELF's re-placing patch reports its own phase.
     if stderr.contains("replace-link") {
-        return "replace";
+        return Verdict::Replace;
     }
     if stderr.contains("patch-link") {
         // PE's re-placing patch reports its own phase when it succeeds.
-        if stderr.contains(" pe-replace:") { "replace" } else { "patch" }
+        if stderr.contains(" pe-replace:") { Verdict::Replace } else { Verdict::Patch }
     } else if stderr.contains("null-link") {
-        "null"
+        Verdict::Null
     } else {
-        "full"
+        Verdict::Full
     }
 }
 
-/// The result of comparing one pair of outputs. The verdicts a format's
-/// `compare` sees include `diverged` while an earlier behaviour-only match
-/// stands.
+/// The result of comparing one pair of outputs. A format's `compare` is
+/// told the outputs diverged while an earlier behaviour-only match stands.
 pub enum Same {
     Bytes,
     /// Equal under the format's documented normalisation only: the
@@ -165,7 +165,14 @@ pub trait Format: Sync {
     fn setup(&self, _dir: &Path) -> Result<(), String> {
         Ok(())
     }
-    fn compare(&self, live: &Path, scratch: &Path, _verdicts: &[&str], _spec: &Spec) -> Result<Same, String> {
+    fn compare(
+        &self,
+        live: &Path,
+        scratch: &Path,
+        _verdicts: &[Verdict],
+        _diverged: bool,
+        _spec: &Spec,
+    ) -> Result<Same, String> {
         bytes_equal(live, scratch).map(|()| Same::Bytes)
     }
     /// Run the program linked into `out`: its output, or why it failed.
@@ -199,7 +206,14 @@ struct Version {
 }
 
 /// Verdict counts across steps.
-pub type Tally = BTreeMap<&'static str, usize>;
+/// What each checked link did, or that the generator made an invalid program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tallied {
+    Verdict(Verdict),
+    Invalid,
+}
+
+pub type Tally = BTreeMap<Tallied, usize>;
 
 struct Session<'f> {
     format: &'f dyn Format,
@@ -511,7 +525,7 @@ impl<'f> Session<'f> {
             return Ok(Some(notes));
         }
         for verdict in &live.verdicts {
-            *self.tally.entry(verdict).or_default() += 1;
+            *self.tally.entry(Tallied::Verdict(*verdict)).or_default() += 1;
         }
         let step = self.log.iter().rev().find(|l| l.starts_with("step"));
         crate::timing::record(&self.format.name(), self.seed, step, &live, &scratch);
@@ -520,20 +534,17 @@ impl<'f> Session<'f> {
         self.log.push(format!("  live {:?} {reasons:?}", live.verdicts));
         // After a patch that matched only in behaviour, the live output
         // keeps differing in bytes until a full link replaces it.
-        if live.verdicts.iter().all(|v| *v == "full") {
+        if live.verdicts.iter().all(|v| *v == Verdict::Full) {
             self.diverged = false;
         }
-        let mut verdicts = live.verdicts.clone();
         // A link that rests (`BALD_INTERNAL_REPLACE_SPACING=eager`) is made as one no
         // patch is asked of: its bytes are not an `--incremental` link's.
-        if self.diverged || live.log.contains("incremental link resting") {
-            verdicts.push("diverged");
-        }
+        let diverged = self.diverged || live.log.contains("incremental link resting");
         let mut behaviour = false;
         for name in &live.outputs {
             let same = self
                 .format
-                .compare(&live_dir.join(name), &scratch_dir.join(name), &verdicts, &spec)
+                .compare(&live_dir.join(name), &scratch_dir.join(name), &live.verdicts, diverged, &spec)
                 .map_err(|e| format!("{e}\nverdicts {:?}\n{notes}", live.verdicts))?;
             behaviour |= matches!(same, Same::Behaviour);
         }
@@ -565,7 +576,7 @@ impl<'f> Session<'f> {
             if self.check()?.is_some() {
                 // Both links refused the edit: the generator made an
                 // invalid program. Undo it and carry on.
-                *self.tally.entry("invalid").or_default() += 1;
+                *self.tally.entry(Tallied::Invalid).or_default() += 1;
                 self.log.push(format!("step {step}: invalid, undone"));
                 (self.program, self.config) = snapshot;
                 self.sync()?;

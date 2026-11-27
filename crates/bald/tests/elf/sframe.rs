@@ -301,7 +301,7 @@ start:
 /// edit only while every table stays the same.
 #[test]
 fn relinks_patch_only_edits_that_keep_the_tables() {
-    use bald_test_support_elf::elf_cache::assert_verdict;
+    use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
     use bald_test_support_elf::elf_harness::link_image;
     let mut t = TestDir::new();
     if !gsframe(&t) {
@@ -313,13 +313,13 @@ fn relinks_patch_only_edits_that_keep_the_tables() {
     t.compile("other.s", OTHER_ASM, &flags);
     let args = ["--no-fork", "--stats", "-static", "-e", "start"];
     let (_, out) = t.link(&args);
-    assert_verdict(&out, "full");
+    assert_verdict(&out, Verdict::Full);
     let scratch = |t: &TestDir| link_image(t, "scratch", &args, &[("BALD_CACHE", "0")]);
 
     // A new immediate leaves the table alone: it patches.
     t.obj("other.s", &OTHER_ASM.replace("0x11111111", "0x22222222"), &flags);
     let (exe, out) = t.link(&args);
-    assert_verdict(&out, "patch");
+    assert_verdict(&out, Verdict::Patch);
     assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t));
 
     // The same code with different CFI changes only `other`'s FREs: the
@@ -328,6 +328,6 @@ fn relinks_patch_only_edits_that_keep_the_tables() {
     let reframed = reframed.replace("cfa_offset 8\n", "cfa_offset 16\n");
     t.obj("other.s", &reframed, &flags);
     let (exe, out) = t.link(&args);
-    assert_verdict(&out, "full");
+    assert_verdict(&out, Verdict::Full);
     assert_eq!(std::fs::read(&exe).unwrap(), scratch(&t));
 }

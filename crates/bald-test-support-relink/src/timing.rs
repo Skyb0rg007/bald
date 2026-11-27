@@ -23,7 +23,7 @@ pub(crate) fn record(format: &str, seed: u64, step: Option<&String>, live: &Link
     let Some(path) = std::env::var_os("BALD_RELINK_FUZZ_TIMING") else {
         return;
     };
-    let verdicts: Vec<String> = live.verdicts.iter().map(|v| quote(v)).collect();
+    let verdicts: Vec<String> = live.verdicts.iter().map(|v| quote(v.name())).collect();
     let line = format!(
         "{{\"format\":{},\"seed\":{seed},\"step\":{},\"verdicts\":[{}],\"live_wall_ms\":{:.3},\"scratch_wall_ms\":{:.3},\"live_stats_ms\":{:.3},\"scratch_stats_ms\":{:.3},\"live_log\":{},\"scratch_log\":{}}}\n",
         quote(format),

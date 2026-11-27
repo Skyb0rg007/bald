@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, sym_addr};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{assert_success, touch_future, write_file};
 use std::path::Path;
 use std::process::Command;
@@ -153,14 +153,14 @@ fn changed_compression_inputs_are_reordered_on_warm_relink() {
     let (exe, first) = t.link(&options);
     assert_success(&first);
     let before = std::fs::read(&exe).unwrap();
-    assert_verdict(&t.link(&options).1, "null");
+    assert_verdict(&t.link(&options).1, Verdict::Null);
     let object = t.path("parts.o");
     let mut bytes = std::fs::read(&object).unwrap();
     let offset = bytes.windows(256).position(|s| s == [17; 256]).unwrap();
     bytes[offset..offset + 256].fill(34);
     std::fs::write(&object, bytes).unwrap();
     touch_future(&object);
-    assert_verdict(&t.link(&options).1, "full");
+    assert_verdict(&t.link(&options).1, Verdict::Full);
     let after = std::fs::read(&exe).unwrap();
     assert_ne!(before, after);
     assert_eq!(run(&exe).status.code(), Some(0));
