@@ -1,7 +1,7 @@
 //! Partial links retain EH records only for code that survived collection.
 use crate::record_span::last_record_span;
 use anyhow::{Context, Result};
-use bald_eh_frame_read::{Entry, Format, records_in};
+use bald_eh_frame_read::{Endian, Entry, Format, records};
 use bald_input_types::{FileRef, InputSectionId, ObjectFile};
 use bald_layout_placement::{Deletions, SectionDels};
 use bald_resolve_types::{Definition, Resolution};
@@ -33,7 +33,8 @@ pub fn deletions(
                 .filter(|row| row.rtype() != 0)
                 .map(|row| (row.r_offset, row.sym()))
                 .collect();
-            let records: Vec<_> = records_in(data, object.big_endian).collect::<std::result::Result<Vec<_>, _>>()?;
+            let records: Vec<_> = records(data, if object.big_endian { Endian::Big } else { Endian::Little })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
             let mut kept_cies = rustc_hash::FxHashSet::default();
             let mut dead = rustc_hash::FxHashSet::default();
             for entry in &records {
@@ -101,7 +102,7 @@ pub fn bytes<'a>(
         return Ok(bytes);
     }
     let section_deletions = deletions.section(id).expect("nonempty EH deletions");
-    for entry in records_in(data, object.big_endian) {
+    for entry in records(data, if object.big_endian { Endian::Big } else { Endian::Little }) {
         let Entry::Record(record) = entry? else {
             continue;
         };

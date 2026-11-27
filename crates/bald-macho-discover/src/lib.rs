@@ -1,5 +1,6 @@
 pub mod far_got;
 
+use bald_eh_frame_read::Endian;
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -106,7 +107,7 @@ fn section_def(obj: &MachoObject, object_id: ObjectId, symbol_id: SymbolId) -> O
 }
 
 fn fde_count(bytes: &[u8]) -> usize {
-    bald_eh_frame_read::records(bytes)
+    bald_eh_frame_read::records(bytes, Endian::Little)
         .map_while(Result::ok)
         .filter(|entry| matches!(entry, bald_eh_frame_read::Entry::Record(record) if record.is_fde()))
         .count()

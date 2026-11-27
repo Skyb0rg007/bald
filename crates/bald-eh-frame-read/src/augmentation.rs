@@ -136,49 +136,35 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Parse a CIE's augmentation data and return the FDE pointer encoding.
-/// `absptr` is the target's word size, which an absolute pointer occupies.
-pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
-    Ok(parse_cie(cie_bytes, absptr)?.fde())
-}
-
-/// The encoding (low byte) and the optional site of an absolute FDE encoding
-/// (the other 56 bits, beyond any addressable CIE) share one word, keeping
-/// the ordinary parser's Result in registers. Explicit sites are never zero.
+/// How much of a CIE's augmentation string to read.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct CieEncoding(u64);
-impl CieEncoding {
-    #[inline]
-    pub fn fde(self) -> u8 {
-        self.0 as u8
-    }
-    #[cfg(test)]
-    #[inline]
-    fn absolute_at(self) -> Option<u64> {
-        let offset = self.0 >> 8;
-        (offset != 0).then_some(offset)
-    }
-}
-fn parse_cie(cie_bytes: &[u8], absptr: usize) -> Result<CieEncoding> {
-    parse_cie_for(cie_bytes, absptr, false)
+pub enum AugmentationScan {
+    /// Every character, as GNU ld reads them: an unknown one is an error,
+    /// and of several `R`s the last sets the encoding.
+    All,
+    /// Up to and including the first `R`, as LLD reads them: what follows
+    /// is not read at all.
+    UntilFirstR,
 }
 
-/// LLD stops its FDE-encoding scan at the first R augmentation.
-pub fn parse_cie_for(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncoding> {
+/// The FDE pointer encoding a CIE's augmentation declares. `cie` holds the
+/// whole record, length and id included; `pointer_size` is the target's
+/// word size, which an absolute personality pointer occupies.
+pub fn fde_encoding(cie: &[u8], pointer_size: usize, scan: AugmentationScan) -> Result<u8> {
     // The ubiquitous version-1 zR prefix has two single-byte alignment LEBs
     // and exactly one augmentation byte. These checks prove every read the
     // full decoder would perform; CFA instructions remain untouched.
-    if let Some(prefix) = cie_bytes.get(8..17)
+    if let Some(prefix) = cie.get(8..17)
         && prefix.starts_with(&[1, b'z', b'R', 0])
         && prefix[4] & 0x80 == 0
         && prefix[5] & 0x80 == 0
         && prefix[7] == 1
     {
-        return Ok(CieEncoding(if prefix[8] == 0 { 16 << 8 } else { u64::from(prefix[8]) }));
+        return Ok(prefix[8]);
     }
-    parse_cie_full(cie_bytes, absptr, lld)
+    parse_cie_full(cie, pointer_size, scan)
 }
-fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncoding> {
+fn parse_cie_full(cie_bytes: &[u8], absptr: usize, scan: AugmentationScan) -> Result<u8> {
     // Skip length (4) + CIE id (4).
     let body = cie_bytes.get(8..).ok_or(CieError { offset: 0, kind: CieErrorKind::Truncated })?;
     let mut r = Reader::new(body, 8);
@@ -195,7 +181,6 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncod
         r.uleb()?;
     }
     let mut fde_enc = DW_EH_PE_ABSPTR;
-    let mut absolute_at = 0;
     // Without the 'z' length prefix the data follows inline, as LLD reads it.
     let sized = aug.first() == Some(&b'z');
     let mut augmentation = if sized {
@@ -216,10 +201,8 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncod
                 augmentation.skip_encoded_ptr(enc, absptr)?; // personality pointer
             }
             b'R' => {
-                let position = augmentation.position();
                 fde_enc = augmentation.u8()?;
-                absolute_at = if fde_enc == DW_EH_PE_ABSPTR { position as u64 } else { 0 };
-                if lld {
+                if scan == AugmentationScan::UntilFirstR {
                     break;
                 }
             }
@@ -227,7 +210,7 @@ fn parse_cie_full(cie_bytes: &[u8], absptr: usize, lld: bool) -> Result<CieEncod
             c => return Err(augmentation.fail(CieErrorKind::UnsupportedAugmentation(c))),
         }
     }
-    Ok(CieEncoding(u64::from(fde_enc) | (absolute_at << 8)))
+    Ok(fde_enc)
 }
 
 #[cfg(test)]
@@ -241,7 +224,10 @@ mod tests {
                     let mut cie = vec![0; 8];
                     cie.extend_from_slice(&[1, b'z', b'R', 0, code, data, 16, 1, encoding]);
                     for word in [4, 8] {
-                        assert_eq!(parse_cie(&cie, word).unwrap().0, parse_cie_full(&cie, word, false).unwrap().0);
+                        assert_eq!(
+                            fde_encoding(&cie, word, AugmentationScan::All).unwrap(),
+                            parse_cie_full(&cie, word, AugmentationScan::All).unwrap()
+                        );
                     }
                 }
             }
@@ -249,17 +235,17 @@ mod tests {
         let mut cie = vec![0; 8];
         cie.extend_from_slice(&[1, b'z', b'R', 0, 1, 0x78, 16, 1, 0x1b]);
         for length in 0..cie.len() {
-            assert!(parse_cie(&cie[..length], 8).is_err());
+            assert!(fde_encoding(&cie[..length], 8, AugmentationScan::All).is_err());
         }
         for body in
             [&[1, b'z', b'R', 0, 0x81, 0, 0x78, 16, 1, 0x1b][..], &[1, b'z', b'R', 0, 1, 0x80, 0, 16, 1, 0x1b][..]]
         {
             let mut cie = vec![0; 8];
             cie.extend_from_slice(body);
-            assert_eq!(parse_cie(&cie, 8).unwrap().fde(), 0x1b);
+            assert_eq!(fde_encoding(&cie, 8, AugmentationScan::All).unwrap(), 0x1b);
         }
         cie[15] = 0; // An empty augmentation cannot borrow the CFA byte as R.
-        assert!(parse_cie(&cie, 8).is_err());
+        assert!(fde_encoding(&cie, 8, AugmentationScan::All).is_err());
     }
     #[test]
     fn lld_stops_augmentation_validation_only_after_the_encoding() {
@@ -274,34 +260,16 @@ mod tests {
                 bytes.push(1);
             }
             bytes.push(0x1b);
-            assert_eq!(parse_cie_for(&bytes, 8, true).unwrap().fde(), 0x1b);
-            assert!(parse_cie(&bytes, 8).is_err());
+            assert_eq!(fde_encoding(&bytes, 8, AugmentationScan::UntilFirstR).unwrap(), 0x1b);
+            assert!(fde_encoding(&bytes, 8, AugmentationScan::All).is_err());
             bytes[if sized { 10 } else { 9 }] = b'X';
-            assert!(parse_cie_for(&bytes, 8, true).is_err());
-        }
-    }
-    #[test]
-    fn absolute_encoding_site_tracks_sized_and_inline_augmentations() {
-        for sized in [false, true] {
-            let mut cie = vec![0; 8];
-            cie.extend_from_slice(if sized {
-                &[3, b'z', b'L', b'R', 0, 1, 0x78, 16, 2]
-            } else {
-                &[3, b'L', b'R', 0, 1, 0x78, 16]
-            });
-            cie.extend_from_slice(&[0xff, 0]);
-            let position = cie.len() - 1;
-            let encoding = parse_cie(&cie, 8).unwrap();
-            assert_eq!(encoding.fde(), 0);
-            assert_eq!(encoding.absolute_at(), Some(position as u64));
-            cie[position] = 0x1c;
-            assert!(parse_cie(&cie, 8).unwrap().absolute_at().is_none());
+            assert!(fde_encoding(&bytes, 8, AugmentationScan::UntilFirstR).is_err());
         }
     }
     #[test]
     fn each_failure_reports_its_kind_and_offset() {
         assert_eq!(size_of::<CieError>(), 8);
-        assert_eq!(size_of::<Result<CieEncoding>>(), 16);
+        assert!(size_of::<Result<u8>>() <= 16);
         let cie = |body: &[u8]| [&[0; 8][..], body].concat();
         let cases = [
             (vec![0; 7], CieErrorKind::Truncated, 0),
@@ -312,12 +280,15 @@ mod tests {
             (cie(&[1, b'z', b'R', 0, 1, 0x78, 16, 1]), CieErrorKind::Truncated, 16),
         ];
         for (bytes, kind, offset) in cases {
-            let error = parse_cie(&bytes, 8).unwrap_err();
+            let error = fde_encoding(&bytes, 8, AugmentationScan::All).unwrap_err();
             assert_eq!((error.kind(), error.offset()), (kind, offset), "{bytes:?}: {error}");
         }
         assert!(CieErrorKind::UnsupportedVersion(2).is_unsupported());
         assert!(!CieErrorKind::Truncated.is_unsupported());
-        assert_eq!(parse_cie(&cie(&[4]), 8).unwrap_err().to_string(), "eh_frame: unsupported CIE version 4");
+        assert_eq!(
+            fde_encoding(&cie(&[4]), 8, AugmentationScan::All).unwrap_err().to_string(),
+            "eh_frame: unsupported CIE version 4"
+        );
     }
     #[test]
     fn rejects_leb128_values_wider_than_the_destination() {

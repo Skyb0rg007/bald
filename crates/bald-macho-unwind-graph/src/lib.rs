@@ -1,3 +1,4 @@
+use bald_eh_frame_read::Endian;
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::RelocationInfo;
@@ -119,7 +120,7 @@ fn index_eh_frame(
     let mut references = Vec::new();
     let mut cies = std::collections::BTreeMap::new();
     let mut last_cie = None;
-    for entry in bald_eh_frame_read::records(bytes) {
+    for entry in bald_eh_frame_read::records(bytes, Endian::Little) {
         let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
             break;
         };

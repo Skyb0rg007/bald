@@ -1,3 +1,4 @@
+use bald_eh_frame_read::Endian;
 use bald_macho_input::MachoObject;
 use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR};
 use rayon::prelude::*;
@@ -94,7 +95,7 @@ fn implicit_pairs(object: &MachoObject, index: usize) -> Vec<RelocationInfo> {
     };
     // Each CIE's encodings, by its offset, in section order.
     let mut cies: Vec<(usize, bald_macho_unwind::CieEncodings)> = Vec::new();
-    for entry in bald_eh_frame_read::records(bytes) {
+    for entry in bald_eh_frame_read::records(bytes, Endian::Little) {
         let record = match entry {
             Ok(bald_eh_frame_read::Entry::Terminator { .. }) => continue,
             Ok(bald_eh_frame_read::Entry::Record(record)) if record.format() == bald_eh_frame_read::Format::Dwarf32 => {

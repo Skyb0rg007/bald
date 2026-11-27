@@ -1,3 +1,4 @@
+use bald_eh_frame_read::Endian;
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_types::{ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_SUBTRACTOR};
@@ -52,7 +53,7 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
         let mut entries: Vec<(usize, usize, bool)> = Vec::new();
         let mut tail = 0usize;
         let mut malformed = false;
-        for entry in bald_eh_frame_read::records(&bytes) {
+        for entry in bald_eh_frame_read::records(&bytes, Endian::Little) {
             let record = match entry {
                 Ok(bald_eh_frame_read::Entry::Terminator { offset }) => {
                     tail = offset;
@@ -280,7 +281,7 @@ pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
         let Some(&last) = slots.iter().max() else {
             continue;
         };
-        for entry in bald_eh_frame_read::records(object.section_bytes(section)) {
+        for entry in bald_eh_frame_read::records(object.section_bytes(section), Endian::Little) {
             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                 continue;
             };

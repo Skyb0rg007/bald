@@ -1,4 +1,4 @@
-use bald_eh_frame_read::{Entry, Format, records_in};
+use bald_eh_frame_read::{Endian, Entry, Format};
 use bald_input_types::ObjectFile;
 use bald_reloc_records::Relocations;
 use rustc_hash::FxHashSet;
@@ -27,9 +27,12 @@ pub fn dead_fde_ranges(
     let mut dead = dead_ranges(object, section, relas, discarded);
     if let Ok(bytes) = object.section_bytes(section) {
         dead.retain(|range| {
-            records_in(&bytes[range.start as usize..range.end as usize], object.big_endian)
-                .next()
-                .is_some_and(|entry| matches!(entry, Ok(Entry::Record(record)) if record.is_fde()))
+            bald_eh_frame_read::records(
+                &bytes[range.start as usize..range.end as usize],
+                if object.big_endian { Endian::Big } else { Endian::Little },
+            )
+            .next()
+            .is_some_and(|entry| matches!(entry, Ok(Entry::Record(record)) if record.is_fde()))
         });
     }
     dead
@@ -78,7 +81,7 @@ fn ranges(
         sorted.sort_by_key(|row| row.r_offset);
         Relocations::Full(&sorted)
     };
-    for entry in records_in(bytes, big) {
+    for entry in bald_eh_frame_read::records(bytes, if big { Endian::Big } else { Endian::Little }) {
         let Ok(entry) = entry else { return Vec::new() };
         let Entry::Record(record) = entry else { break };
         if record.format() != Format::Dwarf32 {

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_eh_frame_read::Endian;
 use bald_error::implementation::integer_context as int_context;
 use bald_macho_core::{Arch, read_field, write_field};
 use bald_macho_types::{N_SECT, Nlist64, RelocationInfo};
@@ -45,7 +46,7 @@ pub fn extern_eh_frame_pairs(
     if pairs.is_empty() {
         return Ok(());
     }
-    let starts: Vec<usize> = bald_eh_frame_read::records(&out[eh].bytes)
+    let starts: Vec<usize> = bald_eh_frame_read::records(&out[eh].bytes, Endian::Little)
         .filter_map(|entry| match entry {
             Ok(bald_eh_frame_read::Entry::Record(record)) => Some(record.offset()),
             _ => None,

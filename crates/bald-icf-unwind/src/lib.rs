@@ -1,4 +1,4 @@
-use bald_eh_frame_read::{Entry, Format, records_in};
+use bald_eh_frame_read::{Endian, Entry, Format, records};
 use bald_elf_abi::Rela;
 use bald_icf_types::FdeRef;
 use bald_input_types::{ObjectFile, SectionId};
@@ -106,7 +106,7 @@ pub fn fde_index(
             }
             (first as u32, (cursor - first) as u32)
         };
-        for entry in records_in(bytes, obj.big_endian) {
+        for entry in records(bytes, if obj.big_endian { Endian::Big } else { Endian::Little }) {
             let record = match entry.ok()? {
                 Entry::Terminator { .. } => break,
                 Entry::Record(record) => record,

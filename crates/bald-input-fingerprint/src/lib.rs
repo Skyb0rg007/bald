@@ -11,7 +11,7 @@ use bald_input_patch_spans::union::WindowUnion;
 use bald_input_window_proof::{ProofInput, WindowProofs};
 
 use bald_binary_read::read_u64_le as rd_u64;
-use bald_eh_frame_read::{Entry, Format};
+use bald_eh_frame_read::{Endian, Entry, Format};
 use bald_elf_abi::Rela;
 use bald_elf64_view::{Elf64View, SectionHeader};
 use bald_input_types::SectionId;
@@ -253,7 +253,7 @@ pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
     let mut h = FNV_OFFSET;
     let mut fdes = Vec::new();
     let mut encoding = None;
-    for entry in bald_eh_frame_read::records(sec) {
+    for entry in bald_eh_frame_read::records(sec, Endian::Little) {
         let record = match entry.ok()? {
             Entry::Terminator { .. } => break,
             Entry::Record(record) => record,
@@ -277,7 +277,12 @@ pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
             let enc = match encoding {
                 Some((previous, enc)) if previous == cie => enc,
                 _ => {
-                    let enc = bald_eh_frame_read::augmentation::parse_cie_fde_enc(sec.get(cie..)?, 8).ok()?;
+                    let enc = bald_eh_frame_read::augmentation::fde_encoding(
+                        sec.get(cie..)?,
+                        8,
+                        bald_eh_frame_read::augmentation::AugmentationScan::All,
+                    )
+                    .ok()?;
                     encoding = Some((cie, enc));
                     enc
                 }
