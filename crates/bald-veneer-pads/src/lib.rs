@@ -5,7 +5,8 @@
 //! functions only ever called directly (static functions, and the many that
 //! LTO internalizes), so a veneer to one would fault. As lld does, such a veneer
 //! branches instead to a pad, `bti c; b target`, in a group placed just
-//! before the target's input section, where the `b` reaches.
+//! before the target's input section, where the `b` reaches (or, for a
+//! target more than 127MiB into it, just after it).
 //!
 //! Pads are planned with the veneers, pessimistically, for the target of
 //! every branch that may need a veneer, and are kept as island-free offsets
@@ -21,6 +22,9 @@ use rayon::prelude::*;
 
 /// A pad's slot: `bti c; b target`, then two `nop`s, like a veneer's.
 pub const PAD_SIZE: u64 = 16;
+/// How far from its target a pad's group may be: a `b`'s ±128MiB, less room
+/// for the rest of the group and the alignment of the input it precedes.
+const PAD_REACH: u64 = (1 << 27) - (1 << 20);
 /// Set in a `Veneer`'s target to say the stub is a pad (`bti c; b target`)
 /// rather than a veneer; aarch64 code addresses keep it clear.
 pub const PAD_TAG: u64 = 1;
@@ -164,8 +168,8 @@ impl Pads {
         let found = located
             .par_iter()
             .map(|&(output, target)| -> Result<Option<(OutputSectionId, u64, u64)>> {
-                let at = inputs.partition_point(|&(o, offset, ..)| (o, offset) <= (output, target));
-                let Some(&(o, start, file, shndx)) = at.checked_sub(1).map(|at| &inputs[at]) else {
+                let after = inputs.partition_point(|&(o, offset, ..)| (o, offset) <= (output, target));
+                let Some(&(o, start, file, shndx)) = after.checked_sub(1).map(|at| &inputs[at]) else {
                     return Ok(None);
                 };
                 if o != output {
@@ -177,8 +181,16 @@ impl Pads {
                 let Some(word) = bytes.get(at..).and_then(|tail| tail.first_chunk::<4>()) else {
                     return Ok(None);
                 };
-                let instruction = u32::from_le_bytes(*word);
-                Ok((!is_landing_pad(instruction)).then_some((output, start, target)))
+                if is_landing_pad(u32::from_le_bytes(*word)) {
+                    return Ok(None);
+                }
+                // A target too far into its section for a pad before it to
+                // reach takes one after the section, before the next input
+                // (or at the end of the last).
+                let next = inputs.get(after).filter(|&&(o, ..)| o == output).map(|&(_, offset, ..)| offset);
+                let next = next.unwrap_or(start + bytes.len() as u64);
+                let position = if target - start > PAD_REACH && next - target <= PAD_REACH { next } else { start };
+                Ok(Some((output, position, target)))
             })
             .collect::<Result<Vec<_>>>()?;
         let mut found: Vec<_> = found.into_iter().flatten().collect();

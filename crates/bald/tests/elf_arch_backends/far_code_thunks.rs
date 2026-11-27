@@ -111,3 +111,45 @@ fn lld_static_far_call_with_init_array_end_links_and_runs() {
     }
     std::fs::remove_file(&exe).unwrap();
 }
+
+/// A BTI veneer to a function without a landing pad goes through a pad,
+/// `bti c; b target`. One 128 MiB into its input section is out of reach of
+/// a pad before the section, so its pad follows the section, as GNU ld's
+/// does, and the link succeeds with each pad branching to its target.
+#[test]
+fn aarch64_bti_pad_for_a_target_deep_in_its_section_follows_the_section() {
+    if !available("llvm-mc") || !available("llvm-objdump") {
+        eprintln!("skip: llvm-mc or llvm-objdump unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let main = assemble(
+        d,
+        "aarch64-linux-gnu",
+        "main",
+        &format!(
+            "{BTI_NOTE}.text\n.globl _start\n.type _start,%function\n_start:\n bti c\n bl sfar\n b sfar2\n ret\n\
+             .section .text.far,\"ax\",@progbits\n.space 0x8000000\n\
+             .type sfar,%function\nsfar:\n ret\n.type sfar2,%function\nsfar2:\n nop\n ret\n"
+        ),
+    );
+    // (The personalities share the pads; one 128 MiB link is enough.)
+    for flavor in ["ld"] {
+        let exe = d.join("a.out");
+        let out =
+            Command::new(bald_as(d, flavor)).env("BALD_CACHE", "0").arg(&main).arg("-o").arg(&exe).output().unwrap();
+        assert!(out.status.success(), "{flavor}: link failed: {}", String::from_utf8_lossy(&out.stderr));
+        let listing = Command::new("llvm-objdump").args(["-d", "--no-show-raw-insn"]).arg(&exe).output().unwrap();
+        let listing = String::from_utf8_lossy(&listing.stdout);
+        // A pad for each target: `bti c`, then a `b` to it.
+        let lines: Vec<&str> = listing.lines().collect();
+        for target in ["sfar", "sfar2"] {
+            let padded = lines.windows(2).any(|pair| {
+                pair[0].ends_with("\tbti\tc") && pair[1].contains("\tb\t") && pair[1].ends_with(&format!("<{target}>"))
+            });
+            assert!(padded, "{flavor}: no pad branches to {target}");
+        }
+        std::fs::remove_file(&exe).unwrap();
+    }
+}
