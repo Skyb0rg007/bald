@@ -177,6 +177,9 @@ impl Env for Phase<'_> {
         self.dot_used.set(true);
         0
     }
+    fn align_dot(&self) -> u64 {
+        self.dot()
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         if self.lld() && self.flags {
             return None;
@@ -598,6 +601,7 @@ mod member_decisions {
                 // frontend phase rather than the final layout.
                 Query::AssignmentName
                 | Query::Dot
+                | Query::AlignDot
                 | Query::DotSection
                 | Query::DotProvenance
                 | Query::SymbolSection

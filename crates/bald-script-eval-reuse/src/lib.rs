@@ -65,6 +65,9 @@ impl Env for Trace<'_> {
     fn dot(&self) -> u64 {
         self.read(Query::Dot, None, None, self.env.dot())
     }
+    fn align_dot(&self) -> u64 {
+        self.read(Query::AlignDot, None, None, self.env.align_dot())
+    }
     fn dot_section(&self) -> Option<SectionRef> {
         self.read(Query::DotSection, None, None, self.env.dot_section())
     }
