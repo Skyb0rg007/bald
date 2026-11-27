@@ -49,8 +49,13 @@ present, else the `libc6-<arch>-cross` (glibc 2.41) that
 architectures pass `-m <emulation>` to every link. An architecture with no
 sysroot links its dynamic outputs against `libdef.so` alone and does not
 run them (outcome `RUN:LINKED`, judged by link outcome and dynamic shape):
-ppc64 (big-endian ELFv2) works this way, since the only big-endian glibc is
-ELFv1.
+ppc64 (the only big-endian glibc is ELFv1), aarch64_be, armeb and riscv32
+work this way. s390x, sparc64, ppc32, m68k and sh4 need their own binutils
+and glibc (riscv32, aarch64_be and armeb reuse the riscv64, aarch64 and arm
+ones):
+
+    RELOC_GRID_TRIPLES="s390x-linux-gnu sparc64-linux-gnu powerpc-linux-gnu m68k-linux-gnu sh4-linux-gnu" \
+        scripts/reloc-grid/fetch-binutils.sh
 
 ### Configuration (environment)
 
@@ -100,61 +105,9 @@ ld `-no-pie`). Every non-`-r` link passes `-z notext`. Addends are 0 and
 only where they do not depend on layout: absolute targets for absolute
 fields, `site` for PC-relative fields, 64-bit fields, and SIZE.
 
-- **x86-64** (`cells_x86_64.py`): every type bald-reloc-scan-x86-64
-  classifies, as data words (64/32/32S/16/8, PC*, PLT32, SIZE*, GOT*,
-  GOTPC*, GOTOFF64, PLTOFF64, TPOFF*, DTPOFF*, NONE) and instruction forms
-  (calls, GOTPCRELX/REX_GOTPCRELX relaxations, IE/GD/LD/TLSDESC in their
-  PLT, `-fno-plt` and large-model forms, APX CODE_4/5/6).
-- **aarch64** (`cells_aarch64.py`): ABS64/32/16, PREL64/32/16, PLT32,
-  GOTPCREL32, NONE; adrp/add/adr, literal ldr, LDST8–128 lo12, MOVW
-  UABS/SABS/PREL groups (checked and `_NC`), GOT loads (`adrp`/`ldr`,
-  literal, `GOTPAGE_LO15`, `GOTOFF_LO15`, MOVW `GOTOFF`), CALL26, JUMP26,
-  CONDBR19 and TSTBR14; TLS LE (add, MOVW, LDST8/64/128), IE (adrp,
-  literal, MOVW), GD (adrp, adr, MOVW), LD (adrp, adr, LDST64/128, MOVW
-  DTPREL, MOVW G1) and TLSDESC (small, tiny, MOVW).
-- **riscv64** (`cells_riscv64.py`): 64/32, 32_PCREL, PLT32, GOT32_PCREL,
-  ADD/SUB 8–64, SET6/SUB6, SET8/16/32, SET/SUB_ULEB128, TLS_DTPREL32/64,
-  NONE; HI20/LO12_I/LO12_S, PCREL_HI20/LO12_I/LO12_S, GOT_HI20, CALL_PLT,
-  CALL, tail, JAL, BRANCH, RVC_BRANCH, RVC_JUMP, RVC_LUI; TLS LE
-  (with TPREL_ADD and LO12_S), IE, GD and TLSDESC. The relaxable forms
-  appear with relaxation (R_RISCV_RELAX, R_RISCV_ALIGN) and again under
-  `.option norelax`. `_start` sets `gp`, so gp-relative relaxation is
-  live.
-
-- **i386** (`cells_i386.py`): 32, PC32, 16, 8, PC16, PC8, PLT32, GOTOFF,
-  GOT32, GOTPC, SIZE32, TLS_LE, TLS_LE_32, TLS_LDO_32, NONE as data words;
-  calls (`@PLT`, plain PC32, `*@GOT(%ebx)`, jmp), GOT32X loads (mov, add,
-  without a base register) and plain GOT32, `@GOTOFF` lea, absolute mov;
-  TLS LE (`@ntpoff` lea and `%gs:` load, `@tpoff`), IE (`@indntpoff` add and
-  mov, `@gotntpoff` add and mov, `@gottpoff`), GD and LD (PLT and `-fno-plt`
-  calls) and TLS descriptors. observe() sets %ebx to the GOT first.
-- **arm** (`cells_arm.py`): ABS32, TARGET1, REL32, PREL31, ABS16, ABS8,
-  GOT_PREL, TARGET2, GOT_BREL, GOTOFF32, BASE_PREL, TLS_LE32, TLS_LDO32,
-  NONE; ARM-state CALL, JUMP24 (also conditional), MOVW/MOVT ABS and PREL,
-  the ALU_PC_G0_NC/G1_NC/G2 and LDR/LDRS_PC_G1 groups, GOT_PREL and GOT_BREL
-  loads, TLS LE, IE, GD, LD and descriptors; Thumb-state THM_CALL,
-  THM_JUMP24, THM_JUMP19, THM_MOVW/MOVT ABS and PREL, GOT_PREL, IE, GD,
-  descriptors (THM_TLS_CALL), THM_ALU_PREL_11_0 and THM_PC12 (llvm-mc).
-  Targets add Thumb functions (`tf_l`, `tf_s`, `tf_o`, `dso_tf`), so calls
-  and branches cross states (BLX conversion, interworking veneers).
-- **ppc64le** (`cells_ppc64le.py`; **ppc64**, `cells_ppc64.py`, the same
-  cells big-endian): ADDR64, ADDR32, ADDR16, REL64, REL32, REL16, TOC,
-  TPREL64, DTPREL64, NONE; ADDR16 HIGHEST/HIGHER/HI/LO and the `A` forms,
-  HA/LO, HIGH, HIGHA and LO_DS; TOC16 HA/LO, LO_DS and TOC16; GOT16 HA/LO_DS
-  and DS; PCREL34 and GOT_PCREL34; REL24 calls (through local entries and
-  r2-saving stubs), REL24_NOTOC, REL14; the inline-PLT sequences
-  (PLT16 + PLTSEQ/PLTCALL, PLT_PCREL34 + the `_NOTOC` markers); TLS LE
-  (TPREL16 HA/LO, TPREL16, DS, HIGHEST..LO, HIGHA, TPREL34), IE (TOC, DS and
-  PC-relative, with the R_PPC64_TLS marker), GD (with and without markers,
-  PC-relative), LD (DTPREL16 HA/LO, DTPREL34, GOT_DTPREL16).
-- **loongarch64** (`cells_loongarch64.py`): 64, 32, 64_PCREL, 32_PCREL,
-  ADD/SUB 8–64, ADD6/SUB6, ADD/SUB_ULEB128, TLS_DTPREL32/64, NONE;
-  PCALA (and the 64-bit large form), GOT_PC (and large), ABS, absolute GOT,
-  PCREL20_S2, CALL36, B26 (bl and tail b), B21, B16, R_LARCH_ALIGN; TLS LE
-  (`_R` forms and plain, LE64), IE (PC-relative, large, absolute), GD, LD
-  and descriptors in the PC-relative, large and `pcaddi` (`*_PCREL20_S2`)
-  forms. Every relaxable form repeats as `<form>_norelax` under
-  `.option norelax` (GNU as 2.44 relaxes by default).
+Each `cells_<arch>.py` lists its relocation types and instruction forms in
+its docstring and tables; x86-64 covers every type bald-reloc-scan-x86-64
+classifies.
 
 ## Options axis
 
@@ -194,8 +147,7 @@ link; GNU ld's second step (the PIE that loads a `-shared` output, the
 | `hash-gnu`, `hash-sysv` | `--hash-style=...` (shape only) | pie, shared | a few word/call/GOT forms |
 | `nodynuw`, `dynuw` | `-z [no]dynamic-undefined-weak` | nopie, pie, shared | `wu` |
 
-The plain grid already passes `-z notext` explicitly; `ztext` and `zdefault` are its counterparts. "global" is
-`gs_* go_* if_s if_o tg_s tg_o`, "protected" `ps_* po_*`.
+"global" is `gs_* go_* if_s if_o tg_s tg_o`, "protected" `ps_* po_*`.
 
 **Interposition** (`+ipos`). For a `-shared` cell whose target the library
 defines globally, the loading PIE also links `ipos_<sym>.o`, which defines
@@ -241,18 +193,8 @@ LLD. Each cell module can narrow this:
   GNU ld, and ld.lld mode may also refuse as LLD does.
 - `LLD_ONLY` lists forms GNU ld lacks ("unrecognized relocation type"),
   for example aarch64 PLT32 and GOTPCREL32. It mirrors `GNU_ONLY`.
-- The later architectures' modules list, with the reason, the forms LLD 23
-  does not know (i386 SIZE32 and TLS_IE_32; ARM TLS descriptors and
-  ABS16/ABS8 addends; ppc64 REL16, TPREL64, ADDR16_HIGHA, TPREL16_HIGHA and
-  the inline-PLT markers; loongarch IE64/DESC64 PC halves) and the forms
-  GNU ld 2.44 fails on (loongarch `*_PCREL20_S2` TLS).
-- `NO_ORACLE` lists forms neither reference links: the APX CODE_5 forms
-  and CODE_6 GOTPCRELX/GOTPC32_TLSDESC (GNU 2.44 still reports them
-  unsupported, LLD 23 lacks them), aarch64's checked TLSLE LDST128 and
-  TLSLD LDST128, and riscv's RVC_LUI. These are judged only by the
-  expected value (`cand_selfcheck`). GNU as 2.42 numbers CODE_5_GOTTPOFF
-  and CODE_5_GOTPC32_TLSDESC the other way round from the psABI, so
-  `cells_x86_64.post_assemble` swaps them.
+- `NO_ORACLE` lists forms neither reference links. These are judged only
+  by the expected value (`cand_selfcheck`).
 
 **Dynamic shape** (`elfshape.py`). When all four links run, each output's
 dynamic records are reduced to a set of `KIND[:SYM]@WHERE` tokens. KIND is
@@ -292,7 +234,7 @@ Classes:
 
 - `bug`: a confirmed bald bug. Give the repro and file:line.
 - `backlog`: a correctness-backlog id.
-- `documented`: a docs/compatibility.md choice.
+- `documented`: a clanker-docs/compatibility.md choice.
 - `reference-bug`: GNU ld or LLD is wrong.
 - `version`: a reference version difference.
 - `equivalent`: a shape difference with the same run-time meaning.
@@ -378,32 +320,15 @@ diverge (a harness check; use another `RELOC_GRID_WORK`).
 
 ## Later targets
 
-s390x, sparc64, ppc32, m68k and sh4 need their own binutils and glibc:
-
-    RELOC_GRID_TRIPLES="s390x-linux-gnu sparc64-linux-gnu powerpc-linux-gnu m68k-linux-gnu sh4-linux-gnu" \
-        scripts/reloc-grid/fetch-binutils.sh
-    scripts/reloc-grid/run.sh --arch s390x,sparc64,ppc32,m68k,sh4,riscv32,aarch64_be,armeb
-
-riscv32, aarch64_be and armeb reuse the riscv64, aarch64 and arm binutils.
-The cell modules share `cellkit.py`: the target catalogue, magic words,
-addend ranges, cell enumeration and ids, the `observe()` wrapper
+The later cell modules share `cellkit.py`: the target catalogue, magic
+words, addend ranges, cell enumeration and ids, the `observe()` wrapper
 (`observe_source`, from each module's prologue and epilogue) and the
-definition objects. Notes:
-
-- GNU as 2.44 cannot install sparc64's PCPLT/HIPLT/LOPLT `.reloc`s: the cell
-  writes a placeholder at a label `rt<n>_<NAME>` and `cellkit.retype`
-  rewrites it. LLD 23 links nothing dynamic on sparc64, so every form there
-  is `GNU_ONLY`.
-- ppc32 keeps the GOT in r30, as GNU's PIC PLT stubs need.
-- m68k and sh4 have GNU ld as the only reference and no IFUNC. sh4
-  relocations carry their addend in place, so cells use GNU as's operators
-  (`.reloc` would put the addend in r_addend).
-- `ccgas.py` builds start objects that need GNU as (sparc64 names
-  `.register %g7, __thread_self`, as crt1.o does). `SHAPE_WITHOUT_LLD`
-  compares sparc64, m68k and sh4 shapes against GNU ld's alone, which adds
-  records of its own (the `EQ-*-gnu-extra-records` rules).
-  `triage.TWIN_RULES` lets riscv32, aarch64_be and armeb take their twin's
-  rules.
+definition objects. `ccgas.py` builds start objects that need GNU as
+(sparc64 names `.register %g7, __thread_self`, as crt1.o does).
+`SHAPE_WITHOUT_LLD` compares sparc64, m68k and sh4 shapes against GNU ld's
+alone, which adds records of its own (the `EQ-*-gnu-extra-records` rules).
+`triage.TWIN_RULES` lets riscv32, aarch64_be and armeb take their twin's
+rules.
 
 ## Limitations
 
@@ -428,11 +353,9 @@ definition objects. Notes:
   R_386_16/8/PC16/GOTOFF records glibc rejects. GNU ld's ppc64 outputs fail
   the same way for ADDR32/ADDR16 text relocations. These are
   `REF-*-output-broken`.
-- ppc64 big-endian runs only its static outputs (no ELFv2 big-endian
-  glibc); ELFv1 (function descriptors) is not covered.
-- aarch64_be, armeb and riscv32 have no glibc: their dynamic outputs are
-  linked, not run. LLD is a reference only on s390x, ppc32 and riscv32
-  among the later targets. ppc32's R_PPC_PLT32 has no cells.
+- ppc64 ELFv1 (function descriptors) is not covered. Among the later
+  targets LLD is a reference only on s390x, ppc32 and riscv32. ppc32's
+  R_PPC_PLT32 has no cells.
 - The loongarch64 images of GNU ld and bald sit above 4 GiB, LLD's lower, so
   32-bit absolute and PC-relative reach to address 0 is layout-dependent
   (`H-loongarch-high-image-base`).

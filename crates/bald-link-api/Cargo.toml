@@ -2,7 +2,7 @@
 name = "bald-link-api"
 include.workspace = true
 license.workspace = true
-description = "Options for embedding Bald's linker frontends."
+description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 

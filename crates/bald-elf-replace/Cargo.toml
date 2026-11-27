@@ -8,6 +8,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-replace-refused = { path = "../bald-elf-replace-refused" }
+bald-elf-replace-valid = { path = "../bald-elf-replace-valid" }
 bald-elf-replace-quiet = { path = "../bald-elf-replace-quiet" }
 bald-input-name = { path = "../bald-input-name" }
 bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }

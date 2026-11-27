@@ -10,7 +10,7 @@
 //! address by name, or, for rustc's renumbered read-only constants, by its
 //! bytes. The module behaves as a full link of the same objects but for
 //! indices and placements a program cannot observe; see
-//! `crates/bald-wasm/README.md`, "Re-placing patches".
+//! `crates/bald-wasm/README.md`, "Relinks".
 mod dwarf;
 pub mod pull;
 
@@ -24,10 +24,6 @@ pub struct Plan {
     pub writes: Vec<(u64, Vec<u8>)>,
     pub size: u64,
     pub state: State,
-}
-
-fn decode(field: &[u8], kind: u8) -> Option<i64> {
-    bald_wasm_replace_image::decode_field(field, Reloc::width_for(kind), matches!(kind, 1 | 4 | 11 | 12))
 }
 
 /// Where the inputs a patch replaces had their functions and data, and the
@@ -137,19 +133,7 @@ impl Resolver<'_, '_> {
     /// The output type of `object`'s type `ty`: one the image has, or a new
     /// one after them.
     fn type_index(&mut self, object: &Object<'_>, ty: u32) -> Result<u32, String> {
-        let types = &self.image.types;
-        if let Some(t) = (0..types.len() as u32).find(|&t| object.type_info.equivalent(ty, types, t)) {
-            return Ok(t);
-        }
-        let shape = object.type_info.plain(ty).ok_or("a function needs a new type of a kind not re-placed")?;
-        let at = match self.new_types.iter().position(|s| s.as_slice() == shape) {
-            Some(at) => at,
-            None => {
-                self.new_types.push(shape.to_vec());
-                self.new_types.len() - 1
-            }
-        };
-        Ok((self.image.types.len() + at) as u32)
+        bald_wasm_replace_check::type_index(&self.image.types, &mut self.new_types, object, ty)
     }
 
     fn table_slot(&mut self, index: u32) -> Result<u32, String> {

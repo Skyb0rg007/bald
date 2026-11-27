@@ -47,7 +47,7 @@ pub fn run_one_shot(args: &[&str]) -> Result<()> {
 }
 
 pub fn run_impl(args: &[&str], process: bool) -> Result<()> {
-    let Some((mut opts, diagnostics)) = bald_wasm_args::parse(args, process)
+    let Some((mut opts, diagnostics)) = bald_wasm_args::parse_link(args, process, bald_env::default_incremental())
         .map_err(|e| bald_error::categorize(bald_error::ErrorKind::InvalidInvocation, e))?
     else {
         return Ok(());

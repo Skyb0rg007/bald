@@ -1,6 +1,8 @@
-use bald_link_api::LinkOptions;
+#![expect(clippy::pub_use, reason = "re-export the types `link` names so users need only this crate")]
+pub use bald_error::{Error, ErrorKind, Result};
+pub use bald_link_api::LinkOptions;
 
-pub fn link(argv: &[&str], options: &LinkOptions) -> bald_error::Result<()> {
+pub fn link(argv: &[&str], options: &LinkOptions) -> Result<()> {
     if options.isolated_linker().is_some() {
         return bald_link_isolate::link(argv, options);
     }

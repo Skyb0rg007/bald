@@ -48,24 +48,23 @@ the 48-core / 96-thread EPYC host:
 | Automatic policy | No explicit request | All 96 logical CPUs |
 
 Automatic results compare each linker's default policy, not equal worker
-counts. Bald and Wild run with `--no-fork`. RISC-V linkers run on the host
-with QEMU checking outputs outside timing.
+counts. Bald and Wild run with `--no-fork`. RISC-V outputs are checked as in
+[bench-riscv.md](bench-riscv.md#acceptance).
 
 ## Measurement
 
-A confirmed win requires the upper 95% Bald/competitor bound below one in both
-passes (no practical margin or suite-wide adjustment). Unsupported outputs are
-never wins. LTO kinds and physical, SMT and automatic configurations stay
-separate; there is no aggregate across widths. Publishing requires complete
-coverage, hardware counters running for at least 99% of their interval,
-unchanged input and tool identities, and byte-identical Bald outputs across
-widths and passes.
+Wins follow the [Wasm rule](WASM-BENCHMARKS.md#measurement); unsupported
+outputs are never wins. LTO kinds and physical, SMT and automatic
+configurations stay separate; there is no aggregate across widths. Publishing
+requires complete coverage, hardware counters running for at least 99% of
+their interval, unchanged input and tool identities, and byte-identical Bald
+outputs across widths and passes.
 
 ## Qualifying a source change
 
 Add the previous Bald binary as a `before` arm with identical arguments. Both
-backends then enforce the output-size guard and a 3% instruction-growth guard;
-Wasm also requires byte-identical output against `before`. The `before`
+backends then require byte-identical output against `before` and enforce the
+output-size guard and a 3% instruction-growth guard. The `before`
 comparisons appear in the report beside the external linkers.
 
 The instruction guard uses total instructions (user plus kernel), because

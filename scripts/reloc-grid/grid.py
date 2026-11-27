@@ -40,7 +40,7 @@ RESULTS = os.path.join(config.WORK, "results")
 BIN = os.path.join(config.WORK, f"bin.{os.getpid()}")
 # bald as `ld` follows LLD unless asked (`ld.lld` follows it regardless); the
 # `bald_ld` column is compared with GNU ld.
-BASE_ENV = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu", LC_ALL="C")
+BASE_ENV = dict(os.environ, BALD_CACHE="0", BALD_PERSONALITY="gnu", BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL="0", LC_ALL="C")
 
 
 def cells_module(arch):

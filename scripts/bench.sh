@@ -49,7 +49,8 @@ controlled() {
     done
     unset CARGO_MAKEFLAGS GLIBC_TUNABLES LD_BIND_NOW LD_LIBRARY_PATH LD_PRELOAD \
         MAKEFLAGS MFLAGS NUM_JOBS RUST_BACKTRACE RUST_LIB_BACKTRACE RUST_MIN_STACK
-    export BALD_CACHE=0 LANG=C LC_ALL=C TZ=UTC
+    # No relink slack unless a command asks: rivals' links have none.
+    export BALD_CACHE=0 BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0 LANG=C LC_ALL=C TZ=UTC
     "$@"
 }
 

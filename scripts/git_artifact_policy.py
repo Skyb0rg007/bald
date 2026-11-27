@@ -16,7 +16,7 @@ SMALL_RECORD_SUFFIXES = {
 def violation_reason(path: str, size: int) -> str | None:
     if path == "CORRECTNESS-BACKLOG.md":
         return "generated backlogs must be at most 64 KiB" if size > 64 * 1024 else None
-    if not path.startswith(("docs/audit34/", "scripts/results/")):
+    if not path.startswith(("clanker-docs/audit34/", "scripts/results/")):
         return None
     name = PurePosixPath(path).name.lower()
     suffix = PurePosixPath(name).suffix

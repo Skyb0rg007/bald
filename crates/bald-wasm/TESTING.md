@@ -152,9 +152,6 @@ uv run --managed-python --script scripts/test-wasm-resolution-stress.py \
   --node /path/to/node --directory /tmp/wasm-resolution --seeds 8
 ```
 
-Wrapping applies once, before LTO; partial output already contains rewritten
-calls.
-
 ## Malformed inputs
 
 On Linux:

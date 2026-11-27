@@ -19,7 +19,7 @@ fn merge_and_common_gc_follow_personality() {
         assert_eq!(symbols.contains("common_dead"), !lld);
         // Merge sections are collected whole, as with GNU ld: the live one
         // keeps all its strings, `version_stamp` and its symbol included
-        // (docs/output-order-policy.md; LLD's fragment GC drops them).
+        // (clanker-docs/output-order-policy.md; LLD's fragment GC drops them).
         assert!(symbols.contains("version_stamp"));
     }
 }

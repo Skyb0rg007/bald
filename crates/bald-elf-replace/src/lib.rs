@@ -169,6 +169,7 @@ pub fn patch(
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
     }
+    bald_elf_replace_valid::valid(image, changed.iter().map(|c| (c.key.as_str(), c.object.elf.data)), options.lld)?;
     collectable(image, options.gc)?;
     let first = state.is_none();
     if first && image.spare_segments().len() < 3 {

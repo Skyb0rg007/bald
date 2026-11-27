@@ -20,6 +20,9 @@ import os, random, re, shutil, struct, subprocess, sys, tempfile
 
 from reference_lld import reference_lld
 
+# Compared with LLD's links, which leave no slack for relinks.
+os.environ["BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL"] = "0"
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
 TARGET = "arm64-apple-macos11"

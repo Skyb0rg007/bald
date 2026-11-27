@@ -3,8 +3,8 @@
 //! controls and distributed ThinLTO, compared with wasm-ld.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{
-    W, clang_major, files, lld_major, p, run_command, run_ok, tool, wide_flag, wide_target, widths,
+use crate::harness::{
+    W, clang_major, execute, files, lld_major, p, run_command, run_ok, tool, wide_flag, wide_target, widths,
 };
 use bald_test_support_base::bald_executable;
 use bald_test_support_lto::helper::native_helper;
@@ -50,7 +50,7 @@ fn lto_module_local_alias_targets() {
             };
             for (linker, flags) in [(BALD, &[][..]), (BALD, &[adapter.as_str()]), (LLD, &[])] {
                 let out = t.link(&inputs, &[&["--export=result"], flags].concat(), linker);
-                assert_eq!(t.execute(&out, "e.result()"), 42, "{mode} {archived} {linker:?} {flags:?}");
+                assert_eq!(execute(&out, "e.result()"), 42, "{mode} {archived} {linker:?} {flags:?}");
             }
         }
     }
@@ -71,7 +71,7 @@ fn lto_internalizes_unused_definitions_and_links_empty_modules() {
             &[],
         );
         let out = t.link(&[&ir, &native], &["--export=result", "--save-temps", &adapter], BALD);
-        assert_eq!(t.execute(&out, "e.result()"), 42);
+        assert_eq!(execute(&out, "e.result()"), 42);
         let optimized = files(t.dir(), "", ".opt.bc");
         assert!(!optimized.is_empty());
         for path in optimized {
@@ -85,12 +85,12 @@ fn lto_internalizes_unused_definitions_and_links_empty_modules() {
             &[mode],
         );
         let out = t.link(&[&attributes], &["--export=__wasm_call_ctors", &adapter], BALD);
-        assert_eq!(t.execute(&out, "(e.__wasm_call_ctors(),e.answer())"), 42);
+        assert_eq!(execute(&out, "(e.__wasm_call_ctors(),e.answer())"), 42);
         for wide in widths() {
             let dead = t.obj("empty_ir", "int unused(void){return 42;}", &[&[mode], wide_target(wide)].concat());
             let out = t.link(&[&dead], &[&[adapter.as_str()], wide_flag(wide)].concat(), BALD);
             let functions = "WebAssembly.Module.exports(m).filter(x=>x.kind===\"function\").length";
-            assert_eq!(t.execute(&out, functions), 0, "{mode} {wide}");
+            assert_eq!(execute(&out, functions), 0, "{mode} {wide}");
         }
     }
 }
@@ -123,7 +123,11 @@ fn lto_shared_modules_of_both_widths_directly_and_after_partial_links() {
                     };
                     let out =
                         t.link(&inputs, &[&["--shared", "-Bsymbolic", "--export-all"], &controls[..]].concat(), linker);
-                    assert_eq!(t.shared_execute(&out, "a.result()", wide), 42, "{mode} {wide} {partial} {linker:?}");
+                    assert_eq!(
+                        t.shared_execute(&out, "a.result()", "{}", wide, 0),
+                        42,
+                        "{mode} {wide} {partial} {linker:?}"
+                    );
                 }
             }
         }
@@ -168,7 +172,7 @@ fn lto_helper_discovery_skips_unloadable_helpers_and_failed_installs_keep_the_ol
     // discovery, so this installation gets its own copy of the runtime.
     let probe = command(&args, &["--verbose", &format!("--lto-adapter={}", worker.display())], &path, None);
     assert!(probe.ok(), "{}", probe.stderr);
-    assert_eq!(t.execute(&out, "e.result()"), 42);
+    assert_eq!(execute(&out, "e.result()"), 42);
     let runtime_line = probe.stderr.lines().find(|line| line.contains("using libLTO ")).unwrap();
     let runtime = PathBuf::from(runtime_line.split_once("using libLTO ").unwrap().1);
     let runtime_dir = t.path("runtime");
@@ -178,7 +182,7 @@ fn lto_helper_discovery_skips_unloadable_helpers_and_failed_installs_keep_the_ol
     args.push(format!("--lto-library={}", library.display()));
     let result = command(&args, &[], &path, None);
     assert!(result.ok(), "{}", result.stderr);
-    assert_eq!(t.execute(&out, "e.result()"), 42);
+    assert_eq!(execute(&out, "e.result()"), 42);
     // A discovered helper that cannot load is skipped, and --verbose says
     // why; with no other helper the embedded one serves.
     let result = command(&args, &["--verbose"], &path, None);
@@ -190,7 +194,7 @@ fn lto_helper_discovery_skips_unloadable_helpers_and_failed_installs_keep_the_ol
     assert!(result.ok(), "{}", result.stderr);
     assert!(result.stderr.contains(&format!("skipping LTO helper {}: ", wrong.display())), "{}", result.stderr);
     assert!(result.stderr.contains(&format!("using LTO helper {}", xdg.display())), "{}", result.stderr);
-    assert_eq!(t.execute(&out, "e.result()"), 42);
+    assert_eq!(execute(&out, "e.result()"), 42);
     let previous = std::fs::read(&out).unwrap();
     let result = command(&args, &[&format!("--lto-adapter={}", wrong.display())], &path, None);
     assert!(!result.ok());
@@ -229,9 +233,9 @@ fn lto_mixed_native_and_bitcode_definition_order() {
                         let last = flag == "--noinhibit-exec" && !native_weak;
                         if *inputs[if last { 1 } else { 0 }] == ir { 42 } else { 21 }
                     };
-                    let reference = t.execute(&t.link(&inputs, &["--export=result", flag], LLD), "e.result()");
+                    let reference = execute(&t.link(&inputs, &["--export=result", flag], LLD), "e.result()");
                     assert_eq!(reference, expected, "{mode} {native_weak} {ir_weak} {inputs:?} {flag}");
-                    let actual = t.execute(&t.link(&inputs, &["--export=result", flag, &adapter], BALD), "e.result()");
+                    let actual = execute(&t.link(&inputs, &["--export=result", flag, &adapter], BALD), "e.result()");
                     assert_eq!(actual, expected, "{mode} {native_weak} {ir_weak} {inputs:?} {flag}");
                 }
             }
@@ -247,7 +251,7 @@ fn lto_duplicate_resolution_controls() {
         let b = t.obj("lto_duplicate_b", "int result(void){return 42;}", &[mode]);
         for (flag, expected) in [("--allow-multiple-definition", 21), ("--noinhibit-exec", 42)] {
             let out = t.link(&[&a, &b], &["--export=result", flag], BALD);
-            assert_eq!(t.execute(&out, "e.result()"), expected, "{mode} {flag}");
+            assert_eq!(execute(&out, "e.result()"), expected, "{mode} {flag}");
         }
         let out = t.path("protected.wasm");
         std::fs::write(&out, b"previous").unwrap();
@@ -320,7 +324,7 @@ fn lto_resolution_controls_save_temps_and_object_paths() {
                     format!("--lto-obj-path={}", p(&t.path(&native))),
                 ];
                 let out = t.link(&[&a, &b], &flags.iter().map(String::as_str).collect::<Vec<_>>(), linker);
-                assert_eq!(t.execute(&out, "e.result(20)"), 42, "{mode} {linker:?} {cgo}");
+                assert_eq!(execute(&out, "e.result(20)"), 42, "{mode} {linker:?} {cgo}");
                 let saved = files(t.dir(), "", ".bc");
                 assert!(!saved.is_empty());
                 for bitcode in saved {
@@ -331,7 +335,7 @@ fn lto_resolution_controls_save_temps_and_object_paths() {
                 let objects = files(t.dir(), &native, "");
                 assert!(objects.len() >= 2, "{mode} {linker:?} {cgo}: {objects:?}");
                 let out = t.link(&objects.iter().collect::<Vec<_>>(), &["--export=result"], linker);
-                assert_eq!(t.execute(&out, "e.result(20)"), 42, "{mode} {linker:?} {cgo}");
+                assert_eq!(execute(&out, "e.result(20)"), 42, "{mode} {linker:?} {cgo}");
             }
         }
     }
@@ -371,7 +375,7 @@ fn distributed_thinlto_index_files_and_cache_policy() {
                 "--thinlto-cache-policy=prune_interval=0s:cache_size_files=1",
             ];
             let out = t.link(&[&a, &b], &flags, linker);
-            assert_eq!(t.execute(&out, "e.result(20)"), 42, "{linker:?}");
+            assert_eq!(execute(&out, "e.result(20)"), 42, "{linker:?}");
             assert!(cache_entries(&cache) <= 1, "{linker:?}");
             for obj in [&a, &b] {
                 tool("llvm-bcanalyzer", &[&format!("{}.thinlto.bc", p(obj))]);
@@ -421,6 +425,6 @@ fn distributed_thinlto_index_files_and_cache_policy() {
             })
             .collect();
         let out = t.link(&generated.iter().collect::<Vec<_>>(), &["--export=result"], linker);
-        assert_eq!(t.execute(&out, "e.result(20)"), json!(42), "{linker:?}");
+        assert_eq!(execute(&out, "e.result(20)"), json!(42), "{linker:?}");
     }
 }

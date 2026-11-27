@@ -3,7 +3,7 @@
 //! untouched.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{W, p, run_ok, trace_events, wide_flag, wide_target, widths};
+use crate::harness::{W, execute, p, run_ok, trace_events, wide_flag, wide_target, widths};
 use bald_test_support_wasm_objects::{Linker, validates};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -37,7 +37,7 @@ fn check_data_staging_size(size: usize) {
                 let threads = format!("--threads={threads}");
                 t.run_ok(BALD, &[&flags[..], strip, &[&threads, "-o", p(&output)]].concat());
                 assert!(std::fs::read(&output).unwrap() == expected, "{size} {wide} {strip:?} {threads}");
-                assert_eq!(t.execute(&output, "e.result()"), 42);
+                assert_eq!(execute(&output, "e.result()"), 42);
             }
         }
         let before = entries(t.dir());
@@ -98,7 +98,7 @@ fn check_code_name_staging(names: &[String], stem: &str, nops: usize, name_flags
         for threads in [1, 2, 4, 8] {
             let args = [format!("--threads={threads}"), format!("--time-trace={}", p(&trace))];
             t.run_ok(BALD, &[&flags[..], &[&args[0], &args[1], "-o", p(&output)]].concat());
-            assert_eq!(t.execute(&output, &format!("e[{:?}]()", names[0])), 42);
+            assert_eq!(execute(&output, &format!("e[{:?}]()", names[0])), 42);
             let bytes = std::fs::read(&output).unwrap();
             assert!(*expected.get_or_insert_with(|| bytes.clone()) == bytes, "{wide} {threads}");
             if threads >= trace_threads {

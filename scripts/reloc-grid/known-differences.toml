@@ -2,7 +2,7 @@
 #
 # Triage reads each mismatch (one bald personality disagreeing with its
 # reference in one cell) and applies the first rule that matches. A rule
-# names a class, a reason and a reference (a docs/compatibility.md section,
+# names a class, a reason and a reference (a clanker-docs/compatibility.md section,
 # a ff79dcc5d:CORRECTNESS-BACKLOG.md id or a repro script), plus any of these match
 # keys; a list matches any element, a glob is fnmatch-style and a leading
 # "!" negates:
@@ -64,7 +64,7 @@ out = "shared"
 personality = "ld"
 shape_diff = "^\\+FLAG:STATIC_TLS$"
 reason = "A shared library's initial-exec access sets DF_STATIC_TLS, as LLD does; GNU ld 2.44 on aarch64 does not (advisory: the loader may refuse to dlopen it late)"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (IE in a library uses TPOFF64 with DF_STATIC_TLS)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (IE in a library uses TPOFF64 with DF_STATIC_TLS)"
 
 [[rule]]
 id = "DOC-opt-aarch64-pic-got-relaxation-relr"
@@ -75,7 +75,7 @@ opt = ["relr", "pack-dyn-relr"]
 type = "adrp_got"
 shape_diff = "^-RELATIVE@got -RELR$"
 reason = "DOC-aarch64-pic-got-relaxation with RELR: the relaxed adrp/ldr leaves no GOT slot and so no .relr.dyn"
-ref = "docs/compatibility.md#aarch64-elf (GOT relaxation)"
+ref = "clanker-docs/compatibility.md#aarch64-elf (GOT relaxation)"
 
 [[rule]]
 id = "EQ-opt-ifunc-relr"
@@ -85,7 +85,7 @@ opt = ["relr", "pack-dyn-relr"]
 sym = "if_*"
 shape_diff = "^\\+RELATIVE@(got|data) \\+RELR( -IRELATIVE@data)?$"
 reason = "EQ-ifunc-extra-got-slot / EQ-gnu-symbolic-for-bound-symbol-a64 with RELR: the extra canonical-stub RELATIVE goes to .relr.dyn"
-ref = "docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
+ref = "clanker-docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
 
 [[rule]]
 id = "REF-gnu-ld-module-of-interposer"
@@ -185,7 +185,7 @@ sym = "if_*"
 personality = "ld"
 ref_sig = "!ref"
 reason = "-Bsymbolic-functions binds only STT_FUNC, as in LLD: an IFUNC stays interposable and exported as an IFUNC (GLOB_DAT/JUMP_SLOT; an interposing executable's definition wins); GNU ld binds it directly"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic-functions: the -functions forms bind only STT_FUNC)"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic-functions: the -functions forms bind only STT_FUNC)"
 
 [[rule]]
 id = "DOC-opt-dynamic-undefined-weak-nopie"
@@ -196,7 +196,7 @@ sym = "wu"
 out = ["nopie", "pie"]
 shape_diff = "^-UNDEF:S$"
 reason = "-z dynamic-undefined-weak requests the default: an x86-64 position-dependent executable's words and code (and a GNU-mode PIE's SIZE) naming an undefined weak symbol take 0 with no record, and then bald leaves the name out of .dynsym; GNU ld and LLD list it (no record refers to it, same values)"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references; -z dynamic-undefined-weak requests the default)"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references; -z dynamic-undefined-weak requests the default)"
 
 [[rule]]
 id = "DOC-opt-gotpcrel-plain-relaxed-relr"
@@ -208,7 +208,7 @@ type = "mov_gotpcrel"
 personality = "lld"
 shape_diff = "^-RELATIVE@got -RELR$"
 reason = "DOC-gotpcrel-plain-relaxed with RELR: the relaxed plain GOTPCREL load leaves no GOT slot, so no .relr.dyn at all"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GOTPCREL relaxation)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (GOTPCREL relaxation)"
 
 [[rule]]
 id = "DOC-opt-lld-only-profile-gnu-forms"
@@ -219,7 +219,7 @@ type = ["GOTPCREL64", "GOTPLT64"]
 personality = "ld"
 lld = "ref"
 reason = "Under an option only LLD has (--pack-dyn-relocs), GNU mode is held to LLD, which refuses GOTPCREL64/GOTPLT64; bald accepts them (DOC-gotpcrel64-gotplt64)"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Large code model)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (Large code model)"
 
 # ---- equivalent shapes
 
@@ -232,7 +232,7 @@ sym = "if_*"
 personality = "ld"
 shape_diff = "^(\\+I?RELATIVE@\\w+ )*(-JUMP_SLOT:S@got|-SYM:S@\\w+)( -SYM:S@\\w+)?$"
 reason = "-Bsymbolic library: GNU ld keeps symbolic JUMP_SLOT/R_X86_64_64 records naming its own IFUNC, which DF_SYMBOLIC makes the loader bind to the library's definition; bald writes IRELATIVE for the bound IFUNC. Same resolver answer, an interposing executable included"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic binds directly)"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic binds directly)"
 
 [[rule]]
 id = "EQ-opt-symbolic-tls"
@@ -243,7 +243,7 @@ sym = ["tg_*"]
 personality = "ld"
 shape_diff = "^(\\+FLAG:STATIC_TLS )?\\+(TPOFF|TLSDESC|DTPMOD)@got( -\\w+:S@got)+$"
 reason = "-Bsymbolic library: GNU ld keeps the TLS GOT records symbolic (DTPMOD/DTPOFF/TPOFF/TLSDESC naming the variable; DF_SYMBOLIC binds them to the library), bald writes the module's own symbol-less records"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic binds directly)"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic binds directly)"
 
 [[rule]]
 id = "EQ-opt-exported-exe-tls"
@@ -266,7 +266,7 @@ sym = ["ps_*", "po_*", "dso_*"]
 personality = "ld"
 shape_diff = "^\\+RELATIVE@(text|data) \\+RELR -SYM:S@(text|data)$"
 reason = "EQ-gnu-symbolic-for-bound-symbol with RELR: GNU ld's symbolic record for a protected symbol is bald's RELATIVE, which -z pack-relative-relocs moves to .relr.dyn"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols"
 
 [[rule]]
 id = "EQ-opt-movl-gotpcrelx-kept-relr"
@@ -291,7 +291,7 @@ out = "shared"
 personality = "ld"
 ref_sig = ["ok", "val"]
 reason = "GNU ld --dynamic-list binds unlisted definitions locally except IFUNCs and thread-locals: their records stay symbolic and an interposing executable's definition wins; bald binds them like every unlisted name in both modes, as LLD does"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (Dynamic lists: unlisted IFUNCs and thread-locals); +ipos cells"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (Dynamic lists: unlisted IFUNCs and thread-locals); +ipos cells"
 
 [[rule]]
 id = "REF-gnu-ipos-ifunc-unsupported"
@@ -339,7 +339,7 @@ personality = "ld"
 ref_sig = "ref"
 gnu_msg = "can not be used when making a"
 reason = "Under -z nodynamic-undefined-weak the weak reference is settled to 0 at link time; GNU ld still refuses a read-only PC32 to it in a PIE or DSO (\"recompile with -fPIE\"), LLD and bald link it"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 # ---- harness
 
@@ -368,7 +368,7 @@ gnu = "ref"
 lld = ["val", "SIG*"]
 bald_sig = "ref"
 reason = "LLD 23 computes an ADD/SUB/SET label difference naming a shared library's symbol or a DSO's preemptible IFUNC from a stand-in address (a meaningless value or a crash); bald refuses it in both modes, as GNU ld does"
-ref = "docs/compatibility.md#risc-v-elf (ADD/SUB/SET fields naming an import are refused); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
+ref = "clanker-docs/compatibility.md#risc-v-elf (ADD/SUB/SET fields naming an import are refused); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "I386-2"
@@ -402,7 +402,7 @@ type = "desc*"
 kind = ["run", "shape"]
 ref_sig = ["EXIT127", "SIG*", "val"]
 reason = "GNU ld 2.44 keeps RISC-V TLS descriptors in executables and the sysroot's glibc 2.39 has no R_RISCV_TLSDESC (\"unexpected reloc type 0x0c\"); bald relaxes them"
-ref = "glibc >= 2.40 needed; docs/compatibility.md#risc-v-elf (TLS descriptors relax in executables)"
+ref = "glibc >= 2.40 needed; clanker-docs/compatibility.md#risc-v-elf (TLS descriptors relax in executables)"
 
 [[rule]]
 id = "REF-gnu-internal-error"
@@ -464,7 +464,7 @@ out = "nopie"
 personality = "ld"
 gnu_msg = "PDE"
 reason = "GNU ld 2.44 refuses a 32-bit absolute reference to a library symbol in a PDE; GNU mode links it (a copy or canonical PLT entry fits), with correct output"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 [[rule]]
 id = "DOC-gnu-global-absolute-pie"
@@ -475,7 +475,7 @@ personality = "ld"
 gnu = "ref"
 bald_sig = "ok"
 reason = "GNU ld 2.44 refuses some references to a global absolute symbol in a PIE; GNU mode resolves them as LLD does, with correct output"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 [[rule]]
 id = "REF-gnu-ifunc-unsupported"
@@ -507,7 +507,7 @@ sym = "dso_*"
 ref_sig = ["val", "SIG*"]
 bald_sig = "ref"
 reason = "GNU ld 2.44 and LLD 23 compute an ADD/SUB label difference naming a shared library's symbol from a stand-in address (a meaningless value or a crash); bald refuses it in both modes, as GNU ld does on RISC-V"
-ref = "docs/compatibility.md#loongarch-elf (ADD/SUB naming a shared library's symbol); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
+ref = "clanker-docs/compatibility.md#loongarch-elf (ADD/SUB naming a shared library's symbol); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "REF-lld-ppc64-dtprel64-imported"
@@ -519,7 +519,7 @@ sym = "dso_tls"
 personality = "lld"
 bald_sig = "ref"
 reason = "LLD writes a link-time value with no record for a DTPREL64 word naming another module's thread-local (a stand-in: the cell has no expected value); ld.lld mode refuses it"
-ref = "docs/compatibility.md#ppc64le-elf (DTPREL64 naming another module's thread-local); GNU mode writes the record (Y30-14); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (DTPREL64 naming another module's thread-local); GNU mode writes the record (Y30-14); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-2"
 
 [[rule]]
 id = "REF-gnu-output-broken"
@@ -551,7 +551,7 @@ type = ["GOTPCREL64", "GOTPLT64"]
 personality = "lld"
 lld = "ref"
 reason = "GOTPCREL64/GOTPLT64 are accepted in ld.lld mode too (LLD 23 refuses them)"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Large code model)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (Large code model)"
 
 [[rule]]
 id = "DOC-size32-signed"
@@ -560,7 +560,7 @@ arch = "x86_64"
 type = "SIZE32"
 personality = "ld"
 reason = "SIZE32 is range-checked as signed, as in LLD (GNU ld: unsigned)"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GOT32 and SIZE32/SIZE64)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (GOT32 and SIZE32/SIZE64)"
 
 [[rule]]
 id = "DOC-gotoff64-binding"
@@ -569,7 +569,7 @@ arch = "x86_64"
 type = "GOTOFF64"
 personality = "ld"
 reason = "GOTOFF64 imports get COPY/canonical PLT and preemptible targets are refused in a DSO, as in LLD"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Large code model)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (Large code model)"
 
 [[rule]]
 id = "DOC-pcrel-preemptible-dso"
@@ -584,7 +584,7 @@ sym = ["gs_*", "go_*", "abs_sym", "wu", "dso_*", "if_s", "if_o", "tf_s", "tf_o"]
 personality = "ld"
 bald_sig = "ref"
 reason = "A PC-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it)"
-ref = "docs/compatibility.md#core-linking (recompile with -fPIC)"
+ref = "clanker-docs/compatibility.md#core-linking (recompile with -fPIC)"
 
 [[rule]]
 id = "DOC-large-model-ld-relaxed"
@@ -592,7 +592,7 @@ class = "documented"
 arch = "x86_64"
 type = "ld_large"
 reason = "gcc's large-model TLS LD sequence relaxes to LE as in GNU ld"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64"
 
 [[rule]]
 id = "DOC-canonical-plt-pie"
@@ -604,7 +604,7 @@ out = "pie"
 personality = "ld"
 gnu = "ref"
 reason = "A PIE's PC-relative non-call reference to a library function gets a canonical PLT entry, as in LLD (GNU ld refuses it)"
-ref = "docs/compatibility.md#core-linking (canonical PLT entry)"
+ref = "clanker-docs/compatibility.md#core-linking (canonical PLT entry)"
 
 [[rule]]
 id = "DOC-pcrel-import-pie"
@@ -615,7 +615,7 @@ personality = "ld"
 gnu_msg = "may bind externally|unresolvable|can not be used when making a PIE object"
 bald_sig = "ok"
 reason = "An executable's direct reference to a library symbol gets a copy or a canonical PLT entry, as in LLD (GNU ld refuses: may bind externally / unresolvable)"
-ref = "docs/compatibility.md#core-linking (canonical PLT entry)"
+ref = "clanker-docs/compatibility.md#core-linking (canonical PLT entry)"
 
 [[rule]]
 id = "DOC-protected-function-address"
@@ -625,7 +625,7 @@ personality = "ld"
 bald_sig = "ref"
 lld = "ref"
 reason = "A protected library function's address cannot get a canonical PLT entry, nor a protected variable a copy: refused as by LLD"
-ref = "docs/compatibility.md#core-linking (copy relocation against a protected variable)"
+ref = "clanker-docs/compatibility.md#core-linking (copy relocation against a protected variable)"
 
 [[rule]]
 id = "DOC-size-dynamic-record"
@@ -636,7 +636,7 @@ sym = "dso_*"
 personality = "ld"
 gnu_msg = "copy relocation"
 reason = "A size the loader binds becomes a dynamic SIZE record (LLD); GNU ld copies"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (SIZE32/SIZE64)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (SIZE32/SIZE64)"
 
 # x86-64: dynamic shape
 
@@ -649,7 +649,7 @@ personality = "ld"
 sym = ["dso_*", "ps_*", "po_*"]
 shape_diff = "^\\+RELATIVE@(text|data) -SYM:S@(text|data)$"
 reason = "GNU ld writes a symbolic record for a word naming a protected or copied symbol; bald binds it (RELATIVE) to the same address"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols"
 
 [[rule]]
 id = "DOC-canonical-plt-nopie"
@@ -661,7 +661,7 @@ sym = ["dso_f", "dso_if", "dso_tf"]
 personality = "ld"
 shape_diff = "CANON_PLT:S"
 reason = "A non-call PC-relative reference to a library function gets a canonical PLT entry, as in LLD (GNU ld calls through a plain PLT entry)"
-ref = "docs/compatibility.md#core-linking (canonical PLT entry)"
+ref = "clanker-docs/compatibility.md#core-linking (canonical PLT entry)"
 
 [[rule]]
 id = "DOC-gotpcrel-plain-relaxed"
@@ -672,7 +672,7 @@ type = "mov_gotpcrel"
 personality = "lld"
 shape_diff = "^-RELATIVE@got$"
 reason = "A plain R_X86_64_GOTPCREL mov relaxes to lea as in GNU ld; LLD relaxes only GOTPCRELX"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GOTPCREL relaxation)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (GOTPCREL relaxation)"
 
 [[rule]]
 id = "EQ-movl-gotpcrelx-kept"
@@ -703,7 +703,7 @@ arch = ["x86_64", "i386"]
 sym = "if_*"
 shape_diff = "^(\\+IRELATIVE@got( -IRELATIVE@data)?|\\+IRELATIVE@data -IRELATIVE@got|-JUMP_SLOT:S@got)$"
 reason = "Where the IFUNC's IRELATIVE slot lives (.igot vs the word itself; GNU's extra PLT slot for an exported IFUNC) differs; the value is the resolver's answer either way"
-ref = "docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
+ref = "clanker-docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
 
 [[rule]]
 id = "DOC-undef-weak-data-word-symbolic"
@@ -713,7 +713,7 @@ sym = "wu"
 place = "data"
 shape_diff = "^\\+SYM:S@data$"
 reason = "A writable word naming an undefined weak symbol is a symbolic record the loader fills, as in LLD (GNU ld 2.44 writes 0)"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
 
 [[rule]]
 id = "EQ-undef-weak-stray-jump-slot"
@@ -746,7 +746,7 @@ type = ["condbr19", "tstbr14"]
 personality = "ld"
 gnu = "TIMEOUT"
 reason = "GNU ld turns a conditional branch to an undefined weak symbol into a branch to itself (the program hangs)"
-ref = "GNU ld quirk; docs/compatibility.md#aarch64-elf (Undefined weak symbols)"
+ref = "GNU ld quirk; clanker-docs/compatibility.md#aarch64-elf (Undefined weak symbols)"
 
 [[rule]]
 id = "REF-lld-plt32-local-extreme"
@@ -768,7 +768,7 @@ place = "data"
 personality = "ld"
 shape_diff = "^\\+SYM:S@data -CANON_PLT:S -JUMP_SLOT:S@got$"
 reason = "On AArch64 an executable's writable pointer to a library function is a symbolic record, as in LLD; GNU ld makes a canonical PLT entry"
-ref = "docs/compatibility.md#core-linking (writable pointer is symbolic too)"
+ref = "clanker-docs/compatibility.md#core-linking (writable pointer is symbolic too)"
 
 [[rule]]
 id = "EQ-gnu-plt-slot-for-address"
@@ -789,7 +789,7 @@ personality = "ld"
 sym = ["ps_*", "po_*", "if_*"]
 shape_diff = "^\\+(I?RELATIVE)@(text|data) -(SYM:S|IRELATIVE)@(text|data)$"
 reason = "Symbolic vs RELATIVE/IRELATIVE records for a symbol the output binds itself; same address"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols"
 
 [[rule]]
 id = "DOC-aarch64-pic-got-relaxation"
@@ -799,7 +799,7 @@ arch = "aarch64"
 type = "adrp_got"
 shape_diff = "^-RELATIVE@got$"
 reason = "An adrp/ldr GOT load of a non-preemptible symbol relaxes to adrp/add in PIC output too (as mold); GNU ld never relaxes and LLD 23 keeps it here"
-ref = "docs/compatibility.md#aarch64-elf (GOT relaxation)"
+ref = "clanker-docs/compatibility.md#aarch64-elf (GOT relaxation)"
 
 [[rule]]
 id = "EQ-ifunc-extra-got-slot"
@@ -808,7 +808,7 @@ kind = "shape"
 sym = "if_*"
 shape_diff = "^\\+RELATIVE@got$"
 reason = "A GOT load of an IFUNC keeps an extra RELATIVE slot (the canonical stub) besides the IRELATIVE one; the loaded value is the resolver's answer"
-ref = "docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
+ref = "clanker-docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
 
 [[rule]]
 id = "EQ-gnu-direct-branch-preemptible"
@@ -873,7 +873,7 @@ personality = "ld"
 lld = "ref"
 bald_sig = "ref"
 reason = "A PIE whose loader may bind an undefined weak symbol refuses PC-relative words to it, as LLD (GNU ld 2.44 accepts them in data)"
-ref = "docs/compatibility.md#aarch64-elf (Undefined weak symbols)"
+ref = "clanker-docs/compatibility.md#aarch64-elf (Undefined weak symbols)"
 
 [[rule]]
 id = "VER-le-in-dso-gnu-policy"
@@ -905,7 +905,7 @@ arch = "riscv64"
 type = "gd"
 shape_diff = "^\\+DTPMOD@got$"
 reason = "An executable's GD tls_index for its own TLS gets a dynamic DTPMOD record where GNU ld and LLD write module 1"
-ref = "docs/compatibility.md#risc-v-elf (static images carry module ID 1)"
+ref = "clanker-docs/compatibility.md#risc-v-elf (static images carry module ID 1)"
 
 [[rule]]
 id = "EQ-gnu-riscv-got-symbolic"
@@ -928,7 +928,7 @@ personality = "ld"
 sym = ["ps_*", "po_*", "if_*"]
 shape_diff = "^(\\+IRELATIVE@got( \\+RELATIVE@data)? -IRELATIVE@data|\\+RELATIVE@(text|data) -(SYM:S|IRELATIVE)@(text|data)|-JUMP_SLOT:S@got|-CANON_PLT:S)$"
 reason = "Symbolic vs RELATIVE records, or the IRELATIVE slot's placement, for a symbol the output binds itself; same value"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols"
 
 [[rule]]
 id = "DOC-notext-protected-text-word-symbolic"
@@ -942,7 +942,7 @@ out = "nopie"
 personality = "ld"
 shape_diff = "^\\+SYM:S@text -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$"
 reason = "Under -z notext a position-dependent executable's read-only word naming a library's protected symbol stays a symbolic text relocation, as in LLD; GNU ld 2.44 copies the protected object or gives the protected function a canonical PLT entry, splitting it from the library's own"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Text relocations: protected symbol); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-3, Y30-8"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (Text relocations: protected symbol); ff79dcc5d:CORRECTNESS-BACKLOG.md Y33-3, Y30-8"
 
 [[rule]]
 id = "DOC-riscv-symbolic-function-pointer"
@@ -954,7 +954,7 @@ place = "data"
 personality = "ld"
 shape_diff = "^\\+SYM:S@data -CANON_PLT:S -JUMP_SLOT:S@got$"
 reason = "On RISC-V an executable's writable pointer to a library function is a symbolic record, as in LLD; GNU ld makes a canonical PLT entry"
-ref = "docs/compatibility.md#core-linking (writable pointer is symbolic too)"
+ref = "clanker-docs/compatibility.md#core-linking (writable pointer is symbolic too)"
 
 [[rule]]
 id = "REF-gnu-jal-ifunc-static"
@@ -980,7 +980,7 @@ personality = "lld"
 gnu = "ref"
 bald_sig = "ref"
 reason = "LLD 23 accepts a local-exec reference to a shared library's thread-local in an executable; GNU ld refuses (unresolvable) and so does bald in both modes"
-ref = "LLD laxity (docs/compatibility.md#32-bit-x86: LE is an executable's own TLS)"
+ref = "LLD laxity (clanker-docs/compatibility.md#32-bit-x86: LE is an executable's own TLS)"
 
 [[rule]]
 id = "DOC-i386-le-in-shared"
@@ -991,7 +991,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot be used with -shared"
 reason = "R_386_TLS_LE/LE_32 are refused in a shared library, as by LLD (GNU ld emits a dynamic R_386_TLS_TPOFF)"
-ref = "docs/compatibility.md#32-bit-x86"
+ref = "clanker-docs/compatibility.md#32-bit-x86"
 
 [[rule]]
 id = "DOC-i386-ie-abs-pic"
@@ -1001,7 +1001,7 @@ type = ["ie_abs", "ie_abs_mov"]
 out = ["pie", "shared"]
 bald_msg = "R_386_TLS_IE .*position-independent"
 reason = "@indntpoff (R_386_TLS_IE) names its slot by absolute address: a PIC output refuses it unless it relaxes to local-exec (GNU ld and LLD 23 write a text relocation under -z notext)"
-ref = "docs/compatibility.md#32-bit-x86"
+ref = "clanker-docs/compatibility.md#32-bit-x86"
 
 [[rule]]
 id = "DOC-i386-ifunc-relative-pic"
@@ -1012,7 +1012,7 @@ sym = "if_*"
 out = ["pie", "shared"]
 bald_msg = "STT_GNU_IFUNC symbol .* isn't supported in a position-independent output"
 reason = "A PC- or GOT-relative reference to a PIC image's own IFUNC (only the %ebx-relative .iplt stub could satisfy it) is refused in both modes; LLD uses the stub (GNU ld also links a local IFUNC's PC32 in a shared library's data, which the docs do not mention)"
-ref = "docs/compatibility.md#32-bit-x86 (IFUNC paragraph)"
+ref = "clanker-docs/compatibility.md#32-bit-x86 (IFUNC paragraph)"
 
 [[rule]]
 id = "DOC-i386-relative-preemptible-dso"
@@ -1023,7 +1023,7 @@ out = "shared"
 bald_sig = "ref"
 bald_msg = "preemptible symbol in a shared library"
 reason = "A shared library's R_386_GOTOFF/PC16/PC8 to a preemptible symbol, which no dynamic relocation fills, is refused (GNU ld binds it locally; LLD's output does not load)"
-ref = "docs/compatibility.md#32-bit-x86"
+ref = "clanker-docs/compatibility.md#32-bit-x86"
 
 [[rule]]
 id = "DOC-i386-narrow-pic"
@@ -1034,7 +1034,7 @@ sym = "wu"
 out = "shared"
 bald_msg = "cannot be used in a position-independent output"
 reason = "A PIC output refuses R_386_16/R_386_8 against a symbol the loader may bind, as LLD does (GNU ld writes 0; LLD's output does not load)"
-ref = "docs/compatibility.md#32-bit-x86, #32-bit-arm-elf (narrow data words against movable symbols in PIC output)"
+ref = "clanker-docs/compatibility.md#32-bit-x86, #32-bit-arm-elf (narrow data words against movable symbols in PIC output)"
 
 [[rule]]
 id = "DOC-i386-got32x-nobase"
@@ -1044,7 +1044,7 @@ type = "mov_got_nobase"
 out = ["pie", "shared"]
 bald_msg = "without a base register"
 reason = "R_386_GOT32X without a base register is refused in PIC output as by GNU ld; the docs say LLD refuses too, but LLD 23 links it (and the program runs)"
-ref = "docs/compatibility.md#32-bit-x86 (claim about lld is stale for LLD 23)"
+ref = "clanker-docs/compatibility.md#32-bit-x86 (claim about lld is stale for LLD 23)"
 
 [[rule]]
 id = "DOC-i386-size32-absolute-pie"
@@ -1056,7 +1056,7 @@ out = "pie"
 gnu = "ref"
 bald_sig = "ok"
 reason = "GNU ld 2.44 refuses R_386_SIZE32 against a global absolute symbol in a PIE; bald writes its size (0), correct output"
-ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
+ref = "clanker-docs/compatibility.md#relocations-and-tls-x86-64 (GNU mode links a few references GNU ld 2.44 refuses)"
 
 [[rule]]
 id = "REF-gnu-noncanonical-protected"
@@ -1077,7 +1077,7 @@ personality = "lld"
 ref_sig = "ref"
 bald_sig = "ok"
 reason = "LLD 23 lacks R_386_SIZE32 and R_386_TLS_IE_32; ld.lld mode links them where GNU ld refuses a particular use (SIZE32 of an IFUNC, or of a protected import, which bald makes a dynamic R_386_SIZE32), as x86-64's ld.lld mode does"
-ref = "cells_i386.py GNU_ONLY; docs/compatibility.md#32-bit-x86 (SIZE32)"
+ref = "cells_i386.py GNU_ONLY; clanker-docs/compatibility.md#32-bit-x86 (SIZE32)"
 
 [[rule]]
 id = "DOC-i386-gd-to-ie-tpoff32"
@@ -1088,7 +1088,7 @@ type = ["gd", "gd_noplt"]
 personality = "lld"
 shape_diff = "^\\+TPOFF32:S@got -TPOFF:S@got$"
 reason = "An executable relaxes an imported GD sequence to GNU ld's IE form (subl of an R_386_TLS_TPOFF32 slot) in ld.lld mode too; LLD uses addl of an R_386_TLS_TPOFF slot"
-ref = "docs/compatibility.md#32-bit-x86"
+ref = "clanker-docs/compatibility.md#32-bit-x86"
 
 [[rule]]
 id = "EQ-i386-desc-to-ie-tpoff"
@@ -1099,7 +1099,7 @@ type = "desc"
 personality = "ld"
 shape_diff = "^\\+TPOFF:S@got -TPOFF32:S@got$"
 reason = "A TLS descriptor relaxed to IE for an import loads an R_386_TLS_TPOFF slot (addl); GNU ld uses the negated R_386_TLS_TPOFF32 form"
-ref = "docs/compatibility.md#32-bit-x86"
+ref = "clanker-docs/compatibility.md#32-bit-x86"
 
 [[rule]]
 id = "DOC-i386-import-word-symbolic-pie"
@@ -1112,7 +1112,7 @@ out = "pie"
 personality = "ld"
 shape_diff = "^-COPY:S@data$"
 reason = "An R_386_32 word naming an import is a symbolic dynamic R_386_32 in a PIE (an i386 PIC PLT entry needs %ebx); GNU ld copies the variable"
-ref = "docs/compatibility.md#32-bit-x86"
+ref = "clanker-docs/compatibility.md#32-bit-x86"
 
 [[rule]]
 id = "EQ-i386-missed-got-relaxation"
@@ -1136,7 +1136,7 @@ out = "shared"
 personality = "ld"
 shape_diff = "^\\+SYM:S@data -JUMP_SLOT:S@got$"
 reason = "A shared library's writable PC32 to a preemptible IFUNC is a dynamic R_386_PC32 the loader resolves; GNU ld points it at a PLT entry; same value"
-ref = "docs/compatibility.md#32-bit-x86"
+ref = "clanker-docs/compatibility.md#32-bit-x86"
 
 [[rule]]
 id = "DOC-i386-undef-weak-text-word-symbolic"
@@ -1150,7 +1150,7 @@ place = "text"
 personality = "ld"
 shape_diff = "^\\+SYM:S@text$"
 reason = "Under -z notext a PIE's word naming an undefined weak symbol is a symbolic record the loader fills, as in LLD (GNU ld writes 0)"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
 
 # 32-bit ARM
 
@@ -1163,7 +1163,7 @@ type = ["TLS_LDO32", "gd*", "ld*", "thm_gd"]
 out = ["nopie", "pie"]
 shape_diff = "^\\+DTPMOD@got$"
 reason = "An executable's GD/LD tls_index for its own TLS gets a dynamic R_ARM_TLS_DTPMOD32 where GNU ld and LLD write module 1; the loader writes the same 1"
-ref = "docs/compatibility.md#32-bit-arm-elf (TLS)"
+ref = "clanker-docs/compatibility.md#32-bit-arm-elf (TLS)"
 
 [[rule]]
 id = "DOC-arm-gnu-pie-rel32-import"
@@ -1175,7 +1175,7 @@ personality = "ld"
 gnu = "ref"
 bald_sig = "ok"
 reason = "A PIE's PC-relative reference to a library symbol gets a canonical PLT entry or a copy, as in LLD; GNU ld refuses (REL32: can not be used when making a PIE executable; the group relocations with no message)"
-ref = "docs/compatibility.md#core-linking (canonical PLT entry)"
+ref = "clanker-docs/compatibility.md#core-linking (canonical PLT entry)"
 
 [[rule]]
 id = "REF-gnu-arm-abs16-unsigned-addend"
@@ -1209,7 +1209,7 @@ type = ["ABS32", "TARGET1"]
 sym = "if_*"
 shape_diff = "^\\+IRELATIVE@got \\+RELATIVE@(text|data) -IRELATIVE@(text|data)$"
 reason = "A PIC image's word naming its own IFUNC points at the canonical .iplt stub (RELATIVE, the stub reading an IRELATIVE .igot slot); GNU ld writes IRELATIVE at the word; same function"
-ref = "docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
+ref = "clanker-docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
 
 [[rule]]
 id = "DOC-arm-writable-import-word-symbolic"
@@ -1222,7 +1222,7 @@ out = "nopie"
 personality = "ld"
 shape_diff = "^\\+SYM:S@data -(CANON_PLT:S -JUMP_SLOT:S@got|COPY:S@data)$"
 reason = "A position-dependent executable's writable word naming an import is a symbolic record, as in LLD; GNU ld makes a canonical PLT entry or a copy"
-ref = "docs/compatibility.md#core-linking (writable pointer is symbolic too)"
+ref = "clanker-docs/compatibility.md#core-linking (writable pointer is symbolic too)"
 
 # ppc64le / ppc64
 
@@ -1244,7 +1244,7 @@ arch = ["ppc64le", "ppc64"]
 sym = "if_*"
 shape_diff = "^(\\+IRELATIVE@got( \\+RELATIVE@(got|text|data))? -IRELATIVE@(data|text)|-IRELATIVE@(data|text))$"
 reason = "An IFUNC's address is an .iplt stub reading its .igot slot (IRELATIVE in .rela.dyn), so words naming it are RELATIVE or link-time constants; GNU ld and LLD write IRELATIVE per pointer"
-ref = "docs/compatibility.md#ppc64le-elf (IFUNC)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (IFUNC)"
 
 [[rule]]
 id = "DOC-ppc64-tls-get-addr-opt"
@@ -1253,7 +1253,7 @@ kind = "shape"
 arch = ["ppc64le", "ppc64"]
 shape_diff = "^(-DTPOFF@got )?-JUMP_SLOT:__tls_get_addr_opt@got$"
 reason = "No __tls_get_addr_opt fast path: GNU ld calls __tls_get_addr_opt through its own PLT slot (and fills a local tls_index offset with a DTPREL64 record)"
-ref = "docs/compatibility.md#ppc64le-elf (Not done: __tls_get_addr_opt)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Not done: __tls_get_addr_opt)"
 
 [[rule]]
 id = "EQ-ppc64-local-dtprel-static"
@@ -1264,7 +1264,7 @@ type = ["DTPREL64", "gd", "gd_nomark", "gd_pcrel", "ld", "ld_pcrel"]
 personality = "ld"
 shape_diff = "^-DTPOFF@(text|data|got)$"
 reason = "GNU ld leaves a DTPREL64 record for this module's own (non-preemptible) thread-local; bald writes the same offset at link time"
-ref = "docs/compatibility.md#ppc64le-elf (TLS)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (TLS)"
 
 [[rule]]
 id = "DOC-ppc64-no-toc-optimization"
@@ -1274,7 +1274,7 @@ arch = ["ppc64le", "ppc64"]
 type = ["got", "got_ds", "got_pcrel"]
 shape_diff = "^\\+RELATIVE@got$"
 reason = "GOT loads of the image's own symbols keep their slots: no GNU .toc optimization and no LLD pld-to-pla relaxation"
-ref = "docs/compatibility.md#ppc64le-elf (Not done)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Not done)"
 
 [[rule]]
 id = "DOC-ppc64-gd-without-markers"
@@ -1283,7 +1283,7 @@ kind = ["run", "shape"]
 arch = ["ppc64le", "ppc64"]
 type = "gd_nomark"
 reason = "A section whose __tls_get_addr calls carry no R_PPC64_TLSGD/TLSLD markers is left as compiled (GD kept, a static link needs __tls_get_addr); GNU ld rewrites it anyway"
-ref = "docs/compatibility.md#ppc64le-elf (TLS: sections whose calls lack markers are left as compiled)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (TLS: sections whose calls lack markers are left as compiled)"
 
 [[rule]]
 id = "DOC-ppc64-import-function-address"
@@ -1293,7 +1293,7 @@ sym = ["dso_f", "dso_if", "dso_pf"]
 out = ["nopie", "pie"]
 bald_msg = "which a shared library defines, cannot be resolved at link time"
 reason = "Imports get no canonical PLT entry: an absolute or PC-relative instruction field or narrow word naming a library function is refused (GNU ld and LLD make a canonical PLT entry, or GNU a text relocation)"
-ref = "docs/compatibility.md#ppc64le-elf (PLT: Imports get no canonical PLT entry; absolute forms against a shared library's function are refused)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (PLT: Imports get no canonical PLT entry; absolute forms against a shared library's function are refused)"
 
 [[rule]]
 id = "DOC-ppc64-import-word-symbolic"
@@ -1306,7 +1306,7 @@ out = "nopie"
 personality = "ld"
 shape_diff = "^\\+SYM:S@text -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$"
 reason = "Address references to imports take symbolic R_PPC64_ADDR64 (a text relocation under -z notext); GNU ld copies or makes a canonical PLT entry"
-ref = "docs/compatibility.md#ppc64le-elf (PLT)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (PLT)"
 
 [[rule]]
 id = "DOC-ppc64-tls-against-import"
@@ -1315,7 +1315,7 @@ arch = ["ppc64le", "ppc64"]
 sym = "dso_tls"
 bald_msg = "which a shared library defines, cannot be resolved at link time"
 reason = "TP- and DTP-relative forms against a shared library's variable are refused (GNU ld writes a dynamic TPREL16 text relocation)"
-ref = "docs/compatibility.md#ppc64le-elf (Relocations)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Relocations)"
 
 [[rule]]
 id = "DOC-ppc64-le-in-shared"
@@ -1326,7 +1326,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot be used when making a shared object"
 reason = "LE forms are refused in shared libraries, as by LLD (GNU ld emits dynamic TPREL16 text relocations)"
-ref = "docs/compatibility.md#ppc64le-elf (Relocations)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Relocations)"
 
 [[rule]]
 id = "DOC-ppc64-narrow-pic"
@@ -1338,7 +1338,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "position-independent output"
 reason = "A shared library's narrow absolute field against an undefined weak symbol is refused, as by LLD; GNU ld writes 0"
-ref = "docs/compatibility.md#ppc64le-elf (Relocations)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Relocations)"
 
 [[rule]]
 id = "DOC-ppc64-addr16-range"
@@ -1349,7 +1349,7 @@ sym = "abs_sym"
 addend = "extreme"
 personality = "ld"
 reason = "ADDR16 is range-checked signed or unsigned (-0x8000..0xffff) as LLD checks it; GNU ld checks signed only"
-ref = "docs/compatibility.md#ppc64le-elf (Relocations: fields are range-checked as lld checks them)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Relocations: fields are range-checked as lld checks them)"
 
 [[rule]]
 id = "DOC-ppc64-prel-undef-weak-pie"
@@ -1362,7 +1362,7 @@ personality = "ld"
 lld = "ref"
 bald_sig = "ref"
 reason = "A PIE refuses PC-relative words to an undefined weak symbol the loader may bind, as LLD (GNU ld links them)"
-ref = "docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
+ref = "clanker-docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references)"
 
 [[rule]]
 id = "EQ-ppc64-copy-vs-dynamic"
@@ -1373,7 +1373,7 @@ type = "REL64"
 sym = "dso_d"
 shape_diff = "^\\+COPY:S@data -SYM:S@data$"
 reason = "A writable REL64 to a library variable: bald copies the variable, GNU ld leaves a dynamic REL64; same value"
-ref = "docs/compatibility.md#ppc64le-elf (Data a non-PIC access names directly is copy-relocated)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (Data a non-PIC access names directly is copy-relocated)"
 
 [[rule]]
 id = "REF-gnu-ppc64-tprel16-hi-check"
@@ -1417,7 +1417,7 @@ out = "shared"
 personality = "ld"
 shape_diff = "^\\+DTPMOD@got -DTPMOD:S@got -JUMP_SLOT:__tls_get_addr_opt@got$"
 reason = "The local-dynamic module slot is a symbol-less DTPMOD64 (GNU ld names the variable); same module; plus GNU's __tls_get_addr_opt slot (documented)"
-ref = "docs/compatibility.md#ppc64le-elf (TLS)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (TLS)"
 
 [[rule]]
 id = "DOC-ppc64-got-dtprel-record"
@@ -1514,7 +1514,7 @@ arch = "loongarch64"
 type = "desc_norelax"
 shape_diff = "^(-TLSDESC@got|\\+TPOFF:S@got -TLSDESC:S@got)$"
 reason = "TLS descriptors always relax to IE/LE in executables, even without relaxation; GNU ld keeps them under .option norelax"
-ref = "docs/compatibility.md#loongarch-elf (descriptors always relax in executables)"
+ref = "clanker-docs/compatibility.md#loongarch-elf (descriptors always relax in executables)"
 
 [[rule]]
 id = "EQ-loongarch-misc-shape"
@@ -1523,7 +1523,7 @@ kind = "shape"
 arch = "loongarch64"
 shape_diff = "^(\\+RELATIVE@(data|text) -IRELATIVE@(data|text)|\\+SYM:S@(text|data)|-JUMP_SLOT:S@got|-CANON_PLT:S)$"
 reason = "Records of the same meaning: a word naming the image's IFUNC points at its .iplt stub (GNU: IRELATIVE at the word); a preemptible absolute symbol stays symbolic as in LLD; GNU's extra PLT slot or canonical entry for a call-only target"
-ref = "docs/compatibility.md#core-linking"
+ref = "clanker-docs/compatibility.md#core-linking"
 
 [[rule]]
 id = "REF-gnu-loongarch-pcaddi-import"
@@ -1561,7 +1561,7 @@ sym = ["wu", "site", "loc_*", "go_*", "gs_*", "hs_*", "dso_*", "po_*", "if_*"]
 out = ["pie", "shared"]
 bald_msg = "cannot be used in a position-independent output"
 reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind, as LLD does (GNU ld writes a truncated or zero value)"
-ref = "docs/compatibility.md#s390x-elf-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
 
 [[rule]]
 id = "EQ-s390x-got0-dynamic"
@@ -1570,7 +1570,7 @@ kind = "shape"
 arch = "s390x"
 shape_diff = '^\+RELATIVE@got$'
 reason = "bald (as GNU ld) gives a PIE's .got[0] (_DYNAMIC) a RELATIVE record; LLD leaves it link-time. glibc does not read it"
-ref = "docs/compatibility.md#s390x-elf-big-endian (.got has three reserved words with _DYNAMIC first)"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (.got has three reserved words with _DYNAMIC first)"
 
 [[rule]]
 id = "EQ-s390x-gnu-absolute-symbolic"
@@ -1594,7 +1594,7 @@ out = "nopie"
 personality = "ld"
 shape_diff = '^\+SYM:S@data -CANON_PLT:S -JUMP_SLOT:S@got$'
 reason = "An executable's writable pointer to a library function is a symbolic record, as in lld; GNU ld makes a canonical PLT entry"
-ref = "docs/compatibility.md (on ... s390x ... a writable pointer is symbolic too, as in lld)"
+ref = "clanker-docs/compatibility.md (on ... s390x ... a writable pointer is symbolic too, as in lld)"
 
 [[rule]]
 id = "EQ-s390x-protected-local"
@@ -1629,7 +1629,7 @@ personality = "ld"
 gnu_msg = "non-PLT reloc for symbol defined in shared library"
 bald_sig = "ok"
 reason = "A PIE's PC-relative reference to a library symbol takes a copy or canonical PLT entry, as in lld; GNU ld refuses it"
-ref = "docs/compatibility.md (an executable's PC-relative reference to a shared library's function that is not a call ... GNU ld refuses it in a PIE)"
+ref = "clanker-docs/compatibility.md (an executable's PC-relative reference to a shared library's function that is not a call ... GNU ld refuses it in a PIE)"
 
 [[rule]]
 id = "REF-lld-s390x-got-ifunc-range"
@@ -1650,7 +1650,7 @@ arch = "s390x"
 type = ["GOTPLT*", "gotplt*"]
 shape_diff = '^(\+RELATIVE@got )?\+GLOB_DAT:S@got( \+RELATIVE@got)?( -CANON_PLT:S)? -JUMP_SLOT:S@got$'
 reason = "R_390_GOTPLT* load the symbol's GOT address slot (GLOB_DAT), as mold does; GNU ld and LLD use the lazily bound .got.plt slot (JUMP_SLOT), which holds the same address once bound"
-ref = "docs/compatibility.md#s390x-elf-big-endian (GOTPLT* (as GOT); R_390_GOTPLTENT loads the address slot)"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (GOTPLT* (as GOT); R_390_GOTPLTENT loads the address slot)"
 
 [[rule]]
 id = "EQ-s390x-gnu-nopie-got-relative"
@@ -1692,7 +1692,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot bind to a preemptible symbol in a shared library"
 reason = "A GOT-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it locally)"
-ref = "docs/compatibility.md#s390x-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
 
 [[rule]]
 id = "DOC-s390x-le-in-dso"
@@ -1702,7 +1702,7 @@ type = ["TLS_LE64", "TLS_LE32", "le"]
 out = "shared"
 bald_msg = "cannot be used in a shared library"
 reason = "TLS_LE32/64 are refused in a shared library, as by LLD (GNU ld writes a TP offset only an executable can use)"
-ref = "docs/compatibility.md#s390x-elf-big-endian (TLS_LE32/64 (not in shared libraries))"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (TLS_LE32/64 (not in shared libraries))"
 
 [[rule]]
 id = "H-s390x-dtp-import"
@@ -1722,7 +1722,7 @@ type = ["TLS_IE64", "TLS_IE32", "ie_abs"]
 out = ["pie", "shared"]
 bald_msg = "cannot be used in a position-independent output"
 reason = "R_390_TLS_IE32/64 (the slot's absolute address) are refused in PIC output; LLD links a PIE with them"
-ref = "docs/compatibility.md#s390x-elf-big-endian (TLS_IE32/64 (not in PIC))"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (TLS_IE32/64 (not in PIC))"
 
 [[rule]]
 id = "DOC-s390x-pcrel-preemptible-dso"
@@ -1733,7 +1733,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot bind to a preemptible symbol in a shared library"
 reason = "A PC-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it)"
-ref = "docs/compatibility.md#s390x-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
 
 [[rule]]
 id = "EQ-s390x-call-no-canonical"
@@ -1756,7 +1756,7 @@ out = "nopie"
 personality = "lld"
 shape_diff = '^\+CANON_PLT:S$'
 reason = "In a fixed-position executable `larl f@PLT` takes f's address and publishes a canonical PLT entry, as GNU ld does (LLD uses the entry without publishing it)"
-ref = "docs/compatibility.md#s390x-elf-big-endian (larl f or larl f@PLT publishes a canonical PLT entry, as GNU ld does)"
+ref = "clanker-docs/compatibility.md#s390x-elf-big-endian (larl f or larl f@PLT publishes a canonical PLT entry, as GNU ld does)"
 
 [[rule]]
 id = "H-s390x-branch-to-undef-weak"
@@ -1801,7 +1801,7 @@ arch = "sparc64"
 out = ["pie", "shared"]
 bald_msg = "cannot be used in a position-independent output"
 reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind, as LLD does (GNU ld writes a truncated or zero value)"
-ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
+ref = "clanker-docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (narrow absolute fields against movable targets are refused in PIC output)"
 
 [[rule]]
 id = "REF-gnu-sparc64-ifunc-unaligned-word"
@@ -1821,7 +1821,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot bind to a preemptible symbol in a shared library"
 reason = "A PC-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it)"
-ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+ref = "clanker-docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
 
 [[rule]]
 id = "REF-gnu-sparc64-silent-failure"
@@ -1841,7 +1841,7 @@ type = ["DISP16", "DISP8", "WDISP16", "WDISP19", "brz16", "ba19"]
 gnu = "ref"
 gnu_msg = "relocation truncated to fit"
 reason = "GNU ld aligns sparc64 segments to 1 MiB, bald to 8 KiB (documented): whether a 16-bit distance from text to data reaches depends on that"
-ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (Layout: 8 KiB alignment; GNU ld uses 1 MiB)"
+ref = "clanker-docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (Layout: 8 KiB alignment; GNU ld uses 1 MiB)"
 
 [[rule]]
 id = "EQ-sparc64-plt-word-no-canonical"
@@ -1903,7 +1903,7 @@ type = "le"
 out = "shared"
 bald_msg = "cannot be used in a shared library"
 reason = "TLS local-exec is refused in a shared library, as by LLD; GNU ld writes TP offsets only an executable can use"
-ref = "docs/compatibility.md (local-exec TLS in shared libraries is refused)"
+ref = "clanker-docs/compatibility.md (local-exec TLS in shared libraries is refused)"
 
 [[rule]]
 id = "H-sparc64-imm-wrap"
@@ -1936,7 +1936,7 @@ type = "gdop"
 out = "shared"
 shape_diff = '^\+RELATIVE@got$'
 reason = "bald allocates (and relocates) a GOT slot for every GOTDATA_OP target, relaxed or not; GNU ld leaves the slot of a relaxed load unrelocated"
-ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (Every GOTDATA_OP target therefore gets a GOT slot)"
+ref = "clanker-docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (Every GOTDATA_OP target therefore gets a GOT slot)"
 
 [[rule]]
 id = "EQ-sparc64-ld-module-symbolless"
@@ -1969,7 +1969,7 @@ sym = "if_*"
 gnu = "ref"
 gnu_msg = "text relocations and GNU indirect functions"
 reason = "GNU ld 2.44 refuses a PIC text word naming an IFUNC (it would need a text relocation the loader applies after IRELATIVE); bald points the word at the IFUNC's stub with a RELATIVE record"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (IFUNC stubs)"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (IFUNC stubs)"
 
 [[rule]]
 id = "H-ppc32-ifunc-word-addend"
@@ -1990,7 +1990,7 @@ arch = "ppc32"
 out = ["pie", "shared"]
 bald_msg = "cannot be used in a position-independent output"
 reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind, as LLD does (GNU ld writes a truncated or zero value)"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (Narrow absolute fields against movable targets are refused in PIC output)"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (Narrow absolute fields against movable targets are refused in PIC output)"
 
 [[rule]]
 id = "EQ-ppc32-ifunc-word-stub"
@@ -2000,7 +2000,7 @@ arch = "ppc32"
 sym = "if_*"
 shape_diff = '^\+IRELATIVE@got \+RELATIVE@data -IRELATIVE@data$'
 reason = "A PIC word naming an IFUNC points at its stub (RELATIVE), whose GOT slot takes the IRELATIVE; GNU ld puts the IRELATIVE on the word"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (IFUNC stubs are 36 bytes with R_PPC_IRELATIVE in .rela.dyn)"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (IFUNC stubs are 36 bytes with R_PPC_IRELATIVE in .rela.dyn)"
 
 [[rule]]
 id = "EQ-ppc32-pc-word-import"
@@ -2013,7 +2013,7 @@ out = ["nopie", "pie"]
 personality = "ld"
 shape_diff = '^(\+CANON_PLT:S \+JUMP_SLOT:S@got|\+COPY:S@data)? ?-SYM:S@(data|text)$'
 reason = "An executable's REL32 word naming an import uses the copy or canonical PLT address (link-time value); GNU ld writes a dynamic R_PPC_REL32 the loader fills with the same address"
-ref = "docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
+ref = "clanker-docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
 
 [[rule]]
 id = "EQ-ppc32-gnu-local-dtprel-record"
@@ -2067,7 +2067,7 @@ type = ["gd", "gd_ha", "gd_nomark", "ld", "ld16"]
 out = ["nopie", "pie"]
 shape_diff = '^\+DTPMOD@got$'
 reason = "Executables keep general- and local-dynamic sequences (no TLS rewriting, as mold), so they need a module slot; GNU ld relaxes them"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: No sequences are rewritten (as mold))"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: No sequences are rewritten (as mold))"
 
 [[rule]]
 id = "DOC-ppc32-pcrel-preemptible-dso"
@@ -2077,7 +2077,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot bind to a preemptible symbol in a shared library"
 reason = "A PC-relative reference to a preemptible symbol is refused in a shared library, as by LLD (GNU ld binds it)"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (PC-relative references to preemptible symbols from shared libraries are refused)"
 
 [[rule]]
 id = "DOC-ppc32-le-in-dso"
@@ -2087,7 +2087,7 @@ type = ["le", "le16"]
 out = "shared"
 bald_msg = "cannot be used in a shared library"
 reason = "TPREL16* (local-exec) are refused in a shared library, as by LLD"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TPREL16* (not in shared libraries))"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (TPREL16* (not in shared libraries))"
 
 [[rule]]
 id = "EQ-ppc32-got-import-jump-slot"
@@ -2109,7 +2109,7 @@ type = ["gd", "gd_ha", "gd_nomark", "ld", "ld16"]
 out = "shared"
 shape_diff = '^(\+DTPMOD@got )?(-DTPMOD:S@got )?(-DTPOFF@got )?-JUMP_SLOT:__tls_get_addr_opt@got$'
 reason = "GNU ld calls __tls_get_addr_opt through its own PLT entry (bald has no __tls_get_addr_opt fast path), writes a symbol-less DTPOFF record for a local variable's GD slot (bald: the link-time offset) and names the first variable in a local-dynamic module slot"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: no sequences are rewritten); ELF TLS ABI"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: no sequences are rewritten); ELF TLS ABI"
 
 [[rule]]
 id = "DOC-ppc32-gd-kept"
@@ -2121,7 +2121,7 @@ sym = "dso_tls"
 out = ["nopie", "pie"]
 shape_diff = '^\+DTPMOD:S@got \+DTPOFF:S@got -TPOFF:S@got$'
 reason = "Executables keep general-dynamic sequences (no rewriting to initial-exec, as mold)"
-ref = "docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: No sequences are rewritten (as mold))"
+ref = "clanker-docs/compatibility.md#32-bit-powerpc-elf-big-endian (TLS: No sequences are rewritten (as mold))"
 
 [[rule]]
 id = "DOC-ppc32-le-import"
@@ -2131,7 +2131,7 @@ type = ["le", "le16"]
 sym = "dso_tls"
 bald_msg = "cannot reach a thread-local another module defines"
 reason = "Local-exec forms naming a shared library's thread-local are refused, as by LLD (GNU ld writes TPREL16 text relocations)"
-ref = "docs/compatibility.md#ppc64le-elf (TP- and DTP-relative forms against a shared library's variable are refused; ppc32 shares the policy)"
+ref = "clanker-docs/compatibility.md#ppc64le-elf (TP- and DTP-relative forms against a shared library's variable are refused; ppc32 shares the policy)"
 
 # ---- m68k (GNU ld is the only reference; shapes compare against GNU's)
 
@@ -2175,7 +2175,7 @@ arch = "m68k"
 out = ["pie", "shared"]
 bald_msg = "cannot be used in a position-independent output"
 reason = "A PIC output refuses narrow absolute fields against a movable symbol or one the loader may bind (GNU ld writes a dynamic record)"
-ref = "docs/compatibility.md#m68k-elf-big-endian-32-bit (Narrow absolute fields against movable targets are refused in PIC output)"
+ref = "clanker-docs/compatibility.md#m68k-elf-big-endian-32-bit (Narrow absolute fields against movable targets are refused in PIC output)"
 
 [[rule]]
 id = "DOC-m68k-pcrel-preemptible-dso"
@@ -2185,7 +2185,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot bind to a preemptible symbol in a shared library"
 reason = "A PC-relative reference to a preemptible symbol is refused in a shared library (GNU ld binds it)"
-ref = "docs/compatibility.md#m68k-elf-big-endian-32-bit (PC-relative references to preemptible symbols from shared libraries are refused)"
+ref = "clanker-docs/compatibility.md#m68k-elf-big-endian-32-bit (PC-relative references to preemptible symbols from shared libraries are refused)"
 
 [[rule]]
 id = "DOC-m68k-pcrel-import-copy"
@@ -2195,7 +2195,7 @@ arch = "m68k"
 sym = ["dso_d", "dso_f", "dso_pf", "dso_pd"]
 out = ["nopie", "pie"]
 reason = "An executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry (GNU ld refuses it for data in a position-dependent executable, \"unresolvable R_68K_PC32\", and writes a dynamic R_68K_PC32 in a PIE)"
-ref = "docs/compatibility.md (an executable's PC-relative reference to a shared library's function ... takes its address)"
+ref = "clanker-docs/compatibility.md (an executable's PC-relative reference to a shared library's function ... takes its address)"
 type = ["PC32", "PC16", "lea_pc32", "bsr"]
 
 [[rule]]
@@ -2208,7 +2208,7 @@ place = "data"
 out = "nopie"
 shape_diff = '^\+SYM:S@data -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
 reason = "An executable's writable pointer to a library symbol is a symbolic record, as in lld; GNU ld copies the object or makes a canonical PLT entry"
-ref = "docs/compatibility.md (on ... m68k ... a writable pointer is symbolic too, as in lld)"
+ref = "clanker-docs/compatibility.md (on ... m68k ... a writable pointer is symbolic too, as in lld)"
 
 [[rule]]
 id = "EQ-m68k-gnu-extra-records"
@@ -2250,7 +2250,7 @@ type = ["gd", "gd16", "ld", "ld16"]
 out = "nopie"
 shape_diff = '^\+DTPMOD@got( -DTPMOD:S@got -DTPOFF:S@got)?$'
 reason = "Executables keep general- and local-dynamic sequences (no TLS rewriting, as mold), so they need a module slot; GNU ld relaxes them"
-ref = "docs/compatibility.md#m68k-elf-big-endian-32-bit (TLS: ... static executables keep GD with module 1)"
+ref = "clanker-docs/compatibility.md#m68k-elf-big-endian-32-bit (TLS: ... static executables keep GD with module 1)"
 
 # ---- sh4 (GNU ld is the only reference; shapes compare against GNU's)
 
@@ -2285,7 +2285,7 @@ out = ["nopie", "pie"]
 gnu = "ref"
 gnu_msg = "unresolvable R_SH_GOTOFF"
 reason = "An executable's GOT-relative reference to a library symbol takes a copy or canonical PLT entry (as for PC-relative ones); GNU ld refuses it"
-ref = "docs/compatibility.md (an executable's PC-relative reference to a shared library's function ... takes its address)"
+ref = "clanker-docs/compatibility.md (an executable's PC-relative reference to a shared library's function ... takes its address)"
 
 [[rule]]
 id = "DOC-sh4-pcrel-preemptible-dso"
@@ -2295,7 +2295,7 @@ out = "shared"
 personality = "ld"
 bald_msg = "cannot bind to a preemptible symbol in a shared library"
 reason = "A PC- or GOT-relative reference to a preemptible symbol is refused in a shared library (GNU ld binds it)"
-ref = "docs/compatibility.md#superh-sh-4-elf (Import addresses; PC-relative references to preemptible symbols)"
+ref = "clanker-docs/compatibility.md#superh-sh-4-elf (Import addresses; PC-relative references to preemptible symbols)"
 
 [[rule]]
 id = "DOC-sh4-writable-pointer-symbolic"
@@ -2307,7 +2307,7 @@ place = "data"
 out = "nopie"
 shape_diff = '^\+SYM:S@data -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
 reason = "An executable's writable pointer to a library symbol is a symbolic record, as in lld; GNU ld copies the object or makes a canonical PLT entry"
-ref = "docs/compatibility.md (on ... SH-4 a writable pointer is symbolic too)"
+ref = "clanker-docs/compatibility.md (on ... SH-4 a writable pointer is symbolic too)"
 
 [[rule]]
 id = "EQ-sh4-pc-word-import"
@@ -2319,7 +2319,7 @@ sym = ["dso_d", "dso_f", "dso_pf"]
 out = ["nopie", "pie"]
 shape_diff = '^(\+CANON_PLT:S \+JUMP_SLOT:S@got|\+COPY:S@data) -SYM:S@(data|text)$'
 reason = "An executable's REL32 word naming an import uses the copy or canonical PLT address at link time; GNU ld writes a dynamic R_SH_REL32 the loader fills with the same address"
-ref = "docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
+ref = "clanker-docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
 
 [[rule]]
 id = "EQ-sh4-gnu-extra-records"
@@ -2350,7 +2350,7 @@ type = ["gd", "ld"]
 out = ["nopie", "pie"]
 shape_diff = '^\+DTPMOD(:S)?@got( \+DTPOFF:S@got)?( -DTPMOD:S@got -DTPOFF:S@got| -TPOFF:S@got)?$'
 reason = "Executables keep GD/LD sequences (no TLS rewriting); GNU ld relaxes them"
-ref = "docs/compatibility.md#superh-sh-4-elf (TLS: No descriptors; executables keep GD/LD)"
+ref = "clanker-docs/compatibility.md#superh-sh-4-elf (TLS: No descriptors; executables keep GD/LD)"
 
 # ---- aarch64_be and armeb (big-endian twins: their dynamic outputs only
 # link; a mismatch no rule names takes its little-endian twin cell's rule)
@@ -2382,7 +2382,7 @@ out = "r"
 ref_sig = "fref"
 ref_msg = "already in final BE8 format"
 reason = "Every armeb link passes --be8, -r included: GNU ld's own -r output is then BE8 and its final link refuses it; bald's -r output stays BE32 (documented) and links"
-ref = "docs/compatibility.md (BE8: -r output stays BE32 without the flag)"
+ref = "clanker-docs/compatibility.md (BE8: -r output stays BE32 without the flag)"
 
 # ---- riscv32 (cells_riscv64.py at 32 bits; the riscv64 cells and rules
 # answer where they apply, triage.TWIN/TWIN_RULES)
@@ -2407,7 +2407,7 @@ sym = ["dso_f", "dso_pf", "dso_pd"]
 out = "nopie"
 shape_diff = '^\+SYM:S@(data|text) -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
 reason = "An executable's word naming a library symbol is a symbolic record (writable data, or read-only data under -z notext), as in lld; GNU ld copies the object or makes a canonical PLT entry"
-ref = "docs/compatibility.md (on ... RISC-V ... a writable pointer is symbolic too, as in lld); Y29-4"
+ref = "clanker-docs/compatibility.md (on ... RISC-V ... a writable pointer is symbolic too, as in lld); Y29-4"
 
 [[rule]]
 id = "H-riscv32-linked-selfcheck"
@@ -2440,7 +2440,7 @@ place = "data"
 out = "nopie"
 shape_diff = '^\+SYM:S@data -(COPY:S@data|CANON_PLT:S -JUMP_SLOT:S@got)$'
 reason = "An executable's writable pointer to a library symbol is a symbolic record, as in lld; GNU ld copies the object or makes a canonical PLT entry"
-ref = "docs/compatibility.md (on ... SPARC ... a writable pointer is symbolic too, as in lld)"
+ref = "clanker-docs/compatibility.md (on ... SPARC ... a writable pointer is symbolic too, as in lld)"
 
 [[rule]]
 id = "EQ-sparc64-pc-word-import"
@@ -2452,7 +2452,7 @@ sym = ["dso_d", "dso_f", "dso_if", "dso_pf"]
 out = ["nopie", "pie"]
 shape_diff = '^(\+CANON_PLT:S \+JUMP_SLOT:S@got|\+COPY:S@data) -SYM:S@(data|text)$'
 reason = "An executable's PC-relative word naming an import uses the copy or canonical PLT address at link time; GNU ld writes a dynamic R_SPARC_DISP64 the loader fills with the same address"
-ref = "docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
+ref = "clanker-docs/compatibility.md (an executable's PC-relative reference to a library symbol takes a copy or canonical PLT entry)"
 
 [[rule]]
 id = "EQ-sparc64-protected-local"
@@ -2475,7 +2475,7 @@ sym = "wu"
 out = "pie"
 shape_diff = '^\+SYM:S@text$'
 reason = "A PIE's word naming an undefined weak symbol keeps a symbolic record the loader may bind (-z dynamic-undefined-weak behaviour, as lld); GNU ld writes 0"
-ref = "docs/compatibility.md (-z dynamic-undefined-weak)"
+ref = "clanker-docs/compatibility.md (-z dynamic-undefined-weak)"
 
 [[rule]]
 id = "EQ-sparc64-ifunc-word-stub"
@@ -2485,7 +2485,7 @@ arch = "sparc64"
 sym = "if_*"
 shape_diff = '^\+RELATIVE@(data|text) -IRELATIVE@(data|text)$'
 reason = "A PIC word naming an IFUNC points at its canonical .iplt stub (RELATIVE); GNU ld puts the IRELATIVE on the word"
-ref = "docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (IFUNC: 16-byte canonical .iplt stubs)"
+ref = "clanker-docs/compatibility.md#sparc-v9-elf-sparc64-big-endian (IFUNC: 16-byte canonical .iplt stubs)"
 
 [[rule]]
 id = "EQ-s390x-nopie-pc64-canonical"

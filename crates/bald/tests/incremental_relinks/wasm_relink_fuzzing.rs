@@ -93,7 +93,8 @@ impl Format for Wasm {
 
     fn link(&self, spec: &Spec, out: &Path, cache: bool) -> LinkRun {
         let mut command = Command::new(bald_executable());
-        // Wasm caches only with --incremental or a named cache.
+        // Wasm caches only when incremental (the default outside these
+        // tests) or with a named cache.
         if cache {
             command.env("BALD_CACHE", out.join("prog.wasm.cache"));
         } else {

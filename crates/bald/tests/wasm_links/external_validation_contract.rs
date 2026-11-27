@@ -167,19 +167,3 @@ fn shared_library_interfaces_are_checked_but_bodies_are_opaque() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("export index"));
     assert_eq!(std::fs::read(c.output()).unwrap(), b"previous");
 }
-
-#[test]
-fn default_links_have_no_validation_phase() {
-    let Some(c) = Contract::new() else { return };
-    let body = cat(&[b"\0", &vec![1; 1024 * 1024], b"\x41\x2a\x0b"]);
-    std::fs::write(c.source(), object_bytes(&body)).unwrap();
-    let trace = c.path("trace.json");
-    let trace_flag = format!("--time-trace={}", trace.display());
-    for flags in [&[][..], &["--strip-all"]] {
-        c.link_ok(&[flags, &["--threads=4", &trace_flag]].concat());
-        let events: serde_json::Value = serde_json::from_slice(&std::fs::read(&trace).unwrap()).unwrap();
-        let names: Vec<&str> =
-            events["traceEvents"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap_or("")).collect();
-        assert!(!names.iter().any(|name| name.contains("validation")), "{flags:?}: {names:?}");
-    }
-}

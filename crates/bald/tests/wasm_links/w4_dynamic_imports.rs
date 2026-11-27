@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::w4_support::{IMPORT_DYNAMIC, LINKERS, W4, diagnostics, execute, listing, stderr};
+use crate::harness::{IMPORT_DYNAMIC, W, diagnostics, execute_with, listing};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::{is_custom, parts};
 use serde_json::json;
 
@@ -8,19 +9,19 @@ const DATA_IMPORTS: &str = "(()=>{const memory=new WebAssembly.Memory({initial:2
 
 #[test]
 fn pic_static_link() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "a",
         "extern int value; extern int twice(int); int (*volatile ptr)(int)=twice; int result(void) { return ptr(value); }",
         &["-fPIC"],
     );
     let b = t.obj("b", "int value=21; int twice(int x) { return x*2; }", &["-fPIC"]);
-    t.compare(&[a, b], &["--export=result"], "e.result()", json!(42), "{}");
+    t.compare_with(&[a, b], &["--export=result"], "e.result()", json!(42), "{}");
 }
 
 #[test]
 fn dynamic_data_import_in_static_module() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "dynamic",
         "extern int value, local; extern int twice(int); int result(void) { return twice(value)+local; }",
@@ -28,7 +29,7 @@ fn dynamic_data_import_in_static_module() {
     );
     let local = t.obj("local", "int local=2;", &[]);
     let flags = ["--export=result", IMPORT_DYNAMIC, "--import-memory"];
-    t.compare(&[a, local], &flags, "e.result()", json!(44), DATA_IMPORTS);
+    t.compare_with(&[a, local], &flags, "e.result()", json!(44), DATA_IMPORTS);
     // As in wasm-ld, __wasm_apply_data_relocs stores an imported address that
     // non-PIC data holds; only code needs a GOT relocation.
     let b = t.obj(
@@ -37,18 +38,18 @@ fn dynamic_data_import_in_static_module() {
          int result(void) { return *ptr+(s.p-ptr); }",
         &[],
     );
-    t.compare(&[b], &flags, "(e.__wasm_apply_data_relocs(), e.result())", json!(22), DATA_IMPORTS);
+    t.compare_with(&[b], &flags, "(e.__wasm_apply_data_relocs(), e.result())", json!(22), DATA_IMPORTS);
     let c = t.obj("absolute_code", "extern int value; int *address(void) { return &value; }", &[]);
     for linker in LINKERS {
         let failed =
             t.try_link(linker, std::slice::from_ref(&c), &["--export=address", IMPORT_DYNAMIC], &t.path("bad.wasm"));
-        assert!(!failed.status.success(), "{linker:?}");
+        assert!(!failed.ok(), "{linker:?}");
         assert!(
-            stderr(&failed).contains(
+            failed.stderr.contains(
                 "relocation R_WASM_MEMORY_ADDR_SLEB cannot be used against symbol `value`; recompile with -fPIC"
             ),
             "{linker:?}: {}",
-            stderr(&failed)
+            failed.stderr
         );
     }
     // Weak undefined data is the loader's to supply too, in code and data.
@@ -58,7 +59,7 @@ fn dynamic_data_import_in_static_module() {
          int result(void) { return (&value ? value : 0)+(ptr ? *ptr : 0); }",
         &["-fPIC"],
     );
-    t.compare(
+    t.compare_with(
         std::slice::from_ref(&weak),
         &flags,
         "(e.__wasm_apply_data_relocs(), e.result())",
@@ -83,7 +84,7 @@ fn dynamic_data_import_in_static_module() {
 /// imports.
 #[test]
 fn dynamic_imports_compile_lto_as_pic() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let source = "extern int wd __attribute__((weak)); extern int sd; int ext(int); int local_data=40; \
                   static int helper(int x){return x+1;} int (*volatile fp)(int)=helper; int (*volatile ep)(int)=ext; \
                   int lf(int x){return x*3;} \
@@ -98,11 +99,11 @@ fn dynamic_imports_compile_lto_as_pic() {
             let flags = ["--export=result", IMPORT_DYNAMIC, "--import-memory"];
             let out = t.link(std::slice::from_ref(&obj), &flags, linker);
             assert_eq!(
-                execute(&out, "(e.__wasm_apply_data_relocs(), e.result())", imports),
+                execute_with(&out, "(e.__wasm_apply_data_relocs(), e.result())", imports),
                 json!(21 + 21 + 101 + 3 + 9 + 40 + 1),
                 "{mode} {linker:?}"
             );
-            names.push(execute(&out, "WebAssembly.Module.imports(m).map(i=>i.module+'.'+i.name).sort()", imports));
+            names.push(execute_with(&out, "WebAssembly.Module.imports(m).map(i=>i.module+'.'+i.name).sort()", imports));
         }
         assert_eq!(names[0], names[1], "{mode}");
         assert!(names[0].as_array().unwrap().contains(&json!("GOT.mem.wd")), "{mode}");
@@ -116,7 +117,7 @@ fn dynamic_imports_compile_lto_as_pic() {
 /// too.
 #[test]
 fn dynamic_function_address_in_static_module() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "dynamic_function",
         "int x(void); __attribute__((import_name(\"imp\"))) int named(void); \
@@ -130,7 +131,7 @@ fn dynamic_function_address_in_static_module() {
                    named:new WebAssembly.Global({value:\"i32\",mutable:true},41)}}";
     let flags =
         ["--export=px", "--export=pd", "--export=ph", "--export=pn", "--export=pcode", "--export=cx", IMPORT_DYNAMIC];
-    t.compare(
+    t.compare_with(
         &[a],
         &flags,
         "(e.__wasm_apply_data_relocs(), [e.px(),e.pd(),e.ph(),e.pn(),e.pcode(),e.cx()])",
@@ -142,12 +143,13 @@ fn dynamic_function_address_in_static_module() {
     for linker in LINKERS {
         let failed =
             t.try_link(linker, std::slice::from_ref(&b), &["--export=px", IMPORT_DYNAMIC], &t.path("bad.wasm"));
-        assert!(!failed.status.success(), "{linker:?}");
+        assert!(!failed.ok(), "{linker:?}");
         assert!(
-            stderr(&failed)
+            failed
+                .stderr
                 .contains("relocation R_WASM_TABLE_INDEX_SLEB cannot be used against symbol `x`; recompile with -fPIC"),
             "{linker:?}: {}",
-            stderr(&failed)
+            failed.stderr
         );
     }
 }
@@ -158,7 +160,7 @@ fn dynamic_function_address_in_static_module() {
 /// relocation in scan order, naming the demangled symbol.
 #[test]
 fn absolute_relocations_against_dynamic_symbols() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let cases = [
         ("dynamic_data_address", "extern int d; long get(void) { return (long)&d; }", "c"),
         ("dynamic_data_load", "extern int d; int get(void) { return d; }", "c"),
@@ -185,7 +187,7 @@ fn absolute_relocations_against_dynamic_symbols() {
                     .iter()
                     .map(|&linker| {
                         let p = t.try_link(linker, std::slice::from_ref(&o), &all, &t.path(&format!("{name}.wasm")));
-                        assert!(!p.status.success(), "{linker:?} {name} {target} {flags:?}");
+                        assert!(!p.ok(), "{linker:?} {name} {target} {flags:?}");
                         diagnostics(&p)
                     })
                     .collect();
@@ -201,7 +203,7 @@ fn absolute_relocations_against_dynamic_symbols() {
 /// env module is not special.
 #[test]
 fn explicit_import_name_exempts_undefined_globals() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let body = ".functype result () -> (i32)\n.section .text.result,\"\",@\n.globl result\n.type result,@function\n\
                 result:\n.functype result () -> (i32)\n";
     let module_only = t.assembled(
@@ -223,12 +225,12 @@ fn explicit_import_name_exempts_undefined_globals() {
             &["--export=result"],
             &t.path("global-imports.wasm"),
         );
-        assert!(!failed.status.success(), "{linker:?}");
-        assert!(stderr(&failed).contains("undefined symbol: gx"), "{linker:?}");
+        assert!(!failed.ok(), "{linker:?}");
+        assert!(failed.stderr.contains("undefined symbol: gx"), "{linker:?}");
         let out = t.link(std::slice::from_ref(&module_only), &["--export=result", "--allow-undefined"], linker);
-        assert_eq!(execute(&out, "e.result()", "{foo:{gx:41}}"), 41);
+        assert_eq!(execute_with(&out, "e.result()", "{foo:{gx:41}}"), 41);
         let out = t.link(std::slice::from_ref(&named), &["--export=result"], linker);
-        assert_eq!(execute(&out, "e.result()", "{env:{bar:42}}"), 42);
+        assert_eq!(execute_with(&out, "e.result()", "{env:{bar:42}}"), 42);
         let out = t.link(std::slice::from_ref(&named), &["--experimental-pic", "--shared", "--export=result"], linker);
         assert!(listing(&out).0.iter().any(|i| i == "env.bar:global"), "{linker:?}");
     }

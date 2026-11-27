@@ -3,9 +3,11 @@
 
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld_path;
+use bald_test_support_pe::coff_object::{READ, RawSection, RawSymbol, TEXT, coff_object, section, sym};
 use bald_test_support_pe::pe::P;
 use bald_test_support_pe::pe::bald_as_lld_link;
 use bald_test_support_pe::pe::has;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
@@ -261,6 +263,9 @@ pub(crate) struct Image {
     pub(crate) pe32: bool,
     directories: usize,
     pub(crate) sections: Vec<Section>,
+    /// The image as a loader maps it, after [`Image::load`]: headers and each
+    /// section's raw bytes at their RVAs in `SizeOfImage` zeroed bytes.
+    pub(crate) memory: Vec<u8>,
 }
 
 impl Image {
@@ -292,7 +297,102 @@ impl Image {
             directories: optional + if pe32 { 96 } else { 112 },
             sections,
             data,
+            memory: Vec::new(),
         }
+    }
+
+    /// [`Image::read`] with the loader's view in `memory`.
+    pub(crate) fn load(path: &Path) -> Self {
+        let mut image = Self::read(path);
+        let size = u32_at(&image.data, image.optional + 56) as usize;
+        let headers = u32_at(&image.data, image.optional + 60) as usize;
+        image.memory = vec![0; size];
+        image.memory[..headers].copy_from_slice(&image.data[..headers]);
+        for section in &image.sections {
+            let (rva, raw_size, raw) = (section.rva as usize, section.raw as usize, section.offset as usize);
+            assert!(raw + raw_size <= image.data.len() && rva + raw_size.max(section.size as usize) <= size);
+            image.memory[rva..rva + raw_size].copy_from_slice(&image.data[raw..raw + raw_size]);
+        }
+        image
+    }
+
+    /// SectionAlignment.
+    pub(crate) fn alignment(&self) -> u32 {
+        u32_at(&self.data, self.optional + 32)
+    }
+
+    /// The file offset backing `size` bytes at `rva`.
+    pub(crate) fn backing(&self, rva: u32, size: u32) -> u32 {
+        let section = self.sections.iter().find(|s| s.rva <= rva && rva + size <= s.rva + s.raw);
+        section.map(|s| s.offset + rva - s.rva).unwrap_or_else(|| panic!("unbacked RVA {rva:#x}/{size}"))
+    }
+
+    /// The `width`-byte value at `rva` of the loaded image.
+    pub(crate) fn integer(&self, rva: u32, width: usize) -> u64 {
+        le(&self.memory[rva as usize..rva as usize + width])
+    }
+
+    /// The pointer-sized value at `rva` of the loaded image.
+    pub(crate) fn pointer_at(&self, rva: u32) -> u64 {
+        self.integer(rva, if self.pe32 { 4 } else { 8 })
+    }
+
+    /// The DLL and name (or `#ordinal`) each IAT slot of the loaded image
+    /// imports, by slot RVA.
+    pub(crate) fn slots(&self) -> BTreeMap<u32, (String, String)> {
+        let (rva, size) = self.directory(1);
+        assert!(size >= 20 && size % 20 == 0);
+        let width = if self.pe32 { 4 } else { 8 };
+        let string = |at: u64| {
+            let bytes = &self.memory[at as usize..];
+            String::from_utf8_lossy(&bytes[..bytes.iter().position(|&byte| byte == 0).unwrap()]).into_owned()
+        };
+        let mut result = BTreeMap::new();
+        for at in (rva..rva + size).step_by(20) {
+            let [lookup, _, _, name, iat] = [0, 4, 8, 12, 16].map(|field| self.integer(at + field, 4) as u32);
+            if [lookup, name, iat] == [0; 3] {
+                assert_eq!(at + 20, rva + size);
+                return result;
+            }
+            let dll = string(u64::from(name));
+            for index in 0.. {
+                let value = self.pointer_at(lookup + index * width);
+                if value == 0 {
+                    break;
+                }
+                let symbol =
+                    if value >> (width * 8 - 1) != 0 { format!("#{}", value & 0xffff) } else { string(value + 2) };
+                assert!(result.insert(iat + index * width, (dll.clone(), symbol)).is_none());
+            }
+        }
+        panic!("unterminated import directory")
+    }
+
+    /// Apply the base relocations to the loaded image for a load `delta`
+    /// bytes above the base.
+    pub(crate) fn rebase(&mut self, delta: u64) {
+        let (mut rva, size) = self.directory(5);
+        let end = rva + size;
+        while rva < end {
+            let (page, length) = (self.integer(rva, 4) as u32, self.integer(rva + 4, 4) as u32);
+            assert!(length >= 8 && length % 2 == 0 && rva + length <= end);
+            for at in (rva + 8..rva + length).step_by(2) {
+                let entry = self.integer(at, 2) as u32;
+                let (kind, site) = (entry >> 12, page + (entry & 4095));
+                let width = match kind {
+                    0 => continue,
+                    2 => 2,
+                    3 => 4,
+                    10 => 8,
+                    _ => panic!("base relocation type {kind}"),
+                };
+                let value = self.integer(site, width).wrapping_add(delta);
+                self.memory[site as usize..site as usize + width].copy_from_slice(&value.to_le_bytes()[..width]);
+            }
+            rva += length;
+        }
+        assert_eq!(rva, end);
+        self.base += delta;
     }
 
     pub(crate) fn at(&self, rva: u32) -> usize {
@@ -417,121 +517,11 @@ impl Image {
     }
 }
 
-/// Code, read/execute, byte aligned.
-pub(crate) const TEXT: u32 = 0x6010_0020;
-pub(crate) const DATA: u32 = 0xc010_0040;
-pub(crate) const READ: u32 = 0x4010_0040;
-pub(crate) const COMDAT: u32 = 0x1000;
-
-/// A section of a hand-built COFF object; relocations are (offset, symbol
-/// index, type).
-pub(crate) struct RawSection {
-    pub(crate) name: String,
-    pub(crate) body: Vec<u8>,
-    pub(crate) chars: u32,
-    pub(crate) relocations: Vec<(u32, u32, u16)>,
-}
-
-pub(crate) fn section(name: &str, body: &[u8], chars: u32, relocations: &[(u32, u32, u16)]) -> RawSection {
-    RawSection { name: name.to_owned(), body: body.to_vec(), chars, relocations: relocations.to_vec() }
-}
-
-/// A symbol of a hand-built COFF object: section -1 is absolute, 0
-/// undefined; `aux` holds whole 18-byte records.
-#[derive(Clone)]
-pub(crate) struct RawSymbol {
-    pub(crate) name: String,
-    pub(crate) value: u32,
-    pub(crate) section: i16,
-    pub(crate) class: u8,
-    pub(crate) aux: Vec<u8>,
-}
-
-pub(crate) fn sym(name: &str, value: u32, section: i16, class: u8) -> RawSymbol {
-    RawSymbol { name: name.to_owned(), value, section, class, aux: Vec::new() }
-}
-
-impl RawSymbol {
-    pub(crate) fn aux(self, aux: Vec<u8>) -> Self {
-        RawSymbol { aux, ..self }
-    }
-}
-
-/// A section definition's auxiliary record.
-pub(crate) fn section_aux(length: u32, number: u16, selection: u8) -> Vec<u8> {
-    let mut aux = vec![0u8; 18];
-    aux[..4].copy_from_slice(&length.to_le_bytes());
-    aux[12..14].copy_from_slice(&number.to_le_bytes());
-    aux[14] = selection;
-    aux
-}
-
-/// A weak external's auxiliary record: its fallback's symbol index and search
-/// kind.
-pub(crate) fn weak_aux(fallback: u32, search: u32) -> Vec<u8> {
-    let mut aux = vec![0u8; 18];
-    aux[..4].copy_from_slice(&fallback.to_le_bytes());
-    aux[4..8].copy_from_slice(&search.to_le_bytes());
-    aux
-}
-
 impl Fixture {
     /// Write a COFF object of `sections` and `symbols` as `<name>.obj`.
     pub(crate) fn object(&self, name: &str, sections: &[RawSection], symbols: &[RawSymbol], machine: u16) -> PathBuf {
-        let mut data = vec![0u8; 20 + 40 * sections.len()];
-        data[..2].copy_from_slice(&machine.to_le_bytes());
-        data[2..4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
-        let mut strings = vec![0u8; 4];
-        let mut intern = |text: &str| {
-            let offset = strings.len() as u32;
-            strings.extend(text.as_bytes());
-            strings.push(0);
-            offset
-        };
-        let put = |data: &mut Vec<u8>, at: usize, value: u32| data[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        for (i, section) in sections.iter().enumerate() {
-            let at = 20 + i * 40;
-            let encoded =
-                if section.name.len() <= 8 { section.name.clone() } else { format!("/{}", intern(&section.name)) };
-            data[at..at + encoded.len()].copy_from_slice(encoded.as_bytes());
-            put(&mut data, at + 16, section.body.len() as u32);
-            let offset = data.len() as u32;
-            put(&mut data, at + 20, offset);
-            data.extend(&section.body);
-            let offset = data.len() as u32;
-            put(&mut data, at + 24, offset);
-            data[at + 32..at + 34].copy_from_slice(&(section.relocations.len() as u16).to_le_bytes());
-            put(&mut data, at + 36, section.chars);
-            for &(offset, index, kind) in &section.relocations {
-                data.extend(offset.to_le_bytes());
-                data.extend(index.to_le_bytes());
-                data.extend(kind.to_le_bytes());
-            }
-        }
-        let table = data.len();
-        for symbol in symbols {
-            if symbol.name.len() <= 8 {
-                let mut encoded = [0u8; 8];
-                encoded[..symbol.name.len()].copy_from_slice(symbol.name.as_bytes());
-                data.extend(encoded);
-            } else {
-                data.extend(0u32.to_le_bytes());
-                data.extend(intern(&symbol.name).to_le_bytes());
-            }
-            data.extend(symbol.value.to_le_bytes());
-            data.extend(symbol.section.to_le_bytes());
-            data.extend(0u16.to_le_bytes());
-            data.extend([symbol.class, (symbol.aux.len() / 18) as u8]);
-            data.extend(&symbol.aux);
-        }
-        put(&mut data, 8, table as u32);
-        let count = ((data.len() - table) / 18) as u32;
-        put(&mut data, 12, count);
-        let length = strings.len() as u32;
-        strings[..4].copy_from_slice(&length.to_le_bytes());
-        data.extend(strings);
         let path = self.path(&format!("{name}.obj"));
-        std::fs::write(&path, data).unwrap();
+        std::fs::write(&path, coff_object(sections, symbols, machine)).unwrap();
         path
     }
 

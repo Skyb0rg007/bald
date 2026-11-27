@@ -56,7 +56,7 @@ fn shared_library_function_imports_follow_symbol_order() {
 /// wasm-ld 23 adds a bitcode file's symbols to the symbol table when it reads
 /// the file, at its command-line position, and the compiled LTO object then
 /// defines those same entries; imports and exports follow that symbol order
-/// (docs/compatibility.md promises wasm-ld's "input names in their first-seen
+/// (clanker-docs/compatibility.md promises wasm-ld's "input names in their first-seen
 /// order").
 #[test]
 fn bitcode_symbols_keep_their_command_line_position() {
@@ -87,7 +87,7 @@ fn bitcode_symbols_keep_their_command_line_position() {
 /// symbols to the symbol table then (as lazy symbols, extracting the member at
 /// once if a symbol is already undefined), so a member extracted later keeps
 /// the position its symbols got when the archive was read.
-/// docs/compatibility.md promises wasm-ld's first-seen export order.
+/// clanker-docs/compatibility.md promises wasm-ld's first-seen export order.
 #[test]
 fn archive_member_symbols_take_their_position_when_the_archive_is_read() {
     let Some(temp) = setup_with_ar() else { return };

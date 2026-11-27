@@ -35,6 +35,7 @@ bald-error = { path = "../bald-error" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-args = { path = "../bald-args" }
+bald-args-incremental = { path = "../bald-args-incremental" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-types = { path = "../bald-args-types" }
 bald-args-values = { path = "../bald-args-values" }

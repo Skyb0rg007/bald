@@ -87,6 +87,9 @@ impl Env for Distinct {
     fn dot(&self) -> u64 {
         0x1111
     }
+    fn align_dot(&self) -> u64 {
+        0x3232
+    }
     fn dot_section(&self) -> Option<SectionRef> {
         Some(SectionRef::Output(21))
     }

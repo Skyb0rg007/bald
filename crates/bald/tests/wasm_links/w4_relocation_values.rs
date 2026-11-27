@@ -1,9 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::path::Path;
 
-use crate::w4_support::{
-    IMPORT_DYNAMIC, LINKERS, W4, custom_sections, differential_linkers, execute, listing, payload, read_leb, stderr,
-};
+use crate::harness::{IMPORT_DYNAMIC, W, custom_sections, differential_linkers, execute_with, listing, payload, sleb};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::{Linker, blob, cat, name, node_runs_wasm64, parts, read_u, section, u, write};
 use serde_json::json;
 
@@ -14,7 +13,7 @@ const MAGIC: &[u8] = b"\0asm\x01\0\0\0";
 /// wrap instead of overflowing.
 #[test]
 fn negative_memory_address_offsets() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let source = "static int arr[400]={1,2,3}; int get(int i){return arr[i-300];} int *volatile q=arr-350; int via(int i){return q[i];}";
     for wide in [false, true] {
         if wide && !node_runs_wasm64() {
@@ -24,7 +23,7 @@ fn negative_memory_address_offsets() {
         let obj = t.obj("negative_offsets", source, target);
         let width: &[&str] = if wide { &["-mwasm64"] } else { &[] };
         let flags = [&["--export=get", "--export=via"], width].concat();
-        t.compare_with(
+        t.compare_on(
             &differential_linkers(wide),
             &[obj],
             &flags,
@@ -39,7 +38,7 @@ fn negative_memory_address_offsets() {
 /// `__wasm_apply_data_relocs` must still reach its own body.
 #[test]
 fn apply_data_relocs_reference_after_memory_init() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.obj(
         "apply_relocs",
         "int zeros[10]; int x=5; int *px=&x; void set(int v){zeros[1]=v;} int get(void){return zeros[1]+*px;}",
@@ -49,7 +48,7 @@ fn apply_data_relocs_reference_after_memory_init() {
         let flags = ["--experimental-pic", "--shared", "--export=set", "--export=get"];
         let out = t.link(std::slice::from_ref(&obj), &flags, linker);
         let expression = "[a.get(),(a.set(10),a.__wasm_apply_data_relocs(),a.get())]";
-        assert_eq!(t.shared_execute(&out, expression, false, 0), json!([5, 15]), "{linker:?}");
+        assert_eq!(t.shared_execute(&out, expression, "{}", false, 0), json!([5, 15]), "{linker:?}");
     }
 }
 
@@ -58,7 +57,7 @@ fn apply_data_relocs_reference_after_memory_init() {
 /// policy imports it, even beside the linker's own export.
 #[test]
 fn apply_data_relocs_references_stay_undefined() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.obj(
         "apply_reference",
         "extern void __wasm_apply_data_relocs(void); int x=5; int *px=&x;
@@ -70,7 +69,7 @@ fn apply_data_relocs_references_stay_undefined() {
         for linker in LINKERS {
             let flags = [mode, &["--export=get"]].concat();
             let failed = t.try_link(linker, std::slice::from_ref(&obj), &flags, &t.path("reference.wasm"));
-            assert!(stderr(&failed).contains("undefined symbol: __wasm_apply_data_relocs"), "{mode:?} {linker:?}");
+            assert!(failed.stderr.contains("undefined symbol: __wasm_apply_data_relocs"), "{mode:?} {linker:?}");
             let flags = [mode, &[IMPORT_DYNAMIC, "--export=get"]].concat();
             let (mut imports, exports) = listing(&t.link(std::slice::from_ref(&obj), &flags, linker));
             imports.sort();
@@ -86,7 +85,7 @@ fn apply_data_relocs_references_stay_undefined() {
 /// table slot; wasm-ld writes 0 there.
 #[test]
 fn table_index_relocation_in_custom_section() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.assembled(
         "custom_table_index",
         r#"
@@ -130,7 +129,7 @@ end_function
     write(&obj, &patched);
     for linker in LINKERS {
         let out = t.link(std::slice::from_ref(&obj), &["--export=result"], linker);
-        assert_eq!(execute(&out, "e.result()", "{}"), 42);
+        assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
         assert_eq!(custom_sections(&out)["mysec"], [0; 8], "{linker:?}");
     }
 }
@@ -139,7 +138,7 @@ end_function
 /// and its two relocations have different offsets within that chunk.
 #[test]
 fn local_relative_data_relocations_use_containing_chunk() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.assembled(
         "local_relative",
         ".section .data.z_target,\"\",@\n.globl target\ntarget:\n.int32 42\n.size target, 4\n\
@@ -153,13 +152,13 @@ fn local_relative_data_relocations_use_containing_chunk() {
         &[],
     );
     for flags in [&["--export=result"][..], &["--export=result", "--emit-relocs"]] {
-        t.compare(&[entry.clone(), obj.clone()], flags, "e.result()", json!(84), "{}");
+        t.compare_with(&[entry.clone(), obj.clone()], flags, "e.result()", json!(84), "{}");
     }
 }
 
 #[test]
 fn compressed_relocations() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "calls",
         &format!("extern int helper(int); int result(int n) {{{}return n;}}", "n=helper(n);".repeat(25)),
@@ -170,26 +169,26 @@ fn compressed_relocations() {
     let flags = ["--export=result", "--strip-debug"];
     let normal = std::fs::metadata(t.link(&inputs, &flags, Linker::Bald)).unwrap().len();
     let compressed_flags = [&flags[..], &["--compress-relocations"]].concat();
-    t.compare(&inputs, &compressed_flags, "e.result(17)", json!(42), "{}");
+    t.compare_with(&inputs, &compressed_flags, "e.result(17)", json!(42), "{}");
     let compressed = std::fs::metadata(t.link(&inputs, &compressed_flags, Linker::Bald)).unwrap().len();
     assert!(compressed < normal - 90, "{compressed} {normal}");
     let preserved = t.path("preserved.wasm");
     std::fs::write(&preserved, b"previous").unwrap();
     let failed = t.try_link(Linker::Bald, &inputs, &["--export=result", "--compress-relocations"], &preserved);
-    assert!(!failed.status.success());
+    assert!(!failed.ok());
     assert_eq!(std::fs::read(&preserved).unwrap(), b"previous");
 }
 
 #[test]
 fn compressed_pic_function_addresses() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "pic",
         "int twice(int n) { return n*2; } int (*volatile ptr)(int)=twice; int result(void) { return ptr(21); }",
         &["-fPIC"],
     );
     let flags = ["--export=result", "--strip-all", "--compress-relocations", "--table-base=127"];
-    t.compare(&[a], &flags, "e.result()", json!(42), "{}");
+    t.compare_with(&[a], &flags, "e.result()", json!(42), "{}");
 }
 
 /// The start of the first function body (after its size) and its size.
@@ -205,7 +204,7 @@ fn first_body(out: &Path) -> (usize, usize) {
 /// bald's remapping compressed.
 #[test]
 fn compressed_function_offset_metadata() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let body = cat(&[b"\0", &b"\x10\x81\x80\x80\x80\0\x1a".repeat(25), b"\x41\x2a\x0b"]);
     let code = cat(&[b"\x02", &blob(&body), &blob(b"\0\x41\0\x0b")]);
     let symbols = cat(&[b"\x02\0\0\0", &name("result"), b"\0\0\x01", &name("helper")]);
@@ -234,7 +233,7 @@ fn compressed_function_offset_metadata() {
             flags.push("--compress-relocations");
         }
         let out = t.link(std::slice::from_ref(&obj), &flags, linker);
-        assert_eq!(execute(&out, "e.result()", "{}"), 42);
+        assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
         let (start, size) = first_body(&out);
         let anchors = &custom_sections(&out)["anchors"];
         assert_eq!(
@@ -247,7 +246,7 @@ fn compressed_function_offset_metadata() {
 
 #[test]
 fn retained_function_offset_signed_addends() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     for wide in [false, true] {
         if wide && !node_runs_wasm64() {
             continue;
@@ -291,7 +290,7 @@ fn retained_function_offset_signed_addends() {
                 }
                 flags.extend(width_flag);
                 let out = t.link(&inputs, &flags, linker);
-                assert_eq!(execute(&out, "e.result()", "{}"), 42, "{context}");
+                assert_eq!(execute_with(&out, "e.result()", "{}"), 42, "{context}");
                 let (start, _) = first_body(&out);
                 let sections = custom_sections(&out);
                 let anchors: Vec<u64> = sections["anchors"]
@@ -310,11 +309,11 @@ fn retained_function_offset_signed_addends() {
                     p += 1;
                     p = read_u(relocs, p).1;
                     p = read_u(relocs, p).1;
-                    let (addend, next) = read_leb(relocs, p, true);
+                    let (addend, next) = sleb(relocs, p);
                     p = next;
                     addends.push(addend);
                 }
-                assert_eq!(addends, [-1, after as i128], "{context}");
+                assert_eq!(addends, [-1, after as i64], "{context}");
             }
         }
     }
@@ -322,7 +321,7 @@ fn retained_function_offset_signed_addends() {
 
 #[test]
 fn retained_section_offset_negative_addend() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     for wide in [false, true] {
         if wide && !node_runs_wasm64() {
             continue;
@@ -361,7 +360,7 @@ fn retained_section_offset_negative_addend() {
                 let objects = vec![main.clone(), pad.clone(), obj.clone()];
                 let inputs = if partial { vec![t.partial(&objects, width, linker)] } else { objects };
                 let out = t.link(&inputs, &[&["--export=result", "--emit-relocs"], width].concat(), linker);
-                assert_eq!(execute(&out, "e.result()", "{}"), 42);
+                assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
                 let sections = custom_sections(&out);
                 let value = u32::from_le_bytes(sections["anchor"][..4].try_into().unwrap());
                 assert_eq!(value, 3, "wide {wide} partial {partial} {linker:?}");
@@ -377,7 +376,7 @@ fn retained_section_offset_negative_addend() {
 
 #[test]
 fn global_initializer_indices_are_remapped() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let object = |prefix: &str| {
         let symbols = cat(&[
             b"\x03\0\0\0",
@@ -407,6 +406,6 @@ fn global_initializer_indices_are_remapped() {
     let objects = vec![object("left"), object("right")];
     for inputs in [objects.clone(), vec![t.partial(&objects, &[], Linker::Bald)]] {
         let out = t.link(&inputs, &["--export=left_read", "--export=right_read", "--allow-undefined"], Linker::Bald);
-        assert_eq!(execute(&out, "[e.left_read(),e.right_read()]", "{env:{left:7,right:42}}"), json!([7, 42]));
+        assert_eq!(execute_with(&out, "[e.left_read(),e.right_read()]", "{env:{left:7,right:42}}"), json!([7, 42]));
     }
 }

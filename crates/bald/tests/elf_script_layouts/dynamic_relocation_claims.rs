@@ -128,7 +128,7 @@ fn claimed_rel_and_rela_records_tags_and_addends_match_gnu() {
         let mut args = vec!["-pie", "--no-dynamic-linker", "-z", "notext", "-T", &script, &object];
         args.extend(extra);
         for _ in 0..2 {
-            t.incremental_ok(&t.bald("bald"), &args);
+            t.incremental_pair(&t.bald("bald"), &args, true);
         }
     }
 }
@@ -252,7 +252,7 @@ fn claimed_records_on_other_architectures_and_byte_orders() {
         assert_eq!(tags[&table], owned.addr, "{target}");
         assert_eq!(tags[&size], stride * 2, "{target}");
         for _ in 0..2 {
-            t.incremental_ok(&t.bald("bald"), &args);
+            t.incremental_pair(&t.bald("bald"), &args, true);
         }
     }
 }
@@ -263,10 +263,10 @@ fn changed_claimed_addends_match_fresh_and_gnu() {
     let object = Fixture::default().build(&t);
     let script = script(&t, "*(.rel*.rt)", false);
     let args = ["-pie", "--no-dynamic-linker", "-z", "notext", "-T", &script, &object];
-    t.incremental_ok(&t.bald("bald"), &args);
+    t.incremental_pair(&t.bald("bald"), &args, true);
     for addend in [11, 19, 3] {
         Fixture { addend: Some(addend), ..Fixture::default() }.build(&t);
-        t.incremental_ok(&t.bald("bald"), &args);
+        t.incremental_pair(&t.bald("bald"), &args, true);
         let warm = Image::read(&t.path("out"));
         let mut images = images(&t, &gnu_pair(&t), &[&object], &script, &[]);
         images.push(warm);
@@ -359,7 +359,7 @@ fn symbolic_claims_of_several_inputs_follow_edits_in_warm_links() {
         if step == 2 {
             input("second", 19);
         }
-        t.incremental_ok(&t.bald("bald"), &args);
+        t.incremental_pair(&t.bald("bald"), &args, true);
         let image = Image::read(&t.path("out"));
         let mut addends: Vec<u64> = image.records(".rt_rel").iter().map(|record| record.addend).collect();
         addends.sort_unstable();

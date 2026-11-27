@@ -1,19 +1,10 @@
+use crate::lld_link_fixture::Image;
 use bald_test_support_pe::pe::{P, bald, pe_section, run, tools};
 use std::path::Path;
 
 fn flags(path: &Path, name: &[u8]) -> u32 {
-    let bytes = std::fs::read(path).unwrap();
-    let u16_at = |i| u16::from_le_bytes(bytes[i..i + 2].try_into().unwrap()) as usize;
-    let u32_at = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
-    let pe = u32_at(0x3c) as usize;
-    let start = pe + 24 + u16_at(pe + 20);
-    for i in 0..u16_at(pe + 6) {
-        let h = start + i * 40;
-        if bytes[h..h + 8].split(|b| *b == 0).next() == Some(name) {
-            return u32_at(h + 36);
-        }
-    }
-    panic!("missing section {}", String::from_utf8_lossy(name));
+    let image = Image::read(path);
+    image.find(name).unwrap_or_else(|| panic!("missing section {}", String::from_utf8_lossy(name))).characteristics
 }
 
 #[test]

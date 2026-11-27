@@ -52,6 +52,7 @@ departs from it, and limitations.
   function (`lea f(%rip)`) gives it a canonical PLT entry, as lld does (GNU ld
   refuses it in a PIE). A direct reference to an `STT_NOTYPE` library symbol is
   refused as by lld (m68k and SH-4 keep GNU ld's behaviour).
+- `--emit-relocs` is refused with `-s`/`--strip-all` (outside `-r`), as by lld.
 - Under `-z start-stop-gc` marker references retain nothing (bald omits GNU
   ld's repeated-reference retention), but an explicit `-u` of a marker does.
 
@@ -216,6 +217,16 @@ departs from it, and limitations.
 - mold's `-run`/`--run` is refused; select bald through the compiler (see
   the [README](../README.md#using-it-from-a-compiler)).
 
+### Incremental layout
+
+Unlike GNU ld and lld, a link leaves room in its output for relinks to
+patch, unless given `--no-incremental` or any of `-O1` and above, an LTO
+level of 1 and above, `-s`, ICF, `-r`, `-T` or a section address, or run by
+a GCC driver given `-O1` and above. With none of these, it does so only if
+its objects have debug information. So a clang release build with debug
+information is incremental: pass `--no-incremental`. An incremental LTO
+link keeps a ThinLTO or GCC LTO cache beside its output.
+
 ### LTO
 
 `-flto` inputs are linked through the compiler's linker plugin
@@ -269,10 +280,6 @@ choice.
   `GOTOFF` there are refused ("recompile with -fPIE").
 - PIC output refuses `R_386_16`/`R_386_8` against anything that moves.
   `R_386_32` in read-only sections of PIC output needs `-z notext`.
-
-### `--emit-relocs`/`-q`
-
-`--emit-relocs` is refused with `-s`/`--strip-all` (outside `-r`), as by lld.
 
 ## Mach-O
 
@@ -453,9 +460,11 @@ been run on a native Windows loader.
 - **`--fix-cortex-a53-835769`** works as in GNU ld (lld lacks it).
 - **Branch protection.** `GNU_PROPERTY_AARCH64_FEATURE_1_AND` is also merged
   from `.ARM.attributes`' `aeabi_feature_and_bits`, as mold does.
-- **Pointer authentication** supports authenticated data, GOT and TLS
-  descriptor relocations, IFUNCs and signed relative-relocation compression;
-  see [AArch64 pointer authentication](aarch64-pauth.md).
+- **PAuth.** LLD 23 rejects mixed signed and unsigned references to one
+  symbol (bald keeps separate slots), lacks relocation 598 and authenticated
+  IFUNCs, uses a base-relative record for fixed absolute targets, signs
+  unsigned weak addends, truncates identities above 32 bits, and compares
+  notes and attributes unnormalized.
 
 ## RISC-V ELF
 
@@ -737,8 +746,6 @@ little-endian sections list (IFUNC excepted on SH-4). Emulations:
 - **BE8.** Big-endian ARM objects are BE32. Final links produce BE8, as mold
   does, and require `--be8`; BE32 images (`--be32` or neither) are refused.
   `-r` output stays BE32 without the flag.
-- Dynamic outputs are linked and compared but not run (no big-endian glibc
-  in the test environment); big-endian RISC-V has no qemu.
 
 ## WebAssembly
 
@@ -756,6 +763,10 @@ Bald follows wasm-ld 23; older releases are not a target. Notable behaviour:
 - `-r --shared` and `-r --unresolved-symbols=import-dynamic` write
   relocatable output with `dylink.0`.
 - The stack comes first in memory unless `--no-stack-first`.
+- A link is incremental unless `-O2` and above, `--lto-O1` and above or
+  `--strip-all` is given, or `--no-incremental`, and otherwise only if its
+  objects have debug information (clang passes wasm-ld no `-O`); an
+  incremental link keeps a cache beside its output.
 - `--export` naming no definition is an error unless undefined symbols are
   allowed. `--export-all` exports what wasm-ld defines; a PIC `__tls_base` is
   set at startup where wasm-ld 23 miscomputes it (see the [parity

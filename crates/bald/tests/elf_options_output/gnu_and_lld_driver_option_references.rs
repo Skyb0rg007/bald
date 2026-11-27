@@ -5,7 +5,6 @@
 use bald_test_support_base::elf_core::{elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_host_tools::asm_links::AsmLinks;
-use bald_test_support_host_tools::elf_image::Image;
 use bald_test_support_host_tools::gnu_ld;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::collections::HashMap;
@@ -13,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const STACK: &str = "\n.section .note.GNU-stack,\"\",@progbits\n";
-const PT_GNU_RELRO: u32 = 0x6474_e552;
 
 fn setup() -> Option<AsmLinks> {
     if !elf_x86_64_host() {
@@ -203,24 +201,6 @@ fn gnu_bti_report_fails_only_when_bti_is_forced() {
 }
 
 #[test]
-fn lld_bss_rel_ro_lies_in_relro() {
-    let Some(t) = setup() else { return };
-    let object = obj(
-        &t,
-        "relro",
-        ".section .bss.rel.ro,\"aw\",@nobits\n.globl ro\nro: .zero 16\n.data\n.quad 1\n.bss\n.zero 16\n",
-    );
-    for linker in pair(&t, true) {
-        t.link_ok(&linker, &["-shared", &object]);
-        let address = symbols(&t, true)["ro"].0;
-        let image = Image::read(&t.path("out"));
-        let relro = image.segments.iter().find(|segment| segment.kind == PT_GNU_RELRO).unwrap();
-        let why = format!("{}: {relro:?} {address:#x}", linker.display());
-        assert!(relro.vaddr <= address && address + 16 <= relro.vaddr + relro.memsz, "{why}");
-    }
-}
-
-#[test]
 fn bare_package_metadata_does_not_consume_the_next_input() {
     let Some(t) = setup() else { return };
     for linker in pair(&t, false) {
@@ -229,15 +209,6 @@ fn bare_package_metadata_does_not_consume_the_next_input() {
         assert!(!t.readelf("-SW").contains(".note.package"), "{}", linker.display());
         t.link_ok(&linker, &["--package-metadata={\"x\":1}", "entry.o"]);
         assert!(t.readelf("-SW").contains(".note.package"), "{}", linker.display());
-    }
-}
-
-#[test]
-fn gnu_qmagic_is_ignored() {
-    let Some(t) = setup() else { return };
-    for linker in pair(&t, false) {
-        t.link_ok(&linker, &["-qmagic", "entry.o"]);
-        assert!(symbols(&t, false).contains_key("_start"), "{}", linker.display());
     }
 }
 

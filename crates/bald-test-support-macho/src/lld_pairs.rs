@@ -2,7 +2,7 @@
 //! directory, against TAPI text stubs instead of an SDK. Nothing here runs
 //! the outputs, so the tests work on any host with clang.
 
-use crate::image::{LoadCommand, MachoSection, Segment, Symbol, le32, load_commands, segments, symbol_table};
+use crate::image::{LoadCommand, MachoSection, Segment, Symbol, le32, le64, load_commands, segments, symbol_table};
 use crate::macho::{Md, ld64};
 use bald_test_support_base::bald_executable;
 use std::cell::Cell;
@@ -58,6 +58,27 @@ impl Image {
 
     pub fn sections(&self) -> Vec<MachoSection> {
         self.segments().into_iter().flat_map(|s| s.sections).collect()
+    }
+
+    /// The file offset of `address`, when it and the `width` bytes from it
+    /// lie in one section.
+    pub fn file_offset(&self, address: u64, width: u64) -> Option<usize> {
+        let s = self.sections().into_iter().find(|s| s.address <= address && address + width <= s.address + s.size)?;
+        Some((u64::from(s.file_offset) + address - s.address) as usize)
+    }
+
+    /// The `size` bytes at `address`, in whichever section holds it.
+    pub fn bytes(&self, address: u64, size: usize) -> &[u8] {
+        let at = self.file_offset(address, 1).unwrap_or_else(|| panic!("unmapped address {address:#x}"));
+        &self.data[at..at + size]
+    }
+
+    pub fn u64(&self, address: u64) -> u64 {
+        le64(self.bytes(address, 8), 0)
+    }
+
+    pub fn u32(&self, address: u64) -> u32 {
+        le32(self.bytes(address, 4), 0)
     }
 
     /// The symbols that are not stabs.

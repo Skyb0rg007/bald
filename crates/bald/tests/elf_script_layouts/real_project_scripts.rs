@@ -244,7 +244,7 @@ table:
 
 /// LLD's `createPhdrs` opens a new PT_LOAD whenever an output section's
 /// segment flags change (with the default `--rosegment`), whether or not
-/// the sections share a page, and docs/compatibility.md says bald's ld.lld
+/// the sections share a page, and clanker-docs/compatibility.md says bald's ld.lld
 /// mode breaks LOADs on a change of permissions "as in lld". With
 /// cortex-m-rt's layout LLD 23 writes `R` (.vector_table), `R E` (.text),
 /// `R` (.rodata), `RW` (.data); the riscv-rt layout (`.text` then `.rodata`

@@ -1,7 +1,6 @@
 use crate::retained_link_fixture::{ARCHES, RetainedLinks};
 use crate::stub_reexport_reachability::{client_flags, document, library, referrer};
 use crate::support::macho_tools;
-use crate::tbd_json_target_recognition::json_schema_library;
 use bald_test_support_macho::lld_pairs::LldPairs;
 use bald_test_support_macho::macho::assert_success;
 use bald_test_support_macho::macho::ld64;
@@ -10,6 +9,14 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const REFERENCE: &str = ".data\n.globl _ref\n_ref: .quad _foo\n";
+
+/// A TAPI v5 library for `<arch>-macos` installed as
+/// `/usr/lib/libTest.dylib`, exporting `_foo`.
+fn json_schema_library(arch: &str) -> Value {
+    json!({"target_info": [{"target": format!("{arch}-macos")}],
+        "install_names": [{"name": "/usr/lib/libTest.dylib"}],
+        "exported_symbols": [{"data": {"global": ["_foo"]}}]})
+}
 
 /// A TAPI v5 JSON stub exporting `_foo` to arm64, allowing `Allowed` for
 /// `client_targets`.

@@ -22,6 +22,7 @@ bald-args-build-elf = { path = "../bald-args-build-elf" }
 bald-args-defsym-order = { path = "../bald-args-defsym-order" }
 bald-native-argv = { path = "../bald-native-argv" }
 bald-args-startup = { path = "../bald-args-startup" }
+bald-args-incremental = { path = "../bald-args-incremental" }
 bald-args-lto = { path = "../bald-args-lto" }
 bald-args-script = { path = "../bald-args-script" }
 bald-script-sort-section = { path = "../bald-script-sort-section" }

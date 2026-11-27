@@ -347,7 +347,7 @@ fn a34_aarch64_10_lld_position_dependent_thunks_are_absolute() {
 /// 0x400004) share a 0x10000-byte page". GNU ld 2.44 (and 2.42, AArch64 and
 /// x86-64 alike) links it: the headers go to the page below (`LOAD` at
 /// 0x3f0000), `.text` sits at 0x400000 and the note follows in the same `R E`
-/// segment. docs/compatibility.md says "`-Ttext` at (or just above) the image
+/// segment. clanker-docs/compatibility.md says "`-Ttext` at (or just above) the image
 /// base moves the headers and what precedes the text to the page below it",
 /// which holds only when nothing precedes the text (no `--build-id`). Repro:
 /// `ld -Ttext=0x400000 --build-id s.o`. Offending code: the built-in layout's

@@ -48,7 +48,7 @@ fn gnu_lto_reloaded_library_does_not_displace_a_common_a_later_native_weak_defin
 /// `ctor m`; native `x.o` with `ctor x`). Nothing needs `libf.a` on its first
 /// read; the group's second pass extracts `f.o`, so it is claimed after
 /// `m.o`, and the plugin's output takes the place of that first claimed file:
-/// `.init_array` runs `ctor m, ctor f, ctor x` (docs/compatibility.md: "The
+/// `.init_array` runs `ctor m, ctor f, ctor x` (clanker-docs/compatibility.md: "The
 /// plugin's objects take the place of the first claimed IR file ... so
 /// `.init_array` ... follow GNU ld's order").
 #[test]

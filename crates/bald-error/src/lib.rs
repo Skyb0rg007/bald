@@ -238,8 +238,11 @@ impl fmt::Display for Error {
             // A newly categorized chain has a private marker at its root.
             // Format the marker's source directly so `anyhow` sees the real
             // context chain rather than treating the marker's Display as a
-            // self-contained single message.
-            if let Some(error) = self.0.downcast_ref::<Categorized>() {
+            // self-contained single message. Match only an outermost marker:
+            // `anyhow::Error::downcast_ref` also sees through context added
+            // after `into_anyhow`, and taking this path then drops it.
+            let outermost: &(dyn std::error::Error + 'static) = self.0.as_ref();
+            if let Some(error) = outermost.downcast_ref::<Categorized>() {
                 write!(formatter, "{:#}", error.source)
             } else {
                 write!(formatter, "{:#}", self.0)
@@ -442,6 +445,22 @@ mod tests {
         assert_eq!(kind(&error), ErrorKind::UnsupportedFeature);
         assert_eq!(kind(&error).code(), "unsupported-feature");
         assert_eq!(format!("{error:#}"), "cannot relocate input.o: unknown relocation");
+    }
+
+    #[test]
+    fn context_added_after_into_anyhow_survives_alternate_display() {
+        let error = Err::<(), _>(super::internal("missing section"))
+            .context("while placing .text")
+            .with_kind(ErrorKind::MalformedInput)
+            .unwrap_err();
+        assert_eq!(kind(&error), ErrorKind::InternalInvariant);
+        assert_eq!(error.to_string(), "while placing .text");
+        assert_eq!(format!("{error:#}"), "while placing .text: missing section");
+
+        let inner = message(ErrorKind::UnsupportedFeature, "inner").into_anyhow().context("middle").context("outer");
+        let error = super::categorize(ErrorKind::MalformedInput, inner);
+        assert_eq!(kind(&error), ErrorKind::UnsupportedFeature);
+        assert_eq!(format!("{error:#}"), "outer: middle: inner");
     }
 
     #[test]

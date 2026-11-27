@@ -27,13 +27,12 @@ compared by their structural *shape*. Mismatches are triaged against
     python3 scripts/coff-grid/grid.py list --arch i386 --filter DIR32NB
     python3 scripts/coff-grid/grid.py warm --arch amd64 --jobs 4        # warm vs cold relinks, ~15 min (Warm mode)
 
-`run` and `report` take `--fail-on-untriaged`: they exit non-zero when bald
-panicked or a mismatch matches no rule. `run` writes `results/report.txt`,
-laid out as the ELF grid's report.
+`--fail-on-untriaged` and `results/report.txt` are as in the
+[ELF grid](../reloc-grid/README.md#run).
 
 Requirements: `llvm-mc`, `llvm-dlltool` and `clang` (LLVM 18 here) for the
 MSVC triples, the MinGW binutils (`x86_64-w64-mingw32-ld`,
-`i686-w64-mingw32-ld`), rust 1.100.0's `rust-lld`, and `wine` with both the
+`i686-w64-mingw32-ld`), the pinned `rust-lld`, and `wine` with both the
 64- and 32-bit loaders (`wine64`, `wine32:i386`) and an initialized prefix.
 The grid starts a persistent `wineserver -p` and boots the prefix once
 before the first run, so runs do not race on prefix start-up (and Wine's
@@ -45,14 +44,13 @@ a pipe.
 | variable | default | meaning |
 |---|---|---|
 | `COFF_GRID_WORK` | `$TMPDIR/coff-grid` (`/tmp/coff-grid`) | all outputs: `results/`, per-machine `common/` and `work/` |
-| `BALD` | `<repo>/target/debug/bald` | binary under test; hard-linked into `$COFF_GRID_WORK/bin.<pid>/` (symlinks `lld-link`, `ld`, `ld.lld`) for the run |
-| `COFF_GRID_LLD` | the pinned toolchain's `rust-lld` (`rust-toolchain.toml`) | as `-flavor link` and `-flavor gnu -m ...` |
 | `COFF_GRID_GNU_LD_AMD64`, `_I386` | `x86_64-w64-mingw32-ld`, `i686-w64-mingw32-ld` | GNU ld |
 | `COFF_GRID_LLVM_MC`, `_DLLTOOL`, `_CLANG`, `_WINE` | from `PATH` | tools |
-| `COFF_GRID_RULES` | `known-differences.toml` here | rules file |
 
-Each cell's work directory is deleted after judging unless `--keep`;
-sources are deterministic, so `grid.py one ID` rebuilds any cell.
+`BALD`, `COFF_GRID_LLD` and `COFF_GRID_RULES` are as in the
+[ELF grid](../reloc-grid/README.md#configuration-environment); the bald
+snapshot gets the symlinks `lld-link`, `ld` and `ld.lld`, and LLD runs as
+`-flavor link` and `-flavor gnu -m ...`.
 
 ## Code layout and what is shared with the ELF grid
 
@@ -152,43 +150,26 @@ from a low image holds them).
 
 ## Oracle
 
-Each link has an outcome: REFUSE, PANIC (always a hit), or
-RUN:<value | CRASH | EXITn | TIMEOUT>. In the `link` family bald as
-lld-link must match LLD's lld-link. In the `mingw` family the ELF grid's
-rule applies: when GNU ld and LLD's MinGW driver agree, both bald
-personalities must match them; when they disagree, bald as `ld` follows
-GNU ld and bald as `ld.lld` follows LLD. The verdicts per family are the
-ELF grid's (`agree_run`, `agree_unexpected` — the references agree on a
-value other than the expected one, the harness's self-check —,
-`all_refuse`, `agree_mixed`, `cand_runtime`, `cand_bald_refuses`,
-`cand_bald_accepts`, `panic`).
+As in the [ELF grid](../reloc-grid/README.md#oracle); outcomes are REFUSE,
+PANIC or RUN:<value | CRASH | EXITn | TIMEOUT>. The `mingw` family follows the ELF
+grid's rule (GNU ld and LLD's MinGW driver as references); in the `link`
+family bald as lld-link must match LLD's lld-link.
 
 **Shape** (`peshape.py`). When all of a family's links ran, each image is
 reduced to a set of tokens: `BASE:<KIND>@<text|rdata|data>` per kind of
 base relocation and the kind of section of its site,
 `IMP:<dll>!<name>` per import (kernel32's left out), `EXP:<name>` per
 export (the harness's `observe`/`cell_expected` left out), `TLS` (a TLS
-directory), `RELSTRIP` and `DYNBASE`. Shapes are judged by the same rule;
-a difference is a `shape` mismatch shown as `+extra -missing` tokens.
+directory), `RELSTRIP` and `DYNBASE`, judged as in the ELF grid.
 
 ## Triage
 
-As in the ELF grid: a *mismatch* is one bald personality disagreeing with
-its reference in one cell (kind `run`, `shape`, `panic`, or `harness` for a
-cell that did not assemble); its *signature* is machine, kind, type/form,
-personality, `ref->bald` outcome signatures, and the normalized first error
-line or the shape diff. Rules in `known-differences.toml` (its header lists
-the keys: the ELF grid's plus `driver`, `link`/`link_msg` for the lld-link
-reference) assign a class: `bug`, `backlog`, `documented`,
-`reference-bug`, `version`, `equivalent`, `harness`. `grid.py report`
-re-applies them without linking and lists rules that matched nothing.
-
-## Regression tests
-
-A confirmed bug gets a test with its fix (for example
-`crates/bald/tests/pe/mingw_gnu.rs` and `crates/bald-pe-gnu-reach`). LLD's
-silent REL32 truncation is classed as an LLD bug (`REF-LLD-rel32-wrapped`);
-bald refuses it in every personality.
+As in the [ELF grid](../reloc-grid/README.md#triage), plus the mismatch
+kind `harness` (a cell that did not assemble) and the rule keys `driver`
+and `link`/`link_msg` (the lld-link reference). Regression tests live in,
+for example, `crates/bald/tests/pe/mingw_gnu.rs` and
+`crates/bald-pe-gnu-reach`. LLD's silent REL32 truncation is classed as an
+LLD bug (`REF-LLD-rel32-wrapped`); bald refuses it in every personality.
 
 ## Warm mode
 
@@ -197,11 +178,9 @@ bald refuses it in every personality.
     python3 scripts/coff-grid/grid.py warm-report [-v]
     python3 scripts/coff-grid/grid.py warm-one amd64-field-REL32-data-go_d-p8-text-exe --edits grow
 
-`coff_warm.py` is the PE counterpart of the ELF grid's warm mode
-(`scripts/reloc-grid/README.md`, Warm mode), and shares its
-`warmcore.py` (loaded by path): seed link with the cache, edit, warm
-relink, cold link (`BALD_CACHE=0`) into `cold/`, compare, then run the
-warm image under Wine (and the cold one when the bytes differ). The cells,
+`coff_warm.py` is the PE counterpart of the ELF grid's
+[warm mode](../reloc-grid/README.md#warm-mode) and shares its
+`warmcore.py` (loaded by path); images run under Wine. The cells,
 `t.s`, `coffpatch` edits and link command lines are the plain grid's
 (`Ctx.link_cmd`, `Ctx.run_product`); `t.o` and `other.o` are private
 copies per relink, the rest stays in `common/`.
@@ -209,7 +188,7 @@ copies per relink, the rest stays in `common/`.
 - Modes: `incr` (lld-link `/incremental`, MinGW `--incremental`; the
   default) and `plain`. PE keeps no cache without `/incremental` (a named
   `BALD_CACHE` does not enable one either), so `plain` only checks that
-  nothing is reused.
+  nothing is reused. `rename` and `opt` always link in full.
 - Personalities: `bald_link` and `bald_ld` by default, `bald_lld` with
   `--personalities all`.
 - Edits: the ELF set without `move_dso` (`libdef.dll` and its import
@@ -222,9 +201,6 @@ copies per relink, the rest stays in `common/`.
   behaviour, not bytes: its
   byte differences are classified `documented` (`DOC-pe-replace` in
   `warm-known-differences.toml`); its run result must still match.
-
-`plain` links are always full (no cache); `rename` and `opt` always link
-in full.
 
 ## Limitations
 

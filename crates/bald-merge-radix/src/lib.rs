@@ -6,7 +6,7 @@ use bald_input_storage::LinkStorage;
 
 /// Bucket granularity for `FragMap`'s lookup accelerator (64-byte windows).
 /// Smaller windows shorten lookups but cost more to build. The multi-workload
-/// sweep behind this choice is retained in docs/performance-notes.md.
+/// sweep behind this choice is retained in clanker-docs/performance-notes.md.
 pub const FRAG_BUCKET_SHIFT: u32 = 6;
 
 /// Compact maps store one u32 base per this many u16 fine slots.

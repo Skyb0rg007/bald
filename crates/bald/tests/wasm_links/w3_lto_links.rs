@@ -3,7 +3,7 @@
 //! providers, compared with wasm-ld.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{W, files, p, run_ok, tool, trace_events, wide_flag, widths};
+use crate::harness::{W, execute, files, p, run_ok, tool, trace_events, wide_flag, widths};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -42,12 +42,12 @@ fn lto_optimization_levels_and_object_output() {
                     format!("--lto-obj-path={}", p(&t.path(&native))),
                 ];
                 let out = t.link(&[&obj], &flags.iter().map(String::as_str).collect::<Vec<_>>(), linker);
-                assert_eq!(t.execute(&out, "e.result(4)"), 42, "{mode} {linker:?} {level}");
+                assert_eq!(execute(&out, "e.result(4)"), 42, "{mode} {linker:?} {level}");
                 sizes.push(std::fs::metadata(&out).unwrap().len());
                 assert!(std::fs::read(t.path(&native)).unwrap().starts_with(b"\0asm"));
                 let objects = files(t.dir(), &native, "");
                 let again = t.link(&objects.iter().collect::<Vec<_>>(), &["--export=result"], linker);
-                assert_eq!(t.execute(&again, "e.result(4)"), 42, "{mode} {linker:?} {level}");
+                assert_eq!(execute(&again, "e.result(4)"), 42, "{mode} {linker:?} {level}");
             }
             assert!(sizes[1] < sizes[0], "{mode} {linker:?}: {sizes:?}");
         }
@@ -94,7 +94,7 @@ fn lto_preserves_simd_vectorization() {
         );
         for objects in [vec![&obj], vec![&scalar, &obj], vec![&obj, &scalar], vec![&mixed]] {
             let out = t.link(&objects, &["--export=result", "--export=scale", "--thinlto-jobs=1"], BALD);
-            assert_eq!(t.execute(&out, "e.result(7)"), 42);
+            assert_eq!(execute(&out, "e.result(7)"), 42);
             assert!(tool("llvm-objdump", &["-d", p(&out)]).stdout.contains("i32x4.add"), "{mode} {objects:?}");
         }
         // A backend feature override can enable SIMD even when bitcode has no
@@ -109,7 +109,7 @@ fn lto_preserves_simd_vectorization() {
             &["--export=result", "--export=scale", "--thinlto-jobs=1", "-mllvm", "-mattr=+simd128"],
             BALD,
         );
-        assert_eq!(t.execute(&out, "e.result(7)"), 42);
+        assert_eq!(execute(&out, "e.result(7)"), 42);
         assert!(tool("llvm-objdump", &["-d", p(&out)]).stdout.contains("i32x4.add"), "{mode}");
     }
 }
@@ -132,7 +132,7 @@ fn full_and_thin_lto_with_lazy_archives() {
         t.compare(&[&a, &archive], &flags, "e.result()", json!(42));
         if name == "thin" {
             let out = t.link(&[&a, &archive], &flags, BALD);
-            assert_eq!(t.execute(&out, "e.result()"), 42);
+            assert_eq!(execute(&out, "e.result()"), 42);
             assert!(std::fs::read_dir(&cache).unwrap().next().is_some());
         }
     }
@@ -180,7 +180,7 @@ fn lto_symbol_ir_name_spellings_and_guid_reuse() {
                         let context = format!("{wide} {mode} {reverse} {wrapped} {linker:?}");
                         let out = t.link(&inputs, &link_flags, linker);
                         let first = std::fs::read(&out).unwrap();
-                        assert_eq!(t.execute(&out, "e.result()"), if wrapped { 43 } else { 42 }, "{context}");
+                        assert_eq!(execute(&out, "e.result()"), if wrapped { 43 } else { 42 }, "{context}");
                         if mode == LTO_MODES[1] {
                             let out = t.link(&inputs, &link_flags, linker);
                             assert!(std::fs::read(&out).unwrap() == first, "{context}");
@@ -216,7 +216,7 @@ fn check_lto_archive_provider(
     }
     flags.extend(wide_flag(wide));
     let out = t.link(&[caller, archive], &flags, linker);
-    assert_eq!(t.execute(&out, "e.result(1)"), 42, "{wide} {linker:?} {providers:?}");
+    assert_eq!(execute(&out, "e.result(1)"), 42, "{wide} {linker:?} {providers:?}");
     let rows = std::fs::read_to_string(&why).unwrap();
     let file = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
     assert!(rows.contains(&file(providers[0])), "{rows}");
@@ -324,7 +324,7 @@ fn lto_archive_members_with_duplicate_names() {
                     }
                     let out = t.link(&[&caller, &archive], &options, linker);
                     let context = format!("{wide} {mode:?} {reverse} {linker:?}");
-                    assert_eq!(t.execute(&out, "e.result()"), if reverse { 64 } else { 62 }, "{context}");
+                    assert_eq!(execute(&out, "e.result()"), if reverse { 64 } else { 62 }, "{context}");
                     if thin {
                         let previous = std::fs::read(&out).unwrap();
                         let objects = cache_files(&cache);
@@ -370,7 +370,7 @@ fn lto_intrinsic_runtime_hints_extract_their_whole_closure() {
                     link_flags.extend(bald_flags.iter().map(String::as_str));
                 }
                 let out = t.link(&[&caller, &archive], &link_flags, linker);
-                assert_eq!(t.execute(&out, "e.result(1)"), 42, "{wide} {mode} {linker:?}");
+                assert_eq!(execute(&out, "e.result(1)"), 42, "{wide} {mode} {linker:?}");
                 if linker == BALD {
                     // wasm-ld preselects every lazy bitcode runtime provider.
                     assert!(std::fs::read_to_string(&why).unwrap().contains("hint_tan.o"));

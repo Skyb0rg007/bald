@@ -5307,3 +5307,95 @@ fn a_non_pie_images_canonical_plt_entries_stay_hashed() {
     assert_eq!(stdout(&t.path("out"), &[]), stdout(&t.path("fresh"), &[]));
     assert_loads_like(&t.path("out"), &t.path("fresh"));
 }
+
+/// Set the addend of the second record of the RELA section whose name
+/// starts with `prefix` in the ELF64 object `bytes`.
+fn set_second_addend(bytes: &mut [u8], prefix: &str, addend: i64) {
+    let u16_at = |b: &[u8], at: usize| u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) as usize;
+    let u64_at = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+    let (shoff, size, count, names) =
+        (u64_at(bytes, 0x28), u16_at(bytes, 0x3a), u16_at(bytes, 0x3c), u16_at(bytes, 0x3e));
+    let header = |i: usize| shoff + i * size;
+    let strings = u64_at(bytes, header(names) + 0x18);
+    for i in 0..count {
+        let name = strings + u32::from_le_bytes(bytes[header(i)..header(i) + 4].try_into().unwrap()) as usize;
+        let end = name + bytes[name..].iter().position(|&b| b == 0).unwrap();
+        if bytes[name..end].starts_with(prefix.as_bytes())
+            && u32::from_le_bytes(bytes[header(i) + 4..header(i) + 8].try_into().unwrap()) == 4
+        {
+            let at = u64_at(bytes, header(i) + 0x18) + 24 + 16;
+            bytes[at..at + 8].copy_from_slice(&addend.to_le_bytes());
+            return;
+        }
+    }
+    panic!("no {prefix} RELA section");
+}
+
+/// A patch reads changed objects with its own reader. One a full link
+/// refuses (here a pointer past its string section, which a full link finds
+/// in no merged piece) is not patched in: the relink fails as a full link
+/// does, rather than writing a program that reads past the strings.
+#[test]
+fn a_changed_object_a_full_link_refuses_is_not_patched_in() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main =
+        "#include <stdio.h>\nextern const char *tab[];\nint main(void) { puts(tab[0]); puts(tab[1]); return 0; }\n";
+    // Optimized, without -fdata-sections: the pointers name the merged
+    // string section itself.
+    let flags = ["-O1", "-fPIE"];
+    let inputs = [t.obj("a.c", main, &flags), t.obj("b.c", "const char *tab[] = {\"hello\", \"world\"};\n", &flags)];
+    assert_eq!(route(&driver_relink(&t, &["-pie"], "out", "out", &inputs)), "full");
+    let mut bytes = std::fs::read(&inputs[1]).unwrap();
+    set_second_addend(&mut bytes, ".rela.data.rel", 0x4000_0000);
+    std::fs::write(&inputs[1], &bytes).unwrap();
+    for image in ["out", "fresh"] {
+        let mut command = driver(&t, "cc");
+        command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && stderr.contains("merge fragment"), "{image}: {stderr}");
+    }
+}
+
+/// A changed object's `.note.GNU-stack` of a type PROGBITS cannot join
+/// is no stack marker: a GNU link makes the stack executable (an LLD one
+/// refuses the clash), which the image, where the marker is not, cannot
+/// tell. The relink lays the program out as a full link does.
+#[test]
+fn a_changed_objects_stack_marker_of_another_type_is_not_patched_in() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = "int value(int x);\nint main(int argc, char **argv) { (void)argv; return value(argc); }\n";
+    let inputs = [t.obj("a.c", main, FLAGS), t.obj("b.c", "int value(int x) { return x - 1; }\n", FLAGS)];
+    assert_eq!(route(&driver_relink(&t, &["-pie"], "out", "out", &inputs)), "full");
+    let mut bytes = std::fs::read(&inputs[1]).unwrap();
+    let u16_at = |b: &[u8], at: usize| u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) as usize;
+    let u64_at = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+    let (shoff, size, count, names) =
+        (u64_at(&bytes, 0x28), u16_at(&bytes, 0x3a), u16_at(&bytes, 0x3c), u16_at(&bytes, 0x3e));
+    let strings = u64_at(&bytes, shoff + names * size + 0x18);
+    let marker = (0..count)
+        .map(|i| shoff + i * size)
+        .find(|&header| {
+            let name = strings + u32::from_le_bytes(bytes[header..header + 4].try_into().unwrap()) as usize;
+            bytes[name..].starts_with(b".note.GNU-stack\0")
+        })
+        .expect("a stack marker");
+    // SHT_GNU_verneed, which no PROGBITS section can join.
+    bytes[marker + 4..marker + 8].copy_from_slice(&0x6fff_fffeu32.to_le_bytes());
+    std::fs::write(&inputs[1], &bytes).unwrap();
+    let log = driver_relink(&t, &["-pie"], "out", "out", &inputs);
+    driver_relink(&t, &["-pie"], "out", "fresh", &inputs);
+    let stack = |image: &str| {
+        let segments = bald_test_support_base::elf_tools::readelf_stdout(&["-lW"], &t.path(image));
+        segments.lines().find(|l| l.contains("GNU_STACK")).map(|l| l.split_whitespace().nth(6).unwrap_or("").to_owned())
+    };
+    assert_eq!(stack("fresh").as_deref(), Some("RWE"));
+    assert_eq!(stack("out"), stack("fresh"), "{log}");
+}

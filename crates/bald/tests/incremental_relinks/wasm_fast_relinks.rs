@@ -441,31 +441,55 @@ fn incremental_bodies_grow_and_shrink_in_place() {
     relink(&t, &[], "patch");
 }
 
-/// Without `--incremental` or a named cache, a link keeps no cache: a
-/// one-off link pays nothing and leaves nothing beside its output.
+/// A plain link of objects with debug information is incremental by
+/// default and keeps a cache beside its output; one of objects without, or
+/// with `--no-incremental`, keeps none, so a one-off link pays nothing and
+/// leaves nothing beside its output.
 #[test]
-fn plain_links_keep_no_cache() {
+fn only_incremental_links_keep_a_cache() {
     if skip() {
         return;
     }
-    let t = two_objects(&[]);
-    for _ in 0..2 {
-        let out = Command::new(bald_test_support_base::bald_executable())
-            .env_remove("BALD_CACHE")
-            .args(["--wasm", "--stats", "--no-entry", "-o"])
-            .arg(t.path("plain.wasm"))
-            .args(&t.inputs)
-            .output()
-            .unwrap();
-        assert_eq!(verdict(&out), "full");
+    for debug in [false, true] {
+        let mut t = Relink::new(&[]);
+        let cflags: &[&str] = if debug { &["-O1", "-g"] } else { &["-O1"] };
+        t.add("value.c", VALUE_C, &[cflags, &["-DVALUE=42"]].concat());
+        t.add("main.c", MAIN_C, cflags);
+        let names = |stem: &str, flags: &[&str]| {
+            let mut verdicts = Vec::new();
+            for _ in 0..2 {
+                let out = Command::new(bald_test_support_base::bald_executable())
+                    .env_remove("BALD_CACHE")
+                    .env_remove("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL")
+                    .args(["--wasm", "--stats", "--no-entry", "-o"])
+                    .arg(t.path(&format!("{stem}.wasm")))
+                    .args(flags)
+                    .args(&t.inputs)
+                    .output()
+                    .unwrap();
+                verdicts.push(verdict(&out));
+            }
+            let mut names: Vec<_> = std::fs::read_dir(t.dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.starts_with(&format!("{stem}.")))
+                .collect();
+            names.sort();
+            (verdicts, names)
+        };
+        let (verdicts, kept) = names("full", &["--no-incremental"]);
+        assert_eq!(verdicts, ["full", "full"]);
+        assert_eq!(kept, ["full.wasm"]);
+        let (verdicts, kept) = names("default", &[]);
+        assert_eq!(verdicts[0], "full");
+        if debug {
+            assert_ne!(verdicts[1], "full", "an unchanged default relink reuses its cache");
+            assert!(kept.len() > 1, "{kept:?}");
+        } else {
+            assert_eq!(verdicts[1], "full");
+            assert_eq!(kept, ["default.wasm"]);
+        }
     }
-    let mut names: Vec<_> = std::fs::read_dir(t.dir.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.starts_with("plain"))
-        .collect();
-    names.sort();
-    assert_eq!(names, ["plain.wasm"]);
 }
 
 /// A patch writes the output in place; another name for the same file
@@ -1415,4 +1439,108 @@ fn reordered_rlibs_re_place_unless_they_define_a_name_alike() {
     let log = t.link("out.wasm", &[]);
     assert_eq!(verdict(&log), "full", "{}", String::from_utf8_lossy(&log.stderr));
     assert!(String::from_utf8_lossy(&log.stderr).contains("define a name alike"));
+}
+
+/// Every export of the module at `path` called with 5 and 3, under Node.
+fn run_exports(path: &Path) -> Option<String> {
+    let script = "const m = new WebAssembly.Instance(new WebAssembly.Module(require('fs').readFileSync(process.argv[1])), {});\
+        const out = []; for (const x of [5, 3]) for (const [k, v] of Object.entries(m.exports).sort())\
+        if (typeof v === 'function') { try { out.push(k + '=' + v(x)); } catch (e) { out.push(k + '=trap'); } }\
+        console.log(out.join(' '))";
+    let out = Command::new("node").args(["-e", script]).arg(path).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// A re-placing patch places a unit's functions and data and nothing else
+/// the link makes of it: an edit that adds or drops constructors or exports,
+/// turns a weak definition another unit has into the strong one, drops a
+/// name another unit uses or defines, or moves an exported function, links
+/// in full, and the module runs as a full link of the same units does.
+#[test]
+fn re_places_follow_what_the_link_makes_of_a_unit() {
+    if skip() {
+        return;
+    }
+    let cases: &[(&str, &str, &[&str], &[&str])] = &[
+        (
+            "c",
+            "int ctr; extern void __wasm_call_ctors(void); static int done;\nint f(int);\n\
+             __attribute__((export_name(\"run\"))) int run(int x){ if(!done){done=1; __wasm_call_ctors();} return ctr*1000+f(x); }\n",
+            &[
+                "extern int ctr;\nint f(int x){ return x+1; }\n",
+                "extern int ctr;\nint f(int x){ return x+1; }\n__attribute__((constructor)) static void ct0(void){ ctr = ctr*7 + 5; }\n",
+                "extern int ctr;\nint f(int x){ return x+1; }\n",
+            ],
+            &[],
+        ),
+        (
+            "c",
+            "int f(int);\n__attribute__((export_name(\"run\"))) int run(int x){ return f(x); }\n",
+            &[
+                "int f(int x){ return x+1; }\n",
+                "int f(int x){ return x+1; }\n__attribute__((export_name(\"g\"))) int g(int x){ return x*100; }\n",
+                "int f(int x){ return x+2; }\n",
+            ],
+            &[],
+        ),
+        (
+            "c",
+            "int h(int); __attribute__((weak)) int f(int x){ return x+1; } __attribute__((weak)) int wd[2] = {1,2};\n\
+             __attribute__((export_name(\"run\"))) int run(int x){ return wd[1]*100000+f(x)*10+h(x); }\n",
+            &[
+                "int h(int x){ return x*2; }\n",
+                "int h(int x){ return x*2; }\nint f(int x){ return x+500; }\nint wd[2] = {7,9};\n",
+                "int h(int x){ return x*3; }\n",
+            ],
+            &[],
+        ),
+        (
+            "c",
+            "int h(int); extern int dd;\n__attribute__((export_name(\"run\"))) int run(int x){ return h(x)+dd; }\n",
+            &["int h(int x){ return x*2; } int dd=5; int k(int x){return x;}\n", "int k(int x){return x+1;}\n"],
+            &[],
+        ),
+        (
+            "c",
+            "__attribute__((export_name(\"run\"))) int run(int x){ return x; }\n",
+            &["int f(int x){ return x*2; }\n", "long long f(int x, int y){ return x*3+y; }\n"],
+            &["--export=f"],
+        ),
+        (
+            "cc",
+            "__attribute__((noinline)) inline int g(int x){ return x*7+1; }\nint ha(int);\n\
+             extern \"C\" __attribute__((export_name(\"run\"))) int run(int x){ return ha(x)*1000+g(x); }\n",
+            &[
+                "__attribute__((noinline)) inline int g(int x){ return x*7+1; }\nint ha(int x){ return g(x+1); }\n",
+                "__attribute__((noinline)) static int k(int x){ return x*100+50; }\nint ha(int x){ return k(x+1); }\n",
+            ],
+            &[],
+        ),
+        (
+            "cc",
+            "inline int cv[4] = {5,6,7,8};\nint ha(int);\n\
+             extern \"C\" __attribute__((export_name(\"run\"))) int run(int x){ cv[x&3] += 1; return ha(x)*1000+cv[x&3]; }\n",
+            &[
+                "inline int cv[4] = {5,6,7,8};\nint ha(int x){ return cv[x&3]; }\n",
+                "static int arr[4] = {100,200,300,400};\nint ha(int x){ return arr[x&3]; }\n",
+            ],
+            &[],
+        ),
+    ];
+    for (case, &(ext, main, edits, extra)) in cases.iter().enumerate() {
+        let mut t = Relink::new(&["--incremental"]);
+        let main = t.compile(&format!("main{case}.rcgu.{ext}"), main, &["-O1"]).to_string_lossy().into_owned();
+        for (edit, source) in edits.iter().enumerate() {
+            let unit =
+                t.compile(&format!("a{case}_{edit}.rcgu.{ext}"), source, &["-O1"]).to_string_lossy().into_owned();
+            t.inputs = vec![main.clone(), unit];
+            let live = t.link("out.wasm", extra);
+            let fresh = t.link("scratch/out.wasm", extra);
+            assert_eq!(live.status.success(), fresh.status.success(), "case {case} edit {edit}: {live:?}");
+            if fresh.status.success() {
+                let ran = run_exports(&t.path("scratch/out.wasm"));
+                assert_eq!(run_exports(&t.path("out.wasm")), ran, "case {case} edit {edit}");
+            }
+        }
+    }
 }

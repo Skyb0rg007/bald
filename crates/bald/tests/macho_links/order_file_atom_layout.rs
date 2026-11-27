@@ -2,9 +2,10 @@
 //! `-order_file` moves atoms: their alignment residues, their loads, their
 //! FDEs and repeated names, by bald (fresh and retained) and ld64.lld.
 
-use crate::dylib_link_fixture::{ARCHES, DylibLinks, Image};
+use crate::dylib_link_fixture::{ARCHES, DylibLinks};
 use crate::elf_carrier::run_carrier;
 use bald_test_support_macho::image::le32;
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::have_tools;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -52,12 +53,12 @@ fn reordered_atoms_keep_congruence_and_aligned_loads() {
                     let path = t.link(arch, &[input], flags, reference, false);
                     let image = Image::read(&path);
                     if flags.contains(&"--icf=all") {
-                        assert_eq!(image.symbols["_probe"], image.symbols["_duplicate"], "{arch} {flags:?}");
+                        assert_eq!(image.value("_probe"), image.value("_duplicate"), "{arch} {flags:?}");
                     }
                     for (name, residue) in [("_odd", 3), ("_vector", 0), ("_tail", 1)] {
                         if !reference || name == "_vector" {
                             assert_eq!(
-                                image.symbols[name] % 32,
+                                image.value(name) % 32,
                                 residue,
                                 "{arch} {flags:?} {name} reference={reference}"
                             );
@@ -76,7 +77,7 @@ fn reordered_atoms_keep_congruence_and_aligned_loads() {
         let warm = t.link(arch, &[&extra, &obj], &ordered, false, true);
         let fresh = t.link(arch, &[&extra, &obj], &ordered, false, false);
         for name in ["_odd", "_vector", "_tail"] {
-            assert_eq!(Image::read(&warm).symbols[name] % 32, Image::read(&fresh).symbols[name] % 32, "{arch} {name}");
+            assert_eq!(Image::read(&warm).value(name) % 32, Image::read(&fresh).value(name) % 32, "{arch} {name}");
         }
         run_carrier(&fresh, "_probe", arch, dir);
         run_carrier(&warm, "_probe", arch, dir);
@@ -97,7 +98,7 @@ fn order_file_keeps_first_occurrence_of_repeated_symbol() {
         for reference in [true, false] {
             let image =
                 Image::read(&t.link(arch, &[&obj], &["-order_file", order.to_str().unwrap()], reference, false));
-            assert!(image.symbols["_a"] < image.symbols["_b"], "{arch} reference={reference}");
+            assert!(image.value("_a") < image.value("_b"), "{arch} reference={reference}");
         }
     }
 }
@@ -135,7 +136,8 @@ fn encoded_width(encoding: u8) -> usize {
 /// pointer reaches the `0x42` table.
 fn assert_fdes_follow_functions(path: &Path) {
     let image = Image::read(path);
-    let (start, size, offset) = image.sections[&("__TEXT".to_owned(), "__eh_frame".to_owned())];
+    let section = image.section("__TEXT", "__eh_frame").unwrap();
+    let (start, size, offset) = (section.address, section.size, section.file_offset);
     let data = &image.data[offset as usize..][..size as usize];
     let mut cies: BTreeMap<usize, BTreeMap<u8, u8>> = BTreeMap::new();
     let (mut targets, mut lsdas) = (Vec::new(), Vec::new());
@@ -178,7 +180,7 @@ fn assert_fdes_follow_functions(path: &Path) {
         at = end;
     }
     for name in ["_f", "_g"] {
-        assert!(targets.contains(&image.symbols[name]), "{} {name}: {targets:x?}", path.display());
+        assert!(targets.contains(&image.value(name)), "{} {name}: {targets:x?}", path.display());
     }
     assert_eq!(lsdas.len(), 1, "{}", path.display());
     assert_eq!(image.u64(lsdas[0]), 0x42, "{}", path.display());

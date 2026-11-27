@@ -78,6 +78,8 @@ pub struct Image<'a> {
     pub bodies: Vec<(usize, usize)>,
     /// Table slots by function index.
     pub table: HashMap<u32, u32>,
+    /// The function indices the module exports.
+    pub exports: hashbrown::HashSet<u32>,
     /// The table's limits (flags, minimum, maximum), when it has one.
     pub limits: Option<(u8, u32, Option<u32>)>,
     /// The one element segment's base and length.
@@ -131,6 +133,7 @@ impl<'a> Image<'a> {
             function_types: Vec::new(),
             bodies: Vec::new(),
             table: HashMap::new(),
+            exports: Default::default(),
             limits: None,
             elements: None,
             globals: HashMap::new(),
@@ -189,6 +192,17 @@ impl<'a> Image<'a> {
                             None
                         };
                         image.limits = Some((flags, min, max));
+                    }
+                }
+                7 => {
+                    for _ in 0..u32_at(payload, &mut at).ok_or_else(|| unreadable("exports"))? {
+                        name(payload, &mut at).ok_or_else(|| unreadable("exports"))?;
+                        let kind = *payload.get(at).ok_or_else(|| unreadable("exports"))?;
+                        at += 1;
+                        let index = u32_at(payload, &mut at).ok_or_else(|| unreadable("exports"))?;
+                        if kind == 0 {
+                            image.exports.insert(index);
+                        }
                     }
                 }
                 9 => {

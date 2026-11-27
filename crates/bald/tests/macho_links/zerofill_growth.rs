@@ -3,9 +3,10 @@
 //! payload: the bytes still read as zero and the neighbouring data keeps
 //! its values, fresh, retained and by ld64.lld.
 
-use crate::dylib_link_fixture::{ARCHES, DylibLinks, Image};
+use crate::dylib_link_fixture::{ARCHES, DylibLinks};
 use crate::elf_carrier::run_carrier;
 use bald_test_support_macho::image::segments;
+use bald_test_support_macho::lld_pairs::Image;
 use bald_test_support_macho::macho::have_tools;
 
 /// A probe that exits 42 when `_zero`'s first and last bytes and
@@ -51,9 +52,10 @@ fn zerofill_growth_has_no_file_payload() {
                 let path = t.link(arch, &[&obj], &[], reference, cache);
                 run_carrier(&path, "_probe", arch, t.md.dir.path());
                 let image = Image::read(&path);
-                assert_eq!(image.u64(image.symbols["_value"]), 0x1234_5678, "{what:?}");
-                assert_eq!(image.u64(image.symbols["_later"]), 0xab_cdef, "{what:?}");
-                let (zero, size, offset) = image.sections[&("__DATA".to_owned(), "__bss".to_owned())];
+                assert_eq!(image.u64(image.value("_value")), 0x1234_5678, "{what:?}");
+                assert_eq!(image.u64(image.value("_later")), 0xab_cdef, "{what:?}");
+                let bss = image.section("__DATA", "__bss").unwrap();
+                let (zero, size, offset) = (bss.address, bss.size, bss.file_offset);
                 assert!(size >= amount, "{what:?}");
                 assert_eq!(offset, 0, "{what:?}");
                 let mut payloads = Vec::new();

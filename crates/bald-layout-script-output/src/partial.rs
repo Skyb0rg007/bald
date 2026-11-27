@@ -24,6 +24,9 @@ impl Env for Partial<'_> {
     fn dot(&self) -> u64 {
         self.0.dot()
     }
+    fn align_dot(&self) -> u64 {
+        self.0.align_dot()
+    }
     fn dot_section(&self) -> Option<SectionRef> {
         self.0.dot_section()
     }
@@ -151,6 +154,7 @@ mod tests {
                 Query::Lld | Query::Symbol | Query::Section | Query::SectionRef | Query::SectionLma => false,
                 Query::AssignmentName
                 | Query::Dot
+                | Query::AlignDot
                 | Query::SymbolSection
                 | Query::SaneExpr
                 | Query::Defined

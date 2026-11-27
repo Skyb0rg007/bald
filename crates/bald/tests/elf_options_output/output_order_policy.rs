@@ -1,4 +1,4 @@
-//! `docs/output-order-policy.md`: outputs no longer follow lld's symbol
+//! `clanker-docs/output-order-policy.md`: outputs no longer follow lld's symbol
 //! insertion order where nothing observes it, and must stay deterministic.
 #![cfg(target_os = "linux")]
 

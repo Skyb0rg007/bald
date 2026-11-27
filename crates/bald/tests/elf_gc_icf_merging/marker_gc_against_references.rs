@@ -42,7 +42,7 @@ fn check(t: &AsmLinks, objects: &[&str], flags: &[&str], flavors: &[&str], secti
         if whole_merge && flavor == "ld.lld" && flags.contains(&"nostart-stop-gc") {
             // Intentional divergence: bald keeps a live merge section whole,
             // like GNU, in both personalities. LLD sweeps its unreferenced
-            // pieces (docs/output-order-policy.md).
+            // pieces (clanker-docs/output-order-policy.md).
             assert_eq!(expected, Some(Some(0)), "{what}: LLD collects the unreferenced merge pieces");
             t.link_to_ok(&gnu, "whole-merge-reference", &args, false);
             control = "whole-merge-reference";
@@ -116,6 +116,17 @@ fn separate_live_and_dead_referrers() {
             }
         }
     }
+}
+
+/// Many `.quad` data references to the markers from live code, linked with
+/// several threads, do not retain the sections under `start-stop-gc`.
+#[test]
+fn many_data_marker_references_on_several_threads() {
+    let Some(t) = AsmLinks::ready(&["clang"], true) else { return };
+    let first = t.obj("first", ".section registry,\"a\",@progbits\n.long 1\n");
+    let second = t.obj("second", ".section registry,\"a\",@progbits\n.long 8\n");
+    let start = start(&t, true, "", &".quad __start_registry,__stop_registry\n".repeat(3));
+    check(&t, &[&start, &first, &second], &["-z", "start-stop-gc", "--threads=4"], BOTH, &["registry"], false);
 }
 
 /// LLD does not implement GNU's explicit marker-root extension, so the

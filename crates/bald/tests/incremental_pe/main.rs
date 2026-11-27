@@ -25,6 +25,7 @@ mod replaced_contribution_metadata;
 mod restored_generation_state;
 mod selection_order;
 mod support;
+mod type_source_lines;
 mod unresolved_names;
 mod weak_member_definition_edits;
 mod weak_owner_keys;

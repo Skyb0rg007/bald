@@ -3,6 +3,9 @@
 
 use bald_test_support_lld::Flavor;
 use bald_test_support_lld::reference_lld_path;
+use bald_test_support_pe::coff_object::{
+    COMDAT, DATA, READ, RawSection, RawSymbol, TEXT, coff_object, section, section_aux, sym,
+};
 use bald_test_support_pe::pe::P;
 use bald_test_support_pe::pe::bald_as_lld_link;
 use bald_test_support_pe::pe::pe_section;
@@ -10,104 +13,23 @@ use bald_test_support_pe::pe::tools;
 use std::path::PathBuf;
 use std::process::Command;
 
-const TEXT: u32 = 0x6010_0020;
-const DATA: u32 = 0xc010_0040;
-const READ: u32 = 0x4010_0040;
-
-struct Section<'a> {
-    name: &'a str,
-    body: Vec<u8>,
-    chars: u32,
-    /// (offset, symbol index, type)
-    relocations: Vec<(u32, u32, u16)>,
-}
-
-struct Symbol {
-    name: String,
-    value: u32,
-    section: i16,
-    class: u8,
-    aux: Vec<u8>,
-}
-
-fn symbol(name: &str, value: u32, section: i16, class: u8) -> Symbol {
-    Symbol { name: name.to_owned(), value, section, class, aux: Vec::new() }
-}
-
 /// An AMD64 COFF object of `sections` and `symbols`.
-fn object(t: &P, name: &str, sections: &[Section], symbols: &[Symbol]) -> PathBuf {
-    let mut data = vec![0u8; 20 + 40 * sections.len()];
-    data[..2].copy_from_slice(&0x8664u16.to_le_bytes());
-    data[2..4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
-    let mut strings = vec![0u8; 4];
-    let put = |data: &mut Vec<u8>, at: usize, value: u32| data[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    for (i, section) in sections.iter().enumerate() {
-        let at = 20 + i * 40;
-        assert!(section.name.len() <= 8);
-        data[at..at + section.name.len()].copy_from_slice(section.name.as_bytes());
-        put(&mut data, at + 16, section.body.len() as u32);
-        let offset = data.len() as u32;
-        put(&mut data, at + 20, offset);
-        data.extend(&section.body);
-        let offset = data.len() as u32;
-        put(&mut data, at + 24, offset);
-        data[at + 32..at + 34].copy_from_slice(&(section.relocations.len() as u16).to_le_bytes());
-        put(&mut data, at + 36, section.chars);
-        for &(offset, index, kind) in &section.relocations {
-            data.extend(offset.to_le_bytes());
-            data.extend(index.to_le_bytes());
-            data.extend(kind.to_le_bytes());
-        }
-    }
-    let table = data.len();
-    for symbol in symbols {
-        if symbol.name.len() <= 8 {
-            let mut encoded = [0u8; 8];
-            encoded[..symbol.name.len()].copy_from_slice(symbol.name.as_bytes());
-            data.extend(encoded);
-        } else {
-            data.extend(0u32.to_le_bytes());
-            data.extend((strings.len() as u32).to_le_bytes());
-            strings.extend(symbol.name.as_bytes());
-            strings.push(0);
-        }
-        data.extend(symbol.value.to_le_bytes());
-        data.extend(symbol.section.to_le_bytes());
-        data.extend(0u16.to_le_bytes());
-        data.extend([symbol.class, (symbol.aux.len() / 18) as u8]);
-        data.extend(&symbol.aux);
-    }
-    let count = ((data.len() - table) / 18) as u32;
-    put(&mut data, 8, table as u32);
-    put(&mut data, 12, count);
-    let length = strings.len() as u32;
-    strings[..4].copy_from_slice(&length.to_le_bytes());
-    data.extend(strings);
+fn object(t: &P, name: &str, sections: &[RawSection], symbols: &[RawSymbol]) -> PathBuf {
     let path = t.path(&format!("{name}.obj"));
-    std::fs::write(&path, data).unwrap();
+    std::fs::write(&path, coff_object(sections, symbols, 0x8664)).unwrap();
     path
-}
-
-/// A section definition's auxiliary record.
-fn section_aux(length: u32, number: u16, selection: u8) -> Vec<u8> {
-    let mut aux = vec![0u8; 18];
-    aux[..4].copy_from_slice(&length.to_le_bytes());
-    aux[12..14].copy_from_slice(&number.to_le_bytes());
-    aux[14] = selection;
-    aux
 }
 
 /// COMDAT code characteristics aligned to `alignment`.
 fn comdat_text(alignment: u32) -> u32 {
-    (TEXT & !0xf0_0000) | ((u32::BITS - alignment.leading_zeros()) << 20) | 0x1000
+    (TEXT & !0xf0_0000) | ((u32::BITS - alignment.leading_zeros()) << 20) | COMDAT
 }
 
 /// `.rdata` holding ADDR64 pointers to `f0`, `f1`, `inside0` and `inside1`.
 fn refs(t: &P, name: &str) -> PathBuf {
     let names = ["f0", "f1", "inside0", "inside1"];
-    let relocations = (0..4).map(|i| (8 * i, i, 1)).collect();
-    let section = Section { name: ".rdata", body: vec![0; 32], chars: READ, relocations };
-    object(t, name, &[section], &names.map(|name| symbol(name, 0, 0, 2)))
+    let relocations: Vec<_> = (0..4).map(|i| (8 * i, i, 1)).collect();
+    object(t, name, &[section(".rdata", &[0; 32], READ, &relocations)], &names.map(|name| sym(name, 0, 0, 2)))
 }
 
 struct Image {
@@ -146,8 +68,7 @@ fn link(t: &P, inputs: &[&PathBuf], flags: &[&str], reference: bool, cache: bool
 }
 
 fn entry(t: &P) -> PathBuf {
-    let text = Section { name: ".text", body: vec![0xc3], chars: TEXT, relocations: Vec::new() };
-    object(t, "entry", &[text], &[symbol("entry", 0, 1, 2)])
+    object(t, "entry", &[section(".text", &[0xc3], TEXT, &[])], &[sym("entry", 0, 1, 2)])
 }
 
 #[test]
@@ -160,14 +81,12 @@ fn interior_symbols_follow_folded_functions_and_their_strictest_alignment() {
     for alignments in [(1, 64), (64, 1), (4, 128), (128, 4), (4, 8), (8, 4)] {
         let mut objects = vec![entry.clone()];
         for (i, alignment) in [alignments.0, alignments.1].into_iter().enumerate() {
-            let text = Section {
-                name: ".text$f",
-                body: vec![0x90, 0x90, 0xc3],
-                chars: comdat_text(alignment),
-                relocations: vec![],
-            };
-            let section = Symbol { aux: section_aux(3, 0, 2), ..symbol(".text", 0, 1, 3) };
-            let symbols = [section, symbol(&format!("f{i}"), 0, 1, 2), symbol(&format!("inside{i}"), 1, 1, 2)];
+            let text = section(".text$f", &[0x90, 0x90, 0xc3], comdat_text(alignment), &[]);
+            let symbols = [
+                sym(".text", 0, 1, 3).aux(section_aux(3, 0, 2)),
+                sym(&format!("f{i}"), 0, 1, 2),
+                sym(&format!("inside{i}"), 1, 1, 2),
+            ];
             objects.push(object(&t, &format!("fold{i}"), &[text], &symbols));
         }
         objects.push(refs(&t, "refs"));
@@ -188,22 +107,16 @@ fn interior_symbols_follow_folded_functions_and_their_strictest_alignment() {
 /// and optionally an associative `.rdata$a`.
 fn member(t: &P, i: usize, alignment: u32, associated: bool) -> PathBuf {
     let code = [vec![0x90; 8], vec![0; 8]].concat();
-    let mut sections =
-        vec![Section { name: ".text$f", body: code, chars: comdat_text(alignment), relocations: vec![(8, 4, 1)] }];
+    let mut sections = vec![section(".text$f", &code, comdat_text(alignment), &[(8, 4, 1)])];
     let mut symbols = vec![
-        Symbol { aux: section_aux(16, 1, 2), ..symbol(".text$f", 0, 1, 3) },
-        symbol(&format!("f{i}"), 0, 1, 2),
-        symbol(&format!("inside{i}"), 1, 1, 2),
-        symbol("target", 0, 0, 2),
+        sym(".text$f", 0, 1, 3).aux(section_aux(16, 1, 2)),
+        sym(&format!("f{i}"), 0, 1, 2),
+        sym(&format!("inside{i}"), 1, 1, 2),
+        sym("target", 0, 0, 2),
     ];
     if associated {
-        sections.push(Section {
-            name: ".rdata$a",
-            body: b"assoc!!!".to_vec(),
-            chars: READ | 0x1000,
-            relocations: vec![],
-        });
-        symbols.push(Symbol { aux: section_aux(8, 1, 5), ..symbol(".rdata$a", 0, 2, 3) });
+        sections.push(section(".rdata$a", b"assoc!!!", READ | COMDAT, &[]));
+        symbols.push(sym(".rdata$a", 0, 2, 3).aux(section_aux(8, 1, 5)));
     }
     object(t, &format!("equiv{i}"), &sections, &symbols)
 }
@@ -215,8 +128,7 @@ fn relocation_equivalent_folds_respect_association_alignment_and_member_edits() 
     }
     let t = P::new();
     let entry = entry(&t);
-    let data = Section { name: ".data", body: vec![0x2a], chars: DATA, relocations: vec![] };
-    let target = object(&t, "target", &[data], &[symbol("target", 0, 1, 2)]);
+    let target = object(&t, "target", &[section(".data", &[0x2a], DATA, &[])], &[sym("target", 0, 1, 2)]);
     let refs = refs(&t, "equiv-refs");
     for section_align in [512, 4096] {
         for associated in [false, true] {

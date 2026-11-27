@@ -141,7 +141,7 @@ _start:
     ret
 "#;
     // Bald intentionally follows GNU's whole-section merge GC in both
-    // personalities (docs/output-order-policy.md), rather than LLD's
+    // personalities (clanker-docs/output-order-policy.md), rather than LLD's
     // fragment GC. Non-allocated merge sections survive too.
     const NONALLOC: &str = r#"
 .section .debug_str,"MS",@progbits,1

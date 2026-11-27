@@ -2,7 +2,7 @@
 //! members it extracts, compared with wasm-ld.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{Out, TRAP_OR, W, p, sorted_function_names};
+use crate::harness::{Out, TRAP_OR, W, execute, p, sorted_function_names};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::{Value, json};
 
@@ -31,7 +31,7 @@ fn wrap_reaches_native_lto_archive_and_partial_callers() {
         for linker in LINKERS {
             for inputs in [vec![&original, &caller, &wrapper], vec![&caller, &archive]] {
                 let out = t.link(&inputs, &["--wrap=value", "--export=result", "--export=indirect"], linker);
-                assert_eq!(t.execute(&out, "[e.result(),e.indirect()]"), json!([42, 42]), "{mode:?} {linker:?}");
+                assert_eq!(execute(&out, "[e.result(),e.indirect()]"), json!([42, 42]), "{mode:?} {linker:?}");
                 let partial = t.partial(&inputs, &["--wrap=value"], linker);
                 t.compare(
                     &[&partial, &late],
@@ -65,7 +65,7 @@ fn undefined_option_extracts_no_member_for_an_already_defined_symbol() {
             let why = t.path("unreached.tsv");
             let why_flag = format!("--why-extract={}", p(&why));
             let out = t.link(&[&main, &archive], &["--export=result", "--undefined=g", &why_flag], linker);
-            assert_eq!(t.execute(&out, "e.result()"), 3, "{flags:?} {linker:?}");
+            assert_eq!(execute(&out, "e.result()"), 3, "{flags:?} {linker:?}");
             let rows = std::fs::read_to_string(&why).unwrap();
             assert_eq!(
                 rows.lines().skip(1).collect::<Vec<_>>(),
@@ -101,7 +101,7 @@ fn real_reference_extracts_no_wrapped_member() {
             }
             assert_eq!(rows[0], rows[1], "{flags:?} {inputs:?}");
             let out = t.link(&inputs, &["--wrap=value", "--export=__wrap_value"], BALD);
-            assert_eq!(t.execute(&out, &format!("{TRAP_OR}(()=>e.__wrap_value())")), "trap");
+            assert_eq!(execute(&out, &format!("{TRAP_OR}(()=>e.__wrap_value())")), "trap");
         }
     }
 }
@@ -124,7 +124,7 @@ fn wrapped_entry_is_the_definition_before_wrapping() {
         for linker in LINKERS {
             let inputs: Vec<&str> = inputs.iter().map(|i| p(i)).collect();
             t.run_ok(linker, &[&["--entry=f", "--wrap=f"], flags, &inputs, &["-o", p(&out)]].concat());
-            assert_eq!(t.execute(&out, listing), expected, "{flags:?} {linker:?}");
+            assert_eq!(execute(&out, listing), expected, "{flags:?} {linker:?}");
         }
     }
     for linker in LINKERS {
@@ -153,7 +153,7 @@ fn wrapped_definition_may_differ_from_the_wrapper_signature() {
         t.link(&inputs, &flags, LLD);
         let out = t.link(&inputs, &flags, BALD);
         assert_eq!(
-            t.execute(&out, &format!("[{TRAP_OR}(()=>e.result()),Number(e.call_v())]")),
+            execute(&out, &format!("[{TRAP_OR}(()=>e.result()),Number(e.call_v())]")),
             json!(["trap", 95]),
             "{inputs:?}"
         );
@@ -179,7 +179,7 @@ fn wrapper_defined_in_selected_bitcode_extracts_no_other_member() {
     let archive = t.archive("wrap_twice.a", &[&original, &wrappers[0], &wrappers[1]]);
     for linker in LINKERS {
         let out = t.link(&[&caller, &archive], &["--wrap=value", "--export=result"], linker);
-        assert_eq!(t.execute(&out, "e.result()"), 11, "{linker:?}");
+        assert_eq!(execute(&out, "e.result()"), 11, "{linker:?}");
     }
 }
 
@@ -222,7 +222,7 @@ fn lto_wrap_preserves_unrelated_optimization() {
         );
         let wrapper = t.obj("wrapper", "int __wrap_target(void){return 99;}", &[mode]);
         let out = t.link(&[&calc, &caller, &wrapper], &["--wrap=target", "--export=answer", "--export=wrapped"], BALD);
-        assert_eq!(t.execute(&out, "[e.answer(),e.wrapped()]"), json!([42, 99]));
+        assert_eq!(execute(&out, "[e.answer(),e.wrapped()]"), json!([42, 99]));
         assert_eq!(exported_body(&std::fs::read(&out).unwrap(), "answer"), b"\x00\x41\x2a\x0b", "{mode}");
     }
 }
@@ -230,7 +230,7 @@ fn lto_wrap_preserves_unrelated_optimization() {
 #[test]
 fn lto_escaped_symbol_names_wrap() {
     let Some(t) = W::new() else { return };
-    for wide in crate::w3_support::widths() {
+    for wide in crate::harness::widths() {
         for mode in ["-flto=full", "-flto=thin"] {
             let target = if wide { "--target=wasm64" } else { "--target=wasm32" };
             let flags = [target, mode];
@@ -254,13 +254,9 @@ fn lto_escaped_symbol_names_wrap() {
             for linker in LINKERS {
                 for wrapped in [false, true] {
                     let wrap: &[&str] = if wrapped { &["--wrap=raw.name"] } else { &[] };
-                    let link_flags = [&["--export=result"], wrap, crate::w3_support::wide_flag(wide)].concat();
+                    let link_flags = [&["--export=result"], wrap, crate::harness::wide_flag(wide)].concat();
                     let out = t.link(&[&caller, &archive], &link_flags, linker);
-                    assert_eq!(
-                        t.execute(&out, "e.result()"),
-                        if wrapped { 42 } else { 35 },
-                        "{wide} {mode} {linker:?}"
-                    );
+                    assert_eq!(execute(&out, "e.result()"), if wrapped { 42 } else { 35 }, "{wide} {mode} {linker:?}");
                 }
             }
         }
@@ -278,7 +274,7 @@ fn wrap_exports_and_missing_wrapper() {
             [("value", "__wrap_value", 42), ("__real_value", "value", 21), ("__wrap_value", "__wrap_value", 42)]
         {
             let out = t.link(&[&original, &wrapper], &["--wrap=value", &format!("--export={requested}")], linker);
-            assert_eq!(t.execute(&out, &format!("e[{export:?}](20)")), expected, "{linker:?} {requested}");
+            assert_eq!(execute(&out, &format!("e[{export:?}](20)")), expected, "{linker:?} {requested}");
         }
         // The original body keeps its own name; only references move, in a
         // relocatable link too.
@@ -298,14 +294,14 @@ fn wrap_exports_and_missing_wrapper() {
         for flags in [&["--export-all"][..], &["--export-if-defined=value"], &["--export=value", "--allow-undefined"]] {
             let out = t.link(&[&original], &[&["--wrap=value"], flags].concat(), linker);
             let names =
-                t.execute(&out, "[WebAssembly.Module.imports(m).length,WebAssembly.Module.exports(m).map(e=>e.name)]");
+                execute(&out, "[WebAssembly.Module.imports(m).length,WebAssembly.Module.exports(m).map(e=>e.name)]");
             let exports: Vec<&str> = names[1].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
             assert_eq!(names[0], 0, "{linker:?} {flags:?}");
             assert_eq!(exports.contains(&"value"), flags == ["--export-all"], "{linker:?} {flags:?}");
             assert!(!exports.contains(&"__wrap_value"), "{linker:?} {flags:?}");
         }
         let out = t.link(&[&original], &["--wrap=absent", "--export=value"], linker);
-        assert_eq!(t.execute(&out, "e.value(41)"), 42);
+        assert_eq!(execute(&out, "e.value(41)"), 42);
     }
 }
 
@@ -465,8 +461,8 @@ fn wrap_extracts_wrappers_in_command_line_order() {
             let wraps: Vec<String> = order.iter().map(|n| format!("--wrap={n}")).collect();
             let mut flags = vec!["--export=run"];
             flags.extend(wraps.iter().map(String::as_str));
-            let expected: Value = t.execute(&t.link(&inputs, &flags, LLD), expression);
-            assert_eq!(t.execute(&t.link(&inputs, &flags, BALD), expression), expected, "{order:?} {inputs:?}");
+            let expected: Value = execute(&t.link(&inputs, &flags, LLD), expression);
+            assert_eq!(execute(&t.link(&inputs, &flags, BALD), expression), expected, "{order:?} {inputs:?}");
         }
     }
 }

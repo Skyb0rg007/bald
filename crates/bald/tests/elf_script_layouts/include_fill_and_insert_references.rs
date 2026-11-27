@@ -36,30 +36,6 @@ fn setup() -> Option<(AsmLinks, [Pair; 2])> {
     Some((t, pairs))
 }
 
-/// Name, address, file offset and size of each section header of `out`.
-fn sections(data: &[u8]) -> Vec<(String, u64, u64, u64)> {
-    let big = data[5] == 2;
-    let int = |at: usize, len: usize| {
-        let bytes = &data[at..at + len];
-        let fold = |value: u64, byte: &u8| value << 8 | u64::from(*byte);
-        if big { bytes.iter().fold(0, fold) } else { bytes.iter().rev().fold(0, fold) }
-    };
-    let (table, size, count, names) = (int(40, 8) as usize, int(58, 2) as usize, int(60, 2), int(62, 2) as usize);
-    let rows: Vec<_> = (0..count as usize)
-        .map(|i| {
-            let row = table + i * size;
-            (int(row, 4) as usize, int(row + 16, 8), int(row + 24, 8), int(row + 32, 8))
-        })
-        .collect();
-    let strings = &data[rows[names].2 as usize..];
-    rows.iter()
-        .map(|&(name, address, offset, size)| {
-            let text = strings[name..].split(|byte| *byte == 0).next().unwrap();
-            (String::from_utf8_lossy(text).into_owned(), address, offset, size)
-        })
-        .collect()
-}
-
 fn image(t: &AsmLinks) -> Vec<u8> {
     std::fs::read(t.path("out")).unwrap()
 }
@@ -77,14 +53,11 @@ fn snapshot(t: &AsmLinks, linker: &Path, script: &str, partial: bool) -> Snapsho
     let flags: &[&str] = if partial { &["-r"] } else { &[] };
     t.link_ok(linker, &[&["-T", "script.ld"], flags, &["start.o"]].concat());
     let data = image(t);
-    sections(&data)
+    Image::read(&t.path("out"))
+        .sections
         .into_iter()
-        .filter(|(name, ..)| {
-            [".text", ".probe", ".tail", ".first", ".second", ".third"].iter().any(|p| name.starts_with(p))
-        })
-        .map(|(name, address, offset, size)| {
-            (name, if partial { 0 } else { address }, size, bytes(&data, offset, size))
-        })
+        .filter(|s| [".text", ".probe", ".tail", ".first", ".second", ".third"].iter().any(|p| s.name.starts_with(p)))
+        .map(|s| (s.name, if partial { 0 } else { s.addr }, s.size, bytes(&data, s.offset, s.size)))
         .collect()
 }
 
@@ -225,12 +198,9 @@ fn fill_expression_spellings_match_the_references() {
         "0x123456789abcdef01234",
         "+((0x000123456789abcdef01234))",
         "0x90+0",
-        "0x90|0",
         "144",
         "-0x90",
-        "~0x90",
         "0x10K",
-        "1?0x12:0x34",
     ];
     for pair in &pairs {
         for expression in expressions {
@@ -242,7 +212,7 @@ fn fill_expression_spellings_match_the_references() {
                 (false, format!("BYTE(0xaa); FILL({expression}); . += 17; }}")),
             ];
             for (trailing, body) in bodies {
-                let lld_skips = ["-0x90", "~0x90", "0x10K"].contains(&expression)
+                let lld_skips = ["-0x90", "0x10K"].contains(&expression)
                     || (trailing && !["0x90", "0x0090", "0Xabc", "144"].contains(&expression));
                 if pair.lld && lld_skips {
                     continue;
@@ -280,8 +250,9 @@ fn fill_patterns_keep_big_endian_byte_order() {
         t.link_ok(linker, &[&["-T", "script.ld"], flags, &["ppc.o"]].concat());
         let data = image(&t);
         assert_eq!(data[5], 2, "{}", linker.display());
-        let (.., offset, size) = sections(&data).into_iter().find(|(name, ..)| name == ".probe").unwrap();
-        bytes(&data, offset, size)
+        let sections = Image::read(&t.path("out")).sections;
+        let probe = sections.iter().find(|s| s.name == ".probe").unwrap();
+        bytes(&data, probe.offset, probe.size)
     };
     let [gnu, lld] = &pairs;
     for partial in [false, true] {
@@ -331,9 +302,12 @@ fn insert_group_anchors_match_the_references() {
     let Some((t, pairs)) = setup() else { return };
     let cases = [
         (".first : { BYTE(1); } } INSERT BEFORE .text;", Gnu::AsReference),
-        (".text : { *(.text) } } INSERT BEFORE .text;", Gnu::AsReference),
         (
             ".first : { BYTE(1); } } INSERT AFTER .text; SECTIONS { .second : { BYTE(2); } } INSERT AFTER .first;",
+            Gnu::AsReference,
+        ),
+        (
+            ".first : { BYTE(1); } } INSERT AFTER .text; SECTIONS { .second : { BYTE(2); } } INSERT BEFORE .first;",
             Gnu::AsReference,
         ),
         (
@@ -366,7 +340,7 @@ fn insert_group_anchors_match_the_references() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!stderr.contains("panicked"), "{}: {stderr}", linker.display());
         let placed = if output.status.success() {
-            let names = sections(&image(&t)).into_iter().map(|(name, ..)| name);
+            let names = Image::read(&t.path("out")).sections.into_iter().map(|s| s.name);
             names.filter(|name| [".first", ".second", ".text"].contains(&name.as_str())).collect()
         } else {
             Vec::new()

@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 use std::path::PathBuf;
 
-use crate::w4_support::{LINKERS, W4, execute, listing, node, payload, stderr};
+use crate::harness::{W, execute_with, listing, node_json, payload};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::Linker;
 use bald_test_support_wasm_objects::parts;
 use bald_test_support_wasm_objects::read_u;
@@ -105,7 +106,7 @@ const RELATIVE_WORD: &str = "global.get\t__memory_base\n\ti32.const\tword@MBREL\
 const MEMORY_BASE: &str = "\t.globaltype\t__memory_base, i32, immutable\n";
 
 /// Assembles WASI P3-style code: TLS through `__wasm_get_tls_base`.
-fn cooperative_object(t: &W4, name: &str, source: &str, wide: bool) -> PathBuf {
+fn cooperative_object(t: &W, name: &str, source: &str, wide: bool) -> PathBuf {
     let mut source = source.to_owned();
     let mut features = FEATURES.to_owned();
     if wide {
@@ -143,7 +144,7 @@ const HELPER_IMPORTS: [&str; 2] = ["env.__wasm_set_tls_base:function", "env.__wa
 /// bulk-memory but not atomics.
 #[test]
 fn cooperative_threading() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let tls = cooperative_object(&t, "coop_tls", TLS, false);
     let plain = t.obj("coop_plain", "int plain(int x){return x*3;}", &[]);
     let expression = "[tlsBase(), e.get(), (e.bump(), e.get()), (e.__wasm_init_tls(0x18000), tlsBase()), \
@@ -162,7 +163,7 @@ fn cooperative_threading() {
         .iter()
         .map(|&linker| {
             let out = t.link(std::slice::from_ref(&tls), &flags, linker);
-            (execute(&out, expression, TLS_IMPORTS), listing(&out))
+            (execute_with(&out, expression, TLS_IMPORTS), listing(&out))
         })
         .collect();
     assert_eq!(results[0], results[1]);
@@ -186,7 +187,7 @@ fn cooperative_threading() {
         ];
         let out = t.link(std::slice::from_ref(&plain), &flags, linker);
         let expression = "[e.plain(2), e.__init_tls_base.value, e.__tls_size.value, e.__tls_align.value]";
-        assert_eq!(execute(&out, expression, TLS_IMPORTS), json!([6, 0, 0, 0]), "{linker:?}");
+        assert_eq!(execute_with(&out, expression, TLS_IMPORTS), json!([6, 0, 0, 0]), "{linker:?}");
         assert_eq!(listing(&out).0[..2], HELPER_IMPORTS, "{linker:?}");
     }
     // An input that defines them, as a C library does, is used instead, and
@@ -194,7 +195,7 @@ fn cooperative_threading() {
     let library = cooperative_object(&t, "coop_library", LIBRARY, false);
     for linker in LINKERS {
         let out = t.link(&[tls.clone(), library.clone()], &["--cooperative-threading", "--export=get"], linker);
-        assert_eq!(execute(&out, "e.get()", "{}"), 16, "{linker:?}");
+        assert_eq!(execute_with(&out, "e.get()", "{}"), 16, "{linker:?}");
         assert!(listing(&out).0.is_empty(), "{linker:?}");
     }
     // Code using the __stack_pointer global cannot take part, and the mode
@@ -206,14 +207,15 @@ fn cooperative_threading() {
         let result =
             t.try_link(linker, std::slice::from_ref(&stack), &["--cooperative-threading", "--export=big"], &out);
         assert!(
-            stderr(&result)
+            result
+                .stderr
                 .contains("object file uses globals for thread context, but --cooperative-threading was specified"),
             "{linker:?}: {}",
-            stderr(&result)
+            result.stderr
         );
         let result =
             t.try_link(linker, std::slice::from_ref(&tls), &["--cooperative-threading", "--shared-memory"], &out);
-        assert!(stderr(&result).contains("--cooperative-threading is incompatible with --shared-memory"), "{linker:?}");
+        assert!(result.stderr.contains("--cooperative-threading is incompatible with --shared-memory"), "{linker:?}");
     }
     // PIC output: the TLS template is passive after the combined data, and
     // the start function sets __init_tls_base from __memory_base.
@@ -231,8 +233,10 @@ const e=new WebAssembly.Instance(m,{env}).exports;const r=[base,e.get()];e.bump(
 e.__wasm_init_tls(0x30000);r.push(base,e.get(),WebAssembly.Module.imports(m).map(i=>i.name).filter(n=>n.includes("tls")));
 console.log(JSON.stringify(r))"#;
     let flags = ["--shared", "--cooperative-threading", "--export=get", "--export=bump", "--export=__wasm_init_tls"];
-    let results: Vec<Value> =
-        LINKERS.iter().map(|&linker| node(loader, &[&t.link(std::slice::from_ref(&pic), &flags, linker)])).collect();
+    let results: Vec<Value> = LINKERS
+        .iter()
+        .map(|&linker| node_json(&[], loader, &[&t.link(std::slice::from_ref(&pic), &flags, linker)]))
+        .collect();
     assert_eq!(results[0], results[1]);
     assert_eq!(results[0].as_array().unwrap()[1..5], [json!(16), json!(17), json!(0x30000), json!(16)]);
     assert_eq!(results[0][5], json!(["__wasm_set_tls_base", "__wasm_get_tls_base"]));
@@ -240,7 +244,7 @@ console.log(JSON.stringify(r))"#;
 
 #[test]
 fn cooperative_tls_template_zero_transitions() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let unrelated = cooperative_object(
         &t,
         "unrelated_passive",
@@ -306,7 +310,7 @@ r.push(e.unrelated_get());console.log(JSON.stringify(r));"#;
         for linker in LINKERS {
             let out = t.link(&[unrelated.clone(), obj.clone()], &flags, linker);
             assert_eq!(
-                node(loader, &[&out]),
+                node_json(&[], loader, &[&out]),
                 json!([value + 11, value + 12, value + 11, value + 11, 19]),
                 "{linker:?} {value}"
             );
@@ -321,7 +325,7 @@ r.push(e.unrelated_get());console.log(JSON.stringify(r));"#;
 /// declaration of any other type.
 #[test]
 fn cooperative_threading_wasm64() {
-    let Some(t) = W4::wide(&[]) else { return };
+    let Some(t) = W::wide(&[]) else { return };
     let tls = cooperative_object(&t, "coop_tls64", TLS, true);
     let imports = "(()=>{let base=-1n; globalThis.tlsBase=()=>base; return {env:{\
                    __wasm_set_tls_base:v=>{base=v}, __wasm_get_tls_base:()=>base}}})()";
@@ -338,16 +342,16 @@ fn cooperative_threading_wasm64() {
     let out = t.link(std::slice::from_ref(&tls), &flags, Linker::Bald);
     let expression = "[tlsBase(), e.get(), (e.bump(), e.get()), (e.__wasm_init_tls(0x18000n), tlsBase()), \
                       e.get(), e.__init_tls_base.value, e.__tls_size.value, e.__tls_align.value].map(String)";
-    let values = execute(&out, expression, imports);
+    let values = execute_with(&out, expression, imports);
     assert_eq!(values.as_array().unwrap()[1..5], [json!("16"), json!("17"), json!(0x18000.to_string()), json!("16")]);
     assert_eq!(values[0], values[5]);
     assert_eq!(values.as_array().unwrap()[6..], [json!("16"), json!("8")]);
     let library = cooperative_object(&t, "coop_library64", LIBRARY, true);
     let out = t.link(&[tls.clone(), library], &["-mwasm64", "--cooperative-threading", "--export=get"], Linker::Bald);
-    assert_eq!(execute(&out, "e.get()", "{}"), 16);
+    assert_eq!(execute_with(&out, "e.get()", "{}"), 16);
     let rejected = t.path("lld.wasm");
     let result = t.try_link(Linker::Lld, &[tls], &["-mwasm64", "--cooperative-threading", "--export=get"], &rejected);
-    assert!(stderr(&result).contains("function signature mismatch: __wasm_get_tls_base"), "{}", stderr(&result));
+    assert!(result.stderr.contains("function signature mismatch: __wasm_get_tls_base"), "{}", result.stderr);
     let narrow = t.compile(
         "coop_narrow.s",
         "\t.functype\t__wasm_get_tls_base () -> (i32)\n\t.section\t.text.get,\"\",@\n\
@@ -362,11 +366,11 @@ fn cooperative_threading_wasm64() {
         &t.path("coop.wasm"),
     );
     assert!(
-        stderr(&result).contains(
+        result.stderr.contains(
             "function signature mismatch: __wasm_get_tls_base\n>>> defined as () -> i64 in <internal>\n\
              >>> defined as () -> i32 in"
         ),
         "{}",
-        stderr(&result)
+        result.stderr
     );
 }

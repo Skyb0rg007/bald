@@ -263,6 +263,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-gnu-defaults",
  "bald-args-implicit-directives",
+ "bald-args-incremental",
  "bald-args-lto",
  "bald-args-ordering-fragment",
  "bald-args-parser",
@@ -407,6 +408,17 @@ dependencies = [
  "bald-input-script",
  "bald-script-types",
  "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-incremental"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-args-state",
+ "bald-debug-probe",
+ "bald-env",
+ "bald-gcc-options",
 ]
 
 [[package]]
@@ -1361,6 +1373,14 @@ dependencies = [
  "memchr",
  "miniz_oxide",
  "ruzstd",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-debug-probe"
+version = "1.0.0"
+dependencies = [
+ "memchr",
  "tempfile",
 ]
 
@@ -2504,6 +2524,7 @@ dependencies = [
  "bald-env",
  "bald-gcc-lto-discovery",
  "bald-gcc-lto-route",
+ "bald-gcc-options",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-file-name",
@@ -2853,6 +2874,7 @@ dependencies = [
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
  "bald-elf-replace-unwind",
+ "bald-elf-replace-valid",
  "bald-elf-types",
  "bald-input-name",
  "bald-rayon",
@@ -3595,6 +3617,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-valid"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-image",
+ "bald-elf-section-contracts",
+ "bald-elf-types",
+ "bald-input-parse",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-section-class",
+]
+
+[[package]]
 name = "bald-elf-replace-writable"
 version = "1.0.0"
 dependencies = [
@@ -4087,6 +4123,10 @@ dependencies = [
  "libc",
  "memmap2",
 ]
+
+[[package]]
+name = "bald-gcc-options"
+version = "1.0.0"
 
 [[package]]
 name = "bald-global-name"
@@ -10544,6 +10584,7 @@ dependencies = [
  "bald-args",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-args-incremental",
  "bald-args-spelling",
  "bald-args-types",
  "bald-args-values",
@@ -18168,6 +18209,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-gnu-defaults",
  "bald-args-spelling",
+ "bald-debug-probe",
  "bald-env",
  "bald-error",
  "bald-lld-lto-options",
@@ -18690,6 +18732,7 @@ dependencies = [
  "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-replace-check",
  "bald-wasm-replace-state",
  "bald-wasm-room",
  "memmap2",
@@ -19092,10 +19135,22 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-parse",
  "bald-wasm-patch",
+ "bald-wasm-replace-check",
  "bald-wasm-replace-image",
  "bald-wasm-replace-state",
  "bald-wasm-room",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-replace-check"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-object",
+ "bald-wasm-replace-state",
+ "bald-wasm-types",
+ "hashbrown 0.15.5",
+ "twox-hash",
 ]
 
 [[package]]

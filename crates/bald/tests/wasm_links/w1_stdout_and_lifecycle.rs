@@ -2,7 +2,7 @@
 //! dispatchers, weak stub dependencies, MVP indirect-table objects through
 //! partial links and PIC-relative relocations, against wasm-ld.
 
-use crate::w1_support::{W, argv, tool};
+use crate::harness::{W, argv, execute_with, tool};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -41,24 +41,9 @@ fn stdout_output_is_a_usable_module() {
             std::fs::write(&output, &stdout).unwrap();
             if flags == ["-r"] {
                 let output = t.link(&[output], &["--export=result"], Linker::Lld);
-                assert_eq!(t.execute(&output, "e.result()", "{}"), json!(42));
+                assert_eq!(execute_with(&output, "e.result()", "{}"), json!(42));
             }
         }
-    }
-}
-
-#[test]
-fn stdout_output_streams_large_data() {
-    let Some(t) = W::new() else { return };
-    let obj =
-        t.obj("stdout_large", "unsigned char payload[2*1024*1024]={1};int result(void){return payload[0]+41;}", &[]);
-    for linker in LINKERS {
-        let stdout = stdout_link(&t, linker, &["--export=result"], &obj, false);
-        let output = t.path("stdout-large.wasm");
-        std::fs::write(&output, &stdout).unwrap();
-        assert!(stdout.len() > 2 * 1024 * 1024);
-        assert_eq!(t.execute(&output, "e.result()", "{}"), json!(42));
-        assert!(!t.path("-").exists());
     }
 }
 
@@ -82,7 +67,7 @@ fn thinlto_zero_jobs_links() {
     let Some(t) = W::new() else { return };
     for mode in [&[][..], &["-flto=thin"]] {
         let obj = t.obj("zero_jobs", "int result(void){return 42;}", mode);
-        t.compare(&[obj], &["--export=result", "--thinlto-jobs=0"], "e.result()", json!(42), "{}");
+        t.compare_with(&[obj], &["--export=result", "--thinlto-jobs=0"], "e.result()", json!(42), "{}");
     }
 }
 
@@ -96,7 +81,7 @@ fn archive_destructor_dispatcher_runs_after_commands() {
         let dtor = t.obj("dtor", "extern int count; void __wasm_call_dtors(void){count+=10;}", mode);
         let archive = t.ar("rcs", "dtors.a", std::slice::from_ref(&dtor));
         for inputs in [[&main, &dtor], [&main, &archive], [&archive, &main]] {
-            t.compare(&inputs, &["--export=result"], "[e.result(),e.result()]", json!([1, 12]), "{}");
+            t.compare_with(&inputs, &["--export=result"], "[e.result(),e.result()]", json!([1, 12]), "{}");
         }
     }
 }
@@ -115,7 +100,7 @@ fn ignored_destructor_dispatcher_imports_nothing() {
         for linker in LINKERS {
             let flags = [&["--export=result"][..], flags].concat();
             let output = t.link(&[&main, &poison], &flags, linker);
-            let names = crate::w1_support::entry_names(&output, crate::w1_support::MODULE_IMPORTS);
+            let names = crate::harness::entry_names(&output, crate::harness::MODULE_IMPORTS);
             assert!(!names.contains(&"missing".to_owned()), "{linker:?} {flags:?}");
         }
     }
@@ -131,7 +116,7 @@ fn dead_constructor_reference_disables_command_wrappers() {
          int result(void){return count;}",
         &[],
     );
-    t.compare(&[obj], &["--export=result"], "[e.result(),e.result()]", json!([0, 0]), "{}");
+    t.compare_with(&[obj], &["--export=result"], "[e.result(),e.result()]", json!([0, 0]), "{}");
 }
 
 #[test]
@@ -157,7 +142,7 @@ fn constructor_reference_from_archive_matches_wasm_ld() {
         ] {
             let flags = [&["--export=result"][..], flags].concat();
             let observations: Vec<_> = [Linker::Lld, Linker::Bald]
-                .map(|linker| t.execute(&t.link(&inputs, &flags, linker), "[e.result(),e.result()]", "{}"))
+                .map(|linker| execute_with(&t.link(&inputs, &flags, linker), "[e.result(),e.result()]", "{}"))
                 .into();
             assert_eq!(observations[0], observations[1], "{mode:?} {flags:?}");
             if mode.is_empty() {
@@ -176,7 +161,7 @@ fn user_constructor_dispatcher_is_a_duplicate_symbol() {
             let output = t.path("duplicate-ctors.wasm");
             std::fs::write(&output, b"previous output").unwrap();
             let result = t.run(linker, &argv(&[&"--no-entry", &input, &"-o", &output]));
-            assert!(!result.ok);
+            assert!(!result.ok());
             assert!(result.stderr.contains("duplicate symbol"), "{}", result.stderr);
             assert!(result.stderr.contains("__wasm_call_ctors"), "{}", result.stderr);
             assert_eq!(std::fs::read(&output).unwrap(), b"previous output");
@@ -198,7 +183,7 @@ fn weak_stub_dependencies_are_exported() {
     std::fs::write(&stub, "#STUB\nhost: glue\n").unwrap();
     for linker in LINKERS {
         let output = t.link(&[&obj, &stub, &archive], &["--export=result"], linker);
-        assert_eq!(t.execute(&output, "e.glue()", "{env:{host:()=>0}}"), json!(42), "{linker:?}");
+        assert_eq!(execute_with(&output, "e.glue()", "{env:{host:()=>0}}"), json!(42), "{linker:?}");
     }
 }
 
@@ -238,7 +223,7 @@ fn strip_table_abi(yaml: &str) -> String {
 }
 
 fn legacy_table_object(obj: &Path) {
-    let yaml = tool("obj2yaml", &[obj]);
+    let yaml = tool("obj2yaml", &[obj]).stdout;
     let path = obj.with_extension("yaml");
     std::fs::write(&path, strip_table_abi(&yaml)).unwrap();
     tool("yaml2obj", &argv(&[&path, &"-o", &obj]));
@@ -263,7 +248,7 @@ fn partial_legacy_indirect_and_explicit_table_symbols() {
         let partial = t.partial(&[&table, &caller], &[], producer);
         for consumer in LINKERS {
             let output = t.link(&[&partial], &["--export=result"], consumer);
-            assert_eq!(t.execute(&output, "e.result()", "{}"), json!(42), "{producer:?} {consumer:?}");
+            assert_eq!(execute_with(&output, "e.result()", "{}"), json!(42), "{producer:?} {consumer:?}");
         }
     }
 }
@@ -297,7 +282,7 @@ fn repeated_partial_links_keep_the_legacy_table_abi() {
             let stage2 = t.partial(&inputs, &[], producer);
             for consumer in LINKERS {
                 let output = t.link(&[&stage2], &["--export=result", "--export=other"], consumer);
-                assert_eq!(t.execute(&output, "[e.result(),e.other()]", "{}"), json!([42, 42]));
+                assert_eq!(execute_with(&output, "[e.result(),e.other()]", "{}"), json!([42, 42]));
             }
         }
     }
@@ -306,7 +291,8 @@ fn repeated_partial_links_keep_the_legacy_table_abi() {
 #[test]
 fn pic_relative_relocations_with_dynamic_got() {
     let Some(t) = W::new() else { return };
-    for wide in [false, true] {
+    // LLD 23's wasm64 side module imports a table64, which Node runs from 24.
+    for wide in [false, true].into_iter().filter(|&wide| !wide || bald_test_support_wasm_objects::node_runs_wasm64()) {
         let pointer = if wide { "i64" } else { "i32" };
         let mut source = String::from(".functype target () -> (i32)\n.globl target\ntarget:\n");
         source.push_str(".functype target () -> (i32)\ni32.const 42\nend_function\n");

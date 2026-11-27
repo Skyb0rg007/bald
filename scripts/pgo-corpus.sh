@@ -31,7 +31,9 @@ run_bald() {
     if [ "$cache_set" = x ]; then
         export BALD_CACHE=$cache_value
     fi
-    export LANG=C LC_ALL=C TZ=UTC
+    # The committed profile was trained without relink slack; the
+    # --incremental ladder below asks for it.
+    export BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0 LANG=C LC_ALL=C TZ=UTC
     "$B" --no-fork "$@"
 }
 S=${BALD_SCRATCH:-$(mktemp -d)}

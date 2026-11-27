@@ -2,7 +2,7 @@
 //! segment forms that run the same after bald and wasm-ld.
 #![cfg(target_os = "linux")]
 
-use crate::w3_support::{W, p, run_ok, sorted_function_names, wide_flag, wide_target, widths};
+use crate::harness::{W, execute, p, run_ok, sorted_function_names, wide_flag, wide_target, widths};
 use bald_test_support_wasm_objects::{LINKERS, Linker, parts, read_u, u, write};
 use serde_json::json;
 use std::process::Command;
@@ -143,15 +143,11 @@ fn passive_and_explicit_memory_data_objects() {
             write(&changed, &rewritten);
             let flags = [&["--export=result"], wide_flag(wide)].concat();
             for linker in LINKERS {
-                assert_eq!(
-                    t.execute(&t.link(&[&changed], &flags, linker), "e.result()"),
-                    42,
-                    "{wide} {flag} {linker:?}"
-                );
+                assert_eq!(execute(&t.link(&[&changed], &flags, linker), "e.result()"), 42, "{wide} {flag} {linker:?}");
                 let partial = t.partial(&[&changed], wide_flag(wide), linker);
                 for consumer in LINKERS {
                     let out = t.link(&[&partial], &flags, consumer);
-                    assert_eq!(t.execute(&out, "e.result()"), 42, "{wide} {flag} {linker:?} {consumer:?}");
+                    assert_eq!(execute(&out, "e.result()"), 42, "{wide} {flag} {linker:?} {consumer:?}");
                 }
             }
         }
@@ -172,7 +168,7 @@ fn pic_bss_stores_no_zeros_with_bulk_memory() {
             for linker in LINKERS {
                 let out = t.link(&[&obj], &[&["--shared", "--export-all"], wide_flag(wide)].concat(), linker);
                 let size = std::fs::metadata(&out).unwrap().len();
-                assert_eq!(t.shared_execute_with(&out, "a.result()", "{}", wide, 85), 42, "{wide} {bulk} {linker:?}");
+                assert_eq!(t.shared_execute(&out, "a.result()", "{}", wide, 85), 42, "{wide} {bulk} {linker:?}");
                 if linker == BALD {
                     sizes.push(size);
                 }

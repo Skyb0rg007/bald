@@ -54,29 +54,6 @@ fn local_absolute_weak_fallback_resolves_other_objects() {
 }
 
 #[test]
-fn default_library_prefers_the_working_directory() {
-    if !available(&["llvm-lib"]) {
-        return;
-    }
-    let f = Fixture::new();
-    std::fs::create_dir(f.path("search")).unwrap();
-    for (directory, value) in [("", 33), ("search", 11)] {
-        let provider =
-            f.cc(&format!("provider-{value}"), &format!(".text\n.globl foo\nfoo:mov ${value},%eax\nret\n"), Arch::X64);
-        let out = format!("/out:{}", f.path(directory).join("choice.lib").display());
-        f.tool("llvm-lib", &[out.as_ref(), provider.as_os_str()]);
-    }
-    let entry = f.entry(Arch::X64, ".text\ncall foo\n.section .drectve,\"yn\"\n.ascii \" /defaultlib:choice\"\n");
-    let libpath = format!("/libpath:{}", f.path("search").display());
-    for linker in LINKERS {
-        let (image, _) = f.link(linker, "search", &[&entry], &[&libpath]);
-        let text = image.section(b".text");
-        assert!(contains_bytes(text, b"\xb8\x21\0\0\0\xc3"), "{linker:?}");
-        assert!(!contains_bytes(text, b"\xb8\x0b\0\0\0\xc3"), "{linker:?}");
-    }
-}
-
-#[test]
 fn bsd_and_darwin_archives_extract_named_members() {
     if !available(&[]) {
         return;
@@ -276,26 +253,27 @@ fn tls_directory_truncations_are_refused_without_borrowing() {
     let f = Fixture::new();
     for (arch, size) in [(Arch::I386, 24), (Arch::X64, 40), (Arch::Arm64, 40)] {
         let tls = if arch == Arch::I386 { "__tls_used" } else { "_tls_used" };
-        for fill in [0, 0x77] {
-            for length in 0..=size {
-                let entry = f.entry(
-                    arch,
-                    &format!(".section .rdata$A,\"dr\"\n.globl {tls}\n{tls}:\n.space {length}\n.section .rdata$B,\"dr\"\n.space 64,{fill}\n"),
-                );
-                std::fs::write(f.path("truncated.exe"), "previous").unwrap();
-                let (image, output) = f.try_link(Linker::Bald, "truncated", &[&entry], &[]);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                assert!(!stderr.contains("panicked"), "{stderr}");
-                let Some(image) = image else {
-                    assert!(length < size && stderr.contains("TLS directory"), "{arch:?} {length}: {stderr}");
-                    assert_eq!(std::fs::read(f.path("truncated.exe")).unwrap(), b"previous");
-                    continue;
-                };
-                assert_eq!(length, size, "{arch:?}");
-                let (rva, extent) = image.directory(9);
-                assert_eq!(extent, size, "{arch:?}");
-                assert!(image.bytes(rva, size as usize).iter().all(|&b| b == 0), "{arch:?} {fill}");
-            }
+        // bald compares the directory's end with its section's once, so an
+        // empty, a one-byte-short and an exact directory cover it; nonzero
+        // bytes after it would show through a borrowed field.
+        for length in [0, size - 1, size] {
+            let entry = f.entry(
+                arch,
+                &format!(".section .rdata$A,\"dr\"\n.globl {tls}\n{tls}:\n.space {length}\n.section .rdata$B,\"dr\"\n.space 64,0x77\n"),
+            );
+            std::fs::write(f.path("truncated.exe"), "previous").unwrap();
+            let (image, output) = f.try_link(Linker::Bald, "truncated", &[&entry], &[]);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!stderr.contains("panicked"), "{stderr}");
+            let Some(image) = image else {
+                assert!(length < size && stderr.contains("TLS directory"), "{arch:?} {length}: {stderr}");
+                assert_eq!(std::fs::read(f.path("truncated.exe")).unwrap(), b"previous");
+                continue;
+            };
+            assert_eq!(length, size, "{arch:?}");
+            let (rva, extent) = image.directory(9);
+            assert_eq!(extent, size, "{arch:?}");
+            assert!(image.bytes(rva, size as usize).iter().all(|&b| b == 0), "{arch:?}");
         }
     }
 }

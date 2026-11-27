@@ -1,9 +1,9 @@
 //! PIE entry points, GOT imports and loader-facing synthetic symbols of PIC
 //! links, against wasm-ld.
 
-use crate::w1_support::{
-    IMPORT_DYNAMIC, MODULE_EXPORTS, MODULE_IMPORTS, W, argv, memory64_descriptor, memory64_initial,
-    memory64_node_flags, node, node_json, tool,
+use crate::harness::{
+    IMPORT_DYNAMIC, MODULE_EXPORTS, MODULE_IMPORTS, W, argv, execute_flags, execute_with, memory64_descriptor,
+    memory64_initial, memory64_node_flags, node, node_json, tool,
 };
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
@@ -51,7 +51,7 @@ fn pie_entry_and_local_binding() {
     assert!(node(&[], MODULE_EXPORTS, &[&out]).contains("_start"));
     let missing = t.obj("missing", "int result(void){return 42;}", &["-fPIC"]);
     let p = t.run(BALD, &argv(&[&"--pie", &missing, &"-o", &out]));
-    assert!(!p.ok);
+    assert!(!p.ok());
     assert!(p.stderr.contains("_start"), "{}", p.stderr);
 }
 
@@ -79,7 +79,7 @@ fn pic_address_only_functions_use_got_imports() {
             let flags =
                 [flags, &["--allow-undefined", "--export=has_weak", "--export=call", "--export=apply"]].concat();
             let out = t.link(&[&obj], &flags, linker);
-            let imports = crate::w1_support::json_strings(&node_json(&[], listing, &[&out]));
+            let imports = crate::harness::json_strings(&node_json(&[], listing, &[&out]));
             let has = |name: &str| imports.iter().any(|i| i == name);
             assert!(has("env.called"), "{linker:?}");
             assert!(has("GOT.func.weakf"), "{linker:?}");
@@ -103,7 +103,7 @@ fn pic_emit_relocs_keep_got_func_references() {
         &["-fPIC"],
     );
     let out = t.link(&[&obj], &["--shared", "--emit-relocs", "--export=has_weak"], BALD);
-    let dump = tool("llvm-readobj", &argv(&[&"--relocations", &"--symbols", &out]));
+    let dump = tool("llvm-readobj", &argv(&[&"--relocations", &"--symbols", &out])).stdout;
     for needle in ["R_WASM_GLOBAL_INDEX_LEB weakf", "ImportModule: GOT.func", "Name: weakf"] {
         assert!(dump.contains(needle), "{needle}: {dump}");
     }
@@ -170,7 +170,7 @@ fn pie_local_got_initialized_before_loader_callbacks() {
     let imports = "{env:{__memory_base:4096,__table_base:1,__stack_pointer:new WebAssembly.Global({value:'i32',mutable:true},65536)}}";
     for linker in LINKERS {
         let out = t.link(&[&obj], &["--pie", "--export=read_value", "--export=address", "--export=handle"], linker);
-        let value = t.execute(&out, "[e.read_value(),e.address(),e.memory.buffer.byteLength,e.handle()]", imports);
+        let value = execute_with(&out, "[e.read_value(),e.address(),e.memory.buffer.byteLength,e.handle()]", imports);
         assert_eq!(value, json!([42, 4096, 65536, 4096]), "{linker:?}");
     }
 }
@@ -211,7 +211,7 @@ fn pie_imported_bss_initializes_local_got_before_loader_callbacks() {
                     flags.push("-mwasm64");
                 }
                 let out = t.link(&[&input], &flags, linker);
-                let value = t.execute_with(node_flags, &out, "[e.read_value(),Number(e.address())]", &imports);
+                let value = execute_flags(node_flags, &out, "[e.read_value(),Number(e.address())]", &imports);
                 assert_eq!(value, json!([42, 4096]), "{wide} {partial} {linker:?}");
             }
         }
@@ -261,7 +261,7 @@ fn pie_rejects_incompatible_output_modes() {
     let obj = t.obj("pie_bad", "int result(void){return 42;}", &["-fPIC"]);
     for flag in ["--shared", "-r", "--shared-memory", "--global-base=1024", "--table-base=5"] {
         let p = t.run(BALD, &argv(&[&"--pie", &"--no-entry", &flag, &obj, &"-o", &t.path("bad.wasm")]));
-        assert!(!p.ok, "{flag}");
+        assert!(!p.ok(), "{flag}");
         assert!(!p.stderr.contains("panicked"), "{}", p.stderr);
     }
 }

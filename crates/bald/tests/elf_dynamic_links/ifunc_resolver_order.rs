@@ -233,7 +233,7 @@ fn aarch64_nonalloc_import_values_follow_output_kind() {
 }
 
 // Compare symbol and relocation meaning without requiring cosmetic table/slot
-// permutations to match LLD (docs/output-order-policy.md, requirement 4).
+// permutations to match LLD (clanker-docs/output-order-policy.md, requirement 4).
 #[cfg(target_os = "linux")]
 fn dynamic_symbol_records(image: &Path) -> Vec<String> {
     let text = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(image));

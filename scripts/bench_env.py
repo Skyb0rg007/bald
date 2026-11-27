@@ -44,6 +44,9 @@ def controlled_environment(preserve: Iterable[str] = ()) -> dict[str, str]:
     for key in tuple(environment):
         if key.startswith(SCRUB_PREFIXES) or key in SCRUB_EXACT:
             environment.pop(key, None)
+    # Bald's links leave no slack for relinks unless a command asks: the
+    # other linkers' links have none, and older Bald controls left none.
+    environment["BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL"] = "0"
     environment.update(retained)
     environment.update(LANG="C", LC_ALL="C", TZ="UTC")
     return environment
