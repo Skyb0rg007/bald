@@ -1,7 +1,7 @@
 //! Shared-library `dylink.0` metadata, table sizes, weak-import flags,
 //! undefined-symbol policies and memory limits, against wasm-ld.
 
-use crate::w1_support::{IMPORT_DYNAMIC, W, argv, dylink_import_flags, dylink_memory_info, memory_limits, node, os};
+use crate::harness::{IMPORT_DYNAMIC, W, argv, dylink_import_flags, dylink_memory_info, memory_limits, node, os};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -219,7 +219,7 @@ fn pic_links_report_undefined_symbols() {
                 args.extend(argv(&[obj, &"-o", &out]));
                 let result = t.run(linker, &args);
                 let case = format!("{mode} {linker:?} {obj:?} {flags:?} {}", result.stderr);
-                assert_eq!(result.ok, *success, "{case}");
+                assert_eq!(result.ok(), *success, "{case}");
                 assert_eq!(result.stderr.contains("undefined symbol:"), *warning || !success, "{case}");
                 if !success {
                     assert_eq!(std::fs::read(&out).unwrap(), b"previous", "{case}");
@@ -250,7 +250,7 @@ fn shared_rejects_non_pic_and_preserves_output() {
     std::fs::write(&out, b"previous").unwrap();
     let result =
         t.run(BALD, &argv(&[&"--shared", &"--export=__wasm_call_ctors", &"--export=result", &obj, &"-o", &out]));
-    assert!(!result.ok);
+    assert!(!result.ok());
     assert!(result.stderr.contains("-fPIC"), "{}", result.stderr);
     assert_eq!(std::fs::read(&out).unwrap(), b"previous");
 }
@@ -306,7 +306,9 @@ fn shared_memory_default_maximum_matches_wasm_ld() {
         (&obj, &[][..], false),
         (&obj, &["--import-memory"], true),
         (&obj, &["--initial-memory=262144"], false),
+        (&obj, &["--import-memory", "--initial-memory=262144"], true),
         (&pic, &["--pie", "--no-entry"], false),
+        (&pic, &["--experimental-pic", "-pie", "--import-memory"], true),
         (&pic, &["--shared"], true),
     ] {
         let all = [&["--shared-memory", "--export=get"][..], flags].concat();

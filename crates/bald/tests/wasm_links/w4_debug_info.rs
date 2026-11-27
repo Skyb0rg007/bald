@@ -2,7 +2,8 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::w4_support::{LINKERS, W4, custom_sections, execute, node, payload, read_leb};
+use crate::harness::{W, custom_sections, execute_with, leb, node_json, payload};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::Linker;
 use bald_test_support_wasm_objects::read_u;
 
@@ -26,12 +27,12 @@ fn frame_bases(out: &Path) -> Vec<u64> {
 
 #[test]
 fn debug_relocations_and_stripping() {
-    let Some(t) = W4::new(&["llvm-dwarfdump"]) else { return };
+    let Some(t) = W::with(&["llvm-dwarfdump"]) else { return };
     let a = t.obj("debug_a", "extern int twice(int); int result(void) { return twice(21); }", &["-g"]);
     let b = t.obj("debug_b", "int twice(int n) { return n*2; }", &["-g"]);
     let inputs = [a, b];
     let out = t.link(&inputs, &["--export=result"], Linker::Bald);
-    assert_eq!(execute(&out, "e.result()", "{}"), 42);
+    assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
     assert!(dwarfdump(&["--verify"], &out).contains("No errors."));
     let sections = custom_sections(&out);
     assert!(sections.contains_key(".debug_info"));
@@ -39,7 +40,7 @@ fn debug_relocations_and_stripping() {
     for flag in ["--strip-debug", "--strip-all"] {
         let out = t.link(&inputs, &["--export=result", flag], Linker::Bald);
         assert!(!custom_sections(&out).contains_key(".debug_info"), "{flag}");
-        assert_eq!(execute(&out, "e.result()", "{}"), 42, "{flag}");
+        assert_eq!(execute_with(&out, "e.result()", "{}"), 42, "{flag}");
     }
 }
 
@@ -47,7 +48,7 @@ fn debug_relocations_and_stripping() {
 /// sections for collected functions and data.
 #[test]
 fn debug_relocations_against_dead_symbols_use_tombstones() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let source = "extern int ext(int);
         int dead(int x){int y=ext(x); y=ext(y*3); return ext(y)+x;}
         static int table[4]={1,2,3,4}; int dead_data(int x){return table[x];}
@@ -76,7 +77,7 @@ fn debug_relocations_against_dead_symbols_use_tombstones() {
 
 #[test]
 fn debug_tls_variable_locations() {
-    let Some(t) = W4::new(&["llvm-dwarfdump"]) else { return };
+    let Some(t) = W::with(&["llvm-dwarfdump"]) else { return };
     let source = "_Thread_local int tv = 3; int pad[64] = {1}; int run(void){ return tv + pad[0]; }";
     for wide in [false, true] {
         if wide && !bald_test_support_wasm_objects::node_runs_wasm64() {
@@ -119,7 +120,7 @@ fn debug_tls_variable_locations() {
                     } else {
                         "{}".to_owned()
                     };
-                    assert_eq!(execute(&out, "e.run()", &imports), 4, "{wide} {shared} {imported} {linker:?}");
+                    assert_eq!(execute_with(&out, "e.run()", &imports), 4, "{wide} {shared} {imported} {linker:?}");
                 }
                 let context = format!("wide {wide} shared {shared} imported {imported}: {locations:?}");
                 if shared {
@@ -139,7 +140,7 @@ fn debug_tls_variable_locations() {
 /// only the first copy of a type unit is kept.
 #[test]
 fn debug_type_unit_comdat_sections() {
-    let Some(t) = W4::new(&["llvm-dwarfdump"]) else { return };
+    let Some(t) = W::with(&["llvm-dwarfdump"]) else { return };
     let header = "struct Foo { int a; int b; };";
     let sources = [
         format!(
@@ -162,7 +163,7 @@ fn debug_type_unit_comdat_sections() {
             let mut sections = Vec::new();
             for linker in LINKERS {
                 let out = t.link(&objects, &[&["--export=result"], flags].concat(), linker);
-                assert_eq!(execute(&out, "e.result()", "{}"), 42);
+                assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
                 // LLVM 22's verifier rejects legal suffix-pooled DWARF 5
                 // strings (Foo inside a mangled name) from both linkers.
                 // Verify unmerged strings, and compare every debug payload
@@ -192,7 +193,7 @@ fn debug_type_unit_comdat_sections() {
 /// DWARF reference never falls back to addend zero.
 #[test]
 fn debug_frame_base_names_the_stack_pointer() {
-    let Some(t) = W4::new(&["llvm-dwarfdump"]) else { return };
+    let Some(t) = W::with(&["llvm-dwarfdump"]) else { return };
     let leaf = t.obj("fb_leaf", "int g; int leaf(void) { return g + 1; }", &["-g", "-fPIC"]);
     let framed =
         t.obj("fb_framed", "int frame(int i) { volatile char b[64]; b[i] = i; return b[i]; }", &["-g", "-fPIC"]);
@@ -211,7 +212,7 @@ fn debug_frame_base_names_the_stack_pointer() {
             let stack_pointer = if pic {
                 let js = "console.log(JSON.stringify(WebAssembly.Module.imports(new WebAssembly.Module(\
                           require('fs').readFileSync(process.argv[1]))).filter(i=>i.kind=='global').map(i=>i.name)))";
-                let imports = node(js, &[&out]);
+                let imports = node_json(&[], js, &[&out]);
                 imports.as_array().unwrap().iter().position(|name| name == "__stack_pointer").unwrap() as u64
             } else {
                 let exports = payload(&out, 7);
@@ -222,10 +223,10 @@ fn debug_frame_base_names_the_stack_pointer() {
                     let label = &exports[start..start + length as usize];
                     pos = start + length as usize;
                     let kind = exports[pos];
-                    let (value, next) = read_leb(&exports, pos + 1, false);
+                    let (value, next) = leb(&exports, pos + 1);
                     pos = next;
                     if kind == 3 && label == b"__stack_pointer" {
-                        index = Some(value as u64);
+                        index = Some(value);
                     }
                 }
                 let index = index.unwrap();
@@ -244,7 +245,7 @@ fn debug_frame_base_names_the_stack_pointer() {
 /// that an export keeps names it.
 #[test]
 fn debug_frame_base_of_an_absent_stack_pointer_is_a_tombstone() {
-    let Some(t) = W4::new(&["llvm-dwarfdump"]) else { return };
+    let Some(t) = W::with(&["llvm-dwarfdump"]) else { return };
     let leaf = t.obj("fb_unused", "int g; int leaf(void) { return g + 1; }", &["-g"]);
     let pic = t.obj("fb_unused_pic", "int g; int leaf(void) { return g + 1; }", &["-g", "-fPIC"]);
     let cases: [(&_, &[&str], u64); 5] = [

@@ -1,7 +1,7 @@
 //! Element segment encodings, multiple tables, the name section and its
 //! demangled display names, undefined-symbol names and exnref types.
 
-use crate::w1_support::{W, argv, function_names, leb, node};
+use crate::harness::{W, argv, execute_with, function_names, leb, node};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -77,7 +77,7 @@ fn element_segment_object_forms() {
         }
         let path = altered(flags, &body);
         for input in [path.clone(), t.partial(&[&path], &[], BALD)] {
-            t.compare(&[&input], &["--export=result"], "e.result()", json!(42), "{}");
+            t.compare_with(&[&input], &["--export=result"], "e.result()", json!(42), "{}");
         }
         if [0, 2, 3].contains(&flags) {
             // Even discarded pointer metadata must check its final index.
@@ -86,7 +86,7 @@ fn element_segment_object_forms() {
             let output = t.path("bad-elements.wasm");
             std::fs::write(&output, b"previous output").unwrap();
             let result = t.run(BALD, &argv(&[&"--no-entry", &"--export=result", &path, &"-o", &output]));
-            assert!(!result.ok, "{flags}");
+            assert!(!result.ok(), "{flags}");
             assert!(result.stderr.contains("invalid element function index"), "{}", result.stderr);
             assert_eq!(std::fs::read(&output).unwrap(), b"previous output");
         }
@@ -145,7 +145,7 @@ end_function
                 let flags = ["--allow-undefined", "--export-dynamic", "--export=indirect", "--export-table"];
                 let out = t.link(&inputs, &flags, consumer);
                 assert_eq!(
-                    t.execute(&out, expression, imports),
+                    execute_with(&out, expression, imports),
                     json!([42, "local", "import", 1, 1, 2]),
                     "{producer:?} {consumer:?}"
                 );
@@ -221,7 +221,7 @@ fn module_global_data_names_and_demangling() {
                 let out = t.link(&[&input], &all, linker);
                 let expression = expression.replace("EXPECTED", &format!("'{expected}'"));
                 assert_eq!(
-                    t.execute(&out, &expression, "{}"),
+                    execute_with(&out, &expression, "{}"),
                     json!([42, "example-module", true, true, true]),
                     "{linker:?} {partial} {flags:?}"
                 );
@@ -229,7 +229,7 @@ fn module_global_data_names_and_demangling() {
         }
         for (strip, count) in [("--strip-debug", 1), ("--strip-all", 0)] {
             let out = t.link(&[&obj], &["--export=_Z3fooi", strip], linker);
-            assert_eq!(t.execute(&out, "WebAssembly.Module.customSections(m,'name').length", "{}"), json!(count));
+            assert_eq!(execute_with(&out, "WebAssembly.Module.customSections(m,'name').length", "{}"), json!(count));
         }
     }
 }
@@ -329,7 +329,7 @@ fn llvm_cpp_display_names_and_undefined_diagnostics() {
             args.extend(flags.iter().map(Into::into));
             args.extend(argv(&[&undefined, &"-o", &t.path("llvm_missing.wasm")]));
             let result = t.run(linker, &args);
-            assert!(!result.ok);
+            assert!(!result.ok());
             let mut errors: Vec<String> = result
                 .stderr
                 .lines()

@@ -2,7 +2,7 @@
 //! metadata, static/dynamic selection, archive precedence, signature checks
 //! and malformed metadata.
 
-use crate::w1_support::{W, argv, dependency_names, os};
+use crate::harness::{W, argv, dependency_names, execute_with, os};
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::json;
 use std::ffi::OsString;
@@ -65,7 +65,7 @@ fn runtime_search_path_metadata() {
     let out = t.link(&[&obj], &["--pie"], BALD);
     assert!(dependency_names(&out, 5).is_empty());
     let p = t.run(BALD, &["--rpath"]);
-    assert!(!p.ok);
+    assert!(!p.ok());
     assert!(p.stderr.contains("missing value"), "{}", p.stderr);
 }
 
@@ -100,7 +100,7 @@ fn static_dynamic_library_selection() {
                     args.extend(os(flags));
                     args.extend(argv(&[&source, &"-o", &out]));
                     let p = t.run(linker, &args);
-                    assert!(!p.ok, "{linker:?} {flags:?}");
+                    assert!(!p.ok(), "{linker:?} {flags:?}");
                     assert!(p.stderr.contains("attempted static link of dynamic object"), "{}", p.stderr);
                     assert!(p.stderr.contains("libprovider.so"), "{}", p.stderr);
                     assert_eq!(std::fs::read(&out).unwrap(), b"previous");
@@ -117,7 +117,7 @@ fn static_dynamic_library_selection() {
     }
     std::fs::remove_file(archive).unwrap();
     let p = t.run(BALD, &argv(&[&"--shared", &search, &"-Bstatic", &"-lprovider", &source]));
-    assert!(!p.ok);
+    assert!(!p.ok());
     assert!(p.stderr.contains("cannot find library provider"), "{}", p.stderr);
 }
 
@@ -144,7 +144,7 @@ fn shared_signature_check_override() {
         __indirect_function_table:new WebAssembly.Table({initial:16,element:'anyfunc'})}}";
     for linker in LINKERS {
         let out = t.link(&[&obj, &provider], &["--shared", "--export=result", "--no-shlib-sigcheck"], linker);
-        assert_eq!(t.execute(&out, "e.result()", imports), json!(42), "{linker:?}");
+        assert_eq!(execute_with(&out, "e.result()", imports), json!(42), "{linker:?}");
     }
 }
 
@@ -159,13 +159,13 @@ fn shared_interface_mismatches_preserve_output() {
     {
         let obj = t.obj("bad_interface", &format!("{declaration}int result(void){{return {expression};}}"), &["-fPIC"]);
         let p = t.run(BALD, &argv(&[&"--shared", &"--export=result", &obj, &provider, &"-o", &out]));
-        assert!(!p.ok);
+        assert!(!p.ok());
         assert!(p.stderr.contains("symbol type mismatch"), "{}", p.stderr);
         assert_eq!(std::fs::read(&out).unwrap(), b"previous");
     }
     let obj = t.obj("wide_interface", "int result(void){return 42;}", &["--target=wasm64", "-fPIC"]);
     let p = t.run(BALD, &argv(&[&"-mwasm64", &"--shared", &"--export=result", &obj, &provider, &"-o", &out]));
-    assert!(!p.ok);
+    assert!(!p.ok());
     assert!(p.stderr.contains("memory width mismatch"), "{}", p.stderr);
     assert_eq!(std::fs::read(&out).unwrap(), b"previous");
 }
@@ -182,7 +182,7 @@ fn malformed_shared_metadata_and_unsupported_modes() {
         args.extend(os(flags));
         args.extend(argv(&[&obj, &provider, &"-o", &t.path("bad.wasm")]));
         let p = t.run(BALD, &args);
-        assert!(!p.ok, "{flags:?}");
+        assert!(!p.ok(), "{flags:?}");
         assert!(p.stderr.contains("attempted static link of dynamic object"), "{}", p.stderr);
     }
     for linker in LINKERS {
@@ -193,7 +193,7 @@ fn malformed_shared_metadata_and_unsupported_modes() {
     for length in [10, 20, data.len() - 1] {
         std::fs::write(&bad, &data[..length]).unwrap();
         let p = t.run(BALD, &argv(&[&"--shared", &obj, &bad, &"-o", &t.path("bad.wasm")]));
-        assert!(!p.ok, "{length}");
+        assert!(!p.ok(), "{length}");
         assert!(!p.stderr.contains("panicked"), "{}", p.stderr);
     }
 }

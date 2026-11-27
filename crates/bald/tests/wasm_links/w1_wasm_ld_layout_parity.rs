@@ -1,8 +1,9 @@
 //! Data layout, archive load order, table slots, memory initialization
 //! and export sets that match wasm-ld's.
 
-use crate::w1_support::{
-    W, argv, constant, data_layout, function_names, leb, lto_adapter, node_json, skip_import, tool, wasm_sections,
+use crate::harness::{
+    W, argv, constant, data_layout, execute_with, function_names, leb, lto_adapter, node_json, skip_import, tool,
+    wasm_sections,
 };
 use bald_test_support_wasm_objects::{LINKERS, Linker};
 use serde_json::{Value, json};
@@ -35,8 +36,7 @@ fn rodata_bounds_cover_read_only_data() {
         for linker in LINKERS {
             let all = [&exports[..], &["--export=t", "--export=str", "--export=o"], flags].concat();
             let out = t.link(&[&full, &other], &all, linker);
-            let values: Vec<i64> = t
-                .execute(&out, "[e.start(), e.end(), e.t(), e.str(), e.o(), e.d()]", "{}")
+            let values: Vec<i64> = execute_with(&out, "[e.start(), e.end(), e.t(), e.str(), e.o(), e.d()]", "{}")
                 .as_array()
                 .unwrap()
                 .iter()
@@ -49,7 +49,7 @@ fn rodata_bounds_cover_read_only_data() {
             }
             assert!(!(start <= values[5] && values[5] < end), "{flags:?} {linker:?}");
             let out = t.link(&[&empty], &[&exports[..], flags].concat(), linker);
-            assert_eq!(t.execute(&out, "[e.start(), e.end()]", "{}"), json!([0, 0]), "{flags:?} {linker:?}");
+            assert_eq!(execute_with(&out, "[e.start(), e.end()]", "{}"), json!([0, 0]), "{flags:?} {linker:?}");
         }
     }
     let shared = t.obj("rodata_shared", bounds, &["-fPIC"]);
@@ -156,7 +156,9 @@ fn data_layout_matches_wasm_ld() {
         }
         // Partial output orders its segments the same way.
         let segments = LINKERS.map(|linker| {
-            partial_segments(&tool("llvm-readobj", &argv(&[&"--symbols", &t.partial(&inputs[..2], &[], linker)])))
+            partial_segments(
+                &tool("llvm-readobj", &argv(&[&"--symbols", &t.partial(&inputs[..2], &[], linker)])).stdout,
+            )
         });
         assert_eq!(segments[0], segments[1], "{pic}");
         assert_eq!(segments[0].len(), LAYOUT_NAMES.iter().filter(|n| !n.starts_with("c_")).count(), "{pic}");
@@ -250,7 +252,7 @@ fn table_slots_follow_first_reference_as_in_wasm_ld() {
     for inputs in [[&a, &b, &c], [&c, &b, &a]] {
         let results = LINKERS.map(|linker| {
             let out = t.link(&inputs, &["--export-all"], linker);
-            (data_layout(&out), t.execute(&out, "[e.code_pointer(), e.__indirect_function_table.length]", "{}"))
+            (data_layout(&out), execute_with(&out, "[e.code_pointer(), e.__indirect_function_table.length]", "{}"))
         });
         assert_eq!(results[0], results[1], "{inputs:?}");
     }
@@ -307,7 +309,7 @@ fn tls_zeros_stay_in_the_tls_segment_as_in_wasm_ld() {
         let outs = LINKERS.map(|linker| t.link(&[&obj], &flags, linker));
         assert_eq!(segments(&outs[0]), segments(&outs[1]), "{flags:?}");
         if !flags.contains(&"--import-memory") {
-            assert_eq!(t.execute(&outs[0], "e.get()", "{}"), json!(15), "{flags:?}");
+            assert_eq!(execute_with(&outs[0], "e.get()", "{}"), json!(15), "{flags:?}");
         }
     }
 }
@@ -524,7 +526,7 @@ fn exports_follow_wasm_ld_symbol_order() {
         for inputs in [[&a, &b], [&b, &a]] {
             for mode in &modes {
                 let exports = LINKERS
-                    .map(|linker| node_json(&[], crate::w1_support::MODULE_EXPORTS, &[t.link(&inputs, mode, linker)]));
+                    .map(|linker| node_json(&[], crate::harness::MODULE_EXPORTS, &[t.link(&inputs, mode, linker)]));
                 assert_eq!(exports[0], exports[1], "{pic} {mode:?} {inputs:?}");
             }
         }
@@ -533,7 +535,7 @@ fn exports_follow_wasm_ld_symbol_order() {
 
 /// The global names of obj2yaml's name section.
 fn global_names(path: &Path) -> Vec<String> {
-    let yaml = tool("obj2yaml", &[path]);
+    let yaml = tool("obj2yaml", &[path]).stdout;
     let Some((_, rest)) = yaml.split_once("GlobalNames:") else { return Vec::new() };
     let names = rest.split("DataSegmentNames:").next().unwrap();
     names
@@ -563,7 +565,7 @@ fn non_pic_base_globals_are_globals_wasm_ld_names() {
         let all = [&["--export=get"][..], flags].concat();
         let results = LINKERS.map(|linker| {
             let out = t.link(&[&obj], &all, linker);
-            (global_names(&out), crate::w1_support::node(&[], js, &[&out]))
+            (global_names(&out), crate::harness::node(&[], js, &[&out]))
         });
         assert_eq!(results[0], results[1], "{flags:?}");
         let expected = if flags == ["--export-if-defined=__table_base"] { "__table_base" } else { "__memory_base" };

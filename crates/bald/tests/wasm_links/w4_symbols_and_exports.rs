@@ -2,7 +2,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::w4_support::{LINKERS, W4, execute, export_kinds, stderr};
+use crate::harness::{W, execute_with, export_kinds, run_command};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::{Linker, blob, cat, name, parts, read_u, section, u};
 use bald_test_support_wasm_reader::function_names;
 use serde_json::{Value, json};
@@ -19,7 +20,7 @@ fn linking_only(path: &Path, symbols: &[u8]) {
 /// exercise losing declarations as well as both allocation paths.
 #[test]
 fn many_common_symbols_keep_maxima_and_allocation_order() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     for count in [8usize, 9, 64] {
         let names: Vec<_> = (0..count).map(|i| format!("common{i:03}")).collect();
         let orders = [[&names[3..], &names[..3]].concat(), names.iter().rev().cloned().collect::<Vec<_>>()];
@@ -61,9 +62,9 @@ fn many_common_symbols_keep_maxima_and_allocation_order() {
             values.push(json!(end));
             for stage in [inputs.clone(), vec![t.partial(&inputs, &[], Linker::Bald)]] {
                 let out = t.link(&stage, &["--export-all"], Linker::Bald);
-                assert_eq!(execute(&out, &expression, "{}"), Value::Array(values.clone()), "{count} {first}");
+                assert_eq!(execute_with(&out, &expression, "{}"), Value::Array(values.clone()), "{count} {first}");
                 let zero = "new Uint8Array(e.memory.buffer,65536,e.__data_end.value-65536).every(x=>x===0)";
-                assert_eq!(execute(&out, zero, "{}"), true);
+                assert_eq!(execute_with(&out, zero, "{}"), true);
             }
         }
     }
@@ -71,7 +72,7 @@ fn many_common_symbols_keep_maxima_and_allocation_order() {
 
 #[test]
 fn common_and_absolute_symbols() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let symbol_object = |file: &str, flags: u32, rest: &[u8]| {
         let path = t.path(file);
         linking_only(&path, &cat(&[b"\x01\x01", &u(flags), b"\x06shared", rest]));
@@ -93,26 +94,26 @@ fn common_and_absolute_symbols() {
     let objects = vec![a.clone(), b, c];
     for inputs in [objects.clone(), vec![t.partial(&objects, &[], Linker::Bald)]] {
         let out = t.link(&inputs, &["--export=result", "--export=shared"], Linker::Bald);
-        assert_eq!(execute(&out, "[e.result(),e.shared.value%64]", "{}"), json!([42, 0]));
+        assert_eq!(execute_with(&out, "[e.result(),e.shared.value%64]", "{}"), json!([42, 0]));
     }
     let out = t.link(&[a, archive], &["--export=result"], Linker::Bald);
-    assert_eq!(execute(&out, "e.result()", "{}"), 42);
+    assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
     let d = symbol_object("absolute.o", 0x200, &cat(&[&u(0xffffffff), &u(42), b"\0"]));
     let a = t.obj("address", "extern char shared; int result(void) { return (unsigned long)&shared; }", &[]);
     let objects = vec![a, d];
     for inputs in [objects.clone(), vec![t.partial(&objects, &[], Linker::Bald)]] {
-        assert_eq!(execute(&t.link(&inputs, &["--export=result"], Linker::Bald), "e.result()", "{}"), 42);
+        assert_eq!(execute_with(&t.link(&inputs, &["--export=result"], Linker::Bald), "e.result()", "{}"), 42);
     }
 }
 
 #[test]
 fn forced_archive_symbol_and_conditional_export() {
-    let Some(t) = W4::new(&["llvm-ar"]) else { return };
+    let Some(t) = W::with(&["llvm-ar"]) else { return };
     let a = t.obj("a", "int result(void) { return 42; }", &[]);
     let b = t.obj("b", "int helper(void) { return 21; }", &[]);
     let archive = t.archive("force.a", &[b]);
     let flags = ["--export=result", "-uhelper", "--export-if-defined=helper"];
-    t.compare(&[a, archive], &flags, "[e.result(),e.helper()]", json!([42, 21]), "{}");
+    t.compare_with(&[a, archive], &flags, "[e.result(),e.helper()]", json!([42, 21]), "{}");
 }
 
 /// Both aliases name function zero. The first is weak and resolves to a
@@ -124,7 +125,7 @@ fn forced_archive_symbol_and_conditional_export() {
 /// bind the original body.
 #[test]
 fn explicit_export_resolves_first_function_alias() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let symbols = cat(&[b"\x02\0\x01\0", &name("first_alias"), b"\0\0\0", &name("result")]);
     let obj = t.path("export_alias.o");
     let provider = t.obj("strong_alias", "int first_alias(void){return 77;}", &[]);
@@ -144,11 +145,11 @@ fn explicit_export_resolves_first_function_alias() {
         .unwrap();
         for linker in LINKERS {
             let partial = t.path(&format!("export_alias.{linker:?}.o"));
-            let result = linker.command().arg("-r").arg(&obj).arg(&provider).arg("-o").arg(&partial).output().unwrap();
-            assert!(result.status.success(), "{}", stderr(&result));
+            let result = run_command(linker.command().arg("-r").arg(&obj).arg(&provider).arg("-o").arg(&partial));
+            assert!(result.ok(), "{}", result.stderr);
             for (inputs, merged) in [(vec![obj.clone(), provider.clone()], false), (vec![partial.clone()], true)] {
                 let out = t.link(&inputs, &["--export=result"], linker);
-                let actual = execute(
+                let actual = execute_with(
                     &out,
                     "Object.entries(e).filter(([k,v])=>typeof v==='function').map(([k,v])=>[k,v()])",
                     "{}",
@@ -172,7 +173,7 @@ fn functions(path: &Path) -> u32 {
 
 #[test]
 fn local_no_strip_retention_policy() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     for flags in [2u32, 0x80, 0x82, 0xa2] {
         let symbols = cat(&[
             b"\x03\0\0\0",
@@ -202,7 +203,7 @@ fn local_no_strip_retention_policy() {
         for inputs in [vec![obj.clone()], vec![t.partial(std::slice::from_ref(&obj), &[], Linker::Bald)]] {
             for strip in [&[][..], &["--strip-all"]] {
                 let out = t.link(&inputs, &[&["--export=result"], strip].concat(), Linker::Bald);
-                assert_eq!(execute(&out, "e.result()", "{}"), 42);
+                assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
                 assert_eq!(functions(&out), if flags & 0x80 != 0 { 2 } else { 1 }, "{flags:#x} {strip:?}");
             }
             // Without garbage collection, __wasm_call_ctors stays too, as in
@@ -219,7 +220,7 @@ fn local_no_strip_retention_policy() {
 
 #[test]
 fn function_names_preserve_first_alias_and_debug_override() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let symbols = cat(&[b"\x03\0\0\0", &name("first_alias"), b"\0\0\0", &name("result"), b"\0\0\x01", &name("dead")]);
     let base = cat(&[
         MAGIC,
@@ -234,7 +235,7 @@ fn function_names_preserve_first_alias_and_debug_override() {
         let extra = if debug { section(0, &cat(&[&name("name"), &names])) } else { Vec::new() };
         std::fs::write(&obj, cat(&[&base, &extra])).unwrap();
         let out = t.link(&[obj], &["--export=result"], Linker::Bald);
-        assert_eq!(execute(&out, "e.result()", "{}"), 42);
+        assert_eq!(execute_with(&out, "e.result()", "{}"), 42);
         // The actual name subsection, not linking symbols or exports.
         let expected = if debug { "debug_result" } else { "first_alias" };
         assert_eq!(function_names(&std::fs::read(&out).unwrap()), [(0, expected.to_owned())], "debug {debug}");
@@ -243,19 +244,19 @@ fn function_names_preserve_first_alias_and_debug_override() {
 
 #[test]
 fn conflicting_export_names() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj("a", "__attribute__((export_name(\"same\"))) int one(void) { return 1; }", &[]);
     let b = t.obj("b", "__attribute__((export_name(\"same\"))) int two(void) { return 2; }", &[]);
     let p = t.try_link(Linker::Bald, &[a, b], &[], &t.path("bad.wasm"));
-    assert!(!p.status.success());
-    assert!(stderr(&p).contains("conflicting export name"), "{}", stderr(&p));
+    assert!(!p.ok());
+    assert!(p.stderr.contains("conflicting export name"), "{}", p.stderr);
 }
 
 /// wasm-ld exports a function with an export name under that name alone, so
 /// two functions can swap names.
 #[test]
 fn export_name_replaces_the_symbol_name() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "renamed",
         "__attribute__((export_name(\"pretty\"))) int ugly(void) { return 7; }\
@@ -264,14 +265,14 @@ fn export_name_replaces_the_symbol_name() {
         &[],
     );
     let expected = json!([["a", "b", "memory", "pretty"], 7, 2, 1]);
-    t.compare(&[a], &[], "[Object.keys(e).sort(), e.pretty(), e.a(), e.b()]", expected, "{}");
+    t.compare_with(&[a], &[], "[Object.keys(e).sort(), e.pretty(), e.a(), e.b()]", expected, "{}");
 }
 
 /// `--export`, `--export-if-defined` and `--export-all` do not export it
 /// under its symbol name either.
 #[test]
 fn export_name_replaces_the_symbol_name_named_by_export_flags() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "renamed_flags",
         "__attribute__((export_name(\"pretty\"))) int ugly(void) { return 7; } int other(void) { return 2; }",
@@ -279,7 +280,7 @@ fn export_name_replaces_the_symbol_name_named_by_export_flags() {
     );
     for flag in ["--export=ugly", "--export-if-defined=ugly", "--export-all"] {
         let expression = "[Object.keys(e).includes('ugly'), e.pretty()]";
-        t.compare(std::slice::from_ref(&a), &[flag], expression, json!([false, 7]), "{}");
+        t.compare_with(std::slice::from_ref(&a), &[flag], expression, json!([false, 7]), "{}");
     }
 }
 
@@ -287,7 +288,7 @@ fn export_name_replaces_the_symbol_name_named_by_export_flags() {
 /// `__indirect_function_table` when the module has a table, as in wasm-ld.
 #[test]
 fn exports_name_the_stack_pointer_and_table() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let framed = t.obj(
         "sp_framed",
         "int f(int i) { volatile char b[64]; b[i] = i; return b[i]; } int (*fp)(int) = f; int g(void) { return fp(3); }",
@@ -307,7 +308,7 @@ fn exports_name_the_stack_pointer_and_table() {
                 .iter()
                 .map(|&linker| {
                     let p = t.try_link(linker, std::slice::from_ref(obj), &flags, &out);
-                    p.status.success().then(|| export_kinds(&out))
+                    p.ok().then(|| export_kinds(&out))
                 })
                 .collect();
             assert_eq!(seen[0], seen[1], "{obj:?} {option}");
@@ -324,7 +325,7 @@ fn exports_name_the_stack_pointer_and_table() {
 /// only when the inputs allow mutable globals; it is defined either way.
 #[test]
 fn export_dynamic_and_export_all_export_the_stack_pointer() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     for cflags in [&[][..], &["-mno-mutable-globals"]] {
         let leaf = t.obj("sp_export_leaf", "int f(int x) { return x + 1; }", cflags);
         for flags in [&["--export-dynamic"][..], &["--export-all"], &["--export-dynamic", "--export=__stack_pointer"]] {
@@ -352,7 +353,7 @@ fn export_dynamic_and_export_all_export_the_stack_pointer() {
 /// reactor's `_initialize`) calls it.
 #[test]
 fn reactor_initialize_keeps_constructors_hidden() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let reactor = t.obj(
         "reactor",
         "int n; __attribute__((constructor)) static void init(void) { n += 1; }\
@@ -366,24 +367,24 @@ fn reactor_initialize_keeps_constructors_hidden() {
     ] {
         let flags = [&["--export=get", "--export=_initialize"], extra].concat();
         let expression = "[Object.keys(e).sort(), (e._initialize(), e.get())]";
-        t.compare(std::slice::from_ref(&reactor), &flags, expression, json!([keys, 1]), "{}");
+        t.compare_with(std::slice::from_ref(&reactor), &flags, expression, json!([keys, 1]), "{}");
     }
 }
 
 #[test]
 fn command_destructor_wrapper() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a =
         t.obj("a", "volatile int x; void __wasm_call_dtors(void) { x+=21; } int result(int n) { return x+n; }", &[]);
-    t.compare(&[a], &["--export=result"], "[e.result(0),e.result(0),e.result(0)]", json!([0, 21, 42]), "{}");
+    t.compare_with(&[a], &["--export=result"], "[e.result(0),e.result(0),e.result(0)]", json!([0, 21, 42]), "{}");
 }
 
 #[test]
 fn unused_unsupported_archive_member() {
-    let Some(t) = W4::new(&["llvm-ar"]) else { return };
+    let Some(t) = W::with(&["llvm-ar"]) else { return };
     let a = t.obj("a", "extern int helper(void); int result(void) { return helper(); }", &[]);
     let b = t.obj("b", "int helper(void) { return 42; }", &[]);
     let c = t.obj("unsupported", "int unused(void) { return 0; }", &["--target=wasm64-unknown-unknown"]);
     let archive = t.archive("liblazy.a", &[c, b]);
-    assert_eq!(execute(&t.link(&[a, archive], &["--export=result"], Linker::Bald), "e.result()", "{}"), 42);
+    assert_eq!(execute_with(&t.link(&[a, archive], &["--export=result"], Linker::Bald), "e.result()", "{}"), 42);
 }

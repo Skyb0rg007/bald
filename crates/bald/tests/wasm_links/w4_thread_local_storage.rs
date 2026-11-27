@@ -1,5 +1,6 @@
 #![cfg(target_os = "linux")]
-use crate::w4_support::{LINKERS, W4, custom_sections, execute, node, stderr};
+use crate::harness::{W, custom_sections, execute_with, node_json};
+use bald_test_support_wasm_objects::LINKERS;
 use bald_test_support_wasm_objects::Linker;
 use serde_json::json;
 
@@ -7,7 +8,7 @@ use serde_json::json;
 /// with or without shared memory.
 #[test]
 fn tls_export_is_tls_offset() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.obj(
         "tls_export",
         "int pad=1; _Thread_local int first=1; _Thread_local int tv=7;
@@ -20,8 +21,8 @@ fn tls_export_is_tls_offset() {
         for linker in LINKERS {
             let flags = [memory, &["--export=get", "--export=address", "--export=base", "--export=tv"]].concat();
             let out = t.link(std::slice::from_ref(&obj), &flags, linker);
-            assert_eq!(execute(&out, "e.get()", "{}"), 9, "{memory:?} {linker:?}");
-            let pair = execute(&out, "[e.address()-e.base(),e.tv.value]", "{}");
+            assert_eq!(execute_with(&out, "e.get()", "{}"), 9, "{memory:?} {linker:?}");
+            let pair = execute_with(&out, "[e.address()-e.base(),e.tv.value]", "{}");
             assert_eq!(pair[1], pair[0], "{memory:?} {linker:?}");
             assert!(pair[1].as_i64().unwrap() < 8, "{memory:?} {linker:?}");
         }
@@ -30,7 +31,7 @@ fn tls_export_is_tls_offset() {
 
 #[test]
 fn tls_relocation_against_non_tls_data() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let obj = t.assembled(
         "tls_non_tls",
         r#"
@@ -70,13 +71,13 @@ x:
     for linker in LINKERS {
         let flags = ["--export=result", "--shared-memory", "--max-memory=131072"];
         let failed = t.try_link(linker, std::slice::from_ref(&obj), &flags, &t.path("tls-non-tls.wasm"));
-        assert!(!failed.status.success(), "{linker:?}");
+        assert!(!failed.ok(), "{linker:?}");
         assert!(
-            stderr(&failed).contains(
+            failed.stderr.contains(
                 "relocation R_WASM_MEMORY_ADDR_TLS_SLEB cannot be used against `x` in non-TLS section: .data"
             ),
             "{linker:?}: {}",
-            stderr(&failed)
+            failed.stderr
         );
         t.link(std::slice::from_ref(&obj), &["--export=result"], linker);
     }
@@ -84,13 +85,13 @@ x:
 
 #[test]
 fn tls_in_unshared_memory() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let a = t.obj(
         "a",
         "_Thread_local int value=21; int result(void) { return value*2; }",
         &["-matomics", "-mbulk-memory", "-ftls-model=local-exec"],
     );
-    assert_eq!(execute(&t.link(&[a], &["--export=result"], Linker::Bald), "e.result()", "{}"), 42);
+    assert_eq!(execute_with(&t.link(&[a], &["--export=result"], Linker::Bald), "e.result()", "{}"), 42);
 }
 
 const PIC_TLS_LOADER: &str = r#"
@@ -129,7 +130,7 @@ console.log(JSON.stringify(results));"#;
 /// module in one memory each find their own TLS at any pair of bases.
 #[test]
 fn pic_tls_without_shared_memory() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let source = "
         int normal = 7;
         _Thread_local int first = 1;
@@ -159,7 +160,7 @@ fn pic_tls_without_shared_memory() {
             // The TLS block follows `normal` (and its alignment) in each
             // module's data.
             let offset = if wide { 8 } else { 4 };
-            let results = node(&PIC_TLS_LOADER.replace("WIDE", &wide.to_string()), &[&main, &side]);
+            let results = node_json(&[], &PIC_TLS_LOADER.replace("WIDE", &wide.to_string()), &[&main, &side]);
             let row = json!([8, 8, 2, 3, 2, 7, 7, 8, offset, offset, true, true, true, true]);
             assert_eq!(results, json!([row, row, row, row]), "wide {wide} {inputs:?}");
         }
@@ -168,7 +169,7 @@ fn pic_tls_without_shared_memory() {
 
 #[test]
 fn tls_only_pic_active_data() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     for wide in [false, true] {
         if wide && !bald_test_support_wasm_objects::node_runs_wasm64() {
             continue;
@@ -192,7 +193,7 @@ fn tls_only_pic_active_data() {
                     let output = t.link(&inputs, &flags, Linker::Bald);
                     let expression = "[a.get(),b.get(),Number(a.address())-4096,Number(b.address())-8192]";
                     assert_eq!(
-                        t.shared_execute(&output, expression, wide, 0x55),
+                        t.shared_execute(&output, expression, "{}", wide, 0x55),
                         json!([42, 42, 0, 0]),
                         "{wide} {visibility} {inputs:?} {mode}"
                     );
@@ -247,17 +248,17 @@ value:
 /// address, like any data GOT entry.
 #[test]
 fn tls_features() {
-    let Some(t) = W4::new(&[]) else { return };
+    let Some(t) = W::new() else { return };
     let featureless = t.assembled("tls_featureless", TLS_FEATURE_SOURCE, &[]);
     for mode in [&[][..], &["--pie"], &["--shared"]] {
         for linker in LINKERS {
             let flags = [mode, &["--export-all"]].concat();
             let failed =
                 t.try_link(linker, std::slice::from_ref(&featureless), &flags, &t.path("tls-featureless.wasm"));
-            assert!(!failed.status.success(), "{mode:?} {linker:?}");
+            assert!(!failed.ok(), "{mode:?} {linker:?}");
             for feature in ["bulk-memory", "atomics"] {
                 let message = format!("'{feature}' feature must be used in order to use thread-local storage");
-                assert!(stderr(&failed).contains(&message), "{mode:?} {linker:?}: {}", stderr(&failed));
+                assert!(failed.stderr.contains(&message), "{mode:?} {linker:?}: {}", failed.stderr);
             }
             for allow in ["--extra-features=atomics,bulk-memory", "--no-check-features"] {
                 t.link(std::slice::from_ref(&featureless), &[&flags[..], &[allow]].concat(), linker);
@@ -280,7 +281,7 @@ fn tls_features() {
             let imports =
                 format!("{{env:{{memory:new WebAssembly.Memory({{initial:1}}),__memory_base:{base},__table_base:0}}}}");
             assert_eq!(
-                execute(&out, "[e.get(), e.through_got(), e.__tls_base.value]", &imports),
+                execute_with(&out, "[e.get(), e.through_got(), e.__tls_base.value]", &imports),
                 json!([42, 42, base]),
                 "{mode} {base}"
             );
