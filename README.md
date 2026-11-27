@@ -135,14 +135,15 @@ Rights Assignment, effective at next sign-in).
 Supported libraries: `bald-call-graph-sort`, `bald-msvc-demangle`,
 `bald-itanium-demangle`, `bald-eh-frame-read`, `bald-elf-relr`,
 `bald-coff-directives`, `bald-wasm-sections`, and the linker frontends below
-with their option/error crates. Other crates are internal and their APIs will
-break. Every crate follows [Semantic Versioning](https://semver.org/) from
+with their option crate, `bald-link-api`. Other crates are internal and their
+APIs will break. Every crate follows [Semantic Versioning](https://semver.org/) from
 `1.0.0` and is versioned independently.
 
 `bald-lib`, `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib` and `bald-wasm-lib`
 expose the same synchronous `link` API and re-export what it names: host
-controls are `LinkOptions` (from `bald-link-api`) and errors are `Error` (from
-`bald-error`), with a stable `kind()`.
+controls are `LinkOptions` (from `bald-link-api`) and errors are `Error`, with
+a stable `kind()`. Name them through the linker crate: the crate defining
+`Error` is internal.
 
 ```rust,no_run
 use bald_elf_lib::LinkOptions;
