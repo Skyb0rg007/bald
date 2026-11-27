@@ -148,11 +148,7 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-for suite in test-correctness-fourth-ten-elf.py test-correctness-f204.py \
-             test-correctness-depfiles.py test-correctness-fifth-gc.py \
-             test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
-             test-correctness-fifth-search.py test-correctness-fifth-output.py \
-             test-correctness-sixth-elf.py; do
+for suite in test-correctness-f204.py test-correctness-depfiles.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
 python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
@@ -200,7 +196,6 @@ echo
 
 echo "== PE relocation verifier =="
 uv run --managed-python --script scripts/test-verify-coff-relocs.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-sixth-elf.py target/release/bald || exit 1
 with_pinned_gnu_ld uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
 echo

@@ -9,6 +9,7 @@ mod native_filename_bytes;
 mod native_links;
 mod native_pe_identities;
 mod native_search_and_report_paths;
+mod output_destination_identities;
 mod output_interrupt_registration;
 mod output_path_is_a_directory;
 mod quick_exit_mapped_inputs;

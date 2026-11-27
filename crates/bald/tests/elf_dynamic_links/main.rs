@@ -63,6 +63,7 @@ mod protected_relative_addresses_and_absolute_words;
 mod realistic_c_programs;
 mod relocation_dynamic_tls_sweep;
 mod riscv_loongarch_canonical_plt_policy;
+mod run_path_sources_and_transitive_providers;
 mod shared_common_alignment_and_nobits_relro;
 mod shared_export_controls;
 mod shared_library_warnings;

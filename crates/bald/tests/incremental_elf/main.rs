@@ -19,6 +19,7 @@ mod metadata_after_edits;
 mod nobits_sections;
 mod requested_reports;
 mod size_dependencies;
+mod size_observers_folds_and_branch_graphs;
 mod symbol_sizes;
 mod synthetic_contents;
 mod transform_composition;

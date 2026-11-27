@@ -25,6 +25,7 @@ mod gnu_testsuite_followups;
 mod gnu_warning_switches;
 mod ibt_landing_pads;
 mod icf_gc_symbol_ranks;
+mod library_directory_precedence;
 mod library_discovery;
 mod library_search_probing;
 mod library_search_state;
