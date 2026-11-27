@@ -29,8 +29,15 @@ fn sections(image: &Image<'_>, object: &bald_input_types::ObjectFile<'_>, lld: b
             return Err(format!("unknown section type {:#x}", { section.sh_type }));
         }
         let name = object.section_name(section);
-        if let Some(output) = image.elf.find(name).filter(|_| !name.is_empty())
-            && !bald_elf_section_contracts::types_compatible(image.elf.sections[output].kind, section.sh_type)
+        // The markers the link reads and leaves out are PROGBITS in every
+        // object a compiler or assembler writes: one of a type that cannot
+        // join those clashes with another input's, which the image, where
+        // the marker is not, cannot tell.
+        let marker = matches!(name, b".note.GNU-stack" | b".note.GNU-split-stack" | b".note.GNU-no-split-stack");
+        if marker && !bald_elf_section_contracts::types_compatible(bald_elf_types::SHT_PROGBITS, section.sh_type)
+            || image.elf.find(name).filter(|_| !name.is_empty()).is_some_and(|output| {
+                !bald_elf_section_contracts::types_compatible(image.elf.sections[output].kind, section.sh_type)
+            })
         {
             return Err(format!("section type mismatch for {}", String::from_utf8_lossy(name)));
         }
