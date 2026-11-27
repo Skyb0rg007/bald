@@ -185,22 +185,23 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             .map_or(0, |index| objects.len() + index + 1)
     };
     for section in out_secs {
-        let (slots, prefix, width): (Vec<NameId>, &str, u64) = match section.section_kind() {
-            bald_macho_types::SectionKind::Stubs => (stub_names.to_vec(), "", u64::from(section.reserved2).max(1)),
-            bald_macho_types::SectionKind::Got => {
-                (got_names.iter().chain(local_got_names).copied().collect(), "non-lazy-pointer-to-local: ", 8)
-            }
-            bald_macho_types::SectionKind::ThreadPtrs => (tlvp_names.to_vec(), "thread-local-pointer: ", 8),
-            bald_macho_types::SectionKind::UnwindInfo if section.size != 0 => {
-                syms.push((section.addr, section.size, 0, "compact unwind info".into()));
-                continue;
-            }
-            bald_macho_types::SectionKind::StubHelper if section.size != 0 => {
-                syms.push((section.addr, section.size, 0, "stub helper".into()));
-                continue;
-            }
-            _ => continue,
-        };
+        let (slots, prefix, width): (Vec<NameId>, &str, u64) =
+            match bald_macho_types::SectionKind::of(&section.sectname) {
+                bald_macho_types::SectionKind::Stubs => (stub_names.to_vec(), "", u64::from(section.reserved2).max(1)),
+                bald_macho_types::SectionKind::Got => {
+                    (got_names.iter().chain(local_got_names).copied().collect(), "non-lazy-pointer-to-local: ", 8)
+                }
+                bald_macho_types::SectionKind::ThreadPtrs => (tlvp_names.to_vec(), "thread-local-pointer: ", 8),
+                bald_macho_types::SectionKind::UnwindInfo if section.size != 0 => {
+                    syms.push((section.addr, section.size, 0, "compact unwind info".into()));
+                    continue;
+                }
+                bald_macho_types::SectionKind::StubHelper if section.size != 0 => {
+                    syms.push((section.addr, section.size, 0, "stub helper".into()));
+                    continue;
+                }
+                _ => continue,
+            };
         for (index, name) in slots.into_iter().enumerate() {
             syms.push((
                 section.addr + index as u64 * width,

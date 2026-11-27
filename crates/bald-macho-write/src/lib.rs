@@ -31,7 +31,7 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
     let text_section = input
         .out_secs
         .iter()
-        .position(|section| section.segment() == bald_macho_types::Segment::Text && section.sectname == "__text")
+        .position(|section| section.in_segment(bald_macho_types::Segment::Text) && section.sectname == "__text")
         .map(|index| output_section_number(input, OutputSectionId::from_usize_unchecked(index)))
         .transpose()?
         .unwrap_or(0);

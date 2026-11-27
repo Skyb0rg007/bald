@@ -33,13 +33,15 @@ pub struct OutSect {
 }
 
 impl OutSect {
+    /// Whether the section is in `segment`, by its segment name.
     #[inline]
-    pub fn segment(&self) -> bald_macho_types::Segment {
-        bald_macho_types::Segment::of(&self.segname)
+    pub fn in_segment(&self, segment: bald_macho_types::Segment) -> bool {
+        segment.is(&self.segname)
     }
+    /// Whether the section is a `kind` one, by its name.
     #[inline]
-    pub fn section_kind(&self) -> bald_macho_types::SectionKind {
-        bald_macho_types::SectionKind::of(&self.sectname)
+    pub fn is_section(&self, kind: bald_macho_types::SectionKind) -> bool {
+        kind.is(&self.sectname)
     }
 }
 
@@ -174,7 +176,7 @@ pub fn append_debug_map(
 ) -> Result<()> {
     let mut oso_paths = bald_macho_debug::OsoPathResolver::default();
     for (oi, obj) in objects.iter().enumerate() {
-        if !obj.sections.iter().any(|s| s.segment() == bald_macho_types::Segment::Dwarf) {
+        if !obj.sections.iter().any(|s| s.in_segment(bald_macho_types::Segment::Dwarf)) {
             continue;
         }
         // Where the compile unit says it came from; the object's own path is

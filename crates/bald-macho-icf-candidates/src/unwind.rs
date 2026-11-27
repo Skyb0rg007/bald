@@ -49,7 +49,7 @@ pub(crate) fn scan(
     let mut boundaries = Vec::new();
     let mut first_boundary = None;
     let mut orders = Vec::new();
-    for section in object.sections.iter().filter(|s| s.section_kind() == bald_macho_types::SectionKind::CompactUnwind) {
+    for section in object.sections.iter().filter(|s| s.is_section(bald_macho_types::SectionKind::CompactUnwind)) {
         let bytes = object.section_bytes(section);
         // Ordinary frames need just two exact scalars. Walk their function
         // relocations directly, without building exception records or targets.

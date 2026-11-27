@@ -6,8 +6,7 @@ use bald_macho_input::MachoObject;
 pub fn present(objects: &[MachoObject]) -> bool {
     objects.iter().any(|o| {
         o.sections.iter().any(|s| {
-            s.segment() == bald_macho_types::Segment::Llvm
-                && s.section_kind() == bald_macho_types::SectionKind::CgProfile
+            s.in_segment(bald_macho_types::Segment::Llvm) && s.is_section(bald_macho_types::SectionKind::CgProfile)
         })
     })
 }
@@ -28,7 +27,7 @@ enum Atom {
 /// order for head-density ties. Other inputs return before changing `visit`.
 pub fn order(object: &MachoObject<'_>, visit: &mut [AtomId], prefix: usize, cap: u64) -> Option<()> {
     let mut profiles = object.sections.iter().filter(|s| {
-        s.segment() == bald_macho_types::Segment::Llvm && s.section_kind() == bald_macho_types::SectionKind::CgProfile
+        s.in_segment(bald_macho_types::Segment::Llvm) && s.is_section(bald_macho_types::SectionKind::CgProfile)
     });
     let profile = profiles.next()?;
     if profiles.next().is_some() {

@@ -379,7 +379,7 @@ fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
     has_objc_class(object)
         || object.sections.iter().any(|section| {
             matches!(section.sectname.as_str(), "__objc_classlist" | "__objc_catlist")
-                || (section.segment() == bald_macho_types::Segment::Text && section.sectname.starts_with("__swift"))
+                || (section.in_segment(bald_macho_types::Segment::Text) && section.sectname.starts_with("__swift"))
         })
 }
 

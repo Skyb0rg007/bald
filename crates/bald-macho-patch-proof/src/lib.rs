@@ -259,12 +259,10 @@ fn patch_object<'input>(
         // atoms: compact unwind is consumed, frames may be pruned, and all
         // but the first Objective-C image-info record are coalesced away.
         // Their edits must run the corresponding planner and validation.
-        if matches!(
-            section.section_kind(),
-            bald_macho_types::SectionKind::CompactUnwind
-                | bald_macho_types::SectionKind::EhFrame
-                | bald_macho_types::SectionKind::ObjcImageInfo
-        ) {
+        if section.is_section(bald_macho_types::SectionKind::CompactUnwind)
+            || section.is_section(bald_macho_types::SectionKind::EhFrame)
+            || section.is_section(bald_macho_types::SectionKind::ObjcImageInfo)
+        {
             return Err(format!("changed {} metadata needs regenerated tables", section.sectname));
         }
         let windows_now = window_bytes(object, section);

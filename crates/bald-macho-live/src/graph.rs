@@ -157,14 +157,14 @@ pub fn add_dependencies(
 ) {
     let object = &objects[source.object().index()];
     let section = &object.sections[source.section().index()];
-    match section.section_kind() {
+    // Per atom: compare the two names directly rather than classify.
+    if section.is_section(bald_macho_types::SectionKind::EhFrame) {
         // The table remains available for emission, but only live FDEs
         // reach its personality and LSDA references (see unwind edges).
-        bald_macho_types::SectionKind::EhFrame => {}
-        bald_macho_types::SectionKind::CompactUnwind => {
-            add_compact_unwind_dependencies(object, source.object(), definitions, object_names, section, dependencies)
-        }
-        _ => add_section_dependencies(object, source.object(), definitions, object_names, section, dependencies),
+    } else if section.is_section(bald_macho_types::SectionKind::CompactUnwind) {
+        add_compact_unwind_dependencies(object, source.object(), definitions, object_names, section, dependencies)
+    } else {
+        add_section_dependencies(object, source.object(), definitions, object_names, section, dependencies)
     }
 }
 

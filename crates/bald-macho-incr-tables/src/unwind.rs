@@ -63,8 +63,8 @@ pub fn rewrite(
     frames: &[(u64, Vec<u8>)],
 ) -> Result<(), String> {
     let Some(out) = (mini.out_secs.iter()).position(|section| {
-        section.segment() == bald_macho_types::Segment::Text
-            && section.section_kind() == bald_macho_types::SectionKind::UnwindInfo
+        section.in_segment(bald_macho_types::Segment::Text)
+            && section.is_section(bald_macho_types::SectionKind::UnwindInfo)
     }) else {
         return Ok(());
     };
@@ -88,10 +88,8 @@ pub fn rewrite(
         // Resolve each pointer once, rather than scanning the symbol table
         // once per handler. Extern relocations need no cache or symbol scan.
         let mut local_personalities = FxHashSet::default();
-        for section in object
-            .sections
-            .iter()
-            .filter(|section| section.section_kind() == bald_macho_types::SectionKind::CompactUnwind)
+        for section in
+            object.sections.iter().filter(|section| section.is_section(bald_macho_types::SectionKind::CompactUnwind))
         {
             for relocation in section.relocs.iter().filter(|r| r.r_address % 32 == 16) {
                 let symbol = if relocation.is_extern() {
@@ -131,8 +129,8 @@ pub fn rewrite(
     // `__eh_frame`, which DWARF-mode entries carry.
     let eh_frame = (mini.out_secs.iter())
         .find(|section| {
-            section.segment() == bald_macho_types::Segment::Text
-                && section.section_kind() == bald_macho_types::SectionKind::EhFrame
+            section.in_segment(bald_macho_types::Segment::Text)
+                && section.is_section(bald_macho_types::SectionKind::EhFrame)
         })
         .map_or(0, |section| section.addr);
     let mut fde_offsets: Vec<Fde> = (frames.iter())

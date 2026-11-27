@@ -647,6 +647,25 @@ pub enum Segment {
 }
 
 impl Segment {
+    /// The segment's name; none for [`Segment::Other`].
+    pub const fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Text => "__TEXT",
+            Self::Ld => "__LD",
+            Self::Llvm => "__LLVM",
+            Self::Dwarf => "__DWARF",
+            Self::Other => return None,
+        })
+    }
+    /// Whether `segname` is this segment's: one comparison for a named one.
+    #[inline]
+    pub fn is(self, segname: &str) -> bool {
+        match self.name() {
+            Some(name) => segname == name,
+            None => Self::of(segname) == Self::Other,
+        }
+    }
+    #[inline]
     pub fn of(segname: &str) -> Self {
         match segname {
             "__TEXT" => Self::Text,
@@ -679,6 +698,35 @@ pub enum SectionKind {
 }
 
 impl SectionKind {
+    /// The section's name; none for [`SectionKind::Other`].
+    pub const fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Self::CompactUnwind => "__compact_unwind",
+            Self::EhFrame => "__eh_frame",
+            Self::ObjcImageInfo => "__objc_imageinfo",
+            Self::ModInitFunc => "__mod_init_func",
+            Self::ModTermFunc => "__mod_term_func",
+            Self::InitOffsets => "__init_offsets",
+            Self::CgProfile => "__cg_profile",
+            Self::Stubs => "__stubs",
+            Self::StubHelper => "__stub_helper",
+            Self::ObjcStubs => "__objc_stubs",
+            Self::Got => "__got",
+            Self::ThreadPtrs => "__thread_ptrs",
+            Self::UnwindInfo => "__unwind_info",
+            Self::Other => return None,
+        })
+    }
+    /// Whether `sectname` is this kind's: one comparison for a named kind,
+    /// so hot per-atom checks cost what comparing the name did.
+    #[inline]
+    pub fn is(self, sectname: &str) -> bool {
+        match self.name() {
+            Some(name) => sectname == name,
+            None => Self::of(sectname) == Self::Other,
+        }
+    }
+    #[inline]
     pub fn of(sectname: &str) -> Self {
         match sectname {
             "__compact_unwind" => Self::CompactUnwind,
@@ -696,5 +744,39 @@ impl SectionKind {
             "__unwind_info" => Self::UnwindInfo,
             _ => Self::Other,
         }
+    }
+}
+
+#[cfg(test)]
+mod segment_and_section_names {
+    use super::{SectionKind, Segment};
+
+    #[test]
+    fn names_round_trip() {
+        use SectionKind as K;
+        let kinds = [
+            K::CompactUnwind,
+            K::EhFrame,
+            K::ObjcImageInfo,
+            K::ModInitFunc,
+            K::ModTermFunc,
+            K::InitOffsets,
+            K::CgProfile,
+            K::Stubs,
+            K::StubHelper,
+            K::ObjcStubs,
+            K::Got,
+            K::ThreadPtrs,
+            K::UnwindInfo,
+        ];
+        for kind in kinds {
+            assert_eq!(SectionKind::of(kind.name().unwrap()), kind);
+            assert!(kind.is(kind.name().unwrap()) && !kind.is("__text"));
+        }
+        for segment in [Segment::Text, Segment::Ld, Segment::Llvm, Segment::Dwarf] {
+            assert_eq!(Segment::of(segment.name().unwrap()), segment);
+        }
+        assert!(SectionKind::Other.is("__text") && !SectionKind::Other.is("__got"));
+        assert!(Segment::Other.is("__DATA") && !Segment::Other.is("__TEXT"));
     }
 }

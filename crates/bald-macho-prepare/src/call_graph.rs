@@ -78,8 +78,7 @@ pub fn order(
             })
         };
         for section in object.sections.iter().filter(|s| {
-            s.segment() == bald_macho_types::Segment::Llvm
-                && s.section_kind() == bald_macho_types::SectionKind::CgProfile
+            s.in_segment(bald_macho_types::Segment::Llvm) && s.is_section(bald_macho_types::SectionKind::CgProfile)
         }) {
             let data = object.section_bytes(section);
             ensure!(data.len().is_multiple_of(16), "{}: malformed Mach-O call-graph profile", object.name);

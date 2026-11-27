@@ -145,10 +145,10 @@ pub fn literal_index(
 
 /// Sections a link never places: they feed the linker's own tables.
 pub fn skipped(section: &bald_macho_input::MachoSection) -> bool {
-    matches!(
-        section.segment(),
-        bald_macho_types::Segment::Ld | bald_macho_types::Segment::Dwarf | bald_macho_types::Segment::Llvm
-    ) || section.section_kind() == bald_macho_types::SectionKind::CompactUnwind
+    (section.in_segment(bald_macho_types::Segment::Ld)
+        || section.in_segment(bald_macho_types::Segment::Dwarf)
+        || section.in_segment(bald_macho_types::Segment::Llvm))
+        || section.is_section(bald_macho_types::SectionKind::CompactUnwind)
         || section.is_addrsig()
 }
 

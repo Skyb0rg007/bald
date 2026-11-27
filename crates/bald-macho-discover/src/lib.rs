@@ -135,11 +135,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     };
     let ordinary_section_live = |object, section, sec: &bald_macho_input::MachoSection| {
         // Compact-unwind records have their own function-level filter below.
-        sec.section_kind() != bald_macho_types::SectionKind::CompactUnwind
-            && !matches!(
-                sec.segment(),
-                bald_macho_types::Segment::Ld | bald_macho_types::Segment::Llvm | bald_macho_types::Segment::Dwarf
-            )
+        !sec.is_section(bald_macho_types::SectionKind::CompactUnwind)
+            && !(sec.in_segment(bald_macho_types::Segment::Ld)
+                || sec.in_segment(bald_macho_types::Segment::Llvm)
+                || sec.in_segment(bald_macho_types::Segment::Dwarf))
             && !sec.is_addrsig()
             && live.is_none_or(|sections| sections.get(AtomId::from_indices_unchecked(object, section)) == Some(true))
     };
@@ -467,12 +466,12 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             let mut lsdas = 0usize;
             let mut personalities: Vec<(NameId, SymbolId)> = Vec::new();
             for sec in &obj.sections {
-                if sec.section_kind() == bald_macho_types::SectionKind::EhFrame {
+                if sec.is_section(bald_macho_types::SectionKind::EhFrame) {
                     // A function with only an FDE gets a DWARF-mode entry,
                     // and its end an encoding-0 one.
                     entries += 2 * fde_count(obj.section_bytes(sec));
                 }
-                if sec.section_kind() != bald_macho_types::SectionKind::CompactUnwind {
+                if !sec.is_section(bald_macho_types::SectionKind::CompactUnwind) {
                     continue;
                 }
                 let record_count = (sec.size / 32) as usize;

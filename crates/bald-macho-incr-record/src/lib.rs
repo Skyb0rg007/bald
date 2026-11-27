@@ -25,9 +25,9 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         .flat_map(|(object_index, object)| {
             (object.sections.iter().enumerate()).filter_map(move |(atom_index, atom)| {
                 let id = AtomId::from_indices_unchecked(object_index, atom_index);
-                (atom.segment() == bald_macho_types::Segment::Text
-                    && atom.section_kind() == bald_macho_types::SectionKind::EhFrame)
-                    .then_some((id, atom.size))
+                (atom.in_segment(bald_macho_types::Segment::Text)
+                    && atom.is_section(bald_macho_types::SectionKind::EhFrame))
+                .then_some((id, atom.size))
             })
         })
         .filter(|&(id, _)| source.placements.get(id).is_some() && !folded.contains(&id))
@@ -194,7 +194,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
     // The stub and GOT tables are the linker's own: their used slots end
     // at the last one assigned.
     for (index, section) in link.sections.iter().enumerate() {
-        let (slots, width): (Vec<u64>, u64) = match section.section_kind() {
+        let (slots, width): (Vec<u64>, u64) = match bald_macho_types::SectionKind::of(&section.sectname) {
             bald_macho_types::SectionKind::Stubs => (
                 (link.imports.stub.values().chain(link.imports.weak_stub.values()).copied()).collect(),
                 u64::from(section.reserved2.max(1)),

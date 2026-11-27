@@ -51,13 +51,12 @@ pub fn splittable(sec: &MachoSection) -> bool {
 /// Unwind records and literal pointer tables remain indivisible here.
 #[doc(hidden)]
 fn can_split(sec: &MachoSection) -> bool {
-    if sec.size == 0 || sec.segment() == bald_macho_types::Segment::Ld {
+    if sec.size == 0 || sec.in_segment(bald_macho_types::Segment::Ld) {
         return false;
     }
-    if matches!(
-        sec.section_kind(),
-        bald_macho_types::SectionKind::CompactUnwind | bald_macho_types::SectionKind::EhFrame
-    ) {
+    if sec.is_section(bald_macho_types::SectionKind::CompactUnwind)
+        || sec.is_section(bald_macho_types::SectionKind::EhFrame)
+    {
         return false;
     }
     if sec.sect_type() == S_LITERAL_POINTERS {
@@ -226,7 +225,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                 || (!subsections
                     && !(sec.is_zerofill() && sec.size > i32::MAX as u64)
                     && !matches!(sec.sect_type(), 0x2 | S_4BYTE_LITERALS | S_8BYTE_LITERALS | S_16BYTE_LITERALS))
-                || (keep_lsda && sec.segment() == bald_macho_types::Segment::Text && sec.sectname == "__gcc_except_tab")
+                || (keep_lsda && sec.in_segment(bald_macho_types::Segment::Text) && sec.sectname == "__gcc_except_tab")
                 // A malformed field crossing a descriptor boundary is valid
                 // at section scope. Keep that scope when atomizing TLV data.
                 || (sec.sect_type() == bald_macho_types::S_THREAD_LOCAL_VARIABLES

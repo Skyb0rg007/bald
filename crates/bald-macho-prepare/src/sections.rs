@@ -134,8 +134,8 @@ fn merge_impl<const ROUTED: bool>(
     let frames: u64 = (kept.iter())
         .filter(|kept| {
             let section = &objects[kept.atom.object().index()].sections[kept.atom.section().index()];
-            section.segment() == bald_macho_types::Segment::Text
-                && section.section_kind() == bald_macho_types::SectionKind::EhFrame
+            section.in_segment(bald_macho_types::Segment::Text)
+                && section.is_section(bald_macho_types::SectionKind::EhFrame)
         })
         .map(|kept| kept.size)
         .sum();
@@ -214,8 +214,8 @@ fn should_skip(
     atom: AtomId,
 ) -> bool {
     use bald_macho_types::Segment;
-    matches!(section.segment(), Segment::Ld | Segment::Llvm | Segment::Dwarf)
-        || section.section_kind() == bald_macho_types::SectionKind::CompactUnwind
+    (section.in_segment(Segment::Ld) || section.in_segment(Segment::Llvm) || section.in_segment(Segment::Dwarf))
+        || section.is_section(bald_macho_types::SectionKind::CompactUnwind)
         || section.is_addrsig()
         || folds.contains_key(&atom)
         || live.is_some_and(|sections| sections.get(atom) != Some(true))

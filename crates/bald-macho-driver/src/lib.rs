@@ -66,10 +66,10 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
             (object.symbols.iter()).filter(|symbol| !symbol.is_stab() && symbol.is_defined_sect()).count() as u64;
         for section in &object.sections {
             // As `should_skip` in bald-macho-prepare: debug, bitcode and unwind input never reach the image.
-            let dropped = matches!(
-                section.segment(),
-                bald_macho_types::Segment::Dwarf | bald_macho_types::Segment::Llvm | bald_macho_types::Segment::Ld
-            ) || section.section_kind() == bald_macho_types::SectionKind::CompactUnwind;
+            let dropped = (section.in_segment(bald_macho_types::Segment::Dwarf)
+                || section.in_segment(bald_macho_types::Segment::Llvm)
+                || section.in_segment(bald_macho_types::Segment::Ld))
+                || section.is_section(bald_macho_types::SectionKind::CompactUnwind);
             let unwritten = dropped || matches!(section.flags & bald_macho_types::SECTION_TYPE, 0x1 | 0xc | 0x12);
             if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
                 ladder += bald_input_types::incremental_slot_of(section.size);
