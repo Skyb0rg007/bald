@@ -26,41 +26,47 @@ impl Error {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
 pub enum ErrorKind {
-    /// The input does not begin with a version 1 core module header.
-    NotAModule,
-    /// A section, or a value inside one, runs past the end of its input.
-    Truncated,
-    /// A LEB128 integer is truncated, overlong or wider than 32 bits.
-    MalformedInteger,
+    /// The input does not begin with the WebAssembly magic number.
+    NotWasm = 0,
+    /// A WebAssembly binary other than a version 1 core module, such as a
+    /// component; the version is the four bytes after the magic.
+    UnsupportedVersion = 1,
+    /// The header, a section, or a value inside one runs past the end of
+    /// its input.
+    Truncated = 2,
+    /// A LEB128 integer is overlong or wider than 32 bits.
+    MalformedLeb128 = 3,
     /// A section id is 128 or more.
-    MalformedSectionId,
+    MalformedSectionId(u8) = 4,
     /// A custom section's name is not UTF-8.
-    MalformedName,
-    /// A known section repeats, or follows one it must precede.
-    OutOfOrderSection,
+    MalformedName = 5,
+    /// A known section, with this id, repeats or follows one it must precede.
+    OutOfOrderSection(u8) = 6,
     /// A section's contents end before its payload does.
-    TrailingBytes,
+    TrailingBytes = 7,
     /// The code section's body count differs from the function section's.
-    FunctionCountMismatch,
+    FunctionCountMismatch = 8,
     /// The data section's segment count differs from the data count section's.
-    DataCountMismatch,
+    DataCountMismatch = 9,
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self.kind {
-            ErrorKind::NotAModule => "expected a core WebAssembly module",
-            ErrorKind::Truncated => "truncated WebAssembly input",
-            ErrorKind::MalformedInteger => "malformed LEB128 integer",
-            ErrorKind::MalformedSectionId => "malformed section id",
-            ErrorKind::MalformedName => "custom section name is not UTF-8",
-            ErrorKind::OutOfOrderSection => "duplicate or out-of-order section",
-            ErrorKind::TrailingBytes => "trailing bytes in section",
-            ErrorKind::FunctionCountMismatch => "function/code count mismatch",
-            ErrorKind::DataCountMismatch => "data count mismatch",
-        };
-        write!(f, "at offset {:#x}: {message}", self.offset)
+        write!(f, "at offset {:#x}: ", self.offset)?;
+        match self.kind {
+            ErrorKind::NotWasm => f.write_str("not a WebAssembly module"),
+            ErrorKind::UnsupportedVersion => f.write_str("unsupported WebAssembly version; expected a core module"),
+            ErrorKind::Truncated => f.write_str("truncated WebAssembly input"),
+            ErrorKind::MalformedLeb128 => f.write_str("malformed LEB128 integer"),
+            ErrorKind::MalformedSectionId(id) => write!(f, "malformed section id {id}"),
+            ErrorKind::MalformedName => f.write_str("custom section name is not UTF-8"),
+            ErrorKind::OutOfOrderSection(id) => write!(f, "duplicate or out-of-order section {id}"),
+            ErrorKind::TrailingBytes => f.write_str("trailing bytes in section"),
+            ErrorKind::FunctionCountMismatch => f.write_str("function/code count mismatch"),
+            ErrorKind::DataCountMismatch => f.write_str("data count mismatch"),
+        }
     }
 }
 
@@ -68,9 +74,18 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// A failure inside one decoding step. Keeping it one byte keeps the
-/// per-body loop's results small; `section` turns it into an [`Error`].
-type Step<T> = std::result::Result<T, ErrorKind>;
+/// A failure inside one decoding step. It is one byte, keeping the per-body
+/// loop's results small, and shares [`ErrorKind`]'s discriminants, so `fault`
+/// turns it into one without a lookup.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Fault {
+    Truncated = 2,
+    MalformedLeb128 = 3,
+    TrailingBytes = 7,
+}
+
+type Step<T> = std::result::Result<T, Fault>;
 
 /// An [`Error`] whose offset `next` attaches. `section` returns the
 /// iterator's own result type, so a section passes through without a copy.
@@ -78,15 +93,38 @@ const fn fail(kind: ErrorKind) -> Error {
     Error { offset: 0, kind }
 }
 
-fn ensure(condition: bool, kind: ErrorKind) -> Step<()> {
-    if condition { Ok(()) } else { Err(kind) }
+const fn fault(fault: Fault) -> Error {
+    fail(match fault {
+        Fault::Truncated => ErrorKind::Truncated,
+        Fault::MalformedLeb128 => ErrorKind::MalformedLeb128,
+        Fault::TrailingBytes => ErrorKind::TrailingBytes,
+    })
+}
+
+/// Why a module's first eight bytes are not a version 1 core module header.
+#[cold]
+fn header_error(bytes: &[u8]) -> Error {
+    const MAGIC: &[u8; 4] = b"\0asm";
+    // A short input that is not even a magic prefix is not WebAssembly.
+    let prefix = bytes.len().min(MAGIC.len());
+    fail(if bytes[..prefix] != MAGIC[..prefix] {
+        ErrorKind::NotWasm
+    } else if bytes.len() < 8 {
+        ErrorKind::Truncated
+    } else {
+        ErrorKind::UnsupportedVersion
+    })
+}
+
+fn ensure(condition: bool, kind: ErrorKind) -> Result<()> {
+    if condition { Ok(()) } else { Err(fail(kind)) }
 }
 
 // These mirror `Reader`'s own decoders, reporting failure without building
 // the `anyhow` error those return, so the framing loop stays as compact.
 #[inline]
 fn take<'a>(reader: &mut Reader<'a>, length: usize) -> Step<&'a [u8]> {
-    let data = bald_binary_read::slice(reader.bytes, reader.pos, length).ok_or(ErrorKind::Truncated)?;
+    let data = bald_binary_read::slice(reader.bytes, reader.pos, length).ok_or(Fault::Truncated)?;
     reader.pos += length;
     Ok(data)
 }
@@ -123,11 +161,18 @@ fn u32_multibyte(reader: &mut Reader<'_>) -> Step<u32> {
 }
 
 fn u32_general(reader: &mut Reader<'_>) -> Step<u32> {
+    use bald_binary_read::leb128::Leb128Error;
     // Wasm's u32 fields allow at most five bytes, even when more would fit.
     let end = reader.bytes.len().min(reader.pos.saturating_add(5));
-    let value = bald_binary_read::leb128::read_uleb128(&reader.bytes[..end], &mut reader.pos)
-        .map_err(|_| ErrorKind::MalformedInteger)?;
-    u32::try_from(value).map_err(|_| ErrorKind::MalformedInteger)
+    let at_end = end == reader.bytes.len();
+    let value =
+        bald_binary_read::leb128::read_uleb128(&reader.bytes[..end], &mut reader.pos).map_err(|error| match error {
+            // Running out of input is truncation; running out of the five
+            // bytes a u32 may use is an overlong encoding.
+            Leb128Error::Truncated if at_end => Fault::Truncated,
+            Leb128Error::Truncated | Leb128Error::Overflow | Leb128Error::TooLong => Fault::MalformedLeb128,
+        })?;
+    u32::try_from(value).map_err(|_| Fault::MalformedLeb128)
 }
 
 fn blob<'a>(reader: &mut Reader<'a>) -> Step<&'a [u8]> {
@@ -136,7 +181,7 @@ fn blob<'a>(reader: &mut Reader<'a>) -> Step<&'a [u8]> {
 }
 
 fn finish(reader: &Reader<'_>) -> Step<()> {
-    ensure(reader.done(), ErrorKind::TrailingBytes)
+    if reader.done() { Ok(()) } else { Err(Fault::TrailingBytes) }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -210,28 +255,28 @@ pub struct Sections<'a> {
 impl<'a> Sections<'a> {
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
         let mut reader = Reader::new(bytes);
-        let header = take(&mut reader, 8).map_err(fail)?;
+        let header = take(&mut reader, 8).map_err(|_| header_error(bytes))?;
         if header != b"\0asm\x01\0\0\0" {
-            return Err(fail(ErrorKind::NotAModule));
+            return Err(header_error(bytes));
         }
         Ok(Self { reader, order: 0, functions: 0, bodies: 0, data_count: None, data_entries: 0, done: false })
     }
 
     fn finish(&self) -> Result<()> {
-        ensure(self.functions == self.bodies, ErrorKind::FunctionCountMismatch).map_err(fail)?;
-        ensure(self.data_count.is_none_or(|n| n == self.data_entries), ErrorKind::DataCountMismatch).map_err(fail)
+        ensure(self.functions == self.bodies, ErrorKind::FunctionCountMismatch)?;
+        ensure(self.data_count.is_none_or(|n| n == self.data_entries), ErrorKind::DataCountMismatch)
     }
 
     fn section(&mut self) -> Result<Section<'a>> {
-        let id = take(&mut self.reader, 1).map_err(fail)?[0];
-        ensure(id < 128, ErrorKind::MalformedSectionId).map_err(fail)?;
-        let length = u32(&mut self.reader).map_err(fail)? as usize;
+        let id = take(&mut self.reader, 1).map_err(fault)?[0];
+        ensure(id < 128, ErrorKind::MalformedSectionId(id))?;
+        let length = u32(&mut self.reader).map_err(fault)? as usize;
         let offset = self.reader.pos;
-        let data = take(&mut self.reader, length).map_err(fail)?;
+        let data = take(&mut self.reader, length).map_err(fault)?;
         let mut content = Reader::new(data);
         let mut section = Section { id, offset, data, count: None, custom: None };
         if id == 0 {
-            let name = blob(&mut content).map_err(fail)?;
+            let name = blob(&mut content).map_err(fault)?;
             let name = std::str::from_utf8(name).map_err(|_| fail(ErrorKind::MalformedName))?;
             section.custom = Some(Custom { name, data: &data[content.pos..] });
             return Ok(section);
@@ -240,31 +285,31 @@ impl<'a> Sections<'a> {
         let Some(rank) = bald_wasm_binary::binary::section_rank(id) else {
             return Ok(section);
         };
-        ensure(rank > self.order, ErrorKind::OutOfOrderSection).map_err(fail)?;
+        ensure(rank > self.order, ErrorKind::OutOfOrderSection(id))?;
         self.order = rank;
-        let count = u32(&mut content).map_err(fail)?;
+        let count = u32(&mut content).map_err(fault)?;
         section.count = Some(count);
         match id {
             3 => self.functions = count,
-            8 => finish(&content).map_err(fail)?,
+            8 => finish(&content).map_err(fault)?,
             10 => {
                 self.bodies = count;
-                ensure(self.functions == count, ErrorKind::FunctionCountMismatch).map_err(fail)?;
+                ensure(self.functions == count, ErrorKind::FunctionCountMismatch)?;
                 // No allocations or per-function payload/iterator objects.
                 // Each iteration consumes at least one length byte, even for
                 // empty bodies, so malicious counts cannot create unbounded work.
                 for _ in 0..count {
-                    blob(&mut content).map_err(fail)?;
+                    blob(&mut content).map_err(fault)?;
                 }
-                finish(&content).map_err(fail)?;
+                finish(&content).map_err(fault)?;
             }
             11 => {
                 self.data_entries = count;
-                ensure(self.data_count.is_none_or(|n| n == count), ErrorKind::DataCountMismatch).map_err(fail)?;
+                ensure(self.data_count.is_none_or(|n| n == count), ErrorKind::DataCountMismatch)?;
             }
             12 => {
                 self.data_count = Some(count);
-                finish(&content).map_err(fail)?;
+                finish(&content).map_err(fault)?;
             }
             _ => {}
         }

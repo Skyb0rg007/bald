@@ -158,14 +158,19 @@ fn each_failure_reports_its_kind_and_offset() {
         }
         bytes
     };
-    let cases: [(Vec<u8>, ErrorKind, usize); 10] = [
-        (b"\0asm".to_vec(), ErrorKind::Truncated, 0),
-        (b"\0asm\x02\0\0\0".to_vec(), ErrorKind::NotAModule, 0),
+    let cases: [(Vec<u8>, ErrorKind, usize); 15] = [
+        (b"\0as".to_vec(), ErrorKind::Truncated, 0),
+        (b"\0asm\x01".to_vec(), ErrorKind::Truncated, 0),
+        (b"hello\n".to_vec(), ErrorKind::NotWasm, 0),
+        (b"\x7fELF\x02\x01\x01\0".to_vec(), ErrorKind::NotWasm, 0),
+        (b"\0asm\x0d\0\x01\0".to_vec(), ErrorKind::UnsupportedVersion, 0),
         ([HEADER, &[1, 5, 0]].concat(), ErrorKind::Truncated, 8),
-        ([HEADER, &[1, 0xff, 0xff, 0xff, 0xff, 0x7f]].concat(), ErrorKind::MalformedInteger, 8),
-        ([HEADER, &[0x80, 0]].concat(), ErrorKind::MalformedSectionId, 8),
+        ([HEADER, &[1, 0xff, 0xff]].concat(), ErrorKind::Truncated, 8),
+        ([HEADER, &[1, 0xff, 0xff, 0xff, 0xff, 0x7f]].concat(), ErrorKind::MalformedLeb128, 8),
+        ([HEADER, &[1, 0x80, 0x80, 0x80, 0x80, 0x80, 0]].concat(), ErrorKind::MalformedLeb128, 8),
+        ([HEADER, &[0x80, 0]].concat(), ErrorKind::MalformedSectionId(0x80), 8),
         (module(&[(0, &[1, 0xff])]), ErrorKind::MalformedName, 8),
-        (module(&[(1, &[0]), (1, &[0])]), ErrorKind::OutOfOrderSection, 11),
+        (module(&[(1, &[0]), (1, &[0])]), ErrorKind::OutOfOrderSection(1), 11),
         (module(&[(12, &[0, 0])]), ErrorKind::TrailingBytes, 8),
         (module(&[(3, &[1, 0]), (10, &[0])]), ErrorKind::FunctionCountMismatch, 12),
         (module(&[(3, &[1, 0])]), ErrorKind::FunctionCountMismatch, 12),
@@ -177,4 +182,6 @@ fn each_failure_reports_its_kind_and_offset() {
     let error = first_error(&module(&[(12, &[1]), (11, &[0])]));
     assert_eq!((error.kind(), error.offset()), (ErrorKind::DataCountMismatch, 11));
     assert_eq!(error.to_string(), "at offset 0xb: data count mismatch");
+    let error = first_error(&module(&[(12, &[2])]));
+    assert_eq!(error.kind(), ErrorKind::DataCountMismatch);
 }
