@@ -2,8 +2,10 @@
 //! weak function references.
 
 use bald_test_support_wasm_objects::{
-    I32_RESULT, Object, Scratch, cat, execute, insert_section, is_custom, name, parts, symbols, traps, u, write,
+    I32_RESULT, Linker, Object, PAD, Scratch, cat, execute, insert_section, is_custom, name, parts, relocate, symbols,
+    traps, u, write,
 };
+use std::collections::BTreeSet;
 
 const TYPES: &[&[u8]] = &[b"\x60\0\x01\x7e", I32_RESULT];
 
@@ -120,4 +122,173 @@ fn replace(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// An unrelocated padded `global.get` shrinks before the address field; the
+/// GLOBAL indices follow synthetic and imported globals.
+#[test]
+fn retained_global_address_relocations_are_emitted_and_relinked() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let initializer = cat(&[b"\x23", PAD, b"\x41", PAD, b"\x6a\x0b"]);
+    let obj = t.object(
+        "global-address",
+        &Object {
+            imports: &[("seed", 2, "env", "seed", b"\x7f\0")],
+            globals: &[("ptr", b"\x7f\0", &initializer)],
+            data: &[(Some("data"), ".data", 0, b"X", false)],
+            features: &["extended-const"],
+            ..Object::default()
+        },
+    );
+    relocate(&obj, 6, &[b"\x04\x0a\x02\0"]);
+    let out = t.link(&[obj], &["--export=ptr", "--emit-relocs"], "out.wasm");
+    assert!(parts(&out).iter().any(|(k, p)| is_custom(*k, p, "reloc.GLOBAL")));
+    assert!(execute(&out, "e.ptr.value", "{env:{seed:0}}").as_u64().unwrap() > 0);
+    // Relinking at a different data address must recompute the initializer.
+    // Object inputs support function exports; remove final-module export rows.
+    let kept: Vec<_> = parts(&out).into_iter().filter(|(k, _)| *k != 7).collect();
+    write(&out, &kept);
+    let partial = t.link(&[out], &["-r"], "retained.o");
+    let out = t.link(&[partial], &["--export=ptr", "--global-base=131072"], "out.wasm");
+    assert_eq!(execute(&out, "e.ptr.value", "{env:{seed:0}}"), 131072);
+}
+
+/// Repeated with the same cache and output, to exercise proven plans.
+#[test]
+fn global_relocations_do_not_keep_placeholder_symbols_live() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let initializer = cat(&[b"\x23", PAD, b"\x0b"]);
+    let obj = t.object(
+        "global-target",
+        &Object {
+            imports: &[("unused", 2, "env", "unused", b"\x7f\0"), ("actual", 2, "env", "actual", b"\x7f\0")],
+            globals: &[("value", b"\x7f\0", &initializer)],
+            ..Object::default()
+        },
+    );
+    symbols(
+        &obj,
+        &[
+            cat(&[b"\x02", &u(0x50), b"\0", &name("unused")]),
+            cat(&[b"\x02", &u(0x50), b"\x01", &name("actual")]),
+            cat(&[b"\x02\0\x02", &name("value")]),
+        ],
+    );
+    relocate(&obj, 6, &[b"\x07\x04\x01"]);
+    for threads in [&[][..], &["--threads=8"]] {
+        let flags = [&["--export=value", "--incremental"], threads].concat();
+        for _ in 0..2 {
+            let (out, _) = t.warm(std::slice::from_ref(&obj), &flags, &format!("global-target{}", threads.len()));
+            assert_eq!(execute(&out, "e.value.value", "{env:{actual:42}}"), 42, "{flags:?}");
+        }
+    }
+}
+
+#[test]
+fn global_type_relocations_keep_their_target_type() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let initializer = cat(&[b"\xd0", PAD, b"\x0b"]);
+    let obj = t.object(
+        "global-type",
+        &Object { types: TYPES, globals: &[("value", b"\x70\0", &initializer)], ..Object::default() },
+    );
+    relocate(&obj, 6, &[b"\x06\x04\x01"]);
+    for partial in [false, true] {
+        let objects =
+            if partial { vec![t.link(std::slice::from_ref(&obj), &["-r"], "types.o")] } else { vec![obj.clone()] };
+        let out = t.link(&objects, &["--export=value"], "out.wasm");
+        assert_eq!(execute(&out, "e.value.value === null", "{}"), true, "partial {partial}");
+    }
+}
+
+/// LLVM 23's `global.get` relocation and reordering do not preserve this
+/// producer extension, so only bald's own repeated partial links are checked,
+/// without treating invalid reference output as an oracle.
+#[test]
+fn padded_initializer_dependencies_survive_repeated_partial_links() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let initializer = cat(&[b"\x23", PAD, b"\x0b"]);
+    let consumer = t.object(
+        "consumer",
+        &Object {
+            imports: &[("seed", 2, "env", "seed", b"\x7f\0")],
+            globals: &[("value", b"\x7f\0", &initializer)],
+            ..Object::default()
+        },
+    );
+    relocate(&consumer, 6, &[b"\x07\x04\0"]);
+    let provider = t.object(
+        "provider",
+        &Object {
+            globals: &[("decoy", b"\x7f\0", b"\x41\x33\x0b"), ("seed", b"\x7f\0", b"\x41\x2a\x0b")],
+            ..Object::default()
+        },
+    );
+    for depth in 0..3 {
+        for inputs in [[consumer.clone(), provider.clone()], [provider.clone(), consumer.clone()]] {
+            let objects = t.partials(&inputs, &vec![Linker::Bald; depth]);
+            let out = t.link(&objects, &["--export=value"], "final.wasm");
+            assert_eq!(execute(&out, "e.value.value", "{}"), 42, "depth {depth}, first {:?}", inputs[0]);
+            let exports = execute(&out, "WebAssembly.Module.exports(m).map(x=>x.name)", "{}");
+            let names: Vec<_> = exports.as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
+            assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len(), "{exports}");
+        }
+    }
+}
+
+/// A PIC module's function reference to an undefined symbol, in a global
+/// initializer or an element segment, imports a real function.
+#[test]
+fn pic_function_references_import_real_functions() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let host = "{env:{host:()=>42,__memory_base:0,__table_base:0,memory:new WebAssembly.Memory({initial:1}),\
+                __stack_pointer:new WebAssembly.Global({value:\"i32\",mutable:true},0),\
+                __indirect_function_table:new WebAssembly.Table({initial:8,element:\"anyfunc\"})}}";
+    for global in [true, false] {
+        let globals: &[(&str, &[u8], &[u8])] = if global { &[("value", b"\x70\0", b"\xd2\0\x0b")] } else { &[] };
+        let elements: &[&[u8]] = if global { &[] } else { &[b"\x05\x70\x01\xd2\0\x0b"] };
+        let features: &[&str] = if global { &[] } else { &["gc", "reference-types"] };
+        let obj = t.object(
+            "reference",
+            &Object {
+                types: &[I32_RESULT],
+                imports: &[("host", 0, "env", "host", b"\0")],
+                globals,
+                elements,
+                features,
+                ..Object::default()
+            },
+        );
+        let out = t.link(&[obj], &["--shared", "--allow-undefined", "--no-gc-sections"], "out.wasm");
+        let imports = execute(&out, "WebAssembly.Module.imports(m)", host);
+        let function = serde_json::json!({"module": "env", "name": "host", "kind": "function"});
+        assert!(imports.as_array().unwrap().contains(&function), "global {global}: {imports}");
+    }
+}
+
+/// A typed function reference in a global keeps its signature when the
+/// provider's differs: a warning (an error with `--fatal-warnings`), and a
+/// trap when called.
+#[test]
+fn typed_global_function_references_recover_from_signature_mismatches() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let obj = t.object(
+        "global",
+        &Object {
+            types: &[I32_RESULT],
+            imports: &[("host", 0, "env", "host", b"\0")],
+            globals: &[("value", b"\x64\0\0", b"\xd2\0\x0b")],
+            features: &["gc", "reference-types"],
+            ..Object::default()
+        },
+    );
+    let provider = t.object(
+        "provider",
+        &Object { types: &[b"\x60\x01\x7f\x01\x7f"], functions: &[("host", 0, b"\0\x20\0\x0b")], ..Object::default() },
+    );
+    let objects = [obj, provider];
+    let error = t.link_error(&objects, &["--export=value", "--fatal-warnings"]);
+    assert!(error.contains("function signature mismatch"), "{error}");
+    let out = t.link(&objects, &["--export=value"], "out.wasm");
+    assert!(traps(&out, "e.value.value()", "{}"));
 }

@@ -1159,7 +1159,7 @@ fn uninitialized_tls_directory_is_rejected() {
          int counter[128] = {1};\n\
          int entry(void) { return (int)tv + counter[0]; }\n",
     );
-    let error = run_err(&mut bald_msvc("entry", &t.path("tls.exe")).arg(&object));
+    let error = run_err(bald_msvc("entry", &t.path("tls.exe")).arg(&object));
     assert!(error.contains("TLS directory"), "{error}");
 }
 

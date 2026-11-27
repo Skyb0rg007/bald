@@ -155,6 +155,14 @@ impl BaseEnv for Early<'_> {
         self.saw_place.set(true);
         0
     }
+    /// GNU's first pass leaves one-operand `ALIGN` unevaluated, so it
+    /// cannot prove a divisor zero there, unlike `.` or `ALIGN(., n)`.
+    fn align_dot(&self) -> u64 {
+        if !self.lld {
+            self.unavailable.set(true);
+        }
+        self.dot()
+    }
     fn symbol(&self, name: &[u8]) -> Option<u64> {
         let prior = self.assignments[..self.cursor.get()].iter().rposition(|(assignment, _)| assignment.name == name);
         let index = prior.or_else(|| self.assignments.iter().position(|(assignment, _)| assignment.name == name));

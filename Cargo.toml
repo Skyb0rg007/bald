@@ -51,7 +51,8 @@ codegen-units = 16
 wasmparser = { path = "third-party/wasmparser" }
 
 [workspace.lints.clippy]
-pub_use = "forbid"
+# Only the public link crates may re-export; scripts/check-pub-use.py enforces it.
+pub_use = "deny"
 wildcard_imports = "forbid"
 enum_glob_use = "forbid"
 wildcard_enum_match_arm = "deny"

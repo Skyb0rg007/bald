@@ -3,9 +3,7 @@
 # with arch amd64 | i386, personality link | ld | lld, mode incr | plain,
 # and path null | patch | replace | full (replace: the re-placing patch).
 #
-# Equal means byte-identical ("Supported cases are tested against scratch
-# links with the same incremental layout", docs/compatibility.md
-# "Incremental relinking"), except for the re-placing patch.
+# Equal means byte-identical, except for the re-placing patch.
 
 [[rule]]
 id = "DOC-pe-replace"
@@ -15,4 +13,4 @@ path = "replace"
 reason = """A re-placing patch lays changed objects out again within the image
 (tail reserves, jumps left behind): its output matches a full link in
 behaviour, not bytes. The run result still has to match (kind run)."""
-ref = "docs/compatibility.md, Incremental relinking (PE): re-placing patch"
+ref = "re-placing patches are not byte-identical by design"

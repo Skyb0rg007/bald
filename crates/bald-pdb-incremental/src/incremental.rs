@@ -7,7 +7,7 @@ use crate::{
     types::{self, FIRST, Index, Map, Space, u16_at, u32_at},
 };
 use anyhow::{Context, Result, ensure};
-use bald_pdb_incremental_edits::edits::{retire_definitions, same_types, type_digest};
+use bald_pdb_incremental_edits::edits::{retire_definitions, retire_source_lines, same_types, type_digest};
 use bald_pdb_incremental_state::state::{
     History, State, names, position, rebuild_graph, serialize_state, state, supersede,
 };
@@ -152,6 +152,9 @@ fn prepare_checked(
     ensure!(!replacing || uses.is_some(), "the PDB records no use counts");
     let mut retired = rustc_hash::FxHashSet::default();
     let mut retired_ranges = Vec::new();
+    let mut retired_lines = Vec::new();
+    // The re-placed modules' IPI records before the patch.
+    let mut old_ids = Vec::new();
     if replacing && graphs.iter().any(Option::is_some) {
         // A re-placing patch need not match a full link's bytes: changed
         // graphs append what they no longer share with their old records,
@@ -172,6 +175,11 @@ fn prepare_checked(
                 retired.extend(uses.move_types(&state.map, &map, types[0].len())?);
             }
             state.owned = supersede(state, &map, start);
+            old_ids.extend(
+                (state.map.records.iter())
+                    .filter(|index| index.space == types::Space::Id && index.value != u32::MAX)
+                    .map(|index| index.value),
+            );
             state.map = map;
             state.total = [types[0].len(), types[1].len()];
             (state.before, state.after) = (state.total, state.total);
@@ -184,6 +192,10 @@ fn prepare_checked(
         if let (Some(hashes), Some(uses)) = (old_hashes[0].as_mut(), &uses) {
             retired.retain(|&index| uses.type_count(index) == 0);
             retired_ranges = retire_definitions(&mut types[0], hashes, &retired)?;
+        }
+        if let Some(hashes) = old_hashes[1].as_mut() {
+            let appended = before[1]..types[1].len();
+            retired_lines = retire_source_lines(&mut types[1], hashes, &old_ids, appended)?;
         }
         phase("pe-patch-type-append");
         changed_spaces = [true; 2];
@@ -517,7 +529,7 @@ fn prepare_checked(
             // Less, in TPI, the definitions retired in place.
             let mut ranges = Vec::new();
             let mut from = 56;
-            for range in retired_ranges.iter().filter(|_| space == 0) {
+            for range in if space == 0 { &retired_ranges } else { &retired_lines } {
                 ranges.push(from..range.start);
                 from = range.end;
             }

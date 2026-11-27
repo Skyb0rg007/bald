@@ -245,7 +245,7 @@ fn gnu_lto_weak_ir_definition_is_ir_only_beside_an_unneeded_as_needed_library() 
 /// libraries" clause): `libl3.so` is on the `DT_NEEDED` list of the needed
 /// `libl2.so`, so it is not needed, and the output needs `libl2.so libc.so.6`
 /// only. Without `libl2.so` (no list names `libl3.so`) GNU ld keeps `libl3.so`
-/// for the eliminated reference, as docs/compatibility.md describes; with a
+/// for the eliminated reference, as clanker-docs/compatibility.md describes; with a
 /// live call or a native `m.o` it keeps it as well.
 #[test]
 fn gnu_lto_dead_ir_reference_does_not_need_a_library_a_needed_library_lists() {

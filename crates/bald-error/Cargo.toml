@@ -2,7 +2,8 @@
 name = "bald-error"
 include.workspace = true
 license.workspace = true
-description = "Structured errors returned by Bald's public linker APIs."
+repository.workspace = true
+description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 

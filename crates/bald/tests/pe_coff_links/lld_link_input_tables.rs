@@ -144,3 +144,201 @@ fn tls_directory_cannot_overwrite_the_next_contribution() {
         assert_eq!(std::fs::read(f.path("tls.exe")).unwrap(), b"previous image");
     }
 }
+
+/// Exception records of `width` bytes, each its key then `fill` repeated.
+fn records(keys: &[u32], width: usize, fill: impl Fn(u32) -> u8) -> Vec<u8> {
+    keys.iter().flat_map(|&key| [key.to_le_bytes().to_vec(), vec![fill(key); width - 4]].concat()).collect()
+}
+
+/// `.pdata` records sort by key, stably; i386 has no exception table format
+/// and keeps odd-sized input bytes.
+#[test]
+fn exception_records_sort_stably_by_their_machine_width() {
+    if !available(&[]) {
+        return;
+    }
+    let f = Fixture::new();
+    let stable: Vec<u8> = [0x3000u32, 0x1000, 0x1000, 0x2000]
+        .iter()
+        .flat_map(|&v| [v, v + 1, v + 1].iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>())
+        .collect();
+    for (arch, width) in [(Arch::I386, 4), (Arch::X64, 12), (Arch::Arm64, 8)] {
+        let mut payloads = vec![records(&[9, 1, 5], width, |key| key as u8)];
+        if arch == Arch::I386 {
+            payloads.push(vec![9, 8, 7, 6, 5]);
+        } else {
+            let words = width / 4;
+            payloads.push(stable.chunks(12).flat_map(|record| record[..words * 4].to_vec()).collect());
+        }
+        for payload in payloads {
+            let mut expected = payload.clone();
+            if arch != Arch::I386 {
+                let mut sorted: Vec<_> = payload.chunks(width).collect();
+                sorted.sort_by_key(|record| u32_at(record, 0));
+                expected = sorted.concat();
+            }
+            let bytes: Vec<String> = payload.iter().map(u8::to_string).collect();
+            for suffix in ["", "$A"] {
+                let entry = f.entry(arch, &format!(".section .pdata{suffix},\"dr\"\n.byte {}\n", bytes.join(",")));
+                for flags in [&[][..], &["/incremental"]] {
+                    for linker in LINKERS {
+                        let (image, _) = f.link(linker, "records", &[&entry], flags);
+                        let (rva, size) = image.directory(3);
+                        assert_eq!(size as usize, payload.len(), "{arch:?} {suffix} {flags:?} {linker:?}");
+                        assert_eq!(image.bytes(rva, payload.len()), expected, "{arch:?} {suffix} {flags:?} {linker:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn warm_exception_record_edits_match_fresh_links() {
+    if !available(&[]) {
+        return;
+    }
+    let mut f = Fixture::new();
+    for (arch, width) in [(Arch::X64, 12), (Arch::Arm64, 8)] {
+        for value in [0x3000u32, 0x1000, 0x5000] {
+            let words: Vec<String> =
+                (0..width / 4).map(|i| (if i == 0 { value } else { value + 4 }).to_string()).collect();
+            let entry = f.entry(arch, &format!(".section .pdata,\"dr\"\n.long {}\n", words.join(",")));
+            let table = |f: &Fixture, name: &str| {
+                let (image, _) = f.link(Linker::Bald, name, &[&entry], &["/incremental", "/debug"]);
+                let (rva, size) = image.directory(3);
+                image.bytes(rva, size as usize).to_vec()
+            };
+            f.cache = Some(f.path("cache"));
+            let warm = table(&f, "cached");
+            f.cache = None;
+            assert_eq!(warm, table(&f, "cold"), "{arch:?} {value:#x}");
+        }
+    }
+}
+
+#[test]
+fn compiler_unwind_records_are_sorted_and_associated() {
+    if !available(&[]) {
+        return;
+    }
+    let f = Fixture::new();
+    for arch in [Arch::X64, Arch::Arm64] {
+        let mut source = String::new();
+        for (name, section) in [("entry", "B"), ("second", "A")] {
+            source += &format!(".section .text${section},\"xr\"\n.globl {name}\n.seh_proc {name}\n{name}:\n");
+            source += if arch == Arch::X64 {
+                "push %rbp\n.seh_pushreg %rbp\n.seh_endprologue\npop %rbp\nret\n"
+            } else {
+                ".seh_endprologue\nret\n"
+            };
+            source += ".seh_endproc\n";
+        }
+        let object = f.cc("unwind", &source, arch);
+        let width = if arch == Arch::X64 { 12 } else { 8 };
+        for linker in LINKERS {
+            let (image, _) = f.link(linker, "unwind", &[&object], &["/opt:noref"]);
+            let pdata = image.section(b".pdata");
+            assert_eq!(pdata.len(), width * 2, "{arch:?} {linker:?}");
+            let text = image.find(b".text").unwrap();
+            let text_end = text.rva + text.size;
+            let mut starts = Vec::new();
+            for record in pdata.chunks(width) {
+                let start = u32_at(record, 0);
+                starts.push(start);
+                assert!(text.rva <= start && start < text_end, "{arch:?} {linker:?}");
+                let unwind = if arch == Arch::X64 {
+                    let end = u32_at(record, 4);
+                    assert!(start < end && end <= text_end, "{arch:?} {linker:?}");
+                    u32_at(record, 8)
+                } else {
+                    u32_at(record, 4)
+                };
+                if arch == Arch::X64 || unwind & 3 == 0 {
+                    let unwind_data = image.sections.iter().any(|s| {
+                        [&b".rdata"[..], b".xdata"].contains(&s.name.as_slice())
+                            && s.rva <= unwind
+                            && unwind < s.rva + s.size
+                    });
+                    assert!(unwind_data, "{arch:?} {linker:?} {unwind:#x}");
+                }
+            }
+            assert!(starts.is_sorted(), "{arch:?} {linker:?}");
+        }
+    }
+}
+
+#[test]
+fn tls_directory_truncations_are_refused_without_borrowing() {
+    if !available(&[]) {
+        return;
+    }
+    let f = Fixture::new();
+    for (arch, size) in [(Arch::I386, 24), (Arch::X64, 40), (Arch::Arm64, 40)] {
+        let tls = if arch == Arch::I386 { "__tls_used" } else { "_tls_used" };
+        for fill in [0, 0x77] {
+            for length in 0..=size {
+                let entry = f.entry(
+                    arch,
+                    &format!(".section .rdata$A,\"dr\"\n.globl {tls}\n{tls}:\n.space {length}\n.section .rdata$B,\"dr\"\n.space 64,{fill}\n"),
+                );
+                std::fs::write(f.path("truncated.exe"), "previous").unwrap();
+                let (image, output) = f.try_link(Linker::Bald, "truncated", &[&entry], &[]);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(!stderr.contains("panicked"), "{stderr}");
+                let Some(image) = image else {
+                    assert!(length < size && stderr.contains("TLS directory"), "{arch:?} {length}: {stderr}");
+                    assert_eq!(std::fs::read(f.path("truncated.exe")).unwrap(), b"previous");
+                    continue;
+                };
+                assert_eq!(length, size, "{arch:?}");
+                let (rva, extent) = image.directory(9);
+                assert_eq!(extent, size, "{arch:?}");
+                assert!(image.bytes(rva, size as usize).iter().all(|&b| b == 0), "{arch:?} {fill}");
+            }
+        }
+    }
+}
+
+#[test]
+fn complete_tls_directories_address_template_index_and_callbacks() {
+    if !available(&[]) {
+        return;
+    }
+    let f = Fixture::new();
+    for arch in ARCHES {
+        let tls = if arch == Arch::I386 { "__tls_used" } else { "_tls_used" };
+        let (word, prefix) = (arch.word(), arch.prefix());
+        let fields = format!("{word} begin,end,index,callbacks\n.long 0,0\n");
+        let split = |template: &str| {
+            format!(
+                ".section .rdata$T,\"dr\"\n.globl {tls}\n{tls}:\n{fields}.section .data,\"dw\"\nindex:.long 0\n\
+                 .section .rdata$C,\"dr\"\ncallbacks:{word} {prefix}entry,0\n.section .tls$A,\"dw\"\n.byte 99\nbegin:\n{template}end:\n"
+            )
+        };
+        let inline = format!(
+            ".section .tls$A,\"dw\"\nbegin:.long 0x12345678\nend:\n.data\nindex:.long 0\n.section .rdata,\"dr\"\n\
+             callbacks:{word} {prefix}entry,0\n.globl {tls}\n{tls}:\n{fields}"
+        );
+        for (source, template) in
+            [(split(".byte 42,43\n"), &[42u8, 43][..]), (split(""), &[]), (inline, &[0x78, 0x56, 0x34, 0x12])]
+        {
+            let entry = f.entry(arch, &source);
+            for linker in LINKERS {
+                let (image, _) = f.link(linker, "tls-valid", &[&entry], &[]);
+                let (rva, size) = image.directory(9);
+                let width = arch.width();
+                assert_eq!(size as usize, width * 4 + 8, "{arch:?} {linker:?}");
+                let field = |i: usize| (le(image.bytes(rva + (i * width) as u32, width)) - image.base) as u32;
+                let (start, end, index, callbacks) = (field(0), field(1), field(2), field(3));
+                assert_eq!((end - start) as usize, template.len(), "{arch:?} {linker:?}");
+                if !template.is_empty() {
+                    assert_eq!(image.bytes(start, template.len()), template, "{arch:?} {linker:?}");
+                }
+                assert_eq!(image.u32(index), 0, "{arch:?} {linker:?}");
+                let pointers = [le(image.bytes(callbacks, width)), le(image.bytes(callbacks + width as u32, width))];
+                assert_eq!(pointers, [image.base + u64::from(image.entry), 0], "{arch:?} {linker:?}");
+            }
+        }
+    }
+}

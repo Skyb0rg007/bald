@@ -192,7 +192,7 @@ def preemptible(cell):
         return False
     if bind == "functions":
         # STT_FUNC only; an IFUNC stays interposable as in LLD (GNU ld binds
-        # it: docs/compatibility.md, Bsymbolic-functions), TLS and data too.
+        # it: clanker-docs/compatibility.md, Bsymbolic-functions), TLS and data too.
         return not sym.endswith("_f")
     if bind == "listed":
         return sym in LISTED

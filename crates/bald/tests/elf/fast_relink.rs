@@ -8,6 +8,7 @@ use bald_test_support_elf::elf_cache::{
     DRIFT_F_BASE, DRIFT_F_EDIT, DRIFT_MAIN, FAST_A_ASM, FAST_START_ASM, assert_verdict,
 };
 use bald_test_support_elf::elf_harness::{assert_success, driver, link_image, write_file, x86_64_host};
+use bald_test_support_host_tools::asm_links::AsmLinks;
 use std::process::Command;
 
 const DRIFT_FLAGS: &[&str] = &["-O1", "-ffunction-sections", "-fno-pic"];
@@ -1666,66 +1667,66 @@ fn a_library_loaded_for_dt_needed_is_an_input_of_the_relink_cache() {
 }
 
 /// GNU ld searches the directories ld.so.conf lists for a DT_NEEDED entry,
-/// expanding its `include` globs. A conf file the glob matches only later
-/// changes what the link finds (ld.bfd then exports cb1 for libl.so), so
-/// the globbed directory is an input of the relink cache, while a link
-/// with nothing changed stays a null one.
+/// expanding its `include` globs. A conf file the glob matches only later,
+/// renamed away or removed changes what the link finds (ld.bfd then exports
+/// cb1 for libl.so), even with the directory's times restored, so the
+/// globbed directories are inputs of the relink cache, while a link with
+/// nothing changed stays a null one.
 #[test]
 fn an_ld_so_conf_include_glob_is_an_input_of_the_relink_cache() {
-    if !x86_64_host() {
-        return;
-    }
-    let mut t = TestDir::new();
-    for dir in ["sr/etc/ld.so.conf.d", "sr/opt/x"] {
+    let Some(t) = AsmLinks::ready(&["clang", "readelf"], true) else { return };
+    for dir in ["sr/etc/conf.b", "sr/opt/x"] {
         std::fs::create_dir_all(t.path(dir)).unwrap();
     }
-    std::fs::write(t.path("sr/etc/ld.so.conf"), "include ld.so.conf.d/*.conf\n").unwrap();
-    let object = t.obj("libl.s", ".text\n.globl lfun\n.type lfun,@function\nlfun:\n jmp cb1@PLT\n", &[]);
-    let libl = t.path("sr/opt/x/libl.so");
-    output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald")).args(["-shared", "-soname=libl.so", "-o"]).arg(&libl).arg(object),
-        "bald -shared libl.so",
+    t.obj("provider", ".text\n.globl lfun\n.type lfun,@function\nlfun:jmp cb1@PLT\n");
+    t.obj("consumer", ".text\n.globl afun\n.type afun,@function\nafun:jmp lfun@PLT\n");
+    t.obj(
+        "main",
+        ".text\n.globl _start\n_start:call afun@PLT;mov $60,%eax;syscall\n.globl cb1\n.type cb1,@function\ncb1:ret\n",
     );
-    let object = t.obj("liba.s", ".text\n.globl afun\n.type afun,@function\nafun:\n jmp lfun@PLT\n", &[]);
-    let liba = t.path("liba.so");
-    output_ok(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["-shared", "-soname=liba.so", "-o"])
-            .arg(&liba)
-            .arg(object)
-            .arg(&libl),
-        "bald -shared liba.so",
-    );
-    t.compile(
-        "main.s",
-        ".text\n.globl _start\n_start:\n call afun@PLT\n mov $60, %eax\n syscall\n\
-         .globl cb1\n.type cb1,@function\ncb1:\n ret\n",
-        &[],
-    );
+    let gnu = bald_test_support_host_tools::gnu_ld();
+    t.tool(&gnu, &["-shared", "-soname=libl.so", "provider.o", "-o", "sr/opt/x/libl.so"]);
+    t.tool(&gnu, &["-shared", "-soname=liba.so", "consumer.o", "sr/opt/x/libl.so", "-o", "liba.so"]);
     let sysroot = format!("--sysroot={}", t.path("sr").display());
-    let liba = liba.display().to_string();
-    let flags = ["--no-fork", "--stats", "-pie", "--warn-unresolved-symbols", &sysroot, &liba];
-    let out_path = t.path("out");
-    let exports_cb1 = |out: &std::process::Output, verdict: &str| {
-        assert_verdict(out, verdict);
-        readelf_stdout(&["--dyn-syms", "-W"], &out_path)
+    let args = ["-pie", "--warn-unresolved-symbols", &sysroot, "main.o", "liba.so"];
+    let exports = |image: &str| {
+        t.tool("readelf", &["--dyn-syms", "-W", image])
             .lines()
             .any(|line| line.ends_with(" cb1") && !line.contains(" UND "))
     };
     // A directory changed within a timestamp tick is racy: it would send
     // every link to a full one until it settles.
     let settle = || std::thread::sleep(std::time::Duration::from_millis(50));
-    settle();
-    let (_, out) = t.link(&flags);
-    assert!(!exports_cb1(&out, "full"));
-    let (_, out) = t.link(&flags);
-    assert!(!exports_cb1(&out, "null"));
-    std::fs::write(t.path("sr/etc/ld.so.conf.d/x.conf"), "/opt/x\n").unwrap();
-    settle();
-    let (_, out) = t.link(&flags);
-    assert!(exports_cb1(&out, "full"));
-    let (_, out) = t.link(&flags);
-    assert!(exports_cb1(&out, "null"));
+    let check = |expected: bool, what: &str| {
+        settle();
+        t.link_to_ok(&gnu, "reference", &args, false);
+        assert_eq!(exports("reference"), expected, "{what}");
+        for verdict in ["full", "null"] {
+            let log = t.incremental_pair(&t.bald("bald"), &args, true);
+            assert_eq!(log.contains("null-link"), verdict == "null", "{what}: {log}");
+            assert_eq!(exports("out"), expected, "{what} {verdict}");
+        }
+    };
+    for (pattern, directory) in [("conf.d/*.conf", "conf.d"), ("conf.*/[a-z].conf", "conf.a")] {
+        let parent = t.path(&format!("sr/etc/{directory}"));
+        std::fs::create_dir_all(&parent).unwrap();
+        t.write("sr/etc/ld.so.conf", &format!("include {pattern}\n"));
+        check(false, pattern);
+        let times = std::fs::metadata(&parent).unwrap();
+        let conf = parent.join("a.conf");
+        std::fs::write(&conf, "/opt/x\n").unwrap();
+        let restored =
+            std::fs::FileTimes::new().set_accessed(times.accessed().unwrap()).set_modified(times.modified().unwrap());
+        std::fs::File::open(&parent).unwrap().set_times(restored).unwrap();
+        check(true, &format!("{pattern}: added with restored times"));
+        let other = parent.join("hidden.txt");
+        std::fs::rename(&conf, &other).unwrap();
+        check(false, &format!("{pattern}: renamed away"));
+        std::fs::rename(&other, &conf).unwrap();
+        check(true, &format!("{pattern}: renamed back"));
+        std::fs::remove_file(&conf).unwrap();
+        check(false, &format!("{pattern}: removed"));
+    }
 }
 
 /// Archive patches keep the membership order and every unselected member.

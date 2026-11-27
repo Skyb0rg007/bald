@@ -9,36 +9,49 @@
 use bald_elf_abi::Sym;
 use bald_elf_types::{EM_SPARCV9, STB_LOCAL, STB_WEAK, VER_NDX_GLOBAL, VERSYM_HIDDEN};
 
-/// A 64-bit `.gnu.hash` section.
+/// A `.gnu.hash` section, whose bloom words are the file class's width.
 #[derive(Clone, Copy)]
 pub struct GnuHash<'a> {
     symoffset: u32,
     shift: u32,
-    bloom: &'a [u64],
+    bloom: Bloom<'a>,
     buckets: &'a [u32],
     chains: &'a [u32],
 }
 
+/// Bloom filter words: ELFCLASS64's, or ELFCLASS32's, which a widened 32-bit
+/// library keeps.
+#[derive(Clone, Copy)]
+enum Bloom<'a> {
+    Wide(&'a [u64]),
+    Narrow(&'a [u32]),
+}
+
 impl<'a> GnuHash<'a> {
-    /// The table in `bytes`, for a `.dynsym` of `symbols` entries; `None` when
-    /// it is malformed, misaligned or does not cover the symbol table.
-    pub fn parse(bytes: &'a [u8], symbols: usize) -> Option<Self> {
+    /// The table in `bytes`, for a `.dynsym` of `symbols` entries, with
+    /// 4-byte bloom words when `elf32`; `None` when it is malformed,
+    /// misaligned or does not cover the symbol table.
+    pub fn parse(bytes: &'a [u8], symbols: usize, elf32: bool) -> Option<Self> {
         let word = |index: usize| -> Option<u32> {
             Some(u32::from_le_bytes(bytes.get(index * 4..index * 4 + 4)?.try_into().ok()?))
         };
         let (nbuckets, symoffset, bloom_size, shift) = (word(0)?, word(1)?, word(2)?, word(3)?);
         let bloom_start = 16;
-        let bloom_end = bloom_start + usize::try_from(bloom_size).ok()?.checked_mul(8)?;
+        let bloom_end = bloom_start + usize::try_from(bloom_size).ok()?.checked_mul(if elf32 { 4 } else { 8 })?;
         let buckets_end = bloom_end + usize::try_from(nbuckets).ok()?.checked_mul(4)?;
         let chains_len = symbols.checked_sub(usize::try_from(symoffset).ok()?)?;
         let chains_end = buckets_end + chains_len.checked_mul(4)?;
-        if nbuckets == 0 || bloom_size == 0 || shift >= 64 || chains_end > bytes.len() {
+        if nbuckets == 0 || bloom_size == 0 || shift >= 32 || chains_end > bytes.len() {
             return None;
         }
         Some(GnuHash {
             symoffset,
             shift,
-            bloom: bytemuck::try_cast_slice(&bytes[bloom_start..bloom_end]).ok()?,
+            bloom: if elf32 {
+                Bloom::Narrow(bytemuck::try_cast_slice(&bytes[bloom_start..bloom_end]).ok()?)
+            } else {
+                Bloom::Wide(bytemuck::try_cast_slice(&bytes[bloom_start..bloom_end]).ok()?)
+            },
             buckets: bytemuck::try_cast_slice(&bytes[bloom_end..buckets_end]).ok()?,
             chains: bytemuck::try_cast_slice(&bytes[buckets_end..chains_end]).ok()?,
         })
@@ -51,9 +64,19 @@ impl<'a> GnuHash<'a> {
 
     /// Indices of the symbols whose GNU hash is `hash`, ascending.
     fn candidates(&self, hash: u32) -> impl Iterator<Item = usize> + 'a {
-        let word = self.bloom[(hash / 64) as usize % self.bloom.len()];
-        let mask = (1u64 << (hash % 64)) | (1u64 << ((hash >> self.shift) % 64));
-        let start = if word & mask == mask { self.buckets[(hash % self.buckets.len() as u32) as usize] } else { 0 };
+        let hit = match self.bloom {
+            Bloom::Wide(bloom) => {
+                let word = bloom[(hash / 64) as usize % bloom.len()];
+                let mask = (1u64 << (hash % 64)) | (1u64 << ((hash >> self.shift) % 64));
+                word & mask == mask
+            }
+            Bloom::Narrow(bloom) => {
+                let word = bloom[(hash / 32) as usize % bloom.len()];
+                let mask = (1u32 << (hash % 32)) | (1u32 << ((hash >> self.shift) % 32));
+                word & mask == mask
+            }
+        };
+        let start = if hit { self.buckets[(hash % self.buckets.len() as u32) as usize] } else { 0 };
         let (chains, symoffset) = (self.chains, self.symoffset as usize);
         let mut next = (start as usize >= symoffset && start != 0).then_some(start as usize);
         std::iter::from_fn(move || {
@@ -236,5 +259,48 @@ impl<'a> Lookup<'a> {
                 ndx > VER_NDX_GLOBAL && self.version_name(ndx) == Some(version)
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One bucket, `symoffset` 1 and one hashed symbol, with bloom words of
+    /// `word` bytes.
+    fn table(hash: u32, word: usize) -> Vec<u32> {
+        let shift = 5;
+        let bits = 8 * word as u32;
+        let mut words = vec![1, 1, 1, shift];
+        let mask = (1u64 << (hash % bits)) | (1u64 << ((hash >> shift) % bits));
+        if word == 8 {
+            words.extend([mask as u32, (mask >> 32) as u32]);
+        } else {
+            words.push(mask as u32);
+        }
+        words.extend([1, hash | 1]);
+        words
+    }
+
+    #[test]
+    fn elf32_tables_read_four_byte_bloom_words() {
+        let hash = 0x1234_5677;
+        for (elf32, word) in [(true, 4), (false, 8)] {
+            let words = table(hash, word);
+            let bytes: &[u8] = bytemuck::cast_slice(&words);
+            let table = GnuHash::parse(bytes, 2, elf32).unwrap();
+            assert_eq!(table.candidates(hash).collect::<Vec<_>>(), [1]);
+            assert_eq!(table.candidates(hash ^ 0x8000_0000).count(), 0);
+        }
+        // Read at the wrong width, a 32-bit table does not cover the symbols.
+        let words = table(hash, 4);
+        assert!(GnuHash::parse(bytemuck::cast_slice(&words), 2, false).is_none());
+    }
+
+    #[test]
+    fn shifts_past_the_hash_width_are_refused() {
+        let mut words = table(1, 4);
+        words[3] = 40;
+        assert!(GnuHash::parse(bytemuck::cast_slice(&words), 2, true).is_none());
     }
 }

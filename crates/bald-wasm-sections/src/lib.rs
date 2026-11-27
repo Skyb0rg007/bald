@@ -61,6 +61,7 @@ impl<'a> Section<'a> {
     }
 }
 
+/// Consume the iterator to the end: end-of-module counts are checked last.
 pub struct Sections<'a> {
     reader: Reader<'a>,
     order: u8,

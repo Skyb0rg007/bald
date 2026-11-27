@@ -38,19 +38,10 @@ FULL=0
 # runnable; raise it for a real soak (FUZZ_SECS=300 scripts/test-all.sh --full).
 FUZZ_SECS=${FUZZ_SECS:-20}
 
-# GNU rows of some harnesses expect the pinned GNU ld 2.44 (scripts/setup.sh).
-# Not gate-wide: that build is x86_64-only, and others need the host's emulations.
-PINNED_GNU_LD=${BALD_REFERENCE_GNU_LD:-${BALD_TEST_PREFIX:-/opt/bald-test}/binutils-2.44/bin/ld}
-with_pinned_gnu_ld() {
-    if [ -x "$PINNED_GNU_LD" ]; then PATH="$(dirname "$PINNED_GNU_LD"):$PATH" "$@"; else "$@"; fi
-}
-
 LOG=
-CORRECTNESS_AUDIT_OUTPUTS=
 TEST_TMPDIR_BASE=
 cleanup_test_all() {
     local status=$?
-    [ -z "$CORRECTNESS_AUDIT_OUTPUTS" ] || rm -rf -- "$CORRECTNESS_AUDIT_OUTPUTS"
     [ -z "$LOG" ] || rm -f -- "$LOG"
     [ -z "$TEST_TMPDIR_BASE" ] || rm -rf -- "$TEST_TMPDIR_BASE"
     return "$status"
@@ -152,103 +143,7 @@ echo
 
 echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
-uv run --managed-python --script scripts/test-elf-relro-packing.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-load-address-boundaries.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-symbol-metadata.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-gdb-index.py target/release/bald || exit 1
-for suite in test-correctness-fourth-ten-elf.py \
-             test-elf-memory-attributes.py \
-             test-correctness-explicit-format.py test-correctness-f204.py \
-             test-correctness-depfiles.py test-correctness-fifth-gc.py \
-             test-correctness-fifth-strings.py test-correctness-fifth-wrap.py \
-             test-correctness-fifth-search.py test-correctness-fifth-output.py \
-             test-correctness-sixth-elf.py; do
-    uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
-done
-for suite in test-correctness-script-boundaries.py \
-             test-correctness-expression-contracts.py test-correctness-script-provenance.py; do
-    python3 "scripts/$suite" target/release/bald || exit 1
-done
-python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
-python3 scripts/test-linker-contracts.py target/release/bald || exit 1
-python3 scripts/test-gc-marker-contract.py target/release/bald || exit 1
-python3 scripts/test-protected-copy-contract.py target/release/bald || exit 1
-python3 scripts/test-unwind-address-contract.py target/release/bald || exit 1
-python3 scripts/test-riscv-word-contract.py target/release/bald || exit 1
-python3 scripts/test-pe-export-address-contract.py target/release/bald || exit 1
-python3 scripts/test-pe-rva-address-contract.py target/release/bald || exit 1
-python3 scripts/test-protected-function-contract.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-fourth-cataloged-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-final-y.py target/release/bald || exit 1
-for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py; do
-    python3 "scripts/$suite" target/release/bald || exit 1
-done
-python3 scripts/test-correctness-third-last-lto.py target/release/bald || exit 1
-python3 scripts/test-correctness-definition-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-ir-comdat-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-unwind-completion.py target/release/bald -k native_throw || exit 1
-uv run --managed-python --script scripts/test-elf-conditional-providers.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-f10-f22.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-common-alignment.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-nobits-relro.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-elf-borrowed-tls.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-fifth-cataloged-ten.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z9.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-dwarf-indirect.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-remaining-x.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-z2.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
-echo
-
-echo "== correctness sibling repairs =="
-for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-script-siblings.py "$binary" || exit 1
-    python3 scripts/test-correctness-cross-script-memory.py "$binary" || exit 1
-    python3 scripts/test-correctness-search-dirs.py "$binary" || exit 1
-    python3 scripts/test-correctness-relocation-siblings.py "$binary" || exit 1
-done
-for binary in target/release/bald target/release/bald-macho; do
-    python3 scripts/test-correctness-macho-siblings.py "$binary" || exit 1
-done
-echo
-
-echo "== correctness cross-cutting repairs =="
-for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-tls-reuse.py "$binary" || exit 1
-    python3 scripts/test-correctness-expression-demands.py "$binary" || exit 1
-done
-python3 scripts/test-correctness-cross-frontends.py target/release/bald || exit 1
-python3 scripts/test-correctness-cross-frontends.py target/release/bald-elf -k Script || exit 1
-python3 scripts/test-correctness-cross-frontends.py target/release/bald-pe -k Pe || exit 1
-python3 scripts/test-correctness-cross-options.py target/release/bald || exit 1
-for format in elf wasm; do
-    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-cross-options.py "target/release/bald-$format" || exit 1
-done
-
-# Test both the dispatcher and the shipping format-specific drivers.
-for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-audit-arguments.py "$binary" || exit 1
-    python3 scripts/test-correctness-locale-cache.py "$binary" || exit 1
-done
-python3 scripts/test-correctness-audit-inputs.py target/release/bald || exit 1
-for format in macho wasm; do
-    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-inputs.py "target/release/bald-$format" || exit 1
-done
-python3 scripts/test-correctness-audit-matching.py target/release/bald || exit 1
-for format in elf; do
-    BALD_TEST_FORMAT="$format" python3 scripts/test-correctness-audit-matching.py "target/release/bald-$format" || exit 1
-done
-CORRECTNESS_AUDIT_OUTPUTS=$(mktemp -d) || exit 1
-python3 scripts/test-correctness-audit-outputs.py --bald target/release/bald --out "$CORRECTNESS_AUDIT_OUTPUTS/all" || exit 1
-for format in elf pe; do
-    python3 scripts/test-correctness-audit-outputs.py --bald "target/release/bald-$format" --format "$format" --out "$CORRECTNESS_AUDIT_OUTPUTS/$format" || exit 1
-done
-rm -rf "$CORRECTNESS_AUDIT_OUTPUTS"
-CORRECTNESS_AUDIT_OUTPUTS=
-
 echo
 
 echo "== required native LTO helper =="
@@ -256,7 +151,6 @@ echo "== required native LTO helper =="
 # this copy serves the scripts. Here a missing LLVM fails instead of skipping.
 cargo run --quiet --locked -p bald-lto-build -- || exit 1
 export BALD_REQUIRE_NATIVE_LTO=1
-uv run --managed-python --script scripts/test-lto-multi-module.py target/release/bald || exit 1
 echo
 
 # These are Linux-capable checks for failures first found on macOS. The gate
@@ -270,51 +164,15 @@ fi
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
-for suite in test-macho-absolute-export-contract.py test-pe-relative-addend-contract.py \
-             test-elf-absolute-copy-contract.py test-elf-tls-merge-contract.py; do
-    python3 "scripts/$suite" target/release/bald || exit 1
-done
-uv run --managed-python --script scripts/test-macho-list-bytes.py target/release/bald || exit 1
-python3 scripts/test-f112-tuples.py target/release/bald || exit 1
-python3 scripts/test-f109-cache.py target/release/bald || exit 1
-python3 scripts/test-f107-binary.py target/release/bald || exit 1
-python3 scripts/test-f110-search.py target/release/bald || exit 1
-python3 scripts/test-pe-cache-generation.py target/release/bald || exit 1
-python3 scripts/test-correctness-macho-versions.py target/release/bald || exit 1
-python3 scripts/test-correctness-macho-sizes.py target/release/bald || exit 1
-python3 scripts/test-correctness-tbd-json-schema.py target/release/bald || exit 1
-python3 scripts/test-correctness-tbd-selection.py target/release/bald || exit 1
 echo
 
 echo "== PE relocation verifier =="
 uv run --managed-python --script scripts/test-verify-coff-relocs.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-pe-def-eof.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-pe-def-identities.py target/release/bald || exit 1
-python3 scripts/test-correctness-def-round2.py --bald target/release/bald --output /dev/null || exit 1
-python3 scripts/test-correctness-def-whole-import.py target/release/bald /dev/null || exit 1
-uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald -k f14 || exit 1
-uv run --managed-python --script scripts/test-correctness-sixth-elf.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald || exit 1
-with_pinned_gnu_ld uv run --managed-python --script scripts/test-correctness-new-findings.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-pe-auto-import-completion.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-correctness-pe-coordinates-completion.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-pe-search-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-pe-guard-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-properties-completion.py target/release/bald || exit 1
-python3 scripts/test-correctness-debug-discard-completion.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-sixth-pe.py target/release/bald || exit 1
-uv run --managed-python --script scripts/test-correctness-sixth-expanded-pe.py target/release/bald || exit 1
 echo
 
 echo "== Wasm semantic regressions =="
-for suite in test-wasm.py test-wasm-link-regressions.py \
-             test-wasm-link-followups.py test-wasm-link-contract.py test-wasm-gc.py \
-             test-wasm-repeated-partials.py \
-             test-correctness-fourth-ten-wasm.py; do
-    uv run --managed-python --script "scripts/$suite" target/release/bald-wasm || exit 1
-done
+uv run --managed-python --script scripts/test-wasm-lto-companion.py target/release/bald-wasm || exit 1
 echo
 
 echo "== test suite =="

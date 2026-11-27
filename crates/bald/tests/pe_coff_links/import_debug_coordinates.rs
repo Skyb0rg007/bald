@@ -8,6 +8,7 @@ use crate::lld_link_fixture::LINKERS;
 use crate::lld_link_fixture::Linker;
 use crate::lld_link_fixture::available;
 use crate::lld_link_fixture::record;
+use crate::lld_link_fixture::u32_at;
 
 #[test]
 fn merged_import_debug_records_use_image_coordinates() {
@@ -113,4 +114,68 @@ fn synthetic_debug_targets_agree_across_edited_merged_pdbs() {
             }
         }
     }
+}
+
+#[test]
+fn edited_import_debug_records_patch_in_place() {
+    if !available(&["llvm-pdbutil"]) {
+        return;
+    }
+    let mut f = Fixture::new();
+    let absolute = f.cc("absolute", ".globl absolute\nabsolute=42\n", Arch::X64);
+    let import = f.imp("api", "sample.dll", Arch::X64, 0);
+    for symbol in ["api", "__imp_api", "absolute"] {
+        f.cache = Some(f.path(&format!("cache-{symbol}")));
+        for (edit, padding) in [(0, 0), (1, 0), (2, 512)] {
+            let source =
+                format!("mov ${edit},%eax\n.space {padding},0x90\n.data\n.quad {symbol}\n{}", Fixture::debug(symbol));
+            let entry = f.entry(Arch::X64, &source);
+            let flags = ["/incremental", "--no-fork", "--threads=1", "--stats"];
+            let (image, dump, log) =
+                f.pdb(Linker::Bald, &format!("debug-import-{symbol}"), &[&entry, &import, &absolute], &flags);
+            assert!(edit == 0 || log.contains("patch-link:"), "{symbol} {edit}: {log}");
+            let expected = if symbol == "absolute" {
+                (image.sections.len() as u16 + 1, 0)
+            } else {
+                image.coordinate(image.data_pointer(8, 0))
+            };
+            let (_, number, offset) = record(&dump, "v", "type").expect("no `v` record");
+            assert_eq!((number, offset), expected, "{symbol} {edit}");
+        }
+    }
+}
+
+/// Discarded debug data must not crash a non-PDB incremental link.
+#[test]
+fn discarded_debug_relocations_to_missing_symbols_are_ignored() {
+    if !available(&[]) {
+        return;
+    }
+    let f = Fixture::new();
+    let entry = f.entry(Arch::X64, &Fixture::debug("entry"));
+    let mut data = std::fs::read(&entry).unwrap();
+    for i in 0..usize::from(u16::from_le_bytes([data[2], data[3]])) {
+        let at = 20 + i * 40;
+        if &data[at..at + 8] == b".debug$S" {
+            let relocations = u32_at(&data, at + 24) as usize;
+            data[relocations + 4..relocations + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+    }
+    std::fs::write(&entry, data).unwrap();
+    f.link(Linker::Bald, "ignored-debug", &[&entry], &["/incremental"]);
+}
+
+#[test]
+fn import_publics_use_merged_section_coordinates() {
+    if !available(&["llvm-pdbutil"]) {
+        return;
+    }
+    let f = Fixture::new();
+    let entry = f.entry(Arch::X64, ".data\n.quad __imp_api\n");
+    let import = f.imp("api", "sample.dll", Arch::X64, 0);
+    let (image, dump, _) = f.pdb(Linker::Bald, "merged-public", &[&entry, &import], &["/merge:.idata=.rdata"]);
+    let (rva, _) = image.directory(1);
+    let iat = image.u32(rva + 16);
+    let (_, number, offset) = record(&dump, "__imp_api", "flags").expect("no `__imp_api` public");
+    assert_eq!((number, offset), image.coordinate(iat));
 }

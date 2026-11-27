@@ -5,9 +5,8 @@
 
 bald runs the program named by BALD_INTERNAL_VERIFY_OUTPUT after every
 successful link, with `-- ARGV0 ARGS...` (see verify-output.py). This hook
-replays that link privately and holds bald to its contract
-(docs/compatibility.md, "Fast paths are taken only when the result is
-byte-identical to a full relink"):
+replays that link privately and holds bald to its contract that fast paths
+are taken only when the result is byte-identical to a full relink:
 
   1. link through a fresh cache (a full link that records the cache);
   2. relink unchanged: the null path, which must equal a scratch link;

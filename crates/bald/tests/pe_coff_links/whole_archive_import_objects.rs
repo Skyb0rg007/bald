@@ -1,12 +1,16 @@
-//! `/wholearchive` over short import objects and mixed LTO archives, fresh
-//! and warm, against lld-link.
+//! `/wholearchive` over short import objects, whole import libraries and
+//! mixed LTO archives, fresh and warm, against lld-link.
 
 use crate::lld_link_fixture::ARCHES;
+use crate::lld_link_fixture::Arch;
 use crate::lld_link_fixture::Fixture;
+use crate::lld_link_fixture::Image;
 use crate::lld_link_fixture::LINKERS;
 use crate::lld_link_fixture::Linker;
 use crate::lld_link_fixture::available;
+use crate::lld_link_fixture::byte_object;
 use crate::lld_link_fixture::le;
+use std::ffi::OsStr;
 
 #[test]
 fn whole_archive_import_objects_follow_scope_and_gc_for_every_kind() {
@@ -75,6 +79,74 @@ fn mixed_lto_archives_keep_import_policy_when_warm() {
                     }
                 }
                 assert_eq!(counts, [usize::from(whole && !gc); 3], "{arch:?} {lto} whole={whole} gc={gc}");
+            }
+        }
+    }
+}
+
+/// A DATA member defines only its IAT spelling; a bare reference can still
+/// pull a real data definition from another archive.
+#[test]
+fn whole_archive_data_imports_leave_bare_names_to_other_archives() {
+    if !available(&[]) {
+        return;
+    }
+    let f = Fixture::new();
+    let data = f.imp("item", "data.dll", Arch::X64, 1);
+    let provider = f.cc("data-provider", ".data\n.globl item\nitem:.quad 42\n", Arch::X64);
+    let archive = f.path("data-provider.lib");
+    f.tool("llvm-ar", &[OsStr::new("rcs"), archive.as_os_str(), provider.as_os_str()]);
+    let entry = f.entry(Arch::X64, ".data\n.quad item\n");
+    let whole = format!("/wholearchive:{}", data.display());
+    for linker in LINKERS {
+        let (image, _) = f.link(linker, "whole-data", &[&entry, &archive], &[&whole]);
+        assert_eq!(le(image.bytes(image.data_pointer(8, 0), 8)), 42, "{linker:?}");
+    }
+}
+
+/// `/wholearchive` over a whole import library from either producer keeps
+/// raw, space, quote and backslash export names under `/opt:ref` and
+/// `/opt:noref`, fresh and retained.
+#[test]
+fn whole_import_libraries_keep_byte_identities_under_ref_and_noref() {
+    if !available(&[]) {
+        return;
+    }
+    let mut f = Fixture::new();
+    let provider = f.path("p.obj");
+    byte_object(&provider, &[(b"foo", 17)], None, false);
+    let entry = f.path("c.obj");
+    byte_object(&entry, &[(b"entry", 1)], None, false);
+    for name in [&b"ascii"[..], b"a\xffb", b"a space", b"a\"quote", b"slash\\\"quote\\"] {
+        let spelling = if name.contains(&b'"') { name.to_vec() } else { [b"\"", name, b"\""].concat() };
+        std::fs::write(f.path("x.def"), [b"EXPORTS ", spelling.as_slice(), b"=foo\n"].concat()).unwrap();
+        for producer in LINKERS {
+            f.cache = None;
+            let output = f
+                .command(producer)
+                .args(["/dll", "/noentry", "/nodefaultlib"])
+                .arg(&provider)
+                .args(["/def:x.def", "/out:x.dll", "/implib:x.lib"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{producer:?}: {}", String::from_utf8_lossy(&output.stderr));
+            let exports: Vec<_> = Image::read(&f.path("x.dll")).export_entries().into_iter().map(|(n, _)| n).collect();
+            assert_eq!(exports, [name], "{producer:?}");
+            for (gc, expected) in [("/opt:ref", vec![]), ("/opt:noref", vec![(b"x.dll".to_vec(), name.to_vec())])] {
+                let flags = ["/nodefaultlib", "/wholearchive:x.lib", gc];
+                for consumer in LINKERS {
+                    let runs: &[bool] = if consumer == Linker::Bald { &[false, true, true, false] } else { &[false] };
+                    for &retained in runs {
+                        f.cache = retained.then(|| f.path("cache"));
+                        let flags = [&flags[..], if retained { &["/incremental"] } else { &[] }].concat();
+                        let (image, _) = f.link(consumer, "whole-import", &[&entry], &flags);
+                        assert_eq!(
+                            image.import_entries(),
+                            expected,
+                            "{producer:?} {consumer:?} {gc} {name:?} {retained}"
+                        );
+                    }
+                }
             }
         }
     }

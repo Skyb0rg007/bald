@@ -1,6 +1,7 @@
 //! Raw Wasm relocatable objects for link tests, linked by bald or the
 //! reference wasm-ld and run under Node.
 
+pub mod gc_links;
 pub mod gc_objects;
 
 use bald_test_support_base::bald_executable;
@@ -44,7 +45,7 @@ pub fn vec<T: AsRef<[u8]>>(items: &[T]) -> Vec<u8> {
     out
 }
 
-fn section(id: u8, payload: &[u8]) -> Vec<u8> {
+pub fn section(id: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     binary::section(&mut out, id, payload);
     out
@@ -183,6 +184,18 @@ pub enum Linker {
 }
 
 pub const LINKERS: [Linker; 2] = [Linker::Bald, Linker::Lld];
+
+/// Partial-link producer sequences: none, then one and two partial links by
+/// each linker.
+pub const PRODUCER_SEQUENCES: [&[Linker]; 7] = [
+    &[],
+    &[Linker::Bald],
+    &[Linker::Lld],
+    &[Linker::Bald, Linker::Bald],
+    &[Linker::Bald, Linker::Lld],
+    &[Linker::Lld, Linker::Bald],
+    &[Linker::Lld, Linker::Lld],
+];
 
 impl Linker {
     pub fn command(self) -> Command {
@@ -361,6 +374,15 @@ impl Scratch {
         run(linker.command().arg("--no-entry").args(flags).args(objects).arg("-o").arg(out))
     }
 
+    /// Partially links `inputs` once by each linker of `stages`, in order.
+    pub fn partials(&self, inputs: &[PathBuf], stages: &[Linker]) -> Vec<PathBuf> {
+        let mut inputs = inputs.to_vec();
+        for (index, &linker) in stages.iter().enumerate() {
+            inputs = vec![self.link_with(linker, &inputs, &["-r"], &format!("stage{index}.o"))];
+        }
+        inputs
+    }
+
     /// Links `objects` into `output`, which must succeed.
     pub fn link_with(&self, linker: Linker, objects: &[PathBuf], flags: &[&str], output: &str) -> PathBuf {
         let result = self.try_link(linker, objects, flags, output);
@@ -435,4 +457,16 @@ pub fn traps(path: &Path, call: &str, imports: &str) -> bool {
     let expression =
         format!("(()=>{{try{{{call};return false}}catch(x){{return x instanceof WebAssembly.RuntimeError}}}})()");
     execute(path, &expression, imports) == Value::Bool(true)
+}
+
+/// Does Node validate the module at `path`?
+pub fn validates(path: &Path) -> bool {
+    let js = "console.log(WebAssembly.validate(require(\"fs\").readFileSync(process.argv[1])))";
+    let result = run(Command::new("node").arg("-e").arg(js).arg(path));
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    match String::from_utf8_lossy(&result.stdout).trim() {
+        "true" => true,
+        "false" => false,
+        other => panic!("{other}"),
+    }
 }

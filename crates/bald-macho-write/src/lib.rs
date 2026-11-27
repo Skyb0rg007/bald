@@ -331,8 +331,12 @@ impl<'data> SymtabBuilder<'data> {
             self.strtab.extend_from_slice(bytes);
             self.strtab.push(0);
             let ordinal = match import_ordinals.get(&name).copied().unwrap_or(DylibOrdinal::SELF).raw() {
-                value if value >= 1 => u16::try_from(value)
-                    .map_err(|error| int_context(error, "Mach-O import ordinal exceeds the n_desc field"))?,
+                // n_desc holds an 8-bit ordinal and 0xfe/0xff are special, so
+                // a dylib past MAX_LIBRARY_ORDINAL (0xfd) is named as
+                // DYNAMIC_LOOKUP_ORDINAL here; dyld binds it from the fixups,
+                // which carry the full ordinal.
+                value @ 1..=0xfd => value as u16,
+                value if value >= 1 => 0xfe,
                 // `-bundle_loader`'s exports: EXECUTABLE_ORDINAL, as ld64 and
                 // lld write it; anything else is DYNAMIC_LOOKUP_ORDINAL.
                 value if value == i64::from(BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE) => 0xff,
@@ -419,6 +423,21 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_ordinals_past_the_n_desc_byte_are_dynamic_lookup() {
+        let mut names = NameTable::default();
+        let ids: Vec<NameId> = [b"_a".as_slice(), b"_b", b"_c", b"_d", b"_e"]
+            .into_iter()
+            .map(|name| names.intern_unchecked(name))
+            .collect();
+        let ordinals: FxHashMap<NameId, DylibOrdinal> =
+            ids.iter().zip([1, 0xfd, 0xfe, 0xff, 0x100]).map(|(&id, raw)| (id, DylibOrdinal::from_raw(raw))).collect();
+        let mut builder = SymtabBuilder::new();
+        builder.write_imports(&ids, &ordinals, &FxHashSet::default(), &FxHashSet::default(), &names).unwrap();
+        let descs: Vec<u16> = builder.nlists.iter().map(|n| n.n_desc).collect();
+        assert_eq!(descs, [0x0100, 0xfd00, 0xfe00, 0xfe00, 0xfe00]);
+    }
 
     #[test]
     fn cached_and_raw_names_share_string_offsets_in_either_order() {

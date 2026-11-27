@@ -16,5 +16,7 @@ mod pe_macho_wasm_refuzz;
 mod reexport_and_lazy_weak_sweep;
 mod runtime_libcall_catalog;
 mod runtime_libcall_extraction_order;
+mod rust_lld_flavor_dispatch;
 mod support;
+mod wasm_bss_map_and_lazy_traces;
 mod wrap_elf_and_pe;

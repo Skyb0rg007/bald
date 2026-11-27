@@ -194,7 +194,7 @@ fn lld_link_call_graph_ordering_file_replaces_object_profiles() {
 /// (`--call-graph-profile-sort`, C³ clustering in `SectionPriorities`), so a
 /// PGO build lays out `_main _hot_mid _hot_leaf` together ahead of the cold
 /// functions, as ld.lld and lld-link do. The ELF and COFF personalities
-/// implement the sort; docs/compatibility.md says nothing of Mach-O lacking it.
+/// implement the sort; clanker-docs/compatibility.md says nothing of Mach-O lacking it.
 #[test]
 fn ld64_lld_sorts_sections_by_call_graph_profile() {
     let Some(w) = Work::new(&["llvm-mc", "llvm-nm"], Flavor::Ld64Lld) else {

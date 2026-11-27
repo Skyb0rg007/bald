@@ -1,8 +1,7 @@
 # Windows performance targets
 
 Native Windows application benchmarks against the RAD Linker and LLD. Host
-setup and the synthetic `bench-pe.ps1` loop are in
-[Native Windows bootstrap](README.md#native-windows-bootstrap).
+setup is in [Native Windows bootstrap](README.md#native-windows-bootstrap).
 
 Results are in [BENCHMARKS.md](../BENCHMARKS.md#pecoff-windows). They are
 fresh full links with warm caches and say nothing about cold-disk performance.
@@ -32,6 +31,7 @@ result is claimed.
   locals and stack walking.
 - Include RAD's large-pages mode as its own arm; never compare only against a
   weaker RAD configuration.
+- Time links through pipes as well as to files.
 
 RAD 0.9.28-alpha accepts `/guard:cf` but emits no CFG function table and no CET
 compatibility metadata; Bald and the reference outputs keep both. RAD's Chromium
@@ -101,8 +101,8 @@ uv run --script scripts/bench-iterate-chromium-windows.py
 
 This builds Bald (uncommitted edits included; sources are fingerprinted, so
 transfers that preserve old mtimes still rebuild) and runs one Chromium link
-with `--stats` and native checks: about 83 s against 29 minutes for a full
-comparison. It is one as-is-cache sample, not a measurement.
+with `--stats` and native checks. It is one as-is-cache sample, not a
+measurement.
 
 ### Full comparison
 
@@ -114,22 +114,14 @@ uv run --script scripts/bench-chromium-windows.py --rounds 6 --include-lld
 
 `bench-chromium-windows.py` replays the captured command with one warmup per
 arm and `--rounds` balanced rounds (default 6). `--include-lld` adds an LLD
-arm. `--rad-large-pages` adds RAD with large pages; it first runs
-`scripts/test-large-pages-windows.ps1`, which enables the existing
-`SeLockMemoryPrivilege` and allocates one large page, and it fails rather than
-falling back if the privilege is missing. It checks both the return value and
-last error of `AdjustTokenPrivileges`, which can succeed without assigning the
-privilege ([Microsoft documentation](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-adjusttokenprivileges)).
-It never grants account rights.
+arm. `--rad-large-pages` adds RAD with large pages; it fails rather than
+falling back if `SeLockMemoryPrivilege` is missing, and never grants it.
 
 The harness requires a clean checkout and a quiet host. Outside the timers
 each output is validated and copied into a content-addressed archive
-(`--artifact-root PATH`; each Chromium run keeps about 110 GB). The copies use
-unbuffered I/O: through the file cache, about 29 GB of archive a round filled
-the standby list, and Bald's later rounds slowed from 12.5 s to 15.6-19.1 s
-because large pages had to be taken back from that cache. `--validate-report`,
-`--archive-report` and `--finish-report` recheck or complete a finished run
-without relinking.
+(`--artifact-root PATH`; each Chromium run keeps about 110 GB).
+`--validate-report`, `--archive-report` and `--finish-report` recheck or
+complete a finished run without relinking.
 
 ### Native probes
 
@@ -145,10 +137,6 @@ The harness runs the probes in `scripts/windows-probes/`:
   initialized members of `content::ContentMainParams`, sandbox-pointer
   equality, and the stack through `MainDllLoader::Launch` and `wWinMain`. The
   SDK's CDB cannot read these application types even in LLD's PDB.
-
-`/SECTION:prot,R` matters: Chromium's protected-memory initializer checks the
-actual page protection, and ignoring the directive caused renderer crash loops
-despite a successful link.
 
 ## Public application suite beyond Chromium
 
@@ -232,8 +220,7 @@ uv run --script scripts/bench-iterate-windows-apps.py --only clang lld
 `--only` is required. Input-hash reuse misses same-size edits with restored
 timestamps; `--fresh-inputs` forces hashing. Iteration samples support no
 competitive claim. Over SSH, batch source transfers through one
-ControlMaster connection and invoke the runner once: the benchmark host has
-shown intermittent pre-authentication resets.
+ControlMaster connection and invoke the runner once.
 
 ## Incremental edit replay
 
@@ -259,10 +246,10 @@ a C library call); `--kinds call` adds the call without the `#include`. Each
 link is timed until the output is complete and the build's pipes are
 released, as Ninja or MSBuild would wait; `/INCREMENTAL` records the next
 patch's state after that, and the next link waits for it. Before the next
-arm the harness waits, untimed, for that worker to finish: an arm that
-started beside it measured 0.6 s slow. Step 0 clears every arm's output, so
-it is a fresh link even after an earlier replay; one untimed link per arm
-first keeps step 0's first arm from also paying the linker's first start.
+arm the harness waits, untimed, for that recording to finish. Step 0 clears
+every arm's output, so it is a fresh link even after an earlier replay; one
+untimed link per arm first keeps step 0's first arm from also paying the
+linker's first start.
 `--equivalence-every N` checks behaviour too: every N steps it compiles
 three LLVM sources with the patched, fully linked and LLD-linked
 `clang.exe` (copied to one path, with `/Brepro`) and requires
@@ -272,9 +259,7 @@ stops LLDB in an edited file.
 Each link runs once per replay; for a scored table, run five replays
 with `--order-offset 0` to `4` (each arm then takes the fresh link first
 once) and combine their `replay.json` reports with
-`summarize-incremental-windows.py`. Reboot first: a fresh
-link's 16 GB of large pages took 0.25-0.8 s to obtain, depending on what ran
-just before.
+`summarize-incremental-windows.py`. Reboot first.
 
 Read a Bald link's outcome from its `--stats` log (`link-<step>.log` in the
 arm's output directory): `patch-link` patched, otherwise the `declined:`
@@ -294,23 +279,6 @@ A link's CPU hot spots can also be studied off the box: add
 faults and large pages behave differently there, so check any timing on
 Windows.
 
-## Windows-specific output and allocation
-
-- PDB streams and large outputs use parallel writes into a file mapping only
-  on local fixed NTFS/ReFS volumes (and for outputs, kernel 10.0.17763+);
-  elsewhere output is buffered.
-- Allocations of at least 2 MiB, and the 2 MiB magazines serving smaller
-  ones, use large pages when the account holds `SeLockMemoryPrivilege`. Once
-  cumulative large-page allocation time exceeds 64 ms plus 0.15 ms per MiB,
-  later requests use ordinary pages (fragmented memory makes large-page
-  allocation slow). `BALD_LARGE_PAGES=0` disables them.
-- Links of 256 or more inputs, and every `/INCREMENTAL` link, run in a
-  worker the first process starts; the first process exits once the outputs
-  are published, and the worker's teardown and deferred recording go on
-  after it. The worker closes its copies of the caller's standard handles
-  first, or a caller that reads them to their end waits for the worker
-  anyway. Time links through pipes as well as to files.
-
 ## Regression commands
 
 In an initialized Windows shell:
@@ -328,5 +296,3 @@ uv run --script scripts/test-bench-iterate-windows-apps.py
 ```
 
 Two import cases that need GNU dlltool run on Linux only.
-
-An archive-resolution reuse cache had zero hits on Blender and was removed.

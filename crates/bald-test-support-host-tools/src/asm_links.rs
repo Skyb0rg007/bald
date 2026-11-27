@@ -2,9 +2,11 @@
 //! one scratch directory.
 
 use bald_test_support_base::bald_as;
-use bald_test_support_base::elf_core::output_ok;
+use bald_test_support_base::elf_core::{elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_lld::{Flavor, reference_lld_path};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ use std::time::{Duration, Instant};
 /// `.data` symbol `datum`. Links write `out` there.
 pub struct AsmLinks {
     dir: tempfile::TempDir,
+    env: RefCell<BTreeMap<String, String>>,
 }
 
 impl Default for AsmLinks {
@@ -25,12 +28,41 @@ impl Default for AsmLinks {
 
 impl AsmLinks {
     pub fn new() -> Self {
-        let links = Self { dir: tempfile::tempdir().unwrap() };
+        let links = Self { dir: tempfile::tempdir().unwrap(), env: RefCell::default() };
         links.obj(
             "entry",
             ".text\n.globl _start\n_start: ret\n.data\n.globl datum\ndatum: .quad 1\n.section .note.GNU-stack,\"\",@progbits\n",
         );
         links
+    }
+
+    /// A fixture on an x86-64 Linux ELF host with `tools` (and GNU ld 2.44
+    /// when `gnu`), or `None` after a `skipping:` line.
+    pub fn ready(tools: &[&str], gnu: bool) -> Option<Self> {
+        if !elf_x86_64_host() {
+            eprintln!("skipping: needs an x86-64 Linux ELF host");
+            return None;
+        }
+        if gnu && !crate::gnu_ld().is_file() {
+            eprintln!("skipping: GNU ld 2.44 is not available");
+            return None;
+        }
+        crate::have(tools).then(Self::new)
+    }
+
+    /// GNU ld 2.44 and bald, then LLD and bald as `ld.lld`.
+    pub fn pairs(&self) -> [[PathBuf; 2]; 2] {
+        [[crate::gnu_ld(), self.bald("bald")], [reference_lld_path(Flavor::LdLld), self.bald("ld.lld")]]
+    }
+
+    /// LLD as `flavor` and bald under that personality.
+    pub fn lld_pair(&self, flavor: Flavor) -> [PathBuf; 2] {
+        [reference_lld_path(flavor), self.bald(flavor.name())]
+    }
+
+    /// Run later commands with `name` set to `value`.
+    pub fn set_env(&self, name: &str, value: &str) {
+        self.env.borrow_mut().insert(name.to_owned(), value.to_owned());
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -92,7 +124,7 @@ impl AsmLinks {
         if self.is_bald(linker) {
             command.args(["--no-fork", "--threads=1"]);
         }
-        command.current_dir(self.dir.path()).env("BALD_CACHE", cache).args(args);
+        command.current_dir(self.dir.path()).env("BALD_CACHE", cache).envs(self.env.borrow().iter()).args(args);
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let deadline = Instant::now() + limit;
         while child.try_wait().unwrap().is_none() {
@@ -128,20 +160,61 @@ impl AsmLinks {
         library
     }
 
+    /// `program <args>` in the directory with `BALD_CACHE=0`; bald runs with
+    /// `--no-fork` except as `wasm-ld`, which has no such option.
+    pub fn run(&self, program: &Path, args: &[&str]) -> Output {
+        self.run_cached(program, args, "0")
+    }
+
+    /// [`AsmLinks::run`] with `BALD_CACHE=cache`.
+    pub fn run_cached(&self, program: &Path, args: &[&str], cache: impl AsRef<OsStr>) -> Output {
+        let mut command = Command::new(program);
+        if self.is_bald(program) && program.file_stem() != Some(OsStr::new("wasm-ld")) {
+            command.arg("--no-fork");
+        }
+        command
+            .current_dir(self.dir.path())
+            .env("BALD_CACHE", cache.as_ref())
+            .envs(self.env.borrow().iter())
+            .args(args);
+        command.output().unwrap_or_else(|error| panic!("cannot run {}: {error}", program.display()))
+    }
+
+    /// [`AsmLinks::run`], which must succeed.
+    pub fn run_ok(&self, program: &Path, args: &[&str]) -> Output {
+        let output = self.run(program, args);
+        assert!(
+            output.status.success(),
+            "{} {args:?}:\n{}",
+            program.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    }
+
     /// `linker -o out <args>`, run in the directory; bald runs with `--no-fork`.
     pub fn link(&self, linker: &Path, args: &[&str]) -> Output {
         self.link_to(linker, "out", args, false)
     }
 
-    /// `linker -o <output> <args>`, with the warm cache `cache` when `warm`.
+    /// `linker -o <output> <args>` (`/out:<output>` as lld-link), with the
+    /// warm cache `cache` when `warm`; bald runs with `--no-fork` except as
+    /// `wasm-ld`.
     pub fn link_to(&self, linker: &Path, output: &str, args: &[&str], warm: bool) -> Output {
         let mut command = Command::new(linker);
-        if self.is_bald(linker) {
+        if self.is_bald(linker) && linker.file_stem() != Some(OsStr::new("wasm-ld")) {
             command.arg("--no-fork");
         }
         let cache = if warm { self.path("cache").into_os_string() } else { "0".into() };
-        command.current_dir(self.dir.path()).env("BALD_CACHE", cache).args(["-o", output]).args(args);
+        let output =
+            if Self::lld_link(linker) { vec![format!("/out:{output}")] } else { vec!["-o".into(), output.into()] };
+        command.current_dir(self.dir.path()).env("BALD_CACHE", cache).envs(self.env.borrow().iter());
+        command.args(output).args(args);
         command.output().unwrap_or_else(|error| panic!("cannot run {}: {error}", linker.display()))
+    }
+
+    fn lld_link(linker: &Path) -> bool {
+        linker.file_stem().is_some_and(|stem| stem == "lld-link")
     }
 
     pub fn link_to_ok(&self, linker: &Path, output: &str, args: &[&str], warm: bool) -> Vec<u8> {
@@ -188,13 +261,13 @@ impl AsmLinks {
         assert!(warm == self.link_to_ok(linker, "fresh", &args, false), "{args:?}: warm output differs from fresh");
     }
 
-    /// Link bald `linker` incrementally into `out` with the warm cache and
-    /// `--stats`, and into `fresh/out` (the same name, which a Mach-O
+    /// Link bald `linker` incrementally (`/incremental` as lld-link) into
+    /// `out` with the warm cache and `--stats`, and into `fresh/out` (the same name, which a Mach-O
     /// signature records) without one, requiring `success` of both: on
     /// success the same bytes, on failure an earlier `out` left as it was.
     /// The warm link's stderr.
     pub fn incremental_pair(&self, linker: &Path, args: &[&str], success: bool) -> String {
-        let args = [args, &["--incremental"]].concat();
+        let args = [args, &[if Self::lld_link(linker) { "/incremental" } else { "--incremental" }]].concat();
         let before = std::fs::read(self.path("out")).ok();
         std::fs::create_dir_all(self.path("fresh")).unwrap();
         let warm = self.link_to(linker, "out", &[&args[..], &["--stats"]].concat(), true);
@@ -211,6 +284,46 @@ impl AsmLinks {
             assert!(after == before, "{args:?}: a failed warm link changed out");
         }
         stderr
+    }
+
+    /// Link `args` with `reference` into `ref`, then three times with bald
+    /// `candidate` into `out` (no cache, then a cold and a warm `cache`):
+    /// each succeeds exactly when the reference does, and on success
+    /// `decode` of `out` and `ref` agree. On failure `out` is left as it
+    /// was; GNU may remove an output after failure, depending on how early
+    /// the error is found, so a GNU personality may also remove it.
+    /// Whether the reference linked.
+    pub fn frontend_pair<T: PartialEq + Debug>(
+        &self,
+        candidate: &Path,
+        reference: &Path,
+        args: &[&str],
+        decode: impl Fn(&Path) -> T,
+    ) -> bool {
+        let name = candidate.file_stem().unwrap().to_string_lossy();
+        let lld_link = name == "lld-link";
+        let output = |file: &str| if lld_link { vec![format!("/out:{file}")] } else { vec!["-o".into(), file.into()] };
+        let run = |linker: &Path, bald: &[&str], file: &str, cache: &OsStr| {
+            let mut command = Command::new(linker);
+            command.current_dir(self.dir.path()).env("BALD_CACHE", cache).args(bald).args(args).args(output(file));
+            command.output().unwrap_or_else(|error| panic!("cannot run {}: {error}", linker.display()))
+        };
+        let linked = run(reference, &[], "ref", "0".as_ref()).status.success();
+        let bald: &[&str] = if lld_link { &[] } else { &["--no-fork", "--threads=1"] };
+        let cache = self.path("cache").into_os_string();
+        for cache in ["0".as_ref(), cache.as_os_str(), cache.as_os_str()] {
+            let previous = std::fs::read(self.path("out")).ok();
+            let result = run(candidate, bald, "out", cache);
+            let why = format!("{name} {args:?}: {}", String::from_utf8_lossy(&result.stderr));
+            assert_eq!(result.status.success(), linked, "{why}");
+            let after = std::fs::read(self.path("out")).ok();
+            if linked {
+                assert_eq!(decode(&self.path("out")), decode(&self.path("ref")), "{why}");
+            } else if after.is_some() || !matches!(&*name, "ld" | "bald" | "x86_64-w64-mingw32-ld") {
+                assert!(after == previous, "{why}: a failed link changed out");
+            }
+        }
+        linked
     }
 
     pub fn link_ok(&self, linker: &Path, args: &[&str]) {
@@ -250,6 +363,24 @@ impl AsmLinks {
             .rfind(|line| line.split_whitespace().last() == Some(name))
             .map(|line| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
         row.unwrap_or_else(|| panic!("no symbol {name}"))
+    }
+
+    /// Each symbol's value in `out`'s `readelf -sW`, the last row per name.
+    pub fn symbols(&self) -> BTreeMap<String, u64> {
+        self.readelf("-sW")
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let row = fields.len() == 8 && fields[0].ends_with(':') && fields[2].parse::<u64>().is_ok();
+                row.then(|| Some((fields[7].to_owned(), u64::from_str_radix(fields[1], 16).ok()?)))?
+            })
+            .collect()
+    }
+
+    /// Section `name` of `out`, as `llvm-objcopy --dump-section` writes it.
+    pub fn dump(&self, name: &str) -> Vec<u8> {
+        self.tool("llvm-objcopy", &["--dump-section", &format!("{name}=section.bin"), "out", "inspected.o"]);
+        std::fs::read(self.path("section.bin")).unwrap()
     }
 
     pub fn symbol_value(&self, name: &str) -> u64 {

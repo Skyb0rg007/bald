@@ -40,7 +40,6 @@ jobs:
       - name: Parser contracts
         run: |
           cargo test --profile ci-test --locked -p bald-wasm -p bald-wasm-dso -p bald-wasm-sections -p bald-wasm-value-types -p bald-wasm-const-expr -p bald-wasm-instructions -p bald-wasm-archive -p bald-wasm-parse -p bald-wasm-types -p bald-wasm-rec-types -p bald-wasm-type-check
-          uv run --managed-python --script scripts/test-wasm-link-contract.py target/ci-test/bald-wasm
           uv run --managed-python --script scripts/test-wasm-package-hosts.py
           uv run --managed-python --script scripts/test-wasm-sdk-source.py
           uv run --managed-python --script scripts/test-wasm-measure.py
@@ -59,8 +58,7 @@ jobs:
             --smoke
       - name: Differential links and runtime tests
         run: |
-          uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
-          BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald
+          uv run --managed-python --script scripts/test-wasm-lto-companion.py target/ci-test/bald-wasm
           uv run --managed-python --script scripts/test-wasm-relink.py target/ci-test/bald --seeds 8
       - name: Package and relocate WebAssembly LTO toolchain
         run: |
@@ -98,16 +96,6 @@ jobs:
           uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --sdk /tmp/bald-emsdk --linker target/ci-test/bald
           uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald-wasm
           uv run --managed-python --script scripts/test-wasm-dylink.py --main-linker --partial --sdk /tmp/bald-emsdk --linker target/ci-test/bald
-      - name: GC and typed-reference object acceptance
-        run: |
-          source /tmp/bald-emsdk/emsdk_env.sh
-          export NODE="$EMSDK_NODE"
-          uv run --managed-python --script scripts/test-wasm-link-regressions.py target/ci-test/bald-wasm
-          uv run --managed-python --script scripts/test-wasm-link-followups.py target/ci-test/bald-wasm
-          for width in 0 1; do
-            BALD_WASM_TEST_MEMORY64="$width" uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm
-            BALD_WASM_TEST_MEMORY64="$width" BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald
-          done
       - name: Dynamic WebAssembly TLS and pthreads
         run: |
           for linker in target/ci-test/bald-wasm target/ci-test/bald; do

@@ -109,3 +109,67 @@ int entry(void) { return answer(); }
         }
     }
 }
+
+#[test]
+fn delay_handle_and_iat_permissions_follow_the_last_writable_contributor() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let cache = t.path("cache");
+    for target in ["x86_64-windows-msvc", "i686-windows-msvc", "aarch64-windows-msvc"] {
+        let payload = t.cc_target(target, "payload.c", "__declspec(dllexport) int answer(void){return 1;}");
+        run(reference_lld(Flavor::LldLink)
+            .args(["/dll", "/noentry", "/nodefaultlib", "/safeseh:no"])
+            .arg(&payload)
+            .arg(format!("/out:{}", t.path("payload.dll").display()))
+            .arg(format!("/implib:{}", t.path("payload.lib").display())));
+        let entry = t.cc_target(
+            target,
+            "entry.c",
+            "int replacement(void){return 42;}\n#ifdef __i386__\n#define CALL __stdcall\n#else\n#define CALL\n#endif\n\
+             void *CALL __delayLoadHelper2(void *d, void **slot){*slot=(void*)&replacement;return *slot;}\n\
+             __declspec(dllimport) int answer(void);\nint entry(void){return answer();}\n",
+        );
+        let readonly = t.cc_target(target, "readonly.c", "const int ordinary_readonly=7;");
+        let writable = t.cc_target(target, "writable.c", "int ordinary_writable=8;");
+        for extra in [Some(&writable), None, Some(&writable), None] {
+            for section in [None, Some("/section:.rdata,R")] {
+                let observed: Vec<[bool; 2]> = [("reference", None), ("out", Some(&cache)), ("fresh", None)]
+                    .into_iter()
+                    .map(|(name, cache)| {
+                        let image = t.path(&format!("{name}.exe"));
+                        let mut command = if name == "reference" {
+                            reference_lld(Flavor::LldLink)
+                        } else {
+                            let mut command = bald_as_lld_link(t.dir.path());
+                            command
+                                .args(["--threads=1", "--stats"])
+                                .env("BALD_CACHE", cache.map_or("0".as_ref(), |c| c.as_os_str()));
+                            command
+                        };
+                        command
+                            .args(["/nodefaultlib", "/safeseh:no", "/entry:entry", "/subsystem:console"])
+                            .args(["/opt:noref", "/merge:.data=.rdata"])
+                            .args(section)
+                            .arg("/delayload:payload.dll")
+                            .arg(&entry)
+                            .arg(&readonly)
+                            .arg(t.path("payload.lib"))
+                            .args(extra)
+                            .arg(format!("/out:{}", image.display()));
+                        run(&mut command);
+                        let (rva, _) = directory(&image, 13);
+                        assert_ne!(rva, 0);
+                        let descriptor = read_at_rva(&image, u64::from(rva), 16);
+                        [8, 12].map(|field| characteristics(&image, read_u32(&descriptor, field)) & 0x8000_0000 != 0)
+                    })
+                    .collect();
+                assert!(
+                    observed.windows(2).all(|pair| pair[0] == pair[1]),
+                    "{target} {extra:?} {section:?}: {observed:?}"
+                );
+            }
+        }
+    }
+}

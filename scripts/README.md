@@ -13,7 +13,7 @@ On macOS, install `brew install llvm node make binutils` and put
 Homebrew's `gmake`: Apple's GNU Make 3.81 does not unquote colons in
 prerequisites. ELF tests that execute Linux syscalls need a Linux host.
 
-Linux test toolchains: the pinned Rust toolchain supplies LLD 23.1.1 for
+Linux test toolchains: the pinned Rust toolchain supplies LLD 23.1.5 for
 reference comparisons; Clang/LLVM 18 the LTO SDK and profiling runtime;
 Clang/LLVM 22 a few fixtures (LoongArch PCADD, authenticated-pointer
 assembly, CFGuard). Exact GNU script-layout comparisons need binutils 2.44:
@@ -38,8 +38,7 @@ Each script's `--help` (or docstring) has its options.
 | Check `cargo install`ed linkers | `scripts/test-installed-linkers.sh <bin-dir> [--lto\|--no-lto]` | Links with each installed linker from outside the checkout. |
 | Check standalone format binaries | `uv run --managed-python --script scripts/test-format-binaries.py target/release` | Build all five binaries first. |
 | Build a reference linker | `scripts/build-reference-linker.sh wild\|mold` | Plain release build, so neither side uses PGO. |
-| Build with the PGO profile (disabled) | `scripts/build-pgo.sh` | Kept for when PGO returns. |
-| Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | The recorded control was a PGO build; take a new plain-build control first. |
+| Gate performance | `scripts/perf-gate.sh CONTROL_BINARY` | |
 | Measure Wasm final links | `scripts/bench-wasm-final.py` | |
 | Profile Wasm runtime costs | `scripts/profile-wasm-runtime.py` | |
 | Screen or confirm wall-time changes | `target/release/bald-bench screen\|confirm PLAN REPORT ...` | See [usage](bench-replicas.md). |
@@ -101,10 +100,8 @@ Binary-only packages need their own CLI/ABI checks.
 it; `crates/bald-test-support-relink` applies seeded edits one at a time and
 after each links through the relink cache into `live/` and with
 `BALD_CACHE=0` into `scratch/`. Outputs must match byte for byte and the
-program must run, except that a PE re-placing patch, a PE full link whose tail
-reserves grew, and a Mach-O `--incremental` patch match only in behaviour:
-PE compares PDB publics and program output under Wine, Mach-O compares images
-symbolically.
+program must run, except for some PE and Mach-O patches that match only in
+behaviour.
 
 The test suite runs a few short seeds per format. The environment turns that
 into a long run:
@@ -147,52 +144,15 @@ with the same build configuration; reserve full corpora for qualification.
 pinned in the script (`setup.sh` uses the same pins).
 
 Record the frequency policy on the actual test CPUs (governor, driver,
-limits, shared policy CPUs; `bench_manifest.linux_host_controls` does this). A
-proposal retiring fewer instructions ran slower under `schedutil`, with the
-comparison reversing under `performance`.
+limits, shared policy CPUs; `bench_manifest.linux_host_controls` does this).
 
 ## Native Windows bootstrap
 
-Start from an x64 Windows Server 2025 installation; Server Core is enough,
-since setup installs command-line Build Tools rather than the IDE. The
-repository is private, so transfer a Git bundle instead of typing a GitHub
-token on the server. On the Linux workstation:
-
-```bash
-git -C /path/to/bald pull --ff-only origin main
-git -C /path/to/bald bundle create /tmp/bald-main.bundle main
-cat ~/.ssh/id_ed25519.pub
-```
-
-In an elevated PowerShell console on the provider's KVM, enable the inbox SSH
-server:
-
-```powershell
-$capability = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' |
-    Select-Object -First 1
-if ($capability.State -ne 'Installed') {
-    Add-WindowsCapability -Online -Name $capability.Name
-}
-Set-Service sshd -StartupType Automatic
-Start-Service sshd
-if (-not (Get-NetFirewallRule -Name OpenSSH-Server-In-TCP -ErrorAction SilentlyContinue)) {
-    New-NetFirewallRule -Name OpenSSH-Server-In-TCP `
-        -DisplayName 'OpenSSH Server (sshd)' -Enabled True `
-        -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22
-}
-```
-
-Copy the setup script and bundle with the administrator password, then
-connect (the explicit `powershell.exe` also works when OpenSSH defaults to
-cmd):
-
-```bash
-scp /path/to/bald/scripts/setup-windows.ps1 /tmp/bald-main.bundle \
-    Administrator@SERVER_IP:
-ssh -t Administrator@SERVER_IP powershell.exe -NoProfile
-```
-
-In that elevated session:
+Start from x64 Windows Server 2025 (Server Core is enough). The repository is
+private, so transfer a Git bundle (`git bundle create bald-main.bundle main`)
+instead of typing a GitHub token on the server. Enable the inbox OpenSSH
+server, copy `setup-windows.ps1` and the bundle over, and in an elevated
+PowerShell session run:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
@@ -201,84 +161,34 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
     -SshPublicKey 'ssh-ed25519 AAAA... workstation'
 ```
 
-Setup is idempotent. `build-pe-llvm-sdk.py` builds LLVM as a DLL with
-`LTO.dll` and Bald's helper beside it, and `windows-env.ps1` puts it first
-on `PATH` (so builds find its `llvm-config`), because a release `LTO.dll` links
-LLVM statically and no helper can share its runtime. `build-windows-test-llvm.py`
-builds clang for every target the tests assemble for (the installer's clang
-has no PowerPC, SystemZ, LoongArch, Sparc or Mips), about 15 minutes once.
-The clean pre-edit build is kept as `BALD_BASELINE` and `origin/main` as
-`BALD_MAIN`.
+Setup is idempotent. A bundle clone has the bundle as `origin`; repoint it
+before pushing. The clean pre-edit build is kept as `BALD_BASELINE` and
+`origin/main` as `BALD_MAIN`, which `bench-pe.ps1` compares a rebuilt
+candidate against. Setup grants the large-page privilege, effective after
+signing out and back in. Chromium and the application suite need extra
+components; see [windows-perf.md](windows-perf.md).
 
-| Option | Effect |
-| --- | --- |
-| `-SshPublicKey KEY` | Installs the key for administrators and disables SSH password authentication. Without it, the Windows password keeps working over SSH. |
-| `-SkipSsh` | Leaves remote access unchanged. |
-| `-RepositoryRoot`, `-RepositoryUrl`, `-Branch` | Override the clone. A bundle clone has the bundle as `origin`; point it at `git@github.com:kevinheavey/bald.git` and set up GitHub authentication before pushing. |
-| `-GitUserName`, `-GitUserEmail` | Set a Git identity on a fresh host. Setup never accepts or stores a GitHub token. |
-| `-BenchmarkRoot D:\bald-bench` | Use an existing formatted data disk. Without it, a volume labelled `BALD_BENCH` or `DATA` is used. Setup never guesses which generic disk is safe to erase. |
-| `-InitializeAzureNvme` | Stripe and format only unused devices whose Azure model name contains `NVMe Direct Disk`, label the volume `BALD_BENCH`, and record it in `BALD_BENCH_ROOT`. |
-| `-ExcludeBenchmarkFromDefender` | Exclude only the generated-data directory from Defender, recorded in benchmark provenance. Needs elevation; for disposable VMs only. |
-| `-SkipLargePagePrivilege` | Do not grant the current user the large-page (lock pages in memory) privilege. Setup grants it by default: Bald links large applications about 30% faster with it, and `bench-pe.ps1 -RadLargePages` needs it. It changes local security policy and takes effect after signing out and back in. |
-| `-ResetBaseline` | Replace the preserved `BALD_BASELINE` and `BALD_MAIN` on rerun. |
-| `-SkipLtoSdk` | Skip the PE LTO runtime; PE LTO tests then fail under `BALD_REQUIRE_PE_LTO`. |
-| `-SkipTestLlvm` | Skip the all-target test clang and tools; tests for targets the installer's clang lacks, and those needing zlib, zstd or dsymutil, then fail. |
-| `-SkipMsys2` | Skip MSYS2's MinGW-w64 GCC and binutils; tests linking GCC-built programs or GNU import libraries then skip. |
-| `-SkipMainBuild`, `-SkipBuild`, `-SkipTests`, `-SkipPowerPlan` | Partial reruns. |
+`setup-windows.ps1` has no help text, so its non-obvious options are:
 
-Chromium and the application suite need extra components; see
-[windows-perf.md](windows-perf.md). In each later PowerShell session, load
-the LLVM and MSVC environment:
+- `-SshPublicKey KEY` disables SSH password authentication; `-SkipSsh` leaves
+  remote access alone.
+- `-BenchmarkRoot D:\bald-bench` names a formatted data disk; otherwise a
+  volume labelled `BALD_BENCH` or `DATA` is used, never a guessed disk.
+  `-InitializeAzureNvme` stripes and formats only unused Azure `NVMe Direct
+  Disk` devices.
+- `-ExcludeBenchmarkFromDefender` is for disposable VMs only.
+- `-SkipLargePagePrivilege`, `-ResetBaseline` (replace `BALD_BASELINE`/
+  `BALD_MAIN`), and `-SkipLtoSdk`, `-SkipTestLlvm`, `-SkipMsys2` (tests needing
+  them then fail or skip).
+
+In each later PowerShell session, load the LLVM and MSVC environment:
 
 ```powershell
 cd C:\src\bald
 . .\scripts\windows-env.ps1
 ```
 
-### Synthetic PE comparison
-
-After rebuilding a candidate, compare it with the setup-time baseline and the
-three native reference linkers (RAD, LLD, MSVC `link`):
-
-```powershell
-cargo build --release --locked -p bald
-.\scripts\bench-pe.ps1 -Objects 2000 -Runs 200
-.\scripts\bench-pe.ps1 -Objects 2000 -Runs 200 -DebugInfo
-.\scripts\bench-pe.ps1 -Objects 2000 -Runs 200 -BaldOnly
-```
-
-`-BaldOnly` compares only candidate and baseline. GC and ICF are disabled on
-every arm, because reference linkers would otherwise discard the synthetic
-padding Bald keeps. With `-DebugInfo` ratios are diagnostic only: running the
-executable does not validate the PDB. `--stats` omits some process startup
-and exit cost; compare with the harness's wall time. `-RadLargePages` adds
-RAD's large-page mode as a separate arm; RAD recommends it only in disposable
-VMs because repeated use can fragment Windows memory until a reboot.
-
-## CI tiers
-
-Workflows are manual-only. `CI` is deterministic validation on Linux, macOS
-and Windows; jobs that install a toolchain fail if an assigned test
-skip-passes. `Deep validation` runs fuzzers, differential sweeps and soaks.
-`Coverage-guided fuzzing` runs cargo-fuzz targets. `WebAssembly acceptance`
-runs the Wasm suite.
-
 ## WebAssembly
 
 [The backend guide](../crates/bald-wasm/README.md) describes scope, and
 [WASM-BENCHMARKS.md](WASM-BENCHMARKS.md) the benchmark procedure.
-
-`test-wasm-gc.py` needs Node 22+ via `NODE`; `BALD_WASM_TEST_MEMORY64=1`
-repeats it in memory64 mode.
-
-`test-wasm.py`'s advanced LTO tests need an on-disk helper even when the
-linker embeds one (`BALD_LTO_ADAPTER`, else beside the tested binary):
-
-```sh
-cargo build --release --locked -p bald-wasm
-cargo run --locked -p bald-lto-build -- --output target/release/libbald-lto.so
-uv run --managed-python --script scripts/test-wasm.py target/release/bald-wasm
-```
-
-macOS uses `libbald-lto.dylib` and Windows `bald-lto.dll`. Without a helper
-the advanced tests skip; check the skip count.

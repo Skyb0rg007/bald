@@ -1,19 +1,24 @@
 //! Plan a re-placing patch: where every function and datum of the inputs
 //! it replaces goes, and the bytes to write.
 use crate::{Old, Placing, Plan, Resolver, decode};
-use bald_wasm_object::object::Object;
+use bald_wasm_object::object::{Chunk, Object};
 use bald_wasm_replace_image::Image;
 use bald_wasm_replace_image::append::{padded, thunk};
 
 use bald_wasm_replace_state::State;
 use hashbrown::HashSet;
 
-fn relocated(resolver: &mut Resolver<'_, '_>, oi: usize, placing: &Placing<'_>, ci: usize) -> Result<Vec<u8>, String> {
-    let chunk = &placing.object.code[ci];
+/// A function's or datum's bytes, relocated.
+fn relocated(
+    resolver: &mut Resolver<'_, '_>,
+    oi: usize,
+    placing: &Placing<'_>,
+    chunk: &Chunk,
+) -> Result<Vec<u8>, String> {
     let mut bytes = chunk.bytes.to_vec();
     for r in placing.object.relocs(chunk).iter() {
         let value = resolver.value(oi, placing, &r)?;
-        let field = bytes.get_mut(r.offset..r.offset + r.width()).ok_or("a relocation lies outside its function")?;
+        let field = bytes.get_mut(r.offset..r.offset + r.width()).ok_or("a relocation lies outside its chunk")?;
         r.write_value(field, value).map_err(|e| e.to_string())?;
     }
     Ok(bytes)
@@ -48,9 +53,11 @@ pub fn plan<'a>(
             want: (vec![true; code], vec![true; data]),
         });
     }
+    // Data that keeps its address, to take its new bytes there.
+    let mut kept: Vec<Vec<bool>> = placings.iter().map(|p| vec![false; p.segments.len()]).collect();
     // Functions keep their slots by name; global data its address.
     let mut taken = HashSet::new();
-    for placing in &mut placings {
+    for (oi, placing) in placings.iter_mut().enumerate() {
         let object = &placing.object;
         for s in object.symbols.iter().filter(|s| !s.undefined() && !s.name.is_empty()) {
             match s.kind {
@@ -74,7 +81,16 @@ pub fn plan<'a>(
                 }
                 1 if !s.local() => {
                     if let Some(&address) = old.owned_data.get(s.name) {
-                        placing.segments[s.index as usize] = Some(address - s.offset);
+                        // Unchanged inputs may hold this address: its datum
+                        // stays there or the patch is declined.
+                        let di = s.index as usize;
+                        let len = object.data.get(di).map_or(0, |chunk| chunk.bytes.len() as u64);
+                        let base = address
+                            .checked_sub(s.offset)
+                            .filter(|&base| old.room.fits(base, len))
+                            .ok_or_else(|| format!("{} outgrew its data's place", s.name))?;
+                        placing.segments[di] = Some(base);
+                        kept[oi][di] = true;
                     }
                 }
                 _ => {}
@@ -118,8 +134,17 @@ pub fn plan<'a>(
                 match (r.kind, symbol) {
                     (3..=5, Some(s)) if !s.undefined() && s.kind == 1 => {
                         let base = (value as u64).wrapping_sub(r.addend as u64).wrapping_sub(s.offset) & 0xffff_ffff;
-                        let segment = &mut placing.segments[s.index as usize];
-                        same &= *segment.get_or_insert(base) == base;
+                        let di = s.index as usize;
+                        let segment = &mut placing.segments[di];
+                        match *segment {
+                            Some(have) => same &= have == base,
+                            // Its old place, if this datum fits in what was there.
+                            None if old.room.fits(base, placing.object.data[di].bytes.len() as u64) => {
+                                *segment = Some(base);
+                                kept[oi][di] = true;
+                            }
+                            None => same = false,
+                        }
                     }
                     (0, Some(s)) if !s.undefined() => {
                         let Some(ci2) = (s.index as usize).checked_sub(placing.object.imports.len()) else { continue };
@@ -143,7 +168,6 @@ pub fn plan<'a>(
             }
             if same {
                 // Any target still unknown is checked when the bytes are.
-                let _ = oi;
                 placing.same[ci] = true;
             }
         }
@@ -223,13 +247,13 @@ pub fn plan<'a>(
             }
             if placing.same[ci] && !fresh {
                 // Its fields resolve as the slot's hold, or it is not the same.
-                let relocatedbody = relocated(&mut resolver, oi, placing, ci)?;
+                let relocatedbody = relocated(&mut resolver, oi, placing, &placing.object.code[ci])?;
                 let (at, len) = image.bodies[body as usize];
                 if padded(&relocatedbody, len).as_deref() == Some(&bytes[at..at + len]) {
                     continue;
                 }
             }
-            let new = relocated(&mut resolver, oi, placing, ci)?;
+            let new = relocated(&mut resolver, oi, placing, &placing.object.code[ci])?;
             let ty = resolver.type_index(&placing.object, placing.object.functions[ci])?;
             if fresh {
                 new_bodies.push((body, new, ty));
@@ -253,16 +277,16 @@ pub fn plan<'a>(
     }
     new_bodies.sort_by_key(|(body, ..)| *body);
     let mut segments = Vec::new();
-    for &(at, oi, di) in &new_data {
-        let placing = &placings[oi];
-        let chunk = &placing.object.data[di];
-        let mut contents = chunk.bytes.to_vec();
-        for r in placing.object.relocs(chunk).iter() {
-            let value = resolver.value(oi, placing, &r)?;
-            let field = contents.get_mut(r.offset..r.offset + r.width()).ok_or("a relocation lies outside its data")?;
-            r.write_value(field, value).map_err(|e| e.to_string())?;
+    // Kept data takes its new bytes where it lies.
+    for (oi, kept) in kept.iter().enumerate() {
+        for di in (0..kept.len()).filter(|&di| kept[di] && placings[oi].want.1[di]) {
+            let Some(at) = placings[oi].segments[di] else { continue };
+            let contents = relocated(&mut resolver, oi, &placings[oi], &placings[oi].object.data[di])?;
+            bald_wasm_replace_image::edit::rewrite_data(&image, bytes, at, contents, &mut writes, &mut segments);
         }
-        segments.push((at, contents));
+    }
+    for &(at, oi, di) in &new_data {
+        segments.push((at, relocated(&mut resolver, oi, &placings[oi], &placings[oi].object.data[di])?));
     }
     bald_wasm_replace_image::edit::append_data(&image, bytes, &segments, &mut writes)?;
     let mut placed_at = hashbrown::HashMap::new();

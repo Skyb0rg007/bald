@@ -13,11 +13,11 @@ manually dispatched **WebAssembly acceptance** workflow
 cargo test -p bald-wasm
 cargo build --profile ci-test -p bald -p bald-wasm
 cargo run --locked -p bald-lto-build --
-uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald-wasm
-BALD_WASM_ARGS=--wasm uv run --managed-python --script scripts/test-wasm.py target/ci-test/bald
+cargo test -p bald --test wasm_links
+uv run --managed-python --script scripts/test-wasm-lto-companion.py target/ci-test/bald-wasm
 ```
 
-`test-wasm.py` requires Clang, `llvm-ar`, `llvm-dwarfdump` and Node
+The wasm tests require Clang, `llvm-ar`, `llvm-dwarfdump` and Node
 (`CLANG`, `LLVM_AR`, `NODE`). The reference `wasm-ld` is the pinned Rust
 toolchain's `rust-lld` (`WASM_LD` overrides; releases older than LLD 23 are
 refused); where wasm-ld 23 is wrong (see [PARITY.md](PARITY.md#validation))
@@ -25,17 +25,15 @@ the test checks Bald alone. LTO tests need the helper beside the binary or
 `BALD_LTO_ADAPTER`; they skip otherwise. `BALD_WASM_ARGS` is passed to every
 invocation of the binary.
 
-Also run with a binary argument: `scripts/test-wasm-relink.py`,
-`test-wasm-link-contract.py` (Node's validator), and
-`test-wasm-link-regressions.py` (binary fixtures, Node 22+, no compiler).
+Also run `scripts/test-wasm-relink.py` with a binary argument.
 
 ## GC and typed references
 
-Requires Node 22 or newer:
+Each test runs in wasm32 and, with Node 24 or newer first on `PATH`, memory64
+mode:
 
 ```sh
-NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm
-BALD_WASM_TEST_MEMORY64=1 NODE=/path/to/node uv run --managed-python --script scripts/test-wasm-gc.py target/ci-test/bald-wasm
+cargo test -p bald --test wasm_links gc_
 ```
 
 wasm-ld 23 does not accept these objects, so the runtime assertions define
@@ -153,9 +151,6 @@ uv run --managed-python --script scripts/test-wasm-resolution-stress.py \
   --linker /tmp/bald-wasi33/bin/bald-wasm --linker /tmp/bald-wasi33/bin/bald \
   --node /path/to/node --directory /tmp/wasm-resolution --seeds 8
 ```
-
-Wrapping applies once, before LTO; partial output already contains rewritten
-calls.
 
 ## Malformed inputs
 

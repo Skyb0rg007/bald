@@ -1,7 +1,8 @@
 //! Undefined imports from raw objects: names, modules, types and kinds.
 
 use bald_test_support_wasm_objects::{
-    I32_RESULT, LINKERS, Linker, Object, Scratch, cat, execute, import_names, insert_section, name, symbols, u, vec,
+    I32_RESULT, LINKERS, Linker, Object, PRODUCER_SEQUENCES, Scratch, cat, execute, import_names, insert_section, name,
+    symbols, u, vec,
 };
 
 const NONFUNCTION_IMPORTS: [(u8, &[u8], &str); 4] = [
@@ -11,9 +12,11 @@ const NONFUNCTION_IMPORTS: [(u8, &[u8], &str); 4] = [
     (5, b"\x70\0\x01", "new WebAssembly.Table({initial:1,element:\"anyfunc\"})"),
 ];
 
+/// Holds after each sequence of partial links by bald and wasm-ld, with
+/// either final linker.
 #[test]
 fn undefined_imports_without_explicit_names_take_the_explicit_field() {
-    let Some(t) = Scratch::new(&[], false) else { return };
+    let Some(t) = Scratch::new(&[], true) else { return };
     for (kind, ty, host) in NONFUNCTION_IMPORTS {
         let types: &[&[u8]] = &[b"\x60\0\0"];
         let a =
@@ -24,11 +27,24 @@ fn undefined_imports_without_explicit_names_take_the_explicit_field() {
             &Object { types, imports: &[("same", kind, "env", "actual", ty)], ..Object::default() },
         );
         for inputs in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
-            for partial in [false, true] {
-                let objects = if partial { vec![t.link(&inputs, &["-r"], "partial.o")] } else { inputs.to_vec() };
-                let out = t.link(&objects, &["--allow-undefined", "--no-gc-sections"], "out.wasm");
-                let names = import_names(&out, &format!("{{env:{{actual:{host}}}}}"));
-                assert_eq!(names, ["actual"], "kind {kind}, partial {partial}, first {:?}", inputs[0]);
+            for stages in PRODUCER_SEQUENCES {
+                let objects = t.partials(&inputs, stages);
+                for linker in LINKERS {
+                    let out = t.link_with(linker, &objects, &["--allow-undefined", "--no-gc-sections"], "out.wasm");
+                    let modules = execute(&out, "WebAssembly.Module.imports(m)", &format!("{{env:{{actual:{host}}}}}"));
+                    let modules: Vec<_> = modules
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|i| format!("{}.{}", i["module"].as_str().unwrap(), i["name"].as_str().unwrap()))
+                        .collect();
+                    assert_eq!(
+                        modules,
+                        ["env.actual"],
+                        "kind {kind}, {stages:?} then {linker:?}, first {:?}",
+                        inputs[0]
+                    );
+                }
             }
         }
     }
@@ -53,8 +69,10 @@ fn unresolved_table_imports_of_one_symbol_must_agree_on_type() {
     assert_eq!(import_names(&out, host).len(), 2);
 }
 
+/// Partial links check every import kind; final links check nonfunction
+/// imports.
 #[test]
-fn partial_links_check_import_modules_and_names() {
+fn partial_and_final_links_check_import_modules_and_names() {
     let Some(t) = Scratch::new(&[], false) else { return };
     for (kind, ty, _) in NONFUNCTION_IMPORTS {
         let types: &[&[u8]] = &[b"\x60\0\0"];
@@ -67,8 +85,13 @@ fn partial_links_check_import_modules_and_names() {
                 "module-b",
                 &Object { types, imports: &[("same", kind, module, field, ty)], ..Object::default() },
             );
-            let error = t.link_error(&[a.clone(), b], &["-r"]);
-            assert!(error.contains(diagnostic), "kind {kind}: {error}");
+            for flags in [&["-r"][..], &["--allow-undefined", "--no-gc-sections"]] {
+                if kind == 0 && flags[0] != "-r" {
+                    continue;
+                }
+                let error = t.link_error(&[a.clone(), b.clone()], flags);
+                assert!(error.contains(diagnostic), "kind {kind} {flags:?}: {error}");
+            }
         }
     }
 }
@@ -105,7 +128,7 @@ fn undefined_symbols_of_different_kinds_conflict() {
                     let reference = t.try_link(Linker::Lld, &inputs, flags, "ref.wasm");
                     assert_eq!(reference.status.success(), !(reverse && ka == 0), "{context}");
                     let error = t.link_error(&inputs, flags);
-                    assert!(error.contains("same"), "{context}: {error}");
+                    assert!(error.contains("symbol kind mismatch") && error.contains("same"), "{context}: {error}");
                 }
             }
         }
@@ -199,4 +222,16 @@ fn nonshared_thread_local_pointer_to_an_import_gets_a_dynamic_fixup() {
         let out = t.link_with(linker, std::slice::from_ref(&object), &flags, "out.wasm");
         assert_eq!(execute(&out, expression, C_HOST), 23, "{linker:?}");
     }
+}
+
+/// A partial link keeps two imports of one field that differ only in type.
+#[test]
+fn partial_import_identity_includes_the_type() {
+    let Some(t) = Scratch::new(&[], false) else { return };
+    let imports = [("one", 0, "env", "host", &b"\0"[..]), ("two", 0, "env", "host", b"\x01")];
+    let obj = t
+        .object("imports", &Object { types: &[I32_RESULT, b"\x60\0\x01\x7e"], imports: &imports, ..Object::default() });
+    let partial = t.link(&[obj], &["-r"], "partial.o");
+    let out = t.link(&[partial], &["--no-gc-sections", "--allow-undefined"], "out.wasm");
+    assert_eq!(import_names(&out, "{env:{host:()=>0}}").len(), 2);
 }

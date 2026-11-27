@@ -13,8 +13,8 @@ uv run --script scripts/prepare-riscv-benchmarks.py --directory /tmp/riscv-input
 ```
 
 Inputs target RV64GC with the double-float ABI. The runner rejects old
-19-case manifests; do not pool them with 18-case results. The
-[overlap audit](benchmark-overlap-audit.md) records why each row is kept.
+19-case manifests; do not pool their results. The [overlap
+audit](benchmark-overlap-audit.md) records why each row is kept.
 
 The host needs the RISC-V GCC/G++ cross toolchain and libraries, qemu-user,
 strace, perf, and GNU time.
@@ -56,13 +56,12 @@ taskset -c 24-39 uv run --script scripts/bench-riscv.py \
   --directory /tmp/riscv-scorecard
 ```
 
-`--directory` must be new. Finish compilation, profiling and other tests
-before timing.
+`--directory` must be new. Finish builds, profiling and tests before timing.
 
 ## Acceptance
 
-Linkers run on the host and QEMU validates outputs outside timing, so results
-say nothing about linking on RISC-V hardware, and no-fork mode is measured.
-Wins need the 95% upper bound below one in both passes (no practical margin or
-suite-wide adjustment). Bald must pass every runtime check, match the `before`
-output bytes, and stay within 3% instruction growth in both passes.
+Linkers run on the host in no-fork mode and QEMU validates outputs outside
+timing, so results say nothing about linking on RISC-V hardware. Wins follow
+the [Wasm rule](WASM-BENCHMARKS.md#measurement). Bald must pass every runtime
+check, match the `before` output bytes and pass the other
+[`before` guards](bench-many-core.md#qualifying-a-source-change).

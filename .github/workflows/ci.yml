@@ -483,10 +483,6 @@ jobs:
           --test pe_options_debug
           --test pe_runtime
           -- --nocapture
-      - name: Additional PE/COFF linking regressions
-        run: uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/bald.exe
-      - name: PE/COFF symbol audit regressions
-        run: uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald.exe
 
   windows-msys2-lto:
     # Use the prebuilt SDK with the ordinary MSVC Rust host. LLVM and the

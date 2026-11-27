@@ -181,3 +181,63 @@ fn dependent_library_metadata_of_an_elf32_archive_member() {
     t.link_ok(&t.bald("ld.lld"), &["-L.", &entry, &archive]);
     assert!(t.readelf("-h").contains("ELF32"));
 }
+
+#[test]
+fn plugin_added_libraries_and_paths_link_like_gnu() {
+    let Some(t) = links() else { return };
+    if !gnu_ld().is_file() {
+        eprintln!("skipping: GNU ld 2.44 is not available");
+        return;
+    }
+    t.write("plugin.c", include_str!("../fixtures/lto-libraries.c"));
+    t.tool("cc", &["-shared", "-fPIC", "plugin.c", "-o", "plugin.so"]);
+    let ir = t.compile("clang", "ir.c", &["-flto"], "int ir_marker(void){return 0;}");
+    let main = t.compile(
+        "clang",
+        "main.s",
+        &[],
+        ".text\n.globl _start\n_start: call first\nmov %eax,%edi\nmov $60,%eax\nsyscall\n",
+    );
+    let generated = t.compile(
+        "clang",
+        "generated.c",
+        &[],
+        "int middle(void); int first(void){return middle();} int ir_marker(void){return 0;}",
+    );
+    let middle = t.compile("clang", "middle.c", &[], "int last(void); int middle(void){return last();}");
+    let last = t.compile("clang", "last.c", &[], "int last(void){return 42;}");
+    std::fs::create_dir(t.path("libs")).unwrap();
+    t.tool("ar", &["rcs", "libs/libmiddle.a", &middle]);
+    t.tool("ar", &["rcs", "libs/liblast.a", &last]);
+    let plugin = ["-plugin", "./plugin.so"];
+    for libraries in [&["middle", "last"][..], &["middle", "last", "middle"], &["last", "middle"]] {
+        for extra in [false, true] {
+            let mut flags: Vec<String> = plugin.map(str::to_owned).to_vec();
+            flags.push(format!("-plugin-opt={generated}"));
+            flags.extend(extra.then(|| "-plugin-opt=path=libs".to_owned()));
+            flags.extend(libraries.iter().map(|name| format!("-plugin-opt=lib={name}")));
+            flags.extend((!extra).then(|| "-Llibs".to_owned()));
+            let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+            let args = [&flags[..], &[&main, &ir, "-o", "out"]].concat();
+            let linked: Vec<bool> = [gnu_ld(), t.bald("bald")]
+                .iter()
+                .map(|linker| {
+                    let linked = t.run(linker, &args).status.success();
+                    if linked {
+                        assert_eq!(t.exit_code("out"), Some(42), "{} {libraries:?} {extra}", linker.display());
+                    }
+                    linked
+                })
+                .collect();
+            assert_eq!(linked[0], linked[1], "{libraries:?} {extra}");
+        }
+    }
+    let generated = format!("-plugin-opt={generated}");
+    // Missing callback libraries have bounded diagnostics.
+    for linker in [gnu_ld(), t.bald("bald")] {
+        let output =
+            t.run(&linker, &[plugin[0], plugin[1], &generated, "-plugin-opt=lib=absent", &main, &ir, "-o", "missing"]);
+        assert!(!output.status.success(), "{}", linker.display());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("absent"), "{}", linker.display());
+    }
+}
