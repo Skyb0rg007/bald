@@ -1,14 +1,10 @@
 # WebAssembly linker parity
 
 The goal is feature parity with `wasm-ld`; accepting a flag without its
-behavior does not count. This file records how parity is validated and
-where bald deliberately or necessarily differs from the reference linkers: the current `wasm-ld` release,
-wasm-ld 23 (checked against LLD 23.1.1, the pinned Rust toolchain's
-`rust-lld`), and for the SDK acceptance suites the LLVM 22 `wasm-ld` pinned by
-Emscripten 4.0.14 (revision `1cc84bcc`).
-
-When a new wasm-ld release changes behavior, Bald and its tests move to it;
-older releases are not a target.
+behavior does not count. This file records how parity is validated and where
+bald differs from the reference linkers: wasm-ld 23 (the pinned Rust
+toolchain's `rust-lld`) and, for the SDK acceptance suites, the LLVM 22
+`wasm-ld` pinned by Emscripten 4.0.14 (revision `1cc84bcc`).
 
 | Area | Validation |
 | --- | --- |
@@ -25,8 +21,7 @@ older releases are not a target.
 
 ## Validation
 
-The `wasm_links` tests compare applicable cases with wasm-ld 23 and refuses
-older reference linkers. Where wasm-ld 23 is known to be wrong, the test checks
+The `wasm_links` tests compare applicable cases with wasm-ld 23. Where wasm-ld 23 is known to be wrong, the test checks
 expected behavior directly: common-symbol metadata, named-section retention,
 `export_name` aliases and a second stage in partial output (wasm-ld 23 corrupts
 the name section partially linking its own `-r` output, then crashes reading
@@ -135,6 +130,9 @@ These are acceptance workloads, not a claim that every project works.
   output as without data, plus its memory alignment.
 - **`-r` with `-u`.** wasm-ld rejects `-r` with `--undefined`; Bald extracts
   the archive members `-u` names, as GNU ld does.
+- **Malformed input.** Overlapping relocations, out-of-range unsigned memory
+  offsets and memory64 addresses too wide for 32 bits are errors; wasm-ld
+  truncates the addresses.
 - **GC and typed-reference objects.** wasm-ld 23 rejects these objects
   ("file has unmodeled reference or GC types"), so there is no reference
   behavior to match.

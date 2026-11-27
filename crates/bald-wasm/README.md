@@ -9,8 +9,6 @@ Bald follows the current `wasm-ld` release (wasm-ld 23); older releases are
 not a target.
 
 - [PARITY.md](PARITY.md): implemented features, remaining gaps and evidence.
-- [VALIDATION.md](VALIDATION.md): checks performed while linking versus
-  external validation.
 - [LTO.md](LTO.md): LLVM helpers, backend selection and toolchain packages.
 - [TESTING.md](TESTING.md): differential, runtime, malformed-input and package tests.
 - [Benchmark guide](../../scripts/WASM-BENCHMARKS.md): the standard scorecard.
@@ -146,12 +144,12 @@ Use `-r`, not `--emit-relocs`, to keep object metadata for objects with GC
 passive data or elements. When remapped segment indices need wider operands,
 retained DWARF is rejected and requires `--strip-debug`.
 
-Shared-everything types, custom descriptors and exact references, and
-continuation types are rejected.
+Shared-everything types, custom descriptors and exact references,
+continuation types, and exact function exports of shared libraries are
+rejected.
 
 ## Validation
 
 Linking checks input bounds, linking metadata, symbols, cross-object types,
 features, relocation widths and values, and every index it remaps. It does not
-type-check copied function bodies or shared-library code; see
-[VALIDATION.md](VALIDATION.md).
+type-check copied function bodies or shared-library code.
