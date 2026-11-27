@@ -51,10 +51,10 @@ pub fn check_excluded_references(
                 && kept.iter().any(|library| library.definition(global.name()).is_some())
                 && (!opts.gc_sections || live_reference(files, placements, resolution, id)?)
             {
-                anyhow::bail!(
+                return Err(bald_error::resolution(format!(
                     "undefined reference to symbol `{}`: DSO missing from command line",
                     String::from_utf8_lossy(global.name())
-                );
+                )));
             }
         }
     }

@@ -1,4 +1,4 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use bald_coff::CoffObject;
 use bald_pe_names::names::NameMap;
 use bald_pe_section_symbols as section_symbols;
@@ -219,12 +219,12 @@ pub fn resolve_with_synthetics<'a>(
                     if let Some((index, first)) = duplicates[object_index].0
                         && event_index == index
                     {
-                        bail!(
+                        return Err(bald_error::resolution(format!(
                             "duplicate symbol `{}` defined in {} and {}",
                             String::from_utf8_lossy(name),
                             objects[first].name,
                             objects[object_index].name
-                        );
+                        )));
                     }
                 }
             }
@@ -308,7 +308,7 @@ pub fn resolve_with_synthetics<'a>(
         {
             let message = format!("undefined symbol `{}` forced by /INCLUDE", String::from_utf8_lossy(name));
             if !options.force_unresolved {
-                bail!(message);
+                return Err(bald_error::resolution(message));
             }
             symbols.warnings.push(message.into());
             symbols.absolutes.insert(name, 0);

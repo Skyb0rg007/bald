@@ -34,7 +34,6 @@ impl CieError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum CieErrorKind {
     /// The CIE ends inside its header or augmentation.
     Truncated,

@@ -784,11 +784,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if let (Some(StrongReference::File(file)), false) = (global.strong_ref(), self.shared)
                     && self.symbols.unplaced_start_stop(global.name())
                 {
-                    anyhow::bail!(
+                    return Err(bald_error::resolution(format!(
                         "undefined symbol: {}\n>>> referenced by {}",
                         String::from_utf8_lossy(global.name()),
                         self.files[file.index()].name
-                    );
+                    )));
                 }
                 let toc = global.name() == b".TOC."
                     && self.files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_PPC64);

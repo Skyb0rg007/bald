@@ -1,5 +1,5 @@
 use crate::{SelectionOptions, UnresolvedPolicy};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_elf::Unresolved;
 use bald_dso_group_rescan::required;
 use bald_dso_selection_policy::check_required;
@@ -688,7 +688,9 @@ fn check_unresolved(dsos: &[SharedObject], policy: UnresolvedPolicy, state: &Dem
     missing.sort_unstable();
     let messages = missing.iter().map(|name| format!("undefined reference to `{}'", String::from_utf8_lossy(name)));
     match policy.undef_action {
-        bald_args_elf::UndefAction::Fail => bail!("{}", messages.collect::<Vec<_>>().join("\n")),
+        bald_args_elf::UndefAction::Fail => {
+            return Err(bald_error::resolution(messages.collect::<Vec<_>>().join("\n")));
+        }
         bald_args_elf::UndefAction::Warn => messages.for_each(|message| eprintln!("bald: warning: {message}")),
         bald_args_elf::UndefAction::ReportOnly => messages
             .for_each(|message| eprintln!("bald: error: {message} (--noinhibit-exec: writing the output anyway)")),

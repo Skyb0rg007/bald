@@ -2021,6 +2021,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-error-core",
  "bald-input",
  "bald-input-cache-state",
@@ -5775,6 +5776,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
+ "bald-error",
  "bald-folded-sections",
  "bald-got-types",
  "bald-input-types",
@@ -6691,6 +6693,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-error",
  "bald-input-origin",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -6759,6 +6762,7 @@ dependencies = [
  "bald-dso-group-rescan",
  "bald-dso-selection-policy",
  "bald-dynamic",
+ "bald-error",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -8590,6 +8594,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-elf-types",
+ "bald-error",
  "bald-input-name",
  "bald-input-types",
  "bald-lto-abi",
@@ -8675,6 +8680,7 @@ name = "bald-macho-aliases"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-link-synthetics",
@@ -9806,6 +9812,7 @@ name = "bald-macho-link"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-aliases",
  "bald-macho-core",
  "bald-macho-discover",
@@ -10230,6 +10237,7 @@ name = "bald-macho-rel-symbols"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
@@ -10286,6 +10294,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-error",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
@@ -10345,6 +10354,7 @@ name = "bald-macho-symbol-plan"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-macho-aliases",
  "bald-macho-core",
  "bald-macho-ids",
@@ -11015,6 +11025,7 @@ dependencies = [
  "bald-address-domains",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
@@ -11731,6 +11742,7 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-reloc-names",
  "bald-elf-types",
+ "bald-error",
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
@@ -14580,6 +14592,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-error",
  "bald-pe-comdat",
  "bald-pe-warning",
  "rustc-hash",
@@ -15073,6 +15086,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-error",
  "bald-pe-image-layout",
  "bald-pe-names",
  "bald-pe-resolve-target",
@@ -15185,6 +15199,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-directive-option",
  "bald-coff-types",
+ "bald-error",
  "bald-execution",
  "bald-pdb-model",
  "bald-pe-auto-export",
@@ -15334,6 +15349,7 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-directive-option",
  "bald-coff-types",
+ "bald-error",
  "bald-input-file-name",
  "bald-pe-common-chunks",
  "bald-pe-export-request",
@@ -16688,6 +16704,7 @@ dependencies = [
  "bald-byte-search",
  "bald-dynamic",
  "bald-elf-error-policy",
+ "bald-error",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-names",
@@ -17144,6 +17161,7 @@ name = "bald-script-memory"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-script-decls",
  "bald-script-env",
  "bald-script-expr",
@@ -18566,6 +18584,7 @@ name = "bald-wasm-gc-roots"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-gc-types",
@@ -18756,6 +18775,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-error",
  "bald-input-archive",
  "bald-timing",
  "bald-wasm-definitions",
@@ -19383,6 +19403,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-env",
+ "bald-error",
  "bald-input-archive",
  "bald-input-storage",
  "bald-pool",
@@ -19507,6 +19528,7 @@ name = "bald-wasm-variants"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-error",
  "bald-input-archive",
  "bald-wasm-binary",
  "bald-wasm-object",

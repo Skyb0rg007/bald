@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -159,7 +159,7 @@ pub fn undefined_with_weak(
                 continue;
             }
             let message = format!("undefined symbol `{}` referenced by {}", String::from_utf8_lossy(name), object.name);
-            bail!("{message}");
+            return Err(bald_error::resolution(message));
         }
     }
     Ok(())

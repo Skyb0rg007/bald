@@ -296,11 +296,11 @@ pub fn link<'link>(
     // A dropped personality would leave the LSDA without the routine that
     // runs it, so a throw skips cleanups.
     if let Some((name, object)) = undefined_personality {
-        anyhow::bail!(
+        return Err(bald_error::resolution(format!(
             "{}: undefined symbol {}, referenced from compact unwind",
             objects[object.index()].name,
             bald_macho_names::diagnostic_symbol(&names[name], opts.demangle)
-        );
+        )));
     }
     let reexports = reexports::plan(
         reexports::Request {

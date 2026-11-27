@@ -177,7 +177,11 @@ pub fn apply_section<'link, const BE: bool>(
             return Ok((merged(i, addend)? as i64).wrapping_sub(addend));
         }
         let Some(value) = values[i].get(symbol_flags[i]) else {
-            bail!("{}: undefined symbol {}", obj.name, String::from_utf8_lossy(obj.sym_name(&obj.symbols[i])));
+            return Err(bald_error::resolution(format!(
+                "{}: undefined symbol {}",
+                obj.name,
+                String::from_utf8_lossy(obj.sym_name(&obj.symbols[i]))
+            )));
         };
         let mapped = if addend != 0 {
             bald_reloc::relaxed_addend(

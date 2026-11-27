@@ -3,7 +3,7 @@
 //! a pointer in `.rdata` holding X's address, with a base relocation, and
 //! each object (or `/INCLUDE`) naming it is warned of.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
@@ -261,7 +261,7 @@ impl<'a> LocalImports<'a> {
         for &(name, offset) in &self.slots {
             let target = &name[b"__imp_".len()..];
             let Ok(target) = resolve_name(target, &context, || None) else {
-                bail!("undefined symbol `{}`", String::from_utf8_lossy(name));
+                return Err(bald_error::resolution(format!("undefined symbol `{}`", String::from_utf8_lossy(name))));
             };
             let address = if target.absolute { target.rva } else { image_base + target.rva };
             let at = usize::try_from(section.file_off + offset)?;

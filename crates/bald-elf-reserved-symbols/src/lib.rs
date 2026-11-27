@@ -183,7 +183,12 @@ pub fn eh_frame_hdr(
     if let Definition::Section(origin) = definition {
         let file = files[origin.file.index()];
         if file.symbols[origin.sym.index()].binding() != bald_elf_types::STB_WEAK {
-            anyhow::ensure!(allow_multiple, "multiple definition of __GNU_EH_FRAME_HDR in {}", file.name);
+            if !allow_multiple {
+                return Err(bald_error::resolution(format!(
+                    "multiple definition of __GNU_EH_FRAME_HDR in {}",
+                    file.name
+                )));
+            }
             return Ok(());
         }
     } else if !matches!(definition, Definition::WeakUndef | Definition::DeferredUndef) {

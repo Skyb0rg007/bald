@@ -564,14 +564,16 @@ pub(crate) fn check_import_duplicates(
         slot.clear();
         slot.extend_from_slice(b"__imp_");
         slot.extend_from_slice(&import.name);
-        anyhow::ensure!(
-            (import.import_type == bald_coff_archive::IMPORT_TYPE_DATA
-                || !defined.contains_key(import.name.as_slice())
-                || gnu_direct && import.direct_dll)
-                && !defined.contains_key(slot.as_slice()),
-            "duplicate symbol: {} is defined by an object and an import library",
-            String::from_utf8_lossy(&import.name)
-        );
+        if !((import.import_type == bald_coff_archive::IMPORT_TYPE_DATA
+            || !defined.contains_key(import.name.as_slice())
+            || gnu_direct && import.direct_dll)
+            && !defined.contains_key(slot.as_slice()))
+        {
+            return Err(bald_error::resolution(format!(
+                "duplicate symbol: {} is defined by an object and an import library",
+                String::from_utf8_lossy(&import.name)
+            )));
+        }
     }
     Ok(())
 }

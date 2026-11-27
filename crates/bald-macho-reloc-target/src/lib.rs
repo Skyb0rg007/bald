@@ -150,7 +150,11 @@ pub fn reloc_target(context: &RelocTargetContext<'_>, oi: ObjectId, r: Relocatio
         let name = object_names.get(InputSymbolId::new(oi, symbol_id));
         match globals.get(&name) {
             Some(&def) => Ok(final_addr(out_secs, placements, objects, def)),
-            None => bail!("{}: undefined symbol {}", obj.name, diagnostic_symbol(obj.sym_name(sym), *demangle)),
+            None => Err(bald_error::resolution(format!(
+                "{}: undefined symbol {}",
+                obj.name,
+                diagnostic_symbol(obj.sym_name(sym), *demangle)
+            ))),
         }
     } else {
         let sect = InputSectionId::from_macho_ordinal(r.symbolnum())

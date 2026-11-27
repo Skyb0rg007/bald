@@ -480,7 +480,7 @@ fn settle(
     }
     if !errors.is_empty() {
         let messages: Vec<_> = errors.into_iter().map(|error| error.message).collect();
-        bail!("{}", messages.join("\n"));
+        return Err(bald_error::resolution(messages.join("\n")));
     }
     Ok(winners)
 }
@@ -545,7 +545,7 @@ fn settle_unique_history<'a>(
                     diagnostics.recovered_error(format_args!("{message}"));
                 }
             } else {
-                bail!("{message}");
+                return Err(bald_error::resolution(message));
             }
         }
         if collision

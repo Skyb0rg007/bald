@@ -107,7 +107,6 @@ impl Error {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ErrorKind {
     /// Fewer than four bytes remain for the initial length.
     TruncatedLength,

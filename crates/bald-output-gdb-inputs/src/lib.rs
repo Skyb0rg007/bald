@@ -252,7 +252,7 @@ fn relocated(
     let value = values
         .get(symbol)
         .and_then(|value| value.get(*flags.get(symbol)?))
-        .with_context(|| format!("{}: undefined symbol in .debug_gnu_pubnames", obj.name))?
+        .ok_or_else(|| bald_error::resolution(format!("{}: undefined symbol in .debug_gnu_pubnames", obj.name)))?
         .wrapping_add_signed(rela.r_addend);
     if width == 4 {
         u32::try_from(value)

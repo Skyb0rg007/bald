@@ -258,7 +258,7 @@ fn report_shlib_undefined(
         }
         return Ok(());
     }
-    anyhow::bail!("{}", diagnostics.apply_error_limit(missing).join("\n"));
+    Err(bald_error::resolution(diagnostics.apply_error_limit(missing).join("\n")))
 }
 
 /// Pattern roots shared with reconstructed IR selection.

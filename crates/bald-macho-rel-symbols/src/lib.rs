@@ -1,6 +1,6 @@
 pub mod commons;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_core::MachoPlacements;
@@ -187,12 +187,14 @@ pub fn merge<'a>(objects: &[MachoObject<'a>], demangle: bool, max_default_align:
                         // Any weak definition arriving second loses, whether
                         // what it met was weak or strong.
                         (_, true) => demoted.push(definition),
-                        (false, false) => bail!(
-                            "duplicate symbol '{}' in {} and {}",
-                            diagnostic_symbol(name, demangle),
-                            objects[previous.object().index()].name,
-                            obj.name,
-                        ),
+                        (false, false) => {
+                            return Err(bald_error::resolution(format!(
+                                "duplicate symbol '{}' in {} and {}",
+                                diagnostic_symbol(name, demangle),
+                                objects[previous.object().index()].name,
+                                obj.name
+                            )));
+                        }
                     },
                 }
             }

@@ -1,5 +1,5 @@
 //! Parallel final ELF symbol resolution.
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use bald_args_diagnostics::{ResolveError, ResolveErrorKind};
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_input_storage::LinkStorage;
@@ -730,10 +730,9 @@ pub fn resolve_finish<'link>(
             });
         }
         if !errors.is_empty() {
-            bail!(
-                "{}",
-                diagnostics.apply_error_limit(errors.into_iter().map(|error| error.message).collect()).join("\n")
-            );
+            return Err(bald_error::resolution(
+                diagnostics.apply_error_limit(errors.into_iter().map(|error| error.message).collect()).join("\n"),
+            ));
         }
     }
 
@@ -840,12 +839,11 @@ pub fn diagnose_live_undefined<'link>(
             errors.sort();
         }
         // lld parts multi-line messages with a blank line.
-        bail!(
-            "{}",
+        return Err(bald_error::resolution(
             diagnostics
                 .apply_error_limit(errors.into_iter().map(|error| error.message).collect())
-                .join(if inputs_ld_lld { "\n\n" } else { "\n" })
-        );
+                .join(if inputs_ld_lld { "\n\n" } else { "\n" }),
+        ));
     }
     Ok(())
 }

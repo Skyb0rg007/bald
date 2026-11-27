@@ -583,17 +583,18 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             diagnostics.warn(format_args!("{message}"));
         }
     }
-    ensure!(
-        unresolved_errors.is_empty(),
-        "{}{}",
-        diagnostics.apply_error_limit(unresolved_errors.into_iter().map(|(_, m)| m).collect()).join("\n"),
-        if dynamic_errors {
-            "\nnote: --shared and --pie links import undefined symbols only with \
+    if !(unresolved_errors.is_empty()) {
+        return Err(bald_error::resolution(format!(
+            "{}{}",
+            diagnostics.apply_error_limit(unresolved_errors.into_iter().map(|(_, m)| m).collect()).join("\n"),
+            if dynamic_errors {
+                "\nnote: --shared and --pie links import undefined symbols only with \
              --unresolved-symbols=import-dynamic"
-        } else {
-            ""
-        }
-    );
+            } else {
+                ""
+            }
+        )));
+    }
     // As in wasm-ld, neither PIC output nor a symbol that
     // --unresolved-symbols=import-dynamic imports admits an absolute table
     // index or memory address in a live chunk, in code or in data.

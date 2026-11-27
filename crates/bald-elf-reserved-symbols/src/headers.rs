@@ -57,7 +57,7 @@ impl Policy {
         if diagnose && global.strong_reference().is_some() && live {
             let message = "undefined symbol: __ehdr_start (ELF headers are not mapped by a PT_LOAD segment)";
             if !self.noinhibit {
-                return Err(bald_error::implementation::message(message.to_owned()));
+                return Err(bald_error::resolution(message));
             }
             eprintln!("bald: {message}; writing output anyway (--noinhibit-exec)");
         }

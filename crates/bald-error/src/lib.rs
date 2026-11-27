@@ -237,6 +237,13 @@ pub fn invalid_invocation(message: impl Into<String>) -> anyhow::Error {
     self::message(ErrorKind::InvalidInvocation, message).into_anyhow()
 }
 
+/// Attach a symbol-resolution marker inside an `anyhow` implementation chain:
+/// well-formed inputs whose symbols are undefined, duplicated or conflicting.
+#[cold]
+pub fn resolution(message: impl Into<String>) -> anyhow::Error {
+    self::message(ErrorKind::SymbolResolution, message).into_anyhow()
+}
+
 /// Attach an unsupported-feature marker inside an `anyhow` implementation
 /// chain. The next typed boundary will preserve this category.
 #[cold]

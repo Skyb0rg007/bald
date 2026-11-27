@@ -67,10 +67,11 @@ pub fn hide_unexported(
             })
             .collect();
         for name in patterns.iter().filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte))) {
-            anyhow::ensure!(
-                defined.contains(name.as_bytes()),
-                "undefined symbol {name}, referenced from -exported_symbol(s_list)"
-            );
+            if !(defined.contains(name.as_bytes())) {
+                return Err(bald_error::resolution(format!(
+                    "undefined symbol {name}, referenced from -exported_symbol(s_list)"
+                )));
+            }
         }
     }
     let exported = exported.map(bald_symbol_pattern::bytes::PatternSet::new);

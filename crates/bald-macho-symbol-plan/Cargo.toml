@@ -6,6 +6,7 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
+bald-error = { path = "../bald-error" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-macho-live-state = { path = "../bald-macho-live-state" }
 anyhow.workspace = true

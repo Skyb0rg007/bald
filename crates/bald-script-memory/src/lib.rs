@@ -65,7 +65,7 @@ impl<'a> MemoryEnv<'a> {
         }
         let previous_align = self.implicit_align.replace(false);
         let mut result = expression
-            .ok_or_else(|| anyhow!("undefined symbol in MEMORY expression"))
+            .ok_or_else(|| bald_error::resolution("undefined symbol in MEMORY expression"))
             .and_then(|expression| fold::evaluate(expression, self, matches!(node, Node::Symbol(_)), self.cursor));
         self.symbol_position.set(previous);
         self.active.borrow_mut().remove(&node);

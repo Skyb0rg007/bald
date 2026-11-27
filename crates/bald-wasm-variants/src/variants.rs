@@ -4,7 +4,7 @@
 
 use crate::link::same_function_type;
 use crate::object::Object;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use bald_input_archive::display_name as member;
 use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
@@ -64,7 +64,9 @@ fn replace(
         member(&objects[old.0].name),
         member(&objects[new.0].name)
     );
-    ensure!(opts.no_inhibit_exec, "{message}");
+    if !opts.no_inhibit_exec {
+        return Err(bald_error::resolution(message));
+    }
     warnings.push(message);
     Ok(true)
 }

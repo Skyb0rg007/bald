@@ -51,7 +51,10 @@ fn resolve_inner<const WARN_MISSING: bool>(
     for (_, alias) in aliases {
         let alias_id = names.intern_unchecked(alias.as_bytes());
         if !alias_names.insert(alias_id) || globals.contains_key(&alias_id) || commons.contains_key(&alias_id) {
-            bail!("duplicate symbol: {}", diagnostic_symbol(alias.as_bytes(), demangle));
+            return Err(bald_error::resolution(format!(
+                "duplicate symbol: {}",
+                diagnostic_symbol(alias.as_bytes(), demangle)
+            )));
         }
     }
     let mut pending: Vec<_> = aliases

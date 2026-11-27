@@ -184,5 +184,5 @@ pub fn resolve_name(
         };
         name = next;
     }
-    bail!("undefined symbol `{}`", String::from_utf8_lossy(original));
+    Err(bald_error::resolution(format!("undefined symbol `{}`", String::from_utf8_lossy(original))))
 }

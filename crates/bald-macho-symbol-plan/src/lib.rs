@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_macho_core::Def;
 use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
 use bald_macho_input::MachoObject;
@@ -77,10 +77,10 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     for spelling in [b"___dso_handle".as_slice(), header_symbol] {
         let name = names.intern_unchecked(spelling);
         if globals.contains_key(&name) && !weak.contains_key(&name) {
-            bail!(
+            return Err(bald_error::resolution(format!(
                 "duplicate symbol: {} (defined in an input object and <internal>)",
                 diagnostic_symbol(spelling, demangle)
-            );
+            )));
         }
         globals.insert(name, Def::Common { addr: base });
     }
@@ -191,10 +191,12 @@ fn defined_symbols(
                 Entry::Occupied(mut entry) if weak_defs.remove(&name).is_some() => {
                     entry.insert(definition);
                 }
-                Entry::Occupied(_) => bail!(
-                    "duplicate symbol: {}",
-                    diagnostic_symbol(object.sym_name(&object.symbols[symbol_index]), demangle)
-                ),
+                Entry::Occupied(_) => {
+                    return Err(bald_error::resolution(format!(
+                        "duplicate symbol: {}",
+                        diagnostic_symbol(object.sym_name(&object.symbols[symbol_index]), demangle)
+                    )));
+                }
                 Entry::Vacant(entry) => {
                     if let Some(hidden) = weak {
                         weak_defs.insert(name, hidden);

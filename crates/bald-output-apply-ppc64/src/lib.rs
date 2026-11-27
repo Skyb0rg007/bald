@@ -150,11 +150,11 @@ impl Section<'_, '_> {
                 .map(|value| value as i64);
         }
         let Some(value) = self.layout.values[file][sym].get(self.layout.symbol_flags[file][sym]) else {
-            bail!(
+            return Err(bald_error::resolution(format!(
                 "{}: undefined symbol {}",
                 self.obj.name,
                 String::from_utf8_lossy(self.obj.sym_name(&self.obj.symbols[sym]))
-            );
+            )));
         };
         Ok((value as i64).wrapping_add(rela.r_addend))
     }

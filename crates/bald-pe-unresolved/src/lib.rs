@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_TYPE_CODE, ShortImport};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
@@ -64,7 +64,7 @@ pub fn report<'a>(
         symbols.absolutes.insert(name, if gnu { u64::MAX } else { 0 });
     }
     if !errors.is_empty() {
-        bail!("{}", errors.join("\n"));
+        return Err(bald_error::resolution(errors.join("\n")));
     }
     if force {
         // These undefined references originate in options, so an object's

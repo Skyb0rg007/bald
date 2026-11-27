@@ -43,7 +43,7 @@ pub(crate) fn check(
             String::from_utf8_lossy(name)
         );
         match elf.linking.undef_action {
-            UndefAction::Fail => return Err(bald_error::implementation::message(error)),
+            UndefAction::Fail => return Err(bald_error::resolution(error)),
             UndefAction::Warn => diagnostics.warn(format_args!("{error}")),
             UndefAction::ReportOnly => {
                 eprintln!("bald: error: {error} (--noinhibit-exec: writing the output anyway)")
@@ -86,7 +86,7 @@ pub(crate) fn check_imports(
             String::from_utf8_lossy(global.name())
         );
         match elf.linking.undef_action {
-            UndefAction::Fail => return Err(bald_error::implementation::message(error)),
+            UndefAction::Fail => return Err(bald_error::resolution(error)),
             UndefAction::Warn => diagnostics.warn(format_args!("{error}")),
             UndefAction::ReportOnly => eprintln!("bald: error: {error} (--noinhibit-exec: writing the output anyway)"),
         }

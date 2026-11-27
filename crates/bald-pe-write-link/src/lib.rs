@@ -1,6 +1,6 @@
 use bald_pe_write_image as image;
 pub mod parallel;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_pe_image_layout::{layout, symbols};
@@ -405,7 +405,7 @@ fn link_output<'a>(
         Some(rva) => rva,
         None if opts.dll && opts.gnu_dll_only => layout::fallback_entry(&prepared, opts, &mut warnings)?,
         None if opts.dll && !opts.require_entry => layout::numeric_entry(opts).unwrap_or(0),
-        None if opts.dll => bail!("undefined symbol: {}", opts.entry),
+        None if opts.dll => return Err(bald_error::resolution(format!("undefined symbol: {}", opts.entry))),
         None => layout::fallback_entry(&prepared, opts, &mut warnings)?,
     };
     let exports = if opts.collect_export_metadata {

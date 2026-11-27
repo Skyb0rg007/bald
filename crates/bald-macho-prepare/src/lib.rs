@@ -324,7 +324,10 @@ pub fn prepare<'link>(
         }
         if let std::collections::hash_map::Entry::Vacant(slot) = dylib_plan.import_ordinal.entry(id) {
             if !opts.undefined_dynamic {
-                anyhow::bail!("undefined symbol {}, referenced from {source}", String::from_utf8_lossy(name));
+                return Err(bald_error::resolution(format!(
+                    "undefined symbol {}, referenced from {source}",
+                    String::from_utf8_lossy(name)
+                )));
             }
             slot.insert(DylibOrdinal::from_raw(i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)));
         }
@@ -341,7 +344,9 @@ pub fn prepare<'link>(
                 || dylib_plan.import_ordinal.contains_key(&id)
                 || import_aliases.contains_key(&id)
         }) {
-            anyhow::bail!("undefined symbol {name}, referenced from -exported_symbol(s_list)");
+            return Err(bald_error::resolution(format!(
+                "undefined symbol {name}, referenced from -exported_symbol(s_list)"
+            )));
         }
     }
     // Aliases have remapped object names, and native definitions/commons

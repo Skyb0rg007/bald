@@ -14,15 +14,19 @@ use std::fmt;
 /// for every output format. Detail specific to one failure or one format
 /// belongs on [`Error`], never in a new kind.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
 pub enum ErrorKind {
     /// The command line or another user-supplied operation request is invalid.
     InvalidInvocation,
-    /// An input file is malformed or inconsistent with the requested link.
+    /// An input file is malformed, or does not suit the requested link, for
+    /// example an object for another architecture.
     MalformedInput,
+    /// The inputs are well-formed but do not link together: undefined,
+    /// duplicate or otherwise conflicting symbol definitions.
+    SymbolResolution,
     /// The input or request is valid, but Bald does not implement the feature.
     UnsupportedFeature,
-    /// The host environment prevented the operation, including filesystem I/O.
+    /// The host environment prevented the operation, including filesystem I/O
+    /// and inputs or libraries that cannot be found.
     Environment,
     /// Bald detected a violated internal invariant.
     InternalInvariant,
@@ -34,6 +38,7 @@ impl ErrorKind {
         match self {
             Self::InvalidInvocation => "invalid-invocation",
             Self::MalformedInput => "malformed-input",
+            Self::SymbolResolution => "symbol-resolution",
             Self::UnsupportedFeature => "unsupported-feature",
             Self::Environment => "environment",
             Self::InternalInvariant => "internal-invariant",
@@ -223,6 +228,7 @@ mod tests {
         let kinds = [
             ErrorKind::InvalidInvocation,
             ErrorKind::MalformedInput,
+            ErrorKind::SymbolResolution,
             ErrorKind::UnsupportedFeature,
             ErrorKind::Environment,
             ErrorKind::InternalInvariant,
@@ -230,7 +236,14 @@ mod tests {
         let codes = kinds.map(ErrorKind::code);
         assert_eq!(
             codes,
-            ["invalid-invocation", "malformed-input", "unsupported-feature", "environment", "internal-invariant"]
+            [
+                "invalid-invocation",
+                "malformed-input",
+                "symbol-resolution",
+                "unsupported-feature",
+                "environment",
+                "internal-invariant"
+            ]
         );
     }
 }

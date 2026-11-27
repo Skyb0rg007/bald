@@ -26,7 +26,6 @@ impl Error {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum ErrorKind {
     /// The input does not begin with a version 1 core module header.
     NotAModule,

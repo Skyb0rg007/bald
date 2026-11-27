@@ -4,7 +4,7 @@ use bald_eh_frame_policy::errors::{absolute_in_pic, range_error};
 use bald_elf_abi::Rela;
 use bald_elf_types::Arch;
 use bald_error::implementation::anyhow_context_message as context_error;
-use bald_error::implementation::{integer_context as integer, literal, message, missing, missing_message};
+use bald_error::implementation::{integer_context as integer, literal, message, missing};
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SymbolValue};
@@ -337,9 +337,9 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                 write32(out, field, signed32(value).ok_or_else(|| range_error(layout.arch, obj, &rela, si))?);
                 continue;
             }
-            let s = values[si]
-                .get(layout.symbol_flags[frag.section.file().index()][si])
-                .ok_or_else(|| missing_message(format!("{}: undefined symbol in .eh_frame relocation", obj.name)))?;
+            let s = values[si].get(layout.symbol_flags[frag.section.file().index()][si]).ok_or_else(|| {
+                bald_error::resolution(format!("{}: undefined symbol in .eh_frame relocation", obj.name))
+            })?;
             if !converted
                 && !layout.lld
                 && layout.pic

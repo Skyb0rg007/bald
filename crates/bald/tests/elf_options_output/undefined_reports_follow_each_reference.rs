@@ -42,7 +42,7 @@ fn undefined_reports_and_missing_libraries_follow_each_reference() {
     // The references, at their offsets: s.o +6; m.o a1 +1, +6, a2 +c, +11; u.o helper +1, main +b.
     assert_eq!(
         stderr(&["--personality=gnu", "s.o", "libm.a", "u.o", "-o", "out"]),
-        "bald: error[malformed-input]: s.o: in function `_start':\n(.text+0x6): undefined reference to `missing'\n\
+        "bald: error[symbol-resolution]: s.o: in function `_start':\n(.text+0x6): undefined reference to `missing'\n\
          libm.a(m.o): in function `a1':\nm.c:(.text+0x1): undefined reference to `missing'\n\
          m.c:(.text+0x6): undefined reference to `missing'\nlibm.a(m.o): in function `a2':\n\
          m.c:(.text+0xc): undefined reference to `missing'\nm.c:(.text+0x11): undefined reference to `missing'\n\
@@ -50,7 +50,7 @@ fn undefined_reports_and_missing_libraries_follow_each_reference() {
     );
     assert_eq!(
         stderr(&["--personality=lld", "s.o", "libm.a", "u.o", "-o", "out"]),
-        "bald: error[malformed-input]: undefined symbol: missing\n>>> referenced by s.o:(.text+0x6)\n\
+        "bald: error[symbol-resolution]: undefined symbol: missing\n>>> referenced by s.o:(.text+0x6)\n\
          >>> referenced by m.c\n>>>               m.o:(a1) in archive libm.a\n>>> referenced by m.c\n\
          >>>               m.o:(a1) in archive libm.a\n>>> referenced 4 more times\n"
     );

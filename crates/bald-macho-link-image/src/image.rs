@@ -434,10 +434,10 @@ fn write_tlvp(
             // Neither defined nor imported: the slot would stay null and the
             // access would call through a null descriptor. ld64 and ld64.lld
             // report the name.
-            bail!(
+            return Err(bald_error::resolution(format!(
                 "undefined symbol {}, referenced from a thread-local variable access",
                 diagnostic_symbol(&linked.names[*name], demangle)
-            );
+            )));
         }
     }
     Ok(TlvpFixups { rebases, imports })

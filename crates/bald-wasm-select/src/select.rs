@@ -348,7 +348,9 @@ fn select_definitions<'a>(
                     member(&objects[pi].name),
                     member(&o.name)
                 );
-                ensure!(opts.no_inhibit_exec, "{message}");
+                if !opts.no_inhibit_exec {
+                    return Err(bald_error::resolution(message));
+                }
                 warnings.push(message);
             }
             if rank(s) > rank(prev) || (duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition) {

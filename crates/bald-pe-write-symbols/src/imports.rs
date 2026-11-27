@@ -96,10 +96,10 @@ pub fn plan<'a>(
                     && (keep_unused || needed_seen.contains(import.name.as_slice()))
                     && !(gnu_ld && import.direct_dll && slot.is_none())
                 {
-                    anyhow::bail!(
+                    return Err(bald_error::resolution(format!(
                         "duplicate symbol: {} is defined by an object and an import library",
                         String::from_utf8_lossy(name)
-                    );
+                    )));
                 }
             }
         } else {

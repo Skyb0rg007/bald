@@ -159,11 +159,12 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for (si, s) in o.symbols.iter().enumerate() {
             if !s.local() && s.name == "__wasm_call_ctors" {
-                ensure!(
-                    s.undefined() || s.weak() || opts.allow_multiple_definition,
-                    "duplicate symbol: __wasm_call_ctors in {} and <internal>",
-                    member(&o.name)
-                );
+                if !(s.undefined() || s.weak() || opts.allow_multiple_definition) {
+                    return Err(bald_error::resolution(format!(
+                        "duplicate symbol: __wasm_call_ctors in {} and <internal>",
+                        member(&o.name)
+                    )));
+                }
                 ctors_used = true;
             }
             if s.local() || !matches!(s.kind, 2 | 4 | 5) {
@@ -329,10 +330,11 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             }
             // The other roots are stub-library dependencies, which wasm-ld
             // requires whatever the unresolved-symbol policy.
-            ensure!(
-                opts.entry.as_deref() == Some(name.as_str()) || opts.exports.contains(&name),
-                "undefined symbol: {name}. Required by a stub library symbol"
-            );
+            if !(opts.entry.as_deref() == Some(name.as_str()) || opts.exports.contains(&name)) {
+                return Err(bald_error::resolution(format!(
+                    "undefined symbol: {name}. Required by a stub library symbol"
+                )));
+            }
             let entry = opts.entry.as_deref() == Some(name.as_str()) && !entry_exported;
             // wasm-ld 18 defines a weak undefined function in a final non-PIC
             // link as a hidden stub, which --export finds but cannot export.

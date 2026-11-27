@@ -51,7 +51,11 @@ pub(crate) fn plan<'a>(request: Request<'a>, imports: &mut FxHashSet<NameId>) ->
                 };
                 bail!("requested re-export symbol {name} is not from a dylib, but from {from}");
             }
-            _ => bail!("undefined symbol {name}, referenced from -reexported_symbols_list"),
+            _ => {
+                return Err(bald_error::resolution(format!(
+                    "undefined symbol {name}, referenced from -reexported_symbols_list"
+                )));
+            }
         }
     }
     let listed = (opts.undefined.iter().map(String::as_bytes))
