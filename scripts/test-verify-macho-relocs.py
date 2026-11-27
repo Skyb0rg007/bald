@@ -94,7 +94,7 @@ def main():
                 [str(bald), "--no-fork", "-arch", arch, "-platform_version", "macos", version, version,
                  "-dylib", "-undefined", "dynamic_lookup", *options, "-map", str(link_map),
                  "-o", str(image), *map(str, objects)],
-                capture_output=True, text=True, env={"BALD_CACHE": "0", "PATH": "/usr/bin:/bin"})
+                capture_output=True, text=True, env={"BALD_CACHE": "0", "BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL": "0", "PATH": "/usr/bin:/bin"})
             if link.returncode:
                 print(f"{tag}: link failed\n{link.stderr}")
                 failures += 1

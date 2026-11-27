@@ -217,6 +217,30 @@ departs from it, and limitations.
 - mold's `-run`/`--run` is refused; select bald through the compiler (see
   the [README](../README.md#using-it-from-a-compiler)).
 
+### Incremental layout
+
+Unlike GNU ld and lld, a link leaves room in its output for later relinks
+to patch, unless the command line asks otherwise (`--incremental`,
+`--no-incremental`) or looks like a release build or a fixed layout:
+
+- `-r`, `-s`/`--strip-all`, ICF, `-O1` and above (rustc passes `-O1` for
+  optimized builds; `--gc-sections` does not count, since rustc passes it
+  to every build), an LLVM LTO level of 1 and above (`-plugin-opt=O<n>`,
+  `--lto-O<n>`), or a GCC driver whose last `-O` in `COLLECT_GCC_OPTIONS` is
+  `-O`, `-O1` and above, `-Os`, `-Oz` or `-Ofast`;
+- `-T` scripts, `--section-start` and `-Ttext`/`-Tdata`/`-Tbss`.
+
+Otherwise (clang gives a C or C++ link no `-O`) the section-name tables of
+the first eight objects named on the command line decide, startup objects
+such as `crt1.o` skipped: DWARF or CodeView in one keeps the room, none in
+any drops it, and with no object to read it stays. A release build that
+keeps debug information and passes its link no release flag, such as
+clang's RelWithDebInfo, keeps the room: pass `--no-incremental` for the
+smallest output. A clean link is reproducible either way; an output patched
+by relinks matches a full link in behaviour, not bytes. An incremental LTO
+link that names no cache keeps a ThinLTO cache (or GCC 15's
+`-flto-incremental` cache) beside its output.
+
 ### LTO
 
 `-flto` inputs are linked through the compiler's linker plugin
@@ -308,6 +332,10 @@ choice.
 ### 32-bit x86
 
 - lld-link's `/incremental` is ignored for i386.
+
+lld-link-style links default to `/INCREMENTAL` with `/DEBUG` unless
+`/OPT:REF` or `/OPT:ICF` is given, as link.exe does; MinGW links follow the
+[ELF default](#incremental-layout).
 
 ### Linking
 
@@ -753,6 +781,9 @@ Bald follows wasm-ld 23; older releases are not a target. Notable behaviour:
 - `-r --shared` and `-r --unresolved-symbols=import-dynamic` write
   relocatable output with `dylink.0`.
 - The stack comes first in memory unless `--no-stack-first`.
+- A link is incremental unless `-O2` and above, `--lto-O1` and above or
+  `--strip-all` is given, or `--no-incremental`; an incremental link keeps a
+  cache beside its output.
 - `--export` naming no definition is an error unless undefined symbols are
   allowed. `--export-all` exports what wasm-ld defines; a PIC `__tls_base` is
   set at startup where wasm-ld 23 miscomputes it (see the [parity

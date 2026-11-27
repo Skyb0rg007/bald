@@ -263,6 +263,7 @@ dependencies = [
  "bald-args-elf",
  "bald-args-gnu-defaults",
  "bald-args-implicit-directives",
+ "bald-args-incremental",
  "bald-args-lto",
  "bald-args-ordering-fragment",
  "bald-args-parser",
@@ -405,6 +406,17 @@ dependencies = [
  "bald-input-script",
  "bald-script-types",
  "bald-version-script",
+]
+
+[[package]]
+name = "bald-args-incremental"
+version = "1.0.0"
+dependencies = [
+ "bald-args-common",
+ "bald-args-state",
+ "bald-debug-probe",
+ "bald-env",
+ "bald-gcc-options",
 ]
 
 [[package]]
@@ -1344,6 +1356,14 @@ dependencies = [
  "memchr",
  "miniz_oxide",
  "ruzstd",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-debug-probe"
+version = "1.0.0"
+dependencies = [
+ "memchr",
  "tempfile",
 ]
 
@@ -2487,6 +2507,7 @@ dependencies = [
  "bald-env",
  "bald-gcc-lto-discovery",
  "bald-gcc-lto-route",
+ "bald-gcc-options",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-file-name",
@@ -4076,6 +4097,10 @@ dependencies = [
  "libc",
  "memmap2",
 ]
+
+[[package]]
+name = "bald-gcc-options"
+version = "1.0.0"
 
 [[package]]
 name = "bald-global-name"
@@ -10515,6 +10540,7 @@ dependencies = [
  "bald-args",
  "bald-args-common",
  "bald-args-diagnostics",
+ "bald-args-incremental",
  "bald-args-spelling",
  "bald-args-types",
  "bald-args-values",

@@ -90,7 +90,8 @@ def main():
                 return str(path.with_suffix('.o'))
 
             def link(output, cache):
-                env = {**os.environ, 'BALD_CACHE': str(cache)}
+                # Rows without --incremental cover full links' relinks.
+                env = {**os.environ, 'BALD_CACHE': str(cache), 'BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL': '0'}
                 command = [linker, '--no-fork', '--stats', *lflags, '-o', output, *objects]
                 done = subprocess.run(command, capture_output=True, text=True, env=env)
                 if done.returncode:

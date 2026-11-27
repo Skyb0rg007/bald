@@ -57,6 +57,9 @@ vars! {
     InternalDefsTrace = "BALD_INTERNAL_DEFS_TRACE",
     /// Names one section whose ICF equivalence hash is explained on stderr.
     InternalEquivExplain = "BALD_INTERNAL_EQUIV_EXPLAIN",
+    /// `0`: the incremental layout only when asked for, for tests and
+    /// benchmarks that compare links with other linkers' or older Bald's.
+    InternalTestDefaultIncremental = "BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL",
     /// Forces an incremental code-reserve level, for tests of small images.
     InternalTestIncrementalCodeLevel = "BALD_INTERNAL_TEST_INCREMENTAL_CODE_LEVEL",
     /// Narrows the AArch64 (and ARM, PowerPC) branch range to force thunks.
@@ -211,6 +214,7 @@ pub fn check() -> Result<(), EnvError> {
     defs_trace_value()?;
     equiv_explain_value()?;
     incremental_code_level_value()?;
+    switch(Var::InternalTestDefaultIncremental)?;
     branch_range_value(get(Var::InternalTestAarch64BranchRange))?;
     switch(Var::InternalTestPeReplace)?;
     switch(Var::InternalTestCommitCrash)?;
@@ -493,6 +497,12 @@ fn equiv_explain_value() -> Parsed<Option<OsString>> {
 /// The highest incremental code-reserve level; `bald-input-types` has one
 /// level more than this.
 pub const MAX_INCREMENTAL_CODE_LEVEL: u8 = 3;
+
+/// Whether a link without `--[no-]incremental` may take the incremental
+/// layout by default (`BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0`: not).
+pub fn default_incremental() -> bool {
+    checked(switch(Var::InternalTestDefaultIncremental)).unwrap_or(true)
+}
 
 /// A forced incremental code-reserve level, for tests of small images.
 pub fn incremental_code_level() -> Option<u8> {

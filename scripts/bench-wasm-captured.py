@@ -10,6 +10,10 @@ from pathlib import Path
 import tempfile
 from wasm_measure import measure
 
+# Bald's links here leave no slack for relinks, as before the incremental
+# layout became the default: the other linkers' links have none.
+os.environ.setdefault("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL", "0")
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

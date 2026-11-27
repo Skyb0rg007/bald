@@ -104,7 +104,8 @@ class Case:
         subprocess.run([self.args.ar, 'rc', self.dir / 'lib.a', *members], check=True)
 
     def link(self, output, cache):
-        env = {**os.environ, 'BALD_CACHE': str(cache)}
+        # Rows without --incremental cover full links' relinks.
+        env = {**os.environ, 'BALD_CACHE': str(cache), 'BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL': '0'}
         command = [self.args.linker, '--wasm', '--stats', '--no-entry', *self.lflags, '-o', output, *self.inputs]
         done = subprocess.run(command, capture_output=True, text=True, env=env)
         if done.returncode:

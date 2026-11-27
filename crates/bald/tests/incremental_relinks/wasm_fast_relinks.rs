@@ -441,31 +441,44 @@ fn incremental_bodies_grow_and_shrink_in_place() {
     relink(&t, &[], "patch");
 }
 
-/// Without `--incremental` or a named cache, a link keeps no cache: a
+/// A plain link is incremental by default and keeps a cache beside its
+/// output; with `--no-incremental` and no named cache it keeps none, so a
 /// one-off link pays nothing and leaves nothing beside its output.
 #[test]
-fn plain_links_keep_no_cache() {
+fn only_non_incremental_links_keep_no_cache() {
     if skip() {
         return;
     }
     let t = two_objects(&[]);
-    for _ in 0..2 {
-        let out = Command::new(bald_test_support_base::bald_executable())
-            .env_remove("BALD_CACHE")
-            .args(["--wasm", "--stats", "--no-entry", "-o"])
-            .arg(t.path("plain.wasm"))
-            .args(&t.inputs)
-            .output()
-            .unwrap();
-        assert_eq!(verdict(&out), "full");
-    }
-    let mut names: Vec<_> = std::fs::read_dir(t.dir.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.starts_with("plain"))
-        .collect();
-    names.sort();
-    assert_eq!(names, ["plain.wasm"]);
+    let names = |stem: &str, flags: &[&str]| {
+        let mut verdicts = Vec::new();
+        for _ in 0..2 {
+            let out = Command::new(bald_test_support_base::bald_executable())
+                .env_remove("BALD_CACHE")
+                .env_remove("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL")
+                .args(["--wasm", "--stats", "--no-entry", "-o"])
+                .arg(t.path(&format!("{stem}.wasm")))
+                .args(flags)
+                .args(&t.inputs)
+                .output()
+                .unwrap();
+            verdicts.push(verdict(&out));
+        }
+        let mut names: Vec<_> = std::fs::read_dir(t.dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with(&format!("{stem}.")))
+            .collect();
+        names.sort();
+        (verdicts, names)
+    };
+    let (verdicts, kept) = names("full", &["--no-incremental"]);
+    assert_eq!(verdicts, ["full", "full"]);
+    assert_eq!(kept, ["full.wasm"]);
+    let (verdicts, kept) = names("default", &[]);
+    assert_eq!(verdicts[0], "full");
+    assert_ne!(verdicts[1], "full", "an unchanged default relink reuses its cache");
+    assert!(kept.len() > 1, "{kept:?}");
 }
 
 /// A patch writes the output in place; another name for the same file

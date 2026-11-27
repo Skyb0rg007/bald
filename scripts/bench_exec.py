@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import select
@@ -14,7 +15,7 @@ from pathlib import Path
 
 def remove_output(out) -> None:
     """Remove a link output and any reuse cache Bald left beside it."""
-    for path in (out, f"{out}.bald-cache"):
+    for path in (out, f"{out}.bald-cache", *glob.glob(glob.escape(f"{out}.bald-cache") + ".*")):
         try:
             os.unlink(path)
         except FileNotFoundError:
@@ -157,6 +158,8 @@ def run(
     """
     if timings is not None:
         timings.clear()
+    # As in bench_env.controlled_environment: no relink slack unless asked.
+    environment = {"BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL": "0", **environment}
     ready_r, ready_w = os.pipe()
     go_r, go_w = os.pipe()
     with tempfile.TemporaryFile(mode="w+") as error_file:

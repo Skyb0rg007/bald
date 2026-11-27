@@ -145,6 +145,16 @@ enum Named {
     Library(String),
 }
 pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
+    parse_link(args, process_lifetime, true)
+}
+
+/// A link's parse: [`parse`], with the incremental layout by default only
+/// when `default_incremental` (see `bald_env::default_incremental`).
+pub fn parse_link(
+    args: &[&str],
+    process_lifetime: bool,
+    default_incremental: bool,
+) -> Result<Option<(Options, bald_args_diagnostics::Diagnostics)>> {
     let mut opts =
         Options { reproduce: bald_env::get(bald_env::Var::LldReproduce).map(PathBuf::from), ..Options::default() };
     let mut explicit_output = false;
@@ -165,6 +175,7 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     let mut allow_muldefs = false;
     let mut static_libraries = None;
     let mut explicit_gc = None;
+    let mut explicit_incremental = None;
     let mut explicit_merge_data_segments = None;
     let mut explicit_entry = false;
     let mut explicit_export_dynamic = None;
@@ -340,8 +351,8 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             "--trace" | "-t" => opts.trace = true,
             "--time" => opts.time = true,
             "--stats" => opts.stats = true,
-            "--incremental" => opts.incremental = true,
-            "--no-incremental" => opts.incremental = false,
+            "--incremental" => explicit_incremental = Some(true),
+            "--no-incremental" => explicit_incremental = Some(false),
             "--time-trace" => opts.time_trace = Some(inline.map_or_else(PathBuf::new, PathBuf::from)),
             "--trace-symbol" | "-y" => {
                 opts.trace_symbols.insert(value()?.to_owned());
@@ -662,6 +673,11 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     }
     input_modes.resize(inputs.len(), static_libraries);
     opts.gc = explicit_gc.unwrap_or(!relocatable);
+    // On unless the link looks like a release build: wasm-ld's own default
+    // is -O1, and rustc passes -O2 and above for release profiles; an LTO
+    // level of 1 and above counts too.
+    let release = opts.strip_all || opts.optimize >= 2 || opts.lto_optimization.is_some_and(|level| level > 0);
+    opts.incremental = explicit_incremental.unwrap_or(default_incremental && !release);
     opts.merge_data_segments = explicit_merge_data_segments.unwrap_or(!relocatable);
     // wasm-ld's default entry of a shared library is its constructors.
     if !explicit_entry && relocatable {
@@ -832,6 +848,23 @@ mod tests {
         inputs
     }
 
+    #[test]
+    fn incremental_is_the_default_except_for_release_like_links() {
+        let incremental = |flags: &[&str]| {
+            let args: Vec<_> = flags.iter().copied().chain(["a.o"]).collect();
+            parse(&args, false).unwrap().unwrap().0.incremental
+        };
+        assert!(incremental(&[]));
+        assert!(incremental(&["-O0"]));
+        assert!(incremental(&["-O1"]));
+        assert!(incremental(&["--strip-debug"]));
+        assert!(!incremental(&["-O2"]));
+        assert!(!incremental(&["--strip-all"]));
+        assert!(incremental(&["-O3", "--incremental"]));
+        assert!(incremental(&["--lto-O0"]));
+        assert!(!incremental(&["--lto-O2"]));
+        assert!(!incremental(&["--no-incremental"]));
+    }
     #[test]
     fn link_mode_applies_to_later_inputs() {
         let shared = ["--shared", "-Bstatic", "a.o", "-Bdynamic", "b.o", "-dn", "--", "c.o"];

@@ -42,6 +42,19 @@ fn explicit_ref_disables_incremental_without_changing_the_default_extension() {
 }
 
 #[test]
+fn lld_link_defaults_to_incremental_as_link_exe_does() {
+    let incremental = |flags: &[&str]| parse("lld-link", flags).elf.linking.incremental;
+    // On with /DEBUG, unless /OPT:REF or /OPT:ICF is asked for.
+    assert!(incremental(&["/debug"]));
+    assert!(incremental(&["/debug", "/opt:noref"]));
+    assert!(!incremental(&["/debug", "/opt:ref"]));
+    assert!(!incremental(&["/debug", "/opt:icf"]));
+    assert!(!incremental(&[]));
+    assert!(!incremental(&["/debug", "/incremental:no"]));
+    assert!(incremental(&["/incremental"]));
+}
+
+#[test]
 fn mingw_strip_and_empty_entry_policies_are_independent_of_order() {
     for flags in [["-S", "-s"], ["-s", "-S"]] {
         let args = parse("ld.lld", &["-m", "i386pep", flags[0], flags[1]]);

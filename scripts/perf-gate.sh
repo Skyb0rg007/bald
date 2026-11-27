@@ -134,7 +134,9 @@ controlled() {
     done < <(env | sed 's/=.*//' | LC_ALL=C sort)
     unset CARGO_MAKEFLAGS GLIBC_TUNABLES LD_BIND_NOW LD_LIBRARY_PATH LD_PRELOAD \
         MAKEFLAGS MFLAGS NUM_JOBS RUST_BACKTRACE RUST_LIB_BACKTRACE RUST_MIN_STACK
-    export LANG=C LC_ALL=C TZ=UTC
+    # No relink slack unless a command asks: controls built before the
+    # incremental layout became the default leave none.
+    export BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL=0 LANG=C LC_ALL=C TZ=UTC
     "$@"
 }
 

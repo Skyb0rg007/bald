@@ -153,8 +153,9 @@ def main():
     (work / "inputs.rsp").write_text("\n".join(inputs))
     command = [str(binary), "--no-fork", f"--threads={args.threads}", "--build-id=none",
                "-e", "entry", "entry.o", "@inputs.rsp", "-o", "out", "--stats"]
-    if args.incremental:
-        command.append("--incremental")
+    # Both modes otherwise relink full links' outputs, as before the
+    # incremental layout became the default.
+    command.append("--incremental" if args.incremental else "--no-incremental")
 
     def clear_cache():
         for path in work.glob("cache*"):

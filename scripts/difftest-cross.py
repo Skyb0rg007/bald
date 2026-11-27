@@ -25,6 +25,8 @@ import difftest as native
 # bald run as `ld` follows LLD unless asked (`ld.lld` follows it regardless);
 # these links are compared with GNU ld, so they ask for its behaviour.
 os.environ["BALD_PERSONALITY"] = "gnu"
+# Nor do they leave slack for relinks.
+os.environ["BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL"] = "0"
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

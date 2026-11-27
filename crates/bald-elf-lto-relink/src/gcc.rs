@@ -48,7 +48,7 @@ pub fn record(context: &InputContext<'_>, plugin: &Path, wrapper: Option<&str>) 
     let cache = context.cache_recorder();
     note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(ENVIRONMENT)));
     let options = match bald_env::get(bald_env::Var::CollectGccOptions) {
-        Some(value) => split(value.to_str()?)?,
+        Some(value) => bald_gcc_options::split(value.to_str()?)?,
         None => Vec::new(),
     };
     // Options that bring in files or code of their own.
@@ -197,35 +197,10 @@ fn prefixes(options: &[String]) -> Option<Vec<PathBuf>> {
     Some(prefixes)
 }
 
-/// `COLLECT_GCC_OPTIONS` as the driver writes it: each option in single
-/// quotes, a quote inside one as `'\''`, separated by spaces.
-fn split(options: &str) -> Option<Vec<String>> {
-    let mut split = Vec::new();
-    let mut current: Option<String> = None;
-    let mut chars = options.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            ' ' => split.extend(current.take()),
-            '\'' => {
-                let token = current.get_or_insert_with(String::new);
-                loop {
-                    match chars.next()? {
-                        '\'' => break,
-                        c => token.push(c),
-                    }
-                }
-            }
-            '\\' => current.get_or_insert_with(String::new).push(chars.next()?),
-            c => current.get_or_insert_with(String::new).push(c),
-        }
-    }
-    split.extend(current);
-    Some(split)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{classify, prefixes, split};
+    use super::{classify, prefixes};
+    use bald_gcc_options::split;
 
     #[test]
     fn driver_options_split_as_gcc_quotes_them() {

@@ -19,6 +19,10 @@ import statistics
 import subprocess
 import sys
 
+# Bald's links here leave no slack for relinks, as before the incremental
+# layout became the default: the other linkers' links have none.
+os.environ.setdefault("BALD_INTERNAL_TEST_DEFAULT_INCREMENTAL", "0")
+
 import bench_manifest
 import bench_stats
 import wasm_benchmark_suite
