@@ -1,6 +1,6 @@
-use bald_test_support_relink::coarse_mount::CoarseMount;
 #[cfg(unix)]
-pub use bald_test_support_verdict::Verdict;
+use bald_test_support_relink::coarse_mount::CoarseMount;
+use bald_test_support_verdict::Verdict;
 use std::path::Path;
 
 /// Flip `path`'s byte at `at(length)` in place, keeping its size.
