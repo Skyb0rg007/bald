@@ -2,7 +2,7 @@
 name = "bald-layout-bin-merge-names"
 include.workspace = true
 license.workspace = true
-description = "Canonical output names and metadata of SHF_MERGE inputs."
+description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 

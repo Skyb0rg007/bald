@@ -2,7 +2,7 @@
 name = "bald-build-runtime"
 include.workspace = true
 license.workspace = true
-description = "Shared build-time probes for Bald executable runtime policy."
+description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 
