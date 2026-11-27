@@ -37,8 +37,9 @@ needs more than one workload.
 ## Worker counts and allocation
 
 - On an i9-14900K, 16 workers instead of 32 reduced wall time on six
-  workloads (0.72–0.86): idle workers compete with serial work. The policy is
-  in [elf-workload-routing.md](elf-workload-routing.md).
+  workloads (0.72–0.86): idle workers compete with serial work. Rejected pool
+  routes: one global count, lower or blanket single-eight leaves, late
+  relocation-count and retained-pool routes, and a per-archive two-lane split.
 - A count-only estimate undersized a Rust link with 74 arguments but 58 MiB of
   archive contents; byte-aware estimation took it from 26.26 to 21.52 ms.
 - A pure bump allocator reduced allocation instructions but lost reuse and
@@ -194,8 +195,6 @@ is 5000); smaller periods throttle and track wall time instead.
   extreme-width values before the word-at-a-time SLEB counter.
 - Build-ID digest: 256-bit VAES is faster in isolation, but full-link screens
   stayed inconclusive.
-- Empty zlib streams: unchanged controls shifted with code layout; use
-  fixed-alignment builds to isolate them.
 
 ## LLD-order archive extraction
 

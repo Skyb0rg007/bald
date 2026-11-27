@@ -52,6 +52,7 @@ departs from it, and limitations.
   function (`lea f(%rip)`) gives it a canonical PLT entry, as lld does (GNU ld
   refuses it in a PIE). A direct reference to an `STT_NOTYPE` library symbol is
   refused as by lld (m68k and SH-4 keep GNU ld's behaviour).
+- `--emit-relocs` is refused with `-s`/`--strip-all` (outside `-r`), as by lld.
 - Under `-z start-stop-gc` marker references retain nothing (bald omits GNU
   ld's repeated-reference retention), but an explicit `-u` of a marker does.
 
@@ -270,10 +271,6 @@ choice.
 - PIC output refuses `R_386_16`/`R_386_8` against anything that moves.
   `R_386_32` in read-only sections of PIC output needs `-z notext`.
 
-### `--emit-relocs`/`-q`
-
-`--emit-relocs` is refused with `-s`/`--strip-all` (outside `-r`), as by lld.
-
 ## Mach-O
 
 - `-segprot` applies to any segment except `__LINKEDIT`.
@@ -453,9 +450,11 @@ been run on a native Windows loader.
 - **`--fix-cortex-a53-835769`** works as in GNU ld (lld lacks it).
 - **Branch protection.** `GNU_PROPERTY_AARCH64_FEATURE_1_AND` is also merged
   from `.ARM.attributes`' `aeabi_feature_and_bits`, as mold does.
-- **Pointer authentication** supports authenticated data, GOT and TLS
-  descriptor relocations, IFUNCs and signed relative-relocation compression;
-  see [AArch64 pointer authentication](aarch64-pauth.md).
+- **PAuth.** LLD 23 rejects mixed signed and unsigned references to one
+  symbol (bald keeps separate slots), lacks relocation 598 and authenticated
+  IFUNCs, uses a base-relative record for fixed absolute targets, signs
+  unsigned weak addends, truncates identities above 32 bits, and compares
+  notes and attributes unnormalized.
 
 ## RISC-V ELF
 
@@ -737,8 +736,6 @@ little-endian sections list (IFUNC excepted on SH-4). Emulations:
 - **BE8.** Big-endian ARM objects are BE32. Final links produce BE8, as mold
   does, and require `--be8`; BE32 images (`--be32` or neither) are refused.
   `-r` output stays BE32 without the flag.
-- Dynamic outputs are linked and compared but not run (no big-endian glibc
-  in the test environment); big-endian RISC-V has no qemu.
 
 ## WebAssembly
 
