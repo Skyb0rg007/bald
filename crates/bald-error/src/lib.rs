@@ -210,7 +210,7 @@ impl Error {
     /// Whether a typed `E` is anywhere in this error's chain.
     #[cold]
     pub fn caused_by<E: std::error::Error + 'static>(&self) -> bool {
-        self.0.chain().any(|cause| cause.is::<E>())
+        chain_has::<E>(&self.0)
     }
 
     /// Recover the implementation context chain.
@@ -314,6 +314,16 @@ fn mark_anyhow(kind: ErrorKind, source: anyhow::Error) -> Error {
         return Error(source);
     }
     Error(anyhow::Error::new(Categorized { kind, source }))
+}
+
+/// Whether `source`'s chain holds an `E`, looking inside the markers whose
+/// `source()` skips the error they wrap (see `Categorized` and `Error`).
+fn chain_has<E: std::error::Error + 'static>(source: &anyhow::Error) -> bool {
+    source.chain().any(|cause| {
+        cause.is::<E>()
+            || cause.downcast_ref::<Categorized>().is_some_and(|error| chain_has::<E>(&error.source))
+            || cause.downcast_ref::<Error>().is_some_and(|error| chain_has::<E>(&error.0))
+    })
 }
 
 fn category_in(source: &anyhow::Error) -> Option<ErrorKind> {
@@ -461,6 +471,30 @@ mod tests {
         let error = super::categorize(ErrorKind::MalformedInput, inner);
         assert_eq!(kind(&error), ErrorKind::UnsupportedFeature);
         assert_eq!(format!("{error:#}"), "outer: middle: inner");
+    }
+
+    #[test]
+    fn caused_by_finds_a_cause_however_it_was_categorized() {
+        #[derive(Debug)]
+        struct Cause;
+        impl std::fmt::Display for Cause {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("cause")
+            }
+        }
+        impl std::error::Error for Cause {}
+
+        let kind = ErrorKind::MalformedInput;
+        let direct = super::categorize(kind, Cause);
+        let boundary = Err::<(), _>(Cause).context("outer").with_kind(kind).unwrap_err();
+        let diagnostic = super::categorize(kind, Diagnostic::from_cause(kind, Cause));
+        let nested = Err::<(), _>(direct.into_anyhow()).context("again").with_kind(kind).unwrap_err();
+        let typed = Err::<(), _>(super::categorize(kind, Cause)).context("typed").with_kind(kind).unwrap_err();
+        for error in [boundary, diagnostic, nested, typed] {
+            assert!(error.caused_by::<Cause>(), "{error:#}");
+            assert!(!error.caused_by::<std::io::Error>(), "{error:#}");
+        }
+        assert!(super::categorize(kind, Cause).caused_by::<Cause>());
     }
 
     #[test]
