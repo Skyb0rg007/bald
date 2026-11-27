@@ -638,6 +638,10 @@ pub fn prepare(
         }
     }
     let mut thunks = Vec::new();
+    // What the patch now places, by address: a jump left at a moved name's
+    // old address must not land on it (an atom of several names re-placed
+    // over its old self moves the later ones within it).
+    let mut now_placed: Option<Vec<(u64, u64)>> = None;
     let mut body_users = FxHashSet::default();
     let mut implicit = vec![None; objects.len()];
     for (&name, &def) in &globals {
@@ -683,6 +687,15 @@ pub fn prepare(
         };
         if !code || room < THUNK_SIZE {
             return fail(format!("{}, which other objects use, would move", global.name));
+        }
+        let ranges = now_placed.get_or_insert_with(|| {
+            let mut ranges: Vec<_> = placed.iter().map(|(_, _, atom)| (atom.addr, atom.addr + atom.size)).collect();
+            ranges.sort_unstable();
+            ranges
+        });
+        let before = ranges.partition_point(|&(start, _)| start < global.addr + THUNK_SIZE);
+        if before.checked_sub(1).is_some_and(|last| ranges[last].1 > global.addr) {
+            return fail(format!("{} moves within code the patch places where its jump would go", global.name));
         }
         thunks.push(Thunk { name, at: global.addr, target: addr });
     }

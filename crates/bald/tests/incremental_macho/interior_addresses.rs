@@ -232,3 +232,62 @@ fn entry_references_with_trailing_immediates_still_allow_thunks() {
         assert!(stats.contains("patch-link"), "zero displacement became an interior reference: {stats}");
     }
 }
+
+/// Without `.subsections_via_symbols` a section is one atom: an edit that
+/// grows its first function moves the second within the atom, re-placed
+/// over its old self. The jump a patch would leave at the second's old
+/// address would land in the first's new body: each name reaches its own
+/// code, as in a fresh link.
+#[test]
+fn a_moved_name_inside_a_re_placed_atom_reaches_its_own_code() {
+    projects(|p| {
+        let (one, two, ret) = if p.arch == "arm64" {
+            ("mov w0,#1\n", "mov w0,#2\n", "ret\n")
+        } else {
+            ("movl $1,%eax\n", "movl $2,%eax\n", "retq\n")
+        };
+        let helper = |pad: usize| {
+            format!(
+                ".text\n.globl _f, _g\n.p2align 4\n_f:\n{one}{}{ret}.p2align 4\n_g:\n{two}{ret}",
+                "nop\n".repeat(pad)
+            )
+        };
+        let jump = if p.arch == "arm64" { "b" } else { "jmp" };
+        p.object("helper.s", &helper(0));
+        p.anchor();
+        p.object(
+            "caller.s",
+            &format!(".text\n.globl _caller\n_caller:\n{jump} _g\n.data\n.globl _ptr\n_ptr: .quad _f\n.subsections_via_symbols\n"),
+        );
+        p.link(false);
+        p.object("helper.s", &helper(40));
+        let (image, stats) = p.link(false);
+        let (fresh, _) = p.link(true);
+        let x86 = p.arch != "arm64";
+        // The code a name reaches, through the jump a patch may leave where
+        // it was: its first `size` bytes.
+        let reached = |image: &Path, name: &str, size: usize| {
+            let bytes = std::fs::read(image).unwrap();
+            let offset = |at: u64| {
+                let segment =
+                    segments(&bytes).into_iter().find(|s| at >= s.vmaddr && at - s.vmaddr < s.filesize).unwrap();
+                (segment.fileoff + at - segment.vmaddr) as usize
+            };
+            let mut at = sym_addr(image, name);
+            for _ in 0..2 {
+                let o = offset(at);
+                if x86 && bytes[o] == 0xe9 {
+                    at = at.wrapping_add_signed(5 + i64::from(le32(&bytes, o + 1) as i32));
+                } else if !x86 && le32(&bytes, o) & 0xfc00_0000 == 0x1400_0000 {
+                    at = at.wrapping_add_signed(i64::from((le32(&bytes, o) << 6) as i32 >> 4));
+                }
+            }
+            let o = offset(at);
+            bytes[o..o + size].to_vec()
+        };
+        let (f, g) = if x86 { (5 + 40 + 1, 5 + 1) } else { (4 * 42, 8) };
+        let context = format!("{} chained={}: {stats}", p.arch, p.chained);
+        assert_eq!(reached(&image, "_f", f), reached(&fresh, "_f", f), "{context}");
+        assert_eq!(reached(&image, "_g", g), reached(&fresh, "_g", g), "{context}");
+    });
+}
