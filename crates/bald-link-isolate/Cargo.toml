@@ -10,6 +10,7 @@ edition.workspace = true
 bald-error-core = { path = "../bald-error-core" }
 bald-link-api = { path = "../bald-link-api" }
 bald-error = { path = "../bald-error" }
+bald-native-argv = { path = "../bald-native-argv" }
 
 [lints]
 workspace = true

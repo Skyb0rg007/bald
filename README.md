@@ -161,6 +161,8 @@ bald_elf_lib::link(&["input.o", "-o", "program"], &options)?;
 ```
 
 - Arguments exclude the executable name and must have response files expanded.
+  They are any OS strings (`&str`, `String`, `OsString`, `PathBuf`, ...), so
+  input paths need not be UTF-8.
   `with_program("lld-link")` or `with_program("ld.lld")` selects that driver's
   conventions; universal dispatch uses `--wasm` for WebAssembly.
 - `--threads` overrides `BALD_THREADS`; the per-call maximum caps both and

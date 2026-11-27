@@ -1,10 +1,32 @@
 use bald_error::ResultExt as _;
 use bald_error_core::{ErrorKind, Result};
 use bald_link_api::LinkOptions;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {
+/// Run one library link: in a separate Bald executable when `options` asks
+/// for one, otherwise `embedded`, given `argv` as the command line passes it.
+/// Arguments that are not UTF-8 use the command line's typed transport;
+/// ordinary arguments are borrowed as they are.
+pub fn run(argv: &[&OsStr], options: &LinkOptions, embedded: impl FnOnce(&[&str]) -> Result<()>) -> Result<()> {
+    if options.isolated_linker().is_some() {
+        return link(argv, options);
+    }
+    if let Some(text) = argv.iter().map(|arg| arg.to_str()).collect::<Option<Vec<&str>>>() {
+        return embedded(&text);
+    }
+    native(argv, embedded)
+}
+
+#[cold]
+fn native(argv: &[&OsStr], embedded: impl FnOnce(&[&str]) -> Result<()>) -> Result<()> {
+    let text = bald_native_argv::transport(argv.iter().map(|&arg| arg.to_owned()).collect())
+        .map_err(|message| bald_error::message(ErrorKind::InvalidInvocation, message))?;
+    embedded(&text.iter().map(String::as_str).collect::<Vec<&str>>())
+}
+
+fn link(args: &[&OsStr], options: &LinkOptions) -> Result<()> {
     let path = options.isolated_linker().ok_or_else(|| {
         bald_error::message(ErrorKind::UnsupportedFeature, "isolated linking needs a Bald executable")
     })?;
@@ -23,12 +45,14 @@ pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {
             ));
         }
     }
-    let mut arguments: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let mut arguments: Vec<OsString> = args.iter().map(|&arg| arg.to_owned()).collect();
     if let Some(maximum) = options.max_threads() {
-        let maximum = requested_threads(args).unwrap_or(maximum.get()).min(maximum.get()).max(1);
+        // A thread option and its value are UTF-8; others read as no option.
+        let text: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap_or("")).collect();
+        let maximum = requested_threads(&text).unwrap_or(maximum.get()).min(maximum.get()).max(1);
         // Insert before a positional-only tail, retaining literal input names.
-        let end = arguments.iter().position(|s| s == "--").unwrap_or(arguments.len());
-        arguments.insert(end, format!("--threads={maximum}"));
+        let end = arguments.iter().position(|arg| arg == "--").unwrap_or(arguments.len());
+        arguments.insert(end, format!("--threads={maximum}").into());
     }
     let output = command
         .args(arguments)

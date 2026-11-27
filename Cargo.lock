@@ -7989,6 +7989,7 @@ dependencies = [
  "bald-error",
  "bald-error-core",
  "bald-link-api",
+ "bald-native-argv",
 ]
 
 [[package]]

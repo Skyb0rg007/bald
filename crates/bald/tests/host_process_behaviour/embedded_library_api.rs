@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-type Link = fn(&[&str], &LinkOptions) -> bald_error_core::Result<()>;
+type Link = fn(Vec<String>, &LinkOptions) -> bald_error_core::Result<()>;
 
 fn compiler() -> PathBuf {
     let homebrew = Path::new("/opt/homebrew/opt/llvm/bin/clang");
@@ -49,7 +49,7 @@ fn arguments(input: &Path, format: &str, output: &Path) -> Vec<String> {
 }
 
 fn run(link: Link, args: &[String], options: &LinkOptions) -> bald_error_core::Result<()> {
-    link(&args.iter().map(String::as_str).collect::<Vec<_>>(), options)
+    link(args.to_vec(), options)
 }
 
 #[test]
@@ -59,11 +59,11 @@ fn all_frontends_support_repetition_concurrency_nested_pools_and_failure_recover
     let options = LinkOptions::default().with_max_threads(NonZeroUsize::new(2).unwrap());
     let host = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
     for (format, link) in [
-        ("elf", bald_elf_lib::link as Link),
-        ("riscv", bald_elf_lib::link),
-        ("macho", bald_macho_lib::link),
-        ("pe", bald_pe_lib::link),
-        ("wasm", bald_wasm_lib::link),
+        ("elf", bald_elf_lib::link::<Vec<String>, String> as Link),
+        ("riscv", bald_elf_lib::link::<Vec<String>, String>),
+        ("macho", bald_macho_lib::link::<Vec<String>, String>),
+        ("pe", bald_pe_lib::link::<Vec<String>, String>),
+        ("wasm", bald_wasm_lib::link::<Vec<String>, String>),
     ] {
         let Some(input) = object(root, format) else {
             continue;
@@ -94,7 +94,7 @@ fn all_frontends_support_repetition_concurrency_nested_pools_and_failure_recover
         let mut explicit = arguments(&input, format, &root.join(format!("{format}-explicit")));
         explicit.insert(0, "--threads=32".to_owned());
         run(link, &explicit, &options).unwrap();
-        run(bald_lib::link, &args, &options).unwrap();
+        run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap();
         std::fs::remove_file(output).unwrap();
     }
 }
@@ -110,7 +110,7 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     let options = LinkOptions::default()
         .with_max_threads(NonZeroUsize::new(2).unwrap())
         .with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
-    run(bald_lib::link, &args, &options).unwrap();
+    run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap();
     let bitcode = root.join("entry.bc");
     let compiled = Command::new(compiler())
         .args(["-target", "x86_64-unknown-linux-gnu", "-flto", "-c"])
@@ -122,15 +122,15 @@ fn isolated_links_and_plugin_errors_return_control_to_the_host() {
     assert!(compiled.success());
     *args.last_mut().unwrap() = bitcode.display().to_string();
     args.splice(0..0, ["-plugin".to_owned(), root.join("missing-plugin.so").display().to_string()]);
-    let error = run(bald_elf_lib::link, &args, &LinkOptions::default()).unwrap_err();
+    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &LinkOptions::default()).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     assert!(format!("{error:#}").contains("with_isolated_linker"));
-    let error = run(bald_lib::link, &args, &options).unwrap_err();
+    let error = run(bald_lib::link::<Vec<String>, String>, &args, &options).unwrap_err();
     assert!(format!("{error:#}").contains("isolated linker"));
     // A failed plugin load must not poison the next ordinary in-process link.
     args.drain(..2);
     *args.last_mut().unwrap() = input.display().to_string();
-    run(bald_elf_lib::link, &args, &LinkOptions::default()).unwrap();
+    run(bald_elf_lib::link::<Vec<String>, String>, &args, &LinkOptions::default()).unwrap();
 }
 
 #[cfg(unix)]
@@ -169,7 +169,8 @@ fn embedded_umask_child() {
         });
         for i in 0..8 {
             let output = root.join(format!("masked-{i}"));
-            run(bald_elf_lib::link, &arguments(&input, "elf", &output), &LinkOptions::default()).unwrap();
+            run(bald_elf_lib::link::<Vec<String>, String>, &arguments(&input, "elf", &output), &LinkOptions::default())
+                .unwrap();
             assert_eq!(std::fs::metadata(output).unwrap().permissions().mode() & 0o777, 0o700);
         }
         done.store(true, Ordering::Release);
@@ -200,9 +201,9 @@ fn llvm_lto_sessions_are_repeatable_and_reject_process_owned_option_parsing() {
     let source = root.join("entry.c");
     std::fs::write(&source, "int entry(void) { return 7; }\n").unwrap();
     for (format, target, link) in [
-        ("macho", "arm64-apple-macos13", bald_macho_lib::link as Link),
-        ("pe", "x86_64-pc-windows-msvc", bald_pe_lib::link),
-        ("wasm", "wasm32-unknown-unknown", bald_wasm_lib::link),
+        ("macho", "arm64-apple-macos13", bald_macho_lib::link::<Vec<String>, String> as Link),
+        ("pe", "x86_64-pc-windows-msvc", bald_pe_lib::link::<Vec<String>, String>),
+        ("wasm", "wasm32-unknown-unknown", bald_wasm_lib::link::<Vec<String>, String>),
     ] {
         for mode in ["-flto", "-flto=thin"] {
             let input = root.join(format!("{format}.bc"));
@@ -291,10 +292,15 @@ int onload(struct transfer *vector) {
     assert!(compile.arg(source).arg("-o").arg(&plugin).status().unwrap().success());
     let mut args = arguments(&bitcode, "elf", &root.join("plugin-output"));
     args.splice(0..0, ["-plugin".to_owned(), plugin.display().to_string()]);
-    let error = run(bald_elf_lib::link, &args, &LinkOptions::default()).unwrap_err();
+    let error = run(bald_elf_lib::link::<Vec<String>, String>, &args, &LinkOptions::default()).unwrap_err();
     assert_eq!(error.kind(), bald_error_core::ErrorKind::UnsupportedFeature);
     let isolated = LinkOptions::default().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
-    let error = run(bald_lib::link, &args, &isolated).unwrap_err();
+    let error = run(bald_lib::link::<Vec<String>, String>, &args, &isolated).unwrap_err();
     assert!(format!("{error:#}").contains("embedded-test fatal plugin"), "{error:#}");
-    run(bald_elf_lib::link, &arguments(&input, "elf", &root.join("after-fatal")), &LinkOptions::default()).unwrap();
+    run(
+        bald_elf_lib::link::<Vec<String>, String>,
+        &arguments(&input, "elf", &root.join("after-fatal")),
+        &LinkOptions::default(),
+    )
+    .unwrap();
 }
