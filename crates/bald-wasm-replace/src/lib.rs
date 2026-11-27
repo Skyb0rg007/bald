@@ -10,7 +10,7 @@
 //! address by name, or, for rustc's renumbered read-only constants, by its
 //! bytes. The module behaves as a full link of the same objects but for
 //! indices and placements a program cannot observe; see
-//! `crates/bald-wasm/README.md`, "Re-placing patches".
+//! `crates/bald-wasm/README.md`, "Relinks".
 mod dwarf;
 pub mod pull;
 

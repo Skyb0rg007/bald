@@ -193,13 +193,9 @@ is 5000); smaller periods throttle and track wall time instead.
 - APS2 length scanning: earlier bulk scans regressed 64-bit relocations or
   extreme-width values before the word-at-a-time SLEB counter.
 - Build-ID digest: 256-bit VAES is faster in isolation, but full-link screens
-  stayed inconclusive. A repeated-discarded-symbol COMDAT cache was rejected.
-- PDB source names: several table-buffer and record-padding experiments were
-  rejected.
-- Empty zlib streams: the component matrix showed code-layout-sensitive
-  shifts in unchanged controls; use fixed-alignment builds to isolate them.
-- Four-worker whole-link campaigns on the Ryzen 7950X3D failed their A/A
-  parity checks and remain unqualified.
+  stayed inconclusive.
+- Empty zlib streams: unchanged controls shifted with code layout; use
+  fixed-alignment builds to isolate them.
 
 ## LLD-order archive extraction
 
@@ -223,10 +219,6 @@ Serial stretches left in that link:
 | Digest and discard of the output's last chunks (`write_parallel`) | 45-50 ms | Bound by the page-cache lock; executable chunks cannot be hashed before code fill ends |
 | `gc_pre::precompute_pipelined` assembling per-file pieces | 10-15 ms | The other side of its join finishes first; a parallel version must scatter FDE vectors by file |
 | Building the drain's read list | 5 ms | Order-dependent |
-
-Profiles taken while other jobs load the machine mislead: page-fault waits on
-evicted linker text (`folio_wait_bit_common` under `filemap_fault`) and
-direct reclaim (`ext4_es_scan`) look like serial stretches and are not.
 
 ## Huge-page advice when free huge memory runs out
 

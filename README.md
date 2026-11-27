@@ -96,13 +96,10 @@ systems look for.
 
 ELF links behave as LLD 23 by default. Where GNU ld and LLD differ (archive
 member choice, `--as-needed` read order, COMMON symbols, linker-script
-placement), select GNU ld's behaviour, in order of precedence:
-
-| How | Effect |
-|---|---|
-| `--personality=gnu` or `--personality=lld` | Overrides everything below (`-Wl,--personality=gnu` through a driver). |
-| Run as `ld.lld` or `ld.bfd` (or `<target>-ld.bfd`) | That linker's behaviour, whatever the environment says. |
-| `BALD_PERSONALITY=gnu` or `lld` | Applies to every other name. |
+placement), select GNU ld's behaviour with `--personality=gnu`
+(`-Wl,--personality=gnu` through a driver), by running as `ld.bfd` (or
+`<target>-ld.bfd`), or with `BALD_PERSONALITY=gnu`; each overrides the next,
+and `lld` or `ld.lld` selects LLD's.
 
 ## Usage
 
@@ -131,8 +128,7 @@ go in any release.
 
 On Windows, Bald uses large pages when the account holds *Lock pages in
 memory* (`SeLockMemoryPrivilege`, granted under Local Security Policy → User
-Rights Assignment, effective at next sign-in). Large links took about 30% less
-time with it.
+Rights Assignment, effective at next sign-in).
 
 ## Using Bald as a library
 
@@ -141,9 +137,7 @@ Supported libraries: `bald-call-graph-sort`, `bald-msvc-demangle`,
 `bald-coff-directives`, `bald-wasm-sections`, and the linker frontends below
 with their option/error crates. Other crates are internal and their APIs will
 break. Every crate follows [Semantic Versioning](https://semver.org/) from
-`1.0.0` and is versioned independently. Before publishing, run
-`uv run --script scripts/publish-crate.py CRATE`
-([release commands](scripts/README.md#publishing-a-crate)).
+`1.0.0` and is versioned independently.
 
 `bald-lib`, `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib` and `bald-wasm-lib`
 expose the same synchronous `link` API and re-export what it names: host
@@ -165,7 +159,7 @@ bald_elf_lib::link(&["input.o", "-o", "program"], &options)?;
   conventions; universal dispatch uses `--wasm` for WebAssembly.
 - `--threads` overrides `BALD_THREADS`; the per-call maximum caps both and
   LLVM backend jobs. Concurrent calls have independent budgets and can run
-  inside a host Rayon pool. Bald's private Rayon fork needs no Cargo patches.
+  inside a host Rayon pool.
 - Embedded links leave affinity and process settings alone and release
   link-owned resources before returning; LLVM libraries may stay loaded.
 - Warnings keep their CLI streams; returned errors are not printed. Do not
@@ -203,9 +197,6 @@ the toolchain moves the reference. `BALD_REFERENCE_LLD` names another
 Standalone single-format linkers: `cargo build --release -p bald-elf` (or
 `bald-macho`, `bald-pe`, `bald-wasm`). Native standalone linkers reject other
 native formats.
-
-On Linux/glibc, `bald` uses mimalloc for C/C++ allocations; explicit
-`MIMALLOC_*` overrides are preserved.
 
 See [scripts/README.md](scripts/README.md) for developer tooling and
 [fuzz/corpus/README.md](fuzz/corpus/README.md) for fuzz corpora.

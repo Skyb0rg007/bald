@@ -1,9 +1,8 @@
 # WebAssembly linker parity
 
 The goal is feature parity with `wasm-ld`; accepting a flag without its
-behavior does not count. The [README](README.md) documents each feature. This
-file records how parity is validated and where bald deliberately or
-necessarily differs from the reference linkers: the current `wasm-ld` release,
+behavior does not count. This file records how parity is validated and
+where bald deliberately or necessarily differs from the reference linkers: the current `wasm-ld` release,
 wasm-ld 23 (checked against LLD 23.1.1, the pinned Rust toolchain's
 `rust-lld`), and for the SDK acceptance suites the LLVM 22 `wasm-ld` pinned by
 Emscripten 4.0.14 (revision `1cc84bcc`).
@@ -11,18 +10,18 @@ Emscripten 4.0.14 (revision `1cc84bcc`).
 When a new wasm-ld release changes behavior, Bald and its tests move to it;
 older releases are not a target.
 
-| Area | Implemented behavior | Validation |
-| --- | --- | --- |
-| Static wasm32 and memory64 | Native/LTO/archive resolution, final/partial output, layouts and exports | C/C++, Rust, WASI and Emscripten acceptance programs |
-| Tables and object forms | Imported/defined funcref and externref tables, table32/table64, exnref values, eight element forms, active/passive data forms | Differential LLVM object fixtures and mixed partial-link consumers |
-| Symbol policies | Weak/strong selection, competing signatures, typed traps, wrapping, duplicates and dynamic signature controls | Input-order, pointer, native/full/ThinLTO and partial cases |
-| Output optimization | Compressed relocations, suffix-shared data/DWARF strings, merged partial/final segments, omitted BSS | Reader, DWARF and runtime checks; imported memory starts nonzero |
-| Retained metadata | Final relocations/symbols, names, producers/features, build IDs and stripping | LLVM reader and DWARF verifier; memory64 and shared cases |
-| Runtime linking | Shared libraries, PIE, GOT, symbolic binding, dependencies, rpaths, allocation metadata | Emscripten dlopen/dlsym, direct and partial libraries/hosts |
-| Shared memory and TLS | Once-only initialization, per-thread templates, TLS imports/exports and GOT fixups | Pthread workers, dependency libraries, both address widths |
-| LTO controls | Optimization/codegen levels, partitions, native/IR outputs, caching, distributed indexes/imports/path mapping | Matching LLVM helper; distributed backend round trip (see [LTO.md](LTO.md)) |
-| Reporting and replay | Link maps, trace/symbol trace, extraction/GC reports, limits/colors, reproduce archives, response quoting | Actual output offsets and extracted replay with removed original inputs |
-| GC and typed references | See the README's [object contract](README.md#gc-and-typed-reference-objects) | Extension beyond wasm-ld 23; direct/partial/compressed runtime fixtures, both widths |
+| Area | Validation |
+| --- | --- |
+| Static wasm32 and memory64 | C/C++, Rust, WASI and Emscripten acceptance programs |
+| Tables and object forms | Differential LLVM object fixtures and mixed partial-link consumers |
+| Symbol policies | Input-order, pointer, native/full/ThinLTO and partial cases |
+| Output optimization | Reader, DWARF and runtime checks; imported memory starts nonzero |
+| Retained metadata | LLVM reader and DWARF verifier; memory64 and shared cases |
+| Runtime linking | Emscripten dlopen/dlsym, direct and partial libraries/hosts |
+| Shared memory and TLS | Pthread workers, dependency libraries, both address widths |
+| LTO controls | Matching LLVM helper; distributed backend round trip (see [LTO.md](LTO.md)) |
+| Reporting and replay | Actual output offsets and extracted replay with removed original inputs |
+| GC and typed references | Extension beyond wasm-ld 23; direct/partial/compressed runtime fixtures, both widths |
 
 ## Validation
 
@@ -66,9 +65,6 @@ These are acceptance workloads, not a claim that every project works.
 - **Local `NO_STRIP`.** Bald retains local functions marked `NO_STRIP` under
   garbage collection, including stripped output and partial-to-final links.
   wasm-ld drops them.
-- **Shared memory64 maximum.** Defaults to 16 GiB in PIC modules, matching
-  wasm-ld, rather than a specification maximum that engines reject. As in
-  LLD, static shared memory without `--max-memory` keeps its initial size.
 - **Compressed memory64 with retained relocations.** Both reference linkers
   emit unreadable relocations here, so the case is checked against bald's
   reader and runtime results.
@@ -97,11 +93,7 @@ These are acceptance workloads, not a claim that every project works.
   address, like any data GOT entry. A main module and side modules each find
   their own TLS in their own data, with no thread-time initialization: there
   is no `__wasm_init_tls`, `__tls_size` or `__tls_align`, as without shared
-  memory in wasm-ld. Like any live TLS in wasm-ld, it requires the `atomics`
-  and `bulk-memory` features, and nothing else: startup code sets `__tls_base`
-  (no `extended-const`), and PIC output always allows mutable globals. As with
-  shared memory, exported TLS symbols hold offsets from `__tls_base` and are
-  marked TLS in `dylink.0`.
+  memory in wasm-ld.
 - **`--why-extract` row order.** When an archive comes before the input that
   refers to its members, wasm-ld lists a member a nested extraction pulled in
   before the extraction that caused it; Bald lists them in the order they
@@ -125,9 +117,8 @@ These are acceptance workloads, not a claim that every project works.
   signature, wasm-ld 23 keeps the bitcode definition and its output is
   invalid: the native callers call it with their own signature. Bald keeps
   the native definition and sends the bitcode module's calls to a typed trap
-  stub (see the README's static link features).
-- **Cooperative threading.** `--cooperative-threading` (WASI P3) follows
-  wasm-ld 23 for wasm32 executables and reactors. In PIC output, wasm-ld 23 sets TLS GOT entries only in
+  stub.
+- **Cooperative threading.** In PIC output, wasm-ld 23 sets TLS GOT entries only in
   `__wasm_init_tls` and stores TLS-held pointers relative to
   `__init_tls_base`, the main thread's block; Bald also sets the main
   thread's GOT entries at startup and stores each thread's pointers in its
@@ -140,8 +131,10 @@ These are acceptance workloads, not a claim that every project works.
   values, `(i64) -> void` and `() -> i64`, and reports another declaration as
   wasm-ld's "function signature mismatch"; Clang 23's wasm64-wasip3 objects
   need a compiler that declares them so (`test_cooperative_threading_wasm64`).
-- **Malformed input.** Some policies, such as rejecting overlapping
-  relocations, are stricter than LLD; see [VALIDATION.md](VALIDATION.md).
+- **`-r --shared` with data.** wasm-ld 23 crashes; Bald writes the same
+  output as without data, plus its memory alignment.
+- **`-r` with `-u`.** wasm-ld rejects `-r` with `--undefined`; Bald extracts
+  the archive members `-u` names, as GNU ld does.
 - **GC and typed-reference objects.** wasm-ld 23 rejects these objects
   ("file has unmodeled reference or GC types"), so there is no reference
   behavior to match.
