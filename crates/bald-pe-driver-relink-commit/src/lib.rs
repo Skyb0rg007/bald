@@ -45,7 +45,7 @@ pub struct Commit<'r, 'c, 'k, 'v, 'a> {
     pub renamed: bool,
     pub old_args_hash: u64,
     pub args: bald_cache_metadata_types::ArgumentIdentity,
-    pub warnings: Vec<String>, // The full link's warnings that still hold.
+    pub warnings: Vec<bald_pe_warning::Warning>, // The full link's warnings that still hold.
     pub warnings_changed: bool,
 }
 
@@ -70,7 +70,10 @@ pub fn commit(
         let direct: Vec<_> = request.inputs.iter().filter_map(|input| input.kind.file_path()).collect();
         Some(
             bald_input_cache_manifest::prepare(c.cache.read(), &c.repairs, &direct, &c.removed_inputs, &c.extra_inputs)
-                .ok_or("current input manifest cannot be proved")?,
+                .ok_or(bald_relink_reason::Decline::because(
+                    bald_relink_reason::Cause::InputManifest,
+                    "current input manifest cannot be proved",
+                ))?,
         )
     } else {
         None

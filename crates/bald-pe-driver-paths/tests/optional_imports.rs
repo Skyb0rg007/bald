@@ -30,7 +30,10 @@ fn selected_optional_import_roots_survive_gc_without_hardening_missing_names() {
     retain_optional_definitions(&context, &mut objects, &imports, &roots).unwrap();
     assert_eq!(objects.len(), 2);
     assert_eq!(objects[0].name, "<command line>");
-    assert_eq!(objects[0].directive_values(b"include").collect::<Vec<_>>(), [b"plugin".as_slice(), b"__imp_data"]);
+    assert_eq!(
+        objects[0].directive_values(bald_coff::DirectiveOption::Include).collect::<Vec<_>>(),
+        [b"plugin".as_slice(), b"__imp_data"]
+    );
     assert_eq!(objects[1].name, "main.obj");
     let mut objects = vec![CoffObject::parse("main.obj", &bytes).unwrap()];
     retain_optional_definitions(&context, &mut objects, &imports, &[b"missing".to_vec()]).unwrap();
@@ -39,7 +42,10 @@ fn selected_optional_import_roots_survive_gc_without_hardening_missing_names() {
     retain_optional_definitions(&context, &mut objects, &imports, &roots).unwrap();
     assert_eq!(objects.len(), 1, "an import-only /dll /noentry link still retains its optional roots");
     assert_eq!(objects[0].header.machine, 0x8664);
-    assert_eq!(objects[0].directive_values(b"include").collect::<Vec<_>>(), [b"plugin".as_slice(), b"__imp_data"]);
+    assert_eq!(
+        objects[0].directive_values(bald_coff::DirectiveOption::Include).collect::<Vec<_>>(),
+        [b"plugin".as_slice(), b"__imp_data"]
+    );
     let mut objects = Vec::new();
     retain_optional_definitions(&context, &mut objects, &imports, &[b"missing".to_vec()]).unwrap();
     assert!(objects.is_empty(), "a missing optional name cannot synthesize a machine or an ordinary input");

@@ -227,3 +227,14 @@ impl CommonArgs<'_> {
         self.entry_native.as_deref().unwrap_or(self.entry.as_bytes())
     }
 }
+
+/// An argument that looks like an option no parser recognizes. GNU-style
+/// parsing retries it as an abbreviation of a known option.
+#[derive(Debug)]
+pub struct UnknownFlag(pub String);
+impl std::fmt::Display for UnknownFlag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown flag: {}", self.0)
+    }
+}
+impl std::error::Error for UnknownFlag {}

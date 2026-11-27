@@ -223,7 +223,7 @@ pub struct ResolveMid<'link> {
     pub name_hash_keys: &'link NameHashKeys,
     pub shard_out: Vec<ShardOut<'link>>,
     pub file_globals: Vec<&'link mut [ShardedGlobalId]>,
-    pub errors: Vec<String>,
+    pub errors: Vec<bald_args_diagnostics::ResolveError>,
 }
 impl ResolveMid<'_> {
     /// The phase-2 definition of `symbols[first_global + local_idx]` of
@@ -421,7 +421,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
         let reserve = distinct.map_or(cap * 9 / 16, |distinct| distinct[s].min(cap));
         let mut map: Shard = Shard::with_capacity_in(reserve, ArenaAlloc::new(storage));
         let mut globals: Vec<Global<'link>> = Vec::with_capacity(cap);
-        let mut errors: Vec<String> = Vec::new();
+        let mut errors: Vec<bald_args_diagnostics::ResolveError> = Vec::new();
         let mut unique_sources = None;
         let mut saw_common = false;
         let mut positional_history = Vec::new();
@@ -672,7 +672,10 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                             anyhow::Error::msg(report),
                         );
                     } else {
-                        errors.push(report);
+                        errors.push(bald_args_diagnostics::ResolveError::new(
+                            bald_args_diagnostics::ResolveErrorKind::Duplicate,
+                            report,
+                        ));
                     }
                     continue;
                 }

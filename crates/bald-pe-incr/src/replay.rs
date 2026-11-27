@@ -40,7 +40,8 @@ pub(crate) fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) 
         if let Some(users) = state.guard.as_ref().and_then(|g| g.pending.get(&key)) {
             for &oi in users.iter().filter(|&&oi| {
                 !state.in_patch.contains(&(oi as usize))
-                    && !(state.pseudo.is_some() && state.objects[oi as usize].name == "<auto-import>")
+                    && !(state.pseudo.is_some()
+                        && bald_coff_types::SyntheticObject::AutoImport.is(&state.objects[oi as usize].name))
             }) {
                 let input = Input::recorded(state, oi).ok_or("unresolved metadata user has no recorded owner")?;
                 inputs.insert(input.name.clone(), input);
@@ -53,7 +54,8 @@ pub(crate) fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) 
                 if let bald_pe_incr_roots::Action::BoundarySource { owner, .. }
                 | bald_pe_incr_roots::Action::SectionBoundary { owner, .. } = root.action
                     && !state.in_patch.contains(&(owner as usize))
-                    && !(state.pseudo.is_some() && state.objects[owner as usize].name == "<auto-import>")
+                    && !(state.pseudo.is_some()
+                        && bald_coff_types::SyntheticObject::AutoImport.is(&state.objects[owner as usize].name))
                 {
                     let input = Input::recorded(state, owner).ok_or("private boundary has no recorded source")?;
                     inputs.insert(input.name.clone(), input);

@@ -248,7 +248,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-aarchive" => state.input.link_static = true,
         "-ashared" | "-adefault" => state.input.link_static = false,
-        s if s.starts_with('-') => bail!("unknown flag: {s}"),
+        s if s.starts_with('-') => return Err(bald_args_common::UnknownFlag(s.to_owned()).into()),
         _ => {
             let input = state.input.input(InputKind::File(arg.to_owned().into()), true);
             state.input.inputs.push(input);

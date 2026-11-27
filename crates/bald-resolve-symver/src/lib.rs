@@ -52,7 +52,7 @@ pub fn fold_versions<'link>(
     globals: &mut [Global<'link>],
     file_globals: &mut [&'link mut [GlobalId]],
     inputs: SymverInputs<'_, 'link>,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<bald_args_diagnostics::ResolveError>,
 ) -> dynamic_defaults::Pending {
     let SymverInputs {
         storage,
@@ -758,7 +758,7 @@ impl Aliases {
         files: &[FileRef<'_>],
         allow_multiple: bool,
         (lld_duplicates, duplicate_warnings): (bool, Option<&bald_args_diagnostics::Diagnostics>),
-        errors: &mut Vec<String>,
+        errors: &mut Vec<bald_args_diagnostics::ResolveError>,
     ) {
         let a = &globals[canonical.index()];
         let b = &globals[explicit.index()];

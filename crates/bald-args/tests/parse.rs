@@ -524,8 +524,8 @@ fn version_script_missing_file_errors() {
 
 #[test]
 fn subsystem_forms() {
-    assert_eq!(ok(&["--subsystem", "windows", "o.o"]).pe.subsystem.as_deref(), Some("windows"));
-    assert_eq!(ok(&["--subsystem=console", "o.o"]).pe.subsystem.as_deref(), Some("console"));
+    assert_eq!(ok(&["--subsystem", "windows", "o.o"]).pe.subsystem, bald_args_pe::Subsystem::named("windows"));
+    assert_eq!(ok(&["--subsystem=console", "o.o"]).pe.subsystem, bald_args_pe::Subsystem::named("console"));
     assert_eq!(ok(&["o.o"]).pe.subsystem, None);
 }
 
@@ -574,7 +574,7 @@ fn pe_optional_header_controls() {
     assert_eq!(a.pe.os_version, (10, 2));
     assert_eq!(a.pe.image_version, (3, 4));
     assert_eq!(a.pe.subsystem_version, (7, 5));
-    assert_eq!(a.pe.subsystem.as_deref(), Some("windows"));
+    assert_eq!(a.pe.subsystem, bald_args_pe::Subsystem::named("windows"));
     // GNU ld writes a commit above its reserve as given.
     let big = ok(&["--stack=4096,8192", "o.o"]);
     assert_eq!((big.pe.stack_reserve, big.pe.stack_commit), (4096, 8192));

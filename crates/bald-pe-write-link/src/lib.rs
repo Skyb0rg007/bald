@@ -115,7 +115,7 @@ fn link_output<'a>(
             all_symbols: opts.export_all_symbols
                 || (opts.auto_export_all
                     && opts.exports.is_empty()
-                    && objects.iter().all(|o| o.directive_values(b"export").next().is_none())),
+                    && objects.iter().all(|o| o.directive_values(bald_coff::DirectiveOption::Export).next().is_none())),
             filter: bald_pe_auto_export::filter::AutoExportFilter {
                 raw_symbols: Some(&opts.excluded_raw_symbols),
                 lld: !opts.gnu_ld,

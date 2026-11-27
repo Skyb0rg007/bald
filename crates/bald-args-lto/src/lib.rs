@@ -146,11 +146,11 @@ fn plugin_alias<'a>(arg: &str, argv: &mut impl Iterator<Item = &'a str>, state: 
         state.common.time_trace_on = state.common.time_trace.is_some();
     } else {
         let option = match option {
-            "emit-asm" => "bald-lld-emit-asm",
-            "thinlto-emit-index-files" => "bald-thinlto-emit-index-files",
-            other => other,
+            "emit-asm" => bald_lto_control::Control::EmitAsm.to_string(),
+            "thinlto-emit-index-files" => bald_lto_control::Control::EmitIndexFiles.to_string(),
+            other => other.to_owned(),
         };
-        state.elf_link.push_plugin_option(option.to_owned(), true);
+        state.elf_link.push_plugin_option(option, true);
     }
     Ok(true)
 }

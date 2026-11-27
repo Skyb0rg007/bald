@@ -12,7 +12,7 @@ pub fn validate(
 ) -> Result<()> {
     let mut unsupported = std::collections::BTreeMap::new();
     for object in objects {
-        if gnu && !matches!(object.name.as_str(), "<command line>" | "<stdcall-fixup>" | "<auto-import>") {
+        if gnu && !bald_coff_types::SyntheticObject::from_options(&object.name) {
             for bytes in object.raw_directives() {
                 let mut sources = Vec::new();
                 bald_coff_directives::append_sources(bytes, &mut sources);
@@ -43,36 +43,16 @@ pub fn validate(
             if gnu && matches!(name, b"heap" | b"attr") {
                 continue;
             }
-            let lower = name.to_ascii_lowercase();
-            if matches!(
-                lower.as_slice(),
-                b"include"
-                    | b"export"
-                    | b"alternatename"
-                    | b"defaultlib"
-                    | b"nodefaultlib"
-                    | b"failifmismatch"
-                    | b"manifestdependency"
-                    | b"section"
-                    | b"merge"
-                    | b"disallowlib"
-                    // Image settings, taken by `image_settings`.
-                    | b"entry"
-                    | b"subsystem"
-                    | b"stack"
-                    | b"release"
-                    // MinGW auto-export exclusions, as emitted by rustc.
-                    | b"exclude-symbols"
-                    // GNU common-symbol alignment, applied when commons are laid out.
-                    | b"aligncomm"
-                    // Compiler annotations accepted as no-ops by LLD for full links.
-                    | b"editandcontinue"
-                    | b"guardsym"
-                    | b"throwingnew"
-                    | b"inferasanlibs"
-            ) {
+            use bald_coff::DirectiveOption as Directive;
+            // Image settings (`entry`, `subsystem`, `stack`, `release`) are
+            // taken by `image_settings`; `exclude-symbols` are MinGW
+            // auto-export exclusions, as emitted by rustc; `aligncomm` applies
+            // when commons are laid out; and LLD accepts the compiler's
+            // annotations (`editandcontinue` to `inferasanlibs`) as no-ops.
+            if Directive::of(name).is_some_and(|option| !matches!(option, Directive::Heap | Directive::Attr)) {
                 continue;
             }
+            let lower = name.to_ascii_lowercase();
             if gnu {
                 diagnostics.warn(format_args!(
                     "unrecognized .drectve /{} in {}",
@@ -104,7 +84,7 @@ pub struct ImageSettings {
     pub entry: Option<String>,
     /// `/SUBSYSTEM`, which replaces the command line's; `Some(None)` is
     /// DEFAULT, which leaves the subsystem to inference.
-    subsystem: Option<Option<String>>,
+    subsystem: Option<Option<bald_args_pe::Subsystem>>,
     /// A `/SUBSYSTEM` version, which sets the OS version too.
     pub subsystem_version: Option<(u16, u16)>,
     /// `/STACK` reserve and commit, which replace the command line's.
@@ -117,12 +97,9 @@ pub struct ImageSettings {
 }
 
 impl ImageSettings {
-    /// The subsystem name the link uses: the directives', else `command_line`'s.
-    pub fn subsystem<'s>(&'s self, command_line: Option<&'s str>) -> Option<&'s str> {
-        match &self.subsystem {
-            Some(name) => name.as_deref(),
-            None => command_line,
-        }
+    /// The subsystem the link uses: the directives', else `command_line`'s.
+    pub fn subsystem(&self, command_line: Option<bald_args_pe::Subsystem>) -> Option<bald_args_pe::Subsystem> {
+        self.subsystem.unwrap_or(command_line)
     }
 }
 
@@ -165,9 +142,10 @@ pub fn image_settings<'o, 'a: 'o>(
     for object in objects {
         for (name, value) in object.directives() {
             // Read on every extraction round: decide without allocating.
-            let Some(kind) = [&b"entry"[..], b"subsystem", b"stack", b"release"]
+            use bald_coff::DirectiveOption as Directive;
+            let Some(kind) = [Directive::Entry, Directive::Subsystem, Directive::Stack, Directive::Release]
                 .into_iter()
-                .find(|kind| name.eq_ignore_ascii_case(kind))
+                .find(|kind| kind.is(name))
             else {
                 continue;
             };
@@ -175,18 +153,18 @@ pub fn image_settings<'o, 'a: 'o>(
                 .with_context(|| format!("{}: directive is not UTF-8", object.name))?;
             let context = || format!("/{}:{value} in {}", String::from_utf8_lossy(name), object.name);
             match kind {
-                b"entry" => {
+                Directive::Entry => {
                     ensure!(!value.is_empty(), "{}: missing entry point symbol name", object.name);
                     settings.entry = Some(value.to_owned());
                 }
-                b"subsystem" => {
+                Directive::Subsystem => {
                     let (name, version) = bald_args_pe_values::subsystem(value).with_context(context)?;
                     settings.subsystem = Some(name);
                     if version.is_some() {
                         settings.subsystem_version = version;
                     }
                 }
-                b"stack" => {
+                Directive::Stack => {
                     let (reserve, commit) = bald_args_pe_values::size_pair(value).with_context(context)?;
                     settings.stack_reserve = Some(reserve);
                     if commit.is_some() {
@@ -204,7 +182,7 @@ pub fn image_settings<'o, 'a: 'o>(
 /// as LLD does for MinGW objects.
 pub fn excluded_symbols(objects: &[bald_coff::CoffObject<'_>], symbols: &mut Vec<String>) {
     for object in objects {
-        for value in object.directive_values(b"exclude-symbols") {
+        for value in object.directive_values(bald_coff::DirectiveOption::ExcludeSymbols) {
             symbols.extend(
                 value
                     .split(|&byte| byte == b',')
@@ -295,10 +273,14 @@ mod tests {
             ],
         )
         .unwrap();
-        let parsed = bald_coff::CoffObject::parse("<command line>", &bytes).unwrap();
-        assert_eq!(parsed.directive_values(b"include").collect::<Vec<_>>(), [b"root".as_slice(), b"after"]);
+        let parsed =
+            bald_coff::CoffObject::parse(bald_coff_types::SyntheticObject::CommandLine.name(), &bytes).unwrap();
         assert_eq!(
-            parsed.directive_values(b"defaultlib").collect::<Vec<_>>(),
+            parsed.directive_values(bald_coff::DirectiveOption::Include).collect::<Vec<_>>(),
+            [b"root".as_slice(), b"after"]
+        );
+        assert_eq!(
+            parsed.directive_values(bald_coff::DirectiveOption::DefaultLib).collect::<Vec<_>>(),
             [b"C:\\Program Files\\a.lib".as_slice(), b"dir\\"]
         );
     }
@@ -315,7 +297,7 @@ mod tests {
             settings,
             ImageSettings {
                 entry: Some("b".into()),
-                subsystem: Some(Some("console".into())),
+                subsystem: Some(Some(bald_args_pe::Subsystem::CONSOLE)),
                 subsystem_version: Some((6, 2)),
                 stack_reserve: Some(0x40_0000),
                 stack_commit: Some(0x3000),
@@ -324,7 +306,7 @@ mod tests {
                 release: true,
             }
         );
-        assert_eq!(settings.subsystem(Some("windows")), Some("console"));
+        assert_eq!(settings.subsystem(Some(bald_args_pe::Subsystem::WINDOWS)), Some(bald_args_pe::Subsystem::CONSOLE));
     }
 
     #[test]

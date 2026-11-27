@@ -2,7 +2,7 @@ use bald_wasm_binary::Ref;
 use bald_wasm_object::object::{Import, Object};
 use bald_wasm_values::values::{IndexedValues, ResolutionCache};
 use hashbrown::HashMap;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 pub struct Resolution<'a> {
     pub canonical: bald_wasm_definitions::definitions::Definitions<'a>,
@@ -21,7 +21,7 @@ pub struct Plan<'view, 'a> {
     pub memory64: bool,
     pub need_table: bool,
     pub table64: bool,
-    pub features: BTreeMap<String, u8>,
+    pub features: BTreeSet<String>,
     pub types: bald_wasm_types::types::Types,
     pub type_maps: Vec<Vec<u32>>,
     pub resolution: Resolution<'a>,

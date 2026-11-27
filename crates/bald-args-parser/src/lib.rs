@@ -139,7 +139,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         if arg.starts_with("--")
-            && let Some((name, _)) = bald_args_spelling::targets::option(arg)
+            && let Some(name) = bald_args_spelling::targets::option(arg)
         {
             state.elf_link.target_options.push(name);
         }
@@ -320,7 +320,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             if !syntax
                 && !pe_gnu
                 && !state.macho.ld64_syntax
-                && error.to_string().starts_with("unknown flag:")
+                && error.downcast_ref::<bald_args_common::UnknownFlag>().is_some()
                 && let Some(expanded) = bald_args_spelling::gnu_abbreviation_target(
                     original_arg,
                     std::iter::empty(),

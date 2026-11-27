@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-control = { path = "../bald-lto-control" }
 bald-env = { path = "../bald-env" }
 bald-wrap-rename = { path = "../bald-wrap-rename" }
 bald-elf-lto-relink = { path = "../bald-elf-lto-relink" }

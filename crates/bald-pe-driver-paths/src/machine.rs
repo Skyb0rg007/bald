@@ -51,6 +51,11 @@ pub fn library_file_machine(path: &std::path::Path) -> Option<u16> {
     })
 }
 
+/// Whether the library at `path` is for a machine other than `machine`.
+pub fn library_file_mismatch(path: &std::path::Path, machine: Option<u16>) -> bool {
+    machine.is_some_and(|machine| library_file_machine(path).is_some_and(|found| found != machine))
+}
+
 /// `library_machine` of a library in memory.
 pub fn library_data_machine(data: &[u8]) -> Option<u16> {
     library_machine(|at, buffer| {

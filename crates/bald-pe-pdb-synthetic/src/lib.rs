@@ -177,7 +177,10 @@ fn groups(inputs: &Inputs<'_>, image: &Image<'_>, chunks: &[Chunk]) -> Vec<CoffG
                 let section = inputs.section_numbers[placement.out.index()];
                 let name = object.section_name_at(si);
                 // Debug and directive sections are no image contributions.
-                if section == 0 || name.starts_with(b".debug$") || header.characteristics & 0xa00 != 0 {
+                if section == 0
+                    || bald_coff_types::section_family::is_codeview(name)
+                    || header.characteristics & 0xa00 != 0
+                {
                     continue;
                 }
                 let size = if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {

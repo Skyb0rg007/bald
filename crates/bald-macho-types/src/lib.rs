@@ -631,3 +631,70 @@ pub struct PreviousDylib {
     pub parent: usize,
     pub symbols: Vec<Vec<u8>>,
 }
+
+/// The segments a link treats by name: input there is not ordinary code
+/// or data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Segment {
+    Text,
+    /// `__LD`: linker input, such as compact unwind.
+    Ld,
+    /// `__LLVM`: embedded bitcode and call-graph profiles.
+    Llvm,
+    /// `__DWARF`: debug information.
+    Dwarf,
+    Other,
+}
+
+impl Segment {
+    pub fn of(segname: &str) -> Self {
+        match segname {
+            "__TEXT" => Self::Text,
+            "__LD" => Self::Ld,
+            "__LLVM" => Self::Llvm,
+            "__DWARF" => Self::Dwarf,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// The sections a link treats by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionKind {
+    CompactUnwind,
+    EhFrame,
+    ObjcImageInfo,
+    ModInitFunc,
+    ModTermFunc,
+    InitOffsets,
+    CgProfile,
+    /// The linker's own sections, which it makes and then finds again.
+    Stubs,
+    StubHelper,
+    ObjcStubs,
+    Got,
+    ThreadPtrs,
+    UnwindInfo,
+    Other,
+}
+
+impl SectionKind {
+    pub fn of(sectname: &str) -> Self {
+        match sectname {
+            "__compact_unwind" => Self::CompactUnwind,
+            "__eh_frame" => Self::EhFrame,
+            "__objc_imageinfo" => Self::ObjcImageInfo,
+            "__mod_init_func" => Self::ModInitFunc,
+            "__mod_term_func" => Self::ModTermFunc,
+            "__init_offsets" => Self::InitOffsets,
+            "__cg_profile" => Self::CgProfile,
+            "__stubs" => Self::Stubs,
+            "__stub_helper" => Self::StubHelper,
+            "__objc_stubs" => Self::ObjcStubs,
+            "__got" => Self::Got,
+            "__thread_ptrs" => Self::ThreadPtrs,
+            "__unwind_info" => Self::UnwindInfo,
+            _ => Self::Other,
+        }
+    }
+}

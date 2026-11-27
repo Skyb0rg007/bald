@@ -22,7 +22,10 @@ impl GuidHash {
     /// follows discovery and is not an additional input to the link identity.
     #[inline]
     pub fn object(&mut self, name: &str, digest: &[u8; 16]) {
-        if !matches!(name, "<auto-import>" | "<incremental>") {
+        if !matches!(
+            bald_coff_types::SyntheticObject::of(name),
+            Some(bald_coff_types::SyntheticObject::AutoImport | bald_coff_types::SyntheticObject::Incremental)
+        ) {
             self.mix(digest);
         }
     }

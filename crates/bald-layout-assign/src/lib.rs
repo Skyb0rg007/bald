@@ -66,7 +66,7 @@ pub fn assign_addresses<'link>(
     let AssignInputs { cache, storage, diagnostics, files, options, deletions, folds, incremental_recording } = inputs;
     let script_merge = bin.script_merge.clone();
     let icf_folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|file| file.sections.len()));
-    let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-layout");
+    let reuse = bald_relink_reuse::Session::open_derived(cache, bald_relink_reuse::ReuseStore::ElfLayout);
     let Prepared { mut layout, mut symbols, emit_reloc_secs } = prepare(
         (reuse.as_deref(), diagnostics),
         storage,
@@ -545,9 +545,7 @@ pub fn assign_addresses<'link>(
                 continue;
             }
             let name = match global.name() {
-                b"__init_array_start" | b"__init_array_end" => Some(b".init_array".as_slice()),
-                b"__fini_array_start" | b"__fini_array_end" => Some(b".fini_array".as_slice()),
-                b"__preinit_array_start" | b"__preinit_array_end" => Some(b".preinit_array".as_slice()),
+                name if let Some((array, _)) = bald_elf_types::array_bound(name) => Some(array),
                 b"_DYNAMIC" => Some(b".dynamic".as_slice()),
                 _ => global
                     .name()

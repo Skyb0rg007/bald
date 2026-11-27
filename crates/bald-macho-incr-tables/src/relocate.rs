@@ -101,7 +101,7 @@ pub fn relocate(
                 continue;
             }
             let bytes = buffer[at..at + state.size as usize].to_vec();
-            if mini.objects[object].sections[atom].sectname == "__eh_frame" {
+            if mini.objects[object].sections[atom].section_kind() == bald_macho_types::SectionKind::EhFrame {
                 frames.push((state.addr, bytes.clone()));
             }
             writes.push((at as u64, bytes));

@@ -1,58 +1,52 @@
 //! Frontend-specific section sort grammar and composed stable ordering.
-use bald_script_sort_kind::{FileSort, SectionOrder, SortKind};
+use bald_script_sort_kind::{FileSort, SectionOrder, SortKind, SortWord};
 use std::cmp::Ordering;
 
 // LLD: Default, None, Name, Alignment, Priority, Reverse, packed outer/inner.
 // GNU's three reverse/alignment combinations occupy 64..=66.
-pub fn section(chain: &[String], lld: bool) -> Result<SortKind, String> {
-    let keys: Vec<u8> = chain
-        .iter()
-        .map(|word| match word.as_str() {
-            "SORT" | "SORT_BY_NAME" => 2,
-            "SORT_BY_ALIGNMENT" => 3,
-            "SORT_BY_INIT_PRIORITY" => 4,
-            "SORT_NONE" => 1,
-            _ => 5,
-        })
-        .collect();
+pub fn section(chain: &[SortWord], lld: bool) -> Result<SortKind, String> {
+    use SectionOrder::{Alignment as A, Name as N, None as X, Priority as P, Reverse as R};
+    let keys: Vec<SectionOrder> = chain.iter().map(|&word| operation(word)).collect();
     if lld {
         return match keys.as_slice() {
-            [1] => Ok(SortKind::None),
-            [2] => Ok(SortKind::ByName),
-            [3] => Ok(SortKind::ByAlignment),
-            [outer] => Ok(SortKind::Lld { outer: operation(*outer), inner: None }),
-            [outer, inner] => Ok(SortKind::Lld { outer: operation(*outer), inner: Some(operation(*inner)) }),
+            [X] => Ok(SortKind::None),
+            [N] => Ok(SortKind::ByName),
+            [A] => Ok(SortKind::ByAlignment),
+            [outer] => Ok(SortKind::Lld { outer: *outer, inner: None }),
+            [outer, inner] => Ok(SortKind::Lld { outer: *outer, inner: Some(*inner) }),
             _ => Err("LLD section sorting permits at most two wrappers".into()),
         };
     }
     Ok(match keys.as_slice() {
-        [1] | [1, 5] => SortKind::None,
-        [2] | [2, 2] => SortKind::ByName,
-        [3] | [3, 3] => SortKind::ByAlignment,
-        [4] => SortKind::ByInitPriority,
-        [2, 3] => SortKind::ByNameThenAlignment,
-        [3, 2] => SortKind::ByAlignmentThenName,
-        [5] | [5, 2] | [2, 5] | [2, 2, 5] => SortKind::ByNameReverse,
-        [5, 4] | [4, 5] => SortKind::ByInitPriorityReverse,
-        [3, 5] | [3, 3, 5] => SortKind::ByAlignmentWithReverse,
-        [2, 3, 5] => SortKind::ByNameReverseThenAlignment,
-        [3, 2, 5] => SortKind::ByAlignmentThenNameReverse,
+        [X] | [X, R] => SortKind::None,
+        [N] | [N, N] => SortKind::ByName,
+        [A] | [A, A] => SortKind::ByAlignment,
+        [P] => SortKind::ByInitPriority,
+        [N, A] => SortKind::ByNameThenAlignment,
+        [A, N] => SortKind::ByAlignmentThenName,
+        [R] | [R, N] | [N, R] | [N, N, R] => SortKind::ByNameReverse,
+        [R, P] | [P, R] => SortKind::ByInitPriorityReverse,
+        [A, R] | [A, A, R] => SortKind::ByAlignmentWithReverse,
+        [N, A, R] => SortKind::ByNameReverseThenAlignment,
+        [A, N, R] => SortKind::ByAlignmentThenNameReverse,
         _ => {
-            return Err(format!("`{}(...)` is not a sort ld accepts", chain.join("(")));
+            return Err(format!("`{}(...)` is not a sort ld accepts", spelled(chain)));
         }
     })
 }
 
-pub fn file(chain: &[String]) -> Result<FileSort, String> {
-    let words: Vec<&str> = chain.iter().map(String::as_str).collect();
-    Ok(match words.as_slice() {
-        ["SORT_NONE"] | ["SORT_NONE", "REVERSE"] => FileSort::None,
-        ["SORT" | "SORT_BY_NAME"] => FileSort::ByName,
-        ["REVERSE"] | ["SORT" | "SORT_BY_NAME", "REVERSE"] | ["REVERSE", "SORT" | "SORT_BY_NAME"] => {
-            FileSort::ByNameReverse
-        }
+fn spelled(chain: &[SortWord]) -> String {
+    chain.iter().map(|word| word.keyword()).collect::<Vec<_>>().join("(")
+}
+
+pub fn file(chain: &[SortWord]) -> Result<FileSort, String> {
+    use SortWord::{Reverse, Sort, SortByName, SortNone};
+    Ok(match chain {
+        [SortNone] | [SortNone, Reverse] => FileSort::None,
+        [Sort | SortByName] => FileSort::ByName,
+        [Reverse] | [Sort | SortByName, Reverse] | [Reverse, Sort | SortByName] => FileSort::ByNameReverse,
         _ => {
-            return Err(format!("`{}(...)` cannot order file names", chain.join("(")));
+            return Err(format!("`{}(...)` cannot order file names", spelled(chain)));
         }
     })
 }
@@ -69,13 +63,13 @@ pub fn tie(kind: SortKind, order: Ordering) -> Ordering {
     if reverse { order.reverse() } else { order }
 }
 
-fn operation(code: u8) -> SectionOrder {
-    match code {
-        2 => SectionOrder::Name,
-        3 => SectionOrder::Alignment,
-        4 => SectionOrder::Priority,
-        5 => SectionOrder::Reverse,
-        _ => SectionOrder::None,
+fn operation(word: SortWord) -> SectionOrder {
+    match word {
+        SortWord::Sort | SortWord::SortByName => SectionOrder::Name,
+        SortWord::SortByAlignment => SectionOrder::Alignment,
+        SortWord::SortByInitPriority => SectionOrder::Priority,
+        SortWord::Reverse => SectionOrder::Reverse,
+        SortWord::SortNone => SectionOrder::None,
     }
 }
 

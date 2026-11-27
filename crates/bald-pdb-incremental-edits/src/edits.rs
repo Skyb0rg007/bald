@@ -164,7 +164,7 @@ pub fn has_linker_module(dbi: &[u8]) -> Result<bool> {
     }
     let at = module_record(dbi, count - 1)? + 64;
     let end = types::cstring_end(dbi, at)?;
-    Ok(dbi.get(at..end - 1) == Some(b"* Linker *".as_slice()))
+    Ok(dbi.get(at..end - 1) == Some(bald_pdb_linker::NAME.as_bytes()))
 }
 
 pub fn module_record(dbi: &[u8], module: usize) -> Result<usize> {

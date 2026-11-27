@@ -25,7 +25,9 @@ const PCREL: u8 = 0x10;
 /// holds it.
 pub fn explicit_frame_pointers(objects: &mut [MachoObject]) {
     objects.par_iter_mut().for_each(|object| {
-        let Some(index) = (object.sections.iter()).position(|s| s.sectname == "__eh_frame") else {
+        let Some(index) =
+            (object.sections.iter()).position(|s| s.section_kind() == bald_macho_types::SectionKind::EhFrame)
+        else {
             return;
         };
         let added = implicit_pairs(object, index);

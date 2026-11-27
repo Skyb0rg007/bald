@@ -44,7 +44,8 @@ fn seed_cold_present(
     objects: &[(usize, CoffObject<'_>)],
     cache: CacheRead<'_>,
 ) -> Result<(), String> {
-    let session = Session::open_proven(cache, "pe").ok_or("cold weak session is unavailable")?;
+    let session =
+        Session::open_proven(cache, bald_relink_reuse::ReuseStore::Pe).ok_or("cold weak session is unavailable")?;
     let roots = Roots::open(&session, state.binding_root).ok_or("cold weak directory is unavailable")?;
     let owners = Tree::new(&session, roots.owners).ok_or("cold weak owners are unavailable")?;
     let groups = Tree::new(&session, roots.groups).ok_or("cold weak groups are unavailable")?;

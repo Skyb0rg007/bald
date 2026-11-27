@@ -72,11 +72,11 @@ pub fn order(input: &Input<'_>, session: Option<&Session>) -> Order {
     }
     let key = session.and_then(|_| proof(input));
     if let Some((session, key)) = session.zip(key)
-        && let Some(bytes) = session.probe_plan("archive-order", key)
+        && let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::ArchiveOrder, key)
         && let Ok(order) = serde_json::from_slice::<Order>(&bytes)
         && valid(&order, input)
     {
-        session.accept_plan("archive-order", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::ArchiveOrder, key, bytes);
         return order;
     }
     let order = crate::load_order::order(input);

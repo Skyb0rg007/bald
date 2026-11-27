@@ -546,7 +546,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         execute_only: args.elf.optimization.execute_only,
         // `-z nognustack` writes no PT_GNU_STACK, whose p_memsz is the size.
         dead_reloc: &args.elf.linking.z_flags.dead_reloc,
-        s390_pgste: arch == Arch::S390x && args.elf.linking.target_options.contains(&"--s390-pgste"),
+        s390_pgste: arch == Arch::S390x
+            && args.elf.linking.target_options.contains(&bald_args_spelling::targets::TargetOption::S390Pgste),
         gnu_stack: (!args.elf.linking.z_flags.nognustack && gnu_stack.is_none_or(|stack| stack.header))
             .then(|| args.elf.linking.z_flags.stack_size.unwrap_or(0)),
         shared: args.elf.output_kind.is_shared(),
@@ -794,7 +795,7 @@ fn validate_target_options(
     arch: Arch,
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<()> {
-    use bald_args_spelling::targets::Family;
+    use bald_args_spelling::targets::{Family, TargetOption};
     if args.elf.layout.pack_relative_relocs
         && !args.elf.linking.ld_lld
         && !matches!(
@@ -814,11 +815,11 @@ fn validate_target_options(
     for &name in &args.elf.linking.target_options {
         if args.elf.linking.ld_lld
             && args.elf.output_kind.is_relocatable()
-            && matches!(name, "--fix-cortex-a8" | "--fix-cortex-a53-843419")
+            && matches!(name, TargetOption::FixCortexA8 | TargetOption::FixCortexA53843419)
         {
             continue;
         }
-        let (_, family) = bald_args_spelling::targets::option(name).unwrap();
+        let family = name.family();
         let supported = match family {
             Family::S390 => arch == Arch::S390x,
             Family::X86 => matches!(arch, Arch::X86 | Arch::X86_64),
@@ -828,17 +829,17 @@ fn validate_target_options(
             Family::Riscv => arch.is_riscv(),
             Family::Ppc64 => arch.is_ppc64(),
         };
-        if supported && name == "zicfilp" {
+        if supported && name == TargetOption::Zicfilp {
             if args.elf.linking.ld_lld {
                 anyhow::bail!("-z zicfilp is not implemented for RISC-V");
             }
-            diagnostics.warn(format_args!("-z {name} ignored on {arch:?}"));
+            diagnostics.warn(format_args!("-z {} ignored on {arch:?}", name.name()));
         }
         if !supported {
-            if args.elf.linking.ld_lld || name.starts_with("--") {
-                anyhow::bail!("{name} is only supported on {} targets", family.name());
+            if args.elf.linking.ld_lld || name.name().starts_with("--") {
+                anyhow::bail!("{} is only supported on {} targets", name.name(), family.name());
             }
-            diagnostics.warn(format_args!("-z {name} ignored on {arch:?}"));
+            diagnostics.warn(format_args!("-z {} ignored on {arch:?}", name.name()));
         }
     }
     Ok(())

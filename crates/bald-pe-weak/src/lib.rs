@@ -139,7 +139,11 @@ impl<'a> Selection<'a> {
         // them first so GC and final address resolution make the same choice.
         if self.gnu_ld && !self.auto_imports_loaded {
             self.auto_imports_loaded = true;
-            for (oi, object) in objects.iter().enumerate().filter(|(_, object)| object.name == "<auto-import>") {
+            for (oi, object) in objects
+                .iter()
+                .enumerate()
+                .filter(|(_, object)| bald_coff_types::SyntheticObject::AutoImport.is(&object.name))
+            {
                 for index in 0..object.symbols.len() {
                     if let Ok(Some(alias)) = Alias::at(object, oi, index) {
                         self.insert::<ORDERED>(objects, alias, prefer_nonzero);

@@ -25,7 +25,10 @@ pub fn hashed(state: &State) -> Option<[u8; 16]> {
             if original.is_removed() {
                 continue;
             }
-            let object = if matches!(original.name.as_str(), "<auto-import>" | "<incremental>") {
+            let object = if matches!(
+                bald_coff_types::SyntheticObject::of(&original.name),
+                Some(bald_coff_types::SyntheticObject::AutoImport | bald_coff_types::SyntheticObject::Incremental)
+            ) {
                 original
             } else {
                 let index = *owners.get(selected)? as usize;

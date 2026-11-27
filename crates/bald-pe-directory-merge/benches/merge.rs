@@ -13,7 +13,8 @@ fn main() {
     let mut elapsed = Duration::ZERO;
     let mut fingerprint = 0u64;
     for _ in 0..iterations {
-        let mut p = merge_fixture(count, shape);
+        let mut p =
+            merge_fixture(count, bald_test_support_pe_prepared::MergeShape::parse(shape).expect("a fixture shape"));
         let start = Instant::now();
         bald_pe_directory_merge::apply(black_box(&mut p), &[]).unwrap();
         elapsed += start.elapsed();

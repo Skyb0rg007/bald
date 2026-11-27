@@ -138,7 +138,7 @@ pub fn place(
     let detail = state.objects[oi].detail.as_ref().ok_or_else(|| format!("{} has no patch record yet", object.name))?;
     // A patch leaves kept DWARF out (`CoffObject::keep_dwarf` is the full
     // link's): it would clear the object's units, leaving holes in `.debug_*`.
-    let dwarf = |name: &[u8]| name.starts_with(b".debug_");
+    let dwarf = |name: &[u8]| bald_coff_types::section_family::is_dwarf(name);
     if detail.sections.iter().any(|s| dwarf(&state.outputs[s.out as usize].name))
         || state.outputs.iter().any(|o| dwarf(&o.name))
             && (0..object.sections.len()).any(|si| dwarf(object.section_name_at(si)))
@@ -253,7 +253,7 @@ pub fn place(
     }
     // The invariants leave /FAILIFMISMATCH out: an object may keep, drop or
     // add one only where the image already agrees on that key and value.
-    for argument in object.directive_values(b"failifmismatch") {
+    for argument in object.directive_values(bald_coff::DirectiveOption::FailIfMismatch) {
         let agreed = argument.iter().position(|&byte| byte == b'=').is_some_and(|equal| {
             let pair = (argument[..equal].to_vec(), argument[equal + 1..].to_vec());
             state.fail_if_mismatch.as_ref().is_some_and(|pairs| pairs.binary_search(&pair).is_ok())
@@ -371,7 +371,7 @@ pub fn place(
         let header = &object.sections[si];
         let name = object.section_name_at(si);
         // GNU-style `.pdata.*` joins `.pdata` too (`bald-pe-section-discovery`).
-        if name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.") {
+        if bald_coff_types::section_family::is_pdata(name) {
             pdata.push(si);
             continue;
         }
@@ -504,8 +504,8 @@ pub fn place(
                     _ => bald_input_types::incremental_slot_of(size),
                 };
                 if at + capacity > output.reserve.1 {
-                    return Err(bald_relink_reason::Decline::new(
-                        bald_relink_reason::Kind::Capacity,
+                    return Err(bald_relink_reason::Decline::reserve_full(
+                        &output.name,
                         format!(
                             "the reserve of {} is full ({:#x} of {:#x} used, {} needs {capacity:#x})",
                             String::from_utf8_lossy(&output.name),

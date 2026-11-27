@@ -18,7 +18,7 @@ struct Capture {
     owners: Vec<Owner>,
 }
 fn exception_records(name: &[u8]) -> bool {
-    name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
+    bald_coff_types::section_family::is_pdata(name)
 }
 
 pub fn record(
@@ -57,7 +57,7 @@ pub fn record(
                 };
                 let fixed = fixed_position(name);
                 // Spare null entries have no source file to reload during reflow.
-                if object.name != "<incremental>"
+                if !bald_coff_types::SyntheticObject::Incremental.is(&object.name)
                     && let Some(id) = tracked_group(name, registries)
                 {
                     present |= 1 << id;

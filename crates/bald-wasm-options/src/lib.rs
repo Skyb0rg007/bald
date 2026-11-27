@@ -232,22 +232,28 @@ impl Options {
     }
     /// The linker's stack pointer: with cooperative threading, the
     /// immutable value each thread's stack pointer starts from.
+    pub fn stack_pointer(&self) -> SyntheticGlobal {
+        if self.cooperative_threading() { SyntheticGlobal::InitStackPointer } else { SyntheticGlobal::StackPointer }
+    }
     pub fn stack_pointer_name(&self) -> &'static str {
-        if self.cooperative_threading() { "__init_stack_pointer" } else { "__stack_pointer" }
+        self.stack_pointer().name()
     }
     /// The linker's TLS base global: with cooperative threading, the main
     /// thread's TLS block, which code reaches through `__wasm_get_tls_base`.
+    pub fn tls_base(&self) -> SyntheticGlobal {
+        if self.cooperative_threading() { SyntheticGlobal::InitTlsBase } else { SyntheticGlobal::TlsBase }
+    }
     pub fn tls_base_name(&self) -> &'static str {
-        if self.cooperative_threading() { "__init_tls_base" } else { "__tls_base" }
+        self.tls_base().name()
     }
     /// Whether `__wasm_apply_global_relocs` sets `__tls_base`. PIC TLS
     /// without shared memory is in the module's own data, at
     /// `__memory_base` plus the TLS block's offset, so bald-wasm-imports
     /// makes that synthetic global mutable.
-    pub fn startup_tls_base(&self, synthetic_globals: &[(String, bool)]) -> bool {
+    pub fn startup_tls_base(&self, synthetic_globals: &[(SyntheticGlobal, bool)]) -> bool {
         self.pic()
             && !self.shared_memory()
-            && (synthetic_globals.iter()).any(|(name, mutable)| *mutable && name == "__tls_base")
+            && (synthetic_globals.iter()).any(|&(global, mutable)| mutable && global == SyntheticGlobal::TlsBase)
     }
     /// Whether the module can have `__wasm_apply_data_relocs`: PIC output and
     /// dynamic imports. As in current wasm-ld, image layout drops it when it
@@ -349,5 +355,173 @@ impl Default for Options {
             initial_memory: None,
             max_memory: None,
         }
+    }
+}
+
+/// A global the linker defines itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SyntheticGlobal {
+    StackPointer,
+    /// Cooperative threading's immutable initial stack pointer.
+    InitStackPointer,
+    TlsBase,
+    /// Cooperative threading's main-thread TLS block.
+    InitTlsBase,
+    TlsSize,
+    TlsAlign,
+    MemoryBase,
+    TableBase,
+}
+
+impl SyntheticGlobal {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::StackPointer => "__stack_pointer",
+            Self::InitStackPointer => "__init_stack_pointer",
+            Self::TlsBase => "__tls_base",
+            Self::InitTlsBase => "__init_tls_base",
+            Self::TlsSize => "__tls_size",
+            Self::TlsAlign => "__tls_align",
+            Self::MemoryBase => "__memory_base",
+            Self::TableBase => "__table_base",
+        }
+    }
+    /// The synthetic global a symbol name refers to, if any.
+    pub fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "__stack_pointer" => Self::StackPointer,
+            "__init_stack_pointer" => Self::InitStackPointer,
+            "__tls_base" => Self::TlsBase,
+            "__init_tls_base" => Self::InitTlsBase,
+            "__tls_size" => Self::TlsSize,
+            "__tls_align" => Self::TlsAlign,
+            "__memory_base" => Self::MemoryBase,
+            "__table_base" => Self::TableBase,
+            _ => return None,
+        })
+    }
+}
+
+/// The ABI definitions a relocatable output's symbol table lists before
+/// every input's, in this order; an output's `abi_exports` sets bit `n` for
+/// the `n`th when an explicit export or the entry requests it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbiSymbol {
+    CallCtors,
+    StackPointer,
+    TlsBase,
+    TlsSize,
+    TlsAlign,
+    InitTls,
+}
+
+impl AbiSymbol {
+    pub const ALL: [Self; 6] =
+        [Self::CallCtors, Self::StackPointer, Self::TlsBase, Self::TlsSize, Self::TlsAlign, Self::InitTls];
+
+    pub const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+    pub fn name(self, opts: &Options) -> &'static str {
+        match self {
+            Self::CallCtors => "__wasm_call_ctors",
+            Self::StackPointer => opts.stack_pointer_name(),
+            Self::TlsBase => opts.tls_base_name(),
+            Self::TlsSize => SyntheticGlobal::TlsSize.name(),
+            Self::TlsAlign => SyntheticGlobal::TlsAlign.name(),
+            Self::InitTls => "__wasm_init_tls",
+        }
+    }
+    /// Whether the output has this definition at all.
+    pub fn present(self, opts: &Options) -> bool {
+        match self {
+            Self::CallCtors => true,
+            Self::StackPointer => !opts.pic(),
+            Self::TlsBase | Self::TlsSize | Self::TlsAlign | Self::InitTls => opts.multithreaded(),
+        }
+    }
+    /// The definition an exported `name` is, if it is one.
+    pub fn of(name: &str, opts: &Options) -> Option<Self> {
+        Self::ALL.into_iter().find(|abi| abi.name(opts) == name)
+    }
+}
+
+/// The shared-memory TLS synthetics garbage collection drops, which
+/// `--print-gc-sections` reports as wasm-ld names them.
+#[derive(Clone, Debug, Default)]
+pub struct CollectedTls {
+    /// `__wasm_init_tls`.
+    pub init_tls: bool,
+    pub globals: Vec<SyntheticGlobal>,
+}
+
+/// A function the linker writes itself, which a command module may export
+/// through a wrapper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SyntheticFunction {
+    InitTls,
+    ApplyDataRelocs,
+}
+
+impl SyntheticFunction {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::InitTls => "__wasm_init_tls",
+            Self::ApplyDataRelocs => "__wasm_apply_data_relocs",
+        }
+    }
+    pub fn of(name: &str) -> Option<Self> {
+        match name {
+            "__wasm_init_tls" => Some(Self::InitTls),
+            "__wasm_apply_data_relocs" => Some(Self::ApplyDataRelocs),
+            _ => None,
+        }
+    }
+}
+
+/// A data address the linker defines for code to refer to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkerSymbol {
+    HeapBase,
+    HeapEnd,
+    DataEnd,
+    GlobalBase,
+    StackLow,
+    StackHigh,
+    DsoHandle,
+    FirstPageEnd,
+    RodataStart,
+    RodataEnd,
+}
+
+impl LinkerSymbol {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::HeapBase => "__heap_base",
+            Self::HeapEnd => "__heap_end",
+            Self::DataEnd => "__data_end",
+            Self::GlobalBase => "__global_base",
+            Self::StackLow => "__stack_low",
+            Self::StackHigh => "__stack_high",
+            Self::DsoHandle => "__dso_handle",
+            Self::FirstPageEnd => "__wasm_first_page_end",
+            Self::RodataStart => "__rodata_start",
+            Self::RodataEnd => "__rodata_end",
+        }
+    }
+    pub fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "__heap_base" => Self::HeapBase,
+            "__heap_end" => Self::HeapEnd,
+            "__data_end" => Self::DataEnd,
+            "__global_base" => Self::GlobalBase,
+            "__stack_low" => Self::StackLow,
+            "__stack_high" => Self::StackHigh,
+            "__dso_handle" => Self::DsoHandle,
+            "__wasm_first_page_end" => Self::FirstPageEnd,
+            "__rodata_start" => Self::RodataStart,
+            "__rodata_end" => Self::RodataEnd,
+            _ => return None,
+        })
     }
 }

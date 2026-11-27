@@ -1,10 +1,14 @@
 //! Persistent, dependency-keyed relocation results for structural relinks.
 //! Planning is refreshed; a hit skips the actual transformation of a chunk.
 //! Only successful chunk transformations enter the sealed derived-result store.
+mod phase;
+mod store;
+pub use phase::PlanPhase;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+pub use store::ReuseStore;
 
 use bald_relink_store::{LIMIT, Store};
 type Entries = BTreeMap<[u8; 16], Payload>;
@@ -149,7 +153,7 @@ pub struct Session {
     hits: AtomicUsize,
     bytes: AtomicUsize,
     relocated: AtomicUsize,
-    planning: Mutex<BTreeMap<&'static str, (usize, usize)>>,
+    planning: Mutex<BTreeMap<PlanPhase, (usize, usize)>>,
     pub warm: bool,
 }
 impl std::fmt::Debug for Session {
@@ -160,21 +164,25 @@ impl std::fmt::Debug for Session {
 impl Session {
     /// Derived results are sealed and keyed by all transformation inputs;
     /// this path is usable after output prepopulation has displaced the image.
-    pub fn open_derived(cache: bald_input_cache_state::CacheRead<'_>, kind: &str) -> Option<Arc<Self>> {
+    pub fn open_derived(cache: bald_input_cache_state::CacheRead<'_>, kind: ReuseStore) -> Option<Arc<Self>> {
         Self::open_store(cache, kind, cache.loaded().is_some())
     }
     /// For results whose keys prove every input independently of an output
     /// generation, including compiler links that deliberately veto null reuse.
     /// Callers must include their complete semantic input in every key.
-    pub fn open_proven(cache: bald_input_cache_state::CacheRead<'_>, kind: &str) -> Option<Arc<Self>> {
+    pub fn open_proven(cache: bald_input_cache_state::CacheRead<'_>, kind: ReuseStore) -> Option<Arc<Self>> {
         Self::open_store(cache, kind, true)
     }
-    fn open_store(cache: bald_input_cache_state::CacheRead<'_>, kind: &str, compatible: bool) -> Option<Arc<Self>> {
+    fn open_store(
+        cache: bald_input_cache_state::CacheRead<'_>,
+        kind: ReuseStore,
+        compatible: bool,
+    ) -> Option<Arc<Self>> {
         if !cache.replan_allowed() {
             return None;
         }
         let mut path = cache.cache_path()?.as_os_str().to_owned();
-        path.push(format!(".{kind}-reuse"));
+        path.push(format!(".{}-reuse", kind.name()));
         let path = PathBuf::from(path);
         let engine = engine_identity()?;
         let previous = compatible.then(|| Store::open(&path, engine)).flatten().unwrap_or_default();
@@ -211,7 +219,7 @@ impl Session {
     /// Retain a generated metadata payload; a hit skips its encoder entirely.
     pub fn generate<E>(
         &self,
-        phase: &'static str,
+        phase: PlanPhase,
         key: [u8; 16],
         build: impl FnOnce() -> Result<Vec<u8>, E>,
     ) -> Result<Arc<[u8]>, E> {
@@ -224,7 +232,7 @@ impl Session {
         Ok(bytes)
     }
     /// Reuse a single fixed-width analysis word, rebuilding malformed records.
-    pub fn cached_word(&self, phase: &'static str, key: [u8; 16], build: impl FnOnce() -> u64) -> u64 {
+    pub fn cached_word(&self, phase: PlanPhase, key: [u8; 16], build: impl FnOnce() -> u64) -> u64 {
         if let Some(bytes) = self.probe_plan(phase, key)
             && let Ok(word) = <[u8; 8]>::try_from(bytes.as_ref())
         {
@@ -236,11 +244,11 @@ impl Session {
         self.record(key, &value.to_le_bytes());
         value
     }
-    pub fn probe_plan(&self, phase: &'static str, key: [u8; 16]) -> Option<Arc<[u8]>> {
+    pub fn probe_plan(&self, phase: PlanPhase, key: [u8; 16]) -> Option<Arc<[u8]>> {
         self.planning.lock().unwrap_or_else(|e| e.into_inner()).entry(phase).or_default().1 += 1;
         self.probe(key)
     }
-    pub fn accept_plan(&self, phase: &'static str, key: [u8; 16], bytes: Arc<[u8]>) {
+    pub fn accept_plan(&self, phase: PlanPhase, key: [u8; 16], bytes: Arc<[u8]>) {
         self.planning.lock().unwrap_or_else(|e| e.into_inner()).entry(phase).or_default().0 += 1;
         self.accept(key, bytes, false);
     }
@@ -379,7 +387,7 @@ impl Session {
             ));
         }
     }
-    pub fn account_plans(&self, phase: &'static str, hits: usize, rebuilt: usize) {
+    pub fn account_plans(&self, phase: PlanPhase, hits: usize, rebuilt: usize) {
         let mut plans = self.planning.lock().unwrap_or_else(|e| e.into_inner());
         let entry = plans.entry(phase).or_default();
         entry.0 += hits;

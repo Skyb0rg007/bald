@@ -8,7 +8,7 @@ pub struct Selection {
     losers: FxHashMap<usize, Vec<usize>>,
     pub rejected: Vec<(usize, Vec<u8>)>,
     pub ir_winners: FxHashSet<Vec<u8>>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
 }
 impl Selection {
     pub fn apply(&self, object: &mut CoffObject<'_>) -> Result<()> {
@@ -78,12 +78,15 @@ pub fn select(
                 if module.is_none() && first.is_none() {
                     continue;
                 }
-                selection.warnings.push(format!(
-                    "duplicate symbol: {} in {} and {}",
-                    String::from_utf8_lossy(name),
-                    first_name,
-                    object.name
-                ));
+                selection.warnings.push(
+                    format!(
+                        "duplicate symbol: {} in {} and {}",
+                        String::from_utf8_lossy(name),
+                        first_name,
+                        object.name
+                    )
+                    .into(),
+                );
                 if let Some(module) = module {
                     selection.rejected.push((module, [b"\0".as_slice(), name].concat()));
                 } else {

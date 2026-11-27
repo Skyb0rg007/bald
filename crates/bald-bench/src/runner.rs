@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use bald_bench_support::{
-    plan::{Options, Plan, USAGE, Workload},
+    plan::{Expected, Options, Plan, Threads, USAGE, Validation, Workload},
     process, stats,
 };
 use serde::{Deserialize, Serialize};
@@ -85,10 +85,10 @@ fn environment(plan: &Plan) -> BTreeMap<OsString, OsString> {
     for (key, value) in [("LANG", "C"), ("LC_ALL", "C"), ("TZ", "UTC"), ("BALD_CACHE", "0")] {
         env.insert(key.into(), value.into());
     }
-    if plan.threads != "auto" {
+    if let Threads::Count(threads) = plan.threads {
         // Bald reads BALD_THREADS; rayon-based comparison linkers read RAYON_NUM_THREADS.
         for key in ["BALD_THREADS", "RAYON_NUM_THREADS"] {
-            env.insert(key.into(), plan.threads.to_string().into());
+            env.insert(key.into(), threads.to_string().into());
         }
     }
     env
@@ -245,11 +245,11 @@ fn sample(
                 *arg = output.display().to_string();
             }
         }
-        if w.expected == "version" {
+        if matches!(w.expected, Expected::Version(_)) {
             command.push("--version".into());
         }
         let (_, code, errors) = process::run(&command, &w.cwd, env, Duration::from_secs_f64(plan.timeout))?;
-        ensure!(code as i64 == w.expected.as_i64().unwrap_or(0), "{} output check failed ({code}): {errors}", w.name);
+        ensure!(code as i64 == w.expected.code(), "{} output check failed ({code}): {errors}", w.name);
         ensure!(hash(output)? == digest, "checker modified output");
     }
     *reference = Some(digest);
@@ -343,7 +343,8 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
                 rng.shuffle(&mut warm);
                 for _ in 0..3 {
                     for arm in &warm {
-                        let check = plan.validation != "reference" || !checked.contains(&(w.name.clone(), arm.clone()));
+                        let check = plan.validation != Validation::Reference
+                            || !checked.contains(&(w.name.clone(), arm.clone()));
                         sample(w, &binaries[arm], &output, plan, &env, check, reference)?;
                         checked.insert((w.name.clone(), arm.clone()));
                     }
@@ -356,8 +357,15 @@ fn run(options: &Options, plan: &Plan) -> Result<i32> {
                 let mut times_ms: BTreeMap<_, Vec<f64>> = arms.iter().map(|a| (a.clone(), vec![])).collect();
                 for order in &orders {
                     for arm in order {
-                        let ms =
-                            sample(w, &binaries[arm], &output, plan, &env, plan.validation == "execute", reference)?;
+                        let ms = sample(
+                            w,
+                            &binaries[arm],
+                            &output,
+                            plan,
+                            &env,
+                            plan.validation == Validation::Execute,
+                            reference,
+                        )?;
                         times_ms.get_mut(arm).unwrap().push(ms);
                     }
                 }
@@ -476,9 +484,9 @@ mod tests {
     #[test]
     fn validates_checks_and_balancing() {
         for bad in [json!(true), json!(-1), json!(256), json!("anything")] {
-            let mut p = plan();
-            p.workloads[0].expected = bad;
-            assert!(validate(&p).is_err());
+            let mut p = serde_json::to_value(plan()).unwrap();
+            p["workloads"][0]["expected"] = bad;
+            assert!(serde_json::from_value::<Plan>(p).is_err());
         }
         for command in [vec![], vec!["relative", "{output}"], vec!["/bin/sh"], vec!["/bin/sh", "{output}", "{output}"]]
         {

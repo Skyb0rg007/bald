@@ -58,8 +58,11 @@ impl NativeBackend for Backend {
         let mut request = bald_pe_driver_types::LinkRequest {
             section_starts: &args.elf.layout.section_start,
             script_sections: args.elf.script.script_sections.as_deref().filter(|_| !args.elf.script.defsyms_only),
-            script_targets: &args.elf.script.script_targets,
-            script_arch: args.elf.script.script_output_arch.as_deref(),
+            script_machines: (args.elf.script.script_targets.iter().map(String::as_str))
+                .chain(args.elf.script.script_output_arch.as_deref())
+                .map(|target| Ok((bald_pe_input_policy::target_machine(target)?, target)))
+                .collect::<anyhow::Result<_>>()
+                .map_err(|error| bald_error::message(ErrorKind::UnsupportedFeature, error.to_string()))?,
             ignore_ir_undefined: matches!(
                 args.elf.linking.unresolved,
                 bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles

@@ -130,12 +130,14 @@ fn generated_metadata_skips_the_builder_and_never_retains_errors() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("reuse");
     let first = session(path.clone(), Store::default());
-    let bytes = first.generate("metadata", [1; 16], || Ok::<_, ()>(b"encoded".to_vec())).unwrap();
+    let bytes = first.generate(crate::PlanPhase::ExportMetadata, [1; 16], || Ok::<_, ()>(b"encoded".to_vec())).unwrap();
     assert_eq!(&*bytes, b"encoded");
-    assert!(first.generate("metadata", [2; 16], || Err::<Vec<u8>, _>("failed")).is_err());
+    assert!(first.generate(crate::PlanPhase::ExportMetadata, [2; 16], || Err::<Vec<u8>, _>("failed")).is_err());
     first.save();
     let second = session(path.clone(), Store::open(&path, [7; 16]).unwrap());
-    let bytes = second.generate::<()>("metadata", [1; 16], || panic!("a hit must skip generation")).unwrap();
+    let bytes = second
+        .generate::<()>(crate::PlanPhase::ExportMetadata, [1; 16], || panic!("a hit must skip generation"))
+        .unwrap();
     assert_eq!(&*bytes, b"encoded");
     assert!(second.probe([2; 16]).is_none());
 }
@@ -257,7 +259,7 @@ fn cached_words_rebuild_invalid_widths_and_preserve_full_values() {
         let second = session(path.clone(), Store::open(&path, [7; 16]).unwrap());
         let built = std::cell::Cell::new(false);
         assert_eq!(
-            second.cached_word("word", key, || {
+            second.cached_word(crate::PlanPhase::Layout, key, || {
                 built.set(true);
                 u64::MAX
             }),
@@ -266,7 +268,7 @@ fn cached_words_rebuild_invalid_widths_and_preserve_full_values() {
         assert_eq!(built.get(), width != 8);
         second.save();
         let third = session(path.clone(), Store::open(&path, [7; 16]).unwrap());
-        assert_eq!(third.cached_word("word", key, || panic!("rebuilt a valid word")), u64::MAX);
+        assert_eq!(third.cached_word(crate::PlanPhase::Layout, key, || panic!("rebuilt a valid word")), u64::MAX);
     }
 }
 

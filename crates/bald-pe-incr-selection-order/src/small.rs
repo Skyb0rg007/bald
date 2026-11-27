@@ -7,6 +7,7 @@ use bald_pe_incr_namespace::{self as namespace, semantic};
 use bald_pe_incr_roots::order::{Form, INLINE_LIMIT};
 use bald_pe_incr_source_state::Pending;
 use bald_pe_incr_state::state::State;
+use bald_relink_reason::{Cause, Decline};
 use bald_relink_reuse::{Key, Session};
 use bald_relink_state_map::initial;
 const MAGIC_SMALL: &[u8; 8] = b"PEORDINL";
@@ -144,7 +145,7 @@ pub(super) fn prepare(
     selection_proven: bool,
     needs_guid_order: bool,
     pending: &mut Option<Pending>,
-) -> Result<bool, String> {
+) -> Result<bool, Decline> {
     let order = state.roots.as_ref().unwrap().selection_order.as_ref().unwrap();
     let mut small = (order.inline())
         .and_then(|inline| Small::read(inline, state.generation))
@@ -177,7 +178,7 @@ pub(super) fn prepare(
         }
         let dependencies = namespace::dependencies(object);
         if previous.as_ref().is_some_and(|p| p[32..] != dependencies) && !selection_proven && !native_selection {
-            return Err("archive selection dependencies changed".into());
+            return Err(Decline::because(Cause::ArchiveSelectionChanged, "archive selection dependencies changed"));
         }
         let mut guard = [0; 16];
         if let Some(scope) = namespace::parse(object) {
@@ -242,7 +243,8 @@ mod tests {
         let storage = LinkStorage::new();
         let state =
             open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
-        Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "pe").unwrap()
+        Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), bald_relink_reuse::ReuseStore::Pe)
+            .unwrap()
     }
     #[test]
     fn inline_proofs_reject_wrong_generations_flags_duplicate_owners_and_truncation() {

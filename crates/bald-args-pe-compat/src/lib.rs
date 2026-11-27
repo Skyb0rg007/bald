@@ -140,11 +140,15 @@ pub fn mingw_lto(
             tuning.cache_policy = Some(policy.to_owned());
         } else if let Some(count) = option.strip_prefix("lto-partitions=") {
             tuning.partitions = count.parse().ok().filter(|count| *count != 0);
-        } else if matches!(option.as_str(), "emit-asm" | "bald-lld-emit-asm") {
+        } else if option == "emit-asm"
+            || bald_lto_control::Control::is(option, &[bald_lto_control::ControlKind::EmitAsm])
+        {
             // ld.lld's MinGW driver passes `/lldemit:asm`. It has no
             // `--lto-emit-llvm`, which Bald takes as `/lldemit:llvm`.
             tuning.emit_asm = true;
-        } else if matches!(option.as_str(), "emit-llvm" | "bald-lld-emit-llvm") {
+        } else if option == "emit-llvm"
+            || bald_lto_control::Control::is(option, &[bald_lto_control::ControlKind::EmitLlvm])
+        {
             tuning.emit_llvm = true;
         } else if option == "disable-verify" {
             tuning.backend.push("-disable-llvm-verifier".into());
@@ -339,36 +343,13 @@ pub fn lto_option(name: &str, value: Option<&str>, pe: &mut PeArgs) -> Result<bo
 pub fn save_temps(value: Option<&str>, pe: &mut PeArgs) -> Result<()> {
     let temps = pe.lto_tuning.save_temps.get_or_insert_default();
     if let Some(stage) = value {
-        ensure!(
-            matches!(
-                stage,
-                "resolution"
-                    | "preopt"
-                    | "promote"
-                    | "internalize"
-                    | "import"
-                    | "opt"
-                    | "precodegen"
-                    | "prelink"
-                    | "combinedindex"
-            ),
-            "unknown /lldsavetemps value: {stage}"
-        );
-        if !temps.stages.iter().any(|value| value == stage) {
-            temps.stages.push(stage.to_owned());
+        let stage = bald_lto_control::SaveTempsStage::of(stage)
+            .ok_or_else(|| anyhow::anyhow!("unknown /lldsavetemps value: {stage}"))?;
+        if !temps.stages.contains(&stage) {
+            temps.stages.push(stage);
         }
     } else {
-        temps.stages = vec![
-            "resolution".to_owned(),
-            "preopt".to_owned(),
-            "promote".to_owned(),
-            "internalize".to_owned(),
-            "import".to_owned(),
-            "opt".to_owned(),
-            "precodegen".to_owned(),
-            "prelink".to_owned(),
-            "combinedindex".to_owned(),
-        ];
+        temps.stages = bald_lto_control::SaveTempsStage::ALL.to_vec();
     }
     Ok(())
 }

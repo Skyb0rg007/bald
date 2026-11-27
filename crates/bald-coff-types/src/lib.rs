@@ -330,3 +330,88 @@ impl Symbol {
 /// Content and memory bits that distinguish COFF output sections in LLD.
 /// Alignment, COMDAT selection and linker-only input flags are excluded.
 pub const OUTPUT_CHARACTERISTICS_MASK: u32 = 0xFE00_00E0;
+
+/// An object the PE linker makes itself, which stands among the inputs
+/// under one of these names (and is recorded by it in incremental state).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyntheticObject {
+    /// The command line's directives and symbols.
+    CommandLine,
+    /// `--defsym` and `/alternatename`-style absolute definitions.
+    Defsym,
+    /// GNU `--enable-stdcall-fixup` aliases.
+    StdcallFixup,
+    /// MinGW auto-import stubs and pseudo-relocations.
+    AutoImport,
+    /// An incremental link's spare room.
+    Incremental,
+    /// Compiled `.res` resources.
+    Resources,
+    /// An incremental state's record of an object no longer linked.
+    Removed,
+}
+
+impl SyntheticObject {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::CommandLine => "<command line>",
+            Self::Defsym => "<defsym>",
+            Self::StdcallFixup => "<stdcall-fixup>",
+            Self::AutoImport => "<auto-import>",
+            Self::Incremental => "<incremental>",
+            Self::Resources => "<resources>",
+            Self::Removed => "<removed>",
+        }
+    }
+
+    /// The synthetic object an input name stands for, if any.
+    pub fn of(name: &str) -> Option<Self> {
+        Some(match name {
+            "<command line>" => Self::CommandLine,
+            "<defsym>" => Self::Defsym,
+            "<stdcall-fixup>" => Self::StdcallFixup,
+            "<auto-import>" => Self::AutoImport,
+            "<incremental>" => Self::Incremental,
+            "<resources>" => Self::Resources,
+            "<removed>" => Self::Removed,
+            _ => return None,
+        })
+    }
+
+    /// Whether `name` is this object's.
+    #[inline]
+    pub fn is(self, name: &str) -> bool {
+        name == self.name()
+    }
+
+    /// The objects made from options rather than code: GNU ld neither
+    /// reads directives in them nor lets them lead a link's inputs.
+    pub fn from_options(name: &str) -> bool {
+        matches!(Self::of(name), Some(Self::CommandLine | Self::StdcallFixup | Self::AutoImport))
+    }
+}
+
+/// The section-name families PE links treat specially. A grouped name
+/// (`.pdata$x`) belongs to its base's family.
+pub mod section_family {
+    /// Exception directory entries: `.pdata`, `.pdata$*` and `.pdata.*`.
+    pub fn is_pdata(name: &[u8]) -> bool {
+        name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
+    }
+    /// Thread-local data: `.tls` and `.tls$*`.
+    pub fn is_tls(name: &[u8]) -> bool {
+        name == b".tls" || name.starts_with(b".tls$")
+    }
+    /// The C runtime's initializer and terminator tables: `.CRT$X*`.
+    pub fn is_crt_table(name: &[u8]) -> bool {
+        name.starts_with(b".CRT$X")
+    }
+    /// DWARF: `.debug_*`.
+    pub fn is_dwarf(name: &[u8]) -> bool {
+        name.starts_with(b".debug_")
+    }
+    /// CodeView: `.debug$*`.
+    pub fn is_codeview(name: &[u8]) -> bool {
+        name.starts_with(b".debug$")
+    }
+}

@@ -36,7 +36,7 @@ pub fn implib_modules<'a>(
 /// lld-link's `/SECTIONLAYOUT:file`: a section name per line (the first
 /// word; blank lines skipped), each once, with lld-link's warning for a
 /// repeated one.
-pub fn section_layout(path: &std::path::Path, warnings: &mut Vec<String>) -> Result<Vec<Vec<u8>>> {
+pub fn section_layout(path: &std::path::Path, warnings: &mut Vec<bald_pe_warning::Warning>) -> Result<Vec<Vec<u8>>> {
     let text = std::fs::read(path).with_context(|| format!("could not open {}", path.display()))?;
     let mut names: Vec<Vec<u8>> = Vec::new();
     let mut offset = 0;
@@ -55,10 +55,10 @@ pub fn section_layout(path: &std::path::Path, warnings: &mut Vec<String>) -> Res
         // An internal literal space starts a suffix; an internal tab does not.
         let name = line[..memchr::memchr(b' ', line).unwrap_or(line.len())].to_vec();
         if names.contains(&name) {
-            warnings.push(format!(
-                "duplicate section '{}' in section layout file, ignoring",
-                String::from_utf8_lossy(&name)
-            ));
+            warnings.push(
+                format!("duplicate section '{}' in section layout file, ignoring", String::from_utf8_lossy(&name))
+                    .into(),
+            );
             continue;
         }
         names.push(name);

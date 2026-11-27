@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use bald_args_common::{IcfArg, Input};
 use bald_args_macho::MachoArgs;
+use bald_args_macho::TargetArch;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_fast_relink_commit::commit_null;
 use bald_fast_relink_plan::ForeignVerdict;
@@ -65,8 +66,10 @@ fn incremental_fits(objects: &[bald_macho_input::MachoObject<'_>], arm64: bool) 
             (object.symbols.iter()).filter(|symbol| !symbol.is_stab() && symbol.is_defined_sect()).count() as u64;
         for section in &object.sections {
             // As `should_skip` in bald-macho-prepare: debug, bitcode and unwind input never reach the image.
-            let dropped = matches!(section.segname.as_str(), "__DWARF" | "__LLVM" | "__LD")
-                || section.sectname == "__compact_unwind";
+            let dropped = matches!(
+                section.segment(),
+                bald_macho_types::Segment::Dwarf | bald_macho_types::Segment::Llvm | bald_macho_types::Segment::Ld
+            ) || section.section_kind() == bald_macho_types::SectionKind::CompactUnwind;
             let unwritten = dropped || matches!(section.flags & bald_macho_types::SECTION_TYPE, 0x1 | 0xc | 0x12);
             if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0 {
                 ladder += bald_input_types::incremental_slot_of(section.size);
@@ -487,7 +490,10 @@ fn link_inner(
             macho_args.exported_symbols.as_deref(),
             macho_args.unexported_symbols.as_deref(),
         )?;
-        let reuse = bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho-partial");
+        let reuse = bald_relink_reuse::Session::open_derived(
+            input_context.cache_read(),
+            bald_relink_reuse::ReuseStore::MachoPartial,
+        );
         let image = bald_macho_rel::build_reusing(
             &mut objects,
             macho_args.platform_version,
@@ -632,7 +638,10 @@ fn link_inner(
         lto_strong_references: &lto_strong_references,
         lto_facts: &lto_facts,
         lto_references: &lto_references,
-        replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
+        replan: bald_relink_reuse::Session::open_derived(
+            input_context.cache_read(),
+            bald_relink_reuse::ReuseStore::Macho,
+        ),
         #[cfg(unix)]
         early_output: Some(&output_file),
         #[cfg(not(unix))]
@@ -679,11 +688,11 @@ fn link_inner(
             encryptable: macho_args.encryptable.unwrap_or(matches!(macho_args.platform_version.0, 2 | 3 | 4 | 11)),
             platform_variant: macho_args.platform_variant,
             keep_icf_stabs: macho_args.keep_icf_stabs,
-            cpu_subtype: macho_args.arch.as_deref().map(|arch| match arch {
-                "arm64e" => bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1,
-                "x86_64h" => bald_macho_types::CPU_SUBTYPE_X86_64_H,
-                "arm64" => bald_macho_types::CPU_SUBTYPE_ARM64_ALL,
-                _ => bald_macho_types::CPU_SUBTYPE_X86_64_ALL,
+            cpu_subtype: macho_args.arch.map(|arch| match arch {
+                TargetArch::Arm64e => bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1,
+                TargetArch::X86_64h => bald_macho_types::CPU_SUBTYPE_X86_64_H,
+                TargetArch::Arm64 => bald_macho_types::CPU_SUBTYPE_ARM64_ALL,
+                TargetArch::X86_64 => bald_macho_types::CPU_SUBTYPE_X86_64_ALL,
             }),
             app_extension_safe: macho_args.app_extension_safe,
             dead_strippable_dylib: macho_args.dead_strippable_dylib,

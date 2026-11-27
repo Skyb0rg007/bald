@@ -5,7 +5,7 @@ use bald_coff_types::{
 };
 use bald_pe_incr_refs::{CodeReferences, InteriorTargets, RelocationOptions};
 use bald_pe_write_plan::NO_RVA;
-use bald_test_support_pe::coff_proof::{bytes, roles};
+use bald_test_support_pe::coff_proof::{ProofMode, bytes, roles};
 
 #[test]
 fn mixed_references_preserve_private_code_data_and_external_obligations() {
@@ -15,8 +15,8 @@ fn mixed_references_preserve_private_code_data_and_external_obligations() {
         (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_DIR32),
     ] {
         for depth in [0, 1, 4, 64] {
-            for mode in ["code", "unshared", "nodup", "plain", "unwind", "cycle"] {
-                if mode == "unshared" && depth == 0 {
+            for mode in ProofMode::ALL {
+                if mode == ProofMode::Unshared && depth == 0 {
                     continue;
                 }
                 let bytes = bytes(depth, mode, machine);
@@ -44,19 +44,19 @@ fn mixed_references_preserve_private_code_data_and_external_obligations() {
                     proof.record(external, 0, 0x4000 + i * 16, true);
                     proof.record(private, NO_RVA, 0x5000 + i * 16, true);
                     proof.record(Reloc { rtype: 0, ..private }, 0, 0x6000, true);
-                    if mode == "code" {
+                    if mode == ProofMode::Code {
                         expected.retained.push(0x2000 + i * 16);
                     }
-                    if mode != "unwind" {
+                    if mode != ProofMode::Unwind {
                         expected.entry.push(0x4000 + i * 16);
                     }
                     expected.entry.push(0x5000 + i * 16);
                 }
-                if mode == "code" {
+                if mode == ProofMode::Code {
                     expected.data_objects = vec![1];
                 }
                 expected.normalize();
-                assert_eq!(targets.into_targets(), expected, "{machine} {depth} {mode}");
+                assert_eq!(targets.into_targets(), expected, "{machine} {depth} {mode:?}");
             }
         }
     }
@@ -64,9 +64,9 @@ fn mixed_references_preserve_private_code_data_and_external_obligations() {
 
 #[test]
 fn each_section_proof_classifies_its_own_role() {
-    let bytes = bytes(4, "unshared", IMAGE_FILE_MACHINE_AMD64);
+    let bytes = bytes(4, ProofMode::Unshared, IMAGE_FILE_MACHINE_AMD64);
     let object = CoffObject::parse("proof.obj", &bytes).unwrap();
-    let roles = roles(4, "unshared");
+    let roles = roles(4, ProofMode::Unshared);
     let targets = InteriorTargets::new(1);
     let options = RelocationOptions {
         machine: IMAGE_FILE_MACHINE_AMD64,

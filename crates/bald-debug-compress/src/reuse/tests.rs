@@ -15,7 +15,7 @@ fn open(path: &Path) -> Cache<'static> {
         minimum: 0,
         session: OnceLock::from(Session::open_proven(
             CacheHandles::new(Some(&session)).recorder().read(),
-            "compression-test",
+            bald_relink_reuse::ReuseStore::Scratch("compression-test"),
         )),
         stats: false,
     }
@@ -98,7 +98,12 @@ fn small_sections_do_not_open_a_persistent_store() {
     let session =
         open_for_output(&storage, &CacheMode::Path(temp.path().join("cache")), &temp.path().join("out"), 1, 1, 1, true)
             .unwrap();
-    let cache = Cache::new(CacheHandles::new(Some(&session)).recorder().read(), false, "small", true);
+    let cache = Cache::new(
+        CacheHandles::new(Some(&session)).recorder().read(),
+        false,
+        bald_relink_reuse::ReuseStore::Scratch("small"),
+        true,
+    );
     let data = payload(4096);
     assert_eq!(cache.zlib(&data, 6), crate::zlib(&data, 6));
     assert_eq!(cache.zstd(&data), crate::zstd(&data));

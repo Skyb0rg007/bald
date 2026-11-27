@@ -6,7 +6,7 @@ impl super::CoffObject<'_> {
     /// to the DEF parser and diagnostics; synthetic command-line objects bypass
     /// this input-only policy in the driver.
     pub fn retain_gnu_directives(&mut self) {
-        if matches!(self.name.as_str(), "<command line>" | "<stdcall-fixup>" | "<auto-import>") {
+        if bald_coff_types::SyntheticObject::from_options(&self.name) {
             return;
         }
         self.directives.retain(bald_coff_directives::gnu_supported);

@@ -84,9 +84,9 @@ pub fn prepare<'a>(
         }
     }
     let key = key.finish();
-    if let Some(bytes) = session.probe_plan("debug-index", key) {
+    if let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::DebugIndex, key) {
         hint(bytes.len());
-        session.accept_plan("debug-index", key, bytes.clone());
+        session.accept_plan(bald_relink_reuse::PlanPhase::DebugIndex, key, bytes.clone());
         return Ok(Some(Payload::Retained(bytes, session, stats)));
     }
     Ok(bald_output_gdb_index::prepare_reusing(sections, pubs, hint, Some(&session))?

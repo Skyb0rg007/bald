@@ -29,7 +29,7 @@ fn fingerprint(plan: &ExportPlan) -> u64 {
         hash = hash.wrapping_mul(31).wrapping_add(u64::from(entry.ordinal));
     }
     for warning in &plan.warnings {
-        for byte in warning.bytes() {
+        for byte in warning.to_string().bytes() {
             hash = hash.wrapping_mul(31).wrapping_add(u64::from(byte));
         }
     }

@@ -195,15 +195,18 @@ fn search_dirs(syslibroot: &[PathBuf], dirs: &[PathBuf]) -> Vec<PathBuf> {
 ///
 /// Only ever consulted for universal files: a thin input carries its own
 /// cputype, and the link's target still comes from the objects.
-pub fn macho_target_cputype(requested_arch: Option<&str>, paths: &[(PathBuf, bool, bool, bool)]) -> (i32, Option<i32>) {
+pub fn macho_target_cputype(
+    requested_arch: Option<bald_args_macho::TargetArch>,
+    paths: &[(PathBuf, bool, bool, bool)],
+) -> (i32, Option<i32>) {
     const HOST: i32 = if cfg!(target_arch = "aarch64") { macho::CPU_TYPE_ARM64 } else { macho::CPU_TYPE_X86_64 };
+    use bald_args_macho::TargetArch;
     match requested_arch {
-        Some("arm64") => return (macho::CPU_TYPE_ARM64, None),
-        Some("arm64e") => return (macho::CPU_TYPE_ARM64, Some(macho::CPU_SUBTYPE_ARM64E)),
-        Some("x86_64") => return (macho::CPU_TYPE_X86_64, None),
-        Some("x86_64h") => return (macho::CPU_TYPE_X86_64, Some(X86_64_H)),
-        // An -arch we do not model says nothing useful; keep looking.
-        _ => {}
+        Some(TargetArch::Arm64) => return (macho::CPU_TYPE_ARM64, None),
+        Some(TargetArch::Arm64e) => return (macho::CPU_TYPE_ARM64, Some(macho::CPU_SUBTYPE_ARM64E)),
+        Some(TargetArch::X86_64) => return (macho::CPU_TYPE_X86_64, None),
+        Some(TargetArch::X86_64h) => return (macho::CPU_TYPE_X86_64, Some(X86_64_H)),
+        None => {}
     }
     for (p, _, _, _) in paths {
         // 32 bytes: enough for a Mach-O header, and read only until the first

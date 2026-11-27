@@ -9,6 +9,7 @@ use bald_pe_incr_roots::order::{Form, Order};
 use bald_pe_incr_selection::Selected;
 use bald_pe_incr_source_state::Pending;
 use bald_pe_incr_state::state::State;
+use bald_relink_reason::{Cause, Decline};
 use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use rayon::prelude::*;
@@ -207,10 +208,13 @@ fn dirty_owners(
     state: &State<'_>,
     objects: &[(usize, CoffObject<'_>)],
     needs_guid_order: bool,
-) -> Result<(bool, bool), String> {
+) -> Result<(bool, bool), Decline> {
     let retired = objects.iter().any(|(oi, _)| state.objects[*oi].is_removed());
     if retired && needs_guid_order {
-        return Err("archive selection dependencies changed: GUID owner retirement needs current selection".into());
+        return Err(Decline::because(
+            Cause::ArchiveSelectionChanged,
+            "archive selection dependencies changed: GUID owner retirement needs current selection",
+        ));
     }
     let independent = objects
         .iter()
@@ -269,7 +273,8 @@ fn begin_present(
     let (prior, commutative) = match active {
         Active::Inline => small::prior(state).ok_or("inline selected order membership changed")?,
         Active::Tree(root) => {
-            let session = Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
+            let session = Session::open_proven(cache, bald_relink_reuse::ReuseStore::Pe)
+                .ok_or("selected order session is unavailable")?;
             let tree = directory(&session, root, state.generation).ok_or("selected order directory is unavailable")?;
             let prior = decode(&tree.get(4).flatten().ok_or("selected order is absent")?, state)
                 .ok_or("selected order membership changed")?;
@@ -334,7 +339,9 @@ pub fn stale(state: &State<'_>, objects: &[(usize, CoffObject<'_>)], cache: Cach
     if owners.iter().all(|(_, object)| namespace::native_order_independent(object)) {
         return false;
     }
-    let session = matches!(active, Active::Tree(_)).then(|| Session::open_proven(cache, "pe")).flatten();
+    let session = matches!(active, Active::Tree(_))
+        .then(|| Session::open_proven(cache, bald_relink_reuse::ReuseStore::Pe))
+        .flatten();
     let rows = session.as_deref().and_then(|session| match active {
         Active::Tree(root) => Tree::new(session, id(&directory(session, root, state.generation)?, 2)?),
         Active::Inline => None,
@@ -358,14 +365,14 @@ pub fn prepare(
     selection_proven: bool,
     needs_guid_order: bool,
     pending: &mut Option<Pending>,
-) -> Result<(), String> {
+) -> Result<(), Decline> {
     // Placement refuses a changed object whose DWARF the image keeps. Say so
     // first: a changed selection would instead retry after extraction, only
     // to be refused the same way.
     if let Some(name) =
         objects.iter().find_map(|(oi, object)| kept_dwarf(state, *oi, object).then_some(object.name.as_str()))
     {
-        return Err(format!("{name} has DWARF sections a patch would not rewrite"));
+        return Err(format!("{name} has DWARF sections a patch would not rewrite").into());
     }
     if active(state).is_none() {
         return Ok(());
@@ -385,7 +392,7 @@ fn prepare_present(
     selection_proven: bool,
     needs_guid_order: bool,
     pending: &mut Option<Pending>,
-) -> Result<(), String> {
+) -> Result<(), Decline> {
     let Some(active) = active(state) else {
         return Ok(());
     };
@@ -430,7 +437,7 @@ fn prepare_present(
         }
         let dependencies = namespace::dependencies(object);
         if previous.as_ref().is_some_and(|p| p[32..] != dependencies) && !selection_proven && !native_selection {
-            return Err("archive selection dependencies changed".into());
+            return Err(Decline::because(Cause::ArchiveSelectionChanged, "archive selection dependencies changed"));
         }
         let scope = namespace::parse(object);
         let mut guard = [0; 16];
@@ -495,7 +502,7 @@ fn prepare_present(
 
 /// `bald_pe_incr_place::place`'s DWARF refusal: a patch leaves kept DWARF out.
 fn kept_dwarf(state: &State<'_>, oi: usize, object: &CoffObject<'_>) -> bool {
-    let dwarf = |name: &[u8]| name.starts_with(b".debug_");
+    let dwarf = |name: &[u8]| bald_coff_types::section_family::is_dwarf(name);
     state.objects.get(oi).and_then(|o| o.detail.as_ref()).is_some_and(|detail| {
         detail.sections.iter().any(|s| dwarf(&state.outputs[s.out as usize].name))
             || state.outputs.iter().any(|o| dwarf(&o.name))

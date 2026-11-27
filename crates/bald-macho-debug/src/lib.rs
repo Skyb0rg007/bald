@@ -114,7 +114,10 @@ fn oso_name(path: &Path, member: &str) -> Vec<u8> {
 /// guess, and the caller falls back to the object's own path.
 pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
     let sect = |name: &str| -> Option<&[u8]> {
-        obj.sections.iter().find(|s| s.sectname == name && s.segname == "__DWARF").map(|s| obj.section_bytes(s))
+        obj.sections
+            .iter()
+            .find(|s| s.sectname == name && s.segment() == bald_macho_types::Segment::Dwarf)
+            .map(|s| obj.section_bytes(s))
     };
     source_path(sect)
 }

@@ -101,11 +101,11 @@ struct Item {
 }
 
 pub fn assign(inputs: &OrderInputs<'_>, outsecs: &mut [OutputSection]) -> Result<OrderedLayout> {
-    let position = |name: &str| inputs.tokens.iter().position(|t| matches!(t, OrderToken::Section(n) if n == name));
+    let position = |header: OrderToken| inputs.tokens.iter().position(|t| *t == header);
     // bald writes the program headers right behind the ELF header, so the
     // two are one piece here: Mold would let them go apart, or map only one,
     // and then e_phoff or the PT_PHDR would point at something else.
-    let headers = match (position("EHDR"), position("PHDR")) {
+    let headers = match (position(OrderToken::ElfHeader), position(OrderToken::ProgramHeaders)) {
         (None, None) => None,
         (Some(e), Some(p)) if p == e + 1 => Some(e),
         _ => {
@@ -184,7 +184,7 @@ fn place(
     };
     for (j, token) in tokens.iter().enumerate() {
         match token {
-            OrderToken::Section(_) | OrderToken::Group(_) => {
+            OrderToken::Section(_) | OrderToken::Group(_) | OrderToken::ElfHeader | OrderToken::ProgramHeaders => {
                 if headers == Some(j) {
                     push(
                         &mut items,

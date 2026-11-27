@@ -21,18 +21,30 @@ use std::collections::BTreeMap;
 /// should record in detail.
 pub struct Miss {
     pub kind: bald_relink_reason::Kind,
+    pub cause: bald_relink_reason::Cause,
     pub reason: String,
     pub cold: Vec<String>,
     replay: Option<Vec<bald_pe_incr_live_users::source::Input>>,
 }
 impl From<String> for Miss {
     fn from(reason: String) -> Self {
-        Miss { kind: bald_relink_reason::Kind::Proof, reason, cold: Vec::new(), replay: None }
+        Miss::proof(reason, Vec::new())
     }
 }
 impl From<expand::Refusal> for Miss {
     fn from(refusal: expand::Refusal) -> Self {
-        Miss { kind: bald_relink_reason::Kind::Proof, reason: refusal.reason, cold: refusal.cold, replay: None }
+        Miss { cause: refusal.cause, ..Miss::proof(refusal.reason, refusal.cold) }
+    }
+}
+impl Miss {
+    fn proof(reason: String, cold: Vec<String>) -> Self {
+        Miss {
+            kind: bald_relink_reason::Kind::Proof,
+            cause: bald_relink_reason::Cause::Other,
+            reason,
+            cold,
+            replay: None,
+        }
     }
 }
 
@@ -171,7 +183,11 @@ fn once<D: AsRef<[u8]>>(
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
     // Say so before pulling members for a selection the patch must work out again.
     if bald_pe_incr_selection_order::stale(&state, &objects, source.cache, selection_proven) {
-        return Err("archive selection dependencies changed".into());
+        return Err(bald_relink_reason::Decline::because(
+            bald_relink_reason::Cause::ArchiveSelectionChanged,
+            "archive selection dependencies changed",
+        )
+        .into());
     }
     let ordered_users = bald_pe_incr_ordered::affected(&mut state, &objects)?;
     if !ordered_users.is_empty() {
@@ -198,12 +214,7 @@ fn once<D: AsRef<[u8]>>(
     let mut retired = rustc_hash::FxHashSet::default();
     for (index, object) in &objects {
         if state.objects[*index].detail.is_none() {
-            let rebuilt = cold::detail(&state, *index, object).map_err(|reason| Miss {
-                kind: bald_relink_reason::Kind::Proof,
-                reason,
-                cold: cold.clone(),
-                replay: None,
-            })?;
+            let rebuilt = cold::detail(&state, *index, object).map_err(|reason| Miss::proof(reason, cold.clone()))?;
             for key in rebuilt.gone {
                 state.add(key, Resolved::Gone);
                 retired.insert(key);
@@ -220,7 +231,7 @@ fn once<D: AsRef<[u8]>>(
         return Err("a shared COMDAT changed debug ownership; rebuild its PDB in full".into());
     }
     if let Err(reason) = pull::provide::stand_ins(&mut state, &objects, &comdats) {
-        return Err(Miss { kind: bald_relink_reason::Kind::Proof, reason, cold, replay: None });
+        return Err(Miss::proof(reason, cold));
     }
     given_up.extend(cold_given_up.into_iter().map(|pin| (pin.key, pin)));
     let new_references = pull::new_references(&state, &objects);
@@ -247,7 +258,7 @@ fn once<D: AsRef<[u8]>>(
             })
             .collect();
         if let Some(reason) = pull::shadowed(&state, &archives, &new_references) {
-            return Err(Miss { kind: bald_relink_reason::Kind::Proof, reason, cold, replay: None });
+            return Err(Miss::proof(reason, cold));
         }
         loop {
             let pulls = pull::next(&state, &archives, &objects, &given_up, &inputs)?;
@@ -263,7 +274,7 @@ fn once<D: AsRef<[u8]>>(
     if let Some(reason) =
         pull::drop::dropped(&state, &objects, |key| bald_pe_incr_pseudo_live::lifecycle::managed(&state, key))
     {
-        return Err(Miss { kind: bald_relink_reason::Kind::Proof, reason, cold, replay: None });
+        return Err(Miss::proof(reason, cold));
     }
     state.vacated = pull::vacated(&state, &objects, &given_up);
     for (key, pin) in given_up {
@@ -280,15 +291,13 @@ fn once<D: AsRef<[u8]>>(
             if bald_pe_incr_pseudo_live::lifecycle::managed(&state, key) {
                 continue;
             }
-            return Err(Miss {
-                kind: bald_relink_reason::Kind::Proof,
-                reason: format!(
+            return Err(Miss::proof(
+                format!(
                     "a changed object no longer defines the name it had at {:#x}, which something else uses",
                     pin.rva
                 ),
                 cold,
-                replay: None,
-            });
+            ));
         };
         if let Some(detail) = &mut state.objects[index].detail
             && !detail.pinned.iter().any(|p| p.key == key)
@@ -298,12 +307,7 @@ fn once<D: AsRef<[u8]>>(
         }
     }
     if needs_guid_order && state.objects.len() > known {
-        return Err(Miss {
-            kind: bald_relink_reason::Kind::Proof,
-            reason: "a new object changes the build ID a full link hashes".into(),
-            cold,
-            replay: None,
-        });
+        return Err(Miss::proof("a new object changes the build ID a full link hashes".into(), cold));
     }
     let mut binding_plan =
         bald_pe_incr_absolute::plan::build(&mut state, &objects, source.cache, &mut image, &headers)?;
@@ -517,7 +521,11 @@ fn finish(
         && !tables.selection_proven
         && (directory(&image) != before || !auto_lifecycle.retired_slots.is_empty())
     {
-        return Err("a new import changes the build ID a full link hashes".into());
+        return Err(bald_relink_reason::Decline::because(
+            bald_relink_reason::Cause::NewImportChangesBuildId,
+            "a new import changes the build ID a full link hashes",
+        )
+        .into());
     }
     if !imported.is_empty()
         && let Some(guard) = &mut state.guard
@@ -691,6 +699,6 @@ fn finish(
 }
 impl From<bald_relink_reason::Decline> for Miss {
     fn from(reason: bald_relink_reason::Decline) -> Self {
-        Self { kind: reason.kind, reason: reason.detail, cold: Vec::new(), replay: None }
+        Self { kind: reason.kind, cause: reason.cause, ..Miss::proof(reason.detail, Vec::new()) }
     }
 }

@@ -1,4 +1,4 @@
-use bald_args_diagnostics::{Diagnostics, report_duplicate};
+use bald_args_diagnostics::{Diagnostics, ResolveError, ResolveErrorKind, report_duplicate};
 
 #[test]
 fn retained_gnu_errors_keep_their_severity_after_cache_replay() {
@@ -6,7 +6,7 @@ fn retained_gnu_errors_keep_their_severity_after_cache_replay() {
     diagnostics.retain_warnings();
     let mut errors = Vec::new();
     report_duplicate(None, &mut errors, "strict duplicate".to_owned(), true);
-    assert_eq!(errors, ["strict duplicate"]);
+    assert_eq!(errors, [ResolveError::new(ResolveErrorKind::Duplicate, "strict duplicate".to_owned())]);
     report_duplicate(Some(&diagnostics), &mut errors, "GNU duplicate".to_owned(), false);
     report_duplicate(Some(&diagnostics), &mut errors, "LLD duplicate".to_owned(), true);
     assert_eq!(diagnostics.warnings(), 1);

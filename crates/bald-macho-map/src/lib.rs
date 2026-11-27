@@ -185,15 +185,17 @@ pub fn render_map(inputs: &MapInputs<'_>) -> String {
             .map_or(0, |index| objects.len() + index + 1)
     };
     for section in out_secs {
-        let (slots, prefix, width): (Vec<NameId>, &str, u64) = match section.sectname.as_str() {
-            "__stubs" => (stub_names.to_vec(), "", u64::from(section.reserved2).max(1)),
-            "__got" => (got_names.iter().chain(local_got_names).copied().collect(), "non-lazy-pointer-to-local: ", 8),
-            "__thread_ptrs" => (tlvp_names.to_vec(), "thread-local-pointer: ", 8),
-            "__unwind_info" if section.size != 0 => {
+        let (slots, prefix, width): (Vec<NameId>, &str, u64) = match section.section_kind() {
+            bald_macho_types::SectionKind::Stubs => (stub_names.to_vec(), "", u64::from(section.reserved2).max(1)),
+            bald_macho_types::SectionKind::Got => {
+                (got_names.iter().chain(local_got_names).copied().collect(), "non-lazy-pointer-to-local: ", 8)
+            }
+            bald_macho_types::SectionKind::ThreadPtrs => (tlvp_names.to_vec(), "thread-local-pointer: ", 8),
+            bald_macho_types::SectionKind::UnwindInfo if section.size != 0 => {
                 syms.push((section.addr, section.size, 0, "compact unwind info".into()));
                 continue;
             }
-            "__stub_helper" if section.size != 0 => {
+            bald_macho_types::SectionKind::StubHelper if section.size != 0 => {
                 syms.push((section.addr, section.size, 0, "stub helper".into()));
                 continue;
             }

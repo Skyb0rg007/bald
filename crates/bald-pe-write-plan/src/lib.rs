@@ -613,7 +613,7 @@ pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>], gnu: bool) -> R
     let mut out = Vec::new();
     let mut seen: FxHashSet<&[u8]> = FxHashSet::default();
     for object in objects {
-        for name in object.directive_values(b"include") {
+        for name in object.directive_values(bald_coff::DirectiveOption::Include) {
             if name.is_empty() {
                 bail!("{}: /INCLUDE directive has an empty symbol", object.name);
             }
@@ -622,7 +622,7 @@ pub fn collect_forced_symbols<'a>(objects: &'a [CoffObject<'a>], gnu: bool) -> R
             }
         }
         if !gnu {
-            for name in object.directive_values(b"entry") {
+            for name in object.directive_values(bald_coff::DirectiveOption::Entry) {
                 if name.is_empty() {
                     bail!("{}: /ENTRY directive has an empty symbol", object.name);
                 }
@@ -791,7 +791,7 @@ pub struct LinkOutput<'a> {
     /// The base relocations' RVAs, in order, when `PeOptions::base_file`.
     pub base_relocations: Option<Vec<u64>>,
     /// Diagnostics the link survived (`/FORCE`), for the driver to report.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
 }
 
 /// Records an /INCREMENTAL link leaves for after the build is released.

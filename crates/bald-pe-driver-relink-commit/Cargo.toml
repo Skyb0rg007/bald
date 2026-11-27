@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
+bald-pe-warning = { path = "../bald-pe-warning" }
+bald-relink-reason = { path = "../bald-relink-reason" }
 bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

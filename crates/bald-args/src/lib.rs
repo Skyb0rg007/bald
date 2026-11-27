@@ -154,11 +154,12 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 if let Some(name) = name {
                     state.optimization.emulation_default = bald_env::get(bald_env::Var::LdEmulation).is_none();
                     let name = if lld { name } else { name.strip_prefix("gld").map_or(name.clone(), str::to_owned) };
-                    state.optimization.emulation = bald_args_values::check_emulation(&name)?
+                    let selected = bald_args_values::emulation(&name)?;
+                    state.optimization.emulation = selected
+                        .target
                         .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
-                    state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
-                    state.optimization.arm.bare_metal =
-                        bald_args_spelling::program::bare_metal_emulation(name.as_str());
+                    state.optimization.osabi = selected.osabi;
+                    state.optimization.arm.bare_metal = selected.bare_metal;
                 }
             }
             if !lld {
@@ -421,7 +422,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.macho.ld64_syntax && state.macho.arch.is_none() {
         bail!("must specify -arch");
     }
-    if state.macho.icf_safe_thunks && state.macho.arch.as_deref().is_some_and(|arch| !arch.starts_with("arm64")) {
+    if state.macho.icf_safe_thunks && state.macho.arch.is_some_and(|arch| !arch.is_arm64()) {
         bail!("--icf=safe_thunks is only supported on arm64 targets");
     }
     if state.macho.platform_variant.is_some() && !state.common.shared && !state.macho.bundle {
@@ -763,6 +764,7 @@ fn finish_information(state: &mut ParseState<'_>, pe_gnu: bool) -> Option<String
         if state.elf_link.verbose {
             let text = bald_args_gnu_defaults::verbose_with_bind_now(
                 format,
+                arch,
                 state.common.image_base.unwrap_or_else(|| {
                     if state.common.shared || state.elf_layout.pie { 0 } else { arch.default_image_base() }
                 }),

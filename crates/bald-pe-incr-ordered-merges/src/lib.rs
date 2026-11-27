@@ -38,7 +38,7 @@ fn ordered_registry(
             if placement.out.index() != target
                 || object.sections[si].characteristics & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE) != 0
                 || if crt {
-                    !section.starts_with(b".CRT$X")
+                    !bald_coff_types::section_family::is_crt_table(section)
                 } else {
                     bald_pe_incr_refs::policy::group_of(section) != Some(name)
                 }

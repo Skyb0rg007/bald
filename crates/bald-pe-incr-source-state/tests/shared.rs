@@ -22,7 +22,7 @@ fn independent_binding_components_publish_all_their_nodes_in_one_session() {
     assert_eq!(pending.as_ref().unwrap().retained([3; 16]).unwrap().as_ref(), b"committed owner index");
     assert!(pending.as_ref().unwrap().retained([4; 16]).is_none());
     pending.unwrap().record();
-    let reopened = Session::open_proven(cache, "pe").unwrap();
+    let reopened = Session::open_proven(cache, bald_relink_reuse::ReuseStore::Pe).unwrap();
     assert_eq!(reopened.retained([1; 16]).unwrap().as_ref(), b"absolute owner nodes");
     assert_eq!(reopened.retained([2; 16]).unwrap().as_ref(), b"weak election nodes");
     assert_eq!(reopened.retained([3; 16]).unwrap().as_ref(), b"committed owner index");

@@ -30,7 +30,7 @@ pub struct LoadedInputs<'link> {
     pub subsystem: Option<u16>,
     /// The live objects' `.drectve` image settings.
     pub settings: bald_pe_driver_directives::ImageSettings,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
     /// `/lldemit:llvm` or `/lldemit:asm`: the files LTO emitted, which are
     /// the output instead of an image.
     pub lto_emitted: Option<Vec<(PathBuf, Vec<u8>)>>,
@@ -41,36 +41,17 @@ use bald_args_pe::PeArgs;
 use bald_pe_write_plan::IcfMode;
 
 /// `/SUBSYSTEM:WINDOWS` (or GNU's `gui`) rather than a console image.
-pub fn is_gui_subsystem(subsystem: Option<&str>) -> bool {
-    subsystem.is_some_and(|s| subsystem_id(s) == Some(2))
-}
-
-/// The subsystem number a `/SUBSYSTEM` (or GNU `--subsystem`) name selects.
-pub fn subsystem_id(name: &str) -> Option<u16> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "native" => 1,
-        "windows" | "gui" => 2,
-        "console" => 3,
-        "posix" => 7,
-        "windowsce" | "wince" => 9,
-        "efi_application" => 10,
-        "efi_boot_service_driver" => 11,
-        "efi_runtime_driver" => 12,
-        "efi_rom" => 13,
-        "xbox" => 14,
-        "boot_application" => 16,
-        // GNU `--subsystem` numbers, which `parse_pe_subsystem` writes in
-        // decimal.
-        number => return number.parse().ok(),
-    })
+pub fn is_gui_subsystem(subsystem: Option<bald_args_pe::Subsystem>) -> bool {
+    subsystem == Some(bald_args_pe::Subsystem::WINDOWS)
 }
 
 /// Format-neutral inputs the PE backend shares with the other drivers.
 pub struct LinkRequest<'view, 'arg> {
     pub script_sections: Option<&'view bald_script_sections::Sections>,
     pub section_starts: &'view [(String, u64)],
-    pub script_targets: &'view [String],
-    pub script_arch: Option<&'view str>,
+    /// The machines a script's `OUTPUT_FORMAT` and `OUTPUT_ARCH` name, each
+    /// with its spelling.
+    pub script_machines: Vec<(u16, &'view str)>,
     pub ignore_ir_undefined: bool,
     pub stats: bool,
     pub retry_archive_selection: bool,

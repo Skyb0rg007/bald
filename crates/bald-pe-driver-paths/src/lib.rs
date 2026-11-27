@@ -216,7 +216,8 @@ pub fn next_pe_default_library(
     'objects: for object in objects {
         let deferred = object.name == COMMAND_LINE;
         for (option, value) in object.directives() {
-            if option.eq_ignore_ascii_case(b"nodefaultlib") || option.eq_ignore_ascii_case(b"disallowlib") {
+            if bald_coff::DirectiveOption::NoDefaultLib.is(option) || bald_coff::DirectiveOption::DisallowLib.is(option)
+            {
                 let Some(name) = value else {
                     bail!("{}: /NODEFAULTLIB is not allowed without a library name in .drectve", object.name);
                 };
@@ -240,7 +241,7 @@ pub fn next_pe_default_library(
                 suppressed.insert(spelling);
                 continue;
             }
-            if !option.eq_ignore_ascii_case(b"defaultlib") {
+            if !bald_coff::DirectiveOption::DefaultLib.is(option) {
                 continue;
             }
             // lld-link loads nothing for an empty name.
@@ -271,7 +272,7 @@ pub fn next_pe_default_library(
 }
 
 /// The name the driver gives the object holding command-line directives.
-const COMMAND_LINE: &str = "<command line>";
+const COMMAND_LINE: &str = bald_coff_types::SyntheticObject::CommandLine.name();
 
 /// One `/DEFAULTLIB` request, as [`next_pe_default_library`] meets it.
 struct Request<'r> {

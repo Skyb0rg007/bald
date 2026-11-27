@@ -77,7 +77,7 @@ pub fn rewrite(
                 .iter()
                 .filter(|p| {
                     let name = object.section_name_at(p.section);
-                    name == b".tls" || name.starts_with(b".tls$")
+                    bald_coff_types::section_family::is_tls(name)
                 })
                 .map(|p| bald_coff_types::align_of_characteristics(object.sections[p.section].characteristics))
                 .max()

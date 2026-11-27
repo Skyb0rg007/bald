@@ -418,7 +418,7 @@ pub fn prepare(
     bald_macho_eh_prune::prune_eh_frame(&mut objects, |atom| live[atom.object().index()][atom.section().index()]);
     for (object, flags) in objects.iter().zip(&mut live) {
         for (atom, section) in object.sections.iter().enumerate() {
-            if section.sectname == "__eh_frame" {
+            if section.section_kind() == bald_macho_types::SectionKind::EhFrame {
                 flags[atom] = !object.section_bytes(section).is_empty();
             }
         }

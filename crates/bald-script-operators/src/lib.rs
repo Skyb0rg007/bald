@@ -43,6 +43,16 @@ impl BinOp {
     }
 }
 
+/// A script expression divided by zero, or took a remainder of it.
+#[derive(Debug)]
+pub struct DivisionByZero;
+impl std::fmt::Display for DivisionByZero {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("division by zero in a script expression")
+    }
+}
+impl std::error::Error for DivisionByZero {}
+
 #[inline(always)]
 pub fn eval(op: BinOp, x: u64, y: u64, lld: bool) -> Result<u64, bald_error::Diagnostic> {
     Ok(match op {
@@ -50,7 +60,7 @@ pub fn eval(op: BinOp, x: u64, y: u64, lld: bool) -> Result<u64, bald_error::Dia
         BinOp::Sub => x.wrapping_sub(y),
         BinOp::Mul => x.wrapping_mul(y),
         BinOp::Div | BinOp::Mod if y == 0 => {
-            return Err("division by zero in a script expression".into());
+            return Err(bald_error::Diagnostic::from_cause(bald_error::ErrorKind::MalformedInput, DivisionByZero));
         }
         BinOp::Div if lld => x / y,
         BinOp::Mod if lld => x % y,

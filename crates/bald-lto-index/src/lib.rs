@@ -13,6 +13,7 @@ pub mod skipped;
 use anyhow::{Context, Result, bail, ensure};
 use bald_error::implementation::{integer_context as int_context, io_context as io_lit};
 use bald_lto::{InputFdPolicy, LtoPlugin};
+use bald_lto_control::Control;
 use std::ffi::c_int;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -37,35 +38,42 @@ pub struct Plan<'link> {
     pub inputs: Vec<(usize, String, &'link [u8])>,
 }
 
+/// Bald's ThinLTO and output controls, which the host handles itself.
+fn host_side(option: &str) -> bool {
+    matches!(
+        Control::parse(option),
+        Some(Control::EmitIndexFiles | Control::NativePrefix(_) | Control::EmitAsm | Control::EmitLlvm)
+    )
+}
+
 impl<'link> Plan<'link> {
     /// Separate host-side options from the arguments LLVMgold understands.
     pub fn take(plugin: &str, options: &mut Vec<String>, output: &Path, kind: c_int, wrap: &[String]) -> Option<Self> {
-        let emit = options.iter().any(|s| s == "bald-thinlto-emit-index-files");
+        let emit = options.iter().any(|s| Control::is(s, &[bald_lto_control::ControlKind::EmitIndexFiles]));
         let only = options.iter().any(|s| s == "thinlto-index-only" || s.starts_with("thinlto-index-only="));
-        let llvm = !only && options.iter().any(|s| s == "bald-lld-emit-llvm");
-        let assembly = llvm || !only && options.iter().any(|s| s == "bald-lld-emit-asm");
+        let llvm = !only && options.iter().any(|s| Control::is(s, &[bald_lto_control::ControlKind::EmitLlvm]));
+        let assembly =
+            llvm || !only && options.iter().any(|s| Control::is(s, &[bald_lto_control::ControlKind::EmitAsm]));
         // LLVMgold ends its host process when publishing these direct outputs.
         // They cannot use the ordinary session's finish-response protocol.
         if !assembly && options.iter().any(|s| matches!(s.as_str(), "emit-asm" | "emit-llvm")) {
-            options.retain(|s| {
-                !s.starts_with("bald-thinlto-") && !matches!(s.as_str(), "bald-lld-emit-asm" | "bald-lld-emit-llvm")
-            });
+            options.retain(|s| !host_side(s));
             return None;
         }
         let list = options.iter().rev().find_map(|s| s.strip_prefix("thinlto-index-only=").map(PathBuf::from));
         let native = options
             .iter()
             .rev()
-            .find(|s| s.starts_with("bald-thinlto-native-prefix=") || s.starts_with("thinlto-prefix-replace="))
+            .find(|s| {
+                matches!(Control::parse(s), Some(Control::NativePrefix(_))) || s.starts_with("thinlto-prefix-replace=")
+            })
             .and_then(|s| {
-                let value = s.strip_prefix("bald-thinlto-native-prefix=")?;
+                let Some(Control::NativePrefix(value)) = Control::parse(s) else { return None };
                 let (_, rest) = value.split_once(';')?;
                 let (new, native) = rest.split_once(';')?;
                 (!native.is_empty()).then(|| (new.to_owned(), native.to_owned()))
             });
-        options.retain(|s| {
-            !s.starts_with("bald-thinlto-") && !matches!(s.as_str(), "bald-lld-emit-asm" | "bald-lld-emit-llvm")
-        });
+        options.retain(|s| !host_side(s));
         let compilation = !emit && !only && !assembly;
         // Keep existing index-only links on the plugin's direct exit path.
         // A separate host is needed only to rewrite a native-prefix file list
@@ -106,8 +114,8 @@ impl<'link> Plan<'link> {
     }
 
     pub fn set_section_roots(&mut self, roots: &[String]) {
-        self.options.retain(|option| !option.starts_with("bald-lld-used-section="));
-        self.options.extend(roots.iter().map(|section| format!("bald-lld-used-section={section}")));
+        self.options.retain(|option| !matches!(Control::parse(option), Some(Control::UsedSection(_))));
+        self.options.extend(roots.iter().map(|section| Control::UsedSection(section).to_string()));
     }
 
     pub fn prepare_assembly(&mut self) -> Result<Option<PathBuf>> {

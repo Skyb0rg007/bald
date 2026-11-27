@@ -68,7 +68,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let code_session = (matches!(&verdict, FastVerdict::Patch(_))
         && !args.elf.output_kind.is_relocatable()
         && (rewrite_endbr || transforms.fix_cortex_a53_843419 || transforms.fix_cortex_a53_835769))
-        .then(|| bald_relink_reuse::Session::open_proven(cache, "elf"))
+        .then(|| bald_relink_reuse::Session::open_proven(cache, bald_relink_reuse::ReuseStore::Elf))
         .flatten();
     // All native code transforms must extend the same authenticated root.
     // A component cannot replace another component's updates with its own tree.

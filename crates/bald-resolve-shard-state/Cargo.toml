@@ -6,6 +6,7 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 [dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-types = { path = "../bald-input-types" }

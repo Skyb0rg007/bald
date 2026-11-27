@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -13,11 +13,63 @@ fn budget() -> f64 {
 fn timeout() -> f64 {
     120.0
 }
-fn auto() -> Value {
-    json!("auto")
+fn auto() -> Threads {
+    Threads::Auto(Auto::Auto)
 }
-fn execute() -> String {
-    "execute".into()
+fn execute() -> Validation {
+    Validation::Execute
+}
+
+/// How a run's output is checked.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Validation {
+    /// Run every output.
+    Execute,
+    /// Compare output bytes only.
+    Bytes,
+    /// Run each arm's first output, then compare bytes.
+    Reference,
+}
+
+/// `"auto"`.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum Auto {
+    #[serde(rename = "auto")]
+    Auto,
+}
+
+/// The linkers' thread count: `"auto"` or a positive count.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Threads {
+    Auto(Auto),
+    Count(std::num::NonZeroU64),
+}
+
+/// `"version"`.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum Version {
+    #[serde(rename = "version")]
+    Version,
+}
+
+/// What a workload's check expects: an exit code, or `--version` output.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Expected {
+    Exit(u8),
+    Version(Version),
+}
+
+impl Expected {
+    /// The exit code the check must give.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Exit(code) => i64::from(code),
+            Self::Version(_) => 0,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -36,9 +88,9 @@ pub struct Plan {
     #[serde(default = "timeout")]
     pub timeout: f64,
     #[serde(default = "auto")]
-    pub threads: Value,
+    pub threads: Threads,
     #[serde(default = "execute")]
-    pub validation: String,
+    pub validation: Validation,
     #[serde(default)]
     pub affinity: Option<Vec<usize>>,
     #[serde(default)]
@@ -66,7 +118,7 @@ pub struct Workload {
     pub name: String,
     pub cwd: PathBuf,
     pub args: Vec<String>,
-    pub expected: Value,
+    pub expected: Expected,
     pub rounds: usize,
     #[serde(default)]
     pub check_command: Option<Vec<String>>,
@@ -189,10 +241,6 @@ pub fn validate(plan: &Plan) -> Result<()> {
         "invalid confidence or budget"
     );
     ensure!(plan.timeout.is_finite() && plan.timeout > 0.0 && plan.timeout <= 86400.0, "timeout must be in (0, 86400]");
-    ensure!(
-        plan.threads == "auto" || plan.threads.as_u64().is_some_and(|n| n > 0),
-        "threads must be auto or a positive integer"
-    );
     ensure!(plan.blocks != Some(0), "blocks must be positive");
     for path in
         plan.binaries.values().chain(plan.inputs.iter()).chain(plan.replica_root.iter()).chain(plan.output_root.iter())
@@ -220,21 +268,16 @@ pub fn validate(plan: &Plan) -> Result<()> {
             w.rounds > 0 && w.rounds.is_multiple_of(2 * plan.binaries.len()),
             "rounds need complete cyclic/reverse blocks"
         );
-        ensure!(
-            w.expected.as_i64().is_some_and(|n| (0..=255).contains(&n)) || w.expected == "version",
-            "expected must be exit code 0..255 or version"
-        );
         if let Some(command) = &w.check_command {
             ensure!(
                 !command.is_empty()
                     && Path::new(&command[0]).is_absolute()
                     && command.iter().all(|a| !a.is_empty())
                     && command.iter().filter(|s| *s == "{output}").count() == 1
-                    && w.expected != "version",
+                    && !matches!(w.expected, Expected::Version(_)),
                 "invalid check_command"
             );
         }
     }
-    ensure!(matches!(plan.validation.as_str(), "execute" | "bytes" | "reference"), "invalid validation mode");
     Ok(())
 }

@@ -138,7 +138,7 @@ impl Session {
             save_temps_stages: tuning
                 .save_temps
                 .as_ref()
-                .map(|temps| temps.stages.join(","))
+                .map(|temps| temps.stages.iter().map(|stage| stage.name()).collect::<Vec<_>>().join(","))
                 .or(adapter_options.save_temps_stages.clone()),
             ..adapter_options.clone()
         };

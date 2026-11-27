@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-control = { path = "../bald-lto-control" }
 bald-error = { path = "../bald-error" }
 bald-args-gnu-defaults = { path = "../bald-args-gnu-defaults" }
 bald-args-spelling = { path = "../bald-args-spelling" }

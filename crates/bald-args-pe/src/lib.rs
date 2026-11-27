@@ -99,7 +99,7 @@ pub struct PeArgs {
     pub demangle: bool,
     pub profile: bool,
     /// `--subsystem <name>`: Windows PE subsystem (console/windows/...).
-    pub subsystem: Option<String>,
+    pub subsystem: Option<Subsystem>,
     pub stack_reserve: u64,
     pub stack_commit: u64,
     pub heap_reserve: u64,
@@ -456,4 +456,34 @@ pub mod explicit {
     pub const SUBSYSTEM_MINOR: u8 = 32;
     pub const STACK_RESERVE: u8 = 64;
     pub const HEAP_RESERVE: u8 = 128;
+}
+
+/// A PE optional header's Subsystem field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Subsystem(pub u16);
+
+impl Subsystem {
+    pub const NATIVE: Self = Self(1);
+    pub const WINDOWS: Self = Self(2);
+    pub const CONSOLE: Self = Self(3);
+    pub const POSIX: Self = Self(7);
+    pub const WINDOWS_CE: Self = Self(9);
+
+    /// The subsystem a lowercase `/SUBSYSTEM` (or GNU `--subsystem`) name selects.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(Self(match name {
+            "native" => 1,
+            "windows" | "gui" => 2,
+            "console" => 3,
+            "posix" => 7,
+            "windowsce" | "wince" => 9,
+            "efi_application" => 10,
+            "efi_boot_service_driver" => 11,
+            "efi_runtime_driver" => 12,
+            "efi_rom" => 13,
+            "xbox" => 14,
+            "boot_application" => 16,
+            _ => return None,
+        }))
+    }
 }

@@ -163,7 +163,7 @@ pub fn resolve_defsym_aliases<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     start_stop_defined: &mut Vec<GlobalId>,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<bald_args_diagnostics::ResolveError>,
 ) -> (LinkerAliases<'link>, Vec<GlobalId>) {
     let mut linker_aliases = Vec::new();
     if aliases.is_empty() {
@@ -244,7 +244,8 @@ pub fn resolve_defsym_aliases<'link>(
             if unresolved.len() == previous_len {
                 for index in unresolved {
                     let (alias, target) = &aliases[index];
-                    errors.push(format!("--defsym {alias}={target}: target symbol `{target}` is undefined or cyclic"));
+                    let error = format!("--defsym {alias}={target}: target symbol `{target}` is undefined or cyclic");
+                    errors.push(bald_args_diagnostics::ResolveError::other(error));
                 }
                 break;
             }
@@ -319,7 +320,7 @@ fn version_nodes<'link>(
     globals: &mut Vec<Global<'link>>,
     nodes: &[bald_version_script::VersionNode],
     (files, duplicate_warnings): (&[bald_input_types::FileRef<'link>], Option<&bald_args_diagnostics::Diagnostics>),
-    errors: &mut Vec<String>,
+    errors: &mut Vec<bald_args_diagnostics::ResolveError>,
 ) {
     for node in nodes {
         let Some(name) = &node.name else { continue };

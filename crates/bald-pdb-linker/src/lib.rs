@@ -11,6 +11,45 @@ use bald_pdb_model::{
 /// The module's name, as lld-link and link.exe write it.
 pub const NAME: &str = "* Linker *";
 
+/// What a DBI module's name says the module is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleKind<'a> {
+    /// The linker's own `* Linker *` module.
+    Linker,
+    /// `Import:<dll>`: the import thunks of `dll`.
+    Import(&'a str),
+    /// An input object's.
+    Object,
+}
+
+impl<'a> ModuleKind<'a> {
+    const IMPORT: &'static str = "Import:";
+
+    pub fn of(name: &'a str) -> Self {
+        if name == NAME {
+            Self::Linker
+        } else if let Some(dll) = name.strip_prefix(Self::IMPORT) {
+            Self::Import(dll)
+        } else {
+            Self::Object
+        }
+    }
+}
+
+impl ModuleKind<'_> {
+    /// The DLL of an import-thunk module's `name`, its prefix in any case,
+    /// as module names are matched against DLL names.
+    pub fn import_dll_ignoring_case(name: &str) -> Option<&str> {
+        let prefix = name.get(..Self::IMPORT.len())?;
+        prefix.eq_ignore_ascii_case(Self::IMPORT).then(|| &name[Self::IMPORT.len()..])
+    }
+}
+
+/// The name of `dll`'s import-thunk module.
+pub fn import_module_name(dll: &str) -> String {
+    format!("{}{dll}", ModuleKind::IMPORT)
+}
+
 /// What the environment block records, each as lld-link writes it.
 #[derive(Clone, Copy, Debug)]
 pub struct Environment<'a> {

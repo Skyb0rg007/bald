@@ -1,8 +1,8 @@
-use bald_script_sort_kind::{SectionOrder, SortKind};
+use bald_script_sort_kind::{SectionOrder, SortKind, SortWord};
 use bald_script_sort_policy::{section, summary, with_command_line};
 
-fn words(list: &[&str]) -> Vec<String> {
-    list.iter().map(|word| word.to_string()).collect()
+fn words(list: &[&str]) -> Vec<SortWord> {
+    list.iter().map(|word| SortWord::parse(word).unwrap()).collect()
 }
 
 #[test]

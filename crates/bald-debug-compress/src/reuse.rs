@@ -20,15 +20,16 @@ impl std::ops::Deref for Piece {
 }
 
 pub struct Cache<'link> {
-    configuration: Option<(CacheRead<'link>, &'static str)>,
+    configuration: Option<(CacheRead<'link>, bald_relink_reuse::ReuseStore)>,
     session: OnceLock<Option<Arc<Session>>>,
     minimum: usize,
     stats: bool,
 }
+pub use bald_relink_reuse::ReuseStore;
 impl<'link> Cache<'link> {
     /// Enable by the caller's incremental option, independent of raw patch slots.
     /// Every key proves the complete transformed bytes and codec parameters.
-    pub fn new(cache: CacheRead<'link>, stats: bool, kind: &'static str, enabled: bool) -> Self {
+    pub fn new(cache: CacheRead<'link>, stats: bool, kind: bald_relink_reuse::ReuseStore, enabled: bool) -> Self {
         Self { configuration: enabled.then_some((cache, kind)), session: OnceLock::new(), minimum: 8192, stats }
     }
     pub fn disabled() -> Self {
@@ -129,10 +130,10 @@ impl<'link> Cache<'link> {
         minimum: usize,
         build: impl FnOnce() -> Vec<u8>,
     ) -> Piece {
-        if let Some(bytes) = session.probe_plan("compression", key).filter(|bytes| {
+        if let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::Compression, key).filter(|bytes| {
             bytes.len() >= minimum && bytes.len() <= source.len().saturating_mul(2).saturating_add(4096)
         }) {
-            session.accept_plan("compression", key, bytes.clone());
+            session.accept_plan(bald_relink_reuse::PlanPhase::Compression, key, bytes.clone());
             return Piece::Shared(bytes);
         }
         let reference = session.warm.then(|| Self::reference_key(key));
@@ -140,7 +141,7 @@ impl<'link> Cache<'link> {
             && let Some(stored) = session.retained(reference)
             && let Some(bytes) = super::store::unpack(source, &stored, minimum)
         {
-            session.accept_plan("compression", reference, stored);
+            session.accept_plan(bald_relink_reuse::PlanPhase::Compression, reference, stored);
             return Piece::Owned(bytes);
         }
         let bytes = build();

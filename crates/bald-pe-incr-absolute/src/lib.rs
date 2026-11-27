@@ -173,7 +173,8 @@ pub(crate) fn prepare(
     }
     // Only a fixed-binding transition opens this session; ordinary body edits
     // retain their established path and make no derived-store lookups.
-    let session = Session::open_proven(cache, "pe").ok_or("absolute provider facts have no derived store")?;
+    let session = Session::open_proven(cache, bald_relink_reuse::ReuseStore::Pe)
+        .ok_or("absolute provider facts have no derived store")?;
     let managed: BTreeSet<u128> = if let Some(view) = state.pseudo.as_deref().and_then(View::parse) {
         view.aliases().rows().map(|alias| alias.source).collect()
     } else {

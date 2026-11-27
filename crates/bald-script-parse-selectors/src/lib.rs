@@ -3,6 +3,7 @@ use bald_script_file_match::FilePattern;
 use bald_script_name::Name;
 use bald_script_parse_state::{Parser, Result};
 use bald_script_sections::InputSpec;
+use bald_script_sort_kind::SortWord;
 
 pub struct SortPattern {
     pub name: Name,
@@ -22,10 +23,6 @@ pub fn record_group(spec: &mut InputSpec, start: &mut usize, lld: bool) {
     *start = end;
 }
 
-fn is_sort_keyword(word: &str) -> bool {
-    matches!(word, "SORT" | "SORT_BY_NAME" | "SORT_BY_ALIGNMENT" | "SORT_BY_INIT_PRIORITY" | "SORT_NONE" | "REVERSE")
-}
-
 pub fn exclusions(p: &mut Parser<'_>) -> Result<Vec<FilePattern>> {
     p.expect("(")?;
     let mut exclude = Vec::new();
@@ -42,7 +39,7 @@ pub fn exclusions(p: &mut Parser<'_>) -> Result<Vec<FilePattern>> {
     }
 }
 
-pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<SortGroup> {
+pub fn sort_group(p: &mut Parser<'_>, outer: SortWord, filename: bool) -> Result<SortGroup> {
     let mut chain = vec![outer];
     p.expect("(")?;
     let mut depth = 1usize;
@@ -84,13 +81,13 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
             start = true;
             continue;
         }
-        if !quoted && is_sort_keyword(std::str::from_utf8(&word).unwrap_or("")) && p.peek() == Some(b'(') {
+        if let Some(keyword) = SortWord::parse(&word).filter(|_| !quoted && p.peek() == Some(b'(')) {
             if !names.is_empty() || !exclude.is_empty() || pending_exclusion {
                 return Err(format!("`{word}(` after a pattern {}", p.here()).into());
             }
             p.expect("(")?;
             depth += 1;
-            chain.push(std::str::from_utf8(&word).unwrap().to_owned());
+            chain.push(keyword);
             continue;
         }
         names.push(SortPattern { name: word, exclude: take_exclusions(&mut exclude, p.st.lld), start });
@@ -99,7 +96,7 @@ pub fn sort_group(p: &mut Parser<'_>, outer: String, filename: bool) -> Result<S
     }
 }
 
-pub type SortGroup = (Vec<String>, Vec<SortPattern>);
+pub type SortGroup = (Vec<SortWord>, Vec<SortPattern>);
 
 /// Filename wildcard token; quoted names preserve every original byte.
 pub fn filename_token<'a>(p: &mut Parser<'a>) -> Result<&'a [u8]> {

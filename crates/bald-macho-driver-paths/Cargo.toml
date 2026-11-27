@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-macho = { path = "../bald-args-macho" }
 anyhow.workspace = true
 bald-llvm-locate = { path = "../bald-llvm-locate" }
 bald-lto-built = { path = "../bald-lto-built" }

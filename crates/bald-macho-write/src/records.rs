@@ -38,7 +38,7 @@ pub(crate) fn debug_map<'data>(
 ) -> Result<Vec<Event<'data>>> {
     if object.symbols.iter().any(|symbol| symbol.is_stab()) {
         forward_debug_map(input, object_id, object)
-    } else if object.sections.iter().any(|section| section.segname == "__DWARF") {
+    } else if object.sections.iter().any(|section| section.segment() == bald_macho_types::Segment::Dwarf) {
         debug_object(input, common_owners, object_id, object, oso_paths)
     } else {
         Ok(Vec::new())

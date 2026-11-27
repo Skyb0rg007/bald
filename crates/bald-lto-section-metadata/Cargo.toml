@@ -6,6 +6,7 @@ include.workspace = true
 license.workspace = true
 description.workspace = true
 [dependencies]
+bald-lto-control = { path = "../bald-lto-control" }
 bald-lto-abi = { path = "../bald-lto-abi" }
 anyhow.workspace = true
 rustc-hash.workspace = true

@@ -198,14 +198,14 @@ fn eval_in_section(
     key.word(env.max_page_size());
     key.word(env.common_page_size());
     let key = key.finish();
-    if let Some(bytes) = session.probe_plan("script-expressions", key)
+    if let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::ScriptExpressions, key)
         && let Ok(record) = serde_json::from_slice::<Record>(&bytes)
         && validate(&record, env)
     {
         for effect in &record.effects {
             apply(effect, env);
         }
-        session.accept_plan("script-expressions", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::ScriptExpressions, key, bytes);
         return Ok(record.result);
     }
     let trace = Trace { env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };

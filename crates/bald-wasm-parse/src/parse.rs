@@ -100,11 +100,11 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                     }
                     "target_features" => {
                         for _ in 0..s.u32()? {
-                            let prefix = s.byte()?;
                             // Current wasm-ld knows only used (+) and
                             // disallowed (-) features, not LLVM 18's
                             // required (=) prefix.
-                            ensure!(matches!(prefix, b'+' | b'-'), "unknown feature policy prefix");
+                            let policy = crate::object::FeaturePolicy::from_prefix(s.byte()?)
+                                .ok_or_else(|| anyhow::anyhow!("unknown feature policy prefix"))?;
                             // As in wasm-ld, a feature only marks what the
                             // compiler may use: `+multimemory` objects
                             // (`-mcpu=bleeding-edge`) still have one memory,
@@ -114,10 +114,10 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
                                 o.features.iter().all(|(_, seen)| *seen != feature),
                                 "target features section contains repeated feature \"{feature}\""
                             );
-                            if feature == "memory64" && prefix == b'+' {
+                            if feature == "memory64" && policy == crate::object::FeaturePolicy::Used {
                                 o.memory64 = true;
                             }
-                            o.features.push((prefix, feature));
+                            o.features.push((policy, feature));
                         }
                         s.finish()?;
                     }

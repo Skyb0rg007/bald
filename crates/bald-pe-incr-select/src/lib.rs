@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 fn skipped(object: &CoffObject<'_>, si: usize) -> bool {
     let name = object.section_name_at(si);
     object.is_droppable_section(si)
-        || name.starts_with(b".debug$")
+        || bald_coff_types::section_family::is_codeview(name)
         || name == b".drectve"
         || name.starts_with(b".llvm")
         // Guard metadata becomes the image's guard tables.

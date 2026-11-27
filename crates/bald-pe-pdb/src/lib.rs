@@ -81,7 +81,7 @@ pub struct Written {
     pub uses: Option<[Vec<u8>; 2]>,
     /// lld-link's LNK4099 warnings: modules linked without their debug
     /// information, whose compiler PDB could not be used.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
     /// For an incremental link, where each input contribution's data CRC
     /// lies in the DBI stream (`bald_pdb_dbi::crc_positions`).
     pub crc_positions: Vec<[usize; 2]>,
@@ -149,7 +149,7 @@ pub fn write_pdb_with_prepared_types_timed(
     let mut warnings = Vec::new();
     for (index, why) in &merged.unusable {
         let module = &mut modules[*index];
-        warnings.push(format!("cannot use debug info for `{}` [LNK4099]: {why}", module.name));
+        warnings.push(bald_pe_warning::Warning::MissingDebug { module: module.name.to_string(), why: why.to_string() });
         module.drop_debug_info();
     }
     let modules = &*modules;
@@ -184,7 +184,7 @@ pub fn write_pdb_with_prepared_types_timed(
         .iter()
         .map(|import| {
             Ok(synthetic(
-                format!("Import:{}", import.dll),
+                bald_pdb_linker::import_module_name(&import.dll),
                 import.library.clone(),
                 bald_pdb_linker::import_symbols(machine, import)?,
             ))

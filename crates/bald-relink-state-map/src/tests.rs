@@ -7,7 +7,11 @@ fn session(dir: &Path) -> Arc<Session> {
     let storage = LinkStorage::new();
     let state =
         open_for_output(&storage, &CacheMode::Path(dir.join("cache")), &dir.join("out"), 1, 1, 0, true).unwrap();
-    Session::open_proven(CacheHandles::new(Some(&state)).commit().read(), "paged-map-test").unwrap()
+    Session::open_proven(
+        CacheHandles::new(Some(&state)).commit().read(),
+        bald_relink_reuse::ReuseStore::Scratch("paged-map-test"),
+    )
+    .unwrap()
 }
 fn loaded(tree: &Tree<'_>) -> usize {
     tree.verified.borrow().values().map(|v| v.bytes.len()).sum()

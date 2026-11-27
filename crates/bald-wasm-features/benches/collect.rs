@@ -1,6 +1,6 @@
 //! Complete feature-policy collection; input construction is untimed.
 use bald_wasm_features::features::collect;
-use bald_wasm_object::object::Object;
+use bald_wasm_object::object::{FeaturePolicy, Object};
 use bald_wasm_options::{Options, OutputKind, Threading};
 use std::{collections::BTreeSet, hint::black_box, time::Instant};
 
@@ -25,13 +25,13 @@ fn fixture(count: usize, width: usize, shape: &str) -> (Vec<Object<'static>>, Ve
                         _ => {}
                     }
                     let prefix = match shape {
-                        "disallowed" => b'-',
-                        "conflict" if i + 1 == count => b'-',
+                        "disallowed" => FeaturePolicy::Disallowed,
+                        "conflict" if i + 1 == count => FeaturePolicy::Disallowed,
                         "shared-denied" => {
                             name = "shared-mem".into();
-                            b'-'
+                            FeaturePolicy::Disallowed
                         }
-                        _ => b'+',
+                        _ => FeaturePolicy::Used,
                     };
                     (prefix, name)
                 })
@@ -81,8 +81,8 @@ fn main() {
     let check = match collect(&opts, &objects, &active) {
         Ok(features) => {
             let mut bytes = b"OK\n".to_vec();
-            for (name, prefix) in features {
-                bytes.push(prefix);
+            for name in features {
+                bytes.push(b'+');
                 bytes.extend_from_slice(name.as_bytes());
                 bytes.push(b'\n');
             }

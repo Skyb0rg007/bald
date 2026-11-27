@@ -295,7 +295,7 @@ pub struct ElfLinkState {
     pub z: ZOptions,
     pub print_gc_sections: bool,
     pub print_gc_sections_file: Option<std::path::PathBuf>,
-    pub target_options: Vec<&'static str>,
+    pub target_options: Vec<bald_args_spelling::targets::TargetOption>,
     pub orphan_handling: OrphanHandling,
     pub verbose: bool,
     pub gc_keep_exported: bool,

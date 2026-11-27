@@ -15,13 +15,16 @@ pub struct Selected<'a> {
 }
 fn semantic(name: &str) -> bool {
     // Backend spare slots are constant; auto-import state has its own ledger.
-    !matches!(name, "<incremental>" | "<auto-import>")
+    !matches!(
+        bald_coff_types::SyntheticObject::of(name),
+        Some(bald_coff_types::SyntheticObject::Incremental | bald_coff_types::SyntheticObject::AutoImport)
+    )
 }
 /// The object the linker compiles from the link's resources. It owns
 /// symbols like an input, but no frontend selection contains it: it is
 /// made after archive selection, from inputs selection cannot change.
 pub fn linker_made(name: &str) -> bool {
-    name == "<resources>"
+    bald_coff_types::SyntheticObject::Resources.is(&name)
 }
 impl<'a> Selected<'a> {
     pub fn owner_names(&self) -> impl Iterator<Item = &str> {

@@ -67,33 +67,31 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         }
     }
     let address_limit = if memory64 { u64::MAX } else { u64::from(u32::MAX) };
+    use bald_wasm_options::LinkerSymbol as L;
+    // PIC code finds its heap and stack through the embedder, and a shared
+    // library's data ends nowhere fixed. Current wasm-ld bounds the
+    // read-only data outside shared libraries.
+    let defined = |symbol| match symbol {
+        L::HeapBase | L::HeapEnd | L::StackLow | L::StackHigh | L::GlobalBase => !opts.pic(),
+        L::DataEnd | L::RodataStart | L::RodataEnd => !opts.shared(),
+        L::DsoHandle | L::FirstPageEnd => true,
+    };
     let mut linker_names: BTreeSet<String> = [
-        "__heap_base",
-        "__heap_end",
-        "__data_end",
-        "__global_base",
-        "__stack_low",
-        "__stack_high",
-        "__dso_handle",
-        "__wasm_first_page_end",
+        L::HeapBase,
+        L::HeapEnd,
+        L::DataEnd,
+        L::GlobalBase,
+        L::StackLow,
+        L::StackHigh,
+        L::DsoHandle,
+        L::FirstPageEnd,
+        L::RodataStart,
+        L::RodataEnd,
     ]
     .into_iter()
-    .map(str::to_owned)
+    .filter(|&symbol| defined(symbol))
+    .map(|symbol| symbol.name().to_owned())
     .collect();
-    if opts.pic() {
-        for name in ["__heap_base", "__heap_end", "__stack_low", "__stack_high", "__global_base"] {
-            linker_names.remove(name);
-        }
-    }
-    if opts.shared() {
-        linker_names.remove("__data_end");
-    }
-    // Current wasm-ld bounds the read-only data outside shared libraries.
-    if !opts.shared() {
-        for name in ["__rodata_start", "__rodata_end"] {
-            linker_names.insert(name.to_owned());
-        }
-    }
     let mut section_bounds = HashMap::new();
     for (_, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for section in &object.data_names {

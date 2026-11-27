@@ -35,7 +35,7 @@ fn emit(files: &[PathBuf], machine: u16) -> (Vec<u8>, Vec<String>) {
     let object = build(files, &mut [], &opts, machine, (false, false), CacheRecorder::default(), &mut warnings)
         .unwrap()
         .unwrap();
-    (object, warnings)
+    (object, warnings.iter().map(ToString::to_string).collect())
 }
 fn leaves(bytes: &[u8]) -> Vec<(Vec<u16>, u16, Vec<u8>)> {
     let object = CoffObject::parse("r.obj", bytes).unwrap();

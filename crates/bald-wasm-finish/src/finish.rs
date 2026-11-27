@@ -4,7 +4,7 @@ use bald_ragged_table::RaggedTable;
 use bald_wasm_output::output::Linked;
 use hashbrown::HashSet;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Finish<'ctx, 'a> {
     pub active: Vec<bool>,
@@ -13,7 +13,7 @@ pub struct Finish<'ctx, 'a> {
     pub ctors_id: Option<u32>,
     pub data_end: u64,
     pub data_relocs_id: Option<u32>,
-    pub features: BTreeMap<String, u8>,
+    pub features: BTreeSet<String>,
     pub function_count: u32,
     pub function_ids: RaggedTable<Option<u32>>,
     pub functions: Vec<(usize, usize)>,
@@ -31,7 +31,7 @@ pub struct Finish<'ctx, 'a> {
     pub passive_data: Vec<(usize, usize)>,
     pub staged: Option<bald_wasm_output::output::Staged>,
     pub symbols: Vec<(usize, usize)>,
-    pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
+    pub synthetic_global_ids: hashbrown::HashMap<bald_wasm_options::SyntheticGlobal, u32>,
     pub timer: &'ctx mut bald_timing::Timer,
     pub start_id: Option<u32>,
     pub tls_id: Option<u32>,
@@ -39,7 +39,7 @@ pub struct Finish<'ctx, 'a> {
     pub values: bald_wasm_values::values::SymbolValues,
     pub weak_functions: Vec<bald_wasm_object::object::Stub>,
     pub weak_start: u32,
-    pub synthetic_wrapper_ids: hashbrown::HashMap<&'static str, u32>,
+    pub synthetic_wrapper_ids: hashbrown::HashMap<bald_wasm_options::SyntheticFunction, u32>,
     pub wrapper_ids: hashbrown::HashMap<(usize, usize), u32>,
 }
 
@@ -186,14 +186,14 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 names[index as usize] = Some(format!("{}.command_export", objects[r.0].symbols[r.1].name).into());
             }
             for (name, &index) in &synthetic_wrapper_ids {
-                names[index as usize] = Some(format!("{name}.command_export").into());
+                names[index as usize] = Some(format!("{}.command_export", name.name()).into());
             }
             let mut global_names = vec![None; output_global_count];
             for (i, g) in global_imports.iter().enumerate() {
                 global_names[i] = Some(g.name.into());
             }
-            for (name, &index) in &synthetic_global_ids {
-                global_names[global_imports.len() + index as usize] = Some(name.as_str().into());
+            for (global, &index) in &synthetic_global_ids {
+                global_names[global_imports.len() + index as usize] = Some(global.name().into());
             }
             for &r in &symbols {
                 let sym = &objects[r.0].symbols[r.1];
@@ -352,11 +352,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
             internal(format!("{}.command_export", objects[r.0].symbols[r.1].name), index);
         }
         for (name, &index) in &synthetic_wrapper_ids {
-            internal(format!("{name}.command_export"), index);
+            internal(format!("{}.command_export", name.name()), index);
         }
-        for (name, &index) in &synthetic_global_ids {
+        for (global, &index) in &synthetic_global_ids {
             rows.push(crate::reports::MapSymbol::internal(
-                name.clone(),
+                global.name().into(),
                 crate::reports::Location::Index(global_imports.len() as u64 + u64::from(index)),
             ));
         }

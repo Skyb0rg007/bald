@@ -208,9 +208,36 @@ pub fn symbol_name(name: &[u8], demangle: bool, lld: bool) -> std::borrow::Cow<'
     String::from_utf8_lossy(name)
 }
 
+/// What a symbol-resolution error reports, for the policies that treat
+/// some kinds as recoverable (`--noinhibit-exec`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ResolveErrorKind {
+    Other,
+    /// A symbol defined more than once.
+    Duplicate,
+    /// A thread-local definition or reference meets a non-thread-local one.
+    TlsMismatch,
+}
+
+/// A symbol-resolution error. Errors order by message, so reports are
+/// stable however shards produced them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ResolveError {
+    pub message: String,
+    pub kind: ResolveErrorKind,
+}
+impl ResolveError {
+    pub fn new(kind: ResolveErrorKind, message: String) -> Self {
+        Self { message, kind }
+    }
+    pub fn other(message: String) -> Self {
+        Self::new(ResolveErrorKind::Other, message)
+    }
+}
+
 /// A duplicate has already retained its first definition; only severity varies.
 #[cold]
-pub fn report_duplicate(warnings: Option<&Diagnostics>, errors: &mut Vec<String>, message: String, lld: bool) {
+pub fn report_duplicate(warnings: Option<&Diagnostics>, errors: &mut Vec<ResolveError>, message: String, lld: bool) {
     if let Some(diagnostics) = warnings {
         if lld {
             diagnostics.warn(format_args!("{message}"));
@@ -218,7 +245,7 @@ pub fn report_duplicate(warnings: Option<&Diagnostics>, errors: &mut Vec<String>
             diagnostics.recovered_error(format_args!("{message}"));
         }
     } else {
-        errors.push(message);
+        errors.push(ResolveError::new(ResolveErrorKind::Duplicate, message));
     }
 }
 

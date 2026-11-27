@@ -59,11 +59,36 @@ pub fn empty_prepared() -> Prepared<'static> {
     }
 }
 
+/// The deferred merges of a [`merge_fixture`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeShape {
+    None,
+    /// A merge from a section that is not there.
+    Missing,
+    Single,
+    /// Merges that lead from one to the next.
+    Chain,
+    /// Merges of several sections into one.
+    Fan,
+}
+
+impl MergeShape {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "none" => Self::None,
+            "missing" => Self::Missing,
+            "single" => Self::Single,
+            "chain" => Self::Chain,
+            "fan" => Self::Fan,
+            _ => return None,
+        })
+    }
+}
+
 /// Four 64-byte sections (`.pdata`, `middle`, `.rdata`, `.text`) with `count`
 /// placements spread across them in rows of 32, every seventh dropped, and
-/// deferred merges in one of the `shape`s `none`, `missing`, `single`,
-/// `chain` or `fan`.
-pub fn merge_fixture(count: usize, shape: &str) -> Prepared<'static> {
+/// deferred merges in one of the `shape`s.
+pub fn merge_fixture(count: usize, shape: MergeShape) -> Prepared<'static> {
     let mut p = empty_prepared();
     for name in [b".pdata".as_slice(), b"middle", b".rdata", b".text"] {
         let id = OutputSectionId::from_usize_unchecked(p.outsecs.len());
@@ -80,12 +105,11 @@ pub fn merge_fixture(count: usize, shape: &str) -> Prepared<'static> {
         });
     }
     p.deferred_merges = match shape {
-        "none" => vec![],
-        "missing" => vec![(b"absent", b".rdata")],
-        "single" => vec![(b".pdata", b".rdata")],
-        "chain" => vec![(b".pdata", b"middle"), (b"middle", b".rdata"), (b".rdata", b".text")],
-        "fan" => vec![(b".pdata", b".text"), (b"middle", b".text"), (b".rdata", b".text")],
-        _ => panic!("unknown shape"),
+        MergeShape::None => vec![],
+        MergeShape::Missing => vec![(b"absent", b".rdata")],
+        MergeShape::Single => vec![(b".pdata", b".rdata")],
+        MergeShape::Chain => vec![(b".pdata", b"middle"), (b"middle", b".rdata"), (b".rdata", b".text")],
+        MergeShape::Fan => vec![(b".pdata", b".text"), (b"middle", b".text"), (b".rdata", b".text")],
     };
     p.placements = (0..count.div_ceil(32))
         .map(|o| {

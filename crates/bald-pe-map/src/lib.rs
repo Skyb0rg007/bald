@@ -42,7 +42,13 @@ pub fn display_names(objects: &[CoffObject<'_>], paths: &[PathBuf]) -> Vec<Strin
 pub fn pdb_names(objects: &[CoffObject<'_>], paths: &[PathBuf], source_base: Option<&str>) -> Vec<(String, String)> {
     let inputs: FxHashSet<String> = paths.iter().map(|p| bald_input_file_name::of_path(p).into_owned()).collect();
     let absolute = |path: &str| match source_base {
-        _ if matches!(path, "<defsym>" | "<command line>") => path.to_owned(),
+        _ if matches!(
+            bald_coff_types::SyntheticObject::of(path),
+            Some(bald_coff_types::SyntheticObject::Defsym | bald_coff_types::SyntheticObject::CommandLine)
+        ) =>
+        {
+            path.to_owned()
+        }
         Some(base) => bald_pe_write_types::pdb_absolute_path(base, path),
         None => bald_pe_write_types::pdb_working_path(path),
     };

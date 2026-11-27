@@ -35,7 +35,7 @@ pub struct MachoArgs {
     /// `-F`: framework search paths, before the SDK defaults.
     pub framework_dirs: Vec<PathBuf>,
     /// The `-arch` slice requested from universal inputs.
-    pub arch: Option<String>,
+    pub arch: Option<TargetArch>,
     /// An explicit file list is an input even when all its records are ignored.
     pub filelist_given: bool,
     pub dead_strip: bool,
@@ -491,7 +491,7 @@ impl MachoArgs {
 
 /// Select a raw order record for the final target, retaining its object
 /// qualifier for placement. Symbol-name colons remain part of the record.
-fn order_file_record<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
+fn order_file_record(line: &[u8], arch: TargetArch) -> Option<&[u8]> {
     fn cpu(name: &str) -> Option<&str> {
         match name {
             "arm64" | "arm64e" => Some("arm64"),
@@ -505,7 +505,7 @@ fn order_file_record<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
         && let Ok(prefix) = std::str::from_utf8(&line[..at])
         && cpu(prefix).is_some()
     {
-        if cpu(arch).unwrap_or(arch) != prefix {
+        if arch.family().name() != prefix {
             return None;
         }
         line = &line[at + 1..];
@@ -515,7 +515,7 @@ fn order_file_record<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
 
 /// Extract only the spelling for API callers; production ranking retains its
 /// object constraint in `order_for_arch`.
-pub fn order_file_symbol<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
+pub fn order_file_symbol(line: &[u8], arch: TargetArch) -> Option<&[u8]> {
     let mut line = order_file_record(line, arch)?;
     for end in [b".o:".as_slice(), b".o):".as_slice()] {
         if let Some(at) = line.windows(end.len()).position(|part| part == end) {
@@ -528,7 +528,7 @@ pub fn order_file_symbol<'a>(line: &'a [u8], arch: &str) -> Option<&'a [u8]> {
 }
 
 impl MachoArgs {
-    pub fn order_for_arch(&self, arch: &str) -> Option<Vec<BytePattern>> {
+    pub fn order_for_arch(&self, arch: TargetArch) -> Option<Vec<BytePattern>> {
         self.order_file.as_ref().map(|lines| {
             lines
                 .iter()
@@ -646,4 +646,49 @@ fn sdk_from_root(root: &std::path::Path) -> Option<u32> {
     let minor = parts.next().unwrap_or("0").parse::<u32>().ok().filter(|&n| n <= 0xff)?;
     let patch = parts.next().unwrap_or("0").parse::<u32>().ok().filter(|&n| n <= 0xff)?;
     parts.next().is_none().then_some((major << 16) | (minor << 8) | patch)
+}
+
+/// `-arch`: the slice of universal inputs to link, and the output's CPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetArch {
+    Arm64,
+    Arm64e,
+    X86_64,
+    X86_64h,
+}
+
+impl TargetArch {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "arm64" => Self::Arm64,
+            "arm64e" => Self::Arm64e,
+            "x86_64" => Self::X86_64,
+            "x86_64h" => Self::X86_64h,
+            _ => return None,
+        })
+    }
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Arm64 => "arm64",
+            Self::Arm64e => "arm64e",
+            Self::X86_64 => "x86_64",
+            Self::X86_64h => "x86_64h",
+        }
+    }
+    /// The architecture without its CPU subtype: `arm64` or `x86_64`.
+    pub const fn family(self) -> Self {
+        match self {
+            Self::Arm64 | Self::Arm64e => Self::Arm64,
+            Self::X86_64 | Self::X86_64h => Self::X86_64,
+        }
+    }
+    pub const fn is_arm64(self) -> bool {
+        matches!(self.family(), Self::Arm64)
+    }
+}
+
+impl std::fmt::Display for TargetArch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }

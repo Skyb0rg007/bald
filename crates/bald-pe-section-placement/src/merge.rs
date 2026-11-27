@@ -22,12 +22,15 @@ pub(super) fn apply<'a>(
             let mut default = |from: &'a [u8], to: &'a [u8]| {
                 let previous = *rules.entry(from).or_insert(to);
                 if previous != to {
-                    plan.warnings.push(format!(
-                        "{}={}: already merged into {}",
-                        String::from_utf8_lossy(from),
-                        String::from_utf8_lossy(to),
-                        String::from_utf8_lossy(previous)
-                    ));
+                    plan.warnings.push(
+                        format!(
+                            "{}={}: already merged into {}",
+                            String::from_utf8_lossy(from),
+                            String::from_utf8_lossy(to),
+                            String::from_utf8_lossy(previous)
+                        )
+                        .into(),
+                    );
                 }
             };
             for from in [b".idata".as_slice(), b".didat", b".edata", b".xdata", b".00cfg"] {
@@ -40,8 +43,10 @@ pub(super) fn apply<'a>(
                 }
             }
         }
-        for (index, object) in
-            objects.iter().enumerate().filter(|(_, object)| (object.name == "<command line>") == command_line)
+        for (index, object) in objects
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| (bald_coff_types::SyntheticObject::CommandLine.is(&object.name)) == command_line)
         {
             for (option, value) in object.directives() {
                 if option.eq_ignore_ascii_case(b"section") {
@@ -74,12 +79,15 @@ pub(super) fn apply<'a>(
                 // As lld-link: the first destination stays, and another warns.
                 let previous = *rules.entry(from).or_insert(to);
                 if previous != to {
-                    plan.warnings.push(format!(
-                        "{}={}: already merged into {}",
-                        String::from_utf8_lossy(from),
-                        String::from_utf8_lossy(to),
-                        String::from_utf8_lossy(previous)
-                    ));
+                    plan.warnings.push(
+                        format!(
+                            "{}={}: already merged into {}",
+                            String::from_utf8_lossy(from),
+                            String::from_utf8_lossy(to),
+                            String::from_utf8_lossy(previous)
+                        )
+                        .into(),
+                    );
                 }
             }
         }

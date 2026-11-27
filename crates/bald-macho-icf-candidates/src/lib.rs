@@ -199,7 +199,11 @@ fn build_reusing(
         .map(|object| {
             let mut present = false;
             let mut exceptions = false;
-            for section in object.sections.iter().filter(|section| section.sectname == "__compact_unwind") {
+            for section in object
+                .sections
+                .iter()
+                .filter(|section| section.section_kind() == bald_macho_types::SectionKind::CompactUnwind)
+            {
                 present = true;
                 exceptions |= section.relocs.iter().any(|r| matches!(r.r_address % 32, 16 | 24));
             }

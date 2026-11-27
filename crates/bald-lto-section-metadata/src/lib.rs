@@ -6,8 +6,7 @@ use bald_llvm_irsymtab::{bitstream, sections};
 use reader::Reader;
 use rustc_hash::FxHashSet;
 
-pub const ENABLE: &str = "bald-lld-section-policy";
-pub const ROOT: &str = "bald-lld-used-section=";
+use bald_lto_control::Control;
 pub struct Policy {
     plugin: String,
     reader: Option<Reader>,
@@ -17,11 +16,16 @@ pub struct Policy {
 }
 impl Policy {
     pub fn from_options(plugin: &str, options: &[String], _final_link: bool) -> Option<Box<Self>> {
-        options.iter().any(|s| s == ENABLE).then(|| {
+        options.iter().any(|s| Control::is(s, &[bald_lto_control::ControlKind::SectionPolicy])).then(|| {
             Box::new(Self {
                 plugin: plugin.to_owned(),
                 reader: None,
-                roots: options.iter().filter_map(|s| s.strip_prefix(ROOT)).map(|s| s.as_bytes().to_vec()).collect(),
+                roots: (options.iter())
+                    .filter_map(|s| match Control::parse(s) {
+                        Some(Control::UsedSection(section)) => Some(section.as_bytes().to_vec()),
+                        _ => None,
+                    })
+                    .collect(),
                 owned: Vec::new(),
                 needed: false,
             })

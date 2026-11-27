@@ -8,6 +8,8 @@ use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
 use bald_wasm_import_names::{check_tls_signature, import_names, signature_conflicts, spelling};
 use bald_wasm_metadata::metadata::display_name;
+use bald_wasm_object::object::GotModule;
+use bald_wasm_options::SyntheticGlobal;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
 use bald_wasm_wrap::wrap::{import_spelling, output_name};
@@ -44,7 +46,7 @@ pub struct ImportsInputs<'ctx, 'a> {
 pub struct Imports<'a> {
     pub active: Vec<bool>,
     /// Collected TLS synthetics, named as in wasm-ld's --print-gc-sections.
-    pub collected_tls: Vec<&'static str>,
+    pub collected_tls: bald_wasm_options::CollectedTls,
     pub defs: Definitions<'a>,
     pub dynamic_got: BTreeMap<(usize, usize), u32>,
     pub exports: BTreeMap<String, (usize, usize)>,
@@ -59,8 +61,8 @@ pub struct Imports<'a> {
     pub pointer_type: u8,
     pub resolution_cache: bald_wasm_values::values::ResolutionCache,
     pub symbols: Vec<(usize, usize)>,
-    pub synthetic_global_ids: hashbrown::HashMap<String, u32>,
-    pub synthetic_globals: Vec<(String, bool)>,
+    pub synthetic_global_ids: hashbrown::HashMap<SyntheticGlobal, u32>,
+    pub synthetic_globals: Vec<(SyntheticGlobal, bool)>,
     pub table64: bool,
     pub tag_imports: Vec<(bald_wasm_object::object::Import<'a>, u32)>,
     pub type_maps: Vec<Vec<u32>>,
@@ -379,8 +381,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     o.globals[s.index as usize].ty
                 );
                 let next = synthetic_globals.len() as u32;
-                let id = *synthetic_global_ids.entry(name.to_owned()).or_insert_with(|| {
-                    synthetic_globals.push((name.to_owned(), mutable && !constant_base));
+                let global = SyntheticGlobal::of(name).expect("a synthetic global's name");
+                let id = *synthetic_global_ids.entry(global).or_insert_with(|| {
+                    synthetic_globals.push((global, mutable && !constant_base));
                     next
                 });
                 ensure!(name != "__stack_pointer" || mutable, "stack pointer must be mutable");
@@ -425,11 +428,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             (1, _) if dynamic => {
                 check_dynamic(s, *r, shared.is_some() || opts.allowed_undefined.contains(external));
-                let key = ("GOT.mem", s.name);
+                let key = (GotModule::Mem.name(), s.name);
                 let index = *global_import_ids.entry(key).or_insert_with(|| {
                     let index = global_imports.len() as u32;
                     global_imports.push(Import {
-                        module: "GOT.mem",
+                        module: GotModule::Mem.name(),
                         name: external,
                         ty: 0x100 | u32::from(pointer_type),
                     });
@@ -695,7 +698,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 // Explicit export names also govern definitions reached by GOT lookup.
                 add_export(&mut exports, output_name(opts, s.name).into(), r)?;
             }
-            let module = if s.kind == 0 { "GOT.func" } else { "GOT.mem" };
+            let module = if s.kind == 0 { GotModule::Func } else { GotModule::Mem }.name();
             let index = *global_import_ids.entry((module, output_name(opts, s.name))).or_insert_with(|| {
                 global_imports.push(Import {
                     module,
@@ -711,7 +714,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         // relocation walk. Place all GOT imports in first-reference order.
         if !got_order.is_empty() {
             let mut order: Vec<_> = (0..global_imports.len() as u32)
-                .filter(|&i| !global_imports[i as usize].module.starts_with("GOT."))
+                .filter(|&i| GotModule::of(global_imports[i as usize].module).is_none())
                 .collect();
             let mut seen = vec![false; global_imports.len()];
             for i in &order {
@@ -761,14 +764,16 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 if s.kind != 0 || !s.undefined() || values.get(&r).is_none() || !matches!(rel.kind, 2 | 7 | 13 | 19) {
                     continue;
                 }
-                let index = *global_import_ids.entry(("GOT.func", output_name(opts, s.name))).or_insert_with(|| {
-                    global_imports.push(Import {
-                        module: "GOT.func",
-                        name: output_name(opts, s.name),
-                        ty: 0x100 | u32::from(pointer_type),
+                let index = *global_import_ids
+                    .entry((GotModule::Func.name(), output_name(opts, s.name)))
+                    .or_insert_with(|| {
+                        global_imports.push(Import {
+                            module: GotModule::Func.name(),
+                            name: output_name(opts, s.name),
+                            ty: 0x100 | u32::from(pointer_type),
+                        });
+                        global_imports.len() as u32 - 1
                     });
-                    global_imports.len() as u32 - 1
-                });
                 dynamic_got.insert(r, index);
             }
         }
@@ -778,37 +783,38 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let named = |name| {
         opts.entry.as_deref() == Some(name) || (opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == name)
     };
-    let stack_pointer = opts.stack_pointer_name();
+    let stack_pointer = opts.stack_pointer();
     if !opts.pic()
         && !opts.relocatable()
-        && (named(stack_pointer) || opts.export_all || opts.export_dynamic || !opts.gc)
-        && !defs.contains_key(stack_pointer)
-        && !synthetic_global_ids.contains_key(stack_pointer)
+        && (named(stack_pointer.name()) || opts.export_all || opts.export_dynamic || !opts.gc)
+        && !defs.contains_key(stack_pointer.name())
+        && !synthetic_global_ids.contains_key(&stack_pointer)
     {
-        synthetic_global_ids.insert(stack_pointer.into(), synthetic_globals.len() as u32);
-        synthetic_globals.push((stack_pointer.into(), !opts.cooperative_threading()));
+        synthetic_global_ids.insert(stack_pointer, synthetic_globals.len() as u32);
+        synthetic_globals.push((stack_pointer, !opts.cooperative_threading()));
     }
     // wasm-ld 23's non-PIC __memory_base and __table_base, which it defines
     // after its stack pointer for --export-all or an export naming them.
-    for base in ["__memory_base", "__table_base"] {
+    for base in [SyntheticGlobal::MemoryBase, SyntheticGlobal::TableBase] {
         if !opts.pic()
             && !opts.relocatable()
-            && (opts.export_all || named(base))
-            && !defs.contains_key(base)
-            && !synthetic_global_ids.contains_key(base)
+            && (opts.export_all || named(base.name()))
+            && !defs.contains_key(base.name())
+            && !synthetic_global_ids.contains_key(&base)
         {
-            synthetic_global_ids.insert(base.into(), synthetic_globals.len() as u32);
-            synthetic_globals.push((base.into(), false));
+            synthetic_global_ids.insert(base, synthetic_globals.len() as u32);
+            synthetic_globals.push((base, false));
         }
     }
-    if (opts.export_all || named("__tls_base"))
+    let tls_base = SyntheticGlobal::TlsBase;
+    if (opts.export_all || named(tls_base.name()))
         && !opts.relocatable()
         && !opts.multithreaded()
-        && !defs.contains_key("__tls_base")
-        && !synthetic_global_ids.contains_key("__tls_base")
+        && !defs.contains_key(tls_base.name())
+        && !synthetic_global_ids.contains_key(&tls_base)
     {
-        synthetic_global_ids.insert("__tls_base".into(), synthetic_globals.len() as u32);
-        synthetic_globals.push(("__tls_base".into(), false));
+        synthetic_global_ids.insert(tls_base, synthetic_globals.len() as u32);
+        synthetic_globals.push((tls_base, false));
     }
     // Without shared memory wasm-ld's __tls_base is an immutable constant.
     // PIC TLS lives in the module's own data, though, so there it is
@@ -816,17 +822,17 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // mutable global (see Options::startup_tls_base). wasm-ld 23 leaves out
     // __memory_base (PARITY.md); an --export-all __tls_base that nothing
     // uses stays its constant.
-    if !opts.multithreaded() && !opts.relocatable() && !defs.contains_key("__tls_base") {
+    if !opts.multithreaded() && !opts.relocatable() && !defs.contains_key(tls_base.name()) {
         let startup = opts.pic()
-            && (synthetic_refs.iter().any(|&(_, id)| synthetic_globals[id as usize].0 == "__tls_base")
+            && (synthetic_refs.iter().any(|&(_, id)| synthetic_globals[id as usize].0 == tls_base)
                 || symbols.iter().any(|r| objects[r.0].symbols[r.1].flags & 0x100 != 0)
                 || live_data.iter().any(|(oi, di)| objects[oi].data[di].tls));
         let next = synthetic_globals.len() as u32;
-        let id = match synthetic_global_ids.get("__tls_base") {
+        let id = match synthetic_global_ids.get(&tls_base) {
             Some(&id) => Some(id),
             None if startup => {
-                synthetic_global_ids.insert("__tls_base".into(), next);
-                synthetic_globals.push(("__tls_base".into(), true));
+                synthetic_global_ids.insert(tls_base, next);
+                synthetic_globals.push((tls_base, true));
                 Some(next)
             }
             None => None,
@@ -839,7 +845,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // synthetics that nothing uses or exports. wasm-ld still keeps
     // __tls_base for __wasm_init_memory, when there is one, although
     // --print-gc-sections lists it.
-    let mut collected_tls = Vec::new();
+    let mut collected_tls = bald_wasm_options::CollectedTls::default();
     if opts.multithreaded() && !opts.relocatable() {
         // Cooperative threading keeps its TLS globals for the embedder.
         let kept = |name| {
@@ -851,44 +857,51 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         };
         init_tls |= kept("__wasm_init_tls");
         if !init_tls {
-            collected_tls.push("__wasm_init_tls");
+            collected_tls.init_tls = true;
         }
         let init_memory = live_data.iter().any(|(oi, di)| !objects[oi].runtime_data(di))
             || (symbols.iter()).any(|r| objects[r.0].symbols[r.1].common());
-        for (name, mutable) in [(opts.tls_base_name(), true), ("__tls_size", false), ("__tls_align", false)] {
-            if synthetic_global_ids.contains_key(name) {
+        for (global, mutable) in
+            [(opts.tls_base(), true), (SyntheticGlobal::TlsSize, false), (SyntheticGlobal::TlsAlign, false)]
+        {
+            if synthetic_global_ids.contains_key(&global) {
                 continue;
             }
-            if !kept(name) {
-                collected_tls.push(name);
-                if !(name == opts.tls_base_name() && init_memory) {
+            if !kept(global.name()) {
+                collected_tls.globals.push(global);
+                if !(global == opts.tls_base() && init_memory) {
                     continue;
                 }
             }
-            synthetic_global_ids.insert(name.to_owned(), synthetic_globals.len() as u32);
-            synthetic_globals.push((name.to_owned(), mutable));
+            synthetic_global_ids.insert(global, synthetic_globals.len() as u32);
+            synthetic_globals.push((global, mutable));
         }
     }
     // Synthetic globals follow creation order, regardless of the first
     // input reference. The tiny list is usually already ordered.
-    let rank = |name: &str| match name {
-        "__stack_pointer" | "__init_stack_pointer" => 0,
-        "__tls_base" | "__init_tls_base" if opts.multithreaded() => 1,
-        "__tls_size" => 2,
-        "__tls_align" => 3,
-        "__memory_base" => 4,
-        "__table_base" => 5,
-        _ => 6,
+    let rank = |global: SyntheticGlobal| match global {
+        SyntheticGlobal::StackPointer | SyntheticGlobal::InitStackPointer => 0,
+        SyntheticGlobal::TlsBase | SyntheticGlobal::InitTlsBase if opts.multithreaded() => 1,
+        SyntheticGlobal::TlsSize => 2,
+        SyntheticGlobal::TlsAlign => 3,
+        SyntheticGlobal::MemoryBase => 4,
+        SyntheticGlobal::TableBase => 5,
+        SyntheticGlobal::TlsBase | SyntheticGlobal::InitTlsBase => 6,
     };
-    let reordered_globals = !synthetic_globals.is_sorted_by_key(|(name, _)| rank(name));
+    let reordered_globals = !synthetic_globals.is_sorted_by_key(|&(global, _)| rank(global));
     if reordered_globals {
-        synthetic_globals.sort_by_key(|(name, _)| rank(name));
-        for (index, (name, _)) in synthetic_globals.iter().enumerate() {
-            *synthetic_global_ids.get_mut(name).unwrap() = index as u32;
+        synthetic_globals.sort_by_key(|&(global, _)| rank(global));
+        for (index, (global, _)) in synthetic_globals.iter().enumerate() {
+            *synthetic_global_ids.get_mut(global).unwrap() = index as u32;
         }
     }
     for (r, index) in synthetic_refs {
-        let index = if reordered_globals { synthetic_global_ids[objects[r.0].symbols[r.1].name] } else { index };
+        let index = if reordered_globals {
+            let name = objects[r.0].symbols[r.1].name;
+            synthetic_global_ids[&SyntheticGlobal::of(name).expect("a synthetic global's name")]
+        } else {
+            index
+        };
         values.insert(r, u64::from(global_imports.len() as u32 + index));
     }
     let weak_functions = if weak_functions.is_empty() {
@@ -967,4 +980,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         want_ctors,
         weak_functions,
     })
+}
+
+/// Whether `name` is one of the synthetic globals the link defines.
+pub fn defines(synthetic_global_ids: &HashMap<SyntheticGlobal, u32>, name: &str) -> bool {
+    SyntheticGlobal::of(name).is_some_and(|global| synthetic_global_ids.contains_key(&global))
 }

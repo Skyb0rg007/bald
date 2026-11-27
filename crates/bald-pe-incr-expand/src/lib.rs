@@ -7,13 +7,21 @@ use std::collections::BTreeMap;
 /// Why the changed objects cannot be found, and changed archive members
 /// the next full link should record in detail.
 pub struct Refusal {
+    pub cause: bald_relink_reason::Cause,
     pub reason: String,
     pub cold: Vec<String>,
 }
 
 impl From<String> for Refusal {
     fn from(reason: String) -> Self {
-        Refusal { reason, cold: Vec::new() }
+        Refusal { cause: bald_relink_reason::Cause::Other, reason, cold: Vec::new() }
+    }
+}
+
+impl Refusal {
+    /// `path`, a rebuilt archive, may now select different members.
+    fn reselects(reason: String, cold: Vec<String>) -> Self {
+        Refusal { cause: bald_relink_reason::Cause::ArchiveMayReselect, reason, cold }
     }
 }
 
@@ -63,9 +71,10 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             let (_, new_selection) = bald_pe_incr_archive::digest_and_selection(&archive);
             match state.indexes.iter().find(|(recorded, ..)| recorded == path) {
                 Some((_, rest, index)) => {
-                    let (members, selection) = new_selection
-                        .and_then(|new| index_changes(new, rest, index, selected.is_some()))
-                        .ok_or_else(|| format!("{path} may now select different members"))?;
+                    let (members, selection) =
+                        new_selection.and_then(|new| index_changes(new, rest, index, selected.is_some())).ok_or_else(
+                            || Refusal::reselects(format!("{path} may now select different members"), Vec::new()),
+                        )?;
                     if !preserves_imports(state, at, &archive, &members) {
                         return Err(format!("{path} changes a retained import provider").into());
                     }
@@ -157,7 +166,7 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             .map(|(index, _)| state.objects[*index].name.clone())
             .filter(|name| unindexed.iter().any(|p| is_member(name, p)))
             .collect();
-        return Err(Refusal { reason: format!("{path} may now select different members"), cold });
+        return Err(Refusal::reselects(format!("{path} may now select different members"), cold));
     }
     // An index change is only the changed members' own symbols coming and
     // going; placement then refuses any that another object defines or
@@ -192,12 +201,14 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
                         .collect()
                 })
                 .unwrap_or_default();
-            return Err(format!(
-                "{path} may now select different members ({} unpatched, such as {})",
-                members.difference(&changed_members).count(),
-                if names.is_empty() { "removed ones".into() } else { names.join(", ") }
-            )
-            .into());
+            return Err(Refusal::reselects(
+                format!(
+                    "{path} may now select different members ({} unpatched, such as {})",
+                    members.difference(&changed_members).count(),
+                    if names.is_empty() { "removed ones".into() } else { names.join(", ") }
+                ),
+                Vec::new(),
+            ));
         }
     }
     let unknown: Vec<_> = changed

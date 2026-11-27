@@ -131,15 +131,18 @@ fn attempt(
             Ok(result) => return Some(result),
             Err(miss) => {
                 *retry_selection = miss.kind == bald_relink_reason::Kind::Proof
-                    && (miss.reason.contains("may now select different members")
-                        || miss.reason.contains("a new import changes the build ID")
-                        || miss.reason.contains("archive selection dependencies changed"));
+                    && miss.causes().iter().any(|cause| cause.selection_may_change());
                 // A retry with the archives' selection patches again.
                 if (performance || miss.kind == bald_relink_reason::Kind::Performance) && !(first && *retry_selection) {
                     bald_input_cache_state::veto_replan(context.cache_read());
                 }
                 mark_hot(context, &miss.changed);
-                grow_reserve(context, &miss.reason);
+                if let Some(section) = miss.causes().into_iter().find_map(|cause| match cause {
+                    bald_relink_reason::Cause::ReserveFull(section) => Some(section),
+                    _ => None,
+                }) {
+                    grow_reserve(context, section);
+                }
                 if stats {
                     eprintln!(
                         "bald: incremental patch declined: {}",
@@ -202,7 +205,7 @@ fn patch(
     request: &LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
     stats: bool,
-    warned: &[String],
+    warned: &[bald_pe_warning::Warning],
     selected: Option<bald_pe_incr_selection::Selected>,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     use bald_input_cache_io::read_stable_patch_candidate;
@@ -273,7 +276,11 @@ fn patch(
     let mut old_direct = rustc_hash::FxHashMap::default();
     for &path in &old_order {
         if *old_direct.entry(bald_input_name::stable_input_name(path)).or_insert(path) != path {
-            return Err("ambiguous prior direct input manifest".into());
+            return Err(bald_relink_reason::Decline::because(
+                bald_relink_reason::Cause::InputManifest,
+                "ambiguous prior direct input manifest",
+            )
+            .into());
         }
     }
     let was: Vec<_> = old_order
@@ -486,8 +493,10 @@ fn patch(
     if churned
         || request.options.auto_import
         || pseudo
-        || replace_miss.reason.contains("input manifest")
-        || replace_miss.reason.contains("archive selection dependencies changed")
+        || matches!(
+            replace_miss.cause,
+            bald_relink_reason::Cause::InputManifest | bald_relink_reason::Cause::ArchiveSelectionChanged
+        )
     {
         return Err(replace_miss);
     }
@@ -499,6 +508,8 @@ fn patch(
         changed.extend(replace_miss.changed.iter().cloned());
         incremental::Miss {
             kind: replace_miss.kind,
+            cause: miss.cause,
+            replace_cause: replace_miss.cause.clone(),
             reason: format!("{}; in place: {}", replace_miss.reason, miss.reason),
             changed,
         }
@@ -754,6 +765,8 @@ fn replace(
     }
     .map_err(|miss| bald_pe_incremental::incremental::Miss {
         kind: miss.kind,
+        cause: miss.cause,
+        replace_cause: bald_relink_reason::Cause::Other,
         reason: format!("re-placing: {}", miss.reason),
         changed: miss.cold,
     })?;

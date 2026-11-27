@@ -471,7 +471,7 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
     let kind = flags & bald_macho_types::SECTION_TYPE;
     // DWARF unwind: a patch adds its changed objects' frames, which
     // `__unwind_info` then names by offset.
-    let frames = segname == "__TEXT" && sectname == "__eh_frame";
+    let frames = text_eh_frame(segname, sectname);
     frames
         || matches!(segname, "__TEXT" | "__DATA" | "__DATA_CONST")
             && (matches!(kind, REGULAR | ZEROFILL | CSTRINGS)
@@ -496,7 +496,7 @@ pub fn incremental_atom_slot(segname: &str, sectname: &str, flags: u32, size: u6
     // An object's pruned DWARF frames are one atom that grows and shrinks
     // with its functions; `__unwind_info` finds each frame by offset, so
     // the gaps slots leave are never walked.
-    if segname == "__TEXT" && sectname == "__eh_frame" {
+    if text_eh_frame(segname, sectname) {
         return if frames_slack == 0 { size } else { (size + size * frames_slack / 1000 + 32).next_multiple_of(8) };
     }
     let plain = matches!(flags & bald_macho_types::SECTION_TYPE, 0 | 1);
@@ -526,8 +526,8 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
     // A first initialised thread-local beside zero-filled ones.
     let tlv = ("__DATA", "__thread_data", 0x11, 3);
     let thread_data = (sections.iter().any(|s| s.flags & 0xff == 0x12)).then_some(tlv);
-    let objc_info =
-        (!sections.iter().any(|s| s.sectname == "__objc_imageinfo")).then_some(("__DATA", "__const_objcinfo", 0, 2));
+    let objc_info = (!sections.iter().any(|s| s.section_kind() == bald_macho_types::SectionKind::ObjcImageInfo))
+        .then_some(("__DATA", "__const_objcinfo", 0, 2));
     let name = |a: u8, b: u8| &NAMES[a as usize..b as usize];
     let common = COMMON.into_iter().map(|(a, b, c, d, f, l)| (name(a, b), name(c, d), f, l));
     for (segname, sectname, flags, align_pow2) in common.chain(thread_data).chain(objc_info) {
@@ -557,11 +557,15 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
 /// values, so those keep less: a quarter, at least 1 KiB; and descriptors
 /// stay whole, 24 bytes each.
 pub fn incremental_reserve(section: &OutSec) -> u64 {
-    if section.segname == "__TEXT" && section.sectname == "__unwind_info" {
+    if section.segment() == bald_macho_types::Segment::Text
+        && section.section_kind() == bald_macho_types::SectionKind::UnwindInfo
+    {
         return (section.size / 4 + 4096).next_multiple_of(4);
     }
     // Frames past the offsets compact unwind can name would be no use.
-    if section.segname == "__TEXT" && section.sectname == "__eh_frame" {
+    if section.segment() == bald_macho_types::Segment::Text
+        && section.section_kind() == bald_macho_types::SectionKind::EhFrame
+    {
         let largest = largest_slot(section);
         let wanted = (section.size / 4).max(16 << 10).max(largest + largest / 8);
         return wanted.min(FRAMES_LIMIT.saturating_sub(section.size + (64 << 10))) / 16 * 16;
@@ -619,6 +623,19 @@ pub struct OutSec {
     pub reserved2: u32,
     /// (object index, input section index, offset within this out section).
     pub parts: Vec<(AtomId, u64)>,
+}
+
+impl OutSec {
+    /// What the section's segment name says it holds.
+    #[inline]
+    pub fn segment(&self) -> bald_macho_types::Segment {
+        bald_macho_types::Segment::of(&self.segname)
+    }
+    /// What the section's name says it holds.
+    #[inline]
+    pub fn section_kind(&self) -> bald_macho_types::SectionKind {
+        bald_macho_types::SectionKind::of(&self.sectname)
+    }
 }
 
 /// Where an input section landed: output section index and byte offset.
@@ -962,4 +979,10 @@ pub fn validate_id_capacities(
         anyhow::bail!("Mach-O dylib load-command count exceeds i64");
     }
     Ok(())
+}
+
+/// Whether the names are `__TEXT,__eh_frame`'s: DWARF unwind information.
+fn text_eh_frame(segname: &str, sectname: &str) -> bool {
+    bald_macho_types::Segment::of(segname) == bald_macho_types::Segment::Text
+        && bald_macho_types::SectionKind::of(sectname) == bald_macho_types::SectionKind::EhFrame
 }

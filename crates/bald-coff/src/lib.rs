@@ -1,6 +1,7 @@
 mod gnu;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::FixedRecord;
+pub use bald_coff_directive_option::DirectiveOption;
 use bald_coff_types::{
     FileHeader, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386,
     IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_REMOVE, IMAGE_SYM_CLASS_EXTERNAL,
@@ -289,7 +290,8 @@ impl<'a> CoffObject<'a> {
             droppable_sections.push(if section_is_droppable(section, section_name) {
                 // DWARF, which an image keeps only when asked (`keep_dwarf`).
                 1 + u8::from(
-                    section_name.starts_with(b".debug_") && section.characteristics & IMAGE_SCN_LNK_REMOVE == 0,
+                    bald_coff_types::section_family::is_dwarf(section_name)
+                        && section.characteristics & IMAGE_SCN_LNK_REMOVE == 0,
                 )
             } else {
                 0
@@ -502,15 +504,15 @@ impl<'a> CoffObject<'a> {
         let sources = if gnu { &self.directives[..] } else { &self.directives[self.directive_start..] };
         sources.iter().filter_map(move |directive| {
             let (name, value) = directive.value();
-            (name.eq_ignore_ascii_case(b"export") && (!gnu || !directive.gnu_export()))
+            (DirectiveOption::Export.is(name) && (!gnu || !directive.gnu_export()))
                 .then_some(value.as_deref())
                 .flatten()
         })
     }
 
     /// Values of one MSVC linker option embedded in `.drectve` sections.
-    pub fn directive_values<'s>(&'s self, option: &'s [u8]) -> impl Iterator<Item = &'s [u8]> + 's {
-        self.directives().filter_map(move |(name, value)| name.eq_ignore_ascii_case(option).then_some(value).flatten())
+    pub fn directive_values(&self, option: DirectiveOption) -> impl Iterator<Item = &[u8]> + '_ {
+        self.directives().filter_map(move |(name, value)| option.is(name).then_some(value).flatten())
     }
 
     /// Iterate a section's already-validated relocation records without
@@ -528,8 +530,8 @@ fn section_is_droppable(section: &SectionHeader, name: &[u8]) -> bool {
         || name == b".llvm_addrsig"
         || name == b".llvm.call-graph-profile"
         || name == b".debug"
-        || name.starts_with(b".debug_")
-        || name.starts_with(b".debug$")
+        || bald_coff_types::section_family::is_dwarf(name)
+        || bald_coff_types::section_family::is_codeview(name)
         || name == b".drectve"
 }
 
@@ -549,7 +551,7 @@ pub fn alternate_names<'a>(objects: impl IntoIterator<Item = &'a CoffObject<'a>>
     let mut mappings = Vec::new();
     let mut by_source: HashMap<&[u8], &[u8]> = HashMap::new();
     for object in objects {
-        for value in object.directive_values(b"alternatename") {
+        for value in object.directive_values(DirectiveOption::AlternateName) {
             let (from, to) = key_value(object, "/ALTERNATENAME", value)?;
             if let Some(&previous) = by_source.get(from) {
                 if previous != to {
@@ -574,10 +576,12 @@ pub fn alternate_names<'a>(objects: impl IntoIterator<Item = &'a CoffObject<'a>>
 pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
     let mut required: HashMap<Vec<u8>, (Vec<u8>, String)> = HashMap::new();
     for object in objects {
-        for argument in object.directive_values(b"failifmismatch") {
+        for argument in object.directive_values(DirectiveOption::FailIfMismatch) {
             let (key, value) = key_value(object, "/FAILIFMISMATCH", argument)?;
-            // Command-line options arrive as the "<command line>" object.
-            let name = Some(&*object.name).filter(|n| *n != "<command line>").unwrap_or("cmd-line");
+            // Command-line options arrive as the command-line object.
+            let name = Some(&*object.name)
+                .filter(|n| !bald_coff_types::SyntheticObject::CommandLine.is(n))
+                .unwrap_or("cmd-line");
             if let Some((previous, source)) = required.get(key) {
                 if previous != value {
                     bail!(
@@ -854,8 +858,11 @@ mod tests {
 
         let object = CoffObject::parse("directives.obj", &bytes).unwrap();
         assert_eq!(object.directives().len(), 2);
-        assert_eq!(object.directive_values(b"include").collect::<Vec<_>>(), [b"anchor".as_slice()]);
-        assert_eq!(object.directive_values(b"failifmismatch").collect::<Vec<_>>(), [b"kind=a value".as_slice()]);
+        assert_eq!(object.directive_values(DirectiveOption::Include).collect::<Vec<_>>(), [b"anchor".as_slice()]);
+        assert_eq!(
+            object.directive_values(DirectiveOption::FailIfMismatch).collect::<Vec<_>>(),
+            [b"kind=a value".as_slice()]
+        );
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use bald_args_pe::Subsystem;
 use bald_args_spelling::numbers::strtoul;
 
 pub fn address(text: &str, lld: bool) -> Result<u64> {
@@ -57,15 +58,14 @@ pub fn alignment(text: &str, option: &str, lld: bool) -> Result<u32> {
     Ok(value)
 }
 
-/// GNU ld's `--subsystem <name|number>[:major[.minor]]`: the subsystem as a
-/// name `subsystem_id` knows (a number in decimal), the version parts given,
+/// GNU ld's `--subsystem <name|number>[:major[.minor]]`: the subsystem, the version parts given,
 /// and whether ld would warn "bad version number". Names are ld's
 /// (`native`, `windows`, `console`, `posix`, `wince`, `xbox`); a number
 /// below 65536 selects that subsystem; anything else is ld's "invalid
 /// subsystem type". Numbers are read as ld reads them, with C's `strtoul`
 /// (base 0): `windows:` is major version 0, a minor follows only a `.`, and
 /// whatever is left over is the warning.
-fn subsystem(text: &str, lld: bool) -> Result<(String, Option<u16>, Option<u16>, bool)> {
+fn subsystem(text: &str, lld: bool) -> Result<(Subsystem, Option<u16>, Option<u16>, bool)> {
     let (name, version) = match text.split_once(':') {
         Some((name, version)) => (name, Some(version)),
         None => (text, None),
@@ -73,13 +73,12 @@ fn subsystem(text: &str, lld: bool) -> Result<(String, Option<u16>, Option<u16>,
     if lld {
         let value = version.filter(|v| !v.is_empty()).map(super::version_pair).transpose()?;
         let (name, _) = super::subsystem(name)?;
-        return Ok((name.unwrap_or_else(|| "0".into()), value.map(|v| v.0), value.map(|v| v.1), false));
+        return Ok((name.unwrap_or(Subsystem(0)), value.map(|v| v.0), value.map(|v| v.1), false));
     }
     let canonical = match name {
-        "wince" => "windowsce".to_string(),
-        "native" | "windows" | "console" | "posix" | "xbox" => name.to_string(),
+        "native" | "windows" | "console" | "posix" | "wince" | "xbox" => Subsystem::named(name).unwrap(),
         _ => match strtoul(name) {
-            (Some(number), "") if number < 0x1_0000 => number.to_string(),
+            (Some(number), "") if number < 0x1_0000 => Subsystem(number as u16),
             _ => bail!("invalid subsystem type {text}"),
         },
     };

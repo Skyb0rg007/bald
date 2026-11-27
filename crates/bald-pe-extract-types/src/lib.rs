@@ -351,7 +351,7 @@ impl<'a> SymbolPlan<'a> {
             names: Vec::new(),
             defined: Vec::new(),
             weak_indices: Vec::new(),
-            alternate_names: o.directive_values(b"alternatename").next().is_some(),
+            alternate_names: o.directive_values(bald_coff::DirectiveOption::AlternateName).next().is_some(),
             exports: !gnu && o.export_directives(false).next().is_some(),
         };
         let mut push = |name: Cow<'a, [u8]>, defined: bool| {
@@ -385,11 +385,11 @@ impl<'a> SymbolPlan<'a> {
         }
         // `/INCLUDE:name` in `.drectve` is an artificial undefined reference;
         // directives in newly extracted members join the same fixpoint.
-        for name in o.directive_values(b"include").filter(|name| !name.is_empty()) {
+        for name in o.directive_values(bald_coff::DirectiveOption::Include).filter(|name| !name.is_empty()) {
             push(Cow::Owned(name.to_vec()), false);
         }
         if !gnu {
-            for name in o.directive_values(b"entry").filter(|name| !name.is_empty()) {
+            for name in o.directive_values(bald_coff::DirectiveOption::Entry).filter(|name| !name.is_empty()) {
                 let name = if o.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && !name.starts_with(b"?") {
                     [b"_".as_slice(), name].concat()
                 } else {
@@ -484,7 +484,7 @@ mod tests {
         }
         assert!(names.lookup(b"weak_undefined").is_none(), "GNU weak IR references do not demand archive extraction");
         assert!(names.lookup(b"internal").is_none());
-        assert_eq!(object.directive_values(b"defaultlib").next().unwrap(), b"runtime");
+        assert_eq!(object.directive_values(bald_coff::DirectiveOption::DefaultLib).next().unwrap(), b"runtime");
         let object = coff::CoffObject::parse("lld-summary", &lld_bytes).unwrap();
         let symbols = coff_archive_symbols(&object, &mut names);
         assert!(

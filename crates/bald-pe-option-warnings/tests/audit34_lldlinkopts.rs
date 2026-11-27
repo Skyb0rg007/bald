@@ -12,7 +12,7 @@ fn a34_lldlinkopts_09_pdbaltpath_variables_are_case_insensitive() {
     let mut warnings = Vec::new();
     bald_pe_option_warnings::collect(&[], &pe, false, &mut warnings);
     assert_eq!(
-        warnings,
+        warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
         ["only %_PDB% and %_EXT% supported in /pdbaltpath:, keeping %other% as literal"],
         "only the unknown variable is diagnosed"
     );

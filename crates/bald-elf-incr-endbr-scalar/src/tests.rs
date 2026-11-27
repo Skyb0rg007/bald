@@ -55,8 +55,11 @@ fn every_partial_landing_pad_overlap_is_rejected_for_flat_and_paged_state() {
     let cache =
         open_for_output(&storage, &CacheMode::Path(dir.path().join("cache")), &dir.path().join("out"), 1, 1, 0, true)
             .unwrap();
-    let session =
-        Session::open_proven(CacheHandles::new(Some(&cache)).commit().read(), "scalar-pad-boundaries").unwrap();
+    let session = Session::open_proven(
+        CacheHandles::new(Some(&cache)).commit().read(),
+        bald_relink_reuse::ReuseStore::Scratch("scalar-pad-boundaries"),
+    )
+    .unwrap();
     for paged in [false, true] {
         for offset in [0u64, 16, 4096] {
             for width in [4u64, 8] {

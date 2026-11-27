@@ -1,6 +1,6 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope, MachoArgs,
-    OptimizationState, PathBuf, PeArgs, Result, check_emulation, parse_package_metadata, push_defsym, read_symbol_list,
+    OptimizationState, PathBuf, PeArgs, Result, parse_package_metadata, push_defsym, read_symbol_list,
 };
 use anyhow::bail;
 use bald_args_state::{ParseAction, PrintRequest};
@@ -340,8 +340,9 @@ fn opt_level(level: &str, lld: bool) -> Result<u8> {
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
     // GNU ld's ldemul_choose_mode drops a leading "gld".
     let emulation = if state.common.lld { emulation } else { emulation.strip_prefix("gld").unwrap_or(emulation) };
-    match check_emulation(emulation) {
-        Ok(target) => {
+    let selected = match bald_args_values::emulation(emulation) {
+        Ok(selected) => {
+            let target = selected.target;
             if state.common.lld && target.is_some() == state.pe.lld_mingw {
                 state.optimization.emulation_error = Some(format!("unknown emulation: {emulation}"));
                 return Ok(());
@@ -350,20 +351,18 @@ fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
                 state.pe.machine = None;
             }
             state.optimization.emulation = target;
-            state.optimization.osabi = emulation.ends_with("_fbsd").then_some(9);
+            state.optimization.osabi = selected.osabi;
             state.optimization.emulation_error = None;
+            selected
         }
         Err(error) => {
             state.optimization.emulation_error = Some(error.to_string());
             return Ok(());
         }
-    }
-    state.optimization.arm.bare_metal = bald_args_spelling::program::bare_metal_emulation(emulation);
-    match emulation {
-        "i386pe" => state.pe.machine = Some(0x014c),
-        "i386pep" => state.pe.machine = Some(0x8664),
-        "arm64pe" => state.pe.machine = Some(0xaa64),
-        _ => {}
+    };
+    state.optimization.arm.bare_metal = selected.bare_metal;
+    if let Some(machine) = selected.pe_machine {
+        state.pe.machine = Some(machine);
     }
     Ok(())
 }
@@ -384,13 +383,18 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         }
         return Ok(());
     }
-    if let Some((name, family)) = bald_args_spelling::targets::option(value)
+    use bald_args_spelling::targets::TargetOption as Target;
+    if let Some(name) = bald_args_spelling::targets::option(value)
         && (!lld
             || !matches!(
-                family,
+                name.family(),
                 bald_args_spelling::targets::Family::X86 | bald_args_spelling::targets::Family::X86_64
             ))
-        && (lld || !matches!(name, "pauth-report" | "zicfiss" | "zicfiss-report" | "zicfilp-unlabeled-report"))
+        && (lld
+            || !matches!(
+                name,
+                Target::PauthReport | Target::Zicfiss | Target::ZicfissReport | Target::ZicfilpUnlabeledReport
+            ))
     {
         link.target_options.retain(|&item| item != name);
         if !lld

@@ -1,3 +1,4 @@
+use bald_args_macho::TargetArch;
 mod support;
 
 use bald_args_macho::MachoArgs;
@@ -65,7 +66,9 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
                 .as_ref()
                 .unwrap()
                 .iter()
-                .filter_map(|line| bald_args_macho::order_file_symbol(line.as_bytes(), arch))
+                .filter_map(|line| {
+                    bald_args_macho::order_file_symbol(line.as_bytes(), TargetArch::parse(arch).unwrap())
+                })
                 .collect();
             assert_eq!(
                 selected,
@@ -74,7 +77,7 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
         }
     }
     assert_eq!(
-        bald_args_macho::order_file_symbol(b"x86_64:lib.a(foo.o):-[Foo setBar:]", "x86_64"),
+        bald_args_macho::order_file_symbol(b"x86_64:lib.a(foo.o):-[Foo setBar:]", TargetArch::X86_64),
         Some(b"-[Foo setBar:]".as_slice())
     );
     std::fs::remove_dir_all(dir).unwrap();
@@ -82,10 +85,11 @@ fn order_qualifiers_survive_late_and_changed_architecture() {
 
 #[test]
 fn order_subtype_qualifiers_do_not_match_the_base_cpu() {
+    let arch = |name| TargetArch::parse(name).unwrap();
     for (cpu, alias) in [("arm64", "arm64e"), ("x86_64", "x86_64h")] {
-        assert_eq!(bald_args_macho::order_file_symbol(format!("{alias}:_foo").as_bytes(), cpu), None);
+        assert_eq!(bald_args_macho::order_file_symbol(format!("{alias}:_foo").as_bytes(), arch(cpu)), None);
         assert_eq!(
-            bald_args_macho::order_file_symbol(format!("{cpu}:_foo").as_bytes(), alias),
+            bald_args_macho::order_file_symbol(format!("{cpu}:_foo").as_bytes(), arch(alias)),
             Some(b"_foo".as_slice())
         );
     }

@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{name, pointer, section, uint};
+use bald_wasm_options::SyntheticGlobal;
 use hashbrown::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,8 +10,8 @@ mod export_order;
 
 pub struct Input<'ctx, 'a> {
     pub active: &'ctx Vec<bool>,
-    pub features: &'ctx BTreeMap<String, u8>,
-    pub synthetic_globals: Vec<(String, bool)>,
+    pub features: &'ctx BTreeSet<String>,
+    pub synthetic_globals: Vec<(SyntheticGlobal, bool)>,
     pub stack_top: u64,
     pub memory64: bool,
     pub pointer_type: u8,
@@ -22,7 +23,7 @@ pub struct Input<'ctx, 'a> {
     pub data: &'ctx [Ref],
     pub code_offsets: &'ctx bald_wasm_compress::compress::locations::Locations,
     pub exports: BTreeMap<String, (usize, usize)>,
-    pub synthetic_wrapper_ids: &'ctx hashbrown::HashMap<&'static str, u32>,
+    pub synthetic_wrapper_ids: &'ctx hashbrown::HashMap<bald_wasm_options::SyntheticFunction, u32>,
     pub wrapper_ids: &'ctx hashbrown::HashMap<Ref, u32>,
     pub global_imports: &'ctx Vec<bald_wasm_object::object::Import<'a>>,
     pub want_ctors: bool,
@@ -30,7 +31,7 @@ pub struct Input<'ctx, 'a> {
     pub ctors_id: Option<u32>,
     pub runtime_exports: BTreeSet<String>,
     pub tls_id: Option<u32>,
-    pub synthetic_global_ids: &'ctx hashbrown::HashMap<String, u32>,
+    pub synthetic_global_ids: &'ctx hashbrown::HashMap<SyntheticGlobal, u32>,
     pub init_memory_id: Option<u32>,
     pub init_flag: u64,
     pub global_relocs_id: Option<u32>,
@@ -116,22 +117,21 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
     }
     let startup_tls_base = opts.startup_tls_base(&synthetic_globals);
     let mut globals = Vec::<(u32, Vec<u8>)>::new();
-    for (name, mutable) in synthetic_globals {
-        let (mutable, value) = match name.as_str() {
-            "__stack_pointer" => (true, stack_top),
+    for (global, mutable) in synthetic_globals {
+        let (mutable, value) = match global {
+            SyntheticGlobal::StackPointer => (true, stack_top),
             // Cooperative threading's immutable initial stack pointer, and
             // the main thread's TLS block, or 0 without TLS, as in wasm-ld.
-            "__init_stack_pointer" => (false, stack_top),
+            SyntheticGlobal::InitStackPointer => (false, stack_top),
             // PIC output sets it at startup.
-            "__init_tls_base" => (true, if tls_size == 0 || opts.pic() { 0 } else { tls_base }),
-            "__memory_base" => (mutable, 0),
-            "__table_base" => (mutable, opts.table_base),
+            SyntheticGlobal::InitTlsBase => (true, if tls_size == 0 || opts.pic() { 0 } else { tls_base }),
+            SyntheticGlobal::MemoryBase => (mutable, 0),
+            SyntheticGlobal::TableBase => (mutable, opts.table_base),
             // Set at startup with shared memory and for PIC TLS.
-            "__tls_base" => (mutable, if opts.shared_memory() || startup_tls_base { 0 } else { tls_base }),
-            "__tls_size" => (false, tls_size),
+            SyntheticGlobal::TlsBase => (mutable, if opts.shared_memory() || startup_tls_base { 0 } else { tls_base }),
+            SyntheticGlobal::TlsSize => (false, tls_size),
             // As in wasm-ld, a TLS segment sets it even when it is empty.
-            "__tls_align" => (false, tls_alignment.map_or(0, |log2| 1u64 << log2)),
-            _ => unreachable!(),
+            SyntheticGlobal::TlsAlign => (false, tls_alignment.map_or(0, |log2| 1u64 << log2)),
         };
         let mut init = Vec::new();
         pointer(&mut init, value, memory64);
@@ -269,7 +269,14 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
             !export_ranks.contains_key(name) && opts.export_memory.as_deref() != Some(name),
             "conflicting export name: {name}"
         );
-        let index = if kind == 0 { synthetic_wrapper_ids.get(name).copied().unwrap_or(index) } else { index };
+        let index = if kind == 0 {
+            bald_wasm_options::SyntheticFunction::of(name)
+                .and_then(|function| synthetic_wrapper_ids.get(&function))
+                .copied()
+                .unwrap_or(index)
+        } else {
+            index
+        };
         rows.push((name.into(), kind, index));
         Ok(())
     };
@@ -309,27 +316,34 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
             }
             (1, table)
         } else {
-            let id = synthetic_global_ids[&name];
+            let id = synthetic_global_ids[&SyntheticGlobal::of(&name).expect("a synthetic global's name")];
             // Like wasm-ld, --export-all and --export-dynamic leave out the
             // mutable globals the linker makes (the stack pointer, the
             // shared-memory TLS base) unless the inputs allow mutable globals.
             if globals[id as usize].0 & 0x100 != 0
-                && !features.contains_key("mutable-globals")
+                && !features.contains("mutable-globals")
                 && !(opts.exports.iter().chain(&opts.export_if_defined)).any(|n| n == &name)
             {
                 continue;
             }
             (3, global_imports.len() as u32 + id)
         };
-        let index = if kind == 0 { synthetic_wrapper_ids.get(name.as_str()).copied().unwrap_or(index) } else { index };
+        let index = if kind == 0 {
+            bald_wasm_options::SyntheticFunction::of(&name)
+                .and_then(|function| synthetic_wrapper_ids.get(&function))
+                .copied()
+                .unwrap_or(index)
+        } else {
+            index
+        };
         export_rows.push((name, kind, index));
     }
     // As in wasm-ld, a mutable global crosses the module boundary only
     // with the mutable-globals feature. GOT entries are the loader's ABI.
-    if opts.check_features && !features.contains_key("mutable-globals") {
+    if opts.check_features && !features.contains("mutable-globals") {
         for import in global_imports {
             ensure!(
-                import.ty & 0x100 == 0 || import.module.starts_with("GOT."),
+                import.ty & 0x100 == 0 || bald_wasm_object::object::GotModule::of(import.module).is_some(),
                 "mutable global imported but 'mutable-globals' feature not present in inputs: `{}`. \
                  Use --no-check-features to suppress.",
                 import.name
@@ -382,15 +396,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
                         || opts.exports.iter().chain(&opts.export_if_defined).any(|requested| requested == name))
             })
             .fold(0, |mask, (name, _, _)| {
-                mask | match name.as_str() {
-                    "__wasm_call_ctors" => 1,
-                    "__tls_size" => 8,
-                    "__tls_align" => 16,
-                    "__wasm_init_tls" => 32,
-                    name if name == opts.stack_pointer_name() => 2,
-                    name if name == opts.tls_base_name() => 4,
-                    _ => 0,
-                }
+                mask | bald_wasm_options::AbiSymbol::of(name, opts).map_or(0, |abi| abi.bit())
             })
     } else {
         0

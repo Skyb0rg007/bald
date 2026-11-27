@@ -86,7 +86,12 @@ pub fn cached(
     cache: (bald_input_cache_state::CacheRead<'_>, bool, bool),
     lld: bool,
 ) -> Result<Option<Vec<u8>>> {
-    let compression = bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-partial-compression", cache.2);
+    let compression = bald_debug_compress::reuse::Cache::new(
+        cache.0,
+        cache.1,
+        bald_debug_compress::reuse::ReuseStore::ElfPartialCompression,
+        cache.2,
+    );
     compress_impl(image, scheme, &compression, lld)
 }
 

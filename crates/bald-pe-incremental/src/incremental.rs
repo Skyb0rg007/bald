@@ -339,13 +339,24 @@ pub struct Plan {
 /// link that follows should record those in detail.
 pub struct Miss {
     pub kind: bald_relink_reason::Kind,
+    pub cause: bald_relink_reason::Cause,
+    /// The cause of the re-placing patch's decline, when this miss is the
+    /// in-place patch's that was tried after it.
+    pub replace_cause: bald_relink_reason::Cause,
     pub reason: String,
     pub changed: Vec<String>,
 }
 
+impl Miss {
+    /// Both attempts' causes, the re-placing patch's first.
+    pub fn causes(&self) -> [&bald_relink_reason::Cause; 2] {
+        [&self.replace_cause, &self.cause]
+    }
+}
+
 impl From<String> for Miss {
     fn from(reason: String) -> Self {
-        Miss { kind: bald_relink_reason::Kind::Proof, reason, changed: Vec::new() }
+        bald_relink_reason::Decline::proof(reason).into()
     }
 }
 
@@ -381,11 +392,8 @@ fn prepare_impl<D: AsRef<[u8]>>(
     fixed_geometry: bool,
 ) -> Result<Plan, Miss> {
     let mut touched = Vec::new();
-    prepare_recorded(encoded, changed, image, fixed_geometry, &mut touched).map_err(|reason| Miss {
-        kind: bald_relink_reason::Kind::Proof,
-        reason,
-        changed: touched,
-    })
+    prepare_recorded(encoded, changed, image, fixed_geometry, &mut touched)
+        .map_err(|decline| Miss { changed: touched, ..decline.into() })
 }
 
 fn prepare_recorded<D: AsRef<[u8]>>(
@@ -394,7 +402,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     image: &[u8],
     fixed_geometry: bool,
     touched: &mut Vec<String>,
-) -> Result<Plan, String> {
+) -> Result<Plan, bald_relink_reason::Decline> {
     const CORRUPT: &str = "the patch snapshot is unreadable";
     if encoded.get(..8) != Some(MAGIC)
         || encoded.get(8..24) != encoded.get(24..).map(|b| hash(b).to_le_bytes().to_vec()).as_deref()
@@ -438,7 +446,10 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         };
         let data = data.as_ref();
         if digest == [0; 16] || archive_digest(data) != Some(digest) {
-            return Err(format!("{path} may now select different members"));
+            return Err(bald_relink_reason::Decline::because(
+                bald_relink_reason::Cause::ArchiveMayReselect,
+                format!("{path} may now select different members"),
+            ));
         }
         let archive = bald_coff_archive::Archive::parse(data).map_err(|_| CORRUPT)?;
         for ((_, member), name) in archive.members.iter().zip(&archive.names) {
@@ -518,7 +529,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         if let Some(archive) = member_of
             && data.is_none()
         {
-            return Err(format!("{name} is no longer a uniquely named member of {archive}"));
+            return Err(format!("{name} is no longer a uniquely named member of {archive}").into());
         }
         let object = data
             .map(|data| CoffObject::parse(name, data).map_err(|_| format!("{name} no longer parses as a COFF object")))
@@ -526,13 +537,13 @@ fn prepare_recorded<D: AsRef<[u8]>>(
             .filter(|object| coff_content_digest(object) != digest);
         if let Some(object) = object {
             if module == usize::MAX {
-                return Err(format!("{name} is one of the linker's own objects"));
+                return Err(format!("{name} is one of the linker's own objects").into());
             }
             digest = coff_content_digest(&object);
             touched.push(name.to_owned());
             let next_geometry = report_geometry(&object);
             if fixed_geometry && next_geometry != geometry {
-                return Err(format!("{name}: a map or base file needs unchanged contribution geometry"));
+                return Err(format!("{name}: a map or base file needs unchanged contribution geometry").into());
             }
             geometry = next_geometry;
             if fingerprint == [0; 16] && broad.is_empty() {
@@ -576,7 +587,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                     let mut bytes =
                         object.section_data(object.sections.get(slot.section).ok_or_else(unreadable)?).to_vec();
                     if guid_offset != usize::MAX && bytes.len() != slot.len {
-                        return Err(format!("{name}: a section changed size"));
+                        return Err(format!("{name}: a section changed size").into());
                     }
                     slot.len = bytes.len();
                     let length = bytes.len();
@@ -628,10 +639,10 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         blob(&mut snapshot, &broad);
     }
     if let Some(name) = cold {
-        return Err(format!("{name} has no patch record yet; this link records it"));
+        return Err(format!("{name} has no patch record yet; this link records it").into());
     }
     if let Some(path) = changed.keys().find(|path| !seen.contains(path.as_str()) && !rebuilt.contains(&path.as_str())) {
-        return Err(format!("{path} is not an object or archive of the last link"));
+        return Err(format!("{path} is not an object or archive of the last link").into());
     }
     let count = cur.count(8).ok_or(CORRUPT)?;
     put(&mut snapshot, count);
@@ -796,6 +807,12 @@ fn prepare_pdb_recorded(
 
 impl From<bald_relink_reason::Decline> for Miss {
     fn from(reason: bald_relink_reason::Decline) -> Self {
-        Self { kind: reason.kind, reason: reason.detail, changed: Vec::new() }
+        Self {
+            kind: reason.kind,
+            cause: reason.cause,
+            replace_cause: bald_relink_reason::Cause::Other,
+            reason: reason.detail,
+            changed: Vec::new(),
+        }
     }
 }

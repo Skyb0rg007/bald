@@ -62,7 +62,9 @@ pub fn add_edges(objects: &[MachoObject], edges: &mut RaggedTable<Vec<AtomId>>) 
 }
 
 fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut [Vec<AtomId>]) {
-    for section in object.sections.iter().filter(|section| section.sectname == "__compact_unwind") {
+    for section in
+        object.sections.iter().filter(|section| section.section_kind() == bald_macho_types::SectionKind::CompactUnwind)
+    {
         let record_count = section.size / 32;
         // Without LSDA or personality relocations there are no edges here.
         // Detect that once instead of searching its full relocation list
@@ -96,7 +98,9 @@ fn add_eh_frame_edges(
     row: &mut [Vec<AtomId>],
     named: &mut Option<NamedRow>,
 ) {
-    for section in object.sections.iter().filter(|section| section.sectname == "__eh_frame") {
+    for section in
+        object.sections.iter().filter(|section| section.section_kind() == bald_macho_types::SectionKind::EhFrame)
+    {
         index_eh_frame(object, object_id, section, row, named);
     }
 }

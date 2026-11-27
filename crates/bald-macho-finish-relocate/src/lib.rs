@@ -323,7 +323,7 @@ pub fn write_unwind(input: UnwindInput<'_>) -> Result<()> {
     // output __eh_frame section rather than the original objects.
     let fde_offsets: Vec<Fde> = sections
         .iter()
-        .find(|section| section.sectname == "__eh_frame" && !section.zerofill)
+        .find(|section| section.section_kind() == bald_macho_types::SectionKind::EhFrame && !section.zerofill)
         .map(|section| -> Result<_> {
             let offset = usize::try_from(section.offset)
                 .map_err(|e| int_context(e, "Mach-O __eh_frame offset exceeds usize"))?;

@@ -937,13 +937,12 @@ fn lto_process_hint(parsed: &Args<'_>, target: Option<InputFormat>) -> bool {
     {
         return false;
     }
+    use bald_lto_control::ControlKind as Kind;
     let codegen = |options: &[String]| {
         !options.iter().any(|option| {
             option.starts_with("thinlto-index-only")
-                || matches!(
-                    option.as_str(),
-                    "bald-thinlto-emit-index-files" | "bald-lld-emit-asm" | "bald-lld-emit-llvm" | "emit-asm"
-                )
+                || option == "emit-asm"
+                || bald_lto_control::Control::is(option, &[Kind::EmitIndexFiles, Kind::EmitAsm, Kind::EmitLlvm])
         })
     };
     if !codegen(&parsed.elf.linking.plugin_opts) {

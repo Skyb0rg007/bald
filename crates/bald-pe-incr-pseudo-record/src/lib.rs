@@ -83,7 +83,8 @@ pub fn record(
                 .symbols
                 .iter()
                 .filter(|s| {
-                    object.name != "<auto-import>" && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC
+                    !bald_coff_types::SyntheticObject::AutoImport.is(&object.name)
+                        && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC
                 })
                 .filter_map(|symbol| {
                     let key = symbol_key(object.symbol_name(symbol));

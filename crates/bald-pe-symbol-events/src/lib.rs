@@ -105,7 +105,7 @@ pub fn events<'a>(
     // Omitted outputs are uncommon. Keep their validation out of the normal
     // per-symbol loop; the section list is much smaller than a symbol table.
     let empty = p.outsecs.iter().any(|section| section.size == 0);
-    let wide = !absolute_values.is_empty() && index == 0 && o.name == "<defsym>";
+    let wide = !absolute_values.is_empty() && index == 0 && bald_coff_types::SyntheticObject::Defsym.is(&o.name);
     match (empty, wide, collect_aliases && !p.directive_aliases.is_empty()) {
         (true, true, false) => fresh::<true, true, false>(index, o, p, absolute_values),
         (true, false, false) => fresh::<true, false, false>(index, o, p, &[]),

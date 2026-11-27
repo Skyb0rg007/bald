@@ -396,7 +396,7 @@ pub fn select_comdats(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
     mingw: bool,
-    force_multiple: Option<&mut Vec<String>>,
+    force_multiple: Option<&mut Vec<bald_pe_warning::Warning>>,
 ) -> Result<Vec<Vec<bool>>> {
     select_comdats_policy(objects, info, mingw, force_multiple, None, None)
 }
@@ -404,8 +404,8 @@ pub fn select_comdats(
 pub fn select_comdats_gnu(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
-    force_multiple: Option<&mut Vec<String>>,
-    warnings: &mut Vec<String>,
+    force_multiple: Option<&mut Vec<bald_pe_warning::Warning>>,
+    warnings: &mut Vec<bald_pe_warning::Warning>,
 ) -> Result<Vec<Vec<bool>>> {
     select_comdats_policy(objects, info, true, force_multiple, Some(warnings), None)
 }
@@ -415,7 +415,7 @@ pub fn select_with_displaced<'a>(
     objects: &[CoffObject<'a>],
     info: &mut [Vec<Option<Comdat<'a>>>],
     mingw: bool,
-    force_multiple: Option<&mut Vec<String>>,
+    force_multiple: Option<&mut Vec<bald_pe_warning::Warning>>,
 ) -> Result<(Vec<Vec<bool>>, Vec<InputSectionRef>)> {
     let mut displaced = Vec::new();
     let mut kept = select_comdats_policy(objects, info, mingw, force_multiple, None, Some(&mut displaced))?;
@@ -467,8 +467,8 @@ fn select_comdats_policy(
     objects: &[CoffObject],
     info: &[Vec<Option<Comdat>>],
     mingw: bool,
-    force_multiple: Option<&mut Vec<String>>,
-    gnu: Option<&mut Vec<String>>,
+    force_multiple: Option<&mut Vec<bald_pe_warning::Warning>>,
+    gnu: Option<&mut Vec<bald_pe_warning::Warning>>,
     displaced: Option<&mut Vec<InputSectionRef>>,
 ) -> Result<Vec<Vec<bool>>> {
     let mut kept: Vec<Vec<bool>> = info
@@ -569,7 +569,7 @@ fn select_comdats_policy(
     if let Some(warnings) = gnu.or(force_multiple) {
         let mut forced = forced.into_inner().unwrap();
         forced.sort_unstable();
-        warnings.extend(forced.into_iter().map(|(_, warning)| warning));
+        warnings.extend(forced.into_iter().map(|(_, warning)| warning.into()));
     }
 
     if winners.len() >= 16384 && rayon::current_num_threads() > 1 {

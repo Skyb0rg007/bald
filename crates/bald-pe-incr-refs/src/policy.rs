@@ -99,8 +99,7 @@ fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
     // must rebuild. Normal compiler tables keep their existing body-edit route.
     if object.sections.iter().enumerate().any(|(si, _)| {
         let name = object.section_name_at(si);
-        (name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata."))
-            && crate::exception::opaque(object, si)
+        (bald_coff_types::section_family::is_pdata(name)) && crate::exception::opaque(object, si)
     }) {
         bytes.push(3);
         write_blob(&mut bytes, object.data);

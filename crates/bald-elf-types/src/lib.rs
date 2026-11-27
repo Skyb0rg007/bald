@@ -922,3 +922,18 @@ pub fn parse_gnu_properties(
         })
         .collect())
 }
+
+/// The array a standard bound symbol delimits (`__init_array_start` and
+/// `__init_array_end` delimit `.init_array`, and so on), and whether the
+/// symbol is the array's end.
+pub fn array_bound(name: &[u8]) -> Option<(&'static [u8], bool)> {
+    Some(match name {
+        b"__init_array_start" => (b".init_array", false),
+        b"__init_array_end" => (b".init_array", true),
+        b"__fini_array_start" => (b".fini_array", false),
+        b"__fini_array_end" => (b".fini_array", true),
+        b"__preinit_array_start" => (b".preinit_array", false),
+        b"__preinit_array_end" => (b".preinit_array", true),
+        _ => return None,
+    })
+}

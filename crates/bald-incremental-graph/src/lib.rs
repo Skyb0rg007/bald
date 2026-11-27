@@ -55,7 +55,7 @@ pub fn section_identities<'a>(objects: impl IntoIterator<Item = (&'a [u8], usize
 }
 pub fn solve(
     session: Option<&Session>,
-    phase: &'static str,
+    phase: bald_relink_reuse::PlanPhase,
     ids: &[Id],
     edges: &[Vec<usize>],
     roots: &[bool],
@@ -67,7 +67,7 @@ pub fn solve(
     let unique = indices.len() == ids.len();
     let mut key = Key::default();
     key.bytes(b"incremental-graph");
-    key.bytes(phase.as_bytes());
+    key.bytes(phase.name().as_bytes());
     let key = key.finish();
     let previous =
         session.filter(|_| unique).and_then(|s| s.probe(key)).and_then(|b| codec::decode(&b)).unwrap_or_default();

@@ -17,13 +17,13 @@ pub fn place(session: Option<&Session>, domain: &[u8], start: u64, shape: &[(u64
         (session, key.finish())
     });
     if let Some((session, key)) = reuse
-        && let Some(bytes) = session.probe_plan("address-runs", key)
+        && let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::AddressRuns, key)
         && bytes.len() == shape.len().saturating_add(1).saturating_mul(8)
     {
         let mut words = bytes.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b));
         let end = words.next().unwrap();
         let addresses = words.collect();
-        session.accept_plan("address-runs", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::AddressRuns, key, bytes);
         return Ok((end, addresses));
     }
     let mut end = start;

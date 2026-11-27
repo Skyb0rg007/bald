@@ -2,8 +2,8 @@ pub mod mingw;
 use anyhow::{Result, bail};
 use bald_args_pe::PeArgs;
 
-/// A subsystem is a lowercase name; `None` (DEFAULT) leaves it to inference.
-pub type Subsystem = (Option<String>, Option<(u16, u16)>);
+/// A subsystem, `None` for DEFAULT, which leaves it to inference; and its version.
+pub type Subsystem = (Option<bald_args_pe::Subsystem>, Option<(u16, u16)>);
 
 /// `/SUBSYSTEM:name[,major[.minor]]`.
 pub fn subsystem(value: &str) -> Result<Subsystem> {
@@ -25,7 +25,8 @@ pub fn subsystem(value: &str) -> Result<Subsystem> {
     ) {
         bail!("unknown subsystem: {name}");
     }
-    Ok(((lower != "default").then_some(lower), version.filter(|text| !text.is_empty()).map(version_pair).transpose()?))
+    let subsystem = bald_args_pe::Subsystem::named(&lower);
+    Ok((subsystem, version.filter(|text| !text.is_empty()).map(version_pair).transpose()?))
 }
 
 /// `/STACK` and `/HEAP`: `reserve[,commit]`.

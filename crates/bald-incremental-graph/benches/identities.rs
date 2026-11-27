@@ -49,7 +49,13 @@ fn main() {
         };
         let (live, reused) = if mode.starts_with("solve") {
             let input = if mode == "solve-only" { &precomputed } else { &ids };
-            let result = solve(None, "identity-benchmark", black_box(input), black_box(&edges), black_box(&roots));
+            let result = solve(
+                None,
+                bald_relink_reuse::PlanPhase::PeGcNodes,
+                black_box(input),
+                black_box(&edges),
+                black_box(&roots),
+            );
             assert_eq!(result.reused, 0);
             (result.live, result.reused)
         } else {

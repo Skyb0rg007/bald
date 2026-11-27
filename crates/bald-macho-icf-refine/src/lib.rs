@@ -70,7 +70,7 @@ fn fold_reusing(objects: &[MachoObject], candidates: Candidates, reuse: Option<&
                 })
             },
             reuse,
-            "macho-icf-components",
+            bald_relink_reuse::PlanPhase::MachoIcfComponents,
         )
     };
     for (i, &representative) in classes.iter().enumerate() {

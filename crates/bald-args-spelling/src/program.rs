@@ -94,3 +94,20 @@ pub fn macho_options(argv: &[&str]) -> bool {
 pub fn bare_metal_emulation(name: &str) -> bool {
     matches!(name, "armelf" | "armelfb" | "aarch64elf" | "aarch64elfb")
 }
+
+/// Whether command-line conventions explicitly request the Wasm driver.
+pub fn is_wasm_invocation(args: &[&str], program: Option<&OsStr>) -> bool {
+    if flavor(program) == Some(Flavor::Wasm) {
+        return true;
+    }
+    let mut previous = "";
+    for arg in args.iter().copied().take_while(|arg| *arg != "--") {
+        if matches!(arg, "--wasm" | "-mwasm32" | "-mwasm64")
+            || matches!((previous, arg), ("-m", "wasm32" | "wasm64") | ("-flavor", "wasm"))
+        {
+            return true;
+        }
+        previous = arg;
+    }
+    false
+}

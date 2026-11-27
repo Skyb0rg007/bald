@@ -61,7 +61,7 @@ pub fn append_alias_directives(output: &mut Vec<String>, aliases: &[(String, Str
     for (name, target) in aliases {
         output.push(format!("/alternatename:{name}={target}"));
         if gnu {
-            output.push(format!("/include:{target}"));
+            output.push(bald_coff::DirectiveOption::Include.spell_str(target));
         }
     }
 }
@@ -276,7 +276,11 @@ mod tests {
     #[test]
     fn wide_values_have_only_an_internal_low_word_record() {
         let bytes = absolute_object(0x8664, &[("big".into(), (1 << 32) + 7)]).unwrap();
-        assert_eq!(bald_coff::CoffObject::parse("<defsym>", &bytes).unwrap().symbols[0].value, 7);
+        assert_eq!(
+            bald_coff::CoffObject::parse(bald_coff_types::SyntheticObject::Defsym.name(), &bytes).unwrap().symbols[0]
+                .value,
+            7
+        );
         assert!(absolute_object(0x14c, &[("big".into(), 1 << 32)]).is_err());
     }
 }

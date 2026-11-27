@@ -62,7 +62,10 @@ fn two_different_native_defaults_before_ir_still_report_the_duplicate() {
         [CoffObject::parse("first.obj", &bytes[0]).unwrap(), CoffObject::parse("second.obj", &bytes[1]).unwrap()];
     let mut selection = Selection::default();
     selection.select(&[&objects[0], &objects[1]], &bindings(9), &[0, 4]).unwrap();
-    assert_eq!(selection.duplicates, ["duplicate symbol: hook\n>>> defined at second.obj"]);
+    assert_eq!(
+        selection.duplicates,
+        [bald_pe_warning::Warning::DuplicateWeak { symbol: "hook".into(), file: "second.obj".into() }]
+    );
     let shared = weak_object(b"first");
     let shared = CoffObject::parse("shared.obj", &shared).unwrap();
     selection.select(&[&objects[0], &shared], &bindings(9), &[0, 4]).unwrap();

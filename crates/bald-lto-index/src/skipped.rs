@@ -14,7 +14,7 @@ pub fn enabled(options: &[String]) -> bool {
     options.iter().any(|option| {
         option == "thinlto-index-only"
             || option.starts_with("thinlto-index-only=")
-            || option == "bald-thinlto-emit-index-files"
+            || bald_lto_control::Control::is(option, &[bald_lto_control::ControlKind::EmitIndexFiles])
     })
 }
 

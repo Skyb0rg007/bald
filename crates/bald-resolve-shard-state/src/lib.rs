@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 pub struct ShardOut<'link> {
     pub map: Shard,
     pub globals: Vec<Global<'link>>,
-    pub errors: Vec<String>,
+    pub errors: Vec<bald_args_diagnostics::ResolveError>,
     pub saw_common: bool,
     pub positional_history: Vec<UnrebasedPositionalHistory>,
     /// Shard-local indices of globals left undefined, gathered while this
@@ -146,7 +146,7 @@ pub struct MergedResolution<'link> {
     pub globals: Vec<Global<'link>>,
     pub file_globals: Vec<&'link mut [GlobalId]>,
     pub shards: Vec<Shard>,
-    pub errors: Vec<String>,
+    pub errors: Vec<bald_args_diagnostics::ResolveError>,
     pub positional_history: Vec<PositionalHistory>,
     pub has_common: bool,
     pub undefined: Vec<GlobalId>,

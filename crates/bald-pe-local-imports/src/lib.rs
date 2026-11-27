@@ -180,14 +180,14 @@ impl<'a> LocalImports<'a> {
         objects: &[CoffObject<'_>],
         prepared: &Prepared<'_>,
         symbols: &mut Symbols<'a>,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<bald_pe_warning::Warning>,
     ) {
         let Some(out) = self.out else {
             return;
         };
         let rva = prepared.outsecs[out.index()].rva;
         let names: FxHashSet<&[u8]> = self.slots.iter().map(|&(name, _)| name).collect();
-        let warn = |warnings: &mut Vec<String>, file: &str, name: &[u8]| {
+        let warn = |warnings: &mut Vec<bald_pe_warning::Warning>, file: &str, name: &[u8]| {
             let target = &name[b"__imp_".len()..];
             // lld-link names an alias's target, and a common's object.
             let source = (symbols.definitions.get(target)).and_then(|definition| definition.source());
@@ -202,10 +202,11 @@ impl<'a> LocalImports<'a> {
                     common_definer(objects, target).map_or("<internal>", |object| objects[object].name.as_str()),
                 ),
             };
-            warnings.push(format!(
-                "{file}: locally defined symbol imported: {} (defined in {definer}) [LNK4217]",
-                String::from_utf8_lossy(target)
-            ));
+            warnings.push(bald_pe_warning::Warning::LocalImport {
+                file: file.to_owned(),
+                symbol: String::from_utf8_lossy(target).into_owned(),
+                definer: definer.to_owned(),
+            });
         };
         for &name in prepared.forced_symbols.iter().filter(|name| names.contains(*name)) {
             warn(warnings, "<root>", name);

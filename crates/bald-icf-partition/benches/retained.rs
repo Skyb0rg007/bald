@@ -41,11 +41,18 @@ fn main() {
     )
     .unwrap();
     let read = CacheHandles::new(Some(&cache)).commit().read();
-    let open = || Session::open_proven(read, "retained-bench").unwrap();
+    let open = || Session::open_proven(read, bald_relink_reuse::ReuseStore::Scratch("retained-bench")).unwrap();
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
         let run = |session: &Session| {
-            retained::refine(initial.clone(), |i| std::iter::once(targets[i]), hash, equal, Some(session), "bench")
+            retained::refine(
+                initial.clone(),
+                |i| std::iter::once(targets[i]),
+                hash,
+                equal,
+                Some(session),
+                bald_relink_reuse::PlanPhase::Icf,
+            )
         };
         let expected = refine_classes(initial.clone(), |i| std::iter::once(targets[i]), hash, equal);
         if warm {

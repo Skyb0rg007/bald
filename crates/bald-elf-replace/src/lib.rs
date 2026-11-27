@@ -61,30 +61,7 @@ pub struct Options<'a> {
 pub type Kept<'a> = &'a dyn Fn(&[(&Object<'_>, &Old)], &bald_elf_replace_plan::Plan) -> Result<(), Refused>;
 /// Whether the image's export of a name stands without the changed objects.
 pub type Stands<'a> = &'a dyn Fn(&[u8]) -> Result<bool, String>;
-/// Why a patch was not made.
-pub enum Refused {
-    /// The link must run in full.
-    Reason(String),
-    /// Data with these names must move, and the objects that name them
-    /// are not all laid out again.
-    Moves(Vec<Vec<u8>>),
-    /// A changed object's thread-local data has another shape: the
-    /// template is laid out afresh with every object that has or reads
-    /// thread-local data, which are not all among the changed ones.
-    Template,
-    /// The caller asks for other imports: the patch is planned again.
-    Retry,
-}
-impl From<String> for Refused {
-    fn from(reason: String) -> Self {
-        Refused::Reason(reason)
-    }
-}
-impl From<&str> for Refused {
-    fn from(reason: &str) -> Self {
-        Refused::Reason(reason.into())
-    }
-}
+pub use bald_elf_replace_refused::Refused;
 pub struct Patched {
     pub writes: Writes,
     pub gnu_call_deltas: Vec<(u32, i32, Option<bald_elf_replace_state::calls::Identity>)>,

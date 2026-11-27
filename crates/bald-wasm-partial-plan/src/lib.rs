@@ -1,6 +1,7 @@
 use anyhow::{Result, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_dwarf::dwarf;
+use bald_wasm_object::object::GotModule;
 use bald_wasm_object::object::{Import, Object, Symbol};
 use bald_wasm_partial_types::{Plan, Resolution};
 use bald_wasm_values::values::IndexedValues;
@@ -223,7 +224,7 @@ pub fn plan<'view, 'a>(
                         imports.push((
                             2,
                             Import {
-                                module: if symbol.kind == 0 { "GOT.func" } else { "GOT.mem" },
+                                module: if symbol.kind == 0 { GotModule::Func } else { GotModule::Mem }.name(),
                                 name: symbol.name,
                                 ty: 0x100 | ptr_type,
                             },

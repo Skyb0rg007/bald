@@ -110,12 +110,7 @@ pub fn bound(name: &[u8], outsecs: &[OutputSection], base: u64) -> Option<Bound>
         b"__bss_start" => Some(Bound::BssStart),
         b"_etext" | b"etext" | b"__etext" => Some(Bound::ExecEnd),
         b"_end" | b"end" => Some(Bound::ImageEnd),
-        b"__init_array_start" => array(b".init_array", false),
-        b"__init_array_end" => array(b".init_array", true),
-        b"__fini_array_start" => array(b".fini_array", false),
-        b"__fini_array_end" => array(b".fini_array", true),
-        b"__preinit_array_start" => array(b".preinit_array", false),
-        b"__preinit_array_end" => array(b".preinit_array", true),
+        name if let Some((section, end)) = bald_elf_types::array_bound(name) => array(section, end),
         _ => {
             if let Some(section) = name.strip_prefix(b"__start_") {
                 named(outsecs, section).map(Bound::Start)

@@ -66,8 +66,8 @@ fn command_line_carriers_freeze_their_entire_policy_and_other_inputs_cannot_borr
     let Some(b) = object(".section .drectve,\"yn\"\n.ascii \" /merge:.bss=.data\"\n") else {
         return;
     };
-    let first = CoffObject::parse("<command line>", &a).unwrap();
-    let second = CoffObject::parse("<command line>", &b).unwrap();
+    let first = CoffObject::parse(bald_coff_types::SyntheticObject::CommandLine.name(), &a).unwrap();
+    let second = CoffObject::parse(bald_coff_types::SyntheticObject::CommandLine.name(), &b).unwrap();
     assert_ne!(parse(&first).unwrap().guard, parse(&second).unwrap().guard);
     assert!(parse(&CoffObject::parse("real.obj", &a).unwrap()).is_none());
 }
@@ -250,7 +250,7 @@ fn shared_command_line_witness_keeps_complete_policy_and_body_bytes() {
         let Some(bytes) = object(&source) else {
             return;
         };
-        let objects = [CoffObject::parse("<command line>", &bytes).unwrap()];
+        let objects = [CoffObject::parse(bald_coff_types::SyntheticObject::CommandLine.name(), &bytes).unwrap()];
         let scope = parse(&objects[0]).unwrap();
         let mut names = Names::record(scope.strong.iter().map(|key| Entry {
             key: *key,

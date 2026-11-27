@@ -93,7 +93,7 @@ pub fn write_exports(
             key.bytes(name.as_slice());
             key.word(*rva);
         }
-        session.generate("export-metadata", key.finish(), || {
+        session.generate(bald_relink_reuse::PlanPhase::ExportMetadata, key.finish(), || {
             export::write(plan, section.rva + prepared.edata_offset, &rvas)
         })?
     } else {
@@ -240,7 +240,7 @@ pub struct PdbOutput {
     /// The use-count tables an incremental link keeps for re-placing patches.
     pub uses: Option<[Vec<u8>; 2]>,
     /// lld-link's LNK4099 warnings of modules linked without debug info.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
     /// For an incremental link, per object, each input contribution's
     /// section, data CRC and where the PDB's DBI stream keeps that CRC
     /// (`bald_pdb_dbi::crc_positions`).
@@ -751,7 +751,7 @@ fn set_tls_alignment(
                 .enumerate()
                 .filter(|(index, (placement, _))| {
                     let name = object.section_name_at(*index);
-                    !placement.dropped && !placement.folded && (name == b".tls" || name.starts_with(b".tls$"))
+                    !placement.dropped && !placement.folded && bald_coff_types::section_family::is_tls(name)
                 })
                 .map(|(_, (_, header))| bald_coff_types::align_of_characteristics(header.characteristics))
                 .max()

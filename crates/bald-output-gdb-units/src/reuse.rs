@@ -83,10 +83,10 @@ pub fn ranges(s: &DebugSections<'_>, unit: &Unit, reuse: Option<&Session>) -> Re
     key.word(u64::from(s.zero_is_mapped));
     key.bytes(&s.info[unit.offset as usize..unit.end_offset]);
     let key = key.finish();
-    if let Some(bytes) = session.probe_plan("debug-cu-ranges", key)
+    if let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::DebugCuRanges, key)
         && let Some(ranges) = decode(&bytes, s)
     {
-        session.accept_plan("debug-cu-ranges", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::DebugCuRanges, key, bytes);
         return Ok(ranges);
     }
     let mut dependencies = Vec::<(u8, usize, usize, bool)>::new();

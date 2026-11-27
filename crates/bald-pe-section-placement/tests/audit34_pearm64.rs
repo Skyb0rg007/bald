@@ -33,7 +33,7 @@ fn warnings(directives: &[u8], defaults: DefaultMerges) -> Vec<String> {
         None,
     )
     .unwrap();
-    plan.warnings
+    plan.warnings.iter().map(ToString::to_string).collect()
 }
 
 /// lld-link adds its default merge rules with `parseMerge` after the user's

@@ -26,7 +26,7 @@ pub struct Prepared<'a> {
     pub deferred_merges: Vec<(&'a [u8], &'a [u8])>,
     pub merged: Vec<Option<MergedSection>>,
     pub original_sizes: Vec<u64>,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<bald_pe_warning::Warning>,
     pub runtime_pseudo_reloc: Option<(OutputSectionId, u64, u64)>,
     pub comdats: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
     pub gnu_ld: bool,

@@ -226,7 +226,7 @@ pub(crate) fn reject_misread_prefix(arg: &str, ld64_syntax: bool) -> Result<()> 
         && !KNOWN.iter().any(|known| arg.starts_with(known))
         && !arg.starts_with("-hash-style=")
     {
-        bail!("unknown flag: {arg}");
+        return Err(bald_args_common::UnknownFlag(arg.to_owned()).into());
     }
     Ok(())
 }

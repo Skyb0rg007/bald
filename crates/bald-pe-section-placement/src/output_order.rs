@@ -23,7 +23,7 @@ pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
             b".tls" => (9, false),
             b".rsrc" => (10, false),
             b".reloc" => (11, false),
-            name if name.starts_with(b".debug_") => (12, false),
+            name if bald_coff_types::section_family::is_dwarf(name) => (12, false),
             _ if section.chars & IMAGE_SCN_MEM_EXECUTE != 0 => (0, true),
             _ if section.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 => (5, true),
             _ if section.chars & IMAGE_SCN_MEM_WRITE != 0 => (1, true),

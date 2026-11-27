@@ -32,15 +32,16 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
     let tls_start = weak_start + memory.weak_functions.len() as u32;
     let tls_id = init_tls.then_some(tls_start);
     let ctors_id = if reserved_ctors { memory.imports.len() as u32 } else { tls_start + u32::from(init_tls) };
-    let linker_value = |name: &str| match name {
-        "__heap_base" => Some(heap_base),
-        "__heap_end" => Some(memory.initial.wrapping_mul(opts.page_size) & memory.address_limit),
-        "__data_end" => Some(memory.data_end),
-        "__global_base" | "__dso_handle" => Some(data_start),
-        "__stack_low" => Some(stack_bottom),
-        "__stack_high" => Some(memory.stack_top),
-        "__wasm_first_page_end" => Some(opts.page_size),
-        _ => None,
+    use bald_wasm_options::LinkerSymbol as L;
+    let linker_value = |name: &str| match L::of(name)? {
+        L::HeapBase => Some(heap_base),
+        L::HeapEnd => Some(memory.initial.wrapping_mul(opts.page_size) & memory.address_limit),
+        L::DataEnd => Some(memory.data_end),
+        L::GlobalBase | L::DsoHandle => Some(data_start),
+        L::StackLow => Some(stack_bottom),
+        L::StackHigh => Some(memory.stack_top),
+        L::FirstPageEnd => Some(opts.page_size),
+        L::RodataStart | L::RodataEnd => None,
     };
     for r in &memory.symbols {
         let o = &objects[r.0];
@@ -48,7 +49,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
         let value = if r.0 == memory.synthetic_object {
             // As in current wasm-ld, __rodata_start and __rodata_end bound
             // the .rodata segments, or are 0 when there are none.
-            let rodata = matches!(s.name, "__rodata_start" | "__rodata_end");
+            let rodata = matches!(L::of(s.name), Some(L::RodataStart | L::RodataEnd));
             let section = section_bounds.get(s.name).copied();
             Some(if rodata || section.is_some() {
                 let bounds = memory
@@ -68,7 +69,7 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
                         (start, start + objects[oi].data[di].bytes.len() as u64)
                     });
                 let empty = if rodata { 0 } else { data_start };
-                if matches!(s.name, "__rodata_start") || s.name.starts_with("__start_") {
+                if L::of(s.name) == Some(L::RodataStart) || s.name.starts_with("__start_") {
                     bounds.map(|(start, _)| start).min().unwrap_or(empty)
                 } else {
                     bounds.map(|(_, end)| end).max().unwrap_or(empty)

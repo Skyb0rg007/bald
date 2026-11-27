@@ -91,7 +91,7 @@ fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
         k.finish()
     });
     if let Some((session, key)) = session.zip(key)
-        && let Some(bytes) = session.probe_plan("address-regions", key)
+        && let Some(bytes) = session.probe_plan(bald_relink_reuse::PlanPhase::AddressRegions, key)
         && bytes.len() == 96
     {
         let chunks = bytes.as_chunks::<8>().0;
@@ -106,7 +106,7 @@ fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
         *s.previous_relro = words[8] != 0;
         *s.wrote_writable = words[9] != 0;
         *s.tbss_cursor = (words[11] != 0).then_some(words[10]);
-        session.accept_plan("address-regions", key, bytes);
+        session.accept_plan(bald_relink_reuse::PlanPhase::AddressRegions, key, bytes);
         return Some(());
     }
     let tbss = s.section.flags & SHF_TLS != 0 && s.section.is_nobits();

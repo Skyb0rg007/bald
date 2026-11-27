@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 /// Select order-file entries after input inference and `-arch` overrides settle.
 pub fn order_file(options: &MachoArgs, cputype: i32) -> Option<Vec<BytePattern>> {
-    let arch = if cputype == bald_macho_types::CPU_TYPE_ARM64 { "arm64" } else { "x86_64" };
+    use bald_args_macho::TargetArch;
+    let arch = if cputype == bald_macho_types::CPU_TYPE_ARM64 { TargetArch::Arm64 } else { TargetArch::X86_64 };
     options.order_for_arch(arch)
 }
 

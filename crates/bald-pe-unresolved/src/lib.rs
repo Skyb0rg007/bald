@@ -39,7 +39,7 @@ pub fn report<'a>(
     (imports, library_imports): (&ImportAddresses, &[ShortImport]),
     (force, lld_link, gnu, mingw): (bool, bool, bool, bool),
     roots: &'a [BString],
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<bald_pe_warning::Warning>,
 ) -> Result<()> {
     if !force && !lld_link {
         return Ok(());
@@ -57,7 +57,7 @@ pub fn report<'a>(
             errors.push(message);
             continue;
         }
-        warnings.push(message);
+        warnings.push(message.into());
         // Keep missing names separate: every u64, including MAX, is a valid absolute.
         symbols.unresolved.insert(name);
         // GNU BFD binds a missing relocation to the source output section.
@@ -86,10 +86,13 @@ pub fn report<'a>(
         let mut missing: Vec<_> = missing.into_iter().collect();
         missing.sort_unstable();
         for name in missing {
-            warnings.push(format!(
-                "undefined symbol `{}` referenced by <root>",
-                bald_pe_names::diagnostic_symbol(name, prepared.i386, gnu && prepared.demangle)
-            ));
+            warnings.push(
+                format!(
+                    "undefined symbol `{}` referenced by <root>",
+                    bald_pe_names::diagnostic_symbol(name, prepared.i386, gnu && prepared.demangle)
+                )
+                .into(),
+            );
             symbols.unresolved.insert(name);
             symbols.absolutes.insert(name, 0);
         }

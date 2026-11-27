@@ -345,9 +345,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         if !is_bitcode(bytes) {
             return coff::CoffObject::parse(name, bytes)
                 .map(|mut object| {
-                    if self.comdats.gnu_ld
-                        && !matches!(object.name.as_str(), "<command line>" | "<stdcall-fixup>" | "<auto-import>")
-                    {
+                    if self.comdats.gnu_ld && !bald_coff_types::SyntheticObject::from_options(&object.name) {
                         object.retain_gnu_directives();
                     }
                     Arc::new(object)
@@ -525,7 +523,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         if roots.export_all
             || (roots.auto_export
                 && roots.exports.is_empty()
-                && objects.iter().all(|object| object.directive_values(b"export").next().is_none()))
+                && objects
+                    .iter()
+                    .all(|object| object.directive_values(bald_coff::DirectiveOption::Export).next().is_none()))
         {
             // GNU auto-export sees codegen definitions as regular objects;
             // --exclude-libs/--exclude-modules-for-implib cannot hide them.
