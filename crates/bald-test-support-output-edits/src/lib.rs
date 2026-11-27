@@ -1,5 +1,6 @@
-#[cfg(unix)]
 use bald_test_support_relink::coarse_mount::CoarseMount;
+#[cfg(unix)]
+pub use bald_test_support_verdict::Verdict;
 use std::path::Path;
 
 /// Flip `path`'s byte at `at(length)` in place, keeping its size.
@@ -23,13 +24,13 @@ pub fn flip_byte_keeping_mtime(path: &Path, at: fn(usize) -> usize) {
     std::fs::File::options().write(true).open(path).unwrap().set_modified(mtime).unwrap();
 }
 
-pub fn verdict(stats: &str) -> &'static str {
+pub fn verdict(stats: &str) -> Verdict {
     if stats.contains("null-link") {
-        "null"
+        Verdict::Null
     } else if stats.contains("patch-link") {
-        "patch"
+        Verdict::Patch
     } else {
-        "full"
+        Verdict::Full
     }
 }
 
@@ -46,23 +47,23 @@ pub fn coarse_times_prove_the_output(
     link: impl Fn() -> String,
     edit: impl FnOnce(),
 ) {
-    let expect = |want: &str, what: &str| {
+    let expect = |want: Verdict, what: &str| {
         let stats = link();
         assert_eq!(verdict(&stats), want, "{what}:\n{stats}");
     };
     CoarseMount::start_of_second();
-    expect("full", "first link");
+    expect(Verdict::Full, "first link");
     let image = std::fs::read(output).unwrap();
     flip_byte(output, at);
-    expect("full", "edited after a full link");
+    expect(Verdict::Full, "edited after a full link");
     assert_eq!(std::fs::read(output).unwrap(), image);
-    expect("null", "the written digest proves it");
+    expect(Verdict::Null, "the written digest proves it");
     CoarseMount::start_of_second();
     edit();
-    expect("patch", "patch");
+    expect(Verdict::Patch, "patch");
     let patched = std::fs::read(output).unwrap();
-    expect("null", "the patched digest proves it");
+    expect(Verdict::Null, "the patched digest proves it");
     flip_byte(output, at);
-    expect("full", "edited after a patch");
+    expect(Verdict::Full, "edited after a patch");
     assert_eq!(std::fs::read(output).unwrap(), patched);
 }

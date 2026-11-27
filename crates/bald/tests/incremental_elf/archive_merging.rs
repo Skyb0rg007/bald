@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 
 #[test]
@@ -36,6 +36,6 @@ fn retained_archive_closure_preserves_merge_order_and_suffix_folding() {
         assert!(log.contains("archive-closure: reused 1 groups"), "{log}");
         assert_eq!(run(&image).status.code(), Some(42));
         assert!(std::fs::read(image).unwrap() == link_image(&t, "scratch", &flags, &[("BALD_CACHE", "0")]), "{log}");
-        assert_verdict(&t.link(&flags).1, "null");
+        assert_verdict(&t.link(&flags).1, Verdict::Null);
     }
 }

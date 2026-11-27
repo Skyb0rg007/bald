@@ -2,6 +2,7 @@
 //! `--incremental` patch re-places atoms, so it is compared symbolically. The
 //! long mode is in `scripts/README.md`.
 
+use bald_test_support_verdict::Verdict;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -103,10 +104,17 @@ impl Format for Macho {
         run
     }
 
-    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], spec: &Spec) -> Result<Same, String> {
+    fn compare(
+        &self,
+        live: &Path,
+        scratch: &Path,
+        verdicts: &[Verdict],
+        diverged: bool,
+        spec: &Spec,
+    ) -> Result<Same, String> {
         let bytes = bytes_equal(live, scratch);
         let incremental = spec.flags(FLAGS).contains(&"--incremental");
-        let patched = verdicts.iter().any(|v| *v == "patch" || *v == "diverged");
+        let patched = diverged || verdicts.contains(&Verdict::Patch);
         if bytes.is_ok() || !(incremental && patched) {
             return bytes.map(|()| Same::Bytes);
         }

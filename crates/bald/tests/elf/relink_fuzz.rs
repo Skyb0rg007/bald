@@ -2,6 +2,7 @@
 
 //! See `bald-test-support-relink` and the long mode in `scripts/README.md`.
 
+use bald_test_support_verdict::Verdict;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -310,9 +311,16 @@ impl Format for Elf {
 
     /// A re-placing patch's output matches a full link in behaviour, not
     /// in bytes, until a full link lays the image out afresh.
-    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], spec: &Spec) -> Result<Same, String> {
+    fn compare(
+        &self,
+        live: &Path,
+        scratch: &Path,
+        verdicts: &[Verdict],
+        diverged: bool,
+        spec: &Spec,
+    ) -> Result<Same, String> {
         let bytes = bytes_equal(live, scratch);
-        if bytes.is_ok() || !verdicts.iter().any(|v| *v == "replace" || *v == "diverged") {
+        if bytes.is_ok() || !(diverged || verdicts.contains(&Verdict::Replace)) {
             return bytes.map(|()| Same::Bytes);
         }
         // Its layout is its own; what the loader sees of it is not.

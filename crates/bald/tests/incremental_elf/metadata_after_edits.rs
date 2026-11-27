@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, readelf_ok, x86_64_host};
 
 const FLAGS: &[&str] = &["--no-fork", "--stats", "--incremental"];
@@ -38,7 +38,7 @@ fn big_endian_pc_transplants_use_the_outputs_byte_order() {
             let (image, output) = t.link(&flags);
             assert!(output.status.success(), "{:?}", output);
             if step > 0 {
-                assert_verdict(&output, "patch");
+                assert_verdict(&output, Verdict::Patch);
             }
             assert!(
                 std::fs::read(image).unwrap() == link_image(&t, "fresh", &flags, UNCACHED),
@@ -75,7 +75,7 @@ fn moved_absolute_fields_keep_loader_relocation_sites_current() {
             let (image, output) = t.link(&flags);
             assert!(output.status.success(), "{:?}", output);
             if matches!(step, 1 | 3) {
-                assert_verdict(&output, "patch");
+                assert_verdict(&output, Verdict::Patch);
             }
             assert!(
                 std::fs::read(image).unwrap() == link_image(&t, "fresh", &flags, UNCACHED),
@@ -83,7 +83,7 @@ fn moved_absolute_fields_keep_loader_relocation_sites_current() {
                 String::from_utf8_lossy(&output.stderr)
             );
             let (_, output) = t.link(&flags);
-            assert_verdict(&output, "null");
+            assert_verdict(&output, Verdict::Null);
         }
     }
 }
@@ -133,7 +133,7 @@ fn fde_search_table_dependencies_survive_body_patches() {
             // After a re-placing patch only re-placing patches apply.
             let replaced = String::from_utf8_lossy(&output.stderr).contains("replace-link");
             if !unrelocated_pc && value == 2 && !replaced {
-                assert_verdict(&output, "patch");
+                assert_verdict(&output, Verdict::Patch);
             }
             let fresh = link_image(&t, "fresh", &flags, UNCACHED);
             if replaced {
@@ -187,7 +187,7 @@ fn symbol_size_relocations_follow_resized_definitions() {
                 t.archive("libfoo.a", &[&object], "rcs");
             }
             let (exe, output) = t.link(FLAGS);
-            assert_verdict(&output, "full");
+            assert_verdict(&output, Verdict::Full);
             assert_eq!(run(&exe).status.code(), Some(6));
             // An immediate edit keeps sizes fixed and should still patch.
             t.objects.pop();
@@ -198,7 +198,7 @@ fn symbol_size_relocations_follow_resized_definitions() {
                 t.archive("libfoo.a", &[&object], "rcs");
             }
             let (exe, output) = t.link(FLAGS);
-            assert_verdict(&output, "patch");
+            assert_verdict(&output, Verdict::Patch);
             assert_eq!(run(&exe).status.code(), Some(6));
             // Keep addresses stable while growing the function within its slot.
             t.objects.pop();
@@ -213,9 +213,9 @@ fn symbol_size_relocations_follow_resized_definitions() {
                 std::fs::read(&exe).unwrap() == link_image(&t, "fresh", FLAGS, UNCACHED),
                 "cached image differs from a scratch link"
             );
-            assert_verdict(&output, "full");
+            assert_verdict(&output, Verdict::Full);
             let (_, output) = t.link(FLAGS);
-            assert_verdict(&output, "null");
+            assert_verdict(&output, Verdict::Null);
         }
     }
 }
@@ -275,7 +275,7 @@ foo: ret
 "#;
     t.compile("unwind.s", source, &[]);
     let (exe, output) = t.link(FLAGS);
-    assert_verdict(&output, "full");
+    assert_verdict(&output, Verdict::Full);
     let before = readelf_ok(&["-wf"], &exe);
     t.objects.pop();
     t.compile("unwind.s", &source.replace(".long . - .Lcie1", ".long . - .Lcie2"), &[]);
@@ -285,7 +285,7 @@ foo: ret
         std::fs::read(&exe).unwrap() == link_image(&t, "fresh", FLAGS, UNCACHED),
         "cached image differs from a scratch link"
     );
-    assert_verdict(&output, "full");
+    assert_verdict(&output, Verdict::Full);
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn large_symbol_sizes_are_not_lost_to_cache_saturation() {
     let source = ".text\n.globl _start\n_start: mov $60,%eax; xor %edi,%edi; syscall\n.globl foo\n.type foo,@function\nfoo: ret\n.size foo,0x100000001\n";
     t.compile("large.s", source, &[]);
     let (_, output) = t.link(FLAGS);
-    assert_verdict(&output, "full");
+    assert_verdict(&output, Verdict::Full);
     t.objects.pop();
     t.compile("large.s", &source.replace("0x100000001", "0x100000002"), &[]);
     let (exe, output) = t.link(FLAGS);
@@ -305,5 +305,5 @@ fn large_symbol_sizes_are_not_lost_to_cache_saturation() {
         std::fs::read(&exe).unwrap() == link_image(&t, "fresh", FLAGS, UNCACHED),
         "cached image differs from a scratch link"
     );
-    assert_verdict(&output, "full");
+    assert_verdict(&output, Verdict::Full);
 }

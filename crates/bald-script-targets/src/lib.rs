@@ -137,44 +137,71 @@ pub fn format_matches(name: &str, arch: Arch, lld: bool) -> Option<bool> {
     None
 }
 
-pub fn architecture(name: &str) -> Option<&'static str> {
+/// The architecture an `OUTPUT_ARCH` names, without its variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchFamily {
+    I386,
+    X86_64,
+    X64_32,
+    Aarch64,
+    Arm,
+    Riscv,
+    LoongArch64,
+    LoongArch32,
+    Ppc64,
+    Ppc32,
+    S390x,
+    Sparc64,
+    M68k,
+    Sh,
+}
+
+impl ArchFamily {
+    /// The family a target is of.
+    pub const fn of(arch: Arch) -> Self {
+        match arch {
+            Arch::X86_64 => Self::X86_64,
+            Arch::X86 => Self::I386,
+            Arch::Aarch64 | Arch::Aarch64Be => Self::Aarch64,
+            Arch::Arm | Arch::ArmBe => Self::Arm,
+            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => Self::Riscv,
+            Arch::LoongArch64 => Self::LoongArch64,
+            Arch::LoongArch32 => Self::LoongArch32,
+            Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be => Self::Ppc64,
+            Arch::Ppc32 => Self::Ppc32,
+            Arch::S390x => Self::S390x,
+            Arch::Sparc64 => Self::Sparc64,
+            Arch::M68k => Self::M68k,
+            Arch::Sh4 | Arch::Sh4Be => Self::Sh,
+        }
+    }
+}
+
+/// The family an `OUTPUT_ARCH` name selects.
+pub fn architecture(name: &str) -> Option<ArchFamily> {
+    use ArchFamily as F;
     Some(match name {
-        "" | "i386" | "i386:intel" | "iamcu" => "i386",
-        "i386:x86-64" | "i386:x86-64:intel" => "x86-64",
-        "i386:x64-32" | "i386:x64-32:intel" => "x64-32",
-        "aarch64" | "aarch64:armv8-r" => "aarch64",
+        "" | "i386" | "i386:intel" | "iamcu" => F::I386,
+        "i386:x86-64" | "i386:x86-64:intel" => F::X86_64,
+        "i386:x64-32" | "i386:x64-32:intel" => F::X64_32,
+        "aarch64" | "aarch64:armv8-r" => F::Aarch64,
         "arm" | "armv4" | "armv4t" | "armv5" | "armv5t" | "armv5te" | "armv6" | "armv6k" | "armv6t2" | "armv7"
-        | "armv7-a" | "armv7-r" | "armv7-m" | "armv7e-m" | "armv8-a" => "arm",
-        "riscv" | "riscv:rv64" | "riscv:rv32" => "riscv",
-        "loongarch" | "loongarch:64" => "loongarch64",
-        "loongarch:32" => "loongarch32",
-        "powerpc:common64" | "powerpc:common64le" => "ppc64",
-        "powerpc" | "powerpc:common" => "ppc32",
-        "s390:64-bit" => "s390x",
-        "sparc:v9" | "sparc:v9a" | "sparc:v9b" => "sparc64",
-        "m68k" | "m68k:68000" | "m68k:68020" => "m68k",
-        "sh" | "sh4" | "sh4a" => "sh",
+        | "armv7-a" | "armv7-r" | "armv7-m" | "armv7e-m" | "armv8-a" => F::Arm,
+        "riscv" | "riscv:rv64" | "riscv:rv32" => F::Riscv,
+        "loongarch" | "loongarch:64" => F::LoongArch64,
+        "loongarch:32" => F::LoongArch32,
+        "powerpc:common64" | "powerpc:common64le" => F::Ppc64,
+        "powerpc" | "powerpc:common" => F::Ppc32,
+        "s390:64-bit" => F::S390x,
+        "sparc:v9" | "sparc:v9a" | "sparc:v9b" => F::Sparc64,
+        "m68k" | "m68k:68000" | "m68k:68020" => F::M68k,
+        "sh" | "sh4" | "sh4a" => F::Sh,
         _ => return None,
     })
 }
 
 pub fn architecture_matches(name: &str, arch: Arch) -> bool {
-    architecture(name)
-        == Some(match arch {
-            Arch::X86_64 => "x86-64",
-            Arch::X86 => "i386",
-            Arch::Aarch64 | Arch::Aarch64Be => "aarch64",
-            Arch::Arm | Arch::ArmBe => "arm",
-            Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => "riscv",
-            Arch::LoongArch64 => "loongarch64",
-            Arch::LoongArch32 => "loongarch32",
-            Arch::Ppc64 | Arch::Ppc64V1 | Arch::Ppc64Be => "ppc64",
-            Arch::Ppc32 => "ppc32",
-            Arch::S390x => "s390x",
-            Arch::Sparc64 => "sparc64",
-            Arch::M68k => "m68k",
-            Arch::Sh4 | Arch::Sh4Be => "sh",
-        })
+    architecture(name) == Some(ArchFamily::of(arch))
 }
 
 #[cfg(test)]

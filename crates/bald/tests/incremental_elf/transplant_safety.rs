@@ -2,7 +2,7 @@
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 
 const FLAGS: &[&str] = &["--no-fork", "--stats", "--incremental"];
@@ -17,7 +17,7 @@ fn check(t: &TestDir, flags: &[&str], exit: i32) {
         String::from_utf8_lossy(&output.stderr)
     );
     let (_, output) = t.link(flags);
-    assert_verdict(&output, "null");
+    assert_verdict(&output, Verdict::Null);
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn branch_chain_opcode_edits_refresh_unchanged_callers() {
             // With chaining disabled, these ordinary PC32 transplants stay fast.
             if mode == "--no-branch-to-branch" && step > 0 {
                 let (_, output) = t.link(&flags);
-                assert_verdict(&output, "patch");
+                assert_verdict(&output, Verdict::Patch);
             }
             check(&t, &flags, exit);
         }
@@ -97,7 +97,7 @@ fn unchanged_branch_chains_keep_ordinary_body_patches() {
         t.compile("bar.s", &format!(".text\n.globl bar\nbar: mov ${value},%eax; ret\n"), &[]);
         if step > 0 {
             let (_, output) = t.link(&flags);
-            assert_verdict(&output, "patch");
+            assert_verdict(&output, Verdict::Patch);
         }
         check(&t, &flags, value);
     }

@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 
 #[test]
@@ -51,7 +51,7 @@ fn named_branch_addends_follow_current_chain_destinations() {
                 String::from_utf8_lossy(&output.stderr)
             );
             let (_, output) = t.link(&flags);
-            assert_verdict(&output, "null");
+            assert_verdict(&output, Verdict::Null);
         }
     }
 }

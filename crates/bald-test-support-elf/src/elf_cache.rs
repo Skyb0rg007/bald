@@ -3,20 +3,22 @@ use std::process::Output;
 
 use crate::elf_tools::readelf_stdout;
 
-pub fn relink_verdict(out: &Output) -> &'static str {
+pub use bald_test_support_verdict::Verdict;
+
+pub fn relink_verdict(out: &Output) -> Verdict {
     let err = String::from_utf8_lossy(&out.stderr);
     if err.contains("patch-link") {
-        "patch"
+        Verdict::Patch
     } else if err.contains("null-link") {
-        "null"
+        Verdict::Null
     } else {
-        "full"
+        Verdict::Full
     }
 }
 
 /// Assert that a relink succeeded with the `want` verdict.
 #[track_caller]
-pub fn assert_verdict(out: &Output, want: &str) {
+pub fn assert_verdict(out: &Output, want: Verdict) {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     assert_eq!(relink_verdict(out), want, "{err}");

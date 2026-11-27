@@ -8,6 +8,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+bald-test-support-verdict = { path = "../bald-test-support-verdict" }
 
 [lints]
 workspace = true

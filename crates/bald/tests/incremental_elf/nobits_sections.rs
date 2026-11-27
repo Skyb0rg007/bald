@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 
 use bald_test_support_base::elf_core::{TestDir, run};
-use bald_test_support_elf::elf_cache::assert_verdict;
+use bald_test_support_elf::elf_cache::{Verdict, assert_verdict};
 use bald_test_support_elf::elf_harness::{link_image, x86_64_host};
 
 fn check_resizes(tls: bool, lld: bool) {
@@ -43,13 +43,13 @@ fn check_resizes(tls: bool, lld: bool) {
         };
         t.compile("zero.s", &source(16, 1), &[]);
         let (image, output) = link(&t);
-        assert_verdict(&output, "full");
+        assert_verdict(&output, Verdict::Full);
         assert_eq!(run(&image).status.code(), Some(16));
         // An ordinary code edit with unchanged zero-fill still patches.
         t.objects.pop();
         t.compile("zero.s", &source(16, 2), &[]);
         let (image, output) = link(&t);
-        assert_verdict(&output, "patch");
+        assert_verdict(&output, Verdict::Patch);
         assert_eq!(run(&image).status.code(), Some(16));
         for size in [8193, 17] {
             t.objects.pop();
@@ -67,9 +67,9 @@ fn check_resizes(tls: bool, lld: bool) {
                 std::fs::read(&image).unwrap() == link_image(&t, "fresh", &flags, &[("BALD_CACHE", "0")]),
                 "cached image differs from a scratch link"
             );
-            assert_verdict(&output, "full");
+            assert_verdict(&output, Verdict::Full);
             let (_, output) = link(&t);
-            assert_verdict(&output, "null");
+            assert_verdict(&output, Verdict::Null);
         }
     }
 }
@@ -108,6 +108,6 @@ fn nobits_sizes_above_four_gib_keep_all_bits() {
             std::fs::read(image).unwrap() == link_image(&t, "fresh", flags, &[("BALD_CACHE", "0")]),
             "cached image differs from a scratch link after a 64-bit size change"
         );
-        assert_verdict(&output, "full");
+        assert_verdict(&output, Verdict::Full);
     }
 }

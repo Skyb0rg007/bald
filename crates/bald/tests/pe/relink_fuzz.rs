@@ -2,6 +2,7 @@
 //! matches it in behaviour only, so the PDB publics and the programs' output
 //! under Wine must agree. The long mode is in `scripts/README.md`.
 
+use bald_test_support_verdict::Verdict;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -279,13 +280,20 @@ impl Format for Pe {
         run
     }
 
-    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], _spec: &Spec) -> Result<Same, String> {
+    fn compare(
+        &self,
+        live: &Path,
+        scratch: &Path,
+        verdicts: &[Verdict],
+        diverged: bool,
+        _spec: &Spec,
+    ) -> Result<Same, String> {
         let bytes = if live.extension().is_some_and(|e| e == "pdb") {
             pdb_equal(live, scratch)
         } else {
             bytes_equal(live, scratch)
         };
-        let replaced = verdicts.iter().any(|v| *v == "replace" || *v == "diverged");
+        let replaced = diverged || verdicts.contains(&Verdict::Replace);
         // Tail reserves grow for objects patches touched, so a full link
         // with a history lays sections out differently from a scratch one;
         // within one layout, bytes must agree.
