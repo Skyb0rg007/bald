@@ -64,6 +64,7 @@ mod relative_relocation_reports;
 mod repeated_option_references;
 mod reproduce_and_version_probes;
 mod reproducible_outputs;
+mod search_dir_providers_appearing_earlier;
 mod size_thresholds;
 mod special_input_symbols_sections;
 mod strip_all_init_array_end;

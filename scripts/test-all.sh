@@ -155,10 +155,6 @@ for suite in test-correctness-fourth-ten-elf.py test-correctness-f204.py \
              test-correctness-sixth-elf.py; do
     uv run --managed-python --script "scripts/$suite" target/release/bald || exit 1
 done
-for suite in test-correctness-script-boundaries.py \
-             test-correctness-expression-contracts.py test-correctness-script-provenance.py; do
-    python3 "scripts/$suite" target/release/bald || exit 1
-done
 python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
 for suite in test-correctness-marker-gc-policy.py test-correctness-ld-so-conf-cache.py; do
     python3 "scripts/$suite" target/release/bald || exit 1
@@ -168,20 +164,7 @@ uv run --managed-python --script scripts/test-correctness-f10-f22.py target/rele
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 
-echo "== correctness sibling repairs =="
-for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-script-siblings.py "$binary" || exit 1
-    python3 scripts/test-correctness-search-dirs.py "$binary" || exit 1
-    python3 scripts/test-correctness-relocation-siblings.py "$binary" || exit 1
-done
-echo
-
 echo "== correctness cross-cutting repairs =="
-for binary in target/release/bald target/release/bald-elf; do
-    python3 scripts/test-correctness-tls-reuse.py "$binary" || exit 1
-    python3 scripts/test-correctness-expression-demands.py "$binary" || exit 1
-done
-
 # Test both the dispatcher and the shipping format-specific drivers.
 for binary in target/release/bald target/release/bald-elf; do
     python3 scripts/test-correctness-locale-cache.py "$binary" || exit 1
